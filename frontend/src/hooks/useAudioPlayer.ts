@@ -8,25 +8,58 @@ import { toast } from "@/lib/toast"
 import { getBaseUrl, withToken, api } from "@/lib/api"
 import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEngine"
 import { buildPlaybackErrorHint } from "@/lib/playbackErrorHints"
+import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
-/** Create a fire-once reporter for a single engine-instance playback start.
+/** Body of POST /songs/{id}/played: one listen that crossed the threshold. */
+export interface PlayReportBody {
+  started_at: number
+  listened_ms: number
+  span_s?: number
+}
+
+/** Create a fire-once reporter for a single engine-instance play.
  *  Each call to createPlayReport returns a [report, reset] tuple bound to
  *  exactly one engine instance.  The reporter posts once and silently ignores
  *  subsequent calls and network errors.  reset() re-arms the reporter for
- *  the same engine instance (used by repeat-one natural-end fallback). */
+ *  the same engine instance (used when a repeat-one loop starts a new play). */
 export function createPlayReport(
   post: (path: string, body: unknown) => Promise<unknown>,
-): [(songId: string) => void, () => void] {
+): [(songId: string, body: PlayReportBody) => void, () => void] {
   let reported = false
-  const report = (songId: string) => {
+  const report = (songId: string, body: PlayReportBody) => {
     if (reported) return
     reported = true
-    post(`/songs/${songId}/played`, {}).catch(() => {})
+    post(`/songs/${songId}/played`, body).catch(() => {})
   }
   const reset = () => { reported = false }
   return [report, reset]
+}
+
+/** Listening span for the threshold: the trimmed span when the user respects
+ *  playlist trims, else the song's duration (null when unknown). */
+function listenSpanSec(
+  song: Song | null | undefined,
+): { durationSec: number | null; trackSec: number | null; trimmed: boolean } {
+  const full = song?.duration && song.duration > 0 ? song.duration : null
+  // Unknown duration: the server counts at 4 minutes, so must we
+  if (full === null) return { durationSec: null, trackSec: null, trimmed: false }
+  const { respectTrims } = useSettingsStore.getState()
+  const start = respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
+  const endMs = respectTrims ? song?.end_time_ms ?? 0 : 0
+  const end = endMs > 0 ? Math.min(endMs / 1000, full) : full
+  const span = Math.max(0, end - start)
+  const trimmed = Math.abs(span - full) > 0.5
+  return { durationSec: span, trackSec: full, trimmed }
+}
+
+/** Per-engine listening state: one play instance at a time. */
+interface ListenState {
+  tracker: ListenTracker
+  startedAt: number | null
+  /** Start a new play instance on the same engine (repeat-one loop). */
+  rearm: () => void
 }
 
 /** Build the PlaybackSource for a library song. URL resolution lives here —
@@ -88,6 +121,8 @@ export function useAudioPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
+  // Listen tracking per engine instance (threshold-based play counting)
+  const listenRef = useRef(new WeakMap<PlaybackEngine, ListenState>())
 
   const currentSong = usePlayerStore((state) => state.currentSong)
   const isPlaying = usePlayerStore((state) => state.isPlaying)
@@ -159,15 +194,29 @@ export function useAudioPlayer() {
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
     const [report, resetReport] = createPlayReport(api.post.bind(api))
+    const bound = usePlayerStore.getState().currentSong
+    const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
+    const listen: ListenState = {
+      tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
+      startedAt: null,
+      rearm: () => {
+        listen.tracker.reset()
+        // A loop that only seeks back fires no play event: it starts now
+        listen.startedAt = Math.floor(Date.now() / 1000)
+        resetReport()
+      },
+    }
+    listenRef.current.set(engine, listen)
 
     engine.on("buffering", (buffering) => {
       usePlayerStore.getState().setIsBuffering(buffering)
     })
 
     engine.on("play", () => {
-      // Report playback start exactly once per engine instance (G3 telemetry).
-      // Staleness guard: only report if this engine is still the active one.
-      if (engineRef.current === engine) report(songId)
+      // A play is reported from the tick once the listen threshold is crossed.
+      // play fires on every start and resume: only reset the timing baseline.
+      if (listen.startedAt === null) listen.startedAt = Math.floor(Date.now() / 1000)
+      listen.tracker.onPlay(Date.now())
 
       if (intervalRef.current) window.clearTimeout(intervalRef.current)
 
@@ -176,6 +225,16 @@ export function useAudioPlayer() {
         if (!seekingRef.current && engineRef.current && engineRef.current.isLoaded()) {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
+
+          // Count listening only on the active engine; report once on crossing.
+          // (During a crossfade the outgoing engine stops accruing here.)
+          if (engineRef.current === engine && listen.tracker.onTick(seekSec, Date.now())) {
+            report(songId, {
+              started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
+              listened_ms: Math.round(listen.tracker.listenedMs),
+              ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
+            })
+          }
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
           if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
@@ -203,6 +262,8 @@ export function useAudioPlayer() {
               const startSec = (song?.start_time_ms ?? 0) / 1000
               engineRef.current?.seek(startSec)
               updateSeek(startSec)
+              // Each loop is a new play instance
+              if (engineRef.current) listenRef.current.get(engineRef.current)?.rearm()
               // Keep the single tick chain alive: the loop goes on playing
               intervalRef.current = window.setTimeout(tick, 250)
             } else {
@@ -409,9 +470,9 @@ export function useAudioPlayer() {
           engine.unload()
         } else {
           // No preload available — fall back to seek+play (small gap).
-          // resetReport re-arms the telemetry reporter so the repeat-one
-          // loop count is deterministic (F1).
-          resetReport()
+          // A new play instance: re-arm the tracker and the fire-once
+          // reporter so every loop can count (F1).
+          listen.rearm()
           engine.seek(startSec)
           engine.play()
           updateSeek(startSec)
@@ -988,6 +1049,8 @@ export function useAudioPlayer() {
     usePlayerStore.getState().setSeek(seconds)
     if (engineRef.current) {
       engineRef.current.seek(seconds)
+      // A seek is not listening: restart the tracker's timing baseline
+      listenRef.current.get(engineRef.current)?.tracker.onSeek()
     }
     setTimeout(() => {
       seekingRef.current = false

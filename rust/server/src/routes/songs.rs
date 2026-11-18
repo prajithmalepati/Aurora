@@ -413,24 +413,71 @@ pub async fn stream_song(
         .unwrap()
 }
 
-/// POST /api/songs/{song_id}/played — increment play_count, set last_played_at.
-/// Returns play_count and last_played_at in the response (endpoint-specific fields).
+#[derive(Deserialize)]
+struct PlayedBody {
+    started_at: i64,
+    listened_ms: i64,
+    span_s: Option<f64>,
+    source: Option<String>,
+}
+
+/// POST /api/songs/{song_id}/played — record a play once the listen threshold is met.
+/// Body: `{started_at, listened_ms, span_s?, source?}`; an empty or malformed body is a 400.
+/// Returns the song JSON with play_count, last_played_at and `counted` injected.
 pub async fn mark_played(
     State(state): State<Arc<AppState>>,
     Path(song_id): Path<i64>,
+    body: axum::body::Bytes,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::increment_play_count(&conn, song_id) {
-        Ok(Some((mut song, pc, lpa))) => {
-            // Inject play fields into the response (endpoint-specific, not in global serializer)
-            if let Some(obj) = song.as_object_mut() {
-                obj.insert("play_count".into(), serde_json::json!(pc));
-                obj.insert("last_played_at".into(), serde_json::json!(lpa));
-            }
-            envelope::ok(song, "ok").into_response()
+    use aurora_core::db::history::{record_play, PlayError};
+    let body: PlayedBody = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"detail": "Invalid play body"})),
+            )
+                .into_response()
         }
-        Ok(None) => envelope::not_found("Song not found").into_response(),
-        Err(e) => (
+    };
+    let conn = state.conn.lock().await;
+    let res = record_play(
+        &conn,
+        song_id,
+        body.started_at,
+        body.listened_ms,
+        body.span_s,
+        body.source.as_deref(),
+    );
+    match res {
+        Ok(r) => match aurora_core::db::queries::get_song(&conn, song_id) {
+            Ok(Some(mut song)) => {
+                if let Some(obj) = song.as_object_mut() {
+                    obj.insert("play_count".into(), serde_json::json!(r.play_count));
+                    obj.insert("last_played_at".into(), serde_json::json!(r.last_played_at));
+                    obj.insert("counted".into(), serde_json::json!(r.counted));
+                }
+                envelope::ok(song, "ok").into_response()
+            }
+            Ok(None) => envelope::not_found("Song not found").into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"detail": e.to_string()})),
+            )
+                .into_response(),
+        },
+        Err(PlayError::SongNotFound) => envelope::not_found("Song not found").into_response(),
+        Err(PlayError::BelowThreshold) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"detail": "Listen below the play threshold"})),
+        )
+            .into_response(),
+        Err(PlayError::InvalidInput(m)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"detail": m})),
+        )
+            .into_response(),
+        Err(PlayError::Db(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"detail": e.to_string()})),
         )

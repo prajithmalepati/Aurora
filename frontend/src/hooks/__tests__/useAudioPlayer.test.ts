@@ -45,6 +45,8 @@ vi.mock("@/stores/playlistStore", () => ({
   },
 }))
 
+const BODY = { started_at: 1_700_000_000, listened_ms: 30_000 }
+
 function makeSong(id: number) {
   return {
     id,
@@ -71,10 +73,10 @@ describe("play-report: fire-once per engine instance", () => {
     const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
     const [report] = createPlayReport(post)
 
-    report("42")
+    report("42", BODY)
 
     expect(post).toHaveBeenCalledOnce()
-    expect(post).toHaveBeenCalledWith("/songs/42/played", {})
+    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
   })
 
   it("Slice B1: second call on same reporter does not post again", async () => {
@@ -82,8 +84,8 @@ describe("play-report: fire-once per engine instance", () => {
     const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
     const [report] = createPlayReport(post)
 
-    report("42")
-    report("42")  // resume after pause — same engine
+    report("42", BODY)
+    report("42", BODY)  // resume after pause — same engine
 
     expect(post).toHaveBeenCalledOnce()
   })
@@ -94,13 +96,13 @@ describe("play-report: fire-once per engine instance", () => {
     const [report] = createPlayReport(post)
 
     // Must not throw
-    expect(() => report("42")).not.toThrow()
+    expect(() => report("42", BODY)).not.toThrow()
 
     // Give the microtask queue a tick so .catch runs
     await new Promise((r) => setTimeout(r, 0))
 
     expect(post).toHaveBeenCalledOnce()
-    expect(post).toHaveBeenCalledWith("/songs/42/played", {})
+    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
   })
 
   it("Slice C: new reporter for same song posts once (new engine instance)", async () => {
@@ -109,15 +111,15 @@ describe("play-report: fire-once per engine instance", () => {
 
     // First engine instance plays song 42
     const [report1] = createPlayReport(post)
-    report1("42")
+    report1("42", BODY)
     expect(post).toHaveBeenCalledOnce()
 
     // Second engine instance (e.g. repeat-one re-creation) plays same song
     const [report2] = createPlayReport(post)
-    report2("42")
+    report2("42", BODY)
     expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", {})
-    expect(post).toHaveBeenNthCalledWith(2, "/songs/42/played", {})
+    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", BODY)
+    expect(post).toHaveBeenNthCalledWith(2, "/songs/42/played", BODY)
   })
 })
 
@@ -132,24 +134,24 @@ describe("play-report: reset for same-engine repeat-one fallback (F1 regression)
     const [report, reset] = createPlayReport(post)
 
     // First play reports once
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(1)
-    expect(post).toHaveBeenCalledWith("/songs/42/played", {})
+    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
 
     // Fire-once blocks subsequent calls (normal pause/resume)
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(1)
 
     // Reset: re-arm for same-engine repeat-one natural-end fallback
     reset()
 
     // Next play reports exactly once more
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenLastCalledWith("/songs/42/played", {})
+    expect(post).toHaveBeenLastCalledWith("/songs/42/played", BODY)
 
     // Fire-once blocks again after reset
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(2)
   })
 
@@ -158,12 +160,12 @@ describe("play-report: reset for same-engine repeat-one fallback (F1 regression)
     const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
     const [report] = createPlayReport(post)
 
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(1)
 
     // Without reset(), repeated calls are suppressed — bare seek / resume
-    report("42")
-    report("42")
+    report("42", BODY)
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(1)
   })
 
@@ -172,21 +174,21 @@ describe("play-report: reset for same-engine repeat-one fallback (F1 regression)
     const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
     const [report, reset] = createPlayReport(post)
 
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(1)
 
     // First repeat-one loop
     reset()
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(2)
 
     // Second repeat-one loop
     reset()
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(3)
 
     // Still fire-once after each reset
-    report("42")
+    report("42", BODY)
     expect(post).toHaveBeenCalledTimes(3)
   })
 
@@ -195,12 +197,12 @@ describe("play-report: reset for same-engine repeat-one fallback (F1 regression)
     const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
     const [report, reset] = createPlayReport(post)
 
-    report("42")
+    report("42", BODY)
     reset()
-    report("99")
+    report("99", BODY)
     expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", {})
-    expect(post).toHaveBeenNthCalledWith(2, "/songs/99/played", {})
+    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", BODY)
+    expect(post).toHaveBeenNthCalledWith(2, "/songs/99/played", BODY)
   })
 })
 

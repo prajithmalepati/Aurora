@@ -137,7 +137,46 @@ async function queueRestore250(ctx) {
   await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
 }
 
+/** Plays are counted by the listen threshold, once, never on a skip. */
+async function listenCount(ctx, xfadeSec) {
+  const { page, lib, plays } = ctx
+  const long = lib.get("len_45s.flac")
+  const short = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, xfadeSec)
+  plays.length = 0
+  await playQueue(page, [long, short])
+  await sleep((long.duration + short.duration) * 1000 + 3000)
+  const longPlays = plays.filter((p) => p.songId === long.id)
+  const shortPlays = plays.filter((p) => p.songId === short.id)
+  const body = longPlays[0] ? JSON.parse(longPlays[0].body) : null
+  check(`listen xfade=${xfadeSec}: 45 s track posts exactly one play`, longPlays.length === 1,
+    `${longPlays.length} posts ${longPlays.map((p) => p.body).join(" ")}`)
+  check(`listen xfade=${xfadeSec}: the play carries started_at and >= 22.5 s listened`,
+    body && Number.isInteger(body.started_at) && body.listened_ms >= 22_500, JSON.stringify(body))
+  check(`listen xfade=${xfadeSec}: 5 s track never counts`, shortPlays.length === 0, `${shortPlays.length} posts`)
+}
+
+async function listenSkip(ctx) {
+  const { page, lib, plays } = ctx
+  const long = lib.get("len_300s.flac")
+  const short = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, 0)
+  plays.length = 0
+  await playQueue(page, [long, short])
+  await sleep(5000)
+  await next(page)
+  await sleep(2000)
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  check("listen: skipping a 300 s track at 5 s posts nothing", plays.filter((p) => p.songId === long.id).length === 0,
+    JSON.stringify(plays))
+}
+
 const SCENARIOS = {
+  "listen-0": (ctx) => listenCount(ctx, 0),
+  "listen-3": (ctx) => listenCount(ctx, 3),
+  "listen-skip": listenSkip,
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
@@ -151,12 +190,12 @@ const wanted = process.argv.slice(2)
 const names = wanted.length ? wanted : Object.keys(SCENARIOS)
 await scanAudio()
 const lib = await songsByFile()
-const { browser, page } = await openApp()
+const { browser, page, plays } = await openApp()
 try {
   for (const name of names) {
     if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`)
     console.log(`\n## ${name}`)
-    await SCENARIOS[name]({ page, lib })
+    await SCENARIOS[name]({ page, lib, plays })
     await page.reload()
     await page.waitForFunction(() => window.__auroraTest !== undefined)
   }
