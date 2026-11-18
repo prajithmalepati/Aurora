@@ -1,0 +1,17 @@
+//! Device-independent playback engine: a control thread owning a set of
+//! voices mixed into an [`Output`].
+
+mod engine;
+mod error;
+mod output;
+mod path;
+mod probe;
+mod source;
+
+pub use engine::{Engine, Event, VoiceId, VoiceState};
+pub use error::AudioError;
+#[cfg(feature = "device")]
+pub use output::CpalOutput;
+pub use output::{ErrorSink, Meter, NullOutput, OpenOutput, Output, from_env};
+pub use path::{ALLOWED_EXTENSIONS, validate_audio_path};
+pub use probe::{TrackInfo, probe_file};

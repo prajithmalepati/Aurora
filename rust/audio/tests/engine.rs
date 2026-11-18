@@ -1,0 +1,756 @@
+use aurora_audio::{Engine, Event, Meter, NullOutput};
+use crossbeam_channel::Receiver;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+struct H {
+    engine: Engine,
+    rx: Receiver<Event>,
+    meter: Arc<Meter>,
+}
+
+fn harness(speed: f64) -> H {
+    let out = NullOutput::new(speed);
+    let meter = out.meter();
+    let (engine, rx) = Engine::new(Box::new(out)).unwrap();
+    H { engine, rx, meter }
+}
+
+/// Fast enough that a 1 s file ends in ~20 ms of wall time.
+const FAST: f64 = 50.0;
+const REAL: f64 = 1.0;
+
+impl H {
+    /// First event matching `pred` within `secs`, skipping everything before it.
+    fn wait(&self, secs: f64, pred: impl Fn(&Event) -> bool) -> Option<Event> {
+        let deadline = Instant::now() + Duration::from_secs_f64(secs);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match self.rx.recv_timeout(left) {
+                Ok(e) if pred(&e) => return Some(e),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// Every non-position event arriving within `secs`.
+    fn collect(&self, secs: f64) -> Vec<Event> {
+        let deadline = Instant::now() + Duration::from_secs_f64(secs);
+        let mut out = Vec::new();
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match self.rx.recv_timeout(left) {
+                Ok(Event::Position { .. }) => {}
+                Ok(e) => out.push(e),
+                Err(_) => break,
+            }
+        }
+        out
+    }
+
+    fn ends(&self, id: &str, secs: f64) -> usize {
+        self.collect(secs)
+            .iter()
+            .filter(|e| matches!(e, Event::End { voice } if voice == id))
+            .count()
+    }
+}
+
+fn is_end(id: &'static str) -> impl Fn(&Event) -> bool {
+    move |e| matches!(e, Event::End { voice } if voice == id)
+}
+
+// ---------------------------------------------------------------- load
+
+#[test]
+fn load_reports_duration_and_emits_buffering_then_load() {
+    let h = harness(FAST);
+    let d = h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    assert!((d - 1.0).abs() < 0.05);
+    let evs = h.collect(0.1);
+    assert_eq!(
+        evs,
+        vec![
+            Event::Buffering {
+                voice: "a".into(),
+                buffering: true
+            },
+            Event::Load {
+                voice: "a".into(),
+                duration: d
+            },
+        ]
+    );
+    assert!(h.engine.is_loaded("a"));
+    assert_eq!(h.engine.duration("a"), d);
+}
+
+#[test]
+fn every_decodable_format_loads_plays_and_ends() {
+    for name in [
+        "tone_16_44.flac",
+        "tone_24_96.flac",
+        "tone_24_192.flac",
+        "tone.mp3",
+        "tone.ogg",
+        "tone.m4a",
+        "tone.wav",
+    ] {
+        let h = harness(FAST);
+        let d = h
+            .engine
+            .load("a", &fixture(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(d > 0.0 && (d - 1.0).abs() < 0.05, "{name}: {d}");
+        h.engine.play("a");
+        assert!(h.wait(10.0, is_end("a")).is_some(), "{name}: no End");
+        let heard = h.meter.active_seconds();
+        assert!(
+            heard > 0.8 && heard < 1.2,
+            "{name}: {heard}s of audio reached the mixer"
+        );
+    }
+}
+
+#[test]
+fn opus_load_is_a_load_error_event_not_a_panic() {
+    let h = harness(FAST);
+    assert!(h.engine.load("a", &fixture("tone.opus")).is_err());
+    let evs = h.collect(0.1);
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, Event::LoadError { voice, .. } if voice == "a")),
+        "{evs:?}"
+    );
+    assert!(!h.engine.is_loaded("a"));
+    h.engine.play("a"); // no-op, must not panic or hang
+    assert!(!h.engine.is_playing("a"));
+}
+
+#[test]
+fn missing_and_disallowed_paths_are_load_errors() {
+    let h = harness(FAST);
+    assert!(h.engine.load("a", &fixture("nope.flac")).is_err());
+    let d = tempfile::tempdir().unwrap();
+    let txt = d.path().join("x.txt");
+    std::fs::write(&txt, b"hi").unwrap();
+    assert!(h.engine.load("a", &txt).is_err());
+}
+
+#[test]
+fn commands_right_after_load_are_applied_when_load_completes() {
+    let h = harness(FAST);
+    h.engine.load_nowait("a", &fixture("seek_3s.flac"));
+    h.engine.set_volume("a", 0.25);
+    h.engine.seek("a", 2.0);
+    h.engine.play("a");
+    let evs = h.collect(0.05);
+    // Order: load completes before the queued play takes effect.
+    let load = evs
+        .iter()
+        .position(|e| matches!(e, Event::Load { .. }))
+        .expect("load event");
+    let play = evs
+        .iter()
+        .position(|e| matches!(e, Event::Play { .. }))
+        .expect("play event");
+    assert!(load < play, "{evs:?}");
+    assert!((h.engine.volume("a") - 0.25).abs() < 1e-6);
+    // It played from the seek position (1 s left), at the queued volume.
+    let mut ended = evs.iter().any(|e| matches!(e, Event::End { .. }));
+    ended |= h.wait(5.0, is_end("a")).is_some();
+    assert!(ended);
+    assert!(
+        (h.meter.active_seconds() - 1.0).abs() < 0.1,
+        "{}",
+        h.meter.active_seconds()
+    );
+    assert!(
+        h.meter.peak() <= 0.25 * 0.2,
+        "volume applied: peak {}",
+        h.meter.peak()
+    );
+}
+
+#[test]
+fn reload_on_same_voice_replaces_the_source() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    let d = h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    assert!((d - 1.0).abs() < 0.05);
+    assert_eq!(h.engine.duration("a"), d);
+}
+
+// ------------------------------------------------------------ transport
+
+#[test]
+fn play_emits_buffering_false_then_play_and_position_events_flow() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("a");
+    let evs = h.collect(0.35);
+    let seq: Vec<_> = evs
+        .iter()
+        .filter(|e| !matches!(e, Event::Position { .. }))
+        .collect();
+    assert!(
+        matches!(
+            seq[seq.len() - 2],
+            Event::Buffering {
+                buffering: false,
+                ..
+            }
+        ),
+        "{evs:?}"
+    );
+    assert!(matches!(seq[seq.len() - 1], Event::Play { .. }), "{evs:?}");
+    assert!(h.engine.is_playing("a"));
+    let p = h.engine.position("a");
+    assert!(p > 0.1 && p < 0.6, "position after ~0.35s real time: {p}");
+    // Position events at roughly 10 Hz while playing.
+    let mut n = 0;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(500) {
+        if let Ok(Event::Position { secs, .. }) = h.rx.recv_timeout(Duration::from_millis(50)) {
+            assert!(secs > 0.0);
+            n += 1;
+        }
+    }
+    assert!((3..=8).contains(&n), "{n} position events in 0.5 s");
+}
+
+#[test]
+fn pause_holds_position_and_emits_pause_once() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(300));
+    h.engine.pause("a");
+    h.engine.pause("a");
+    let p1 = h.engine.position("a");
+    std::thread::sleep(Duration::from_millis(300));
+    let p2 = h.engine.position("a");
+    assert!((p1 - p2).abs() < 0.02, "{p1} vs {p2}");
+    assert!(p1 > 0.1);
+    let pauses = h
+        .collect(0.05)
+        .iter()
+        .filter(|e| matches!(e, Event::Pause { .. }))
+        .count();
+    assert_eq!(pauses, 1);
+    assert!(!h.engine.is_playing("a"));
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        h.engine.position("a") > p2 + 0.1,
+        "resumes from where it paused"
+    );
+}
+
+#[test]
+fn stop_resets_position_and_no_end_follows() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(150));
+    h.engine.stop("a");
+    assert_eq!(h.engine.position("a"), 0.0);
+    assert!(!h.engine.is_playing("a"));
+    assert_eq!(h.ends("a", 1.4), 0, "the 1 s file would have ended by now");
+}
+
+#[test]
+fn pause_prevents_end() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(150));
+    h.engine.pause("a");
+    assert_eq!(h.ends("a", 1.4), 0);
+}
+
+#[test]
+fn unload_prevents_end_and_is_idempotent() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(150));
+    h.engine.unload("a");
+    h.engine.unload("a");
+    h.engine.unload("never-existed");
+    assert_eq!(h.ends("a", 1.4), 0);
+    assert!(!h.engine.is_loaded("a"));
+    assert_eq!(h.engine.position("a"), 0.0);
+    assert_eq!(h.engine.duration("a"), 0.0);
+}
+
+#[test]
+fn commands_on_unknown_voice_are_harmless() {
+    let h = harness(FAST);
+    h.engine.play("x");
+    h.engine.pause("x");
+    h.engine.stop("x");
+    h.engine.seek("x", 5.0);
+    h.engine.unload("x");
+    assert_eq!(h.engine.position("x"), 0.0);
+    assert!(!h.engine.is_playing("x"));
+    assert!(h.collect(0.05).is_empty());
+}
+
+#[test]
+fn end_fires_exactly_once_on_natural_end() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    assert!(!h.engine.is_playing("a"));
+    assert!((h.engine.position("a") - 1.0).abs() < 0.05);
+    assert_eq!(h.ends("a", 0.4), 0, "no second End");
+}
+
+#[test]
+fn replay_after_end_plays_again_from_zero_without_reload() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    h.meter.reset();
+    h.engine.play("a");
+    assert!(h.wait(5.0, |e| matches!(e, Event::Play { .. })).is_some());
+    assert!(h.wait(5.0, is_end("a")).is_some(), "second End");
+    assert!(
+        (h.meter.active_seconds() - 1.0).abs() < 0.1,
+        "{}",
+        h.meter.active_seconds()
+    );
+    assert!(h.engine.is_loaded("a"));
+}
+
+#[test]
+fn seek_after_end_then_play_resumes_from_there() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.seek("a", 2.5);
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    h.engine.seek("a", 1.0);
+    assert!((h.engine.position("a") - 1.0).abs() < 0.05);
+    h.meter.reset();
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    assert!(
+        (h.meter.active_seconds() - 2.0).abs() < 0.1,
+        "{}",
+        h.meter.active_seconds()
+    );
+}
+
+// -------------------------------------------------------------- volume
+
+#[test]
+fn volume_set_before_load_is_applied_after_load() {
+    let h = harness(FAST);
+    h.engine.set_volume("a", 0.5);
+    assert!((h.engine.volume("a") - 0.5).abs() < 1e-6);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    assert!((h.engine.volume("a") - 0.5).abs() < 1e-6);
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    let half = h.meter.peak();
+
+    let h2 = harness(FAST);
+    h2.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h2.engine.play("a");
+    assert!(h2.wait(5.0, is_end("a")).is_some());
+    let full = h2.meter.peak();
+    assert!(full > 0.05, "fixture should be audible at volume 1: {full}");
+    assert!((half / full - 0.5).abs() < 0.05, "{half} vs {full}");
+}
+
+#[test]
+fn volume_zero_is_silent() {
+    let h = harness(FAST);
+    h.engine.set_volume("a", 0.0);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    assert_eq!(h.meter.peak(), 0.0);
+}
+
+#[test]
+fn volume_reflects_in_flight_fade() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.fade("a", 0.0, 1.0, 1000);
+    std::thread::sleep(Duration::from_millis(400));
+    let v = h.engine.volume("a");
+    assert!(v > 0.25 && v < 0.6, "mid-fade volume {v}");
+    let v2 = h.engine.volume("a");
+    assert!(v2 >= v, "monotonic ramp");
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(h.engine.volume("a"), 1.0);
+}
+
+#[test]
+fn set_volume_during_fade_wins() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.fade("a", 0.0, 1.0, 600);
+    std::thread::sleep(Duration::from_millis(100));
+    h.engine.set_volume("a", 0.3);
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        (h.engine.volume("a") - 0.3).abs() < 1e-6,
+        "fade must not resume"
+    );
+}
+
+#[test]
+fn new_fade_replaces_running_fade() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.fade("a", 0.0, 1.0, 5000);
+    std::thread::sleep(Duration::from_millis(100));
+    h.engine.fade("a", 0.8, 0.2, 300);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!((h.engine.volume("a") - 0.2).abs() < 1e-6);
+}
+
+#[test]
+fn pause_snaps_fade_to_target() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("a");
+    h.engine.fade("a", 1.0, 0.0, 5000);
+    std::thread::sleep(Duration::from_millis(100));
+    h.engine.pause("a");
+    assert_eq!(h.engine.volume("a"), 0.0);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(h.engine.volume("a"), 0.0, "no fade left running");
+}
+
+#[test]
+fn zero_length_fade_is_a_set() {
+    let h = harness(FAST);
+    h.engine.fade("a", 1.0, 0.4, 0);
+    assert!((h.engine.volume("a") - 0.4).abs() < 1e-6);
+}
+
+// ---------------------------------------------------------------- seek
+
+#[test]
+fn seek_lands_where_decoding_resumes() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.seek("a", 2.0);
+    h.engine.play("a");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    let heard = h.meter.active_seconds();
+    assert!(
+        (heard - 1.0).abs() <= 0.05,
+        "heard {heard}s after seeking to 2.0 of 3.0"
+    );
+}
+
+#[test]
+fn seek_against_a_stalled_output_times_out_with_an_event() {
+    let out = NullOutput::new(0.0); // never pulls: nobody can perform the seek
+    let (engine, rx) =
+        Engine::with_seek_timeout(Box::new(out), Duration::from_millis(150)).unwrap();
+    engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    let t0 = Instant::now();
+    engine.seek("a", 1.0);
+    let _ = engine.position("a"); // control thread is responsive again
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "control thread must not hang"
+    );
+    let err = rx
+        .try_iter()
+        .find(|e| matches!(e, Event::PlayError { .. }))
+        .expect("PlayError event for the timed-out seek");
+    assert!(matches!(err, Event::PlayError { voice, .. } if voice == "a"));
+    assert_eq!(engine.position("a"), 0.0, "stale seek withdrawn");
+}
+
+// ------------------------------------------------------- multiple voices
+
+#[test]
+fn two_voices_are_mixed_together() {
+    let single = harness(FAST);
+    single
+        .engine
+        .load("a", &fixture("tone_16_44.flac"))
+        .unwrap();
+    single.engine.play("a");
+    assert!(single.wait(5.0, is_end("a")).is_some());
+    let one = single.meter.peak();
+
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.load("b", &fixture("tone_16_44.flac")).unwrap();
+    // Start both before the output pulls anything audible: pause-then-play is
+    // not needed, play is issued back to back.
+    h.engine.play("a");
+    h.engine.play("b");
+    assert!(h.wait(5.0, is_end("a")).is_some());
+    assert!(h.wait(5.0, is_end("b")).is_some());
+    let two = h.meter.peak();
+    assert!(
+        two > one * 1.5,
+        "mixed peak {two} should exceed single {one}"
+    );
+}
+
+#[test]
+fn voices_are_independent() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.load("b", &fixture("tone_16_44.flac")).unwrap();
+    h.engine.set_volume("a", 0.2);
+    h.engine.play("a");
+    h.engine.play("b");
+    std::thread::sleep(Duration::from_millis(200));
+    h.engine.pause("b");
+    assert!(h.engine.is_playing("a"));
+    assert!(!h.engine.is_playing("b"));
+    assert_eq!(h.engine.volume("b"), 1.0);
+    assert!((h.engine.volume("a") - 0.2).abs() < 1e-6);
+    h.engine.unload("b");
+    assert!(h.engine.is_playing("a"), "unloading b leaves a alone");
+}
+
+// ------------------------------------------------- review-round tests
+
+/// Seconds of tone heard after seeking into `step_3s.flac` (2 s silence, then 1 s tone)
+/// and playing to the end: measured from decoded audio, not from `position()`.
+fn heard_after_seek(h: &H, target: f64) -> f64 {
+    h.engine.seek("a", target);
+    h.meter.reset();
+    h.engine.play("a");
+    assert!(h.wait(10.0, is_end("a")).is_some());
+    h.meter.active_seconds()
+}
+
+#[test]
+fn seek_lands_within_50ms_measured_from_decoded_audio() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("step_3s.flac")).unwrap();
+    for (target, expect) in [(2.5, 0.5), (2.1, 0.9), (0.5, 1.0), (2.8, 0.2)] {
+        let heard = heard_after_seek(&h, target);
+        assert!(
+            (heard - expect).abs() <= 0.05,
+            "seek {target}: heard {heard}, want {expect}"
+        );
+        let p = h.engine.position("a");
+        assert!((p - 3.0).abs() <= 0.05, "{p}");
+    }
+}
+
+#[test]
+fn seek_during_playback_lands_in_decoded_audio() {
+    let h = harness(5.0);
+    h.engine.load("a", &fixture("step_3s.flac")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(40)); // ~0.2 s of audio
+    h.engine.seek("a", 2.4);
+    h.meter.reset();
+    assert!(h.wait(10.0, is_end("a")).is_some());
+    let heard = h.meter.active_seconds();
+    assert!((heard - 0.6).abs() <= 0.1, "{heard}");
+}
+
+#[test]
+fn seek_is_clamped_to_the_file_without_errors() {
+    let h = harness(FAST);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.seek("a", 99.0);
+    assert!(h.engine.position("a") <= h.engine.duration("a") + 1e-9);
+    h.engine.seek("a", -4.0);
+    assert_eq!(h.engine.position("a"), 0.0);
+    h.engine.seek("a", f64::NAN);
+    assert_eq!(h.engine.position("a"), 0.0);
+    let evs = h.collect(0.1);
+    assert!(
+        !evs.iter().any(|e| matches!(e, Event::PlayError { .. })),
+        "{evs:?}"
+    );
+}
+
+#[test]
+fn fade_out_attenuates_the_mix_mid_ramp() {
+    let h = harness(REAL);
+    h.engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("a");
+    h.engine.fade("a", 1.0, 0.0, 800);
+    std::thread::sleep(Duration::from_millis(60));
+    h.meter.reset();
+    std::thread::sleep(Duration::from_millis(100));
+    let early = h.meter.peak();
+    std::thread::sleep(Duration::from_millis(450));
+    h.meter.reset();
+    std::thread::sleep(Duration::from_millis(100));
+    let late = h.meter.peak();
+    assert!(
+        early > 0.08,
+        "start of the ramp is near full level: {early}"
+    );
+    assert!(
+        late < early * 0.4,
+        "end of the ramp is much quieter: {late} vs {early}"
+    );
+}
+
+#[test]
+fn play_after_stop_starts_from_zero() {
+    let h = harness(5.0);
+    h.engine.load("a", &fixture("step_3s.flac")).unwrap();
+    h.engine.seek("a", 2.2);
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(40)); // ~0.2 s: position ~2.4
+    h.engine.stop("a");
+    assert_eq!(h.engine.position("a"), 0.0);
+    h.meter.reset();
+    h.engine.play("a");
+    assert!(h.wait(10.0, is_end("a")).is_some());
+    let heard = h.meter.active_seconds();
+    assert!(
+        (heard - 1.0).abs() <= 0.06,
+        "whole tone heard after restart from 0: {heard}"
+    );
+}
+
+/// Deterministic xorshift so a failure reproduces.
+fn rng(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+#[test]
+fn channels_never_swap_across_pause_resume_seek() {
+    // L = 440 Hz tone, R = digital silence. A one-sample slip would leak the tone into R.
+    let h = harness(20.0);
+    h.engine.load("a", &fixture("lr_3s.flac")).unwrap();
+    let mut seed = 0x9E3779B97F4A7C15;
+    h.engine.play("a");
+    for _ in 0..300 {
+        match rng(&mut seed) % 4 {
+            0 => h.engine.pause("a"),
+            1 => h.engine.play("a"),
+            2 => h.engine.seek("a", (rng(&mut seed) % 2000) as f64 / 1000.0),
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_micros(rng(&mut seed) % 3000));
+    }
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(h.meter.peak_channel(0) > 0.05, "left carries the tone");
+    assert_eq!(h.meter.peak_channel(1), 0.0, "right must stay silent");
+}
+
+#[test]
+fn seek_posted_around_a_natural_end_neither_stalls_nor_errors() {
+    let h = harness(20.0);
+    for i in 0..15u32 {
+        h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+        h.engine.seek("a", 0.9);
+        h.engine.play("a");
+        std::thread::sleep(Duration::from_millis(u64::from(i % 5) * 2));
+        let t0 = Instant::now();
+        h.engine.seek("a", 0.5);
+        let _ = h.engine.position("a");
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "seek stalled the control thread"
+        );
+        h.engine.play("a"); // no-op unless it ended meanwhile
+        assert!(
+            h.wait(5.0, is_end("a")).is_some(),
+            "iteration {i}: still plays through to End"
+        );
+    }
+    let evs = h.collect(0.1);
+    assert!(
+        !evs.iter().any(|e| matches!(e, Event::PlayError { .. })),
+        "{evs:?}"
+    );
+}
+
+#[test]
+fn pause_racing_a_natural_end_yields_exactly_one_end() {
+    let h = harness(5.0);
+    for i in 0..30u64 {
+        h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
+        h.engine.seek("a", 0.95);
+        let _ = h.collect(0.0);
+        h.engine.play("a");
+        std::thread::sleep(Duration::from_micros(2000 + i * 400));
+        h.engine.pause("a");
+        let evs = h.collect(0.15);
+        let ends = evs
+            .iter()
+            .filter(|e| matches!(e, Event::End { .. }))
+            .count();
+        if ends == 0 {
+            // pause won: resuming plays to a single End
+            h.engine.play("a");
+            assert!(
+                h.wait(5.0, is_end("a")).is_some(),
+                "iteration {i}: resume must reach End"
+            );
+            assert_eq!(h.ends("a", 0.2), 0);
+        } else {
+            assert_eq!(ends, 1, "iteration {i}: {evs:?}");
+            assert!(!h.engine.is_playing("a"));
+        }
+    }
+}
+
+#[test]
+fn non_finite_volumes_become_silence() {
+    let h = harness(FAST);
+    h.engine.set_volume("a", f32::NAN);
+    assert_eq!(h.engine.volume("a"), 0.0);
+    h.engine.set_volume("a", f32::INFINITY);
+    assert_eq!(h.engine.volume("a"), 0.0);
+    h.engine.fade("a", f32::NAN, f32::NEG_INFINITY, 0);
+    assert_eq!(h.engine.volume("a"), 0.0);
+    h.engine.fade("a", f32::NAN, 0.5, 5000);
+    let v = h.engine.volume("a");
+    assert!(v.is_finite() && (0.0..=0.5).contains(&v), "{v}");
+}
+
+#[test]
+fn device_failure_reports_play_errors_and_refuses_new_loads() {
+    let out = NullOutput::new(REAL);
+    let fail = out.failure_switch();
+    let (engine, rx) = Engine::new(Box::new(out)).unwrap();
+    engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    engine.load("b", &fixture("seek_3s.flac")).unwrap();
+    engine.play("a");
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut errored = Vec::new();
+    while Instant::now() < deadline && errored.is_empty() {
+        if let Ok(Event::PlayError { voice, .. }) = rx.recv_timeout(Duration::from_millis(50)) {
+            errored.push(voice);
+        }
+    }
+    assert_eq!(
+        errored,
+        vec!["a".to_string()],
+        "only the playing voice reports"
+    );
+    assert!(!engine.is_playing("a"));
+    let err = engine.load("c", &fixture("tone_16_44.flac")).unwrap_err();
+    assert!(err.to_string().contains("output"), "{err}");
+}
