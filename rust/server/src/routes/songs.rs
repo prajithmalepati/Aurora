@@ -70,6 +70,29 @@ pub async fn get_song(
     }
 }
 
+const MAX_BY_IDS: usize = 5000;
+
+#[derive(Deserialize)]
+pub struct ByIdsBody {
+    pub ids: Vec<i64>,
+}
+
+/// POST /api/songs/by-ids — songs for the given ids, in the requested order.
+/// Unknown ids are skipped.
+pub async fn songs_by_ids(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ByIdsBody>,
+) -> Response {
+    if body.ids.len() > MAX_BY_IDS {
+        return envelope::bad_request("Too many ids (max 5000)").into_response();
+    }
+    let conn = state.conn.lock().await;
+    match aurora_core::db::queries::get_songs_by_ids(&conn, &body.ids) {
+        Ok(songs) => envelope::ok(Value::Array(songs), "ok").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CreateSong {
     pub title: String,

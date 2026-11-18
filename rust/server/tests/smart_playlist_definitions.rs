@@ -262,23 +262,19 @@ async fn get_smart_playlist_manual_returns_404() {
 }
 
 #[tokio::test]
-async fn legacy_playlists_have_no_query_field() {
+async fn legacy_playlists_exclude_smart_playlists() {
     let app = build_app();
     // Create a smart playlist
     let body = serde_json::json!({"name": "Smart One", "query": "rock"});
     let (s, _) = send(&app, post_json("/api/smart-playlists", &body)).await;
     assert_eq!(s, 201);
 
-    // GET legacy /api/playlists — the item must NOT have a "query" field
+    // GET legacy /api/playlists — smart playlist must be absent
     let (status, resp) = send(&app, get("/api/playlists")).await;
     assert_eq!(status, 200);
     let v: Value = serde_json::from_str(&resp).unwrap();
     let list = v["data"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert!(
-        list[0].get("query").is_none(),
-        "legacy playlist response must not contain 'query' field"
-    );
+    assert_eq!(list.len(), 0, "smart playlists must not appear in the manual playlist list");
 }
 
 // ── Slice 4: Update ──────────────────────────────────────────────────

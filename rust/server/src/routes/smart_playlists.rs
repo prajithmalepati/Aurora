@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
+use aurora_core::db::queries::PlaylistError;
 use crate::AppState;
 use super::envelope;
 
@@ -55,19 +56,14 @@ pub async fn create_smart_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg == "empty_name" {
-                envelope::unprocessable("Name cannot be empty").into_response()
-            } else if msg.starts_with("invalid_query:") {
-                let detail = msg.strip_prefix("invalid_query: ").unwrap_or(&msg);
-                envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
-            } else if msg == "duplicate_name" {
-                envelope::conflict("A playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::EmptyName) => envelope::unprocessable("Name cannot be empty").into_response(),
+        Err(PlaylistError::InvalidQuery(detail)) => {
+            envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
         }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("A playlist with this name already exists").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -124,15 +120,14 @@ pub async fn update_smart_playlist(
             }
         }
         Ok(false) => envelope::not_found("Smart playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.starts_with("invalid_query:") {
-                let detail = msg.strip_prefix("invalid_query: ").unwrap_or(&msg);
-                envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::EmptyName) => envelope::bad_request("Name cannot be empty").into_response(),
+        Err(PlaylistError::InvalidQuery(detail)) => {
+            envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
         }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("A playlist with this name already exists").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -145,14 +140,10 @@ pub async fn delete_smart_playlist(
     match aurora_core::db::queries::delete_smart_playlist(&conn, playlist_id) {
         Ok(true) => envelope::ok(serde_json::json!({"deleted": true}), "deleted").into_response(),
         Ok(false) => envelope::not_found("Smart playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg == "manual_playlist" {
-                envelope::not_found("Cannot delete a manual playlist via smart playlist endpoint").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsManual) => {
+            envelope::not_found("Cannot delete a manual playlist via smart playlist endpoint").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 

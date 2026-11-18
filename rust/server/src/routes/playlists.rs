@@ -13,6 +13,7 @@ use image::ImageFormat;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use aurora_core::db::queries::PlaylistError;
 use crate::AppState;
 use super::envelope;
 
@@ -130,14 +131,10 @@ pub async fn create_playlist(
             });
             (StatusCode::CREATED, envelope::ok(data, "Playlist created successfully")).into_response()
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("duplicate_name") {
-                envelope::conflict("playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("playlist with this name already exists").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -209,16 +206,15 @@ pub async fn update_playlist(
             }
         }
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("duplicate_name") {
-                envelope::conflict("playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => envelope::conflict(SMART_VIA_MANUAL_API).into_response(),
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("playlist with this name already exists").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
+
+const SMART_VIA_MANUAL_API: &str = "Cannot modify a smart playlist through the playlists endpoint";
 
 /// DELETE /api/playlists/{id} — delete a playlist.
 pub async fn delete_playlist(
@@ -229,6 +225,7 @@ pub async fn delete_playlist(
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
         Ok(true) => envelope::ok(Value::Null, "Playlist deleted successfully").into_response(),
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::IsSmart) => envelope::conflict(SMART_VIA_MANUAL_API).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
@@ -256,20 +253,13 @@ pub async fn add_song_to_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("song_not_found") {
-                envelope::not_found("Song not found").into_response()
-            } else if msg.contains("duplicate") {
-                envelope::conflict("Song already in playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::SongNotFound) => envelope::not_found("Song not found").into_response(),
+        Err(PlaylistError::DuplicateSong) => envelope::conflict("Song already in playlist").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -287,20 +277,13 @@ pub async fn remove_song_from_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("song_not_found") {
-                envelope::not_found("Song not found").into_response()
-            } else if msg.contains("not_in_playlist") {
-                envelope::not_found("Song not in playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::SongNotFound) => envelope::not_found("Song not found").into_response(),
+        Err(PlaylistError::NotInPlaylist) => envelope::not_found("Song not in playlist").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -324,18 +307,14 @@ pub async fn reorder_playlist_songs(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("id_mismatch") {
-                envelope::bad_request("song_ids doesn't match the actual songs in the playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::IdMismatch) => {
+            envelope::bad_request("song_ids doesn't match the actual songs in the playlist").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -358,18 +337,14 @@ pub async fn update_song_timing(
         Ok((start, end)) => {
             envelope::ok(serde_json::json!({"start_time_ms": start, "end_time_ms": end}), "ok").into_response()
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("not_in_playlist") {
-                envelope::not_found("Song not in playlist").into_response()
-            } else if msg.contains("invalid_timing") {
-                envelope::unprocessable("start_time_ms must be less than end_time_ms").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotInPlaylist) => envelope::not_found("Song not in playlist").into_response(),
+        Err(PlaylistError::InvalidTiming) => {
+            envelope::unprocessable("start_time_ms must be less than end_time_ms").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
