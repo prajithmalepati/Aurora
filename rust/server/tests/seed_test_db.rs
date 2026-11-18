@@ -2,6 +2,8 @@
 //!
 //! These tests build the binary with `cargo build` and then execute the resulting artifact directly.
 //! They validate safety checks (path validation, arg rejection) and the seeded fixture contract.
+//! A focused filter integration test verifies that `filter_songs` returns correct results
+//! against the seeded data, exercising the Q9 filter-engine edge cases.
 
 use std::process::Command;
 
@@ -39,6 +41,18 @@ fn run_seed(args: &[&str]) -> (bool, String, String) {
     )
 }
 
+/// Helper: seed a fresh temp DB and return the path. Panics on failure.
+fn seed_fresh_db() -> std::path::PathBuf {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("test-fixture.db");
+    let db_str = db_path.to_str().expect("path str");
+    let (success, stdout, stderr) = run_seed(&["--db", db_str]);
+    assert!(success, "seed_test_db failed.\nstdout: {stdout}\nstderr: {stderr}");
+    // Leak the dir so the DB file persists for the caller
+    let _ = dir.keep();
+    db_path
+}
+
 // ── Test 1: Happy path — fresh temp DB gets seeded correctly ────────────
 
 #[test]
@@ -52,28 +66,41 @@ fn seed_fresh_temp_db_succeeds() {
 
     // Verify counts and user_version via sqlite3
     let tag_count: i64 = query_scalar(&db_path, "SELECT COUNT(*) FROM tags");
-    assert_eq!(tag_count, 5, "expected 5 tags");
+    assert_eq!(tag_count, 12, "expected 12 tags");
 
     let song_count: i64 = query_scalar(&db_path, "SELECT COUNT(*) FROM songs");
-    assert_eq!(song_count, 4, "expected 4 songs");
+    assert_eq!(song_count, 12, "expected 12 songs");
 
     let pl_count: i64 = query_scalar(&db_path, "SELECT COUNT(*) FROM playlists");
-    assert_eq!(pl_count, 2, "expected 2 playlists");
+    assert_eq!(pl_count, 3, "expected 3 playlists");
 
     let uv: i64 = query_scalar(&db_path, "PRAGMA user_version");
     assert_eq!(uv, 5, "expected user_version = 5");
 
-    // Verify specific tag names
+    // Verify specific tag names (sorted)
     let tags: Vec<String> = query_column(&db_path, "SELECT name FROM tags ORDER BY name");
-    assert_eq!(tags, vec!["anime", "chill", "fast", "jazz", "rock"]);
+    assert_eq!(
+        tags,
+        vec![
+            "anime", "chill", "easy listening", "fast", "focus", "gym",
+            "hip hop", "jazz", "live", "lo-fi", "rock", "sleep"
+        ]
+    );
 
-    // Verify specific song titles
+    // Verify specific song titles (sorted)
     let songs: Vec<String> = query_column(&db_path, "SELECT title FROM songs ORDER BY title");
-    assert_eq!(songs, vec!["Autumn Leaves", "Highway Star", "So What", "Unravel"]);
+    assert_eq!(
+        songs,
+        vec![
+            "99 Problems", "Autumn Leaves", "Bohemian Rhapsody", "Gymnopédie No.1",
+            "Highway Star", "Live and Let Die", "Lose Yourself", "Midnight City",
+            "So What", "Unravel", "Untitled", "Weightless"
+        ]
+    );
 
-    // Verify specific playlist names
+    // Verify specific playlist names (sorted)
     let pls: Vec<String> = query_column(&db_path, "SELECT name FROM playlists ORDER BY name");
-    assert_eq!(pls, vec!["Jazz Standards", "Rock Classics"]);
+    assert_eq!(pls, vec!["Focus & Study", "Jazz Standards", "Rock Classics"]);
 
     // Verify tag assignments: Highway Star should have rock + fast
     let hs_tags: Vec<String> = query_column(
@@ -90,6 +117,29 @@ fn seed_fresh_temp_db_succeeds() {
          JOIN playlists p ON ps.playlist_id = p.id WHERE p.name = 'Jazz Standards' ORDER BY s.title",
     );
     assert_eq!(js_songs, vec!["Autumn Leaves", "So What"]);
+
+    // Verify multi-word tag assignment: Gymnopédie has "easy listening" + chill
+    let gn_tags: Vec<String> = query_column(
+        &db_path,
+        "SELECT t.name FROM tags t JOIN song_tags st ON t.id = st.tag_id \
+         JOIN songs s ON st.song_id = s.id WHERE s.title = 'Gymnopédie No.1' ORDER BY t.name",
+    );
+    assert_eq!(gn_tags, vec!["chill", "easy listening"]);
+
+    // Verify tagless song: Untitled has zero tags
+    let ut_tag_count: i64 = query_scalar(
+        &db_path,
+        "SELECT COUNT(*) FROM song_tags st JOIN songs s ON st.song_id = s.id WHERE s.title = 'Untitled'",
+    );
+    assert_eq!(ut_tag_count, 0, "Untitled should have zero tags");
+
+    // Verify hyphenated tag: Midnight City has "lo-fi"
+    let mc_tags: Vec<String> = query_column(
+        &db_path,
+        "SELECT t.name FROM tags t JOIN song_tags st ON t.id = st.tag_id \
+         JOIN songs s ON st.song_id = s.id WHERE s.title = 'Midnight City' ORDER BY t.name",
+    );
+    assert_eq!(mc_tags, vec!["chill", "lo-fi"]);
 }
 
 // ── Test 2: Existing file is rejected and remains unmodified ────────────
@@ -154,6 +204,161 @@ fn seed_rejects_missing_args() {
         stderr.contains("--db") || stderr.contains("Usage"),
         "stderr should mention --db or usage: {stderr}"
     );
+}
+
+// ── Test 5: Filter integration — filter_songs against seeded data ───────
+//
+// Exercises the Q9 filter-engine edge cases using the real Rust engine
+// against the expanded seed dataset. Verifies boolean AND, OR, NOT,
+// parenthesized groups, multi-word tags, hyphenated tags, tagless songs,
+// and playlist-derived tags.
+
+#[test]
+fn filter_songs_returns_correct_results() {
+    let db_path = seed_fresh_db();
+    let conn = rusqlite::Connection::open(&db_path).expect("open db for filter test");
+
+    // Helper: run filter_songs and extract sorted titles
+    let filter_titles = |query: &str| -> Vec<String> {
+        let results = aurora_core::db::queries::filter_songs(&conn, query)
+            .unwrap_or_else(|e| panic!("filter_songs({query:?}) failed: {e}"));
+        let mut titles: Vec<String> = results
+            .iter()
+            .map(|v| {
+                v.get("title")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    // ── Bare tag match ──────────────────────────────────────────────────
+    // "fast" matches only Highway Star (tag: fast)
+    assert_eq!(filter_titles("fast"), vec!["Highway Star"]);
+
+    // ── Quoted tag match (double quotes) ────────────────────────────────
+    assert_eq!(filter_titles("\"fast\""), vec!["Highway Star"]);
+
+    // ── Quoted tag match (single quotes) ────────────────────────────────
+    assert_eq!(filter_titles("'fast'"), vec!["Highway Star"]);
+
+    // ── Multi-word tag via quotes ───────────────────────────────────────
+    assert_eq!(
+        filter_titles("\"easy listening\""),
+        vec!["Gymnopédie No.1"]
+    );
+
+    // ── Hyphenated tag ──────────────────────────────────────────────────
+    assert_eq!(filter_titles("\"lo-fi\""), vec!["Midnight City"]);
+
+    // ── Case-insensitive match ──────────────────────────────────────────
+    assert_eq!(filter_titles("FAST"), vec!["Highway Star"]);
+    assert_eq!(filter_titles("Rock"), vec![
+        "Bohemian Rhapsody", "Highway Star", "Live and Let Die", "Lose Yourself", "Unravel"
+    ]);
+
+    // ── Boolean AND ─────────────────────────────────────────────────────
+    // "rock" AND "fast" — only Highway Star has both
+    assert_eq!(
+        filter_titles("\"rock\" AND \"fast\""),
+        vec!["Highway Star"]
+    );
+
+    // "chill" AND "jazz" — only Autumn Leaves has both
+    assert_eq!(
+        filter_titles("\"chill\" AND \"jazz\""),
+        vec!["Autumn Leaves"]
+    );
+
+    // "rock" AND "anime" — only Unravel has both
+    assert_eq!(
+        filter_titles("\"rock\" AND \"anime\""),
+        vec!["Unravel"]
+    );
+
+    // "chill" AND "focus" AND "sleep" — only Weightless has all three
+    assert_eq!(
+        filter_titles("\"chill\" AND \"focus\" AND \"sleep\""),
+        vec!["Weightless"]
+    );
+
+    // ── Boolean OR ──────────────────────────────────────────────────────
+    // "anime" OR "fast" — Highway Star (fast) + Unravel (anime)
+    assert_eq!(
+        filter_titles("\"anime\" OR \"fast\""),
+        vec!["Highway Star", "Unravel"]
+    );
+
+    // ── Boolean NOT ─────────────────────────────────────────────────────
+    // NOT "rock" — all songs that do NOT have rock tag
+    let not_rock = filter_titles("NOT \"rock\"");
+    assert!(!not_rock.contains(&"Highway Star".to_string()));
+    assert!(!not_rock.contains(&"Unravel".to_string()));
+    assert!(!not_rock.contains(&"Bohemian Rhapsody".to_string()));
+    assert!(not_rock.contains(&"Autumn Leaves".to_string()));
+    assert!(not_rock.contains(&"Untitled".to_string())); // tagless song included by NOT
+
+    // ── AND NOT ─────────────────────────────────────────────────────────
+    // "rock" AND NOT "fast" — rock songs without fast tag
+    assert_eq!(
+        filter_titles("\"rock\" AND NOT \"fast\""),
+        vec!["Bohemian Rhapsody", "Live and Let Die", "Lose Yourself", "Unravel"]
+    );
+
+    // ── Parenthesized groups ────────────────────────────────────────────
+    // NOT ("rock" OR "jazz") — excludes all songs with rock or jazz
+    let not_rock_or_jazz = filter_titles("NOT (\"rock\" OR \"jazz\")");
+    assert!(!not_rock_or_jazz.contains(&"Highway Star".to_string()));
+    assert!(!not_rock_or_jazz.contains(&"Autumn Leaves".to_string()));
+    assert!(!not_rock_or_jazz.contains(&"Unravel".to_string()));
+    assert!(!not_rock_or_jazz.contains(&"So What".to_string()));
+    assert!(not_rock_or_jazz.contains(&"Weightless".to_string()));
+    assert!(not_rock_or_jazz.contains(&"Untitled".to_string()));
+    assert!(not_rock_or_jazz.contains(&"Midnight City".to_string()));
+
+    // (a OR b) AND (c OR d)
+    // ("rock" OR "jazz") AND ("fast" OR "chill")
+    // rock ∪ jazz = {Highway Star, Unravel, Bohemian Rhapsody, Live and Let Die, Lose Yourself, Autumn Leaves, So What}
+    // fast ∪ chill = {Highway Star, Autumn Leaves, Gymnopédie, Weightless, Midnight City}
+    // intersection = {Highway Star, Autumn Leaves}
+    assert_eq!(
+        filter_titles("(\"rock\" OR \"jazz\") AND (\"fast\" OR \"chill\")"),
+        vec!["Autumn Leaves", "Highway Star"]
+    );
+
+    // ── Tilde NOT operator ──────────────────────────────────────────────
+    // "rock" & ~"fast" — equivalent to "rock" AND NOT "fast"
+    assert_eq!(
+        filter_titles("\"rock\" & ~\"fast\""),
+        vec!["Bohemian Rhapsody", "Live and Let Die", "Lose Yourself", "Unravel"]
+    );
+
+    // ── Tagless song behavior ───────────────────────────────────────────
+    // A positive filter must exclude the tagless song
+    assert!(!filter_titles("\"chill\"").contains(&"Untitled".to_string()));
+    // NOT on everything should include the tagless song
+    assert!(filter_titles("NOT \"rock\"").contains(&"Untitled".to_string()));
+
+    // ── Playlist-derived tag (via build_tag_set) ────────────────────────
+    // Playlists contribute their names as tags. "Rock Classics" is a playlist
+    // containing Highway Star and Bohemian Rhapsody. The filter engine's
+    // build_tag_set includes playlist names, so a song in "Rock Classics"
+    // should match a filter for that playlist name (quoted, since it has a space).
+    let rock_classics = filter_titles("\"rock classics\"");
+    assert!(rock_classics.contains(&"Highway Star".to_string()));
+    assert!(rock_classics.contains(&"Bohemian Rhapsody".to_string()));
+
+    // "Focus & Study" playlist → Weightless + Gymnopédie
+    // The & inside quotes is literal, not an operator
+    let focus_study = filter_titles("\"focus & study\"");
+    assert!(focus_study.contains(&"Weightless".to_string()));
+    assert!(focus_study.contains(&"Gymnopédie No.1".to_string()));
+
+    // Cleanup
+    let _ = std::fs::remove_file(&db_path);
 }
 
 // ── Helpers: thin rusqlite wrappers for test assertions ──────────────────
