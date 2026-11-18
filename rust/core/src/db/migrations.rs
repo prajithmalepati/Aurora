@@ -1,9 +1,15 @@
-//! Schema + migration ladder — ported 1:1 from backend/app/database.py.
+//! Schema + migration ladder. Versions 1–5 were ported 1:1 from
+//! backend/app/database.py; from version 6 the Rust ladder is the only one
+//! (the Python backend is a retired reference).
 //!
-//! INIT_SQL creates all tables with ALL columns (the final state).
+//! INIT_SQL creates all tables with ALL columns (the final state). It runs on
+//! every open, BEFORE the ladder, so it must never reference a column that an
+//! older database lacks (indexes on new columns belong in the ladder only).
 //! MIGRATIONS is the forward-only ladder stamped via PRAGMA user_version.
 //! A fresh DB (user_version=0) runs all migrations, catching "duplicate column"
-//! errors from columns already created by INIT_SQL — matching Python behavior exactly.
+//! errors from columns already created by INIT_SQL.
+//! Migrations from version 6 on run inside one transaction together with
+//! their version stamp, so a failure leaves the previous version intact.
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -52,7 +58,14 @@ CREATE TABLE IF NOT EXISTS songs (
     featured_artists        TEXT,
     stream_url              TEXT,
     stream_url_expires_at   TEXT,
-    artwork_url             TEXT
+    artwork_url             TEXT,
+    year                    INTEGER,
+    genre                   TEXT,
+    track_number            INTEGER,
+    disc_number             INTEGER,
+    album_artist            TEXT,
+    missing_since           TEXT,
+    metadata_version        INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS playlists (
@@ -223,36 +236,70 @@ const MIGRATIONS: &[Migration] = &[
         stmts: &[
             "ALTER TABLE addons ADD COLUMN last_fail_at TEXT",
         ],
+    },    // Version 6 (v2.1): song metadata for field queries, missing-file marker,
+    // play events under the listen threshold, scrobble queue, lyrics cache.
+    // Play counts restart: counts recorded at play start are reset once.
+    // Every statement must be safe on a fresh DB that INIT_SQL just created.
+    Migration {
+        version: 6,
+        stmts: &[
+            "ALTER TABLE songs ADD COLUMN year INTEGER",
+            "ALTER TABLE songs ADD COLUMN genre TEXT",
+            "ALTER TABLE songs ADD COLUMN track_number INTEGER",
+            "ALTER TABLE songs ADD COLUMN disc_number INTEGER",
+            "ALTER TABLE songs ADD COLUMN album_artist TEXT",
+            "ALTER TABLE songs ADD COLUMN missing_since TEXT",
+            "ALTER TABLE songs ADD COLUMN metadata_version INTEGER NOT NULL DEFAULT 0",
+            "UPDATE aurora_ext SET play_count = 0, last_played_at = NULL",
+            "CREATE TABLE IF NOT EXISTS play_events (
+                id          INTEGER PRIMARY KEY,
+                song_id     INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                started_at  INTEGER NOT NULL,
+                listened_ms INTEGER NOT NULL,
+                source      TEXT,
+                UNIQUE(song_id, started_at)
+            )",
+            "CREATE TABLE IF NOT EXISTS scrobble_queue (
+                id            INTEGER PRIMARY KEY,
+                play_event_id INTEGER NOT NULL REFERENCES play_events(id) ON DELETE CASCADE,
+                provider      TEXT NOT NULL,
+                title         TEXT NOT NULL,
+                artist        TEXT NOT NULL,
+                album         TEXT,
+                duration_s    INTEGER,
+                state         TEXT NOT NULL,
+                attempts      INTEGER NOT NULL DEFAULT 0,
+                next_retry_at INTEGER,
+                last_error    TEXT,
+                UNIQUE(play_event_id, provider)
+            )",
+            "CREATE TABLE IF NOT EXISTS lyrics_cache (
+                song_id    INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+                source     TEXT NOT NULL,
+                synced     TEXT,
+                plain      TEXT,
+                fetched_at INTEGER NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_play_events_started_at ON play_events(started_at)",
+            "CREATE INDEX IF NOT EXISTS idx_scrobble_queue_state_retry ON scrobble_queue(state, next_retry_at)",
+            "CREATE INDEX IF NOT EXISTS idx_songs_missing_since ON songs(missing_since)",
+            "CREATE INDEX IF NOT EXISTS idx_songs_year ON songs(year)",
+            "CREATE INDEX IF NOT EXISTS idx_songs_genre ON songs(genre)",
+        ],
     },
 ];
 
-/// Run the PRAGMA user_version migration ladder.
-/// Matches Python `_run_migrations()` exactly.
-pub fn run_migrations(conn: &Connection) -> Result<()> {
-    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+/// First version applied atomically (statements + stamp in one transaction).
+const FIRST_TRANSACTIONAL_VERSION: i64 = 6;
 
-    if current == 0 {
-        // Either a fresh database or one created before versioning existed.
-        // INIT_SQL already created all columns, so just stamp version 1.
-        // If any column already exists (pre-existing DB), the ADD COLUMN
-        // in the migration will fail — that's expected and safe to ignore
-        // (duplicate column error).
-        for m in MIGRATIONS {
-            for stmt in m.stmts {
-                match conn.execute_batch(stmt) {
-                    Ok(_) => {}
-                    Err(e) => {
-                        let msg = e.to_string();
-                         if !msg.contains("duplicate column") {
-                             return Err(e.into());
-                         }
-                    }
-                }
-            }
-            conn.pragma_update(None, "user_version", m.version)?;
-        }
-        return Ok(());
-    }
+/// Run the PRAGMA user_version migration ladder up to CURRENT_VERSION.
+pub fn run_migrations(conn: &Connection) -> Result<()> {
+    run_migrations_to(conn, CURRENT_VERSION)
+}
+
+/// Run the ladder up to `target` (tests build legacy databases with this).
+fn run_migrations_to(conn: &Connection, target: i64) -> Result<()> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
     if current > CURRENT_VERSION {
         anyhow::bail!(
@@ -262,25 +309,52 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         );
     }
 
-    // Apply forward migrations for existing versioned databases
+    // A fresh database (or one created before versioning existed) has every
+    // column from INIT_SQL already, so it runs every step and ignores
+    // "duplicate column"; a versioned one runs only the steps above it.
     for m in MIGRATIONS {
-        if m.version <= current {
+        if m.version > target || (current != 0 && m.version <= current) {
             continue;
         }
-        for stmt in m.stmts {
-            match conn.execute_batch(stmt) {
-                Ok(_) => {}
-                Err(e) => {
-                    let msg = e.to_string();
-                    if !msg.contains("duplicate column") {
-                        return Err(e.into());
-                    }
-                }
-            }
+        if m.version >= FIRST_TRANSACTIONAL_VERSION {
+            apply_atomically(conn, m)?;
+        } else {
+            apply_statements(conn, m)?;
+            conn.pragma_update(None, "user_version", m.version)?;
         }
-        conn.pragma_update(None, "user_version", m.version)?;
     }
 
+    Ok(())
+}
+
+/// Execute a migration's statements, tolerating only "duplicate column".
+fn apply_statements(conn: &Connection, m: &Migration) -> Result<()> {
+    for stmt in m.stmts {
+        match conn.execute_batch(stmt) {
+            Err(e) if !e.to_string().contains("duplicate column") => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Apply a migration and stamp its version in one transaction.
+fn apply_atomically(conn: &Connection, m: &Migration) -> Result<()> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    // Another connection may have applied this step while we waited for the
+    // write lock: re-check under the lock so it never runs twice.
+    let now: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if now >= m.version {
+        conn.execute_batch("COMMIT")?;
+        return Ok(());
+    }
+    let result = apply_statements(conn, m)
+        .and_then(|_| Ok(conn.pragma_update(None, "user_version", m.version)?))
+        .and_then(|_| Ok(conn.execute_batch("COMMIT")?));
+    if let Err(e) = result {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(e.context(format!("schema migration to version {} failed", m.version)));
+    }
     Ok(())
 }
 
@@ -353,9 +427,12 @@ mod tests {
         let db_path = tmp.path().join("test.db");
         let conn = Connection::open(&db_path).unwrap();
 
-        // Create v4 addons table WITHOUT last_fail_at + insert a row
+        // Real v5-era schema, then turn addons back into the v4 shape
+        // (WITHOUT last_fail_at) + insert a row
+        build_v5(&conn);
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS addons (
+            "DROP TABLE addons;
+            CREATE TABLE IF NOT EXISTS addons (
                 id              TEXT PRIMARY KEY,
                 base_url        TEXT NOT NULL UNIQUE,
                 name            TEXT,
@@ -383,7 +460,7 @@ mod tests {
         // Verify last_fail_at exists now
         conn.query_row("SELECT last_fail_at FROM addons", [], |_| Ok(())).unwrap();
 
-        // Verify user_version reaches CURRENT_VERSION (5)
+        // Verify user_version reaches CURRENT_VERSION
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
@@ -403,9 +480,11 @@ mod tests {
         let db_path = tmp.path().join("test.db");
         let conn = Connection::open(&db_path).unwrap();
 
-        // Create v4 DB, heal to v5
+        // Create v4 DB (real v5-era schema, v4 addons shape), heal forward
+        build_v5(&conn);
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS addons (
+            "DROP TABLE addons;
+            CREATE TABLE IF NOT EXISTS addons (
                 id              TEXT PRIMARY KEY,
                 base_url        TEXT NOT NULL UNIQUE,
                 name            TEXT,
@@ -472,7 +551,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, CURRENT_VERSION);
 
         // aurora_ext table must exist
         let tables: Vec<String> = conn
@@ -513,130 +592,60 @@ mod tests {
         assert!(err.is_err(), "playlists table must not have type column");
     }
 
-    /// Test: v5 DB stays at v5 after migrations (no v6 upgrade).
+    /// Test: a genuine v5 DB (v2.0.0 schema, built through the v5-era
+    /// INIT_SQL and ladder) upgrades to v6, keeps every row, and has its play
+    /// counts reset (2026-11-18 decision: counts restart under the listen rule).
     #[test]
-    fn test_v5_db_stays_v5() {
+    fn test_v5_db_upgrades_to_v6() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = tmp.path().join("test.db");
         let conn = Connection::open(&db_path).unwrap();
+        build_v5(&conn);
+        seed_v5_rows(&conn);
 
-        // Create a v5 schema (same as INIT_SQL — no ext columns)
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON;
-            PRAGMA journal_mode = WAL;
-
-            CREATE TABLE songs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album TEXT,
-                duration INTEGER,
-                file_path TEXT UNIQUE,
-                source TEXT NOT NULL DEFAULT 'manual',
-                external_id TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                file_format TEXT,
-                album_art_path TEXT,
-                waveform_peaks TEXT,
-                dominant_color TEXT,
-                dominant_color_2 TEXT,
-                bleed_thumb BLOB,
-                bleed_region_x INTEGER,
-                bleed_region_y INTEGER,
-                bleed_region_w INTEGER,
-                bleed_region_h INTEGER,
-                file_mtime REAL,
-                replaygain_track_gain REAL,
-                replaygain_track_peak REAL,
-                replaygain_album_gain REAL,
-                replaygain_album_peak REAL,
-                bitrate INTEGER,
-                sample_rate INTEGER,
-                bit_depth INTEGER,
-                file_size INTEGER,
-                artists TEXT,
-                featured_artists TEXT,
-                stream_url TEXT,
-                stream_url_expires_at TEXT,
-                artwork_url TEXT
-            );
-
-            CREATE TABLE playlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                color TEXT,
-                emoji TEXT,
-                image_url TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                crossfade_enabled INTEGER DEFAULT NULL,
-                crossfade_duration_s INTEGER DEFAULT NULL,
-                dominant_color TEXT,
-                dominant_color_2 TEXT
-            );
-
-            CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
-            CREATE TABLE playlist_songs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
-                position INTEGER NOT NULL DEFAULT 0,
-                added_at TEXT NOT NULL,
-                start_time_ms INTEGER NOT NULL DEFAULT 0,
-                end_time_ms INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(playlist_id, song_id)
-            );
-            CREATE TABLE song_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE, tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, UNIQUE(song_id, tag_id));
-            CREATE TABLE addons (
-                id TEXT PRIMARY KEY, base_url TEXT NOT NULL UNIQUE, name TEXT,
-                version TEXT, manifest_json TEXT NOT NULL, enabled INTEGER DEFAULT 1,
-                added_at TEXT, last_ok_at TEXT, fail_count INTEGER DEFAULT 0, last_fail_at TEXT
-            );
-
-            INSERT INTO songs (title, artist, created_at, updated_at, file_path)
-             VALUES ('MySong', 'MyArtist', '2025-06-01', '2025-06-01', '/music/song.mp3');
-            INSERT INTO playlists (name, created_at, updated_at)
-             VALUES ('MyPlaylist', '2025-06-01', '2025-06-01');
-            PRAGMA user_version = 5;",
-        )
-        .unwrap();
-
-        // Verify pre-conditions: play_count column doesn't exist on songs
-        let err = conn.query_row("SELECT play_count FROM songs", [], |_| Ok(()));
-        assert!(err.is_err());
-
-        // Run migrations — must stay at v5 (no v6 migration)
         run_migrations(&conn).unwrap();
 
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(user_version(&conn), 6);
 
-        // Verify existing song data survived
+        // Every pre-existing row survived
         let (title, artist): (String, String) = conn
             .query_row("SELECT title, artist FROM songs WHERE id = 1", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .unwrap();
-        assert_eq!(title, "MySong");
-        assert_eq!(artist, "MyArtist");
+        assert_eq!((title.as_str(), artist.as_str()), ("MySong", "MyArtist"));
+        assert_eq!(count(&conn, "playlists"), 1);
+        assert_eq!(count(&conn, "playlist_songs"), 1);
+        assert_eq!(count(&conn, "tags"), 1);
+        assert_eq!(count(&conn, "song_tags"), 1);
+        assert_eq!(count(&conn, "aurora_ext"), 1);
 
-        // Existing playlist data survived
-        let pl_name: String = conn
-            .query_row("SELECT name FROM playlists WHERE id = 1", [], |row| {
-                row.get(0)
+        // Play stats are reset once, the row itself is kept
+        let (pc, lpa): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pc, 0);
+        assert!(lpa.is_none());
+
+        // New song columns exist with their defaults
+        let (year, mv): (Option<i64>, i64) = conn
+            .query_row("SELECT year, metadata_version FROM songs WHERE id = 1", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
             })
             .unwrap();
-        assert_eq!(pl_name, "MyPlaylist");
+        assert!(year.is_none());
+        assert_eq!(mv, 0);
 
-        // Songs table must NOT have play_count column (dual-track: ext table instead)
+        // Play stats still live in aurora_ext, not on songs
         let err = conn.query_row("SELECT play_count FROM songs WHERE id = 1", [], |_| Ok(()));
-        assert!(err.is_err(), "v5 songs table must not have play_count column");
+        assert!(err.is_err(), "songs table must not have play_count column");
     }
 
-    /// Test: fresh DB creates smart_playlist_definitions table with user_version == 5.
+    /// Test: fresh DB creates smart_playlist_definitions and reaches CURRENT_VERSION.
     #[test]
     fn test_fresh_db_creates_smart_playlist_definitions() {
         let tmp = tempfile::tempdir().unwrap();
@@ -646,11 +655,10 @@ mod tests {
         conn.execute_batch(INIT_SQL).unwrap();
         run_migrations(&conn).unwrap();
 
-        // user_version must stay at 5 — no new migration entry
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5, "user_version must remain 5");
+        assert_eq!(version, CURRENT_VERSION);
 
         // smart_playlist_definitions table must exist
         let tables: Vec<String> = conn
@@ -685,85 +693,40 @@ mod tests {
         assert!(err.is_err(), "FK constraint must reject nonexistent playlist_id");
     }
 
-    /// Test: opening a file-backed v5 DB creates the additive table and
-    /// preserves an existing playlist row.
-    ///
-    /// The fixture represents a real pre-change v5 artifact: INIT_SQL creates
-    /// all tables (including smart_playlist_definitions), then we explicitly
-    /// DROP it to simulate a database that was created before that table was
-    /// added to the schema.  This proves that `open_and_migrate` on a genuine
-    /// legacy v5 file will add the missing table.
+    /// Test: opening a file-backed legacy v5 DB (built through the v5-era
+    /// path, without smart_playlist_definitions) adds the table, upgrades to
+    /// v6, preserves an existing playlist row, and leaves a v5 backup.
     #[test]
     fn test_v5_file_db_creates_smart_playlist_definitions() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = tmp.path().join("test.db");
 
-        // Phase 1: build a v5 fixture WITHOUT smart_playlist_definitions.
-        // Run current INIT_SQL then drop the additive table to simulate
-        // a legacy v5 artifact that never had it.
         {
             let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-            conn.execute_batch(INIT_SQL).unwrap();
-            run_migrations(&conn).unwrap();
-
-            // Remove the additive table — simulates legacy v5 artifact
+            build_v5(&conn);
             conn.execute_batch("DROP TABLE IF EXISTS smart_playlist_definitions")
                 .unwrap();
-
-            // Seed a playlist row (existing data that must survive)
             conn.execute_batch(
                 "INSERT INTO playlists (name, created_at, updated_at)
                  VALUES ('Existing Playlist', '2025-06-01', '2025-06-01')",
             )
             .unwrap();
-
-            // MANDATORY: assert the table is absent before we close
-            let tables: Vec<String> = conn
-                .prepare(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='smart_playlist_definitions'",
-                )
-                .unwrap()
-                .query_map([], |row| row.get(0))
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            assert!(
-                tables.is_empty(),
-                "smart_playlist_definitions must be absent in the legacy fixture"
-            );
-
-            drop(conn);
+            assert!(!table_exists(&conn, "smart_playlist_definitions"));
         }
 
-        // Phase 2: reopen with open_and_migrate (simulates app restart after code update)
+        // Reopen with open_and_migrate (simulates app restart after code update)
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
 
-        // user_version must stay at 5
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 5, "user_version must remain 5 after reopen");
-
-        // smart_playlist_definitions table must now exist
-        let tables: Vec<String> = conn
-            .prepare(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='smart_playlist_definitions'",
-            )
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(tables.len(), 1, "smart_playlist_definitions table must exist after reopen");
-
-        // Existing playlist row must survive
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
+        assert!(
+            table_exists(&conn, "smart_playlist_definitions"),
+            "smart_playlist_definitions table must exist after reopen"
+        );
         let pl_name: String = conn
-            .query_row("SELECT name FROM playlists WHERE id = 1", [], |row| {
-                row.get(0)
-            })
+            .query_row("SELECT name FROM playlists WHERE id = 1", [], |row| row.get(0))
             .unwrap();
         assert_eq!(pl_name, "Existing Playlist", "existing playlist row must survive");
+        assert!(crate::db::pre_v6_backup_path(&db_path).is_file());
     }
 
     /// Test: a non-duplicate-column migration failure (e.g., "no such table")
@@ -792,5 +755,323 @@ mod tests {
             msg.contains("no such table") || msg.contains("songs"),
             "error must mention the missing table: {msg}"
         );
+    }
+
+    // ── v6 policy (2026-11-18): user_version advances; v5 is backed up first ──
+
+    /// The v2.0.0 (schema 5) INIT_SQL, frozen. Used to build genuine legacy DBs.
+    const V5_INIT_SQL: &str = include_str!("fixtures/v5_init.sql");
+
+    /// Build a genuine v5 database: the v5-era INIT_SQL plus the ladder up to 5.
+    fn build_v5(conn: &Connection) {
+        conn.execute_batch(V5_INIT_SQL).unwrap();
+        run_migrations_to(conn, 5).unwrap();
+        assert_eq!(user_version(conn), 5);
+    }
+
+    /// One row in every user-data table, plus a non-zero play count.
+    fn seed_v5_rows(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO songs (title, artist, created_at, updated_at, file_path)
+              VALUES ('MySong', 'MyArtist', '2025-06-01', '2025-06-01', '/music/song.mp3');
+             INSERT INTO playlists (name, created_at, updated_at)
+              VALUES ('MyPlaylist', '2025-06-01', '2025-06-01');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
+              VALUES (1, 1, 0, '2025-06-01');
+             INSERT INTO tags (name, created_at) VALUES ('rock', '2025-06-01');
+             INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
+             INSERT INTO aurora_ext (song_id, play_count, last_played_at)
+              VALUES (1, 7, '2025-06-02T10:00:00.000000+00:00');",
+        )
+        .unwrap();
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap()
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn table_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    }
+
+    fn index_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    }
+
+    fn column_exists(conn: &Connection, table: &str, col: &str) -> bool {
+        conn.prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .any(|c| c.unwrap() == col)
+    }
+
+    /// A file-backed v5 DB with data, closed, ready to be opened by new code.
+    fn v5_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = dir.join("aurora.db");
+        let conn = Connection::open(&db_path).unwrap();
+        build_v5(&conn);
+        seed_v5_rows(&conn);
+        drop(conn);
+        db_path
+    }
+
+    #[test]
+    fn test_migration_versions_are_sequential() {
+        for (i, m) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
+        }
+        assert_eq!(CURRENT_VERSION, 6);
+    }
+
+    #[test]
+    fn test_fresh_db_has_every_v6_table_column_and_index() {
+        let conn = crate::db::open_memory().unwrap();
+        assert_eq!(user_version(&conn), 6);
+        for t in ["play_events", "scrobble_queue", "lyrics_cache", "aurora_ext"] {
+            assert!(table_exists(&conn, t), "missing table {t}");
+        }
+        for c in [
+            "year", "genre", "track_number", "disc_number", "album_artist",
+            "missing_since", "metadata_version",
+        ] {
+            assert!(column_exists(&conn, "songs", c), "missing songs.{c}");
+        }
+        for i in [
+            "idx_play_events_started_at", "idx_scrobble_queue_state_retry",
+            "idx_songs_missing_since", "idx_songs_year", "idx_songs_genre",
+        ] {
+            assert!(index_exists(&conn, i), "missing index {i}");
+        }
+        // play_events is retry-safe: one row per (song, start)
+        conn.execute_batch(
+            "INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('t','a','x','x');
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 100, 30000);",
+        )
+        .unwrap();
+        let dup = conn.execute(
+            "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 100, 30000)",
+            [],
+        );
+        assert!(dup.is_err(), "duplicate (song_id, started_at) must be rejected");
+    }
+
+    #[test]
+    fn test_open_and_migrate_backs_up_v5_before_upgrading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+
+        let bak = crate::db::pre_v6_backup_path(&db_path);
+        assert!(bak.is_file(), "backup must exist at {}", bak.display());
+        let b = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&b), 5, "backup must still be a v5 database");
+        let pc: i64 = b
+            .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pc, 7, "backup keeps the pre-reset play count");
+        assert_eq!(count(&b, "songs"), 1);
+        assert!(!column_exists(&b, "songs", "year"));
+    }
+
+    #[test]
+    fn test_v6_db_reopen_is_noop_and_takes_no_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("aurora.db");
+        // Fresh file: nothing existed before, so nothing to back up
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        let bak = crate::db::pre_v6_backup_path(&db_path);
+        assert!(!bak.exists(), "a fresh database must not be backed up");
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('t','a','x','x');
+             INSERT INTO aurora_ext (song_id, play_count) VALUES (1, 3);",
+        )
+        .unwrap();
+        drop(conn);
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        let pc: i64 = conn
+            .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pc, 3, "reopening a v6 database must not reset play counts");
+        assert!(!bak.exists(), "a v6 database must not be backed up");
+    }
+
+    #[test]
+    fn test_ladder_twice_is_idempotent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let conn = Connection::open(&db_path).unwrap();
+        build_v5(&conn);
+        seed_v5_rows(&conn);
+        run_migrations(&conn).unwrap();
+        conn.execute_batch("UPDATE aurora_ext SET play_count = 2 WHERE song_id = 1")
+            .unwrap();
+        run_migrations(&conn).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        let pc: i64 = conn
+            .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pc, 2);
+        // Re-running every v6 statement on a v6 schema is also harmless
+        // (the fresh-DB path does exactly that after INIT_SQL)
+        let conn2 = Connection::open_in_memory().unwrap();
+        conn2.execute_batch(INIT_SQL).unwrap();
+        run_migrations(&conn2).unwrap();
+        assert_eq!(user_version(&conn2), 6);
+    }
+
+    #[test]
+    fn test_mid_migration_failure_leaves_db_at_v5() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let conn = Connection::open(&db_path).unwrap();
+        build_v5(&conn);
+        seed_v5_rows(&conn);
+        // Sabotage a statement late in v6 (the play-count reset)
+        conn.execute_batch("DROP TABLE aurora_ext").unwrap();
+
+        let result = run_migrations(&conn);
+        assert!(result.is_err(), "v6 must fail when aurora_ext is missing");
+        assert_eq!(user_version(&conn), 5, "a failed v6 must leave the DB at v5");
+        assert!(
+            !column_exists(&conn, "songs", "year"),
+            "earlier v6 statements must be rolled back"
+        );
+        assert!(!table_exists(&conn, "play_events"));
+        // The connection is usable afterwards (no dangling transaction)
+        conn.execute_batch("INSERT INTO tags (name, created_at) VALUES ('after', 'x')")
+            .unwrap();
+    }
+
+    #[test]
+    fn test_backup_failure_aborts_without_migrating() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        // A directory where the backup file should go makes VACUUM INTO fail
+        std::fs::create_dir(crate::db::pre_v6_backup_path(&db_path)).unwrap();
+
+        let err = crate::db::open_and_migrate(&db_path)
+            .expect_err("open must fail when the backup cannot be written");
+        assert!(err.to_string().contains("backup"), "unexpected error: {err:#}");
+
+        let conn = Connection::open(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 5, "DB must not be migrated without a backup");
+        let pc: i64 = conn
+            .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pc, 7);
+    }
+
+    #[test]
+    fn test_existing_backup_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let bak = crate::db::pre_v6_backup_path(&db_path);
+        std::fs::write(&bak, b"earlier backup").unwrap();
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        assert_eq!(std::fs::read(&bak).unwrap(), b"earlier backup");
+    }
+
+    /// Review H1: a failed backup must never leave a file under the final
+    /// backup name, so a retry (the shell restarts the sidecar) cannot skip it.
+    #[test]
+    fn test_failed_backup_leaves_no_backup_and_retry_still_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let bak = crate::db::pre_v6_backup_path(&db_path);
+        // The temporary target is unusable, so VACUUM INTO fails
+        let mut tmp_target = bak.clone().into_os_string();
+        tmp_target.push(".tmp");
+        std::fs::create_dir(&tmp_target).unwrap();
+
+        assert!(crate::db::open_and_migrate(&db_path).is_err());
+        assert!(!bak.exists(), "no file may appear under the final backup name");
+        assert!(crate::db::open_and_migrate(&db_path).is_err(), "a retry must refuse again");
+        let conn = Connection::open(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 5);
+    }
+
+    /// Review H1: a leftover partial temp file from an interrupted backup is
+    /// replaced, and the finished backup is a complete v5 database.
+    #[test]
+    fn test_leftover_partial_backup_temp_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let bak = crate::db::pre_v6_backup_path(&db_path);
+        let mut tmp_target = bak.clone().into_os_string();
+        tmp_target.push(".tmp");
+        std::fs::write(&tmp_target, b"partial garbage").unwrap();
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        let b = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&b), 5);
+        assert_eq!(count(&b, "songs"), 1);
+        assert!(!std::path::Path::new(&tmp_target).exists());
+    }
+
+    /// Review M1: a pre-versioning database (user_version 0) that already
+    /// holds a library is backed up too; an empty file is not.
+    #[test]
+    fn test_unversioned_database_with_data_is_backed_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        Connection::open(&db_path)
+            .unwrap()
+            .pragma_update(None, "user_version", 0)
+            .unwrap();
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        assert!(crate::db::pre_v6_backup_path(&db_path).is_file());
+
+        let empty = tmp.path().join("empty.db");
+        std::fs::write(&empty, b"").unwrap();
+        drop(crate::db::open_and_migrate(&empty).unwrap());
+        assert!(!crate::db::pre_v6_backup_path(&empty).exists());
+    }
+
+    /// Review L1: if another connection finished v6 while this one waited for
+    /// the write lock, v6 must not run again (it would reset play counts).
+    #[test]
+    fn test_v6_is_not_reapplied_after_a_concurrent_upgrade() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let a = Connection::open(&db_path).unwrap();
+        build_v5(&a);
+        seed_v5_rows(&a);
+        let b = Connection::open(&db_path).unwrap();
+        // b read version 5 before a upgraded
+        run_migrations(&a).unwrap();
+        a.execute_batch("UPDATE aurora_ext SET play_count = 9 WHERE song_id = 1")
+            .unwrap();
+        apply_atomically(&b, &MIGRATIONS[5]).unwrap();
+        let pc: i64 = b
+            .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pc, 9, "a second v6 must not reset counts recorded after the first");
     }
 }

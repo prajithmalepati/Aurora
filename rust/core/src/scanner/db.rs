@@ -201,6 +201,17 @@ pub fn replace_song(
             rusqlite::params![new_id, old_id],
         )?;
 
+        // Migrate listening history: play stats, play events (their scrobble
+        // queue rows follow by play_event_id) and the lyrics cache. Without
+        // this the old row's ON DELETE CASCADE would drop them.
+        for sql in [
+            "UPDATE OR REPLACE aurora_ext SET song_id = ?1 WHERE song_id = ?2",
+            "UPDATE play_events SET song_id = ?1 WHERE song_id = ?2",
+            "UPDATE OR REPLACE lyrics_cache SET song_id = ?1 WHERE song_id = ?2",
+        ] {
+            conn.execute(sql, rusqlite::params![new_id, old_id])?;
+        }
+
         // Delete old song
         conn.execute("DELETE FROM songs WHERE id = ?1", [old_id])?;
 
@@ -929,5 +940,78 @@ mod tests {
         assert_eq!(result2.imported, 1, "mtime-changed update should count as imported");
         assert_eq!(result2.songs.len(), 1);
         assert_eq!(result2.songs[0]["id"].as_i64().unwrap(), original_id, "Should keep same id");
+    }
+
+    /// D15: a format-tier replacement keeps the song's listening history.
+    #[test]
+    fn test_replace_song_keeps_play_stats_history_and_lyrics() {
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO songs (title, artist, created_at, updated_at, file_path, file_format)
+              VALUES ('Song', 'Artist', 'x', 'x', '/m/song.mp3', 'mp3');
+             INSERT INTO tags (name, created_at) VALUES ('rock', 'x');
+             INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
+             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');
+             INSERT INTO aurora_ext (song_id, play_count, last_played_at) VALUES (1, 4, 'y');
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 1000, 60000);
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 2000, 60000);
+             INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
+              VALUES (1, 'listenbrainz', 'Song', 'Artist', 'pending');
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'lrc', 'la', 5);",
+        )
+        .unwrap();
+
+        let meta = ScannedMetadata {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: None,
+            artists: vec!["Artist".into()],
+            featured_artists: None,
+            duration: Some(200),
+            file_path: "/m/song.flac".into(),
+            file_format: "flac".into(),
+            file_mtime: None,
+            bitrate: None,
+            sample_rate: None,
+            bit_depth: None,
+            file_size: None,
+            replaygain_track_gain: None,
+            replaygain_track_peak: None,
+            replaygain_album_gain: None,
+            replaygain_album_peak: None,
+            album_art_bytes: None,
+            waveform_peaks: None,
+            dominant_color: None,
+            dominant_color_2: None,
+            bleed_thumb: None,
+            bleed_region_x: 0,
+            bleed_region_y: 0,
+            bleed_region_w: 0,
+            bleed_region_h: 0,
+        };
+        let new_id = replace_song(&conn, 1, &meta, None, "now").unwrap();
+        assert_ne!(new_id, 1);
+
+        let q = |sql: &str| -> i64 { conn.query_row(sql, [new_id], |r| r.get(0)).unwrap() };
+        assert_eq!(q("SELECT play_count FROM aurora_ext WHERE song_id = ?1"), 4);
+        assert_eq!(q("SELECT COUNT(*) FROM play_events WHERE song_id = ?1"), 2);
+        assert_eq!(
+            q("SELECT COUNT(*) FROM scrobble_queue sq JOIN play_events pe ON pe.id = sq.play_event_id WHERE pe.song_id = ?1"),
+            1
+        );
+        assert_eq!(q("SELECT COUNT(*) FROM lyrics_cache WHERE song_id = ?1"), 1);
+        assert_eq!(q("SELECT COUNT(*) FROM song_tags WHERE song_id = ?1"), 1);
+        assert_eq!(q("SELECT COUNT(*) FROM playlist_songs WHERE song_id = ?1"), 1);
+        let old_rows: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM songs WHERE id = 1)
+                      + (SELECT COUNT(*) FROM aurora_ext WHERE song_id = 1)
+                      + (SELECT COUNT(*) FROM play_events WHERE song_id = 1)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_rows, 0);
     }
 }
