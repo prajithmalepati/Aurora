@@ -13,6 +13,10 @@ import { UpdateCard } from "@/components/settings/UpdateCard"
 import { ZoomControl } from "@/components/settings/ZoomControl"
 import { SourcesSection } from "@/components/settings/SourcesSection"
 import { SettingsCard } from "@/components/settings/SettingsCard"
+import { AudioEngineSection } from "@/components/settings/AudioEngineSection"
+import { ScrobblingSection } from "@/components/settings/ScrobblingSection"
+import { LyricsSection } from "@/components/settings/LyricsSection"
+import { TagPortabilitySection } from "@/components/settings/TagPortabilitySection"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { FolderSearch, Music, Upload } from "lucide-react"
 
@@ -345,6 +349,8 @@ export function SettingsView() {
         <p className="text-[13px] text-[var(--aurora-text-secondary)]">Manual skip fade</p>
         <span className="text-[13px] tabular-nums text-[var(--aurora-text-tertiary)]">1s (fixed)</span>
       </div>
+
+      <AudioEngineSection />
     </SettingsCard>
   )
 
@@ -402,6 +408,8 @@ export function SettingsView() {
           </div>
         </button>
       </div>
+
+      <TagPortabilitySection />
     </SettingsCard>
   )
 
@@ -483,6 +491,8 @@ export function SettingsView() {
       description="Add streaming/search providers when an addon is available."
     >
       <SourcesSection embedded />
+      <ScrobblingSection />
+      <LyricsSection />
     </SettingsCard>
   )
 

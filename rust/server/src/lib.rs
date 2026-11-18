@@ -272,7 +272,12 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         .route(
             "/api/songs/{song_id}/resolve",
             axum::routing::get(routes::addons::resolve_stream),
-        );
+        )
+        .merge(routes::history::router())
+        .merge(routes::scrobble::router())
+        .merge(routes::lyrics::router())
+        .merge(routes::tag_io::router())
+        .merge(routes::facets::router());
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.

@@ -1,12 +1,17 @@
 pub mod addons;
 mod albums;
 mod envelope;
+pub(crate) mod facets;
 mod filter;
 mod folders;
+pub(crate) mod history;
+pub(crate) mod lyrics;
 mod playlists;
 pub mod scanner;
+pub(crate) mod scrobble;
 mod smart_playlists;
 mod songs;
+pub(crate) mod tag_io;
 mod tags;
 pub mod watcher;
 

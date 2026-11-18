@@ -4,8 +4,12 @@
 //! user_version numbering, and pragmas must match exactly so that a
 //! DB created by Python is readable by Rust and vice-versa.
 
+pub mod history;
+pub mod lyrics;
 mod migrations;
 pub mod queries;
+pub mod scrobble;
+pub mod tag_io;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;

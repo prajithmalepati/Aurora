@@ -1,0 +1,1 @@
+//! Scrobble queue persistence.
