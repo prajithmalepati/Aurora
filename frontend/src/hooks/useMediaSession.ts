@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
-import { getBaseUrl, withToken } from "@/lib/api"
+import { getAuroraToken, getBaseUrl } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
 import { requestSeek } from "@/lib/seekBridge"
 
@@ -16,10 +16,31 @@ export function useMediaSession(): void {
       ms.metadata = null
       return
     }
-    const m = songToMediaMetadata(currentSong, (p) =>
-      withToken(`${getBaseUrl()}/api/album-art/${p}`),
+    // Metadata is handed to the OS (MPRIS/D-Bus, SMTC), where any local
+    // process can read it, so artwork never carries the sidecar token: local
+    // art is fetched with the token in a header and passed as a blob: URL.
+    const artPath = currentSong.album_art_path
+    ms.metadata = new MediaMetadata(
+      songToMediaMetadata(artPath ? { ...currentSong, album_art_path: null } : currentSong, () => ""),
     )
-    ms.metadata = new MediaMetadata(m)
+    if (!artPath) return
+    let objectUrl: string | null = null
+    let cancelled = false
+    const token = getAuroraToken()
+    fetch(`${getBaseUrl()}/api/album-art/${encodeURIComponent(artPath)}`, {
+      headers: token ? { "X-Aurora-Token": token } : {},
+    })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return
+        objectUrl = URL.createObjectURL(blob)
+        ms.metadata = new MediaMetadata(songToMediaMetadata(currentSong, () => objectUrl ?? ""))
+      })
+      .catch(() => { /* artwork is optional */ })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
   }, [currentSong])
 
   useEffect(() => {
