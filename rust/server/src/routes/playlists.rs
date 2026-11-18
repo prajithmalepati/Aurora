@@ -74,7 +74,7 @@ fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, p
 
     // Resolve file path from image_url (/api/playlist-images/123.jpg → PLAYLIST_IMAGES_DIR/123.jpg)
     let filename = image_url.rsplit('/').next().unwrap_or(image_url);
-    let file_path = aurora_core::paths::PLAYLIST_IMAGES_DIR.join(filename);
+    let file_path = aurora_core::paths::playlist_images_dir().join(filename);
     let data = match std::fs::read(&file_path) {
         Ok(d) => d,
         Err(_) => return,
@@ -352,7 +352,7 @@ pub async fn update_song_timing(
 
 /// Helper to get the playlist images directory.
 fn playlist_images_dir() -> PathBuf {
-    aurora_core::paths::PLAYLIST_IMAGES_DIR.clone()
+    aurora_core::paths::playlist_images_dir()
 }
 
 /// PUT /api/playlists/{id}/image — upload a cover image.

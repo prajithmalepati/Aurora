@@ -41,6 +41,16 @@ pub static DB_PATH: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("aurora.d
 pub static PLAYLIST_IMAGES_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| DATA_DIR.join("playlist-images"));
 
+/// Playlist images directory, read on every call: `AURORA_PLAYLIST_IMAGES_DIR`
+/// when set (tests point it at a temp dir so they never touch a real
+/// library), else `PLAYLIST_IMAGES_DIR`.
+pub fn playlist_images_dir() -> PathBuf {
+    match std::env::var("AURORA_PLAYLIST_IMAGES_DIR") {
+        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PLAYLIST_IMAGES_DIR.clone(),
+    }
+}
+
 /// Platform-specific data directory matching Python's `platformdirs.user_data_dir("Aurora")`.
 ///
 /// On Linux/macOS: `dirs::data_dir() / "Aurora"` (e.g. `~/.local/share/Aurora`).
@@ -188,5 +198,15 @@ mod tests {
     #[test]
     fn test_normalize_path_empty() {
         assert_eq!(normalize_path(""), "");
+    }
+
+    #[test]
+    fn playlist_images_dir_honours_the_override() {
+        let tmp = std::env::temp_dir().join("aurora-images-override-test");
+        // SAFETY: only this test reads or writes this variable
+        unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", &tmp) };
+        assert_eq!(super::playlist_images_dir(), tmp);
+        unsafe { std::env::remove_var("AURORA_PLAYLIST_IMAGES_DIR") };
+        assert_eq!(super::playlist_images_dir(), *super::PLAYLIST_IMAGES_DIR);
     }
 }
