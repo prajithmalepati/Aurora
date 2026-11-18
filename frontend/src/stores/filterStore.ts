@@ -6,7 +6,12 @@ import { isPlayable } from "@/stores/playerStore"
 import { useTagStore } from "@/stores/tagStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
-import { toggleAtom as _toggleAtom } from "@/lib/chipState"
+import {
+  toggleAtom as _toggleAtom,
+  addFieldTerm as _addFieldTerm,
+  cycleFieldTerm as _cycleFieldTerm,
+  removeFieldTerm as _removeFieldTerm,
+} from "@/lib/chipState"
 
 interface FilterState {
   query: string
@@ -24,6 +29,10 @@ interface FilterState {
   appendToQuery: (text: string) => void
   appendTerm: (term: string) => void
   toggleAtom: (name: string, shiftHeld?: boolean) => void
+  /** Field chips: add a built term, cycle include -> exclude -> remove, or remove outright. */
+  addFieldTerm: (term: string) => void
+  cycleFieldTerm: (term: string) => void
+  removeFieldTerm: (term: string) => void
   executeFilter: () => Promise<void>
   shuffleFilter: () => Promise<void>
   jamFilter: () => Promise<void>
@@ -115,6 +124,18 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     const newQuery = _toggleAtom(get().query, name, knownAtoms, shiftHeld)
     if (newQuery === null) return // unrepresentable atom — no-op
     set({ query: newQuery })
+  },
+
+  addFieldTerm: (term) => set({ query: _addFieldTerm(get().query, term, getKnownAtoms()) }),
+
+  cycleFieldTerm: (term) => {
+    const next = _cycleFieldTerm(get().query, term, getKnownAtoms())
+    if (next !== null) set({ query: next })
+  },
+
+  removeFieldTerm: (term) => {
+    const next = _removeFieldTerm(get().query, term, getKnownAtoms())
+    if (next !== null) set({ query: next })
   },
 
   executeFilter: async () => {

@@ -584,6 +584,12 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
+  // Columns the user turned on are never hidden by container width; below this width the container scrolls instead.
+  const tableMinWidth = visibleColumns.reduce(
+    (sum, col) => sum + (col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)),
+    (isDraggable ? 24 : 0) + (selectMode ? 40 : 0),
+  )
+
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
 
@@ -1017,7 +1023,7 @@ export function SongTable({
         className={fillHeight ? "w-full flex-1 min-h-0 overflow-auto aurora-fade-in @container" : "w-full h-[calc(100vh-15rem)] overflow-auto aurora-fade-in @container"}
       >
         {toolbar}
-        <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed" }}>
+        <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
           <colgroup>
             {isDraggable && <col style={{ width: 24 }} />}
             {selectMode && <col style={{ width: 40 }} />}

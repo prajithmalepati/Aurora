@@ -8,24 +8,14 @@ import { AutocompleteDropdown, type SuggestionItem } from "./AutocompleteDropdow
 import { SongTable } from "@/components/songs/SongTable"
 import { Search, X, Shuffle, Sparkles, SlidersHorizontal, Tag, Bookmark } from "lucide-react"
 import type { Song } from "@/types"
-import { parseChipStates, type ChipState, isAtomRepresentable } from "@/lib/chipState"
+import { parseChipStates, isAtomRepresentable } from "@/lib/chipState"
+import { chipClassName } from "./chipClass"
+import { FieldChipRow } from "./FieldChipRow"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 
 const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
-
-function chipClassName(state: ChipState): string {
-  switch (state) {
-    case "included":
-      return "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10 border-[var(--aurora-accent-interactive)]/30"
-    case "excluded":
-      return "text-[var(--aurora-danger)] line-through border-[var(--aurora-danger)]/25 bg-transparent"
-    case "neutral":
-    default:
-      return "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
-  }
-}
 
 export function QueryBuilder() {
   const query = useFilterStore((state) => state.query)
@@ -243,6 +233,9 @@ export function QueryBuilder() {
           />
         </div>
 
+        {/* Field chips (played, genre, year…) and the + Filter picker */}
+        <FieldChipRow query={query} knownAtoms={knownAtomNames} />
+
         {/* Bottom: chip tray — tags | operators | playlists */}
         {(tags.length > 0 || playlists.length > 0) && (
           <div className="flex items-center border-t border-[rgba(255,255,255,0.05)] px-3 py-2 gap-1.5 overflow-x-auto aurora-chiprow">
@@ -416,7 +409,7 @@ export function QueryBuilder() {
               Build a query above
             </p>
             <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-1.5">
-              Click tags to combine them, then press Enter or Search
+              Click tags or add a filter to combine them, then press Enter or Search
             </p>
           </div>
         ) : error ? (
@@ -519,7 +512,7 @@ function MixEmptyState() {
           No songs match this query
         </p>
         <p className="text-[12px] text-[var(--aurora-text-tertiary)] mt-2">
-          Try relaxing a filter, or combine fewer tags
+          Try relaxing a filter, or loosening a tag or field condition
         </p>
         <button
           onClick={() => { setQuery(''); executeFilter() }}

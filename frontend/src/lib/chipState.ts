@@ -363,6 +363,73 @@ export function toggleAtom(
   return canonicalizeQuery(includes, excludes, passthrough)
 }
 
+// ── Field terms (played:>5) ──────────────────────────────────────────────────
+
+/**
+ * The field terms in a query, verbatim and in order (excluded ones carry their
+ * `NOT `). `isCustom` is true when the query is not a plain conjunction, in
+ * which case the chips stand down and the text input is the editor.
+ */
+export function parseFieldTerms(
+  query: string,
+  knownAtoms: string[],
+): { terms: string[]; isCustom: boolean } {
+  const { passthrough, isCustom } = parseQuery(query, knownAtoms)
+  return { terms: passthrough, isCustom }
+}
+
+/** Strip trailing operators so a term can be appended to a hand-edited query. */
+function trimTrailingOperators(query: string): string {
+  let trimmed = query.trim()
+  let prev = ""
+  while (prev !== trimmed) {
+    prev = trimmed
+    trimmed = trimmed.replace(/\s+(AND|OR|NOT)\s*$/i, "").trim()
+  }
+  return /^(AND|OR|NOT)$/i.test(trimmed) ? "" : trimmed
+}
+
+/**
+ * Add a field term (already built by fieldChips.buildQueryTerm). A term that is
+ * already present is left alone. In custom mode the term is appended with AND.
+ */
+export function addFieldTerm(query: string, term: string, knownAtoms: string[]): string {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) {
+    const trimmed = trimTrailingOperators(query)
+    return trimmed ? `${trimmed} AND ${term}` : term
+  }
+  if (passthrough.includes(term)) return canonicalizeQuery(includes, excludes, passthrough)
+  return canonicalizeQuery(includes, excludes, [...passthrough, term])
+}
+
+/**
+ * Cycle one field term in place: included -> excluded -> removed. The term keeps
+ * its slot among the other field terms, so a chip never moves while cycling.
+ * Returns null when the query is custom or the term is not present.
+ */
+export function cycleFieldTerm(query: string, term: string, knownAtoms: string[]): string | null {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) return null
+  const idx = passthrough.indexOf(term)
+  if (idx === -1) return null
+  const next = [...passthrough]
+  if (/^NOT\s/i.test(term)) next.splice(idx, 1)
+  else next[idx] = `NOT ${term}`
+  return canonicalizeQuery(includes, excludes, next)
+}
+
+/** Remove one field term outright (Backspace/Delete on a focused chip). */
+export function removeFieldTerm(query: string, term: string, knownAtoms: string[]): string | null {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) return null
+  const idx = passthrough.indexOf(term)
+  if (idx === -1) return null
+  const next = [...passthrough]
+  next.splice(idx, 1)
+  return canonicalizeQuery(includes, excludes, next)
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
