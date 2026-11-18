@@ -134,7 +134,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     minWidth: 48,
     headerClassName: "hidden @xl:table-cell",
     cellClassName: "relative px-4 py-2 text-[12px] hidden @xl:table-cell",
-    render: (song, _ctx) => (
+    render: (song) => (
       <>
         <span className="relative z-10">
           {song.file_format ? (
@@ -163,7 +163,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     minWidth: 64,
     headerClassName: "w-20 hidden @xl:table-cell",
     cellClassName: "relative px-4 py-2 w-20 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums hidden @xl:table-cell",
-    render: (_song, _ctx) => (
+    render: (_song) => (
       <>
         <span className="relative z-10 tabular-nums whitespace-nowrap">
           {formatDuration(_song.duration)}
@@ -179,7 +179,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     minWidth: 100,
     headerClassName: "hidden @2xl:table-cell",
     cellClassName: "relative px-4 py-2 text-[13px] hidden @2xl:table-cell",
-    render: (song, _ctx) => (
+    render: (song) => (
       <>
         <span className="relative z-10 truncate text-[var(--aurora-text-secondary)]">
           {displayArtist(song)}
@@ -195,7 +195,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     minWidth: 100,
     headerClassName: "hidden @2xl:table-cell",
     cellClassName: "relative px-4 py-2 text-[13px] hidden @2xl:table-cell",
-    render: (song, _ctx) => (
+    render: (song) => (
       <>
         <span className="relative z-10 inline-block truncate max-w-full text-[var(--aurora-text-secondary)]">
           {song.album || "—"}
@@ -210,7 +210,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     minWidth: 100,
     headerClassName: "max-w-[200px] hidden @3xl:table-cell",
     cellClassName: "relative px-4 py-2 max-w-[200px] hidden @3xl:table-cell",
-    render: (song, _ctx) => (
+    render: (song) => (
       <>
         <div className="relative z-10">
           <TagList tags={song.tags} />

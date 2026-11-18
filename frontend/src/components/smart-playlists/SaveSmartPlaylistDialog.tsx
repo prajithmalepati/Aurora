@@ -17,11 +17,13 @@ import { toast } from "@/lib/toast"
  * Returns the supplied query unchanged if nonblank (after trim);
  * otherwise falls back to the stored query from the smart playlist.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function resolveEditQuery(supplied: string, stored: string): string {
   return supplied.trim() ? supplied : stored
 }
 
 /** Build the PATCH payload for updating an existing smart playlist. */
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function buildUpdatePatch(fields: {
   name: string
   color: string

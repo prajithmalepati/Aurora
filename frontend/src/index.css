@@ -1230,19 +1230,6 @@ pre, code {
   opacity: 0.65;
 }
 
-/* Jam button — muted teal→violet gradient, white text */
-.mix-btn-jam {
-  background: linear-gradient(135deg, var(--aurora-accent-interactive) 0%, var(--aurora-secondary) 100%);
-  color: #fff;
-  box-shadow: 0 0 18px -8px var(--aurora-accent-interactive-glow);
-  letter-spacing: 0.02em;
-  transition: box-shadow 150ms ease, transform 150ms ease, opacity 150ms ease;
-}
-.mix-btn-jam:hover:not(:disabled) {
-  box-shadow: 0 0 24px -5px var(--aurora-accent-interactive-glow),
-              0 0 24px -5px var(--aurora-secondary-glow);
-}
-
 /* ============================================================
    PLAYERBAR — idle shimmer + collapsed / expanded transition
    ============================================================ */
@@ -1518,7 +1505,6 @@ pre, code {
   .aurora-idle-shimmer,
   .aurora-eq > span,
   .mix-jam-primary,
-  .mix-btn-jam,
   .mix-float-jam {
     animation: none !important;
   }

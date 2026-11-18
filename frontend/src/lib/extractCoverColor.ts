@@ -73,7 +73,7 @@ export async function extractCoverColor(imageUrl: string): Promise<string | null
     // Build hue histogram: 12 buckets, each accumulates (r, g, b, count)
     const buckets = Array.from({ length: 12 }, () => ({ r: 0, g: 0, b: 0, count: 0 }))
     // Fallback: track brightest-grey bucket for monochrome covers
-    let greyBucket = { r: 0, g: 0, b: 0, count: 0, brightness: 0 }
+    const greyBucket = { r: 0, g: 0, b: 0, count: 0, brightness: 0 }
 
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i]

@@ -58,6 +58,7 @@ export function useAuroraIntensity(): number {
   useEffect(() => {
     if (isIdleRef.current && !currentSong) return
     if (isExpanded) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intensity follows view and song state
       setIntensity(NOW_PLAYING_INTENSITY)
       return
     }

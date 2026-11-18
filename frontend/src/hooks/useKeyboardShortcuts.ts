@@ -9,9 +9,6 @@ export function useKeyboardShortcuts() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
   const isCommandPaletteOpenRef = useRef(false)
 
-  // Keep ref in sync so the keydown handler doesn't need to re-attach
-  isCommandPaletteOpenRef.current = isCommandPaletteOpen
-
   // Player actions
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const next = usePlayerStore((s) => s.next)
@@ -29,9 +26,16 @@ export function useKeyboardShortcuts() {
 
   // Use refs for values that change but we don't want to re-attach listener for
   const volumeRef = useRef(volume)
-  volumeRef.current = volume
   const viewRef = useRef(view)
-  viewRef.current = view
+  const playlistsRef = useRef(playlists)
+
+  // Keep refs in sync so the keydown handler doesn't need to re-attach
+  useEffect(() => {
+    isCommandPaletteOpenRef.current = isCommandPaletteOpen
+    volumeRef.current = volume
+    viewRef.current = view
+    playlistsRef.current = playlists
+  }, [isCommandPaletteOpen, volume, view, playlists])
 
   const openOverlay = useCallback(() => setIsOverlayOpen(true), [])
   const closeOverlay = useCallback(() => setIsOverlayOpen(false), [])
@@ -207,7 +211,7 @@ export function useKeyboardShortcuts() {
         case "Digit8":
         case "Digit9": {
           const idx = parseInt(e.code.replace("Digit", ""), 10) - 1
-          const pl = playlists[idx]
+          const pl = playlistsRef.current[idx]
           if (pl) {
             setView({ kind: "playlist", playlistId: pl.id })
           }
@@ -227,7 +231,6 @@ export function useKeyboardShortcuts() {
     cycleRepeat,
     toggleShuffle,
     setView,
-    playlists,
   ])
 
   return {

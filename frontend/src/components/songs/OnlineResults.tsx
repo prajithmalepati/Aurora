@@ -60,6 +60,7 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
       </div>
 
       <div className="space-y-4">
+        {/* eslint-disable-next-line react-hooks/refs -- saved-track set is a ref by design and is read at render */}
         {enabledAddons.map((addon) => {
           const state = searchResults[addon.id]
           if (!state) return null

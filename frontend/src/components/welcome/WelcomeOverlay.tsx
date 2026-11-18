@@ -9,14 +9,17 @@ import auroraIcon from "@/assets/aurora-icon.svg"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function dismissWelcome() {
   localStorage.setItem(WELCOME_DISMISSED_KEY, "1")
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function resetWelcome() {
   localStorage.removeItem(WELCOME_DISMISSED_KEY)
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function isWelcomeDismissed(): boolean {
   return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"
 }

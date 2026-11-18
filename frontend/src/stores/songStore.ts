@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Song, ApiResponse, Tag } from "@/types"
@@ -108,9 +109,9 @@ export const useSongStore = create<SongState>((set, get) => ({
         hasMore: PAGE_SIZE < (res.meta?.total ?? res.data.length),
         offset: 0,
       })
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (myId !== fetchId) return
-      set({ error: e.message, loading: false })
+      set({ error: errorMessage(e), loading: false })
     }
   },
 
@@ -137,9 +138,9 @@ export const useSongStore = create<SongState>((set, get) => ({
         totalCount: res.meta?.total ?? state.songs.length + res.data.length,
         hasMore: (newOffset + PAGE_SIZE) < (res.meta?.total ?? state.songs.length + res.data.length),
       }))
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (myId !== fetchId) return
-      set({ error: e.message, loading: false })
+      set({ error: errorMessage(e), loading: false })
     }
   },
 
@@ -155,9 +156,9 @@ export const useSongStore = create<SongState>((set, get) => ({
       set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().fetchSongs()
       toast.success("Song added")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to add song")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to add song")
       throw e  // re-throw so the dialog can show the error
     }
   },
@@ -169,9 +170,9 @@ export const useSongStore = create<SongState>((set, get) => ({
       set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().fetchSongs()
       toast.success("Song updated")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to update song")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to update song")
       throw e
     }
   },
@@ -192,9 +193,9 @@ export const useSongStore = create<SongState>((set, get) => ({
       set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().fetchSongs()
       toast.success("Song deleted")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to delete song")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to delete song")
       throw e
     }
   },
@@ -209,9 +210,9 @@ export const useSongStore = create<SongState>((set, get) => ({
         const filterState = useFilterStore.getState()
         if (filterState.query.trim()) await filterState.executeFilter()
       }
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to update tags")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to update tags")
       throw e
     }
   },
@@ -223,9 +224,9 @@ export const useSongStore = create<SongState>((set, get) => ({
       await get().fetchSongs()
       const filterState = useFilterStore.getState()
       if (filterState.query.trim()) await filterState.executeFilter()
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to remove tag")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to remove tag")
       throw e
     }
   },

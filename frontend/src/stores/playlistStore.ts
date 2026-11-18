@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Playlist, PlaylistDetail, ApiResponse } from "@/types"
@@ -45,8 +46,8 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     try {
       const res = await api.get<ApiResponse<Playlist[]>>("/playlists")
       set({ playlists: res.data, loading: false })
-    } catch (e: any) {
-      set({ error: e.message, loading: false })
+    } catch (e: unknown) {
+      set({ error: errorMessage(e), loading: false })
     }
   },
 
@@ -55,8 +56,8 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     try {
       const res = await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)
       set({ activePlaylist: res.data, detailLoading: false })
-    } catch (e: any) {
-      set({ error: e.message, detailLoading: false })
+    } catch (e: unknown) {
+      set({ error: errorMessage(e), detailLoading: false })
     }
   },
 
@@ -83,9 +84,9 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
         await get().fetchPlaylistDetail(id)
       }
       toast.success("Playlist updated")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to update playlist")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to update playlist")
       throw e
     }
   },
@@ -103,9 +104,9 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       }
       await get().fetchPlaylists()
       toast.success("Playlist deleted")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to delete playlist")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to delete playlist")
       throw e
     }
   },
@@ -118,9 +119,9 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
         await get().fetchPlaylistDetail(playlistId)
       }
       toast.success("Song added to playlist")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to add song to playlist")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to add song to playlist")
       throw e
     }
   },
@@ -133,9 +134,9 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
         await get().fetchPlaylistDetail(playlistId)
       }
       toast.success("Song removed from playlist")
-    } catch (e: any) {
-      set({ error: e.message })
-      toast.error(e.message ?? "Failed to remove song from playlist")
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
+      toast.error(errorMessage(e) ?? "Failed to remove song from playlist")
       throw e
     }
   },
@@ -146,8 +147,8 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       if (get().activePlaylist?.id === playlistId) {
         await get().fetchPlaylistDetail(playlistId)
       }
-    } catch (e: any) {
-      set({ error: e.message })
+    } catch (e: unknown) {
+      set({ error: errorMessage(e) })
       throw e
     }
   },

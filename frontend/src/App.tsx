@@ -50,7 +50,7 @@ function App() {
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
   const playSong = usePlayerStore((state) => state.playSong)
-  const restoreQueue = usePlayerStore((state) => state.restoreQueue)
+  const restoreQueueFromServer = usePlayerStore((state) => state.restoreQueueFromServer)
 
   useEffect(() => {
     fetchSongs()
@@ -60,14 +60,10 @@ function App() {
     fetchSmartPlaylists()
   }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
 
-  // One-shot queue restore after songs are first loaded
-  const restoredRef = useRef(false)
+  // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
-    if (!restoredRef.current && songs.length > 0 && !songsLoading) {
-      restoredRef.current = true
-      restoreQueue(songs)
-    }
-  }, [songs, songsLoading, restoreQueue])
+    restoreQueueFromServer()
+  }, [restoreQueueFromServer])
 
   // One-shot update check 10s after mount + apply saved zoom
   useEffect(() => {

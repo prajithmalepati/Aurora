@@ -1,9 +1,13 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
+import { api } from "@/lib/api"
 
 const MAX_HISTORY = 100
 
 const QUEUE_SAVE_KEY = "aurora-queue-v1"
+
+/** Server limit for POST /songs/by-ids. */
+const MAX_RESTORE_IDS = 5000
 
 interface QueuePersistShape {
   queueIds: number[]
@@ -89,6 +93,7 @@ interface PlayerState {
   removeFromQueue: (index: number) => void
   clearQueue: () => void
   restoreQueue: (allSongs: Song[]) => void
+  restoreQueueFromServer: () => Promise<void>
 }
 
 function loadStoredVolume(): number {
@@ -341,6 +346,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     } else {
       set({ queue: newQueue })
     }
+    saveQueueToStorage(get)
   },
 
   addToQueue: (song) => {
@@ -414,6 +420,28 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       saveQueueToStorage(get)
     } else {
       get().stop()
+    }
+  },
+
+  restoreQueueFromServer: async () => {
+    const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+    if (!raw) return
+    let data: Partial<QueuePersistShape>
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
+    const ids = [...new Set([...data.queueIds, ...data.originalQueueIds])]
+      .filter((id): id is number => typeof id === "number")
+      .slice(0, MAX_RESTORE_IDS)
+    if (ids.length === 0) return
+    try {
+      const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids })
+      get().restoreQueue(res.data)
+    } catch (e: unknown) {
+      console.error("Queue restore failed:", e)
     }
   },
 

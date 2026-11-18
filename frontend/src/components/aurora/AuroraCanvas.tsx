@@ -164,6 +164,7 @@ export function AuroraCanvas() {
   const glRef = useRef<{ gl: WebGLRenderingContext; uniforms: Record<string, WebGLUniformLocation> } | null>(null)
   const rafRef = useRef<number | null>(null)
   const drawRef = useRef<() => void>(() => {})
+  // eslint-disable-next-line react-hooks/purity -- one-time start timestamp captured in the initial ref value
   const startRef = useRef<number>(performance.now())
   const [webglFailed, setWebglFailed] = useState(false)
 
@@ -237,6 +238,7 @@ export function AuroraCanvas() {
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
+    // eslint-disable-next-line react-hooks/immutability -- rAF loop reschedules itself by name
     if (!document.hidden) rafRef.current = requestAnimationFrame(draw)
   }, [])
   drawRef.current = draw

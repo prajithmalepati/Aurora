@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useState, useCallback, useMemo } from "react"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { api } from "@/lib/api"
@@ -7,9 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChevronRight, ChevronDown, FolderOpen, Home, Play, Shuffle } from "lucide-react"
 
-interface FoldersViewProps { }
-
-export function FoldersView({ }: FoldersViewProps) {
+export function FoldersView() {
   const playSong = usePlayerStore((state) => state.playSong)
 
   // Folder tree state
@@ -19,7 +17,6 @@ export function FoldersView({ }: FoldersViewProps) {
 
   // Navigation state
   const [currentPath, setCurrentPath] = useState<string | null>(null)
-  const [breadcrumbs, setBreadcrumbs] = useState<{ name: string; path: string }[]>([])
 
   // Song listing state
   const [songs, setSongs] = useState<Song[]>([])
@@ -32,8 +29,6 @@ export function FoldersView({ }: FoldersViewProps) {
 
   // Fetch folder tree on mount, auto-select first leaf folder
   useEffect(() => {
-    setTreeLoading(true)
-    setTreeError(null)
     api.get<FolderTreeResponse>("/folders")
       .then((res) => {
         const folders = res.data.folders
@@ -79,6 +74,7 @@ export function FoldersView({ }: FoldersViewProps) {
   // Fetch songs when currentPath changes
   useEffect(() => {
     if (!currentPath) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale songs when the path is cleared
       setSongs([])
       return
     }
@@ -99,11 +95,8 @@ export function FoldersView({ }: FoldersViewProps) {
   }, [currentPath, recursive])
 
   // Build breadcrumbs from current path
-  useEffect(() => {
-    if (!currentPath) {
-      setBreadcrumbs([])
-      return
-    }
+  const breadcrumbs = useMemo(() => {
+    if (!currentPath) return []
     const parts = currentPath.split("/").filter(Boolean)
     const crumbs: { name: string; path: string }[] = []
     let accumulated = ""
@@ -111,7 +104,7 @@ export function FoldersView({ }: FoldersViewProps) {
       accumulated += "/" + part
       crumbs.push({ name: part, path: accumulated })
     }
-    setBreadcrumbs(crumbs)
+    return crumbs
   }, [currentPath])
 
   const handlePlaySong = useCallback(

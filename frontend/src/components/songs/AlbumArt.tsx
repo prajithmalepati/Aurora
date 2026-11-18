@@ -30,6 +30,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   const showImg = !!src && !error
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset load state when the image source changes
     setError(false)
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
       setLoaded(true)

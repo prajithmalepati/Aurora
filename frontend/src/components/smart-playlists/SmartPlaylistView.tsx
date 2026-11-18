@@ -26,6 +26,7 @@ export type ReconcileAction =
  * error), we never infer deletion — an empty array could be a loading
  * state or a transient failure, not a confirmed absence.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function reconcileActiveSmartPlaylist(
   activePlaylistId: number,
   activeDefinition: SmartPlaylistDefinition | null,
@@ -96,6 +97,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     if (action.kind === "navigate-away") {
       useSongStore.getState().setView({ kind: "all-songs" })
     } else if (action.kind === "update-definition") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- mirror the store-authoritative definition into local state
       setDefinition(action.definition)
     }
   }, [playlistId, definition, smartPlaylists, listReady])
@@ -111,6 +113,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   // Fetch definition + resolved songs on mount / ID change
   useEffect(() => {
     let cancelled = false
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset view state when the playlist id changes
     setLoading(true)
     setError(null)
     setDefinition(null)

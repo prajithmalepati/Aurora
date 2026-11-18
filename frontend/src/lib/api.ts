@@ -1,6 +1,9 @@
+/** Globals injected by the Tauri initialization script. */
+type AuroraWindow = Window & { __AURORA_BASE_URL__?: string; __AURORA_TOKEN__?: string }
+
 export function getBaseUrl(): string {
-  if (typeof window !== "undefined" && (window as any).__AURORA_BASE_URL__) {
-    return (window as any).__AURORA_BASE_URL__ as string
+  if (typeof window !== "undefined" && (window as AuroraWindow).__AURORA_BASE_URL__) {
+    return (window as AuroraWindow).__AURORA_BASE_URL__ as string
   }
   if (import.meta.env.VITE_API_BASE_URL) {
     return import.meta.env.VITE_API_BASE_URL as string
@@ -19,8 +22,8 @@ export { getBaseApiUrl as BASE_URL }
 
 /** Get the sidecar auth token injected by Tauri, or undefined in dev mode. */
 export function getAuroraToken(): string | undefined {
-  if (typeof window !== "undefined" && (window as any).__AURORA_TOKEN__) {
-    return (window as any).__AURORA_TOKEN__ as string
+  if (typeof window !== "undefined" && (window as AuroraWindow).__AURORA_TOKEN__) {
+    return (window as AuroraWindow).__AURORA_TOKEN__ as string
   }
   return undefined
 }

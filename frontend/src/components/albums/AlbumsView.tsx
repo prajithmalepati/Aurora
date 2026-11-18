@@ -32,8 +32,6 @@ export function AlbumsView() {
 
   // Fetch albums on mount
   useEffect(() => {
-    setAlbumsLoading(true)
-    setAlbumsError(null)
     api
       .get<ApiResponse<AlbumInfo[]>>("/albums")
       .then((res) => {

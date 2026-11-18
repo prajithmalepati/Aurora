@@ -5,6 +5,7 @@ import { Check, X } from "lucide-react"
 import type { SuggestionItem } from "./AutocompleteDropdown"
 import type { Tag } from "@/types"
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function validateQuery(query: string): boolean {
   const trimmed = query.trim()
   if (!trimmed) return false

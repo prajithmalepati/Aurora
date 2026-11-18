@@ -66,6 +66,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
 
   // Reset state when song changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset trim handles when the song or its bounds change
     setStartMs(song.start_time_ms ?? 0)
     setEndMs(song.end_time_ms && song.end_time_ms > 0 ? song.end_time_ms : durationMs)
   }, [song.id, song.start_time_ms, song.end_time_ms, durationMs])

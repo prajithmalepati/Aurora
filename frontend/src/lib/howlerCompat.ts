@@ -21,7 +21,7 @@ import { Howl } from "howler"
  */
 export function resumeAudioContext(): void {
   try {
-    const ctx: AudioContext | undefined = (window as any).Howler?.ctx
+    const ctx: AudioContext | undefined = (window as Window & { Howler?: { ctx?: AudioContext } }).Howler?.ctx
     if (ctx?.state === "suspended") {
       ctx.resume().catch(() => {
         // Browser autoplay policy may reject — safe to ignore.
@@ -42,7 +42,7 @@ export function resumeAudioContext(): void {
  */
 export function resetAudioNodeTime(howl: Howl): void {
   try {
-    const node = (howl as any)._sounds?.[0]?._node as HTMLAudioElement | undefined
+    const node = (howl as unknown as { _sounds?: { _node?: HTMLAudioElement }[] })._sounds?.[0]?._node
     if (node && typeof node.currentTime === "number") {
       node.currentTime = 0
     }

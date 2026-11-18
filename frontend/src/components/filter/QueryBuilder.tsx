@@ -67,6 +67,7 @@ export function QueryBuilder() {
   // Debounce auto-search on query change
   useEffect(() => {
     if (!query.trim()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the fired flag when the query is cleared
       setSearchFired(false)
       return
     }
