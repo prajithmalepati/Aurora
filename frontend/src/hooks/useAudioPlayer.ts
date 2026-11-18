@@ -558,7 +558,7 @@ export function useAudioPlayer() {
     return () => {
       // Drain all stale engines from rapid transitions
       for (const stale of staleEnginesRef.current) {
-        try { stale.stop(); stale.unload() } catch {}
+        try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
       }
       staleEnginesRef.current = []
       if (xfadeIntervalRef.current) { window.clearInterval(xfadeIntervalRef.current); xfadeIntervalRef.current = null }
@@ -602,7 +602,7 @@ export function useAudioPlayer() {
     // catches it if an interrupted fade leaks it mid-transition.
     for (const stale of staleEnginesRef.current) {
       if (stale === prev) continue
-      try { stale.stop(); stale.unload() } catch {}
+      try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
     }
     staleEnginesRef.current = prev ? [prev] : []
     // Any earlier fade's outgoing engine was just drained (or finished on its
