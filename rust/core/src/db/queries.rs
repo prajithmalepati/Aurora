@@ -542,7 +542,8 @@ pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Va
     let compiled = filter::sql::compile(&expr, &quoted_tags);
 
     let sql = format!(
-        "{SONG_SELECT}{FILTER_JOINS} WHERE {} GROUP BY s.id",
+        "{} WHERE {} GROUP BY s.id",
+        filter_select(),
         compiled.where_sql
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -615,7 +616,8 @@ pub fn filter_songs_page(
 
     let order = if page.order == "desc" { "DESC" } else { "ASC" };
     let sql = format!(
-        "{SONG_SELECT}{FILTER_JOINS} WHERE {} GROUP BY s.id ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
+        "{} WHERE {} GROUP BY s.id ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
+        filter_select(),
         compiled.where_sql,
         sort_column(page.sort),
     );
@@ -637,6 +639,13 @@ pub fn filter_songs_page(
 
 /// Extra join the compiled filter predicates reference (`ae`).
 const FILTER_JOINS: &str = " LEFT JOIN aurora_ext ae ON ae.song_id = s.id";
+
+/// `SONG_SELECT` with the aurora_ext join moved directly after `songs s`, so
+/// terms reading `ae` are resolved before the song x tag x playlist fan-out
+/// rather than inside it. The row set is identical (aurora_ext is 1:1 per song).
+fn filter_select() -> String {
+    SONG_SELECT.replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
+}
 
 /// Replace a song's `tags` with the sorted union of its tag names and
 /// playlist names, lowercased (what `build_tag_set` yields).

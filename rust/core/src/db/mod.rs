@@ -94,6 +94,9 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    // Registered once per connection: redefining a function expires every
+    // prepared statement on it.
+    crate::filter::sql::register_functions(&conn)?;
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
@@ -117,6 +120,9 @@ pub fn open_readonly(db_path: &Path) -> Result<Connection> {
 
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    // Registered once per connection: redefining a function expires every
+    // prepared statement on it.
+    crate::filter::sql::register_functions(&conn)?;
 
     Ok(conn)
 }
@@ -127,6 +133,9 @@ pub fn open_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    // Registered once per connection: redefining a function expires every
+    // prepared statement on it.
+    crate::filter::sql::register_functions(&conn)?;
     conn.execute_batch(migrations::INIT_SQL)?;
     migrations::run_migrations(&conn)?;
     Ok(conn)

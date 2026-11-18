@@ -142,9 +142,20 @@ fn emit_field(term: &FieldTerm, params: &mut Vec<Value>) -> String {
     format!("COALESCE({sql}, 0)")
 }
 
-/// Register the scalar functions the compiled SQL calls. Safe to call on a
-/// connection repeatedly (re-registering replaces the function).
+/// Register the scalar functions the compiled SQL calls. The `db` openers do
+/// this once per connection; the call is a no-op when the functions are
+/// already there, because redefining a function expires every prepared
+/// statement on the connection. Connections opened some other way still get
+/// them on the first filter call.
 pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
+    let present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name = 'aurora_playlist_has')",
+        [],
+        |r| r.get(0),
+    )?;
+    if present {
+        return Ok(());
+    }
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
 
     // SQLite's LOWER() only folds ASCII; tag matching folds with Unicode rules.

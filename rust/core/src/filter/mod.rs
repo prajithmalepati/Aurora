@@ -420,6 +420,12 @@ fn parse_field_value(field: Field, raw: &str) -> Result<FieldValue, FilterError>
                     if let Some((a, b)) = rest.split_once("..") {
                         let lo = parse_uint(a).ok_or_else(bad)?;
                         let hi = parse_uint(b).ok_or_else(bad)?;
+                        if lo > hi {
+                            return Err(FilterError::SyntaxError(format!(
+                                "Invalid range for field '{}': start is after end",
+                                field.name()
+                            )));
+                        }
                         Ok(FieldValue::Range(lo, hi))
                     } else {
                         Ok(FieldValue::Num(Cmp::Eq, parse_uint(rest).ok_or_else(bad)?))
@@ -528,10 +534,18 @@ fn is_word_boundary_after(input: &str, pos: usize) -> bool {
 //   unary    = '~' unary | primary
 //   primary  = IDENT | '(' expr ')'
 
+/// Deepest allowed `(`/`~` nesting; keeps the recursive parser, the SQL
+/// compiler and SQLite's expression-depth limit well inside their bounds.
+const MAX_DEPTH: usize = 64;
+/// Most atoms (tag + field terms) one query may hold.
+const MAX_ATOMS: usize = 200;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     fields: FieldMap,
+    depth: usize,
+    atoms: usize,
 }
 
 impl Parser {
@@ -540,7 +554,17 @@ impl Parser {
             tokens,
             pos: 0,
             fields,
+            depth: 0,
+            atoms: 0,
         }
+    }
+
+    fn enter(&mut self) -> Result<(), FilterError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(FilterError::SyntaxError("Query nested too deeply".to_string()));
+        }
+        Ok(())
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -584,7 +608,9 @@ impl Parser {
     fn parse_unary(&mut self) -> Result<Expr, FilterError> {
         if self.peek() == Some(&Token::Tilde) {
             self.advance();
+            self.enter()?;
             let operand = self.parse_unary()?;
+            self.depth -= 1;
             Ok(Expr::Not(Box::new(operand)))
         } else {
             self.parse_primary()
@@ -593,12 +619,22 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, FilterError> {
         match self.advance() {
-            Some(Token::Ident(name)) => match self.fields.get(&name) {
-                Some(term) => Ok(Expr::Field(term.clone())),
-                None => Ok(Expr::Tag(name)),
-            },
+            Some(Token::Ident(name)) => {
+                self.atoms += 1;
+                if self.atoms > MAX_ATOMS {
+                    return Err(FilterError::SyntaxError(
+                        "Query too complex: too many terms".to_string(),
+                    ));
+                }
+                match self.fields.get(&name) {
+                    Some(term) => Ok(Expr::Field(term.clone())),
+                    None => Ok(Expr::Tag(name)),
+                }
+            }
             Some(Token::LParen) => {
+                self.enter()?;
                 let expr = self.parse_expr()?;
+                self.depth -= 1;
                 match self.advance() {
                     Some(Token::RParen) => Ok(expr),
                     _ => Err(FilterError::SyntaxError(
@@ -1090,6 +1126,8 @@ pub mod sql;
 mod diff_tests;
 #[cfg(test)]
 mod field_tests;
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod perf_tests;
 #[cfg(test)]

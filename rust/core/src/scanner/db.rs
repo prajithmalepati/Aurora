@@ -238,6 +238,9 @@ pub fn replace_song(
     }
 }
 
+/// Number of files whose database writes are committed together.
+const SCAN_BATCH_SIZE: usize = 50;
+
 /// Scan folder, import new songs, optionally add to playlist.
 ///
 /// Format-aware dedup: if (title, artist) already exists at lower quality,
@@ -246,9 +249,10 @@ pub fn replace_song(
 /// `cancel_token`: if set, checked before each file — allows cancellation.
 /// `progress_cb`: if set, called with progress events for SSE streaming.
 ///
-/// The entire import is wrapped in a single transaction — all-or-nothing
-/// semantics matching Python's single `db_connection.commit()` at
-/// `file_scanner.py:878`.
+/// Writes are committed in batches of `SCAN_BATCH_SIZE` files (and on cancel),
+/// so the write lock is held only briefly; metadata extraction happens outside
+/// any open transaction. If a batch fails, earlier batches stay committed, the
+/// failing batch is rolled back and the error is returned.
 ///
 /// Returns a detailed summary.
 #[allow(clippy::collapsible_if)]
@@ -266,256 +270,81 @@ pub fn import_scanned_songs(
         cb(ScanProgress::Total { total: total_files });
     }
 
-    // F2: Begin transaction — all-or-nothing semantics.
-    // This wraps the entire import; replace_song's SAVEPOINT nests inside.
-    let tx = conn.unchecked_transaction()?;
 
     let mut result = ScanResult::default();
     let mut playlist_song_ids: Vec<i64> = Vec::new();
     let now = chrono_now();
     let scan_prefix = super::missing::folder_prefix(folder_path);
 
-    for (done, file_path) in audio_files.iter().enumerate() {
-        // Check cancellation
-        if let Some(token) = cancel_token {
-            if token.load(Ordering::Relaxed) {
+    // Extraction (waveform, art, colours) is the slow part and happens with no
+    // write lock held; each batch of files is then written in one short
+    // transaction so other writers only ever wait for a batch, not the scan.
+    let mut done = 0usize;
+    let mut cancelled_early = false;
+    for chunk in audio_files.chunks(SCAN_BATCH_SIZE) {
+        let mut extracted: Vec<ScannedMetadata> = Vec::with_capacity(chunk.len());
+        for file_path in chunk {
+            if cancel_token.is_some_and(|t| t.load(Ordering::Relaxed)) {
+                cancelled_early = true;
                 break;
             }
-        }
-
-        let file_name = file_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_string();
-
-        if let Some(cb) = progress_cb {
-            cb(ScanProgress::Progress {
-                done,
-                total: total_files,
-                current: file_name,
-            });
-        }
-
-        result.scanned += 1;
-
-        let metadata = match extract_metadata(&file_path.to_string_lossy()) {
-            Some(m) => m,
-            None => {
-                result.errors.push(ScanError {
+            let file_name = file_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if let Some(cb) = progress_cb {
+                cb(ScanProgress::Progress {
+                    done,
+                    total: total_files,
+                    current: file_name,
+                });
+            }
+            done += 1;
+            result.scanned += 1;
+            match extract_metadata(&file_path.to_string_lossy()) {
+                Some(m) => extracted.push(m),
+                None => result.errors.push(ScanError {
                     file: file_path.to_string_lossy().to_string(),
                     error: "Could not read metadata".to_string(),
-                });
-                continue;
+                }),
             }
-        };
-
-        let incoming_path = &metadata.file_path;
-        let incoming_fmt = &metadata.file_format;
-        let incoming_mtime = metadata.file_mtime;
-
-        // Rule 1: exact file_path match
-        let exact = conn
-            .query_row(
-                "SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1",
-                [incoming_path],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<f64>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-
-        if let Some((existing_id, stored_mtime, was_missing)) = exact {
-            // If mtime unchanged → true duplicate, skip
-            let mtime_match = match (stored_mtime, incoming_mtime) {
-                (Some(stored), Some(incoming)) => (incoming - stored).abs() < 1.0,
-                _ => false,
-            };
-            if mtime_match {
-                if was_missing.is_some() {
-                    conn.execute(
-                        "UPDATE songs SET missing_since = NULL WHERE id = ?1",
-                        [existing_id],
-                    )?;
-                }
-                result.skipped_exact += 1;
-                result.skipped += 1;
-                playlist_song_ids.push(existing_id);
-                continue;
-            }
-
-            // F6: mtime changed → update in place + count as imported
-            let art_path = save_art(metadata.album_art_bytes.as_deref());
-            if art_path.is_some() {
-                result.art_extracted += 1;
-            }
-
-            update_song_in_place(conn, existing_id, &metadata, art_path.as_deref(), &now)?;
-
-            // F6: count as imported, push full song JSON with existing id
-            result.imported += 1;
-            let song_json = song_json_from_metadata(&metadata, existing_id);
-            result.songs.push(song_json);
-            playlist_song_ids.push(existing_id);
-            continue;
         }
 
-        // Rule 2-5: check for (title, artist) match
-        let title_artist_match = conn
-            .query_row(
-                "SELECT id, file_path, file_format, source, missing_since, duration
-                 FROM songs WHERE title = ?1 AND artist = ?2
-                 ORDER BY missing_since IS NULL, id",
-                rusqlite::params![metadata.title, metadata.artist],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-
-        if let Some((existing_id, existing_path, existing_fmt, source, old_missing, old_duration)) =
-            title_artist_match
-        {
-            // Moved file: the old location is definitely gone, so keep the row
-            // (tags, playlists, history) and point it at the new file.
-            let is_moved = existing_path.as_deref().is_some_and(|p| {
-                let old = Path::new(p);
-                old.is_absolute()
-                    && source == "local_scan"
-                    && matches!(old.try_exists(), Ok(false))
-                    && (old_missing.is_some() || p.starts_with(&scan_prefix))
-                    && match (old_duration, metadata.duration) {
-                        (Some(a), Some(b)) => (a - b).abs() <= 2,
-                        _ => true,
-                    }
-            });
-            if is_moved {
-                let art_path = save_art(metadata.album_art_bytes.as_deref());
-                if art_path.is_some() {
-                    result.art_extracted += 1;
-                }
-                update_song_in_place(conn, existing_id, &metadata, art_path.as_deref(), &now)?;
-                result.imported += 1;
-                result.songs.push(song_json_from_metadata(&metadata, existing_id));
-                playlist_song_ids.push(existing_id);
-                continue;
+        if !extracted.is_empty() {
+            let tx = conn.unchecked_transaction()?;
+            for metadata in &extracted {
+                import_one(
+                    conn,
+                    metadata,
+                    &now,
+                    &scan_prefix,
+                    &mut result,
+                    &mut playlist_song_ids,
+                )?;
             }
-            let incoming_tier = format_tier(incoming_fmt);
-            let existing_tier = format_tier(existing_fmt.as_deref().unwrap_or(""));
-
-            if incoming_tier > existing_tier {
-                // Incoming is HIGHER quality → replace
-                let art_path = save_art(metadata.album_art_bytes.as_deref());
-                if art_path.is_some() {
-                    result.art_extracted += 1;
-                }
-
-                match replace_song(conn, existing_id, &metadata, art_path.as_deref(), &now) {
-                    Ok(new_id) => {
-                        result.replaced += 1;
-                        let song_json = song_json_from_metadata(&metadata, new_id);
-                        result.replaced_songs.push(song_json);
-                        playlist_song_ids.push(new_id);
-                    }
-                    Err(e) => {
-                        result.errors.push(ScanError {
-                            file: incoming_path.clone(),
-                            error: format!("Replace failed (kept existing): {}", e),
-                        });
-                        playlist_song_ids.push(existing_id);
-                    }
-                }
-            } else if incoming_tier == existing_tier {
-                result.skipped_same_format += 1;
-                result.skipped += 1;
-                playlist_song_ids.push(existing_id);
-            } else {
-                result.skipped_lower_quality += 1;
-                result.skipped += 1;
-                playlist_song_ids.push(existing_id);
-            }
-            continue;
+            tx.commit()?;
         }
-
-        // No match → fresh import
-        let art_path = save_art(metadata.album_art_bytes.as_deref());
-        if art_path.is_some() {
-            result.art_extracted += 1;
+        if cancelled_early {
+            break;
         }
-
-        let artists_json = serde_json::to_string(&metadata.artists).ok();
-        let featured_json = metadata
-            .featured_artists
-            .as_ref()
-            .and_then(|fa| serde_json::to_string(fa).ok());
-        let peaks_json = metadata
-            .waveform_peaks
-            .as_ref()
-            .and_then(|p| serde_json::to_string(p).ok());
-
-        conn.execute(
-            "INSERT INTO songs
-               (title, artist, album, duration, file_path, file_format,
-                album_art_path, source, waveform_peaks, dominant_color,
-                dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y,
-                bleed_region_w, bleed_region_h, file_mtime,
-                bitrate, sample_rate, bit_depth, file_size,
-                replaygain_track_gain, replaygain_track_peak,
-                replaygain_album_gain, replaygain_album_peak,
-                artists, featured_artists,
-                created_at, updated_at,
-                year, genre, track_number, disc_number, album_artist,
-                metadata_version)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
-            rusqlite::params![
-                metadata.title, metadata.artist, metadata.album,
-                metadata.duration, incoming_path, incoming_fmt,
-                art_path,
-                peaks_json, metadata.dominant_color, metadata.dominant_color_2,
-                metadata.bleed_thumb, metadata.bleed_region_x, metadata.bleed_region_y,
-                metadata.bleed_region_w, metadata.bleed_region_h, incoming_mtime,
-                metadata.bitrate, metadata.sample_rate, metadata.bit_depth, metadata.file_size,
-                metadata.replaygain_track_gain, metadata.replaygain_track_peak,
-                metadata.replaygain_album_gain, metadata.replaygain_album_peak,
-                artists_json, featured_json, now, now,
-                metadata.year,
-                metadata.genre,
-                metadata.track_number,
-                metadata.disc_number,
-                metadata.album_artist,
-            ],
-        )?;
-        let song_id = conn.last_insert_rowid();
-
-        result.imported += 1;
-        let song_json = song_json_from_metadata(&metadata, song_id);
-        result.songs.push(song_json);
-        playlist_song_ids.push(song_id);
     }
 
     // Files that vanished from this folder are flagged, not deleted.
-    let cancelled = cancel_token.is_some_and(|t| t.load(Ordering::Relaxed));
+    let cancelled = cancelled_early || cancel_token.is_some_and(|t| t.load(Ordering::Relaxed));
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
+        let tx = conn.unchecked_transaction()?;
         super::missing::mark_missing_under(conn, folder_path, &now)?;
+        tx.commit()?;
     }
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
     if let Some(pl_name) = playlist_name {
         if !ordered_ids.is_empty() {
+            let tx = conn.unchecked_transaction()?;
             let existing_playlist = conn
                 .query_row(
                     "SELECT id FROM playlists WHERE name = ?1",
@@ -546,11 +375,9 @@ pub fn import_scanned_songs(
                     rusqlite::params![playlist_id, song_id, max_pos + 1 + i as i64, now],
                 )?;
             }
+            tx.commit()?;
         }
     }
-
-    // F2: Commit — all-or-nothing. Matches Python file_scanner.py:878.
-    tx.commit()?;
 
     // Send done event (after commit, matching Python order)
     if let Some(cb) = progress_cb {
@@ -575,6 +402,212 @@ pub fn import_scanned_songs(
     }
 
     Ok(result)
+}
+
+/// Apply one scanned file to the database: dedup, replace, move or insert.
+/// Runs inside the caller's batch transaction.
+#[allow(clippy::collapsible_if)]
+fn import_one(
+    conn: &Connection,
+    metadata: &ScannedMetadata,
+    now: &str,
+    scan_prefix: &str,
+    result: &mut ScanResult,
+    playlist_song_ids: &mut Vec<i64>,
+) -> Result<()> {
+    let incoming_path = &metadata.file_path;
+    let incoming_fmt = &metadata.file_format;
+    let incoming_mtime = metadata.file_mtime;
+
+    // Rule 1: exact file_path match
+    let exact = conn
+        .query_row(
+            "SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1",
+            [incoming_path],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<f64>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    if let Some((existing_id, stored_mtime, was_missing)) = exact {
+        // If mtime unchanged → true duplicate, skip
+        let mtime_match = match (stored_mtime, incoming_mtime) {
+            (Some(stored), Some(incoming)) => (incoming - stored).abs() < 1.0,
+            _ => false,
+        };
+        if mtime_match {
+            if was_missing.is_some() {
+                conn.execute(
+                    "UPDATE songs SET missing_since = NULL WHERE id = ?1",
+                    [existing_id],
+                )?;
+            }
+            result.skipped_exact += 1;
+            result.skipped += 1;
+            playlist_song_ids.push(existing_id);
+            return Ok(());
+        }
+
+        // F6: mtime changed → update in place + count as imported
+        let art_path = save_art(metadata.album_art_bytes.as_deref());
+        if art_path.is_some() {
+            result.art_extracted += 1;
+        }
+
+        update_song_in_place(conn, existing_id, metadata, art_path.as_deref(), now)?;
+
+        // F6: count as imported, push full song JSON with existing id
+        result.imported += 1;
+        let song_json = song_json_from_metadata(metadata, existing_id);
+        result.songs.push(song_json);
+        playlist_song_ids.push(existing_id);
+        return Ok(());
+    }
+
+    // Rule 2-5: check for (title, artist) match
+    let title_artist_match = conn
+        .query_row(
+            "SELECT id, file_path, file_format, source, missing_since, duration
+             FROM songs WHERE title = ?1 AND artist = ?2
+             ORDER BY missing_since IS NULL, id",
+            rusqlite::params![metadata.title, metadata.artist],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    if let Some((existing_id, existing_path, existing_fmt, source, old_missing, old_duration)) =
+        title_artist_match
+    {
+        // Moved file: the old location is definitely gone, so keep the row
+        // (tags, playlists, history) and point it at the new file.
+        let is_moved = existing_path.as_deref().is_some_and(|p| {
+            let old = Path::new(p);
+            old.is_absolute()
+                && source == "local_scan"
+                && matches!(old.try_exists(), Ok(false))
+                && (old_missing.is_some() || p.starts_with(scan_prefix))
+                && match (old_duration, metadata.duration) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 2,
+                    _ => true,
+                }
+        });
+        if is_moved {
+            let art_path = save_art(metadata.album_art_bytes.as_deref());
+            if art_path.is_some() {
+                result.art_extracted += 1;
+            }
+            update_song_in_place(conn, existing_id, metadata, art_path.as_deref(), now)?;
+            result.imported += 1;
+            result.songs.push(song_json_from_metadata(metadata, existing_id));
+            playlist_song_ids.push(existing_id);
+            return Ok(());
+        }
+        let incoming_tier = format_tier(incoming_fmt);
+        let existing_tier = format_tier(existing_fmt.as_deref().unwrap_or(""));
+
+        if incoming_tier > existing_tier {
+            // Incoming is HIGHER quality → replace
+            let art_path = save_art(metadata.album_art_bytes.as_deref());
+            if art_path.is_some() {
+                result.art_extracted += 1;
+            }
+
+            match replace_song(conn, existing_id, metadata, art_path.as_deref(), now) {
+                Ok(new_id) => {
+                    result.replaced += 1;
+                    let song_json = song_json_from_metadata(metadata, new_id);
+                    result.replaced_songs.push(song_json);
+                    playlist_song_ids.push(new_id);
+                }
+                Err(e) => {
+                    result.errors.push(ScanError {
+                        file: incoming_path.clone(),
+                        error: format!("Replace failed (kept existing): {}", e),
+                    });
+                    playlist_song_ids.push(existing_id);
+                }
+            }
+        } else if incoming_tier == existing_tier {
+            result.skipped_same_format += 1;
+            result.skipped += 1;
+            playlist_song_ids.push(existing_id);
+        } else {
+            result.skipped_lower_quality += 1;
+            result.skipped += 1;
+            playlist_song_ids.push(existing_id);
+        }
+        return Ok(());
+    }
+
+    // No match → fresh import
+    let art_path = save_art(metadata.album_art_bytes.as_deref());
+    if art_path.is_some() {
+        result.art_extracted += 1;
+    }
+
+    let artists_json = serde_json::to_string(&metadata.artists).ok();
+    let featured_json = metadata
+        .featured_artists
+        .as_ref()
+        .and_then(|fa| serde_json::to_string(fa).ok());
+    let peaks_json = metadata
+        .waveform_peaks
+        .as_ref()
+        .and_then(|p| serde_json::to_string(p).ok());
+
+    conn.execute(
+        "INSERT INTO songs
+           (title, artist, album, duration, file_path, file_format,
+            album_art_path, source, waveform_peaks, dominant_color,
+            dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y,
+            bleed_region_w, bleed_region_h, file_mtime,
+            bitrate, sample_rate, bit_depth, file_size,
+            replaygain_track_gain, replaygain_track_peak,
+            replaygain_album_gain, replaygain_album_peak,
+            artists, featured_artists,
+            created_at, updated_at,
+            year, genre, track_number, disc_number, album_artist,
+            metadata_version)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
+        rusqlite::params![
+            metadata.title, metadata.artist, metadata.album,
+            metadata.duration, incoming_path, incoming_fmt,
+            art_path,
+            peaks_json, metadata.dominant_color, metadata.dominant_color_2,
+            metadata.bleed_thumb, metadata.bleed_region_x, metadata.bleed_region_y,
+            metadata.bleed_region_w, metadata.bleed_region_h, incoming_mtime,
+            metadata.bitrate, metadata.sample_rate, metadata.bit_depth, metadata.file_size,
+            metadata.replaygain_track_gain, metadata.replaygain_track_peak,
+            metadata.replaygain_album_gain, metadata.replaygain_album_peak,
+            artists_json, featured_json, now, now,
+            metadata.year,
+            metadata.genre,
+            metadata.track_number,
+            metadata.disc_number,
+            metadata.album_artist,
+        ],
+    )?;
+    let song_id = conn.last_insert_rowid();
+
+    result.imported += 1;
+    let song_json = song_json_from_metadata(metadata, song_id);
+    result.songs.push(song_json);
+    playlist_song_ids.push(song_id);
+    Ok(())
 }
 
 /// Save album art bytes to the art directory.
@@ -903,44 +936,51 @@ mod tests {
         assert_eq!(count, 1, "Song should be persisted in DB");
     }
 
-    /// F2: Transaction — mid-batch failure rolls back everything.
+    /// Scans commit in batches: a failure in batch N leaves batches < N
+    /// committed, rolls back batch N and reports the error.
     #[test]
     fn test_transaction_rollback_on_conflict() {
         use crate::db::open_memory;
         let conn = open_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_on_zz BEFORE INSERT ON songs
+             WHEN (SELECT COUNT(*) FROM songs) >= 52
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
 
         let tmp = tempfile::tempdir().unwrap();
-        let wav_path = tmp.path().join("test.wav");
-        std::fs::write(&wav_path, create_minimal_wav()).unwrap();
+        // 50 files fill batch 1; the trigger fails the 53rd insert inside batch 2.
+        for i in 0..53 {
+            std::fs::write(tmp.path().join(format!("f{i:03}.wav")), create_minimal_wav()).unwrap();
+        }
 
-        // First import — should succeed
-        let result = import_scanned_songs(
-            &conn,
-            tmp.path().to_str().unwrap(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(result.imported, 1);
+        let res = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None);
+        assert!(res.is_err(), "failing batch must report the error");
 
-        // Second import of same file — should skip (exact match), not error
-        let result2 = import_scanned_songs(
-            &conn,
-            tmp.path().to_str().unwrap(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(result2.skipped_exact, 1);
-        assert_eq!(result2.imported, 0);
-
-        // Total songs should still be 1
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 50, "batch 1 stays committed, batch 2 rolled back");
+
+        // Re-scan after dropping the trigger: exact duplicates skip, rest import.
+        conn.execute_batch("DROP TRIGGER fail_on_zz").unwrap();
+        let r2 = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+        assert_eq!(r2.skipped_exact, 50);
+        assert_eq!(r2.imported, 3);
+    }
+
+    /// Repeat scan of an unchanged folder still skips exact matches.
+    #[test]
+    fn test_rescan_skips_exact() {
+        use crate::db::open_memory;
+        let conn = open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("test.wav"), create_minimal_wav()).unwrap();
+        let p = tmp.path().to_str().unwrap();
+        assert_eq!(import_scanned_songs(&conn, p, None, None, None).unwrap().imported, 1);
+        let r2 = import_scanned_songs(&conn, p, None, None, None).unwrap();
+        assert_eq!((r2.skipped_exact, r2.imported), (1, 0));
     }
 
     /// F5: Done event has errors as list, songs/replaced_songs included.
