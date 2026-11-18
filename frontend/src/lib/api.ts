@@ -8,7 +8,7 @@ export function getBaseUrl(): string {
   if (import.meta.env.VITE_API_BASE_URL) {
     return import.meta.env.VITE_API_BASE_URL as string
   }
-  return "http://localhost:8000"
+  return "http://localhost:8001"
 }
 
 /** Evaluate the API base at call time (NOT module-level const).

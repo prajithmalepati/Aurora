@@ -1,27 +1,8 @@
 # Aurora
 
-A personal music library with smart tagging, boolean filtering, and a built-in audio player.
+Aurora is a local-first music player for people with large libraries. It scans folders on your disk, keeps everything in a local SQLite database, and lets you organise music with your own tags and a boolean query language instead of fixed folders or genres. Nothing is uploaded; the app talks only to a server it starts on your own machine.
 
 ![All Songs view](screenshots/01-all-songs.png)
-
-## Features
-
-- **Smart Boolean Filtering** — query your library by tag and playlist name with AND, OR, NOT, and parentheses (e.g. `electronic AND (chill OR ambient) AND NOT live`). Multi-word names go in quotes: `"deep house" AND NOT "gym"`. `&`, `|`, `~` work as shorthand.
-- **Smart Playlists** — save any query to the sidebar; it re-resolves against your library every time you open it, and plays or shuffles like a normal playlist
-- **Custom Tagging** — create and assign tags to any song, filter by combinations
-- **Playlist Management** — create playlists, drag-to-reorder songs, per-song trim points
-- **Album View** — browse your library by album with cover art grid
-- **Waveform Trim Editor** — visual waveform display with draggable start/end handles for per-song trim points
-- **Crossfade** — configurable crossfade between tracks with linear, equal-power, and overlap curves
-- **Gapless Playback** — preloading for seamless track transitions
-- **ReplayGain Normalization** — track and album gain modes to keep volume consistent
-- **Multi-Select** — select multiple songs for bulk tagging, adding to playlists, or queue operations
-- **Auto-Watch** — register folders to automatically detect and import new music files
-- **Playlist Export/Import** — export playlists as `.m3u` / `.m3u8`, import from file
-- **Folder Browser** — tree-view navigation of your music directory structure
-- **Queue Management** — play next, add to queue, drag-to-reorder, history
-- **Keyboard Shortcuts** — 16+ shortcuts for power users (press `?` to see all)
-- **Dark Mode UI** — single dark theme with per-song color bleed and glass surfaces
 
 ## Screenshots
 
@@ -31,193 +12,148 @@ A personal music library with smart tagging, boolean filtering, and a built-in a
 | ![Folders](screenshots/03-folders.png) | ![Playlist Detail](screenshots/04-playlist-detail.png) |
 | ![Queue Panel](screenshots/05-queue-panel.png) | ![Settings](screenshots/06-settings.png) |
 
-## Tech Stack
+## Install
 
-**Backend**
-- Python 3.11+
-- FastAPI + Uvicorn
-- SQLite (WAL mode)
-- Mutagen (audio metadata), Miniaudio (waveform peaks), Pillow (album art)
+Download the installer from the [Releases](https://github.com/prajithmalepati/Aurora/releases) page.
 
-**Frontend**
-- React 19 + TypeScript
-- Vite
-- Tailwind CSS 4 + shadcn/ui
-- Zustand (state management)
-- Howler.js (audio playback)
-- Motion (animations)
-- Lucide (icons)
+- **Linux (Debian/Ubuntu):** `Aurora_<version>_amd64.deb`, then `sudo dpkg -i Aurora_<version>_amd64.deb`. Run `app` or pick Aurora from your launcher.
+- **Windows:** `Aurora_<version>_x64-setup.exe`.
+- **AppImage:** from the next release.
+- **Arch Linux (AUR):** planned. The package files are in [`packaging/aur/`](packaging/aur/README.md) but are not published yet.
 
-## Prerequisites
+### Windows SmartScreen
 
-- Python 3.11+
-- Node.js 18+
-- npm (or pnpm)
+The Windows installer is not signed with a code-signing certificate, so Windows SmartScreen shows "Windows protected your PC" and lists the publisher as unknown. To continue, click **More info**, then **Run anyway**.
 
-## Quick Start
+## Using Aurora
 
-```bash
-# Backend
-cd backend
-python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python run.py
+1. Open Settings and add the folder that holds your music, then run a scan. Optionally enable auto-watch so new files are picked up automatically.
+2. Tag songs (select several for bulk tagging), build playlists, and query your library from the Mix view.
+3. Save any query as a smart playlist; it is re-evaluated every time you open it.
+
+Other features: album view, folder browser, per-song trim points with a waveform editor, drag-to-reorder queue and playlists, `.m3u`/`.m3u8` playlist export and import, gapless playback, ReplayGain (track or album), and keyboard shortcuts (press `?` in the app for the full list).
+
+## Query language
+
+A query combines tag names and playlist names with operators. Matching is case-insensitive.
+
+| Syntax | Meaning |
+|---|---|
+| `chill` | songs tagged `chill` (or in a playlist named `chill`) |
+| `"deep house"` | quotes for names with spaces |
+| `A AND B`, `A OR B`, `NOT A` | boolean operators; `&`, `\|`, `~` are shorthand |
+| `( ... )` | grouping |
+
+Field predicates take the form `field:value` and mix freely with tags:
+
+| Field | Values |
+|---|---|
+| `played` | play count, with `>`, `>=`, `<`, `<=` or exact: `played:>5`, `played:0` |
+| `last_played` | `never`, or relative age: `last_played:<30d` (within 30 days), `last_played:>1y` (longer ago). Units: `d`, `w`, `m`, `y` |
+| `added` | relative age, same as `last_played`: `added:<2w` |
+| `duration` | seconds: `duration:>300` |
+| `format` | file format substring: `format:flac` |
+| `artist`, `albumartist`, `album`, `title`, `genre` | case-insensitive substring: `artist:radiohead` |
+| `year` | exact, comparison or inclusive range: `year:1990..1999` |
+| `track`, `tagcount` | number; `tagcount:0` finds untagged songs |
+
+Examples:
+
+```
+electronic AND (chill OR ambient) AND NOT live
+"deep house" AND NOT "gym"
+chill | ambient
+played:>5 AND NOT "gym"
+last_played:never AND added:<30d
+last_played:>1y
+duration:>300 AND format:flac
+artist:radiohead AND year:1990..1999
+genre:jazz AND (year:>=2000 OR tagcount:0)
+tagcount:0
 ```
 
-In a second terminal:
+The Mix view can also build field queries with chips.
 
-```bash
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
+### What counts as a play
 
-Then open **http://localhost:5173** in your browser.
+A listen is recorded as a play when the track is at least 30 seconds long and you have listened to at least half of it or 4 minutes, whichever is less. For a playlist entry with trim points, half is measured against the trimmed span. Play count and last-played time feed the `played` and `last_played` predicates.
 
-The backend API runs on **http://localhost:8000** with Swagger docs at **http://localhost:8000/docs**.
+## Playback
 
-## Configuration
+**Crossfade** (Settings): off or on, 1 to 12 seconds, with one of four curves: `linear`, `equalpower` (default), `overlap`, `lagged`. Crossfade settings are stored in the app's local storage.
 
-**Environment**
+**Native audio engine (beta):** off by default. Turn it on in Settings, under Transitions & loudness. It plays FLAC and hi-res files that the built-in web engine cannot. It is available in the desktop app only.
 
-The backend uses a local SQLite database (`aurora.db`) created automatically on first run. No external database setup required.
+## Architecture
 
-**Scanning Music**
+- `rust/core` (`aurora_core`): scanner, SQLite database, filter parser and SQL generation, tag/metadata handling.
+- `rust/server` (`aurora_server`): axum HTTP server exposing the `/api` routes.
+- `frontend/`: React 19 + TypeScript + Vite UI (Tailwind CSS 4, Zustand).
+- `frontend/src-tauri`: Tauri 2 desktop shell. It starts `aurora_server` as a sidecar on a free port bound to `127.0.0.1`, with a random token, and injects the address and token into the window. All `/api` requests except `/api/health` must carry the token (`X-Aurora-Token` header or `?token=`).
 
-1. Click the scan button in the sidebar or press `S` to open Settings
-2. Enter the path to your music folder
-3. Optionally enable "Auto-watch this folder" to detect new files automatically
-4. Run the scan
+Data lives in the Aurora data directory: `~/.local/share/Aurora` on Linux, `%LOCALAPPDATA%\Aurora\Aurora` on Windows. It holds `aurora.db`, album art and playlist images. Set `AURORA_DATA_DIR` to relocate it and `AURORA_DB_PATH` to point at a specific database file.
 
-**Audio Settings** (accessible in the UI settings panel)
-
-- Crossfade: enable/disable, duration (1–12 seconds), curve type
-- ReplayGain: off, track gain, or album gain mode
-
-All settings persist in localStorage.
+`backend/` is the retired Python implementation, kept as a reference only. It is not used by the app.
 
 ## Development
 
-The Python backend in `backend/` is a retired reference implementation. The app runs on the Rust server in `rust/`.
+Requirements: a recent stable Rust toolchain, Node.js and npm. On Linux, the Tauri shell also needs the WebKitGTK 4.1 development packages.
+
+Run the server and the UI in two terminals. Point the data directory at a scratch location so development does not touch your real library:
 
 ```bash
-# Backend tests
-cd backend
-source venv/bin/activate
-python -m pytest tests/ -v
+# terminal 1: Rust server on http://127.0.0.1:8001
+mkdir -p /tmp/aurora-dev
+cd rust
+AURORA_DATA_DIR=/tmp/aurora-dev AURORA_DB_PATH=/tmp/aurora-dev/aurora.db \
+  cargo run -p aurora_server
 
-# Frontend build (includes type-check)
+# terminal 2: UI on http://localhost:5173
 cd frontend
-npm run build
-
-# Frontend type-check only
-cd frontend
-npx tsc --noEmit
-
-# Frontend lint
-cd frontend
-npm run lint
+npm ci
+npm run dev
 ```
 
-## Desktop App (Tauri)
+On Windows, `dev.ps1` opens both in separate PowerShell windows (set the same environment variables first).
 
-Aurora ships as a native desktop app via Tauri 2. The backend is frozen with PyInstaller and bundled as a sidecar — no Python installation required for end users.
+The server listens on `AURORA_PORT` (default `8001`) and requires a token only if `AURORA_TOKEN` is set. The frontend picks its server address in this order: the address injected by the Tauri shell, `VITE_API_BASE_URL`, then `http://localhost:8001`.
 
-### Features
+To run the desktop shell instead: `cd frontend && npx tauri dev`.
 
-- **Auto-updater** — on startup, Aurora checks for new releases and shows a toast notification with an Install button. On Linux (deb), the Install button opens the GitHub release page in your system browser. On Windows, updates download and install automatically.
-- **Single-instance** — launching Aurora when it's already running focuses the existing window instead of opening a second instance.
-- **Sidecar backend** — the Python backend spawns automatically on a free port with a random auth token. No manual backend start needed.
-
-### Dev Loop
+### Tests
 
 ```bash
-# 1. Freeze the backend (one-time, or after backend changes)
-cd backend
-source venv/bin/activate
-pyinstaller aurora-backend.spec --distpath dist --workpath build -y
-
-# 2. Launch Tauri dev (starts Vite + Rust compile + sidecar)
-cd frontend
-npx tauri dev
+cd rust && cargo test --workspace
+cd rust && cargo build -p aurora_core --bin filter_check   # needed once before the frontend tests
+cd frontend && npx vitest run
+cd frontend && npm run lint
+cd frontend && npm run test:e2e
 ```
 
-The Tauri app spawns the frozen backend on a free port, waits for health, then injects `window.__AURORA_BASE_URL__` via `initialization_script` before creating the window.
+`filter_check '<query>'` exits 0 if the query parses and 1 if it does not. The frontend tests use it to confirm that queries built in the UI are accepted by the real parser.
 
-### CI Artifacts
+`npm run test:e2e` drives a real browser against a running server and the dev UI. It reads `AURORA_E2E_API` (default `http://127.0.0.1:8011`), `AURORA_E2E_APP` (default `http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO` (a folder of audio files); start the server with a scratch data directory as above.
 
-Pushing a `v*` tag triggers signed release builds (`.deb` + `.exe` + updater artifacts). `workflow_dispatch` builds unsigned artifacts for testing:
-
-```bash
-gh workflow run "Desktop Build" --ref main
-```
-
-### Install (Linux)
-
-**From .deb (direct download):**
-
-```bash
-sudo dpkg -i Aurora_0.1.1_amd64.deb
-# Then run: Aurora
-```
-
-**From AUR (Arch Linux):** not published yet.
-
-`packaging/aur/aurora-git/PKGBUILD` is a local template, not an upstream package. Note that
-the name `aurora-git` is already taken on the AUR by an unrelated project (an AUR helper), so
-publishing will require a different `pkgname`. See [`packaging/aur/README.md`](packaging/aur/README.md).
-
-The backend binds to `127.0.0.1` by default. For LAN/mobile access: `AURORA_HOST=0.0.0.0 Aurora`.
-
-## Keyboard Shortcuts
+## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
 | `Space` | Play / Pause |
-| `→` | Next track |
-| `←` | Previous track |
-| `N` | Next track |
-| `P` | Previous track |
+| `→` / `N` | Next track |
+| `←` / `P` | Previous track |
 | `M` | Mute / Unmute |
 | `L` | Toggle shuffle |
 | `R` | Cycle repeat mode (off → all → one) |
 | `S` | Toggle settings panel |
-| `[` | Decrease volume 5% |
-| `]` | Increase volume 5% |
-| `/` | Focus filter search input |
+| `[` / `]` | Volume down / up 5% |
+| `/`, `Ctrl+F` / `⌘F` | Focus filter search input |
 | `1`–`9` | Switch to playlist 1–9 |
 | `?` | Show keyboard shortcuts overlay |
 | `Esc` | Close dialog / command palette, blur input |
-| `Ctrl+F` / `⌘F` | Focus filter search input |
 | `Ctrl+K` / `⌘K` | Open command palette |
 
-All shortcuts are disabled while typing in an input field (except `Esc`).
-
-## Project Structure
-
-```
-Aurora/
-├── backend/
-│   ├── app/
-│   │   ├── routers/       # FastAPI routes (songs, tags, playlists, filter, scanner, folders, watcher)
-│   │   ├── services/      # Filter engine, file scanner, file watcher
-│   │   ├── models.py      # Pydantic models
-│   │   ├── database.py    # SQLite schema + migrations
-│   │   └── main.py        # FastAPI app
-│   ├── tests/
-│   └── run.py             # Entry point
-├── frontend/
-│   └── src/
-│       ├── components/    # React components (player, playlists, settings, etc.)
-│       ├── stores/        # Zustand stores (song, player, playlist, filter, tag, settings)
-│       ├── hooks/         # Audio player, keyboard shortcuts, waveform
-│       ├── lib/           # API client, utilities
-│       └── types/         # TypeScript types
-└── docs/                  # Design specs and implementation plans
-```
+Shortcuts are disabled while typing in an input field (except `Esc`).
 
 ## License
 
-MIT
+GPL-3.0-or-later. See [LICENSE](LICENSE).

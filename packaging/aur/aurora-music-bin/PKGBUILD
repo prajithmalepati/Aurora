@@ -1,0 +1,28 @@
+# Maintainer: <maintainer name> <email>
+#
+# Repackages the published release .deb; nothing is compiled here.
+# Note: the v2.0.0 binary was released without a license file inside the
+# package. The project license is GPL-3.0-or-later (see LICENSE in the repo).
+pkgname=aurora-music-bin
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Local-first music player with tags and boolean filtering (prebuilt release)"
+arch=('x86_64')
+url="https://github.com/prajithmalepati/Aurora"
+license=('GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good')
+optdepends=('gst-plugins-bad: additional codecs for the built-in web engine'
+            'gst-plugins-ugly: additional codecs for the built-in web engine')
+provides=('aurora')
+conflicts=('aurora-music' 'aurora-music-git')
+options=('!strip')
+noextract=("Aurora_${pkgver}_amd64.deb")
+source=("Aurora_${pkgver}_amd64.deb::${url}/releases/download/v${pkgver}/Aurora_${pkgver}_amd64.deb")
+sha256sums=('43cf3e1262fc678e54483fec07175c120a916eb1df2bd6f6095d1c1aaa7bbd82')
+
+package() {
+  # A .deb is an ar archive; its payload is data.tar.gz.
+  bsdtar -xOf "Aurora_${pkgver}_amd64.deb" data.tar.gz |
+    bsdtar -xf - -C "$pkgdir" --no-same-owner --no-same-permissions
+  chmod 755 "$pkgdir/usr/bin/app" "$pkgdir/usr/lib/Aurora/backend/aurora_server"
+}

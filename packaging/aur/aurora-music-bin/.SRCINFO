@@ -1,0 +1,22 @@
+pkgbase = aurora-music-bin
+	pkgdesc = Local-first music player with tags and boolean filtering (prebuilt release)
+	pkgver = 2.0.0
+	pkgrel = 1
+	url = https://github.com/prajithmalepati/Aurora
+	arch = x86_64
+	license = GPL-3.0-or-later
+	depends = webkit2gtk-4.1
+	depends = gstreamer
+	depends = gst-plugins-base
+	depends = gst-plugins-good
+	optdepends = gst-plugins-bad: additional codecs for the built-in web engine
+	optdepends = gst-plugins-ugly: additional codecs for the built-in web engine
+	provides = aurora
+	conflicts = aurora-music
+	conflicts = aurora-music-git
+	noextract = Aurora_2.0.0_amd64.deb
+	options = !strip
+	source = Aurora_2.0.0_amd64.deb::https://github.com/prajithmalepati/Aurora/releases/download/v2.0.0/Aurora_2.0.0_amd64.deb
+	sha256sums = 43cf3e1262fc678e54483fec07175c120a916eb1df2bd6f6095d1c1aaa7bbd82
+
+pkgname = aurora-music-bin
