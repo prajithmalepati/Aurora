@@ -100,6 +100,8 @@ All settings persist in localStorage.
 
 ## Development
 
+The Python backend in `backend/` is a retired reference implementation. The app runs on the Rust server in `rust/`.
+
 ```bash
 # Backend tests
 cd backend

@@ -15,12 +15,14 @@
       {
         "album": null,
         "album_art_path": null,
+        "album_artist": null,
         "artist": "LoFi Girl",
         "artists": null,
         "artwork_url": null,
         "bit_depth": null,
         "bitrate": null,
         "created_at": "",
+        "disc_number": null,
         "dominant_color": null,
         "dominant_color_2": null,
         "duration": 180,
@@ -29,7 +31,10 @@
         "file_format": null,
         "file_path": null,
         "file_size": null,
+        "genre": null,
         "id": 2,
+        "last_played_at": null,
+        "play_count": 0,
         "playlists": [],
         "position": 0,
         "replaygain_album_gain": null,
@@ -46,7 +51,9 @@
           "chill"
         ],
         "title": "Chill Vibes",
-        "updated_at": ""
+        "track_number": null,
+        "updated_at": "",
+        "year": null
       }
     ],
     "updated_at": "2025-06-01T12:01:00Z"

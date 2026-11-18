@@ -15,6 +15,7 @@
       {
         "album": "Machine Head",
         "album_art_path": "abc123def456.jpg",
+        "album_artist": null,
         "artist": "Deep Purple",
         "artists": [
           "Deep Purple"
@@ -23,6 +24,7 @@
         "bit_depth": 16,
         "bitrate": 320000,
         "created_at": "",
+        "disc_number": null,
         "dominant_color": "#E63946",
         "dominant_color_2": "#457B9D",
         "duration": 367,
@@ -31,7 +33,10 @@
         "file_format": "mp3",
         "file_path": "/music/rock/Deep Purple - Highway Star.mp3",
         "file_size": 8812345,
+        "genre": null,
         "id": 1,
+        "last_played_at": null,
+        "play_count": 0,
         "playlists": [],
         "position": 0,
         "replaygain_album_gain": -7.2,
@@ -48,7 +53,9 @@
           "fast"
         ],
         "title": "Highway Star",
-        "updated_at": ""
+        "track_number": null,
+        "updated_at": "",
+        "year": null
       }
     ],
     "updated_at": "2025-06-01T12:00:00Z"

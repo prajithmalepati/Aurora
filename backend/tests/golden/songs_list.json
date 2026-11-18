@@ -3,12 +3,14 @@
     {
       "album": null,
       "album_art_path": null,
+      "album_artist": null,
       "artist": "LoFi Girl",
       "artists": null,
       "artwork_url": null,
       "bit_depth": null,
       "bitrate": null,
       "created_at": "2025-06-01T12:01:00Z",
+      "disc_number": null,
       "dominant_color": null,
       "dominant_color_2": null,
       "duration": 180,
@@ -17,7 +19,10 @@
       "file_format": null,
       "file_path": null,
       "file_size": null,
+      "genre": null,
       "id": 2,
+      "last_played_at": null,
+      "play_count": 0,
       "playlists": [
         {
           "id": 2,
@@ -39,11 +44,14 @@
         "chill"
       ],
       "title": "Chill Vibes",
-      "updated_at": "2025-06-01T12:01:00Z"
+      "track_number": null,
+      "updated_at": "2025-06-01T12:01:00Z",
+      "year": null
     },
     {
       "album": "Machine Head",
       "album_art_path": "abc123def456.jpg",
+      "album_artist": null,
       "artist": "Deep Purple",
       "artists": [
         "Deep Purple"
@@ -52,6 +60,7 @@
       "bit_depth": 16,
       "bitrate": 320000,
       "created_at": "2025-06-01T12:00:00Z",
+      "disc_number": null,
       "dominant_color": "#E63946",
       "dominant_color_2": "#457B9D",
       "duration": 367,
@@ -60,7 +69,10 @@
       "file_format": "mp3",
       "file_path": "/music/rock/Deep Purple - Highway Star.mp3",
       "file_size": 8812345,
+      "genre": null,
       "id": 1,
+      "last_played_at": null,
+      "play_count": 0,
       "playlists": [
         {
           "id": 1,
@@ -82,11 +94,14 @@
         "fast"
       ],
       "title": "Highway Star",
-      "updated_at": "2025-06-01T12:30:00Z"
+      "track_number": null,
+      "updated_at": "2025-06-01T12:30:00Z",
+      "year": null
     },
     {
       "album": "Tokyo Ghoul OST",
       "album_art_path": null,
+      "album_artist": null,
       "artist": "TK from Ling Tosite Sigure",
       "artists": [
         "TK from Ling Tosite Sigure"
@@ -95,6 +110,7 @@
       "bit_depth": 16,
       "bitrate": 256000,
       "created_at": "2025-06-01T12:00:00Z",
+      "disc_number": null,
       "dominant_color": "#2A9D8F",
       "dominant_color_2": "#E9C46A",
       "duration": 240,
@@ -103,7 +119,10 @@
       "file_format": "mp3",
       "file_path": "/music/anime/TK - Unravel.mp3",
       "file_size": 4801234,
+      "genre": null,
       "id": 3,
+      "last_played_at": null,
+      "play_count": 0,
       "playlists": [
         {
           "id": 3,
@@ -125,7 +144,9 @@
         "opening"
       ],
       "title": "Unravel",
-      "updated_at": "2025-06-01T12:00:00Z"
+      "track_number": null,
+      "updated_at": "2025-06-01T12:00:00Z",
+      "year": null
     }
   ],
   "message": "ok",

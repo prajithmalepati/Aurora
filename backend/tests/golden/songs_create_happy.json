@@ -2,11 +2,13 @@
   "data": {
     "album": "Test Album",
     "album_art_path": null,
+    "album_artist": null,
     "artist": "Test Artist",
     "artists": null,
     "artwork_url": null,
     "bit_depth": null,
     "bitrate": null,
+    "disc_number": null,
     "dominant_color": null,
     "dominant_color_2": null,
     "duration": 200,
@@ -15,7 +17,10 @@
     "file_format": null,
     "file_path": "/tmp/golden_test.mp3",
     "file_size": null,
+    "genre": null,
     "id": 4,
+    "last_played_at": null,
+    "play_count": 0,
     "playlists": [],
     "position": null,
     "replaygain_album_gain": null,
@@ -29,7 +34,9 @@
     "stream_url_expires_at": null,
     "tags": [],
     "title": "Golden Test Song",
-    "waveform_peaks": null
+    "track_number": null,
+    "waveform_peaks": null,
+    "year": null
   },
   "message": "Song created successfully"
 }

@@ -15,6 +15,7 @@
       {
         "album": "Tokyo Ghoul OST",
         "album_art_path": null,
+        "album_artist": null,
         "artist": "TK from Ling Tosite Sigure",
         "artists": [
           "TK from Ling Tosite Sigure"
@@ -23,6 +24,7 @@
         "bit_depth": 16,
         "bitrate": 256000,
         "created_at": "",
+        "disc_number": null,
         "dominant_color": "#2A9D8F",
         "dominant_color_2": "#E9C46A",
         "duration": 240,
@@ -31,7 +33,10 @@
         "file_format": "mp3",
         "file_path": "/music/anime/TK - Unravel.mp3",
         "file_size": 4801234,
+        "genre": null,
         "id": 3,
+        "last_played_at": null,
+        "play_count": 0,
         "playlists": [],
         "position": 0,
         "replaygain_album_gain": -5.5,
@@ -48,7 +53,9 @@
           "opening"
         ],
         "title": "Unravel",
-        "updated_at": ""
+        "track_number": null,
+        "updated_at": "",
+        "year": null
       }
     ],
     "updated_at": "2025-06-01T12:00:00Z"

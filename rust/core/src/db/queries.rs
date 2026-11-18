@@ -26,7 +26,10 @@ SELECT
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
     GROUP_CONCAT(DISTINCT p.id || ':' || p.name) AS playlists,
-    s.created_at, s.updated_at
+    s.created_at, s.updated_at,
+    s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
+    COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -45,6 +48,9 @@ fn sort_column(sort: &str) -> &'static str {
         "duration" => "s.duration",
         "created_at" => "s.created_at",
         "file_format" => "s.file_format COLLATE NOCASE",
+        "year" => "s.year",
+        "play_count" => "play_count",
+        "last_played_at" => "julianday(last_played_at)",
         _ => "s.title COLLATE NOCASE",
     }
 }
@@ -81,11 +87,32 @@ mod col {
     pub const PLAYLISTS: usize = 26;
     pub const CREATED_AT: usize = 27;
     pub const UPDATED_AT: usize = 28;
+    /// First of the v2.1 fields appended by `push_v21_fields`.
+    pub const V21_FIELDS: usize = 29;
 }
 
 /// Serialize a rusqlite Row into the canonical song JSON.
+/// Append the v2.1 song fields (tag metadata and play stats), selected as the
+/// last seven columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
+fn push_v21_fields(
+    mut song: serde_json::Value,
+    row: &rusqlite::Row,
+    first: usize,
+) -> rusqlite::Result<serde_json::Value> {
+    if let Some(obj) = song.as_object_mut() {
+        obj.insert("year".into(), row.get::<_, Option<i64>>(first)?.into());
+        obj.insert("genre".into(), row.get::<_, Option<String>>(first + 1)?.into());
+        obj.insert("track_number".into(), row.get::<_, Option<i64>>(first + 2)?.into());
+        obj.insert("disc_number".into(), row.get::<_, Option<i64>>(first + 3)?.into());
+        obj.insert("album_artist".into(), row.get::<_, Option<String>>(first + 4)?.into());
+        obj.insert("play_count".into(), row.get::<_, i64>(first + 5)?.into());
+        obj.insert("last_played_at".into(), row.get::<_, Option<String>>(first + 6)?.into());
+    }
+    Ok(song)
+}
+
 fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<serde_json::Value> {
-    Ok(serializer::song_to_json(
+    let song = serializer::song_to_json(
         row.get(col::ID)?,
         row.get::<_, String>(col::TITLE)?.as_str(),
         row.get::<_, String>(col::ARTIST)?.as_str(),
@@ -122,7 +149,8 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
         row.get::<_, String>(col::CREATED_AT)?.as_str(),
         row.get::<_, String>(col::UPDATED_AT)?.as_str(),
         include_peaks,
-    ))
+    );
+    push_v21_fields(song, row, col::V21_FIELDS)
 }
 
 /// List songs with optional search, source filter, sort, limit, offset.
@@ -780,6 +808,8 @@ mod pl_col {
     pub const START_TIME_MS: usize = 26;
     pub const END_TIME_MS: usize = 27;
     pub const POSITION: usize = 28;
+    /// First of the v2.1 fields appended by `push_v21_fields`.
+    pub const V21_FIELDS: usize = 29;
 }
 
 /// SELECT for songs within a playlist context.
@@ -795,7 +825,10 @@ SELECT
     s.artists, s.featured_artists,
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
-    ps.start_time_ms, ps.end_time_ms, ps.position
+    ps.start_time_ms, ps.end_time_ms, ps.position,
+    s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
+    COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id
@@ -804,7 +837,7 @@ LEFT JOIN tags t ON st.tag_id = t.id
 
 /// Serialize a playlist_songs JOIN row into the song-in-playlist JSON.
 fn row_to_playlist_song(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
-    Ok(serializer::song_to_playlist_json(
+    let song = serializer::song_to_playlist_json(
         row.get(pl_col::ID)?,
         row.get::<_, String>(pl_col::TITLE)?.as_str(),
         row.get::<_, String>(pl_col::ARTIST)?.as_str(),
@@ -839,7 +872,8 @@ fn row_to_playlist_song(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Val
         row.get(pl_col::START_TIME_MS)?,
         row.get(pl_col::END_TIME_MS)?,
         row.get(pl_col::POSITION)?,
-    ))
+    );
+    push_v21_fields(song, row, pl_col::V21_FIELDS)
 }
 
 /// Typed failure for the playlist / smart-playlist query functions.

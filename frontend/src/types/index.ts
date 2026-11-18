@@ -31,6 +31,15 @@ export interface Song {
   stream_url?: string | null
   stream_url_expires_at?: string | null
   artwork_url?: string | null
+  /** Tag metadata read from the file (v2.1). */
+  year?: number | null
+  genre?: string | null
+  track_number?: number | null
+  disc_number?: number | null
+  album_artist?: string | null
+  /** Counted listens (listen threshold) and the last one (v2.1). */
+  play_count?: number
+  last_played_at?: string | null
 }
 export interface Playlist {
   id: number
@@ -83,6 +92,15 @@ export interface PlaylistSong {
   replaygain_track_peak?: number | null
   replaygain_album_gain?: number | null
   replaygain_album_peak?: number | null
+  /** Tag metadata read from the file (v2.1). */
+  year?: number | null
+  genre?: string | null
+  track_number?: number | null
+  disc_number?: number | null
+  album_artist?: string | null
+  /** Counted listens (listen threshold) and the last one (v2.1). */
+  play_count?: number
+  last_played_at?: string | null
 }
 export interface Tag {
   id: number
