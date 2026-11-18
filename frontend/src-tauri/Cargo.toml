@@ -30,3 +30,9 @@ getrandom = "0.2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2.5.4"
 aurora_audio = { path = "../../rust/audio", features = ["device"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }

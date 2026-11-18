@@ -6,6 +6,32 @@ use tokio::sync::Mutex;
 
 use aurora_server::AppState;
 
+/// EX_CONFIG: the database could not be opened or migrated; retrying cannot help.
+const EXIT_FATAL_STARTUP: i32 = 78;
+
+/// When `AURORA_PARENT_PID` is set (by the desktop shell), exit once that
+/// parent is gone: the parent pid changes (re-parented) or becomes 1.
+#[cfg(unix)]
+fn spawn_parent_watch() {
+    let Some(original) = std::env::var("AURORA_PARENT_PID")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    else {
+        return;
+    };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let now = std::os::unix::process::parent_id();
+        if now != original || now == 1 {
+            eprintln!("parent process gone, exiting");
+            std::process::exit(0);
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_parent_watch() {}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let db_path = std::env::var("AURORA_DB_PATH")
@@ -17,11 +43,20 @@ async fn main() -> anyhow::Result<()> {
         .and_then(|p| p.parse().ok())
         .unwrap_or(8001);
 
+    spawn_parent_watch();
+
     println!("Aurora Rust server starting...");
     println!("  DB path: {}", db_path.display());
     println!("  Port:    {port}");
 
-    let conn = aurora_core::db::open_and_migrate(&db_path)?;
+    let conn = match aurora_core::db::open_and_migrate(&db_path) {
+        Ok(conn) => conn,
+        Err(e) => {
+            // Distinct exit code: the desktop shell must not retry this as a bind race.
+            eprintln!("Error: {e:#}");
+            std::process::exit(EXIT_FATAL_STARTUP);
+        }
+    };
     let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     println!("  user_version: {user_version}");
 

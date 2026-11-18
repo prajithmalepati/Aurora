@@ -4,6 +4,7 @@ import './index.css'
 import App from '@/App.tsx'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import '@/lib/sidecarEvents'
 
 // Dev-only handle for the browser playback checks in frontend/e2e/.
 if (import.meta.env.DEV) {
