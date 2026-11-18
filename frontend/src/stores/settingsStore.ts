@@ -1,5 +1,6 @@
 import { create } from "zustand"
 
+export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
 
 interface SettingsState {
@@ -10,6 +11,7 @@ interface SettingsState {
   respectTrims: boolean
   continuePlayback: boolean
   zoomLevel: number
+  audioEngine: AudioEngine
 
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
@@ -17,6 +19,7 @@ interface SettingsState {
   setReplaygainMode: (mode: "off" | "track" | "album") => void
   setRespectTrims: (respect: boolean) => void
   setContinuePlayback: (continuePlayback: boolean) => void
+  setAudioEngine: (engine: AudioEngine) => void
   setZoomLevel: (level: number) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -59,6 +62,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   replaygainMode: load<"off" | "track" | "album">("aurora-rg-mode", "track"),
   respectTrims: load("aurora-respect-trims", true),
   continuePlayback: load("aurora-continue-playback", true),
+  audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
 
   setCrossfadeEnabled: (enabled) => {
     localStorage.setItem("aurora-xfade-enabled", JSON.stringify(enabled))
@@ -89,6 +93,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setContinuePlayback: (v) => {
     localStorage.setItem("aurora-continue-playback", JSON.stringify(v))
     set({ continuePlayback: v })
+  },
+
+  setAudioEngine: (engine) => {
+    localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
+    set({ audioEngine: engine })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),

@@ -13,6 +13,7 @@
  */
 
 import { Howl } from "howler"
+import { CompositeEngine } from "@/lib/engines/compositeEngine"
 import { resumeAudioContext, resetAudioNodeTime } from "@/lib/howlerCompat"
 import type {
   PlaybackEngine,
@@ -68,7 +69,7 @@ export function unlockAudioOutput(): void {
 /** The single swap point: orchestration code creates engines only through
  *  this factory and never names a concrete engine class. */
 export function createPlaybackEngine(): PlaybackEngine {
-  return new HowlerEngine()
+  return new CompositeEngine(() => new HowlerEngine())
 }
 
 class HowlerEngine implements PlaybackEngine {

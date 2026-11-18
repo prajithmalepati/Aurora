@@ -24,6 +24,11 @@ export interface PlaybackSource {
   /** True when this source is loaded ahead of time for a gapless transition.
    *  Engines may use it to prioritize full decode over fast start. */
   gapless?: boolean
+  /** Library song id (as a string). Together with `local`, lets an engine that
+   *  plays files itself ask the backend for the file instead of using `url`. */
+  songId?: string
+  /** True when the song is a local file the native engine may open. */
+  local?: boolean
 }
 
 /**

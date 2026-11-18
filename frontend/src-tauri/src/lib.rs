@@ -1,3 +1,5 @@
+mod audio;
+
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -214,6 +216,18 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .manage(audio::AudioState::default())
+        .invoke_handler(tauri::generate_handler![
+            audio::audio_load,
+            audio::audio_play,
+            audio::audio_pause,
+            audio::audio_stop,
+            audio::audio_unload,
+            audio::audio_seek,
+            audio::audio_set_volume,
+            audio::audio_fade,
+            audio::audio_state,
+        ])
         .manage(SidecarState {
             child: Mutex::new(None),
             port: Mutex::new(0),

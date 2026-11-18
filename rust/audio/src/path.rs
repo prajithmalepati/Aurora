@@ -6,17 +6,24 @@ pub const ALLOWED_EXTENSIONS: &[&str] = &[
     "flac", "mp3", "ogg", "oga", "opus", "wav", "m4a", "mp4", "aac", "alac", "aif", "aiff", "wv",
 ];
 
+/// The file name alone: messages reach the UI and must not reveal directories.
+fn short(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into())
+}
+
 /// Canonicalise `p` and make sure it is a regular file with an allowed audio
 /// extension. A symlink is accepted when its target is a regular file.
 pub fn validate_audio_path(p: &Path) -> Result<PathBuf, AudioError> {
     let canon = std::fs::canonicalize(p)
-        .map_err(|e| AudioError::InvalidPath(format!("{}: {e}", p.display())))?;
+        .map_err(|e| AudioError::InvalidPath(format!("{}: {e}", short(p))))?;
     let meta = std::fs::metadata(&canon)
-        .map_err(|e| AudioError::InvalidPath(format!("{}: {e}", canon.display())))?;
+        .map_err(|e| AudioError::InvalidPath(format!("{}: {e}", short(&canon))))?;
     if !meta.is_file() {
         return Err(AudioError::InvalidPath(format!(
             "{} is not a regular file",
-            canon.display()
+            short(&canon)
         )));
     }
     let ext = canon
@@ -51,6 +58,20 @@ mod tests {
             validate_audio_path(&p).unwrap(),
             fs::canonicalize(&p).unwrap()
         );
+    }
+
+    #[test]
+    fn error_messages_carry_only_the_file_name() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_str().unwrap().to_string();
+        let missing = validate_audio_path(&d.path().join("nope.flac")).unwrap_err();
+        assert!(missing.to_string().contains("nope.flac"));
+        let txt = touch(d.path(), "n.txt");
+        let bad_ext = validate_audio_path(&txt).unwrap_err().to_string();
+        let not_file = validate_audio_path(d.path()).unwrap_err().to_string();
+        for msg in [missing.to_string(), bad_ext, not_file] {
+            assert!(!msg.contains(&dir), "{msg}");
+        }
     }
 
     #[test]

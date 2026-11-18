@@ -74,6 +74,9 @@ function streamSource(
     url: withToken(`${getBaseUrl()}/api/songs/${songId}/stream`),
     format: ext,
     gapless,
+    // Lets the native engine (when enabled) open the library file by id
+    songId,
+    local: !!filePath,
   }
 }
 
