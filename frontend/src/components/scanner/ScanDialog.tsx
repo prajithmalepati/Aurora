@@ -37,6 +37,7 @@ interface ScanState {
   error: string | null
   progress: ScanProgress | null
   watchFolder: boolean
+  importGenreTags: boolean
 }
 
 const INITIAL_STATE: ScanState = {
@@ -47,6 +48,7 @@ const INITIAL_STATE: ScanState = {
   error: null,
   progress: null,
   watchFolder: false,
+  importGenreTags: false,
 }
 
 export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogProps) {
@@ -74,6 +76,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
         body: JSON.stringify({
           folder_path: state.folderPath.trim(),
           playlist_name: state.playlistName.trim() || undefined,
+          import_genre_as_tags: state.importGenreTags || undefined,
         }),
         signal: controller.signal,
       })
@@ -246,6 +249,25 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
               Auto-watch this folder for new music
             </span>
           </label>
+
+          {/* Genre-as-tags checkbox */}
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={state.importGenreTags}
+                onChange={(e) => setState((s) => ({ ...s, importGenreTags: e.target.checked }))}
+                disabled={state.loading}
+                className="w-3.5 h-3.5 rounded border-[var(--aurora-rim)] accent-[var(--aurora-accent-interactive)]"
+              />
+              <span className="text-[12px] text-[var(--aurora-text-secondary)]">
+                Import genre as tags
+              </span>
+            </label>
+            <p className="pl-[22px] text-[11px] text-[var(--aurora-text-tertiary)]">
+              Adds each file&apos;s genre as a plain tag. Your files are never changed.
+            </p>
+          </div>
 
           {/* Progress bar */}
           {state.progress && (

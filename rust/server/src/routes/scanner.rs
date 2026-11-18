@@ -19,6 +19,9 @@ use super::envelope;
 pub struct ScanRequest {
     pub folder_path: String,
     pub playlist_name: Option<String>,
+    /// Also add each imported/updated song's genre as a plain tag (default off).
+    #[serde(default)]
+    pub import_genre_as_tags: bool,
 }
 
 /// Build the scan result JSON + human message (shared by all scan paths).
@@ -90,16 +93,18 @@ pub async fn scan_folder_endpoint(
 
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
+    let genre_tags = req.import_genre_as_tags;
 
     // F1 req 2: AppState.conn mutex is NOT held — /api/health stays responsive
     let result = tokio::task::spawn_blocking(move || {
         let conn = aurora_core::db::open_and_migrate(&db_path)?;
-        aurora_core::scanner::db::import_scanned_songs(
+        aurora_core::scanner::db::import_scanned_songs_opts(
             &conn,
             &folder_path,
             playlist_name.as_deref(),
             None,
             None,
+            genre_tags,
         )
     })
     .await;
@@ -121,12 +126,13 @@ pub async fn scan_folder_endpoint(
 /// Fallback for in-memory test harness: scan using the shared AppState connection.
 async fn scan_with_shared_conn(state: &AppState, req: &ScanRequest) -> Response {
     let conn = state.conn.lock().await;
-    match aurora_core::scanner::db::import_scanned_songs(
+    match aurora_core::scanner::db::import_scanned_songs_opts(
         &conn,
         &req.folder_path,
         req.playlist_name.as_deref(),
         None,
         None,
+        req.import_genre_as_tags,
     ) {
         Ok(result) => {
             let (data, message) = build_scan_envelope(result);
@@ -156,6 +162,7 @@ pub async fn scan_folder_stream(
     let cancel_clone = cancel.clone();
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
+    let genre_tags = req.import_genre_as_tags;
     let db_path = state.db_path.clone();
 
     // Use tokio::sync::mpsc for SSE event channel
@@ -193,12 +200,13 @@ pub async fn scan_folder_stream(
             }
         };
 
-        let result = aurora_core::scanner::db::import_scanned_songs(
+        let result = aurora_core::scanner::db::import_scanned_songs_opts(
             &conn,
             &folder_path,
             playlist_name.as_deref(),
             Some(&cancel_clone),
             Some(&progress_cb),
+            genre_tags,
         );
 
         match result {

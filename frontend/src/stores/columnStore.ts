@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { ColumnId } from "@/components/songs/columns"
-import { ALL_COLUMN_IDS, getColumn } from "@/components/songs/columns"
+import { ALL_COLUMN_IDS, OPTIONAL_COLUMN_IDS, getColumn } from "@/components/songs/columns"
 
 // ── Page contexts where columns are independently configured ──
 export type ColumnContext = "all-songs" | "playlist" | "album" | "folder" | "tags"
@@ -24,28 +24,30 @@ interface ColumnState {
 }
 
 // ── Per-context defaults ──
+const OPTIONAL_HIDDEN = OPTIONAL_COLUMN_IDS
+
 const CONTEXT_DEFAULTS: Record<ColumnContext, { order: ColumnId[]; hidden: ColumnId[] }> = {
   "all-songs": {
-    order: ["index", "title", "type", "duration", "artist", "album", "tags"],
-    hidden: [],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
+    hidden: [...OPTIONAL_HIDDEN],
   },
   playlist: {
     // R13: trimmed — no Artist/Album/Type by default
-    order: ["index", "title", "duration", "tags"],
-    hidden: ["type", "artist", "album"],
+    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   album: {
     // Album redundant inside an album
-    order: ["index", "title", "duration", "tags"],
-    hidden: ["type", "artist", "album"],
+    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   folder: {
-    order: ["index", "title", "type", "duration", "artist", "album", "tags"],
-    hidden: [],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
+    hidden: [...OPTIONAL_HIDDEN],
   },
   tags: {
-    order: ["index", "title", "type", "duration", "artist", "album", "tags"],
-    hidden: [],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
+    hidden: [...OPTIONAL_HIDDEN],
   },
 }
 
@@ -58,15 +60,18 @@ function migrateConfig(stored: ColumnConfig, ctx: ColumnContext): ColumnConfig {
 
   // Drop unknown column ids from order
   const validOrder = stored.order.filter((id) => validIds.has(id))
-  // Append any new registry columns not present
+  // Filter hidden to only valid ids
+  const validHidden = stored.hidden.filter((id) => validIds.has(id))
+
+  // Append any new registry columns not present; optional ones start hidden
   for (const id of ALL_COLUMN_IDS) {
     if (!validOrder.includes(id)) {
       validOrder.push(id)
+      if (OPTIONAL_COLUMN_IDS.includes(id) && !validHidden.includes(id)) {
+        validHidden.push(id)
+      }
     }
   }
-
-  // Filter hidden to only valid ids
-  const validHidden = stored.hidden.filter((id) => validIds.has(id))
 
   // Validate widths against minWidth
   const validWidths: Partial<Record<ColumnId, number>> = {}

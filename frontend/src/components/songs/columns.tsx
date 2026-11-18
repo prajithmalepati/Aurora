@@ -9,9 +9,10 @@ import { Cloud } from "lucide-react"
 import type { SortField } from "./SongTable"
 import { useAddonStore } from "@/stores/addonStore"
 import { addonName } from "@/lib/addonName"
+import { formatRelativeTime, formatFullDate } from "@/lib/relativeTime"
 
 // ── Column ID type ──
-export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "album" | "tags"
+export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "album" | "year" | "genre" | "plays" | "last_played" | "tags"
 
 // ── Cell context — everything a cell render function needs ──
 export interface CellCtx {
@@ -204,6 +205,57 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     ),
   },
   {
+    id: "year",
+    label: "Year",
+    defaultWidth: 64,
+    minWidth: 56,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    render: (song) => (
+      <span className="relative z-10 tabular-nums whitespace-nowrap">{song.year || "—"}</span>
+    ),
+  },
+  {
+    id: "genre",
+    label: "Genre",
+    defaultWidth: 120,
+    minWidth: 80,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px]",
+    render: (song) => (
+      <span className="relative z-10 inline-block truncate max-w-full text-[var(--aurora-text-secondary)]">
+        {song.genre || "—"}
+      </span>
+    ),
+  },
+  {
+    id: "plays",
+    label: "Plays",
+    defaultWidth: 64,
+    minWidth: 52,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    render: (song) => (
+      <span className="relative z-10 tabular-nums whitespace-nowrap">{song.play_count ?? 0}</span>
+    ),
+  },
+  {
+    id: "last_played",
+    label: "Last played",
+    defaultWidth: 104,
+    minWidth: 88,
+    headerClassName: "whitespace-nowrap",
+    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    render: (song) => (
+      <span
+        className="relative z-10 tabular-nums whitespace-nowrap"
+        title={formatFullDate(song.last_played_at) || undefined}
+      >
+        {formatRelativeTime(song.last_played_at)}
+      </span>
+    ),
+  },
+  {
     id: "tags",
     label: "Tags",
     defaultWidth: 200,
@@ -243,5 +295,8 @@ export const TOGGLEABLE_COLUMN_IDS: ColumnId[] = COLUMN_REGISTRY.filter((c) => !
 /** Default column order (all columns, registry order). */
 export const DEFAULT_ORDER: ColumnId[] = [...ALL_COLUMN_IDS]
 
-/** Default hidden columns (none — all visible by default). */
-export const DEFAULT_HIDDEN: ColumnId[] = []
+/** Optional columns: hidden until the user turns them on. */
+export const OPTIONAL_COLUMN_IDS: ColumnId[] = ["year", "genre", "plays", "last_played"]
+
+/** Default hidden columns (the optional ones). */
+export const DEFAULT_HIDDEN: ColumnId[] = [...OPTIONAL_COLUMN_IDS]

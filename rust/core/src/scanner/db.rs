@@ -263,6 +263,20 @@ pub fn import_scanned_songs(
     cancel_token: Option<&AtomicBool>,
     progress_cb: Option<&dyn Fn(ScanProgress)>,
 ) -> Result<ScanResult> {
+    import_scanned_songs_opts(conn, folder_path, playlist_name, cancel_token, progress_cb, false)
+}
+
+/// Same as [`import_scanned_songs`]; when `import_genre_as_tags` is set, the
+/// genre read from each imported or updated file is also added as a plain tag.
+#[allow(clippy::collapsible_if)]
+pub fn import_scanned_songs_opts(
+    conn: &Connection,
+    folder_path: &str,
+    playlist_name: Option<&str>,
+    cancel_token: Option<&AtomicBool>,
+    progress_cb: Option<&dyn Fn(ScanProgress)>,
+    import_genre_as_tags: bool,
+) -> Result<ScanResult> {
     let audio_files = walk_audio_files(folder_path)?;
     let total_files = audio_files.len();
 
@@ -314,6 +328,7 @@ pub fn import_scanned_songs(
         if !extracted.is_empty() {
             let tx = conn.unchecked_transaction()?;
             for metadata in &extracted {
+                let touched_before = result.songs.len() + result.replaced_songs.len();
                 import_one(
                     conn,
                     metadata,
@@ -322,6 +337,14 @@ pub fn import_scanned_songs(
                     &mut result,
                     &mut playlist_song_ids,
                 )?;
+                if import_genre_as_tags
+                    && result.songs.len() + result.replaced_songs.len() > touched_before
+                {
+                    let genre = metadata.genre.as_deref().map(str::trim).unwrap_or("");
+                    if let (false, Some(&song_id)) = (genre.is_empty(), playlist_song_ids.last()) {
+                        crate::db::queries::assign_tags(conn, song_id, &[genre.to_string()])?;
+                    }
+                }
             }
             tx.commit()?;
         }
@@ -1223,6 +1246,53 @@ mod tests {
         replace_song(&conn, old_id, &meta, None, "now").unwrap();
         let (y, g, _, _, _, v) = q(&conn);
         assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 1));
+    }
+
+    /// Opt-in: the file's genre becomes a plain (normalised) tag for songs the
+    /// scan imports or updates; off by default.
+    #[test]
+    fn test_scan_genre_as_tags_opt_in() {
+        if !crate::scanner::tests::ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        use crate::db::open_memory;
+        let conn = open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=0.5", "-c:a", "flac"])
+            .args(["-metadata", "genre= \u{c9}lectro "])
+            .arg(tmp.path().join("t.flac"))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let p = tmp.path().to_str().unwrap();
+        let tags = |conn: &Connection| -> Vec<String> {
+            let mut s = conn
+                .prepare("SELECT t.name FROM song_tags st JOIN tags t ON t.id = st.tag_id ORDER BY 1")
+                .unwrap();
+            s.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+
+        // default off: scan adds no tags
+        import_scanned_songs(&conn, p, None, None, None).unwrap();
+        assert!(tags(&conn).is_empty());
+
+        // unchanged file is skipped, so nothing is added even with the flag on
+        import_scanned_songs_opts(&conn, p, None, None, None, true).unwrap();
+        assert!(tags(&conn).is_empty());
+
+        // updated file + flag on: genre tag added, trimmed and lowercased
+        conn.execute("UPDATE songs SET file_mtime=0", []).unwrap();
+        let r = import_scanned_songs_opts(&conn, p, None, None, None, true).unwrap();
+        assert_eq!(r.imported, 1);
+        assert_eq!(tags(&conn), vec!["\u{e9}lectro".to_string()]);
+
+        // fresh import path
+        let conn2 = open_memory().unwrap();
+        import_scanned_songs_opts(&conn2, p, None, None, None, true).unwrap();
+        assert_eq!(tags(&conn2), vec!["\u{e9}lectro".to_string()]);
     }
 
     #[test]
