@@ -12,6 +12,7 @@ interface SettingsState {
   continuePlayback: boolean
   zoomLevel: number
   audioEngine: AudioEngine
+  lyricsOnlineLookup: boolean
 
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
@@ -20,6 +21,7 @@ interface SettingsState {
   setRespectTrims: (respect: boolean) => void
   setContinuePlayback: (continuePlayback: boolean) => void
   setAudioEngine: (engine: AudioEngine) => void
+  setLyricsOnlineLookup: (on: boolean) => void
   setZoomLevel: (level: number) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -63,6 +65,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   respectTrims: load("aurora-respect-trims", true),
   continuePlayback: load("aurora-continue-playback", true),
   audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
+  lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
 
   setCrossfadeEnabled: (enabled) => {
     localStorage.setItem("aurora-xfade-enabled", JSON.stringify(enabled))
@@ -98,6 +101,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAudioEngine: (engine) => {
     localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
     set({ audioEngine: engine })
+  },
+
+  setLyricsOnlineLookup: (on) => {
+    localStorage.setItem("aurora-lyrics-online", JSON.stringify(on))
+    set({ lyricsOnlineLookup: on })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),

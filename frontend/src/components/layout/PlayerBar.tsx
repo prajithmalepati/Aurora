@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from "motion/react"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { SeekScrubber } from "@/components/player/SeekScrubber"
 import { QueuePanel } from "@/components/player/QueuePanel"
+import { LyricsButton } from "@/components/lyrics/LyricsButton"
 import { useState, useEffect } from "react"
 import { registerSeek } from "@/lib/seekBridge"
 import { formatFileSize, qualityLabel } from "@/lib/utils"
@@ -285,6 +286,7 @@ export function PlayerBar() {
                 <ListMusic className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
               <SleepTimerIndicator />
+              <LyricsButton seekTo={seekTo} iconClass="h-3.5 w-3.5" />
             </div>
           </div>
         )}
@@ -435,6 +437,8 @@ export function PlayerBar() {
                 >
                   <ListMusic className="h-[15px] w-[15px]" strokeWidth={1.5} />
                 </button>
+
+                <LyricsButton seekTo={seekTo} iconClass="h-[15px] w-[15px]" />
               </div>
 
               <SeekScrubber hasSong={hasSong} seekTo={seekTo} />

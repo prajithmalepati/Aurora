@@ -1,1 +1,104 @@
 //! Lyrics cache persistence.
+
+use anyhow::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+
+/// Source value for a cached "nothing found online" result.
+pub const SOURCE_NONE: &str = "none";
+
+/// How long a negative online result suppresses further lookups.
+pub const NEGATIVE_TTL_SECS: i64 = 7 * 24 * 3600;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CachedLyrics {
+    pub source: String,
+    /// JSON array of `{t_ms, line}`.
+    pub synced: Option<String>,
+    pub plain: Option<String>,
+    pub fetched_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SongLookup {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: Option<f64>,
+    pub file_path: String,
+}
+
+pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
+    Ok(conn
+        .query_row(
+            "SELECT title, artist, album, duration, file_path FROM songs WHERE id = ?1",
+            params![song_id],
+            |r| {
+                Ok(SongLookup {
+                    title: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    artist: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    album: r.get(2)?,
+                    duration: r.get(3)?,
+                    file_path: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub fn get_cached(conn: &Connection, song_id: i64) -> Result<Option<CachedLyrics>> {
+    Ok(conn
+        .query_row(
+            "SELECT source, synced, plain, fetched_at FROM lyrics_cache WHERE song_id = ?1",
+            params![song_id],
+            |r| {
+                Ok(CachedLyrics {
+                    source: r.get(0)?,
+                    synced: r.get(1)?,
+                    plain: r.get(2)?,
+                    fetched_at: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub fn put_cached(conn: &Connection, song_id: i64, c: &CachedLyrics) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO lyrics_cache (song_id, source, synced, plain, fetched_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![song_id, c.source, c.synced, c.plain, c.fetched_at],
+    )?;
+    Ok(())
+}
+
+pub fn delete_cached(conn: &Connection, song_id: i64) -> Result<()> {
+    conn.execute("DELETE FROM lyrics_cache WHERE song_id = ?1", params![song_id])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_roundtrip_and_replace() {
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, file_path, file_format, source, created_at, updated_at) \
+             VALUES (1,'t','a','/x.mp3','mp3','manual','2025','2025')",
+            [],
+        )
+        .unwrap();
+        assert!(get_cached(&conn, 1).unwrap().is_none());
+        let c = CachedLyrics { source: "lrc_file".into(), synced: Some("[]".into()), plain: None, fetched_at: 10 };
+        put_cached(&conn, 1, &c).unwrap();
+        assert_eq!(get_cached(&conn, 1).unwrap().unwrap(), c);
+        let c2 = CachedLyrics { source: SOURCE_NONE.into(), synced: None, plain: None, fetched_at: 20 };
+        put_cached(&conn, 1, &c2).unwrap();
+        assert_eq!(get_cached(&conn, 1).unwrap().unwrap(), c2);
+        delete_cached(&conn, 1).unwrap();
+        assert!(get_cached(&conn, 1).unwrap().is_none());
+        assert_eq!(song_lookup(&conn, 1).unwrap().unwrap().title, "t");
+        assert!(song_lookup(&conn, 2).unwrap().is_none());
+    }
+}
