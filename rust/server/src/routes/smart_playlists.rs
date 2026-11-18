@@ -3,7 +3,7 @@
 //! New `/api/smart-playlists` route family. Does NOT modify any legacy
 //! `/api/playlists` responses.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -31,6 +31,22 @@ pub struct UpdateSmartPlaylist {
     pub color: Option<Option<String>>,
     pub emoji: Option<Option<String>>,
     pub query: Option<String>,
+}
+
+/// Optional paging for `GET /api/smart-playlists/{id}/songs`. With none of
+/// these present the response is the unpaged, title-ordered list.
+#[derive(Deserialize, Default)]
+pub struct ResolveParams {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+}
+
+impl ResolveParams {
+    fn is_paged(&self) -> bool {
+        self.limit.is_some() || self.offset.is_some() || self.sort.is_some() || self.order.is_some()
+    }
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────
@@ -153,6 +169,7 @@ pub async fn delete_smart_playlist(
 pub async fn resolve_smart_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
+    Query(params): Query<ResolveParams>,
 ) -> Response {
     let conn = state.conn.lock().await;
     // Step 1: load definition (not resolve) to validate the query first
@@ -170,6 +187,37 @@ pub async fn resolve_smart_playlist(
                 return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
                     "detail": "Smart playlist query is invalid"
                 }))).into_response();
+            }
+            if params.is_paged() {
+                let page = aurora_core::db::queries::FilterPage {
+                    limit: params.limit.unwrap_or(50).clamp(1, 1000),
+                    offset: params.offset.unwrap_or(0).max(0),
+                    sort: params.sort.as_deref().unwrap_or("title"),
+                    order: params.order.as_deref().unwrap_or("asc"),
+                };
+                return match aurora_core::db::queries::resolve_smart_playlist_page(
+                    &conn,
+                    playlist_id,
+                    &page,
+                ) {
+                    Ok(Some((songs, total))) => envelope::ok_meta(
+                        Value::Array(songs),
+                        "ok",
+                        serde_json::json!({
+                            "total": total,
+                            "limit": page.limit,
+                            "offset": page.offset,
+                        }),
+                    )
+                    .into_response(),
+                    Ok(None) => envelope::not_found("Smart playlist not found").into_response(),
+                    Err(e) => {
+                        eprintln!("smart playlist page failed: {e:#}");
+                        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+                            "detail": "Unable to resolve smart playlist"
+                        }))).into_response()
+                    }
+                };
             }
             // Step 3: resolve — map ALL remaining errors to a fixed 500
             match aurora_core::db::queries::resolve_smart_playlist(&conn, playlist_id) {

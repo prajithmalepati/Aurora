@@ -11,7 +11,9 @@ export function validateQuery(query: string): boolean {
   if (!trimmed) return false
 
   let depth = 0
-  const tokens = trimmed.match(/(".*?"|[^\s]+)/g)
+  // A term is a quoted string, or a word that may carry a quoted value
+  // (artist:"aphex twin"), or any run of non-space characters.
+  const tokens = trimmed.match(/(?:[^\s"]*".*?"|[^\s]+)/g)
   if (!tokens) return false
 
   const operators = new Set(["AND", "OR", "NOT"])

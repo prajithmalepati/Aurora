@@ -99,6 +99,9 @@ fn fuzz_never_panics() {
         "a", "b", "z", "Q", "_", "0", "7", " ", " ", "\t", "(", ")", "&", "|", "~", ":", "\"",
         "'", "AND", "OR", "NOT", "and", "or", "not", "é", "ß", "日", "🎵", "\u{0301}", "ï",
         "\u{200d}", "İ",
+        // field syntax
+        "played:", "artist:", "last_played:", "year:", "ARTIST:", "tagcount:", "foo:", ">", "<",
+        "=", "..", ">=", "<=", "5", "2000..2010", "30d", "1y", "never", "\"aphex twin\"",
     ];
     let mut state: u64 = 0x2545_F491_4F6C_DD1D;
     let mut next = move || {
@@ -117,7 +120,11 @@ fn fuzz_never_panics() {
         let outcome = std::panic::catch_unwind(move || parse(&input));
         match outcome {
             Err(_) => panic!("parse panicked on {:?}", s),
-            Ok(Ok(_)) => {}
+            Ok(Ok((expr, qt))) => {
+                // Whatever parses must also compile without panicking.
+                let compiled = std::panic::catch_unwind(|| crate::filter::sql::compile(&expr, &qt));
+                assert!(compiled.is_ok(), "compile panicked on {:?}", s);
+            }
             Ok(Err(
                 FilterError::EmptyQuery | FilterError::TooComplex | FilterError::SyntaxError(_),
             )) => {}

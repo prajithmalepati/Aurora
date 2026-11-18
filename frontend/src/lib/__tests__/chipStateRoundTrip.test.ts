@@ -259,3 +259,71 @@ describe("F1: bare-safe vs quoted output", () => {
     }
   })
 })
+
+// ── Field terms (played:>5, artist:"aphex twin") ────────────────────────
+
+describe("field terms ride through the chips untouched and parse in the real engine", () => {
+  const atoms = ["rock", "gym", "late night"]
+  const fieldQueries = [
+    "played:>5",
+    "last_played:<30d",
+    "last_played:never",
+    'artist:"aphex twin"',
+    "artist:drake",
+    "year:2000..2010",
+    "tagcount:0",
+    "ARTIST:\"Aphex Twin\"",
+    "duration:>=360",
+    "added:>1y",
+  ]
+
+  for (const term of fieldQueries) {
+    it(`engine accepts ${term}`, () => {
+      expect(filterCheck(term).ok).toBe(true)
+    })
+
+    it(`parseChipStates leaves ${term} non-custom`, () => {
+      const { isCustom } = parseChipStates(`rock AND ${term}`, atoms)
+      expect(isCustom).toBe(false)
+    })
+
+    it(`toggling a tag chip keeps ${term} verbatim and the result parses`, () => {
+      const next = toggleAtom(`rock AND ${term}`, "gym", atoms)
+      expect(next).not.toBeNull()
+      expect(next).toContain(term)
+      expect(filterCheck(next as string).ok).toBe(true)
+      // and toggling again keeps it, through include -> exclude -> neutral
+      const second = toggleAtom(next as string, "gym", atoms) as string
+      expect(second).toContain(term)
+      expect(filterCheck(second).ok).toBe(true)
+      const third = toggleAtom(second, "gym", atoms) as string
+      expect(third).toContain(term)
+      expect(parseChipStates(third, atoms).states.get("gym")).toBe("neutral")
+    })
+  }
+
+  it("a field-only query comes back unchanged after canonicalisation", () => {
+    for (const term of fieldQueries) {
+      expect(toggleAtom(term, "rock", atoms)).toBe(`rock AND ${term}`)
+      expect(canonicalizeQuery([], [], [term])).toBe(term)
+    }
+  })
+
+  it("a negated field term keeps its NOT", () => {
+    const next = toggleAtom('NOT artist:"aphex twin" AND rock', "gym", atoms) as string
+    expect(next).toContain('NOT artist:"aphex twin"')
+    expect(filterCheck(next).ok).toBe(true)
+  })
+
+  it("mixing a field term with an OR stays custom and is not rewritten", () => {
+    expect(parseChipStates("rock OR played:>5", atoms).isCustom).toBe(true)
+  })
+
+  it("a non-reserved colon word is still an unknown atom (custom)", () => {
+    expect(parseChipStates("foo:bar", atoms).isCustom).toBe(true)
+  })
+
+  it("the engine rejects a malformed reserved value that the chips pass through", () => {
+    expect(filterCheck("played:>abc").ok).toBe(false)
+  })
+})

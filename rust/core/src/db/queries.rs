@@ -502,9 +502,156 @@ pub fn remove_tag(conn: &Connection, song_id: i64, tag_id: i64) -> Result<()> {
 
 // ── Filter query ──────────────────────────────────────────────────────────
 
-/// Run a boolean filter query. Returns matching songs with sorted tags.
-/// Mirrors Python `filter_songs()` + `build_tag_set()` + `song_row_to_dict()`.
+/// Run a boolean filter query. Returns matching songs with sorted tags,
+/// ordered by lowercased title.
+///
+/// The match is decided in SQL (`filter::sql`); this function then builds each
+/// matching row's sorted union tag set (tags + playlist names), the contract
+/// the filter API has always had. Songs flagged missing never match.
 pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Value>> {
+    let (expr, quoted_tags) = filter::parse(query)?;
+    filter::sql::register_functions(conn)?;
+    let compiled = filter::sql::compile(&expr, &quoted_tags);
+
+    let sql = format!(
+        "{SONG_SELECT}{FILTER_JOINS} WHERE {} GROUP BY s.id",
+        compiled.where_sql
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(compiled.params.iter()),
+        |row| row_to_song(row, false),
+    )?;
+
+    let mut results = Vec::new();
+    for row_result in rows {
+        let mut song = row_result?;
+        replace_with_sorted_tag_set(&mut song);
+        results.push(song);
+    }
+
+    // Order is part of the contract when no paging is requested: lowercased
+    // title with Unicode rules, stable over id order.
+    results.sort_by(|a, b| {
+        let ta = a
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let tb = b
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        ta.cmp(&tb)
+    });
+
+    Ok(results)
+}
+
+/// Paging for `filter_songs_page`.
+pub struct FilterPage<'a> {
+    pub limit: i64,
+    pub offset: i64,
+    /// One of the `sort_column` names; unknown values fall back to title.
+    pub sort: &'a str,
+    /// `"desc"` for descending, anything else ascending.
+    pub order: &'a str,
+}
+
+/// Like `filter_songs`, but sorted and windowed in SQL. Returns the page and
+/// the total number of matches.
+///
+/// Ordering rule: `sort_column(sort)` in `order`, then `s.id ASC` as the
+/// tiebreak. Title/artist/album sorts use `COLLATE NOCASE`, which folds ASCII
+/// only, so non-ASCII titles can order differently here than in the unpaged
+/// Rust sort (which lowercases with Unicode rules).
+pub fn filter_songs_page(
+    conn: &Connection,
+    query: &str,
+    page: &FilterPage<'_>,
+) -> Result<(Vec<serde_json::Value>, i64)> {
+    let (expr, quoted_tags) = filter::parse(query)?;
+    filter::sql::register_functions(conn)?;
+    let compiled = filter::sql::compile(&expr, &quoted_tags);
+
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM songs s{FILTER_JOINS} WHERE {}",
+        compiled.where_sql
+    );
+    let total: i64 = conn.query_row(
+        &count_sql,
+        rusqlite::params_from_iter(compiled.params.iter()),
+        |r| r.get(0),
+    )?;
+
+    let order = if page.order == "desc" { "DESC" } else { "ASC" };
+    let sql = format!(
+        "{SONG_SELECT}{FILTER_JOINS} WHERE {} GROUP BY s.id ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
+        compiled.where_sql,
+        sort_column(page.sort),
+    );
+    let mut params = compiled.params.clone();
+    params.push(rusqlite::types::Value::Integer(page.limit));
+    params.push(rusqlite::types::Value::Integer(page.offset));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+        row_to_song(row, false)
+    })?;
+    let mut songs = Vec::new();
+    for r in rows {
+        let mut song = r?;
+        replace_with_sorted_tag_set(&mut song);
+        songs.push(song);
+    }
+    Ok((songs, total))
+}
+
+/// Extra join the compiled filter predicates reference (`ae`).
+const FILTER_JOINS: &str = " LEFT JOIN aurora_ext ae ON ae.song_id = s.id";
+
+/// Replace a song's `tags` with the sorted union of its tag names and
+/// playlist names, lowercased (what `build_tag_set` yields).
+fn replace_with_sorted_tag_set(song: &mut serde_json::Value) {
+    let tags_csv = song.get("tags").and_then(|v| {
+        v.as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    });
+    let playlists_csv = song.get("playlists").and_then(|v| {
+        v.as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let id = p.get("id")?.as_i64()?;
+                    let name = p.get("name")?.as_str()?;
+                    Some(format!("{}:{}", id, name))
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    });
+    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+    let mut sorted_tags: Vec<String> = tag_set.into_iter().collect();
+    sorted_tags.sort();
+    song.as_object_mut().unwrap().insert(
+        "tags".into(),
+        serde_json::Value::Array(
+            sorted_tags
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+    );
+}
+
+/// The original in-memory filter path: every row is materialized and the AST
+/// is evaluated per song. Kept only as the oracle the SQL path is diffed
+/// against in tests; tag-only queries must agree with `filter_songs`.
+#[cfg(test)]
+pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<Vec<serde_json::Value>> {
     let (expr, quoted_tags) = filter::parse(query).map_err(|e| anyhow::anyhow!("{}", e))?;
 
     let sql = format!("{SONG_SELECT} GROUP BY s.id");
@@ -2303,6 +2450,26 @@ pub fn resolve_smart_playlist(
 
     let songs = filter_songs(conn, &query)?;
     Ok(Some(songs))
+}
+
+/// Like `resolve_smart_playlist`, but sorted and windowed in SQL; also returns
+/// the total match count. `Ok(None)` if the ID is absent or not smart.
+pub fn resolve_smart_playlist_page(
+    conn: &Connection,
+    playlist_id: i64,
+    page: &FilterPage<'_>,
+) -> Result<Option<(Vec<serde_json::Value>, i64)>> {
+    let query: Option<String> = conn
+        .query_row(
+            "SELECT query FROM smart_playlist_definitions WHERE playlist_id = ?1",
+            [playlist_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match query {
+        Some(q) => Ok(Some(filter_songs_page(conn, &q, page)?)),
+        None => Ok(None),
+    }
 }
 
 /// Check if a playlist_id is a smart playlist.
