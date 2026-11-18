@@ -449,6 +449,9 @@ pub async fn mark_played(
         body.span_s,
         body.source.as_deref(),
     );
+    if let Ok(r) = &res {
+        crate::routes::scrobble::on_play_recorded(&state, &conn, r.play_event_id);
+    }
     match res {
         Ok(r) => match aurora_core::db::queries::get_song(&conn, song_id) {
             Ok(Some(mut song)) => {

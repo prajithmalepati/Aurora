@@ -74,7 +74,7 @@ async fn main() -> anyhow::Result<()> {
 
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
-        db_path: Some(db_path),
+        db_path: Some(db_path.clone()),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: Some(watcher_handle),
         aurora_token,
@@ -86,6 +86,9 @@ async fn main() -> anyhow::Result<()> {
     println!("Listening on {addr}");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    // Only a process that owns the port sends scrobbles.
+    let _scrobble_sender =
+        aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
     axum::serve(listener, app).await?;
 
     Ok(())

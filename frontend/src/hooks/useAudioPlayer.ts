@@ -218,7 +218,13 @@ export function useAudioPlayer() {
     engine.on("play", () => {
       // A play is reported from the tick once the listen threshold is crossed.
       // play fires on every start and resume: only reset the timing baseline.
-      if (listen.startedAt === null) listen.startedAt = Math.floor(Date.now() / 1000)
+      if (listen.startedAt === null) {
+        listen.startedAt = Math.floor(Date.now() / 1000)
+        // Fire-and-forget "now playing" for connected scrobblers (no-op otherwise)
+        if (engineRef.current === engine) {
+          api.post("/playback/now-playing", { song_id: Number(songId) }).catch(() => {})
+        }
+      }
       listen.tracker.onPlay(Date.now())
 
       if (intervalRef.current) window.clearTimeout(intervalRef.current)

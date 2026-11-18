@@ -5,6 +5,7 @@ pub mod lyrics;
 pub mod models;
 pub mod paths;
 pub mod scanner;
+pub mod scrobble;
 pub mod serializer;
 
 // Re-export rusqlite so server can reference the Connection type
