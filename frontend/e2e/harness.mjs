@@ -35,7 +35,7 @@ export async function scanAudio() {
 export async function songsByFile() {
   const res = await api("GET", "/songs?limit=1000")
   const map = new Map()
-  for (const s of res.data) map.set(s.file_path.split(/[\\/]/).pop(), s)
+  for (const s of res.data) if (s.file_path) map.set(s.file_path.split(/[\\/]/).pop(), s)
   return map
 }
 

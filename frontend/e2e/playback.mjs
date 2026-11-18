@@ -55,26 +55,29 @@ async function chain(ctx, xfadeSec, files) {
   check(`${tag}: never more than two sounds at once`, maxHowls <= 2, `max ${maxHowls}`)
 }
 
-/** Repeat-one: loop the same track; after skipping, exactly one sound must be playing. */
-async function repeatOneSkip(ctx, xfadeSec) {
+/** Repeat-one: loop a track; after skipping (and the skip's own crossfade),
+ *  exactly one sound must be playing. The looped track is long enough that an
+ *  orphaned loop engine would still be audible when we count. */
+async function repeatOneSkip(ctx, xfadeSec, loopFile) {
   const { page, lib } = ctx
-  const a = lib.get("tone_16_44.flac")
-  const b = lib.get("len_20s.flac")
+  const a = lib.get(loopFile)
+  const b = lib.get(loopFile === "tone_16_44.flac" ? "len_20s.flac" : "tone_16_44.flac")
   await setCrossfade(page, xfadeSec)
   await setRepeat(page, "one")
   await playQueue(page, [a, b])
-  const loopSamples = await sample(page, a.duration * 2000 + 1500)
+  // Long enough for at least one loop (trigger at duration - xfade, or the end)
+  const loopSamples = await sample(page, (a.duration - xfadeSec) * 1000 + 3000)
   const seekResets = loopSamples.filter((s, i) => i > 0 && s.seek + 1 < loopSamples[i - 1].seek).length
-  const tag = `repeat-one xfade=${xfadeSec}`
+  const tag = `repeat-one xfade=${xfadeSec} ${loopFile}`
   check(`${tag}: track looped`, seekResets >= 1, `seek resets ${seekResets}`)
   check(`${tag}: seek kept moving while looping`, longestFreeze(loopSamples) < 1500,
     `longest freeze ${longestFreeze(loopSamples)} ms`)
   await setRepeat(page, "none")
   await next(page)
-  await sleep(2500)
+  await sleep(xfadeSec * 1000 + 1000)
   const st = await readState(page)
-  check(`${tag}: after skip only the new song sounds`, st.songId === b.id && st.playingHowls === 1,
-    JSON.stringify(st))
+  check(`${tag}: after skip (and its fade) only the new song sounds`,
+    st.songId === b.id && st.isPlaying && st.playingHowls === 1, JSON.stringify(st))
   await page.evaluate(() => window.__auroraTest.player.getState().stop())
   await sleep(500)
 }
@@ -102,13 +105,46 @@ async function trimRepeatOne(ctx) {
   await apiCall("DELETE", `/playlists/${id}`)
 }
 
+/** A saved 250-song queue comes back whole after a reload (not just page 1). */
+async function queueRestore250(ctx) {
+  const { page } = ctx
+  const existing = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e restore "))
+  for (let i = existing.length; i < 250; i++) {
+    await apiCall("POST", "/songs", { title: `e2e restore ${String(i).padStart(3, "0")}`, artist: "e2e" })
+  }
+  const songs = (await apiCall("GET", "/songs?limit=1000")).data
+    .filter((s) => s.title.startsWith("e2e restore "))
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .slice(0, 250)
+  const ids = songs.map((s) => s.id).reverse() // an order no page would produce
+  await page.evaluate((ids) => {
+    localStorage.setItem("aurora-queue-v1", JSON.stringify({
+      queueIds: ids, originalQueueIds: [], currentSongId: ids[180], currentIndex: 180,
+      seek: 42, repeatMode: "none", shuffle: false, queuePlaylistId: null,
+    }))
+  }, ids)
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.waitForFunction(() => window.__auroraTest.player.getState().queue.length > 0, null, { timeout: 15_000 })
+  const st = await page.evaluate(() => {
+    const p = window.__auroraTest.player.getState()
+    return { len: p.queue.length, idx: p.queueIndex, seek: p.seek, cur: p.currentSong?.id, ids: p.queue.map((s) => s.id) }
+  })
+  check("queue restore: all 250 songs back", st.len === 250, `len ${st.len}`)
+  check("queue restore: order preserved", JSON.stringify(st.ids) === JSON.stringify(ids))
+  check("queue restore: index and current song", st.idx === 180 && st.cur === ids[180], `idx ${st.idx} cur ${st.cur}`)
+  check("queue restore: seek", Math.abs(st.seek - 42) < 0.5, `seek ${st.seek}`)
+  await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
+}
+
 const SCENARIOS = {
+  "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
   "gapless-3": (ctx) => chain(ctx, 3, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
-  "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0),
-  "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3),
+  "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
+  "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
 }
 
 const wanted = process.argv.slice(2)
