@@ -7,6 +7,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
+import { useMediaSession } from "@/hooks/useMediaSession"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
 import { Sidebar } from "@/components/layout/Sidebar"
@@ -30,6 +31,7 @@ const SettingsView = lazy(() => import("@/components/settings/SettingsView").the
 const AlbumsView = lazy(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
 const FoldersView = lazy(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
 const AboutView = lazy(() => import("@/components/about/AboutView").then(m => ({ default: m.AboutView })))
+const HistoryView = lazy(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = lazy(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
 
 function App() {
@@ -161,6 +163,7 @@ function App() {
 
   // Global keyboard shortcuts
   const { isOverlayOpen, closeOverlay } = useKeyboardShortcuts()
+  useMediaSession()
 
   const handlePlaySong = (song: Song) => {
     playSong(song, songs)
@@ -276,6 +279,8 @@ function App() {
           />
         </div>
       )
+    } else if (view.kind === "history") {
+      content = <HistoryView />
     } else if (view.kind === "filter") {
       content = <QueryBuilder />
     } else if (view.kind === "playlist") {

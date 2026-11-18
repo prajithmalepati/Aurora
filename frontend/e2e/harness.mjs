@@ -50,7 +50,7 @@ export async function openApp() {
       window.__AURORA_BASE_URL__ = api
       if (token) window.__AURORA_TOKEN__ = token
       try {
-        localStorage.setItem("aurora-welcome-seen", "1")
+        localStorage.setItem("aurora-welcome-dismissed", "1")
       } catch { /* storage unavailable */ }
     },
     { api: API, token: TOKEN },

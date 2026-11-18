@@ -10,6 +10,7 @@ import { toast } from "@/lib/toast"
 type View =
   | { kind: "all-songs" }
   | { kind: "recently-added" }
+  | { kind: "history" }
   | { kind: "filter" }
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }

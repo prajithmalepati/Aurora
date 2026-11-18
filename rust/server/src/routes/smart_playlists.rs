@@ -239,3 +239,33 @@ pub async fn resolve_smart_playlist(
         }
     }
 }
+
+const STARTERS: [(&str, &str); 4] = [
+    ("Recently added", "added:<30d"),
+    ("Never played", "last_played:never"),
+    ("Most played", "played:>=10"),
+    ("Forgotten favourites", "played:>5 AND last_played:>90d"),
+];
+
+/// POST /api/smart-playlists/starter — create the starter smart playlists,
+/// skipping any whose name is already taken. Returns the created ones.
+pub async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
+    let conn = state.conn.lock().await;
+    let mut created = Vec::new();
+    for (name, query) in STARTERS {
+        match aurora_core::db::queries::create_smart_playlist(&conn, name, None, None, query) {
+            Ok(id) => match aurora_core::db::queries::get_smart_playlist(&conn, id) {
+                Ok(Some(data)) => created.push(data),
+                Ok(None) => {}
+                Err(e) => return internal(e.to_string()),
+            },
+            Err(PlaylistError::DuplicateName) => {}
+            Err(e) => return internal(format!("{e:?}")),
+        }
+    }
+    (StatusCode::CREATED, envelope::ok(Value::Array(created), "created")).into_response()
+}
+
+fn internal(detail: String) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": detail}))).into_response()
+}

@@ -5,12 +5,13 @@ import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { SkipBack, SkipForward, Volume2, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Sparkles, Cloud } from "lucide-react"
+import { SkipBack, SkipForward, Volume2, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Sparkles, Cloud, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { SeekScrubber } from "@/components/player/SeekScrubber"
 import { QueuePanel } from "@/components/player/QueuePanel"
 import { useState, useEffect } from "react"
+import { registerSeek } from "@/lib/seekBridge"
 import { formatFileSize, qualityLabel } from "@/lib/utils"
 import { api } from "@/lib/api"
 import type { Song } from "@/types"
@@ -32,8 +33,38 @@ function AudioMetadataLine({ song }: { song: Song }) {
   )
 }
 
+/** Small armed-sleep-timer marker: moon + minutes left (or "End of track"). */
+function SleepTimerIndicator() {
+  const timer = usePlayerStore((state) => state.sleepTimer)
+  const [now, setNow] = useState(() => Date.now())
+  const endsAt = timer?.mode === "minutes" ? timer.endsAt : null
+  useEffect(() => {
+    if (endsAt === null) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh the clock when a timer is armed
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(id)
+  }, [endsAt])
+  if (!timer) return null
+  const label = timer.mode === "minutes" ? `${Math.max(1, Math.ceil((timer.endsAt - now) / 60_000))}m` : "End of track"
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] tabular-nums text-[var(--aurora-accent-interactive)] flex-shrink-0 whitespace-nowrap"
+      title="Sleep timer"
+      aria-label={`Sleep timer: ${label}`}
+    >
+      <Moon className="h-3 w-3" strokeWidth={1.5} />
+      {label}
+    </span>
+  )
+}
+
 export function PlayerBar() {
   const { seekTo } = useAudioPlayer()
+  useEffect(() => {
+    registerSeek(seekTo)
+    return () => registerSeek(null)
+  }, [seekTo])
   const currentSong = usePlayerStore((state) => state.currentSong)
   const [bleedThumbUrl, setBleedThumbUrl] = useState<string | null>(null)
 
@@ -54,7 +85,7 @@ export function PlayerBar() {
   const setVolume = usePlayerStore((state) => state.setVolume)
   const toggleMute = usePlayerStore((state) => state.toggleMute)
   const togglePlay = usePlayerStore((state) => state.togglePlay)
-  const next = usePlayerStore((state) => state.next)
+  const next = usePlayerStore((state) => state.skip)
   const previous = usePlayerStore((state) => state.previous)
   const repeatMode = usePlayerStore((state) => state.repeatMode)
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat)
@@ -253,6 +284,7 @@ export function PlayerBar() {
               >
                 <ListMusic className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
+              <SleepTimerIndicator />
             </div>
           </div>
         )}
@@ -410,6 +442,7 @@ export function PlayerBar() {
 
             {/* RIGHT: Now-playing indicator + volume */}
             <div className="w-[220px] flex-shrink-0 flex items-center gap-3 justify-end">
+              <SleepTimerIndicator />
               {hasSong && isPlaying && (
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <Equalizer playing={isPlaying} />

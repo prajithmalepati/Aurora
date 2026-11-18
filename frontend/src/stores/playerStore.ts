@@ -55,7 +55,15 @@ const removeOneById = (list: Song[], id: number) => {
   return i === -1 ? list : [...list.slice(0, i), ...list.slice(i + 1)]
 }
 
+export type SleepTimer =
+  | { mode: "minutes"; endsAt: number }
+  | { mode: "end-of-track" }
+  | null
+
+let sleepTimeout: ReturnType<typeof setTimeout> | null = null
+
 interface PlayerState {
+  sleepTimer: SleepTimer
   currentSong: Song | null
   queue: Song[]
   queueIndex: number
@@ -78,6 +86,10 @@ interface PlayerState {
   playSong: (song: Song, queue?: Song[], playlistId?: number | null) => void
   togglePlay: () => void
   next: () => void
+  /** Manual Next: advances even while the end-of-track sleep timer is armed. */
+  skip: () => void
+  setSleepTimer: (timer: SleepTimer) => void
+  clearSleepTimer: () => void
   previous: () => void
   setVolume: (v: number) => void
   toggleMute: () => void
@@ -114,6 +126,7 @@ function shuffleArray<T>(arr: T[]): T[] {
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
+  sleepTimer: null,
   queue: [],
   queueIndex: 0,
   queueHistory: [],
@@ -164,8 +177,40 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
+  setSleepTimer: (timer) => {
+    if (sleepTimeout) clearTimeout(sleepTimeout)
+    sleepTimeout = null
+    if (timer?.mode === "minutes") {
+      sleepTimeout = setTimeout(() => {
+        sleepTimeout = null
+        set({ isPlaying: false, sleepTimer: null })
+        saveQueueToStorage(get)
+      }, Math.max(0, timer.endsAt - Date.now()))
+    }
+    set({ sleepTimer: timer })
+  },
+
+  clearSleepTimer: () => get().setSleepTimer(null),
+
+  skip: () => {
+    const timer = get().sleepTimer
+    if (timer?.mode !== "end-of-track") {
+      get().next()
+      return
+    }
+    set({ sleepTimer: null })
+    get().next()
+    set({ sleepTimer: timer })
+  },
+
   next: () => {
-    const { queue, queueIndex, repeatMode, currentSong, queueHistory } = get()
+    const { queue, queueIndex, repeatMode, currentSong, queueHistory, sleepTimer } = get()
+    // The audio hook calls next() at natural end of track: stop there instead
+    if (sleepTimer?.mode === "end-of-track") {
+      set({ isPlaying: false, sleepTimer: null })
+      saveQueueToStorage(get)
+      return
+    }
     // repeat-one is handled by useAudioPlayer onend — pressing Next still advances
     if (queueIndex < queue.length - 1) {
       const nextSong = queue[queueIndex + 1]

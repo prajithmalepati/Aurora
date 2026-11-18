@@ -5,6 +5,7 @@ import { AuroraWordmark } from "@/components/aurora/AuroraWordmark"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import auroraIcon from "@/assets/aurora-icon.svg"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
@@ -243,6 +244,18 @@ export function WelcomeOverlay() {
                 View Shortcuts
               </span>
             </button>
+          </motion.div>
+
+          <motion.div
+            className="mt-8 flex flex-col items-center gap-2"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.5 }}
+          >
+            <StarterSmartPlaylistsButton />
+            <p className="text-[11px] text-[var(--aurora-text-tertiary)]">
+              Recently added, never played, most played and forgotten favourites
+            </p>
           </motion.div>
         </motion.div>
       </div>

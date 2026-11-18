@@ -11,7 +11,7 @@ export function useKeyboardShortcuts() {
 
   // Player actions
   const togglePlay = usePlayerStore((s) => s.togglePlay)
-  const next = usePlayerStore((s) => s.next)
+  const next = usePlayerStore((s) => s.skip)
   const previous = usePlayerStore((s) => s.previous)
   const toggleMute = usePlayerStore((s) => s.toggleMute)
   const setVolume = usePlayerStore((s) => s.setVolume)

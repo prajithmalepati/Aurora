@@ -147,6 +147,56 @@ fn record_play_tx(
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+    pub play_event_id: i64,
+    pub started_at: i64,
+    pub listened_ms: i64,
+    pub song: serde_json::Value,
+}
+
+/// Newest-first page of play events with `started_at < before` (None = from
+/// the newest). Ties on `started_at` break by id descending. Rows sharing the
+/// last row's `started_at` are always included, so `next_before` (that
+/// timestamp) never skips a tied row on the following page.
+pub fn list_history(
+    conn: &Connection,
+    before: Option<i64>,
+    limit: i64,
+) -> anyhow::Result<Vec<HistoryEntry>> {
+    let limit = limit.clamp(1, 200);
+    let mut stmt = conn.prepare(
+        "SELECT id, song_id, started_at, listened_ms FROM play_events \
+         WHERE started_at < ?1 ORDER BY started_at DESC, id DESC LIMIT ?2",
+    )?;
+    let before = before.unwrap_or(i64::MAX);
+    let mut rows: Vec<(i64, i64, i64, i64)> = stmt
+        .query_map(rusqlite::params![before, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if rows.len() as i64 == limit {
+        let last = rows[rows.len() - 1];
+        let mut tie = conn.prepare(
+            "SELECT id, song_id, started_at, listened_ms FROM play_events \
+             WHERE started_at = ?1 AND id < ?2 ORDER BY id DESC",
+        )?;
+        let extra = tie.query_map(rusqlite::params![last.2, last.0], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        for e in extra {
+            rows.push(e?);
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, song_id, started_at, listened_ms) in rows {
+        if let Some(song) = super::queries::get_song(conn, song_id)? {
+            out.push(HistoryEntry { play_event_id: id, started_at, listened_ms, song });
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +236,29 @@ mod tests {
         assert!(matches!(record_play(&conn, 1, t, -1, None, None), Err(PlayError::InvalidInput(_))));
         // a failed call leaves no open transaction
         assert!(conn.is_autocommit());
+    }
+
+    #[test]
+    fn history_orders_pages_and_keeps_ties() {
+        let conn = db();
+        let t = now_unix() - 1000;
+        for (song, at) in [(1, t), (1, t + 10), (2, t + 10), (2, t + 20)] {
+            conn.execute(
+                "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (?1,?2,240000)",
+                rusqlite::params![song, at],
+            )
+            .unwrap();
+        }
+        let all = list_history(&conn, None, 50).unwrap();
+        let starts: Vec<i64> = all.iter().map(|e| e.started_at).collect();
+        assert_eq!(starts, vec![t + 20, t + 10, t + 10, t]);
+        assert!(all[1].play_event_id > all[2].play_event_id);
+        // limit 2 ends inside the t+10 tie: the tied row is still included
+        let p1 = list_history(&conn, None, 2).unwrap();
+        assert_eq!(p1.len(), 3);
+        let p2 = list_history(&conn, Some(p1[p1.len() - 1].started_at), 2).unwrap();
+        assert_eq!(p2.len(), 1);
+        assert!(list_history(&conn, Some(t), 5).unwrap().is_empty());
+        assert!(list_history(&db(), None, 5).unwrap().is_empty());
     }
 }

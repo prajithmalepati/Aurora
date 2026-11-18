@@ -1,6 +1,7 @@
 type View =
   | { kind: "all-songs" }
   | { kind: "recently-added" }
+  | { kind: "history" }
   | { kind: "filter" }
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
@@ -19,12 +20,13 @@ import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
 import { BorderGlow } from "@/components/ui/BorderGlow"
 import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialog"
+import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Info, Disc3, Clock, Cloud } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Info, Disc3, Clock, Cloud, History } from "lucide-react"
 import { AuroraWordmark } from "@/components/aurora/AuroraWordmark"
 
 function hexToGlowHSL(hex: string | null | undefined): string {
@@ -146,6 +148,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             onClick={() => onViewChange({ kind: "recently-added" })}
           />
           <NavItem
+            icon={<History className="h-4 w-4" strokeWidth={1.5} />}
+            label="History"
+            active={isActive({ kind: "history" })}
+            onClick={() => onViewChange({ kind: "history" })}
+          />
+          <NavItem
             icon={<SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />}
             label="Mix"
             active={isActive({ kind: "filter" }) && !isQuickTagView}
@@ -260,6 +268,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               </div>
             )}
           </div>
+
+          {/* Smart Playlists empty state — one-click starter set */}
+          {smartPlaylists.length === 0 && (
+            <>
+              <div className="aurora-divider-h mx-6 my-4" />
+              <div className="px-6 mb-2">
+                <span className="label-micro">Smart</span>
+              </div>
+              <div className="px-3 pb-1">
+                <StarterSmartPlaylistsButton />
+              </div>
+            </>
+          )}
 
           {/* Smart Playlists — conditional, between manual Playlists and Tags */}
           {smartPlaylists.length > 0 && (

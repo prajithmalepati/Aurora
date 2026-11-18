@@ -5,7 +5,7 @@ import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud } from "lucide-react"
+import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react"
 import { useState, useCallback } from "react"
 import { useAddonStore } from "@/stores/addonStore"
@@ -146,6 +146,72 @@ function SortableQueueItem({
   )
 }
 
+// ── Sleep timer control ────────────────────────────────────────────
+const SLEEP_MINUTES = [15, 30, 45, 60]
+// Remembered across panel open/close so the chosen chip stays highlighted
+let lastArmedMinutes: number | null = null
+
+// Chips borrow the SourceFilterChip look (App.tsx): accent tint + rim when active.
+function SleepChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors duration-150 ${
+        active
+          ? "text-[var(--aurora-text)]"
+          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+      }`}
+      style={{
+        background: active ? "rgba(45, 212, 191, 0.12)" : "transparent",
+        border: active ? "1px solid rgba(45, 212, 191, 0.3)" : "1px solid var(--aurora-rim)",
+      }}
+    >
+      {label}
+    </button>
+  )
+}
+
+function SleepTimerControl() {
+  const timer = usePlayerStore((state) => state.sleepTimer)
+  const setSleepTimer = usePlayerStore((state) => state.setSleepTimer)
+  const clearSleepTimer = usePlayerStore((state) => state.clearSleepTimer)
+  // Active minutes chip = the one whose duration matches the armed timer
+  const [, rerender] = useState(0)
+  const activeMinutes = timer?.mode === "minutes" ? lastArmedMinutes : null
+  return (
+    <div
+      className="px-5 py-3 flex-shrink-0"
+      style={{ borderBottom: "1px solid var(--aurora-rim)" }}
+    >
+      <div className="flex items-center gap-1.5 mb-2">
+        <Moon className="h-3 w-3 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
+        <span className="label-micro">Sleep timer</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <SleepChip label="Off" active={timer === null} onClick={clearSleepTimer} />
+        {SLEEP_MINUTES.map((m) => (
+          <SleepChip
+            key={m}
+            label={`${m} min`}
+            active={activeMinutes === m}
+            onClick={() => {
+              lastArmedMinutes = m
+              rerender((n) => n + 1)
+              setSleepTimer({ mode: "minutes", endsAt: Date.now() + m * 60_000 })
+            }}
+          />
+        ))}
+        <SleepChip
+          label="End of track"
+          active={timer?.mode === "end-of-track"}
+          onClick={() => setSleepTimer({ mode: "end-of-track" })}
+        />
+      </div>
+    </div>
+  )
+}
+
 // ── Main panel ─────────────────────────────────────────────────────
 interface QueuePanelProps {
   open: boolean
@@ -246,6 +312,8 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            <SleepTimerControl />
 
             {/* Scrollable content */}
             <div className="flex-1 overflow-y-auto">
