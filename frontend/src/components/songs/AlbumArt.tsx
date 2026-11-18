@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { albumGradient } from "@/lib/albumGradient"
 import { getBaseUrl, withToken } from "@/lib/api"
-
-const ALBUM_ART_BASE = `${getBaseUrl()}/api/album-art`
+import { remoteArtworkSrc } from "@/lib/remoteArtwork"
 
 const SIZE_CLASSES: Record<string, string> = {
   sm: "w-10 h-10",
@@ -24,9 +23,10 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   const imgRef = useRef<HTMLImageElement>(null)
 
   const art = albumGradient(song.id ?? song.title ?? "void")
+  // Base URL read at render time: the sidecar can move to a new port
   const src = song.album_art_path
-    ? withToken(`${ALBUM_ART_BASE}/${song.album_art_path}`)
-    : song.artwork_url ?? undefined
+    ? withToken(`${getBaseUrl()}/api/album-art/${song.album_art_path}`)
+    : remoteArtworkSrc(song.artwork_url)
   const showImg = !!src && !error
 
   useEffect(() => {

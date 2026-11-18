@@ -6,12 +6,13 @@
 #![allow(clippy::collapsible_if)]
 
 use std::collections::HashMap;
-use std::net::ToSocketAddrs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -33,6 +34,58 @@ const _LOCALHOST_HOSTNAMES: &[&str] = &["localhost", "127.0.0.1", "::1"];
 
 // ── SSRF-Validating DNS Resolver ──────────────────────────────────────
 
+/// `is_private_ip` plus the IPv4 ranges it does not cover: the three TEST-NET
+/// documentation blocks and 198.18.0.0/15 (benchmarking).
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    if is_private_ip(ip) {
+        return true;
+    }
+    let v4 = match ip {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+    };
+    match v4 {
+        Some(v4) => is_extra_blocked_v4(v4),
+        None => false,
+    }
+}
+
+fn is_extra_blocked_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    matches!((o[0], o[1], o[2]), (192, 0, 2) | (198, 51, 100) | (203, 0, 113))
+        || (o[0] == 198 && (o[1] & 0xFE) == 18)
+}
+
+/// Resolve `host` without blocking the runtime and reject it when ANY resolved
+/// address is blocked. Returns the vetted addresses.
+async fn resolve_and_vet(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let addrs = tokio::net::lookup_host((host, 0u16))
+        .await
+        .map_err(|_| format!("Cannot resolve hostname: {}", host))?;
+    let mut vetted = Vec::new();
+    for addr in addrs {
+        if is_blocked_ip(addr.ip()) {
+            return Err(format!("URL resolves to private/reserved IP: {}", addr.ip()));
+        }
+        vetted.push(addr);
+    }
+    if vetted.is_empty() {
+        return Err(format!("Could not resolve {}", host));
+    }
+    Ok(vetted)
+}
+
+/// True for the loopback hosts the dev allow-list permits. IPv6 literals are
+/// matched on the parsed address, so `[::1]` (the form the url crate yields)
+/// is recognised.
+fn is_allowed_loopback(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(d) => _LOCALHOST_HOSTNAMES.contains(d),
+        url::Host::Ipv4(ip) => *ip == Ipv4Addr::LOCALHOST,
+        url::Host::Ipv6(ip) => ip.is_loopback() && ip.to_string() == "::1",
+    }
+}
+
 /// reqwest DNS resolver that blocks private/resolved IPs.
 /// Implements the connect-time anti-rebinding defense (F2).
 struct SsrfResolver;
@@ -43,33 +96,15 @@ impl reqwest::dns::Resolve for SsrfResolver {
             let host = name.as_str().to_string();
             // Skip validation for localhost
             if _LOCALHOST_HOSTNAMES.contains(&host.as_str()) {
-                let addrs = (host.as_str(), 0u16)
-                    .to_socket_addrs()
+                let addrs = tokio::net::lookup_host((host.as_str(), 0u16))
+                    .await
                     .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
-                return Ok(Box::new(addrs) as Box<_>);
+                return Ok(Box::new(addrs.collect::<Vec<_>>().into_iter()) as Box<_>);
             }
 
-            let addrs = (host.as_str(), 0u16)
-                .to_socket_addrs()
-                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
-
-            // Validate every resolved IP
-            let mut vetted = Vec::new();
-            for addr in addrs {
-                if is_private_ip(addr.ip()) {
-                    return Err(Box::new(std::io::Error::other(
-                        format!("SSRF blocked: DNS resolved {} to private IP {}", host, addr.ip()),
-                    )) as Box<dyn std::error::Error + Send + Sync>);
-                }
-                vetted.push(addr);
-            }
-
-            if vetted.is_empty() {
-                return Err(Box::new(std::io::Error::other(
-                    format!("Could not resolve {}", host),
-                )) as Box<dyn std::error::Error + Send + Sync>);
-            }
-
+            let vetted = resolve_and_vet(&host)
+                .await
+                .map_err(|m| Box::new(std::io::Error::other(format!("SSRF blocked: {m}"))) as Box<dyn std::error::Error + Send + Sync>)?;
             Ok(Box::new(vetted.into_iter()) as Box<_>)
         })
     }
@@ -114,6 +149,9 @@ impl TokenBucket {
 /// Addon-specific state — HTTP client + rate limiters.
 pub struct AddonState {
     pub http_client: reqwest::Client,
+    /// Same SSRF guards as `http_client` but no overall timeout, so long audio
+    /// bodies are not cut off (only connect and per-read timeouts apply).
+    pub stream_client: reqwest::Client,
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
 }
 
@@ -128,8 +166,18 @@ impl AddonState {
             .build()
             .expect("failed to build SSRF-safe HTTP client");
 
+        let stream_client = reqwest::Client::builder()
+            .dns_resolver(Arc::new(SsrfResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(5)
+            .build()
+            .expect("failed to build SSRF-safe streaming HTTP client");
+
         Self {
             http_client: client,
+            stream_client,
             rate_limiters: Mutex::new(HashMap::new()),
         }
     }
@@ -144,7 +192,7 @@ impl Default for AddonState {
 // ── SSRF Validation (pre-flight) ─────────────────────────────────────
 
 /// Validate a URL against SSRF. Returns error detail string on rejection.
-fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
+async fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
     let parsed = match url::Url::parse(url) {
         Ok(u) => u,
         Err(_) => return Err((StatusCode::BAD_REQUEST, "Invalid URL".to_string())),
@@ -155,33 +203,37 @@ fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
         return Err((StatusCode::BAD_REQUEST, format!("Unsupported URL scheme: {}", scheme)));
     }
 
-    let host = match parsed.host_str() {
+    let host = match parsed.host() {
         Some(h) => h,
         None => return Err((StatusCode::BAD_REQUEST, "URL has no hostname".to_string())),
     };
 
-    if scheme == "http" && !_LOCALHOST_HOSTNAMES.contains(&host) {
+    let loopback = is_allowed_loopback(&host);
+
+    if scheme == "http" && !loopback {
         return Err((
             StatusCode::BAD_REQUEST,
             "HTTP is only allowed for localhost; use HTTPS for remote addons".to_string(),
         ));
     }
 
-    if _LOCALHOST_HOSTNAMES.contains(&host) {
+    if loopback {
         return Ok(());
     }
 
-    let addrs = match (host, 0u16).to_socket_addrs() {
-        Ok(a) => a,
-        Err(_) => return Err((StatusCode::BAD_REQUEST, format!("Cannot resolve hostname: {}", host))),
-    };
-
-    for addr in addrs {
-        if is_private_ip(addr.ip()) {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                format!("URL resolves to private/reserved IP: {}", addr.ip()),
-            ));
+    match host {
+        url::Host::Ipv4(ip) => {
+            if is_blocked_ip(IpAddr::V4(ip)) {
+                return Err((StatusCode::BAD_REQUEST, format!("URL resolves to private/reserved IP: {}", ip)));
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if is_blocked_ip(IpAddr::V6(ip)) {
+                return Err((StatusCode::BAD_REQUEST, format!("URL resolves to private/reserved IP: {}", ip)));
+            }
+        }
+        url::Host::Domain(d) => {
+            resolve_and_vet(d).await.map_err(|m| (StatusCode::BAD_REQUEST, m))?;
         }
     }
 
@@ -218,13 +270,27 @@ async fn safe_get(
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
+    safe_get_ranged(client, url, params, max_body_bytes, None).await
+}
+
+/// `safe_get` with an optional `Range` header forwarded on every hop.
+async fn safe_get_ranged(
+    client: &reqwest::Client,
+    url: &str,
+    params: Option<&[(&str, &str)]>,
+    max_body_bytes: u64,
+    range: Option<&str>,
+) -> Result<reqwest::Response, (StatusCode, String)> {
     let mut current_url = url.to_string();
     let mut current_params = params;
 
     for _hop in 0..=_MAX_REDIRECTS {
-        validate_url_for_ssrf(&current_url)?;
+        validate_url_for_ssrf(&current_url).await?;
 
         let mut req = client.get(&current_url);
+        if let Some(r) = range {
+            req = req.header(reqwest::header::RANGE, r);
+        }
         if let Some(p) = current_params {
             req = req.query(p);
         }
@@ -408,6 +474,32 @@ fn get_stream_ttl(manifest: &Value) -> i64 {
         .unwrap_or(3600)
 }
 
+// ── Upstream stream path ──────────────────────────────────────────────
+
+/// Build `/stream/<id>` with `id` percent-encoded as ONE path segment, so
+/// `/`, `?`, `#` or `%` in an external id cannot change the upstream path.
+/// `.` and `..` are refused: URL parsing treats even `%2E%2E` as a dot segment.
+fn upstream_stream_path(external_id: &str) -> Result<String, (StatusCode, String)> {
+    if external_id.is_empty() || external_id == "." || external_id == ".." {
+        return Err((StatusCode::BAD_REQUEST, "Invalid external id".to_string()));
+    }
+    let mut out = String::from("/stream/");
+    for b in external_id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::result_large_err)]
+fn stream_path_or_response(external_id: &str) -> Result<String, Response> {
+    upstream_stream_path(external_id)
+        .map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())
+}
+
 // ── Proxy Request ─────────────────────────────────────────────────────
 
 async fn proxy_request(
@@ -420,7 +512,7 @@ async fn proxy_request(
 ) -> Result<Value, Response> {
     let url = format!("{}{}", base_url, path);
 
-    validate_url_for_ssrf(&url).map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
+    validate_url_for_ssrf(&url).await.map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
 
     // Rate limit
     let rpm = get_addon_rpm(manifest);
@@ -506,10 +598,10 @@ pub async fn add_addon(
     let base_url = body.base_url.trim_end_matches('/').to_string();
     let manifest_url = format!("{}/manifest.json", base_url);
 
-    if let Err((s, m)) = validate_url_for_ssrf(&base_url) {
+    if let Err((s, m)) = validate_url_for_ssrf(&base_url).await {
         return (s, Json(serde_json::json!({"detail": m}))).into_response();
     }
-    if let Err((s, m)) = validate_url_for_ssrf(&manifest_url) {
+    if let Err((s, m)) = validate_url_for_ssrf(&manifest_url).await {
         return (s, Json(serde_json::json!({"detail": m}))).into_response();
     }
 
@@ -657,7 +749,10 @@ pub async fn addon_stream(
     };
     drop(conn);
 
-    let path = format!("/stream/{}", external_id);
+    let path = match stream_path_or_response(&external_id) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
     let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -715,7 +810,10 @@ pub async fn save_addon_track(
         let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
         (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
     } else {
-        let path = format!("/stream/{}", body.external_id);
+        let path = match stream_path_or_response(&body.external_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
         let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
             Ok(v) => v,
             Err(resp) => return resp,
@@ -754,6 +852,7 @@ pub async fn save_addon_track(
 pub async fn resolve_stream(
     State(state): State<Arc<AppState>>,
     Path(song_id): Path<i64>,
+    req_headers: HeaderMap,
 ) -> Response {
     let conn = state.conn.lock().await;
     let info = match aurora_core::db::queries::get_song_resolve_info(&conn, song_id) {
@@ -773,11 +872,11 @@ pub async fn resolve_stream(
     }
 
     // 2. Fresh stream URL
-    if let (Some(url), Some(expires)) = (&stream_url, &stream_url_expires_at) {
+    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
         if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
             if exp > chrono::Utc::now() {
                 return Json(serde_json::json!({
-                    "data": {"type": "stream", "url": url, "expires_at": expires},
+                    "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
                     "message": "ok",
                 })).into_response();
             }
@@ -801,7 +900,10 @@ pub async fn resolve_stream(
     };
     drop(conn);
 
-    let path = format!("/stream/{}", ext_id);
+    let path = match stream_path_or_response(&ext_id) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
     let raw = match proxy_request(&state, addon_id, &base_url, &manifest, &path, None).await {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -821,7 +923,240 @@ pub async fn resolve_stream(
     let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires);
 
     Json(serde_json::json!({
-        "data": {"type": "stream", "url": new_url, "expires_at": new_expires, "re-resolved": true},
+        "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": new_expires, "re-resolved": true},
         "message": "ok",
     })).into_response()
+}
+
+// ── Remote stream + artwork proxies (release CSP only allows the sidecar) ──
+
+/// URL of the sidecar's byte proxy for a remote song. The webview CSP only
+/// permits media from the sidecar origin, so remote URLs are never handed out.
+fn sidecar_stream_url(state: &AppState, headers: &HeaderMap, song_id: i64) -> String {
+    let path = format!("/api/songs/{}/remote-stream", song_id);
+    // Only a loopback Host is echoed back: the URL carries the token, so a
+    // forged Host header must never redirect the client (and token) elsewhere.
+    let base = match headers.get(header::HOST).and_then(|h| h.to_str().ok()) {
+        Some(host) if is_loopback_host_header(host) => format!("http://{}{}", host, path),
+        _ => path,
+    };
+    match &state.aurora_token {
+        Some(t) => format!("{}?token={}", base, t),
+        None => base,
+    }
+}
+
+/// `127.0.0.1[:port]`, `localhost[:port]` or `[::1][:port]`, nothing else.
+fn is_loopback_host_header(host: &str) -> bool {
+    let (name, port) = match host.rsplit_once(':') {
+        Some((n, p)) if !n.ends_with(':') && (n.starts_with('[') == n.ends_with(']')) => (n, Some(p)),
+        _ => (host, None),
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok && matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+#[cfg(test)]
+mod host_header_tests {
+    use super::is_loopback_host_header;
+
+    #[test]
+    fn only_loopback_hosts_are_echoed() {
+        for ok in ["127.0.0.1:8001", "localhost:5", "[::1]:8001", "127.0.0.1", "localhost"] {
+            assert!(is_loopback_host_header(ok), "{ok}");
+        }
+        for bad in ["evil.com", "evil.com:8001", "127.0.0.1.evil.com:80", "127.0.0.1:80@evil", "127.0.0.1:x", "[::1", "::1", "localhost:", "127.0.0.1:123456"] {
+            assert!(!is_loopback_host_header(bad), "{bad}");
+        }
+    }
+}
+
+fn detail(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(serde_json::json!({"detail": msg.into()}))).into_response()
+}
+
+fn is_media_content_type(ct: &str) -> bool {
+    let ct = ct.trim().to_ascii_lowercase();
+    ct.starts_with("audio/")
+        || ct.starts_with("video/")
+        || ct.starts_with("application/octet-stream")
+        || ct.starts_with("application/ogg")
+        || ct.starts_with("binary/octet-stream")
+}
+
+/// GET /api/songs/{song_id}/remote-stream — proxy the song's stored remote
+/// stream URL (SSRF-checked on every hop) with HTTP Range pass-through.
+pub async fn song_remote_stream(
+    State(state): State<Arc<AppState>>,
+    Path(song_id): Path<i64>,
+    req_headers: HeaderMap,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let info = match aurora_core::db::queries::get_song_resolve_info(&conn, song_id) {
+        Ok(Some(info)) => info,
+        Ok(None) => return envelope::not_found("Song not found").into_response(),
+        Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    drop(conn);
+    let (file_path, stream_url, _, _, _) = info;
+    let url = match (file_path, stream_url) {
+        (None, Some(u)) if !u.is_empty() => u,
+        _ => return envelope::not_found("No remote stream for this song").into_response(),
+    };
+
+    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let resp = match safe_get_ranged(&state.addon_state.stream_client, &url, None, u64::MAX, range).await {
+        Ok(r) => r,
+        Err((s, m)) => return detail(s, m),
+    };
+    let status = resp.status();
+    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
+        return detail(StatusCode::BAD_GATEWAY, format!("Upstream returned {}", status.as_u16()));
+    }
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    if !is_media_content_type(&ct) {
+        return detail(StatusCode::BAD_GATEWAY, "Upstream is not an audio stream");
+    }
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, ct)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG, header::LAST_MODIFIED] {
+        if let Some(v) = resp.headers().get(&name) {
+            builder = builder.header(name, v.clone());
+        }
+    }
+    let mut resp = resp;
+    let body = Body::from_stream(async_stream::stream! {
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => yield Ok::<_, std::io::Error>(chunk),
+                Ok(None) => break,
+                Err(e) => {
+                    yield Err(std::io::Error::other(e.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+    builder.body(body).unwrap_or_else(|_| detail(StatusCode::INTERNAL_SERVER_ERROR, "response build failed"))
+}
+
+const _MAX_ARTWORK_BYTES: u64 = 5 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct ArtworkParams {
+    pub url: String,
+}
+
+/// GET /api/addons/artwork?url=<encoded> — fetch addon artwork (http/https,
+/// SSRF-checked, image/* only, 5 MB cap) so the webview never loads it directly.
+pub async fn addon_artwork(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ArtworkParams>,
+) -> Response {
+    let resp = match safe_get(&state.addon_state.http_client, &params.url, None, _MAX_ARTWORK_BYTES).await {
+        Ok(r) => r,
+        Err((s, m)) => return detail(s, m),
+    };
+    if !resp.status().is_success() {
+        return detail(StatusCode::BAD_GATEWAY, format!("Upstream returned {}", resp.status().as_u16()));
+    }
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    // SVG can carry script, so only raster image types are proxied.
+    if !ct.starts_with("image/") || ct.starts_with("image/svg") {
+        return detail(StatusCode::BAD_GATEWAY, "Upstream is not a supported image");
+    }
+    let body = match read_body_capped(resp, _MAX_ARTWORK_BYTES).await {
+        Ok(b) => b,
+        Err((s, m)) => return detail(s, m),
+    };
+    let mut out = Response::new(Body::from(body));
+    let h = out.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&ct) {
+        h.insert(header::CONTENT_TYPE, v);
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_blocked_ranges() {
+        for ip in [
+            "192.0.2.1", "198.51.100.7", "203.0.113.200", "198.18.0.1", "198.19.255.254",
+            "240.0.0.1", "2001:db8::1", "fc00::1", "fd12::1", "fe80::1", "::ffff:192.0.2.1",
+        ] {
+            assert!(is_blocked_ip(ip.parse().unwrap()), "should block {ip}");
+        }
+        for ip in ["8.8.8.8", "198.17.0.1", "198.20.0.1", "203.0.114.1", "2606:4700::1111"] {
+            assert!(!is_blocked_ip(ip.parse().unwrap()), "should allow {ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ssrf_rejects_new_literals() {
+        for u in [
+            "https://192.0.2.5/x", "https://198.51.100.1/", "https://203.0.113.9/",
+            "https://198.18.1.1/", "https://[2001:db8::1]/", "https://[fc00::1]/",
+            "https://[fe80::1]/", "https://240.0.0.1/",
+        ] {
+            let e = validate_url_for_ssrf(u).await.unwrap_err();
+            assert_eq!(e.0, StatusCode::BAD_REQUEST, "{u}");
+        }
+    }
+
+    #[tokio::test]
+    async fn bracketed_ipv6_loopback_is_allowed_like_ipv4() {
+        assert!(validate_url_for_ssrf("http://[::1]:8000/manifest.json").await.is_ok());
+        assert!(validate_url_for_ssrf("http://127.0.0.1:8000/").await.is_ok());
+        assert!(validate_url_for_ssrf("http://localhost:8000/").await.is_ok());
+        // other loopback addresses and non-loopback IPv6 over http stay rejected
+        assert!(validate_url_for_ssrf("http://[::2]/").await.is_err());
+        assert!(validate_url_for_ssrf("http://127.0.0.2/").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn resolved_loopback_name_is_rejected_by_vetting() {
+        // The vetting step itself has no allow-list: localhost -> 127.0.0.1 is refused.
+        assert!(resolve_and_vet("localhost").await.is_err());
+        // The dev allow-list in the URL guard is unchanged.
+        assert!(validate_url_for_ssrf("https://localhost/").await.is_ok());
+        assert!(validate_url_for_ssrf("https://no-such-host.invalid/").await.is_err());
+    }
+
+    #[test]
+    fn stream_path_is_one_encoded_segment() {
+        assert_eq!(upstream_stream_path("abc-1_2.mp3").unwrap(), "/stream/abc-1_2.mp3");
+        assert_eq!(upstream_stream_path("../admin").unwrap(), "/stream/..%2Fadmin");
+        assert_eq!(upstream_stream_path("a?x=1#f").unwrap(), "/stream/a%3Fx%3D1%23f");
+        assert_eq!(upstream_stream_path("a b%").unwrap(), "/stream/a%20b%25");
+        assert_eq!(upstream_stream_path("é").unwrap(), "/stream/%C3%A9");
+        assert!(upstream_stream_path("..").is_err());
+        assert!(upstream_stream_path(".").is_err());
+        assert!(upstream_stream_path("").is_err());
+        // The URL parser keeps it a single segment.
+        let u = url::Url::parse(&format!("https://h.example{}", upstream_stream_path("../x?y").unwrap())).unwrap();
+        assert_eq!(u.path(), "/stream/..%2Fx%3Fy");
+        assert_eq!(u.query(), None);
+    }
 }

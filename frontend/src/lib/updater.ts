@@ -38,6 +38,38 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
   }
 }
 
+/** Parse "v1.2.3-rc.1+build" into numeric core + prerelease identifiers; null if not semver. */
+function parseSemver(v: string): { core: number[]; pre: string[] } | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim())
+  if (!m) return null
+  return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : [] }
+}
+
+/** True only when `latest` is strictly newer than `current` (semver precedence). */
+export function isNewerVersion(latest: string, current: string): boolean {
+  const a = parseSemver(latest)
+  const b = parseSemver(current)
+  if (!a || !b) return false
+  for (let i = 0; i < 3; i++) {
+    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i]
+  }
+  if (a.pre.length === 0) return b.pre.length > 0 // release beats its prerelease
+  if (b.pre.length === 0) return false
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i]
+    const y = b.pre[i]
+    if (x === undefined) return false
+    if (y === undefined) return true
+    if (x === y) continue
+    const xn = /^\d+$/.test(x)
+    const yn = /^\d+$/.test(y)
+    if (xn && yn) return Number(x) > Number(y)
+    if (xn !== yn) return !xn
+    return x > y
+  }
+  return false
+}
+
 /**
  * Linux deb fallback: compare running version against latest GitHub release.
  */
@@ -61,7 +93,7 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
     const latestClean = latest.replace(/^v/, "")
     const currentClean = current.replace(/^v/, "")
 
-    if (latestClean && latestClean !== currentClean) {
+    if (latestClean && isNewerVersion(latestClean, currentClean)) {
       const htmlUrl: string = data.html_url ?? ""
       const install = async () => { await openUrl(htmlUrl) }
       store.setAvailable(latestClean, install)

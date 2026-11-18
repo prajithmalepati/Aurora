@@ -1,0 +1,331 @@
+//! U12d server hardening tests.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use tower::ServiceExt;
+
+use aurora_server::AppState;
+
+fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>) {
+    let conn = aurora_core::db::open_memory().expect("open_memory failed");
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: None,
+        addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
+        watcher_handle: None,
+        aurora_token: token.map(str::to_string),
+    });
+    (aurora_server::build_router(state.clone()), state)
+}
+
+async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, body)
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder().uri(uri).body(Body::empty()).unwrap()
+}
+
+fn post_json(uri: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+async fn insert_song(state: &AppState, id: i64, path: &str) {
+    let conn = state.conn.lock().await;
+    conn.execute(
+        "INSERT INTO songs (id, title, artist, source, file_path, file_format, created_at, updated_at) \
+         VALUES (?1, 'T', 'A', 'manual', ?2, 'mp3', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+        aurora_core::rusqlite::params![id, path],
+    )
+    .unwrap();
+}
+
+// ── Item 1: stream hole ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn stream_refuses_non_audio_file() {
+    let (app, state) = app_with(None);
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("secret.txt");
+    std::fs::write(&p, b"secret").unwrap();
+    insert_song(&state, 1, p.to_str().unwrap()).await;
+    let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn stream_refuses_mp3_symlink_to_non_audio_target() {
+    let (app, state) = app_with(None);
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("id_ed25519");
+    std::fs::write(&target, b"private key").unwrap();
+    let link = d.path().join("evil.mp3");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    insert_song(&state, 1, link.to_str().unwrap()).await;
+    let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn stream_refuses_directory() {
+    let (app, state) = app_with(None);
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("album.mp3");
+    std::fs::create_dir(&dir).unwrap();
+    insert_song(&state, 1, dir.to_str().unwrap()).await;
+    let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn stream_serves_audio_with_range() {
+    let (app, state) = app_with(None);
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("a.flac");
+    std::fs::write(&p, (0..=255u8).collect::<Vec<u8>>()).unwrap();
+    insert_song(&state, 1, p.to_str().unwrap()).await;
+    let (s, _, b) = send(&app, get("/api/songs/1/stream")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b.len(), 256);
+    let req = Request::builder()
+        .uri("/api/songs/1/stream")
+        .header("range", "bytes=0-99")
+        .body(Body::empty())
+        .unwrap();
+    let (s, h, b) = send(&app, req).await;
+    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(b.len(), 100);
+    assert_eq!(h["content-range"], "bytes 0-99/256");
+}
+
+#[tokio::test]
+async fn create_song_rejects_bad_file_paths() {
+    let (app, _) = app_with(None);
+    for path in ["/etc/passwd", "relative/a.mp3", "/home/x/.ssh/id_ed25519", ""] {
+        let body = serde_json::json!({"title": "t", "artist": "a", "file_path": path}).to_string();
+        let (s, _, _) = send(&app, post_json("/api/songs", &body)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "path {path:?}");
+    }
+    let body = r#"{"title":"t","artist":"a","file_path":"/nonexistent/ok.MP3"}"#;
+    let (s, _, _) = send(&app, post_json("/api/songs", body)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let body = r#"{"title":"t2","artist":"a"}"#;
+    let (s, _, _) = send(&app, post_json("/api/songs", body)).await;
+    assert_eq!(s, StatusCode::CREATED);
+}
+
+// ── Item 4: remote stream + artwork proxies ──────────────────────────
+
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+async fn insert_remote_song(state: &AppState, id: i64, url: &str) {
+    let conn = state.conn.lock().await;
+    conn.execute(
+        "INSERT INTO songs (id, title, artist, source, stream_url, stream_url_expires_at, external_id, created_at, updated_at) \
+         VALUES (?1, 'R', 'A', 'addon:x', ?2, '2999-01-01T00:00:00.000+00:00', 'ext1', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+        aurora_core::rusqlite::params![id, url],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn resolve_returns_sidecar_url_for_remote_streams() {
+    let (app, state) = app_with(Some("tok"));
+    insert_remote_song(&state, 7, "https://cdn.example/a.mp3").await;
+    let req = Request::builder()
+        .uri("/api/songs/7/resolve")
+        .header("x-aurora-token", "tok")
+        .header("host", "127.0.0.1:8033")
+        .body(Body::empty())
+        .unwrap();
+    let (s, _, b) = send(&app, req).await;
+    assert_eq!(s, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(v["data"]["type"], "stream");
+    assert_eq!(v["data"]["url"], "http://127.0.0.1:8033/api/songs/7/remote-stream?token=tok");
+}
+
+#[tokio::test]
+async fn remote_stream_proxies_with_range() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/a.mp3"))
+        .and(header("range", "bytes=0-9"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-type", "audio/mpeg")
+                .insert_header("content-range", "bytes 0-9/100")
+                .set_body_bytes(vec![7u8; 10]),
+        )
+        .mount(&upstream)
+        .await;
+    let (app, state) = app_with(None);
+    insert_remote_song(&state, 7, &format!("{}/a.mp3", upstream.uri())).await;
+    let req = Request::builder()
+        .uri("/api/songs/7/remote-stream")
+        .header("range", "bytes=0-9")
+        .body(Body::empty())
+        .unwrap();
+    let (s, h, b) = send(&app, req).await;
+    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(h["content-range"], "bytes 0-9/100");
+    assert_eq!(h["content-type"], "audio/mpeg");
+    assert_eq!(b, vec![7u8; 10]);
+}
+
+#[tokio::test]
+async fn remote_stream_blocks_private_upstream_and_html() {
+    let (app, state) = app_with(None);
+    insert_remote_song(&state, 1, "https://192.0.2.1/a.mp3").await;
+    insert_remote_song(&state, 2, "https://10.0.0.5/a.mp3").await;
+    for id in [1, 2] {
+        let (s, _, _) = send(&app, get(&format!("/api/songs/{id}/remote-stream"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "song {id}");
+    }
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string("<script>"))
+        .mount(&upstream)
+        .await;
+    insert_remote_song(&state, 3, &format!("{}/x", upstream.uri())).await;
+    let (s, _, _) = send(&app, get("/api/songs/3/remote-stream")).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+}
+
+fn enc(u: &str) -> String {
+    url::form_urlencoded::byte_serialize(u.as_bytes()).collect()
+}
+
+#[tokio::test]
+async fn artwork_proxy_serves_images_only() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/ok.png"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/png").set_body_bytes(vec![1u8; 64]))
+        .mount(&upstream).await;
+    Mock::given(method("GET")).and(path("/page.html"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string("hi"))
+        .mount(&upstream).await;
+    Mock::given(method("GET")).and(path("/a.svg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/svg+xml").set_body_string("<svg/>"))
+        .mount(&upstream).await;
+    Mock::given(method("GET")).and(path("/big.jpg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/jpeg").set_body_bytes(vec![0u8; 5 * 1024 * 1024 + 1]))
+        .mount(&upstream).await;
+    let (app, _) = app_with(None);
+    let u = upstream.uri();
+
+    let (s, h, b) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&format!("{u}/ok.png"))))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["content-type"], "image/png");
+    assert!(h["cache-control"].to_str().unwrap().contains("max-age"));
+    assert_eq!(b.len(), 64);
+
+    for p in ["page.html", "a.svg", "big.jpg"] {
+        let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&format!("{u}/{p}"))))).await;
+        assert_eq!(s, StatusCode::BAD_GATEWAY, "{p}");
+    }
+    for bad in ["ftp://example.com/a.png", "https://10.1.1.1/a.png", "https://198.18.0.9/a.png", "file:///etc/passwd", "http://example.com/a.png"] {
+        let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(bad)))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+// ── Item 5: CORS ─────────────────────────────────────────────────────
+
+async fn cors_origin(app: &axum::Router, origin: &str) -> Option<String> {
+    let req = Request::builder()
+        .method("OPTIONS")
+        .uri("/api/songs")
+        .header("origin", origin)
+        .header("access-control-request-method", "GET")
+        .body(Body::empty())
+        .unwrap();
+    let (_, h, _) = send(app, req).await;
+    h.get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn cors_without_token_allows_only_local_origins() {
+    let (app, _) = app_with(None);
+    for o in ["http://localhost:5173", "http://127.0.0.1:8000", "tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"] {
+        assert_eq!(cors_origin(&app, o).await.as_deref(), Some(o), "{o}");
+    }
+    for o in ["https://evil.example", "http://localhost.evil.example", "http://127.0.0.1.evil.example", "null", "tauri://evil"] {
+        assert_eq!(cors_origin(&app, o).await, None, "{o}");
+    }
+}
+
+#[tokio::test]
+async fn cors_with_token_is_unchanged() {
+    let (app, _) = app_with(Some("tok"));
+    assert_eq!(cors_origin(&app, "https://anything.example").await.as_deref(), Some("https://anything.example"));
+}
+
+// ── Item 6: search escaping, albums ──────────────────────────────────
+
+async fn make_song(app: &axum::Router, title: &str, artist: &str) {
+    let body = serde_json::json!({"title": title, "artist": artist}).to_string();
+    let (s, _, _) = send(app, post_json("/api/songs", &body)).await;
+    assert_eq!(s, StatusCode::CREATED);
+}
+
+async fn search_titles(app: &axum::Router, q: &str) -> Vec<String> {
+    let (s, _, b) = send(app, get(&format!("/api/songs?search={}", enc(q)))).await;
+    assert_eq!(s, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    v["data"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn song_search_escapes_like_wildcards() {
+    let (app, _) = app_with(None);
+    for t in ["100% Pure", "1000 Pure", "a_b", "axb", "back\\slash"] {
+        make_song(&app, t, "Art").await;
+    }
+    assert_eq!(search_titles(&app, "100%").await, vec!["100% Pure"]);
+    assert_eq!(search_titles(&app, "a_b").await, vec!["a_b"]);
+    assert_eq!(search_titles(&app, "\\").await, vec!["back\\slash"]);
+    assert_eq!(search_titles(&app, "%").await, vec!["100% Pure"]);
+}
+
+#[tokio::test]
+async fn albums_group_by_album_artist() {
+    let (app, state) = app_with(None);
+    {
+        let conn = state.conn.lock().await;
+        for (i, (artist, album_artist, album)) in [
+            ("A1", Some("Various"), "Comp"),
+            ("A2", Some("Various"), "Comp"),
+            ("X", None, "Greatest"),
+            ("Y", None, "Greatest"),
+        ].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, album, album_artist, source, created_at, updated_at) \
+                 VALUES (?1, 't', ?2, ?3, ?4, 'manual', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                aurora_core::rusqlite::params![i as i64 + 1, artist, album, album_artist],
+            ).unwrap();
+        }
+    }
+    let (_, _, b) = send(&app, get("/api/albums")).await;
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    let rows = v["data"].as_array().unwrap();
+    let comp: Vec<_> = rows.iter().filter(|r| r["album_name"] == "Comp").collect();
+    assert_eq!(comp.len(), 1);
+    assert_eq!(comp[0]["album_artist"], "Various");
+    assert_eq!(comp[0]["song_count"], 2);
+    // same-named albums by different artists (no album_artist) stay separate
+    assert_eq!(rows.iter().filter(|r| r["album_name"] == "Greatest").count(), 2);
+}

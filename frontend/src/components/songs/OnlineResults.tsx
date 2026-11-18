@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from "react"
+import { remoteArtworkSrc } from "@/lib/remoteArtwork"
 import { useAddonStore } from "@/stores/addonStore"
 import type { AddonSearchTrack } from "@/types"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -151,7 +152,7 @@ function OnlineTrackRow({
       {/* Artwork */}
       {track.artworkURL ? (
         <img
-          src={track.artworkURL}
+          src={remoteArtworkSrc(track.artworkURL)}
           alt=""
           className="h-8 w-8 rounded object-cover flex-shrink-0"
           loading="lazy"

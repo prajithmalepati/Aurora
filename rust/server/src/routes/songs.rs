@@ -93,6 +93,20 @@ pub async fn songs_by_ids(
     }
 }
 
+/// True when the extension (case-insensitive) is a supported audio extension.
+/// Reuses the scanner's list, so every scanned file stays streamable.
+fn has_audio_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e.to_ascii_lowercase()))
+        .is_some_and(|e| aurora_core::scanner::db::SUPPORTED_EXTENSIONS.contains(&e.as_str()))
+}
+
+fn is_acceptable_new_file_path(fp: &str) -> bool {
+    let p = std::path::Path::new(fp);
+    p.is_absolute() && has_audio_extension(p)
+}
+
 #[derive(Deserialize)]
 pub struct CreateSong {
     pub title: String,
@@ -113,6 +127,11 @@ pub async fn create_song(
     }
     if body.artist.is_empty() {
         return envelope::unprocessable("String should have at least 1 character").into_response();
+    }
+
+    if body.file_path.as_deref().is_some_and(|fp| !is_acceptable_new_file_path(fp)) {
+        return envelope::bad_request("file_path must be an absolute path to an audio file")
+            .into_response();
     }
 
     let conn = state.conn.lock().await;
@@ -322,10 +341,16 @@ pub async fn stream_song(
     };
     drop(conn);
 
-    let path = std::path::Path::new(&file_path);
+    // Serve only a canonical regular file with an audio extension; this keeps a
+    // stored path (or a symlink) from exposing arbitrary files.
+    let canon = match tokio::fs::canonicalize(&file_path).await {
+        Ok(c) if has_audio_extension(&c) => c,
+        _ => return envelope::not_found("Audio file not found on disk").into_response(),
+    };
+    let path = canon.as_path();
     let metadata = match tokio::fs::metadata(path).await {
-        Ok(m) => m,
-        Err(_) => return envelope::not_found("Audio file not found on disk").into_response(),
+        Ok(m) if m.is_file() => m,
+        _ => return envelope::not_found("Audio file not found on disk").into_response(),
     };
 
     let file_size = metadata.len();

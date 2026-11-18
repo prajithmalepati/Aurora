@@ -177,8 +177,9 @@ pub fn list_songs(
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
     if let Some(q) = search {
-        let pattern = format!("%{}%", q);
-        conditions.push("(s.title LIKE ? OR s.artist LIKE ? OR s.artists LIKE ? OR s.featured_artists LIKE ?)".to_string());
+        let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let pattern = format!("%{}%", escaped);
+        conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
         params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern.clone()));
@@ -1747,10 +1748,10 @@ pub fn list_folder_songs(
 pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
     let mut stmt = conn.prepare(
         "SELECT COALESCE(album, 'Unknown Album') AS album_name, \
-         artist AS album_artist, COUNT(*) AS song_count, \
+         COALESCE(NULLIF(album_artist, ''), artist) AS album_artist, COUNT(*) AS song_count, \
          COALESCE(SUM(duration), 0) AS total_duration, \
          album_art_path AS cover_art_path, dominant_color \
-         FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), artist \
+         FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), COALESCE(NULLIF(album_artist, ''), artist) \
          ORDER BY album_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
