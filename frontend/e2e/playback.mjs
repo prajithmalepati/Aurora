@@ -1,0 +1,131 @@
+// Real-browser playback checks for the audio orchestrator.
+// Usage: node e2e/playback.mjs [scenario ...]   (no args = all)
+import {
+  openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
+  sample, maxSeekBySong, readState, sleep, apiCall,
+} from "./harness.mjs"
+
+const failures = []
+function check(name, ok, detail) {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`)
+  if (!ok) failures.push(name)
+}
+
+/** Longest stretch (ms) during which a song was playing but its seek did not move. */
+function longestFreeze(samples) {
+  let worst = 0
+  let since = null
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1]
+    const b = samples[i]
+    const stuck = a.songId === b.songId && b.isPlaying && a.isPlaying && a.seek === b.seek
+    if (stuck) {
+      since ??= a.t
+      worst = Math.max(worst, b.t - since)
+    } else {
+      since = null
+    }
+  }
+  return worst
+}
+
+/** Three short tracks back to back must each start, keep moving, and the queue must end. */
+async function chain(ctx, xfadeSec, files) {
+  const { page, lib } = ctx
+  const songs = files.map((f) => lib.get(f))
+  await setRepeat(page, "none")
+  await setCrossfade(page, xfadeSec)
+  await playQueue(page, songs)
+  const total = songs.reduce((n, s) => n + s.duration, 0)
+  const samples = await sample(page, total * 1000 + 4000)
+  const seen = [...new Set(samples.map((s) => s.songId).filter((x) => x != null))]
+  const max = maxSeekBySong(samples)
+  const last = songs[songs.length - 1]
+  const tag = `xfade=${xfadeSec}`
+  check(`${tag}: every queued song became current`, songs.every((s) => seen.includes(s.id)),
+    `seen ${JSON.stringify(seen)} want ${JSON.stringify(songs.map((s) => s.id))}`)
+  check(`${tag}: last song played to its end`, (max.get(last.id) ?? 0) >= last.duration - 1,
+    `max seek ${(max.get(last.id) ?? 0).toFixed(2)} of ${last.duration.toFixed(2)}`)
+  const freeze = longestFreeze(samples)
+  check(`${tag}: seek never froze while playing`, freeze < 1500, `longest freeze ${freeze} ms`)
+  const final = samples[samples.length - 1]
+  check(`${tag}: queue ended stopped`, final.isPlaying === false && final.playingHowls === 0,
+    JSON.stringify(final))
+  const maxHowls = Math.max(...samples.map((s) => s.playingHowls))
+  check(`${tag}: never more than two sounds at once`, maxHowls <= 2, `max ${maxHowls}`)
+}
+
+/** Repeat-one: loop the same track; after skipping, exactly one sound must be playing. */
+async function repeatOneSkip(ctx, xfadeSec) {
+  const { page, lib } = ctx
+  const a = lib.get("tone_16_44.flac")
+  const b = lib.get("len_20s.flac")
+  await setCrossfade(page, xfadeSec)
+  await setRepeat(page, "one")
+  await playQueue(page, [a, b])
+  const loopSamples = await sample(page, a.duration * 2000 + 1500)
+  const seekResets = loopSamples.filter((s, i) => i > 0 && s.seek + 1 < loopSamples[i - 1].seek).length
+  const tag = `repeat-one xfade=${xfadeSec}`
+  check(`${tag}: track looped`, seekResets >= 1, `seek resets ${seekResets}`)
+  check(`${tag}: seek kept moving while looping`, longestFreeze(loopSamples) < 1500,
+    `longest freeze ${longestFreeze(loopSamples)} ms`)
+  await setRepeat(page, "none")
+  await next(page)
+  await sleep(2500)
+  const st = await readState(page)
+  check(`${tag}: after skip only the new song sounds`, st.songId === b.id && st.playingHowls === 1,
+    JSON.stringify(st))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  await sleep(500)
+}
+
+/** Repeat-one on a playlist entry trimmed to 3 s: it must keep looping at the trim. */
+async function trimRepeatOne(ctx) {
+  const { page, lib } = ctx
+  const song = lib.get("len_20s.flac")
+  const pl = await apiCall("POST", "/playlists", { name: `e2e trim ${Date.now()}` })
+  const id = pl.data.id
+  await apiCall("POST", `/playlists/${id}/songs`, { song_id: song.id })
+  await apiCall("PATCH", `/playlists/${id}/songs/${song.id}/timing`, { start_time_ms: 0, end_time_ms: 3000 })
+  const entry = (await apiCall("GET", `/playlists/${id}`)).data.songs[0]
+  await setCrossfade(page, 0)
+  await page.evaluate(() => window.__auroraTest.settings.setState({ respectTrims: true }))
+  await setRepeat(page, "one")
+  await playQueue(page, [entry])
+  const samples = await sample(page, 11_000)
+  const resets = samples.filter((s, i) => i > 0 && s.seek + 1 < samples[i - 1].seek).length
+  const maxSeek = Math.max(...samples.map((s) => s.seek))
+  check("trim repeat-one: looped at least twice", resets >= 2, `seek resets ${resets}`)
+  check("trim repeat-one: never played past the trim", maxSeek < 4, `max seek ${maxSeek.toFixed(2)}`)
+  check("trim repeat-one: seek kept moving", longestFreeze(samples) < 1500,
+    `longest freeze ${longestFreeze(samples)} ms`)
+  await apiCall("DELETE", `/playlists/${id}`)
+}
+
+const SCENARIOS = {
+  "trim-repeat-one": trimRepeatOne,
+  "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
+  "gapless-3": (ctx) => chain(ctx, 3, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
+  "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
+  "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0),
+  "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3),
+}
+
+const wanted = process.argv.slice(2)
+const names = wanted.length ? wanted : Object.keys(SCENARIOS)
+await scanAudio()
+const lib = await songsByFile()
+const { browser, page } = await openApp()
+try {
+  for (const name of names) {
+    if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`)
+    console.log(`\n## ${name}`)
+    await SCENARIOS[name]({ page, lib })
+    await page.reload()
+    await page.waitForFunction(() => window.__auroraTest !== undefined)
+  }
+} finally {
+  await browser.close()
+}
+console.log(failures.length ? `\n${failures.length} FAILED` : "\nall passed")
+process.exit(failures.length ? 1 : 0)

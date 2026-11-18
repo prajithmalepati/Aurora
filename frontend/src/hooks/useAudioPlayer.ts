@@ -203,6 +203,8 @@ export function useAudioPlayer() {
               const startSec = (song?.start_time_ms ?? 0) / 1000
               engineRef.current?.seek(startSec)
               updateSeek(startSec)
+              // Keep the single tick chain alive: the loop goes on playing
+              intervalRef.current = window.setTimeout(tick, 250)
             } else {
               next()
             }
@@ -211,8 +213,12 @@ export function useAudioPlayer() {
 
           // Crossfade early trigger — fires at crossfadeDuration seconds
           // before the EFFECTIVE end (trim-out if set, else file end).
+          // Only when something follows: at the end of a non-repeating queue the
+          // last song plays to its natural end (and queue-end continuation runs there).
           const { enabled: xEnabled, duration: xDuration, curve: xCurve } = resolveXfade()
-          if (xEnabled) {
+          const { queue: q, queueIndex: qi, repeatMode: rm } = usePlayerStore.getState()
+          const hasFollower = rm !== "none" || qi < q.length - 1
+          if (xEnabled && hasFollower) {
             const engineDuration = engineRef.current.duration()
             const effectiveEnd = trimEndSec ?? (engineDuration > 0 ? engineDuration : 0)
             if (effectiveEnd > 0) {
@@ -659,6 +665,9 @@ export function useAudioPlayer() {
       nextEngineRef.current = null
       preloadReadyRef.current = false
       bindEngineHandlers(engine, songId)
+      // The promoted engine is now the active one: the tick, pause/resume,
+      // the play report and the end handler all key on engineRef.
+      engineRef.current = engine
       // Run post-load init now (load already completed during preload)
       initEngineAfterLoad(engine)
       usePlayerStore.getState().setIsBuffering(false)
@@ -889,12 +898,20 @@ export function useAudioPlayer() {
     }
 
     return () => {
+      // Repeat-one loops replace the active engine for this same song (the
+      // tick-path crossfade and the gapless self-promote), so the live engine
+      // may not be the one this effect created. Hand off whichever is live.
+      const live = engineRef.current ?? engine
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
-      prevEngineRef.current = engine
+      prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null
-      if (engineRef.current === engine) engineRef.current = null
-      // Also push into stale array so rapid transitions don't lose engines
-      staleEnginesRef.current.push(engine)
+      engineRef.current = null
+      // Also push into stale array so rapid transitions don't lose engines —
+      // including this effect's original engine and any loop engine still
+      // fading out, whose cleanup timers are cleared below
+      for (const e of [live, engine, fadingOutRef.current]) {
+        if (e && !staleEnginesRef.current.includes(e)) staleEnginesRef.current.push(e)
+      }
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
