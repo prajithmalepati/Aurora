@@ -30,8 +30,9 @@ The Windows installer is not signed with a code-signing certificate, so Windows 
 1. Open Settings and add the folder that holds your music, then run a scan. Optionally enable auto-watch so new files are picked up automatically.
 2. Tag songs (select several for bulk tagging), build playlists, and query your library from the Mix view.
 3. Save any query as a smart playlist; it is re-evaluated every time you open it.
+4. Build a query without typing: in the Mix view, `+ Filter` adds field conditions (play count, last played, date added, genre, year, and more) as chips you can include, exclude or remove. "Add starter smart playlists" creates Recently added, Never played, Most played and Forgotten favourites.
 
-Other features: album view, folder browser, per-song trim points with a waveform editor, drag-to-reorder queue and playlists, `.m3u`/`.m3u8` playlist export and import, gapless playback, ReplayGain (track or album), and keyboard shortcuts (press `?` in the app for the full list).
+Other features: a History view of everything you have listened to, a sleep timer (in the queue panel), OS media keys and lock-screen controls, album view, folder browser, per-song trim points with a waveform editor, drag-to-reorder queue and playlists, `.m3u`/`.m3u8` playlist export and import, gapless playback, ReplayGain (track or album), and keyboard shortcuts (press `?` in the app for the full list).
 
 ## Query language
 
@@ -83,6 +84,10 @@ A listen is recorded as a play when the track is at least 30 seconds long and yo
 **Crossfade** (Settings): off or on, 1 to 12 seconds, with one of four curves: `linear`, `equalpower` (default), `overlap`, `lagged`. Crossfade settings are stored in the app's local storage.
 
 **Native audio engine (beta):** off by default. Turn it on in Settings, under Transitions & loudness. It plays FLAC and hi-res files that the built-in web engine cannot. It is available in the desktop app only.
+
+**Lyrics:** the lyrics button in the player bar shows synced or plain lyrics from a `.lrc` file next to the audio file or from lyrics embedded in its tags. Online lookup through lrclib.net is off by default; when you turn it on (Settings → Online sources) Aurora sends the title, artist, album and duration of the song being looked up.
+
+**Scrobbling:** connect ListenBrainz with your user token in Settings → Online sources. Aurora submits the title, artist, album and time of each song you finish listening to (see "What counts as a play"), queues them while offline, and retries later. Disconnecting deletes the token and anything still queued. Last.fm is supported in builds made with Last.fm API credentials.
 
 ## Architecture
 
