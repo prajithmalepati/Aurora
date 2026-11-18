@@ -4,6 +4,11 @@ import { getAuroraToken, getBaseUrl } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
 import { requestSeek } from "@/lib/seekBridge"
 
+/** Same rule as the PlayerBar previous button: past 3 s restart, otherwise go back. */
+export function previousTrackAction(seek: number): "restart" | "previous" {
+  return seek > 3 ? "restart" : "previous"
+}
+
 /** Mirrors the current song and transport onto the OS media controls. */
 export function useMediaSession(): void {
   const currentSong = usePlayerStore((s) => s.currentSong)
@@ -56,7 +61,11 @@ export function useMediaSession(): void {
       ["play", () => { if (!st().isPlaying) st().togglePlay() }],
       ["pause", () => { if (st().isPlaying) st().togglePlay() }],
       ["nexttrack", () => st().skip()],
-      ["previoustrack", () => { requestSeek(0); st().previous() }],
+      ["previoustrack", () => {
+        const action = previousTrackAction(st().seek)
+        requestSeek(0)
+        if (action === "previous") st().previous()
+      }],
       ["seekto", (d) => { if (typeof d.seekTime === "number") requestSeek(d.seekTime) }],
     ]
     for (const [action, fn] of handlers) {

@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom"
+import { chipClassName } from "@/components/filter/chipClass"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
@@ -157,15 +158,9 @@ function SleepChip({ label, active, onClick }: { label: string; active: boolean;
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors duration-150 ${
-        active
-          ? "text-[var(--aurora-text)]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+      className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors duration-150 ${
+        active ? chipClassName("included") : `${chipClassName("neutral")} border-[var(--aurora-rim)]`
       }`}
-      style={{
-        background: active ? "rgba(45, 212, 191, 0.12)" : "transparent",
-        border: active ? "1px solid rgba(45, 212, 191, 0.3)" : "1px solid var(--aurora-rim)",
-      }}
     >
       {label}
     </button>

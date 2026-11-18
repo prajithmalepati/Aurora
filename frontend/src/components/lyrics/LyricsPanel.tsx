@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom"
 import { useEffect, useRef, useState } from "react"
 import { X, MicVocal } from "lucide-react"
-import { motion, AnimatePresence } from "motion/react"
+import { motion, AnimatePresence, useReducedMotion } from "motion/react"
 import { api } from "@/lib/api"
 import { activeLineIndex } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -97,6 +97,26 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
   const [result, setResult] = useState<Result | null>(null)
   const key = `${songId}:${online}`
   const current = result && result.key === key ? result : null
+  const reduced = useReducedMotion()
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => { onCloseRef.current = onClose }, [onClose])
+
+  // Focus moves into the panel on open, Escape closes, focus returns to the opener.
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const raf = requestAnimationFrame(() => closeRef.current?.focus())
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener("keydown", onKey)
+      opener?.focus()
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open || songId === undefined) return
@@ -116,7 +136,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
       {open && (
         <>
           <motion.div
-            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 z-40 bg-black/50"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -133,8 +153,9 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
-            transition={{ type: "spring", stiffness: 300, damping: 30 }}
+            transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 30 }}
             role="dialog"
+            aria-modal="true"
             aria-label="Lyrics"
           >
             <div
@@ -154,6 +175,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
                 )}
               </div>
               <button
+                ref={closeRef}
                 onClick={onClose}
                 className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-colors"
                 aria-label="Close lyrics panel"

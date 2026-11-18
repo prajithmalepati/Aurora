@@ -76,6 +76,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const sourceFilter = useSongStore((state) => state.sourceFilter)
   const enabledAddons = addons.filter((a) => a.enabled)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
+  const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
   const beginEditing = useSmartPlaylistStore((s) => s.beginEditing)
 
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
@@ -270,7 +271,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           </div>
 
           {/* Smart Playlists empty state — one-click starter set */}
-          {smartPlaylists.length === 0 && (
+          {smartListReady && smartPlaylists.length === 0 && (
             <>
               <div className="aurora-divider-h mx-6 my-4" />
               <div className="px-6 mb-2">

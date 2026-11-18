@@ -92,6 +92,36 @@ describe("restoreQueueFromServer", () => {
     err.mockRestore()
   })
 
+  it("puts the current song first so truncation never drops it", async () => {
+    save(range(6000), { originalQueueIds: range(6000), currentSongId: 5500, currentIndex: 5499 })
+    serverKnows(() => true)
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    await usePlayerStore.getState().restoreQueueFromServer()
+    const body = post.mock.calls[0][1] as { ids: number[] }
+    expect(body.ids).toHaveLength(5000)
+    expect(body.ids[0]).toBe(5500)
+    expect(new Set(body.ids).size).toBe(5000)
+  })
+
+  it("does not overwrite a song started while the restore was in flight", async () => {
+    save(range(5), { repeatMode: "one" })
+    let resolve!: (v: unknown) => void
+    post.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const saved = store["aurora-queue-v1"]
+    const pending = usePlayerStore.getState().restoreQueueFromServer()
+    const other = makeSong(99)
+    usePlayerStore.getState().playSong(other as never, [other as never])
+    store["aurora-queue-v1"] = saved
+    resolve({ data: range(5).map(makeSong), message: "ok" })
+    await pending
+    const s = usePlayerStore.getState()
+    expect(s.currentSong?.id).toBe(99)
+    expect(s.queue.map((x) => x.id)).toEqual([99])
+    expect(s.repeatMode).toBe("none")
+    expect(s.isPlaying).toBe(true)
+  })
+
   it("does nothing without saved data", async () => {
     const { usePlayerStore } = await import("@/stores/playerStore")
     await usePlayerStore.getState().restoreQueueFromServer()

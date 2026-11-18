@@ -274,7 +274,8 @@ export class NativeEngine implements PlaybackEngine {
   }
 
   resetToStart(): void {
-    this.seek(0)
+    // A fresh or preloaded native voice already sits at 0 or at its trim point;
+    // seeking would rebuild the decoder and lose the trim start.
   }
 
   on<E extends PlaybackEvent>(event: E, handler: PlaybackEventHandler<E>): void {

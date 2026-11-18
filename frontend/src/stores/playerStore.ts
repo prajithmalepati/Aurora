@@ -104,7 +104,7 @@ interface PlayerState {
   reorderQueue: (fromIndex: number, toIndex: number) => void
   removeFromQueue: (index: number) => void
   clearQueue: () => void
-  restoreQueue: (allSongs: Song[]) => void
+  restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => void
   restoreQueueFromServer: () => Promise<void>
 }
 
@@ -478,26 +478,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return
     }
     if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
-    const ids = [...new Set([...data.queueIds, ...data.originalQueueIds])]
+    const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
       .filter((id): id is number => typeof id === "number")
       .slice(0, MAX_RESTORE_IDS)
     if (ids.length === 0) return
     try {
       const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids })
-      get().restoreQueue(res.data)
+      // Something started (or the saved data changed) while the request was in flight.
+      if (get().currentSong !== null) return
+      if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
+      get().restoreQueue(res.data, data as QueuePersistShape)
     } catch (e: unknown) {
       console.error("Queue restore failed:", e)
     }
   },
 
-  restoreQueue: (allSongs: Song[]) => {
-    const raw = localStorage.getItem(QUEUE_SAVE_KEY)
-    if (!raw) return
+  restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => {
     let data: QueuePersistShape
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      return
+    if (saved) {
+      data = saved
+    } else {
+      const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+      if (!raw) return
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        return
+      }
     }
     // Guard against malformed shape (valid JSON, wrong keys)
     if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) {

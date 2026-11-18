@@ -102,7 +102,7 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
               {status.connected ? "Reconnect" : "Connect"}
             </button>
           </div>
-          {error && <p className="text-[12px] text-red-400 mt-2">{error}</p>}
+          {error && <p className="text-[12px] text-[var(--aurora-danger)] mt-2">{error}</p>}
         </div>
       )}
     </div>

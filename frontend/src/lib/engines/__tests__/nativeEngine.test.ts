@@ -175,6 +175,17 @@ describe("NativeEngine", () => {
     expect(calls()).toEqual(["audio_load", "audio_set_volume", "audio_play"])
   })
 
+  it("resetToStart is a no-op: no seek command and the trim position is kept", async () => {
+    const { e } = await loaded()
+    e.seek(12)
+    await flush()
+    invoke.mockClear()
+    e.resetToStart()
+    await flush()
+    expect(calls()).not.toContain("audio_seek")
+    expect(e.position()).toBe(12)
+  })
+
   it("unload is idempotent and detaches from events", async () => {
     const { e, voice } = await loaded()
     const onPlay = vi.fn()
