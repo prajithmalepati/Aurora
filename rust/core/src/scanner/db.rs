@@ -6,7 +6,7 @@
 //!   playlist handling, single commit.
 
 use anyhow::Result;
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -326,7 +326,7 @@ pub fn import_scanned_songs_opts(
         }
 
         if !extracted.is_empty() {
-            let tx = conn.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             for metadata in &extracted {
                 let touched_before = result.songs.len() + result.replaced_songs.len();
                 import_one(
@@ -358,16 +358,14 @@ pub fn import_scanned_songs_opts(
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
-        let tx = conn.unchecked_transaction()?;
         super::missing::mark_missing_under(conn, folder_path, &now)?;
-        tx.commit()?;
     }
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
     if let Some(pl_name) = playlist_name {
         if !ordered_ids.is_empty() {
-            let tx = conn.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             let existing_playlist = conn
                 .query_row(
                     "SELECT id FROM playlists WHERE name = ?1",
@@ -376,6 +374,20 @@ pub fn import_scanned_songs_opts(
                 )
                 .optional()?;
 
+            let smart = match existing_playlist {
+                Some(pid) => {
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
+                        [pid],
+                        |row| row.get::<_, i64>(0),
+                    )? > 0
+                }
+                None => false,
+            };
+            if smart {
+                println!("Scan: playlist '{pl_name}' is a smart playlist; not adding songs to it");
+                tx.commit()?;
+            } else {
             let playlist_id = if let Some(pid) = existing_playlist {
                 pid
             } else {
@@ -399,6 +411,7 @@ pub fn import_scanned_songs_opts(
                 )?;
             }
             tx.commit()?;
+            }
         }
     }
 
@@ -542,7 +555,22 @@ fn import_one(
         let incoming_tier = format_tier(incoming_fmt);
         let existing_tier = format_tier(existing_fmt.as_deref().unwrap_or(""));
 
-        if incoming_tier > existing_tier {
+        // The old file is confirmed gone (same rule as missing.rs) but the row
+        // was not re-attached (e.g. a different duration): the old row is about
+        // to be flagged missing, so the incoming file must become its own row
+        // instead of being skipped as a duplicate of it.
+        let old_confirmed_gone = existing_path.as_deref().is_some_and(|p| {
+            let old = Path::new(p);
+            old.is_absolute()
+                && matches!(old.try_exists(), Ok(false))
+                && old.parent().is_some_and(|d| std::fs::read_dir(d).is_ok())
+                && (old_missing.is_some() || p.starts_with(scan_prefix))
+        });
+        let import_as_new = old_confirmed_gone && incoming_tier <= existing_tier;
+
+        if import_as_new {
+            // fall through to the fresh import below
+        } else if incoming_tier > existing_tier {
             // Incoming is HIGHER quality → replace
             let art_path = save_art(metadata.album_art_bytes.as_deref());
             if art_path.is_some() {
@@ -573,7 +601,9 @@ fn import_one(
             result.skipped += 1;
             playlist_song_ids.push(existing_id);
         }
-        return Ok(());
+        if !import_as_new {
+            return Ok(());
+        }
     }
 
     // No match → fresh import
@@ -1335,5 +1365,65 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM songs WHERE missing_since IS NOT NULL", [], |r| r.get(0))
             .unwrap();
         assert_eq!(flagged, 0);
+    }
+
+    #[test]
+    fn test_gone_row_with_different_duration_does_not_block_new_file() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (d1, d2) = (root.path().join("one"), root.path().join("two"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        let old = d1.join("s.wav");
+        std::fs::write(&old, create_minimal_wav()).unwrap();
+        let scan = |c: &Connection| {
+            import_scanned_songs(c, root.path().to_str().unwrap(), None, None, None).unwrap()
+        };
+        scan(&conn);
+        let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
+        conn.execute("UPDATE songs SET duration = 200", []).unwrap();
+        std::fs::remove_file(&old).unwrap();
+        let new = d2.join("s.wav");
+        std::fs::write(&new, create_minimal_wav()).unwrap();
+        scan(&conn);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        let old_missing: Option<String> = conn
+            .query_row("SELECT missing_since FROM songs WHERE id = ?1", [old_id], |r| r.get(0))
+            .unwrap();
+        assert!(old_missing.is_some());
+        let visible: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM songs WHERE missing_since IS NULL AND file_path LIKE '%two/s.wav'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(visible, 1);
+        // a rescan stays stable
+        scan(&conn);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn test_scan_does_not_add_static_members_to_a_smart_playlist() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("s.wav"), create_minimal_wav()).unwrap();
+        conn.execute("INSERT INTO playlists (name, created_at, updated_at) VALUES ('Smart', '', '')", []).unwrap();
+        let pid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at) VALUES (?1, '', '', '')",
+            [pid],
+        )
+        .unwrap();
+        import_scanned_songs(&conn, root.path().to_str().unwrap(), Some("Smart"), None, None).unwrap();
+        let members: i64 = conn
+            .query_row("SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = ?1", [pid], |r| r.get(0))
+            .unwrap();
+        assert_eq!(members, 0);
+        let songs: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(songs, 1);
     }
 }

@@ -24,7 +24,7 @@ pub struct SongLookup {
     pub artist: String,
     pub album: Option<String>,
     pub duration: Option<f64>,
-    pub file_path: String,
+    pub file_path: Option<String>,
 }
 
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {

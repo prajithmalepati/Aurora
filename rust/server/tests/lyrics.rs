@@ -234,3 +234,36 @@ async fn local_lrc_beats_online() {
     assert_eq!(v["data"]["source"], "lrc_file");
     drop(server);
 }
+
+#[tokio::test]
+async fn song_without_file_path_is_ok_offline_and_online_hits_lrclib_once() {
+    let _g = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "plainLyrics": "la la"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    let f = fixture();
+    {
+        let conn = f.state.conn.lock().await;
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, file_format, source, created_at, updated_at) \
+             VALUES (2,'Addon','Someone','mp3','addon','2025','2025')",
+            [],
+        )
+        .unwrap();
+    }
+    let (st, v) = get(&f.app, "/api/songs/2/lyrics").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["data"]["source"], Value::Null);
+    let (st, v) = get(&f.app, "/api/songs/2/lyrics?online=1").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["data"]["source"], "lrclib");
+    assert_eq!(v["data"]["plain"], "la la");
+    drop(server);
+}

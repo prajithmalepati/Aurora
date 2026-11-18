@@ -4,6 +4,7 @@
 //! ever names a song by id; the file path is resolved here, from the sidecar,
 //! and checked before the engine sees it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +32,9 @@ pub struct AudioState {
     /// Serialises engine creation so the slot lock is never held while the
     /// output device opens.
     creating: Mutex<()>,
+    /// Voice ids the webview has loaded and not yet unloaded, so a reloaded
+    /// webview (which forgets its ids) can have them all unloaded.
+    voices: Mutex<HashSet<String>>,
 }
 
 /// True for events that say the output device is gone for good.
@@ -43,6 +47,22 @@ fn output_is_dead(event: &Event) -> bool {
 }
 
 impl AudioState {
+    fn track_voice(&self, voice: &str) {
+        self.voices.lock().unwrap_or_else(|e| e.into_inner()).insert(voice.to_string());
+    }
+
+    fn untrack_voice(&self, voice: &str) {
+        self.voices.lock().unwrap_or_else(|e| e.into_inner()).remove(voice);
+    }
+
+    /// Forget every tracked voice, calling `unload` on each.
+    fn reset_voices(&self, unload: impl Fn(&str)) {
+        let all = std::mem::take(&mut *self.voices.lock().unwrap_or_else(|e| e.into_inner()));
+        for voice in all {
+            unload(&voice);
+        }
+    }
+
     fn current(&self) -> Result<Option<Arc<Engine>>, String> {
         let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, engine)) = &slot.engine {
@@ -197,6 +217,7 @@ pub async fn audio_load(
             return Err(msg);
         }
     };
+    audio.track_voice(&voice);
     let (port, token) = {
         let sidecar = app.state::<SidecarState>();
         let port = *sidecar.port.lock().unwrap_or_else(|e| e.into_inner());
@@ -235,7 +256,32 @@ macro_rules! voice_command {
 voice_command!(audio_play, play);
 voice_command!(audio_pause, pause);
 voice_command!(audio_stop, stop);
-voice_command!(audio_unload, unload);
+
+#[tauri::command]
+pub async fn audio_unload(
+    app: AppHandle,
+    audio: State<'_, AudioState>,
+    voice: String,
+) -> Result<(), String> {
+    let engine = audio.engine(&app)?;
+    audio.untrack_voice(&voice);
+    engine.unload(&voice);
+    Ok(())
+}
+
+/// Unload every voice this shell has loaded. Called when the webview starts
+/// afresh and no longer holds the ids of voices still playing here. Never
+/// creates the engine: with none running there is nothing to unload.
+#[tauri::command]
+pub async fn audio_reset(audio: State<'_, AudioState>) -> Result<(), String> {
+    let engine = audio.current()?;
+    audio.reset_voices(|voice| {
+        if let Some(engine) = &engine {
+            engine.unload(voice);
+        }
+    });
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn audio_seek(
@@ -293,6 +339,25 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn voices_are_tracked_and_reset_unloads_all() {
+        let audio = AudioState::default();
+        audio.track_voice("a");
+        audio.track_voice("b");
+        audio.track_voice("a");
+        audio.untrack_voice("b");
+        audio.track_voice("c");
+        let unloaded = Mutex::new(Vec::new());
+        audio.reset_voices(|v| unloaded.lock().unwrap().push(v.to_string()));
+        let mut got = unloaded.into_inner().unwrap();
+        got.sort();
+        assert_eq!(got, vec!["a".to_string(), "c".to_string()]);
+        // a second reset has nothing left to unload
+        let again = Mutex::new(0);
+        audio.reset_voices(|_| *again.lock().unwrap() += 1);
+        assert_eq!(*again.lock().unwrap(), 0);
+    }
 
     struct TempDir(PathBuf);
     impl TempDir {

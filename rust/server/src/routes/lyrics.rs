@@ -183,11 +183,14 @@ async fn get_lyrics(
             Err(e) => return internal(e),
         }
     };
-    let audio = PathBuf::from(&song.file_path);
+    let audio: Option<PathBuf> = song.file_path.as_deref().map(PathBuf::from);
 
     // A cache row is usable only if neither the audio file nor a .lrc beside
     // it changed since it was written.
-    let cached = cached.filter(|c| !local_files_newer(&audio, c.fetched_at));
+    let cached = cached.filter(|c| match &audio {
+        Some(a) => !local_files_newer(a, c.fetched_at),
+        None => true,
+    });
     if let Some(c) = &cached {
         match c.source.as_str() {
             "lrc_file" | "embedded" => {
@@ -207,9 +210,12 @@ async fn get_lyrics(
         }
     }
 
-    let local = {
-        let audio = audio.clone();
-        tokio::task::spawn_blocking(move || resolve_local(&audio)).await.ok().flatten()
+    let local = match audio.clone() {
+        Some(audio) => tokio::task::spawn_blocking(move || resolve_local(&audio))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
     };
     if let Some((src, parsed)) = local {
         let found = Found {

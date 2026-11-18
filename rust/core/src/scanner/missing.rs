@@ -2,7 +2,7 @@
 //! flagged with `missing_since` (never deleted, so user tags survive) and
 //! unflagged when the file shows up again.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 /// Row-path prefix (folder plus separator) for a scanned folder.
 pub fn folder_prefix(folder_path: &str) -> String {
@@ -20,6 +20,7 @@ pub fn folder_prefix(folder_path: &str) -> String {
 /// Flag rows under `folder_path` whose file is definitely gone (the file
 /// reports absent while its parent directory is listable), and clear the flag
 /// on rows whose file exists again. Returns how many rows were newly flagged.
+/// Opens its own short IMMEDIATE transaction; call it outside one.
 pub fn mark_missing_under(
     conn: &Connection,
     folder_path: &str,
@@ -36,13 +37,16 @@ pub fn mark_missing_under(
         .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
 
-    let mut flagged = 0;
+    // Filesystem checks first, with no write lock held; the short write
+    // transaction below only applies the outcome.
+    let mut to_flag: Vec<i64> = Vec::new();
+    let mut to_clear: Vec<i64> = Vec::new();
     for (id, path, missing_since) in rows {
         let p = std::path::Path::new(&path);
         match p.try_exists() {
             Ok(true) => {
                 if missing_since.is_some() {
-                    conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [id])?;
+                    to_clear.push(id);
                 }
             }
             Ok(false) if missing_since.is_none() => {
@@ -51,14 +55,26 @@ pub fn mark_missing_under(
                     .parent()
                     .is_some_and(|d| std::fs::read_dir(d).is_ok());
                 if parent_listable {
-                    flagged += conn.execute(
-                        "UPDATE songs SET missing_since = ?1 WHERE id = ?2",
-                        rusqlite::params![now, id],
-                    )?;
+                    to_flag.push(id);
                 }
             }
             _ => {}
         }
+    }
+
+    let mut flagged = 0;
+    if !to_flag.is_empty() || !to_clear.is_empty() {
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        for id in to_clear {
+            tx.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [id])?;
+        }
+        for id in to_flag {
+            flagged += tx.execute(
+                "UPDATE songs SET missing_since = ?1 WHERE id = ?2",
+                rusqlite::params![now, id],
+            )?;
+        }
+        tx.commit()?;
     }
     Ok(flagged)
 }

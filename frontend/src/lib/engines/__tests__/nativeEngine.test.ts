@@ -43,7 +43,10 @@ describe("NativeEngine", () => {
     expect(onBuf).toHaveBeenCalledWith(true)
     await flush()
     expect(listen).toHaveBeenCalledWith("aurora-audio", expect.any(Function))
-    const [cmd, args] = invoke.mock.calls[0] as [string, Record<string, unknown>]
+    const [cmd, args] = invoke.mock.calls.find((c) => c[0] === "audio_load") as [
+      string,
+      Record<string, unknown>,
+    ]
     expect(cmd).toBe("audio_load")
     expect(args.songId).toBe(7)
     expect(JSON.stringify(args)).not.toContain("http")

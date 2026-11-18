@@ -378,6 +378,7 @@ pub fn run() {
             audio::audio_pause,
             audio::audio_stop,
             audio::audio_unload,
+            audio::audio_reset,
             audio::audio_seek,
             audio::audio_set_volume,
             audio::audio_fade,

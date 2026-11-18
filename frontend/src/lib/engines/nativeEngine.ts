@@ -38,10 +38,14 @@ function ensureListening(): Promise<unknown> {
   if (!listening) {
     listening = listen<NativeEvent>("aurora-audio", (e) => {
       voices.get(e.payload.voice)?.handle(e.payload)
-    }).catch((err) => {
-      listening = null
-      throw err
     })
+      // A reloaded webview lost its voice ids: unload whatever the shell still
+      // holds, once, before the first load of this page.
+      .then(() => invoke("audio_reset").catch(() => undefined))
+      .catch((err) => {
+        listening = null
+        throw err
+      })
   }
   return listening
 }
