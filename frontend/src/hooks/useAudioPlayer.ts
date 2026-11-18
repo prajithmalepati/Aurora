@@ -270,6 +270,14 @@ export function useAudioPlayer() {
               // Keep the single tick chain alive: the loop goes on playing
               intervalRef.current = window.setTimeout(tick, 250)
             } else {
+              // Same race as the crossfade trigger below: the live engine's
+              // natural end must not fire a second next() before the effect
+              // strips its handlers.
+              if (engineRef.current) {
+                for (const ev of ["buffering", "play", "pause", "end", "load", "loaderror", "playerror"] as const) {
+                  engineRef.current.off(ev)
+                }
+              }
               next()
             }
             return
@@ -334,9 +342,9 @@ export function useAudioPlayer() {
                     newEngine.setVolume(targetVol); newEngine.play()
                     usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
                     tickFadeCleanupRef.current = window.setTimeout(() => {
-                      tickFadeCleanupRef.current = null
                       oldEngine.fade(oldEngine.getVolume(), 0, 250)
-                      window.setTimeout(() => {
+                      tickFadeCleanupRef.current = window.setTimeout(() => {
+                        tickFadeCleanupRef.current = null
                         oldEngine.stop(); oldEngine.unload()
                         if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
                         usePlayerStore.getState().setCrossfading(false)
@@ -349,7 +357,7 @@ export function useAudioPlayer() {
                     usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
                     const eqInterval = setInterval(() => {
                       const t = Math.min(1, (performance.now() - startEq) / fadeDurationMs)
-                      newEngine.setVolume(Math.sin(t * Math.PI / 2) * targetVol)
+                      newEngine.setVolume(Math.sin(t * Math.PI / 2) * resolveVolume())
                       if (oldEngine.isPlaying()) oldEngine.setVolume(Math.cos(t * Math.PI / 2) * prevVol)
                       if (t >= 1) {
                         clearInterval(eqInterval)
@@ -489,19 +497,22 @@ export function useAudioPlayer() {
         if (atQueueEnd && useSettingsStore.getState().continuePlayback) {
           const excludeIds = queue.map(s => s.id)
           const curId = state.currentSong?.id
+          // The user may pick another song while this fetch runs: only
+          // advance if the song that ended is still the current one.
+          const stillCurrent = () => usePlayerStore.getState().currentSong?.id === curId
           fetchContinuationSongs(excludeIds).then(songs => {
+            if (!stillCurrent()) return
             if (songs.length === 0) {
               next()
               return
             }
             const curState = usePlayerStore.getState()
-            if (curState.currentSong?.id !== curId) return
             usePlayerStore.setState({
               queue: [...curState.queue, ...songs]
             })
             toast(`Continuing with ${songs.length} songs from your library`, { duration: 3000 })
             next()
-          }).catch(() => { next() })
+          }).catch(() => { if (stillCurrent()) next() })
         } else {
           next()
         }
@@ -863,7 +874,8 @@ export function useAudioPlayer() {
               const elapsed = performance.now() - startTime
               const t = Math.min(1, elapsed / fadeDurationMs)
               // Cosine curves: sin² + cos² = 1 → constant power
-              const fadeInVol = Math.sin(t * Math.PI / 2) * targetVol
+              // Live target: a volume change during the fade must stick
+              const fadeInVol = Math.sin(t * Math.PI / 2) * resolveVolume()
               const fadeOutVol = Math.cos(t * Math.PI / 2) * prevVol
               engine.setVolume(fadeInVol)
               if (outgoing.isPlaying()) outgoing.setVolume(fadeOutVol)

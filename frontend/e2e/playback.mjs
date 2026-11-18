@@ -173,7 +173,29 @@ async function listenSkip(ctx) {
     JSON.stringify(plays))
 }
 
+/** A volume change during an equal-power crossfade must stick after the fade. */
+async function eqVolume(ctx) {
+  const { page, lib } = ctx
+  const a = lib.get("len_20s.flac")
+  const b = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, 3, "equalpower")
+  await page.evaluate(() => window.__auroraTest.player.getState().setVolume(1))
+  await playQueue(page, [a, b])
+  await page.waitForFunction((id) => window.__auroraTest.player.getState().currentSong?.id === id,
+    b.id, { timeout: 30_000 })
+  await sleep(800) // inside the 3 s fade
+  await page.evaluate(() => window.__auroraTest.player.getState().setVolume(0.3))
+  await sleep(3500) // past the fade
+  const vols = await page.evaluate(() =>
+    (window.Howler?._howls ?? []).filter((h) => h.playing()).map((h) => h.volume()))
+  check("equal-power: volume set mid-fade sticks", vols.length === 1 && Math.abs(vols[0] - 0.3) < 0.02,
+    JSON.stringify(vols))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+}
+
 const SCENARIOS = {
+  "eq-volume": eqVolume,
   "listen-0": (ctx) => listenCount(ctx, 0),
   "listen-3": (ctx) => listenCount(ctx, 3),
   "listen-skip": listenSkip,
