@@ -86,12 +86,18 @@ fn platform_data_dir() -> PathBuf {
 /// ```
 /// use aurora_core::paths::strip_verbatim_prefix;
 /// assert_eq!(strip_verbatim_prefix(r"\\?\D:\Music\OP"), r"D:\Music\OP");
-/// assert_eq!(strip_verbatim_prefix(r"\\.\UNC\server\share"), r"UNC\server\share");
+/// assert_eq!(strip_verbatim_prefix(r"\\.\UNC\server\share"), r"\\server\share");
+/// assert_eq!(strip_verbatim_prefix(r"\\?\UNC\server\share\x"), r"\\server\share\x");
 /// assert_eq!(strip_verbatim_prefix("/home/user/Music"), "/home/user/Music");
 /// assert_eq!(strip_verbatim_prefix("D:\\Music\\OP"), "D:\\Music\\OP");
 /// ```
 pub fn strip_verbatim_prefix(path: &str) -> String {
-    if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+    if let Some(rest) = path
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| path.strip_prefix(r"\\.\UNC\"))
+    {
+        format!(r"\\{rest}")
+    } else if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
         path[4..].to_string()
     } else {
         path.to_string()
@@ -144,7 +150,11 @@ mod tests {
         assert_eq!(strip_verbatim_prefix(r"\\?\D:\Music\OP"), r"D:\Music\OP");
         assert_eq!(
             strip_verbatim_prefix(r"\\.\UNC\server\share"),
-            r"UNC\server\share"
+            r"\\server\share"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\server\share\x.mp3"),
+            r"\\server\share\x.mp3"
         );
     }
 

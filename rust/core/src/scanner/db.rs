@@ -149,8 +149,10 @@ pub fn replace_song(
                 replaygain_track_gain, replaygain_track_peak,
                 replaygain_album_gain, replaygain_album_peak,
                 artists, featured_artists,
-                created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+                created_at, updated_at,
+                year, genre, track_number, disc_number, album_artist,
+                metadata_version)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
             rusqlite::params![
                 metadata.title,
                 metadata.artist,
@@ -179,6 +181,11 @@ pub fn replace_song(
                 artists_json,
                 featured_json,
                 now, now,
+                metadata.year,
+                metadata.genre,
+                metadata.track_number,
+                metadata.disc_number,
+                metadata.album_artist,
             ],
         )?;
         let new_id = conn.last_insert_rowid();
@@ -266,6 +273,7 @@ pub fn import_scanned_songs(
     let mut result = ScanResult::default();
     let mut playlist_song_ids: Vec<i64> = Vec::new();
     let now = chrono_now();
+    let scan_prefix = super::missing::folder_prefix(folder_path);
 
     for (done, file_path) in audio_files.iter().enumerate() {
         // Check cancellation
@@ -309,19 +317,31 @@ pub fn import_scanned_songs(
         // Rule 1: exact file_path match
         let exact = conn
             .query_row(
-                "SELECT id, file_mtime FROM songs WHERE file_path = ?1",
+                "SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1",
                 [incoming_path],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<f64>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<f64>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()?;
 
-        if let Some((existing_id, stored_mtime)) = exact {
+        if let Some((existing_id, stored_mtime, was_missing)) = exact {
             // If mtime unchanged → true duplicate, skip
             let mtime_match = match (stored_mtime, incoming_mtime) {
                 (Some(stored), Some(incoming)) => (incoming - stored).abs() < 1.0,
                 _ => false,
             };
             if mtime_match {
+                if was_missing.is_some() {
+                    conn.execute(
+                        "UPDATE songs SET missing_since = NULL WHERE id = ?1",
+                        [existing_id],
+                    )?;
+                }
                 result.skipped_exact += 1;
                 result.skipped += 1;
                 playlist_song_ids.push(existing_id);
@@ -334,59 +354,7 @@ pub fn import_scanned_songs(
                 result.art_extracted += 1;
             }
 
-            let artists_json = serde_json::to_string(&metadata.artists).ok();
-            let featured_json = metadata
-                .featured_artists
-                .as_ref()
-                .and_then(|fa| serde_json::to_string(fa).ok());
-            let peaks_json = metadata
-                .waveform_peaks
-                .as_ref()
-                .and_then(|p| serde_json::to_string(p).ok());
-
-            conn.execute(
-                "UPDATE songs SET
-                   title=?1, artist=?2, album=?3, duration=?4, file_format=?5,
-                   album_art_path=COALESCE(?6, album_art_path),
-                   waveform_peaks=?7, dominant_color=?8, dominant_color_2=?9,
-                   bleed_thumb=?10, bleed_region_x=?11, bleed_region_y=?12,
-                   bleed_region_w=?13, bleed_region_h=?14, file_mtime=?15,
-                   bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
-                   replaygain_track_gain=?20, replaygain_track_peak=?21,
-                   replaygain_album_gain=?22, replaygain_album_peak=?23,
-                   artists=?24, featured_artists=?25,
-                   updated_at=?26
-                 WHERE id=?27",
-                rusqlite::params![
-                    metadata.title,
-                    metadata.artist,
-                    metadata.album,
-                    metadata.duration,
-                    incoming_fmt,
-                    art_path,
-                    peaks_json,
-                    metadata.dominant_color,
-                    metadata.dominant_color_2,
-                    metadata.bleed_thumb,
-                    metadata.bleed_region_x,
-                    metadata.bleed_region_y,
-                    metadata.bleed_region_w,
-                    metadata.bleed_region_h,
-                    incoming_mtime,
-                    metadata.bitrate,
-                    metadata.sample_rate,
-                    metadata.bit_depth,
-                    metadata.file_size,
-                    metadata.replaygain_track_gain,
-                    metadata.replaygain_track_peak,
-                    metadata.replaygain_album_gain,
-                    metadata.replaygain_album_peak,
-                    artists_json,
-                    featured_json,
-                    now,
-                    existing_id,
-                ],
-            )?;
+            update_song_in_place(conn, existing_id, &metadata, art_path.as_deref(), &now)?;
 
             // F6: count as imported, push full song JSON with existing id
             result.imported += 1;
@@ -399,19 +367,50 @@ pub fn import_scanned_songs(
         // Rule 2-5: check for (title, artist) match
         let title_artist_match = conn
             .query_row(
-                "SELECT id, file_path, file_format FROM songs WHERE title = ?1 AND artist = ?2",
+                "SELECT id, file_path, file_format, source, missing_since, duration
+                 FROM songs WHERE title = ?1 AND artist = ?2
+                 ORDER BY missing_since IS NULL, id",
                 rusqlite::params![metadata.title, metadata.artist],
                 |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
                     ))
                 },
             )
             .optional()?;
 
-        if let Some((existing_id, _existing_path, existing_fmt)) = title_artist_match {
+        if let Some((existing_id, existing_path, existing_fmt, source, old_missing, old_duration)) =
+            title_artist_match
+        {
+            // Moved file: the old location is definitely gone, so keep the row
+            // (tags, playlists, history) and point it at the new file.
+            let is_moved = existing_path.as_deref().is_some_and(|p| {
+                let old = Path::new(p);
+                old.is_absolute()
+                    && source == "local_scan"
+                    && matches!(old.try_exists(), Ok(false))
+                    && (old_missing.is_some() || p.starts_with(&scan_prefix))
+                    && match (old_duration, metadata.duration) {
+                        (Some(a), Some(b)) => (a - b).abs() <= 2,
+                        _ => true,
+                    }
+            });
+            if is_moved {
+                let art_path = save_art(metadata.album_art_bytes.as_deref());
+                if art_path.is_some() {
+                    result.art_extracted += 1;
+                }
+                update_song_in_place(conn, existing_id, &metadata, art_path.as_deref(), &now)?;
+                result.imported += 1;
+                result.songs.push(song_json_from_metadata(&metadata, existing_id));
+                playlist_song_ids.push(existing_id);
+                continue;
+            }
             let incoming_tier = format_tier(incoming_fmt);
             let existing_tier = format_tier(existing_fmt.as_deref().unwrap_or(""));
 
@@ -475,8 +474,10 @@ pub fn import_scanned_songs(
                 replaygain_track_gain, replaygain_track_peak,
                 replaygain_album_gain, replaygain_album_peak,
                 artists, featured_artists,
-                created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+                created_at, updated_at,
+                year, genre, track_number, disc_number, album_artist,
+                metadata_version)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
             rusqlite::params![
                 metadata.title, metadata.artist, metadata.album,
                 metadata.duration, incoming_path, incoming_fmt,
@@ -488,6 +489,11 @@ pub fn import_scanned_songs(
                 metadata.replaygain_track_gain, metadata.replaygain_track_peak,
                 metadata.replaygain_album_gain, metadata.replaygain_album_peak,
                 artists_json, featured_json, now, now,
+                metadata.year,
+                metadata.genre,
+                metadata.track_number,
+                metadata.disc_number,
+                metadata.album_artist,
             ],
         )?;
         let song_id = conn.last_insert_rowid();
@@ -496,6 +502,14 @@ pub fn import_scanned_songs(
         let song_json = song_json_from_metadata(&metadata, song_id);
         result.songs.push(song_json);
         playlist_song_ids.push(song_id);
+    }
+
+    // Files that vanished from this folder are flagged, not deleted.
+    let cancelled = cancel_token.is_some_and(|t| t.load(Ordering::Relaxed));
+    if total_files == 0 {
+        println!("Scan of {folder_path} found no audio files; not flagging missing songs");
+    } else if !cancelled {
+        super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
 
     // Optional playlist creation/population
@@ -595,6 +609,79 @@ fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     }
 
     Some(filename)
+}
+
+/// Rewrite an existing row from freshly scanned metadata (same id), clearing
+/// `missing_since`. Used for mtime changes and for re-attaching moved files.
+fn update_song_in_place(
+    conn: &Connection,
+    id: i64,
+    metadata: &ScannedMetadata,
+    art_path: Option<&str>,
+    now: &str,
+) -> Result<()> {
+    let artists_json = serde_json::to_string(&metadata.artists).ok();
+    let featured_json = metadata
+        .featured_artists
+        .as_ref()
+        .and_then(|fa| serde_json::to_string(fa).ok());
+    let peaks_json = metadata
+        .waveform_peaks
+        .as_ref()
+        .and_then(|p| serde_json::to_string(p).ok());
+
+    conn.execute(
+        "UPDATE songs SET
+           title=?1, artist=?2, album=?3, duration=?4, file_format=?5,
+           album_art_path=COALESCE(?6, album_art_path),
+           waveform_peaks=?7, dominant_color=?8, dominant_color_2=?9,
+           bleed_thumb=?10, bleed_region_x=?11, bleed_region_y=?12,
+           bleed_region_w=?13, bleed_region_h=?14, file_mtime=?15,
+           bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
+           replaygain_track_gain=?20, replaygain_track_peak=?21,
+           replaygain_album_gain=?22, replaygain_album_peak=?23,
+           artists=?24, featured_artists=?25,
+           updated_at=?26, file_path=?33,
+           year=?28, genre=?29, track_number=?30, disc_number=?31,
+           album_artist=?32, metadata_version=1, missing_since=NULL
+         WHERE id=?27",
+        rusqlite::params![
+            metadata.title,
+            metadata.artist,
+            metadata.album,
+            metadata.duration,
+            metadata.file_format,
+            art_path,
+            peaks_json,
+            metadata.dominant_color,
+            metadata.dominant_color_2,
+            metadata.bleed_thumb,
+            metadata.bleed_region_x,
+            metadata.bleed_region_y,
+            metadata.bleed_region_w,
+            metadata.bleed_region_h,
+            metadata.file_mtime,
+            metadata.bitrate,
+            metadata.sample_rate,
+            metadata.bit_depth,
+            metadata.file_size,
+            metadata.replaygain_track_gain,
+            metadata.replaygain_track_peak,
+            metadata.replaygain_album_gain,
+            metadata.replaygain_album_peak,
+            artists_json,
+            featured_json,
+            now,
+            id,
+            metadata.year,
+            metadata.genre,
+            metadata.track_number,
+            metadata.disc_number,
+            metadata.album_artist,
+        metadata.file_path,
+        ],
+    )?;
+    Ok(())
 }
 
 /// Build a full JSON song representation from metadata (for SSE streaming).
@@ -989,6 +1076,11 @@ mod tests {
             bleed_region_y: 0,
             bleed_region_w: 0,
             bleed_region_h: 0,
+            year: None,
+            genre: None,
+            track_number: None,
+            disc_number: None,
+            album_artist: None,
         };
         let new_id = replace_song(&conn, 1, &meta, None, "now").unwrap();
         assert_ne!(new_id, 1);
@@ -1013,5 +1105,118 @@ mod tests {
             )
             .unwrap();
         assert_eq!(old_rows, 0);
+    }
+
+    /// Writers fill year/genre/track/disc/album artist and metadata_version.
+    #[test]
+    fn test_scan_writes_tag_fields() {
+        if !crate::scanner::tests::ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        use crate::db::open_memory;
+        let conn = open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=0.5", "-c:a", "flac"])
+            .args(["-metadata", "date=2001", "-metadata", "genre=Electronic"])
+            .args(["-metadata", "track=3/12", "-metadata", "disc=1/2", "-metadata", "discnumber=1/2"])
+            .args(["-metadata", "album_artist=AA"])
+            .arg(tmp.path().join("t.flac"))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+
+        let q = |conn: &Connection| {
+            conn.query_row(
+                "SELECT year, genre, track_number, disc_number, album_artist, metadata_version FROM songs",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<i64>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let expected = (
+            Some(2001),
+            Some("Electronic".to_string()),
+            Some(3),
+            Some(1),
+            Some("AA".to_string()),
+            1,
+        );
+
+        // new-song INSERT
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+        assert_eq!(q(&conn), expected);
+
+        // mtime-changed UPDATE
+        conn.execute(
+            "UPDATE songs SET year=NULL, genre=NULL, track_number=NULL, disc_number=NULL,
+             album_artist=NULL, metadata_version=0, file_mtime=0",
+            [],
+        )
+        .unwrap();
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+        assert_eq!(q(&conn), expected);
+
+        // replace_song INSERT
+        let mut meta = extract_metadata(&tmp.path().join("t.flac").to_string_lossy()).unwrap();
+        meta.genre = Some("Jazz".into());
+        meta.file_path = "/elsewhere/t.flac".into();
+        let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
+        replace_song(&conn, old_id, &meta, None, "now").unwrap();
+        let (y, g, _, _, _, v) = q(&conn);
+        assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 1));
+    }
+
+    #[test]
+    fn test_moved_file_keeps_row_and_empty_folder_flags_nothing() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (d1, d2) = (root.path().join("one"), root.path().join("two"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        let old = d1.join("s.wav");
+        std::fs::write(&old, create_minimal_wav()).unwrap();
+        let scan = |c: &Connection| {
+            import_scanned_songs(c, root.path().to_str().unwrap(), None, None, None).unwrap()
+        };
+        scan(&conn);
+        let id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
+        conn.execute("INSERT INTO tags (name, created_at) VALUES ('fav', '')", []).unwrap();
+        conn.execute("INSERT INTO song_tags (song_id, tag_id) SELECT ?1, id FROM tags", [id]).unwrap();
+
+        let new = d2.join("s.wav");
+        std::fs::rename(&old, &new).unwrap();
+        scan(&conn);
+        let (n, id2, path, missing): (i64, i64, String, Option<String>) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM songs), id, file_path, missing_since FROM songs",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((n, id2), (1, id));
+        assert!(path.ends_with("two/s.wav"), "{path}");
+        assert!(missing.is_none());
+        let tags: i64 = conn.query_row("SELECT COUNT(*) FROM song_tags WHERE song_id=?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(tags, 1);
+
+        // empty mountpoint: nothing flagged
+        std::fs::remove_file(&new).unwrap();
+        scan(&conn);
+        let flagged: i64 = conn
+            .query_row("SELECT COUNT(*) FROM songs WHERE missing_since IS NOT NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(flagged, 0);
     }
 }

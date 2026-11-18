@@ -4,9 +4,11 @@
 //! Analysis half: peaks, colors, bleed (N31).
 //! DB half: scan_folder, import_scanned_songs, replace_song (N36).
 
+pub mod backfill;
 pub mod analysis;
 pub mod color_utils;
 pub mod db;
+pub mod missing;
 pub mod peaks;
 
 use regex::Regex;
@@ -50,6 +52,63 @@ pub struct ScannedMetadata {
     pub bleed_region_y: i64,
     pub bleed_region_w: i64,
     pub bleed_region_h: i64,
+    // --- tag fields used by field queries ---
+    pub year: Option<i64>,
+    pub genre: Option<String>,
+    pub track_number: Option<i64>,
+    pub disc_number: Option<i64>,
+    pub album_artist: Option<String>,
+}
+
+/// Year, genre, track, disc and album artist read from a file's tags.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagFields {
+    pub year: Option<i64>,
+    pub genre: Option<String>,
+    pub track_number: Option<i64>,
+    pub disc_number: Option<i64>,
+    pub album_artist: Option<String>,
+}
+
+fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
+    use lofty::tag::{Accessor, ItemKey};
+    let Some(t) = tag else {
+        return TagFields::default();
+    };
+    let non_empty = |s: &str| {
+        let s = s.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    };
+    TagFields {
+        year: t.year().map(i64::from),
+        genre: t.genre().and_then(|g| non_empty(&g)),
+        track_number: t.track().map(i64::from),
+        // "1/2" style values are not parsed by lofty's disk(); take the part before '/'.
+        disc_number: t.disk().map(i64::from).or_else(|| {
+            t.get_string(&ItemKey::DiscNumber)
+                .and_then(|v| v.split('/').next()?.trim().parse().ok())
+        }),
+        album_artist: t
+            .get_string(&ItemKey::AlbumArtist)
+            .and_then(non_empty),
+    }
+}
+
+/// Read only the tag fields of a file (no audio decode, art or colours).
+/// Returns None when the file cannot be opened or parsed. Never writes.
+pub fn read_tag_fields(file_path: &str) -> Option<TagFields> {
+    use lofty::file::TaggedFileExt;
+    use lofty::probe::Probe;
+    let opts = lofty::config::ParseOptions::new()
+        .read_properties(false)
+        .read_cover_art(false);
+    let tagged = Probe::open(file_path)
+        .map(|p| p.options(opts))
+        .and_then(|p| p.read())
+        .ok()?;
+    Some(tag_fields_from_tag(
+        tagged.primary_tag().or_else(|| tagged.first_tag()),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +382,8 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
         String::new()
     };
 
+    let tag_fields = tag_fields_from_tag(tag);
+
     let (primary_artist, all_artists, featured_artists) = parse_artists(&raw_artist);
     let artist = if primary_artist.is_empty() {
         "Unknown Artist".to_string()
@@ -389,6 +450,11 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
         bleed_region_y,
         bleed_region_w,
         bleed_region_h,
+        year: tag_fields.year,
+        genre: tag_fields.genre,
+        track_number: tag_fields.track_number,
+        disc_number: tag_fields.disc_number,
+        album_artist: tag_fields.album_artist,
     })
 }
 
@@ -597,5 +663,67 @@ mod tests {
     fn test_split_empty_parts() {
         let parts = split_on_delimiters(";;;");
         assert!(parts.is_empty());
+    }
+
+    // ----- read_tag_fields tests -----
+
+    pub(crate) fn ffmpeg_available() -> bool {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    fn make_tagged(dir: &Path, name: &str, codec: &[&str]) -> Option<String> {
+        let out = dir.join(name);
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"])
+            .args(codec)
+            .args([
+                "-metadata", "date=2001",
+                "-metadata", "genre=Electronic",
+                "-metadata", "track=3/12",
+                "-metadata", "disc=1/2",
+                "-metadata", "discnumber=1/2",
+                "-metadata", "album_artist=AA",
+            ])
+            .arg(&out)
+            .status()
+            .ok()?;
+        status.success().then(|| out.to_string_lossy().to_string())
+    }
+
+    #[test]
+    fn test_read_tag_fields_all_formats() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cases: [(&str, &[&str]); 4] = [
+            ("a.flac", &["-c:a", "flac"]),
+            ("a.mp3", &["-c:a", "libmp3lame", "-id3v2_version", "3"]),
+            ("a.m4a", &["-c:a", "aac"]),
+            ("a.ogg", &["-c:a", "libvorbis"]),
+        ];
+        for (name, codec) in cases {
+            let path = make_tagged(dir.path(), name, codec)
+                .unwrap_or_else(|| panic!("ffmpeg could not build {name}"));
+            let f = read_tag_fields(&path).unwrap_or_else(|| panic!("unreadable {name}"));
+            assert_eq!(f.year, Some(2001), "{name} year");
+            assert_eq!(f.genre.as_deref(), Some("Electronic"), "{name} genre");
+            assert_eq!(f.track_number, Some(3), "{name} track");
+            assert_eq!(f.disc_number, Some(1), "{name} disc");
+            assert_eq!(f.album_artist.as_deref(), Some("AA"), "{name} album artist");
+        }
+    }
+
+    #[test]
+    fn test_read_tag_fields_unreadable_is_none() {
+        assert!(read_tag_fields("/nonexistent/file.flac").is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("junk.mp3");
+        std::fs::write(&p, b"not audio at all").unwrap();
+        assert!(read_tag_fields(&p.to_string_lossy()).is_none());
     }
 }

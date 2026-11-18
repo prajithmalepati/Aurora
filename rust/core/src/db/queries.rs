@@ -145,7 +145,7 @@ pub fn list_songs(
     let order_str = if order == "desc" { "DESC" } else { "ASC" };
 
     // Build WHERE clause dynamically
-    let mut conditions: Vec<String> = Vec::new();
+    let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
     if let Some(q) = search {
@@ -1547,7 +1547,7 @@ fn build_folder_json(
 /// Songs with `file_path = NULL` are excluded.
 pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i64)> {
     let mut stmt = conn
-        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != ''")?;
+        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL")?;
     let rows: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1655,7 +1655,7 @@ pub fn list_folder_songs(
     let total: i64 = if recursive {
         conn.query_row(
             &format!(
-                "SELECT COUNT(*) FROM songs s WHERE {} LIKE ?1 ESCAPE '\\'",
+                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\'",
                 norm_col
             ),
             rusqlite::params![like_pattern],
@@ -1664,7 +1664,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
+            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
             rusqlite::params![like_pattern, deeper_pattern],
             |row| row.get(0),
         )?
@@ -1673,7 +1673,7 @@ pub fn list_folder_songs(
     // Data query
     let songs = if recursive {
         let sql = format!(
-            "{} WHERE {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
+            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
             SONG_SELECT, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1684,7 +1684,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         let sql = format!(
-            "{} WHERE {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
+            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
             SONG_SELECT, norm_col, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1707,7 +1707,7 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
          artist AS album_artist, COUNT(*) AS song_count, \
          COALESCE(SUM(duration), 0) AS total_duration, \
          album_art_path AS cover_art_path, dominant_color \
-         FROM songs GROUP BY COALESCE(album, 'Unknown Album'), artist \
+         FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), artist \
          ORDER BY album_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -1732,7 +1732,7 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
 /// Returns songs sorted by title ASC.
 pub fn get_album_songs(conn: &Connection, album_name: &str) -> Result<Vec<serde_json::Value>> {
     let sql = format!(
-        "{} WHERE COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC",
+        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC",
         SONG_SELECT
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -2489,65 +2489,7 @@ mod tests {
 
     /// Helper: open an in-memory DB with the songs table.
     fn test_db() -> rusqlite::Connection {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS songs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL DEFAULT '',
-                album TEXT DEFAULT '',
-                duration INTEGER DEFAULT 0,
-                file_path TEXT UNIQUE,
-                file_format TEXT DEFAULT '',
-                album_art_path TEXT DEFAULT '',
-                source TEXT NOT NULL DEFAULT 'manual',
-                bitrate INTEGER DEFAULT 0,
-                sample_rate INTEGER DEFAULT 0,
-                bit_depth INTEGER DEFAULT 0,
-                file_size INTEGER DEFAULT 0,
-                waveform_peaks TEXT DEFAULT '',
-                dominant_color TEXT DEFAULT '',
-                dominant_color_2 TEXT DEFAULT '',
-                replaygain_track_gain REAL DEFAULT 0,
-                replaygain_track_peak REAL DEFAULT 0,
-                replaygain_album_gain REAL DEFAULT 0,
-                replaygain_album_peak REAL DEFAULT 0,
-                artists TEXT DEFAULT '',
-                featured_artists TEXT DEFAULT '',
-                stream_url TEXT DEFAULT '',
-                stream_url_expires_at TEXT DEFAULT '',
-                artwork_url TEXT DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE IF NOT EXISTS tags (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE
-            );
-            CREATE TABLE IF NOT EXISTS song_tags (
-                song_id INTEGER NOT NULL,
-                tag_id INTEGER NOT NULL,
-                PRIMARY KEY (song_id, tag_id)
-            );
-            CREATE TABLE IF NOT EXISTS playlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS playlist_songs (
-                playlist_id INTEGER NOT NULL,
-                song_id INTEGER NOT NULL,
-                position INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (playlist_id, song_id)
-            );
-            CREATE TABLE IF NOT EXISTS aurora_ext (
-                song_id INTEGER NOT NULL,
-                play_count INTEGER NOT NULL DEFAULT 0,
-                last_played_at TEXT,
-                UNIQUE(song_id)
-            );",
-        )
-        .unwrap();
-        conn
+        crate::db::open_memory().unwrap()
     }
 
     fn insert_song(conn: &rusqlite::Connection, id: i64, file_path: &str) {
