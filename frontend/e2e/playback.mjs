@@ -194,7 +194,26 @@ async function eqVolume(ctx) {
   await page.evaluate(() => window.__auroraTest.player.getState().stop())
 }
 
+/** "End of track" sleep timer with crossfade on: play to the real end, then stop. */
+async function sleepEndOfTrack(ctx) {
+  const { page, lib } = ctx
+  const a = lib.get("tone_16_44.flac")
+  const b = lib.get("tone.mp3")
+  await setRepeat(page, "none")
+  await setCrossfade(page, 3)
+  await playQueue(page, [a, b])
+  await page.evaluate(() => window.__auroraTest.player.getState().setSleepTimer({ mode: "end-of-track" }))
+  const samples = await sample(page, a.duration * 1000 + 2500)
+  const maxA = Math.max(...samples.filter((x) => x.songId === a.id).map((x) => x.seek))
+  const final = samples[samples.length - 1]
+  check("sleep end-of-track: the track played to its end", maxA >= a.duration - 0.8, `max seek ${maxA.toFixed(2)}`)
+  check("sleep end-of-track: stopped on that track", final.songId === a.id && final.isPlaying === false,
+    JSON.stringify(final))
+  check("sleep end-of-track: timer cleared", await page.evaluate(() => window.__auroraTest.player.getState().sleepTimer === null))
+}
+
 const SCENARIOS = {
+  "sleep-end-of-track": sleepEndOfTrack,
   "eq-volume": eqVolume,
   "listen-0": (ctx) => listenCount(ctx, 0),
   "listen-3": (ctx) => listenCount(ctx, 3),

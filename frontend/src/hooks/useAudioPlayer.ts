@@ -158,6 +158,11 @@ export function useAudioPlayer() {
     return Math.max(0, Math.min(1, vol * gain))
   }
 
+  /** An armed "end of track" sleep timer: the current track is the last one. */
+  function sleepAtTrackEnd(): boolean {
+    return usePlayerStore.getState().sleepTimer?.mode === "end-of-track"
+  }
+
   function resolveXfade(): {
     enabled: boolean
     duration: number
@@ -267,7 +272,7 @@ export function useAudioPlayer() {
           // End-time enforcement (playlist trim) — backstop hard advance
           if (trimEndSec !== null && seekSec >= trimEndSec) {
             const { repeatMode } = usePlayerStore.getState()
-            if (repeatMode === "one") {
+            if (repeatMode === "one" && !sleepAtTrackEnd()) {
               const startSec = (song?.start_time_ms ?? 0) / 1000
               engineRef.current?.seek(startSec)
               updateSeek(startSec)
@@ -276,10 +281,15 @@ export function useAudioPlayer() {
               // Keep the single tick chain alive: the loop goes on playing
               intervalRef.current = window.setTimeout(tick, 250)
             } else {
-              // Same race as the crossfade trigger below: the live engine's
-              // natural end must not fire a second next() before the effect
-              // strips its handlers.
-              if (engineRef.current) {
+              const { queue: tq, queueIndex: tqi } = usePlayerStore.getState()
+              const willAdvance =
+                !sleepAtTrackEnd() && (repeatMode === "all" || tqi < tq.length - 1)
+              // Same race as the crossfade trigger below: when the song will
+              // change, the live engine's natural end must not fire a second
+              // next() before the effect strips its handlers. When it will NOT
+              // change (queue end, sleep timer), next() only pauses: keep the
+              // handlers so a later resume still ticks and ends normally.
+              if (willAdvance && engineRef.current) {
                 for (const ev of ["buffering", "play", "pause", "end", "load", "loaderror", "playerror"] as const) {
                   engineRef.current.off(ev)
                 }
@@ -295,7 +305,7 @@ export function useAudioPlayer() {
           // last song plays to its natural end (and queue-end continuation runs there).
           const { enabled: xEnabled, duration: xDuration, curve: xCurve } = resolveXfade()
           const { queue: q, queueIndex: qi, repeatMode: rm } = usePlayerStore.getState()
-          const hasFollower = rm !== "none" || qi < q.length - 1
+          const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
           if (xEnabled && hasFollower) {
             const engineDuration = engineRef.current.duration()
             const effectiveEnd = trimEndSec ?? (engineDuration > 0 ? engineDuration : 0)
@@ -460,6 +470,12 @@ export function useAudioPlayer() {
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
+      }
+      // An armed "end of track" sleep timer stops here: no loop, no
+      // continuation (next() pauses and clears the timer)
+      if (sleepAtTrackEnd()) {
+        next()
+        return
       }
       const { repeatMode, currentSong: song } = usePlayerStore.getState()
       if (localStorage.getItem("aurora-debug-audio")) {
