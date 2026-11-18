@@ -45,42 +45,27 @@ enum Token {
 ///
 /// Python quirk: this counts `[a-zA-Z_][a-zA-Z0-9_]*` on the raw string,
 /// which includes operator words (AND/OR/NOT) and words inside quotes.
-/// We must replicate this exact behavior for parity.
+/// We must replicate this exact behavior for parity. Non-ASCII letters
+/// count as identifier chars, so Unicode terms also count toward the cap.
 fn count_raw_identifiers(query: &str) -> usize {
     let mut count = 0;
-    let bytes = query.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_lowercase()
-            || b.is_ascii_uppercase()
-            || b == b'_'
-            || (b.is_ascii_digit() && i > 0 && is_ident_start(bytes[i - 1]))
-        {
-            if b.is_ascii_lowercase() || b.is_ascii_uppercase() || b == b'_' {
-                // Start of a new identifier
-                count += 1;
-                i += 1;
-                // Consume rest of identifier
-                while i < bytes.len() && is_ident_char(bytes[i]) {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-        } else {
-            i += 1;
+    let mut chars = query.chars().peekable();
+    while let Some(c) = chars.next() {
+        if is_unicode_ident_start(c) {
+            // Start of a new identifier; consume the rest of it.
+            count += 1;
+            while chars.next_if(|&n| is_unicode_ident_char(n)).is_some() {}
         }
     }
     count
 }
 
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_lowercase() || b.is_ascii_uppercase() || b == b'_'
+fn is_unicode_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_'
 }
 
-fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit() || b == b':'
+fn is_unicode_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == ':'
 }
 
 /// Tokenize the processed query (after quote extraction + operator normalization).
@@ -89,46 +74,30 @@ fn is_ident_char(b: u8) -> bool {
 /// and word operators (AND/OR/NOT) replaced with `&`/`|`/`~`.
 fn tokenize(processed: &str) -> Result<Vec<Token>, FilterError> {
     let mut tokens = Vec::new();
-    let bytes = processed.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b' ' | b'\t' | b'\n' | b'\r' => {
-                i += 1;
-            }
-            b'&' => {
-                tokens.push(Token::Amp);
-                i += 1;
-            }
-            b'|' => {
-                tokens.push(Token::Pipe);
-                i += 1;
-            }
-            b'~' => {
-                tokens.push(Token::Tilde);
-                i += 1;
-            }
-            b'(' => {
-                tokens.push(Token::LParen);
-                i += 1;
-            }
-            b')' => {
-                tokens.push(Token::RParen);
-                i += 1;
-            }
-            b if is_ident_start(b) => {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && is_ident_char(bytes[i]) {
-                    i += 1;
+    let mut chars = processed.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' | '\r' => {}
+            '&' => tokens.push(Token::Amp),
+            '|' => tokens.push(Token::Pipe),
+            '~' => tokens.push(Token::Tilde),
+            '(' => tokens.push(Token::LParen),
+            ')' => tokens.push(Token::RParen),
+            c if is_unicode_ident_start(c) => {
+                let mut end = start + c.len_utf8();
+                while let Some(&(idx, next)) = chars.peek() {
+                    if !is_unicode_ident_char(next) {
+                        break;
+                    }
+                    end = idx + next.len_utf8();
+                    chars.next();
                 }
-                let word = &processed[start..i];
-                tokens.push(Token::Ident(word.to_string()));
+                tokens.push(Token::Ident(processed[start..end].to_string()));
             }
             other => {
                 return Err(FilterError::SyntaxError(format!(
                     "Unexpected character: '{}'",
-                    other as char
+                    other
                 )));
             }
         }
@@ -174,8 +143,9 @@ fn preprocess(query: &str) -> Result<(String, HashMap<String, String>), FilterEr
             result.push_str(&placeholder);
             placeholder_counter += 1;
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let ch = query[i..].chars().next().unwrap();
+            result.push(ch);
+            i += ch.len_utf8();
         }
     }
 
@@ -187,8 +157,7 @@ fn preprocess(query: &str) -> Result<(String, HashMap<String, String>), FilterEr
 /// Replace AND/OR/NOT word operators with `&`/`|`/`~`, respecting word boundaries.
 fn normalize_word_operators(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let len = bytes.len();
+    let len = input.len();
     let mut i = 0;
 
     while i < len {
@@ -220,8 +189,9 @@ fn normalize_word_operators(input: &str) -> String {
             result.push(op_char);
             i += op_len;
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let ch = remaining.chars().next().unwrap();
+            result.push(ch);
+            i += ch.len_utf8();
         }
     }
 
@@ -232,16 +202,20 @@ fn is_word_boundary_before(input: &str, pos: usize) -> bool {
     if pos == 0 {
         return true;
     }
-    let b = input.as_bytes()[pos - 1];
-    !is_ident_char(b)
+    match input[..pos].chars().next_back() {
+        Some(c) => !is_unicode_ident_char(c),
+        None => true,
+    }
 }
 
 fn is_word_boundary_after(input: &str, pos: usize) -> bool {
     if pos >= input.len() {
         return true;
     }
-    let b = input.as_bytes()[pos];
-    !is_ident_char(b)
+    match input[pos..].chars().next() {
+        Some(c) => !is_unicode_ident_char(c),
+        None => true,
+    }
 }
 
 // ── Recursive-descent parser ──────────────────────────────────────────────────
@@ -794,3 +768,6 @@ mod tests {
         assert!(matches("id:1", &["id:1"]));
     }
 }
+
+#[cfg(test)]
+mod unicode_tests;
