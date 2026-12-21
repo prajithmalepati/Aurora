@@ -50,6 +50,12 @@ export function isPlayable(song: { file_path?: string | null; source?: string })
   return !!song.file_path || !!song.source?.startsWith("addon:")
 }
 
+/** Repeat-one, or repeat-all over a single entry: the song follows itself, so
+ *  `currentSong.id` never changes and the audio hook has to loop it. */
+export function loopsCurrentSong(s: { repeatMode: "none" | "all" | "one"; queue: unknown[] }): boolean {
+  return s.repeatMode === "one" || (s.repeatMode === "all" && s.queue.length === 1)
+}
+
 const removeOneById = (list: Song[], id: number) => {
   const i = list.findIndex((s) => s.id === id)
   return i === -1 ? list : [...list.slice(0, i), ...list.slice(i + 1)]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -272,7 +272,7 @@ export function useAudioPlayer() {
           // End-time enforcement (playlist trim) — backstop hard advance
           if (trimEndSec !== null && seekSec >= trimEndSec) {
             const { repeatMode } = usePlayerStore.getState()
-            if (repeatMode === "one" && !sleepAtTrackEnd()) {
+            if (loopsCurrentSong(usePlayerStore.getState()) && !sleepAtTrackEnd()) {
               const startSec = (song?.start_time_ms ?? 0) / 1000
               engineRef.current?.seek(startSec)
               updateSeek(startSec)
@@ -314,8 +314,7 @@ export function useAudioPlayer() {
               if (seekSec >= triggerPoint) {
                 if (intervalRef.current) { window.clearTimeout(intervalRef.current); intervalRef.current = null }
 
-                const curRepeat = usePlayerStore.getState().repeatMode
-                if (curRepeat === "one") {
+                if (loopsCurrentSong(usePlayerStore.getState())) {
                   // Repeat-one crossfade: start new instance of same song, fade out old
                   const song = usePlayerStore.getState().currentSong
                   const songId = song ? String(song.id) : null
@@ -481,7 +480,7 @@ export function useAudioPlayer() {
       if (localStorage.getItem("aurora-debug-audio")) {
         console.log("[audio] natural end", { song: song?.id, repeat: repeatMode })
       }
-      if (repeatMode === "one") {
+      if (loopsCurrentSong(usePlayerStore.getState())) {
         const { respectTrims } = useSettingsStore.getState()
         const startSec = respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
         const songId = song ? String(song.id) : null
@@ -599,7 +598,8 @@ export function useAudioPlayer() {
     const state = usePlayerStore.getState()
     const { queue, queueIndex, repeatMode, currentSong } = state
     let nextSong = null
-    if (repeatMode === 'one' && currentSong) {
+    const loops = loopsCurrentSong(state)
+    if (loops && currentSong) {
       // Repeat-one: preload the same song for gapless self-loop
       nextSong = currentSong
     } else if (queueIndex < queue.length - 1) {
@@ -620,8 +620,8 @@ export function useAudioPlayer() {
 
     const preId = String(nextSong.id)
     const curId = currentSong?.id != null ? String(currentSong.id) : null
-    // Allow same-song preload for repeat-one gapless loop
-    if (preId === curId && repeatMode !== 'one') return
+    // Allow same-song preload for a gapless self-loop
+    if (preId === curId && !loops) return
 
     // Already preloaded the correct song
     if (nextEngineRef.current?.songId === preId) return
