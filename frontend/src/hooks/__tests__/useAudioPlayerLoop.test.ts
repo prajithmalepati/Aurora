@@ -134,7 +134,7 @@ const song = (extra: object = {}) => ({
 async function setup(settings: object = {}) {
   const { usePlayerStore } = await import("@/stores/playerStore")
   const { useSettingsStore } = await import("@/stores/settingsStore")
-  const { useAudioPlayer } = await import("@/hooks/useAudioPlayer")
+  const { useAudioPlayer: runAudioPlayerHook } = await import("@/hooks/useAudioPlayer")
   useSettingsStore.setState({
     crossfadeEnabled: false, crossfadeDuration: 5, crossfadeCurve: "linear",
     continuePlayback: false, respectTrims: true, replaygainMode: "off", ...settings,
@@ -142,7 +142,7 @@ async function setup(settings: object = {}) {
   const render = () => {
     h.hooks.ref = 0
     h.hooks.effect = 0
-    useAudioPlayer()
+    runAudioPlayerHook()
   }
   render()
   usePlayerStore.subscribe(() => queueMicrotask(render))

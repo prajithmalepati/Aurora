@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useMediaSession } from "@/hooks/useMediaSession"
+import { useMediaSession as runMediaSessionHook } from "@/hooks/useMediaSession"
 
 // The hook only uses effects, so they are collected and run by hand.
 const effects: (() => void | (() => void))[] = []
@@ -21,7 +21,7 @@ let fetchMock: ReturnType<typeof vi.fn>
 /** Run the hook's metadata effect and let its fetch settle. */
 async function mirror() {
   effects.length = 0
-  useMediaSession()
+  runMediaSessionHook()
   effects[0]()
   await new Promise((r) => setTimeout(r, 0))
 }
