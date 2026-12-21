@@ -130,10 +130,10 @@ function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: Histor
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />
       <div className="flex-1 min-w-0">
         <p className="text-[13px] text-[var(--aurora-text)] truncate leading-tight">{song.title}</p>
-        <p className="text-[10px] text-[var(--aurora-text-secondary)] truncate">{displayArtist(song)}</p>
+        <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate">{displayArtist(song)}</p>
       </div>
       {isCurrentlyPlaying && <Equalizer playing />}
-      <span className="hidden sm:block text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
+      <span className="hidden sm:block text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
         {formatDuration(song.duration)}
       </span>
       <span className="text-[11px] text-[var(--aurora-text-secondary)] tabular-nums flex-shrink-0 w-11 text-right">

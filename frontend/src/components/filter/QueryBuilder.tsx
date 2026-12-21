@@ -338,7 +338,7 @@ export function QueryBuilder() {
 
             {/* Custom-mode marker */}
             {isCustom && (
-              <span className="ml-2 text-[10px] font-medium text-[var(--aurora-text-tertiary)] italic flex-shrink-0">
+              <span className="ml-2 text-[11px] font-medium text-[var(--aurora-text-tertiary)] italic flex-shrink-0">
                 custom query
               </span>
             )}

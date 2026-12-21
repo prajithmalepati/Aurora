@@ -70,7 +70,7 @@ export function TagImportDialog({ open, preview, applying, onApply, onCancel }: 
 
             {preview.new_tags.length > 0 && (
               <div className="pt-3" style={{ borderTop: "1px solid var(--aurora-rim)" }}>
-                <div className="label-micro text-[9.5px] mb-2">
+                <div className="label-micro text-[11px] mb-2">
                   New tags <span className="tabular-nums">({preview.new_tags.length})</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5 max-h-[88px] overflow-y-auto">
@@ -83,7 +83,7 @@ export function TagImportDialog({ open, preview, applying, onApply, onCancel }: 
 
             {preview.unmatched.length > 0 && (
               <div className="pt-3" style={{ borderTop: "1px solid var(--aurora-rim)" }}>
-                <div className="label-micro text-[9.5px] mb-2">
+                <div className="label-micro text-[11px] mb-2">
                   Not found{" "}
                   <span className="tabular-nums">
                     (showing {Math.min(UNMATCHED_SHOWN, preview.unmatched.length)} of {preview.unmatched.length})

@@ -78,7 +78,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
 
         <div className="space-y-4 pt-2">
           <div>
-            <p className="label-micro text-[9.5px] mb-2.5">Current</p>
+            <p className="label-micro text-[11px] mb-2.5">Current</p>
             <div className="flex flex-wrap gap-1.5 min-h-[24px]">
               {currentTags.length === 0 && (
                 <span className="text-[12px] text-[var(--aurora-text-tertiary)] font-display-italic">
@@ -88,7 +88,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
               {currentTags.map((tag) => (
                 <span
                   key={tag}
-                  className="aurora-chip inline-flex items-center gap-1 text-[10px] font-medium text-[var(--aurora-text-secondary)] px-2 py-[1.5px] rounded-full"
+                  className="aurora-chip inline-flex items-center gap-1 text-[11px] font-medium text-[var(--aurora-text-secondary)] px-2 py-[1.5px] rounded-full"
                 >
                   {tag}
                   <button
@@ -105,7 +105,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
           <div className="aurora-divider-h" />
 
           <div>
-            <p className="label-micro text-[9.5px] mb-2.5">Add tag</p>
+            <p className="label-micro text-[11px] mb-2.5">Add tag</p>
             <Input
               ref={inputRef}
               value={inputValue}
@@ -136,7 +136,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
                   className="w-full px-3 py-2 text-[13px] text-[var(--aurora-text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between"
                 >
                   <span>{tag.name}</span>
-                  <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
                     {tag.song_count}
                   </span>
                 </button>

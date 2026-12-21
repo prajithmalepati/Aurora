@@ -98,7 +98,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="edit-title" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-title" className="label-micro text-[11px]">
                 Title <span className="text-[var(--aurora-accent-vivid)]">*</span>
               </label>
               <Input
@@ -110,7 +110,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-artist" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-artist" className="label-micro text-[11px]">
                 Artist <span className="text-[var(--aurora-accent-vivid)]">*</span>
               </label>
               <Input
@@ -122,7 +122,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-album" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-album" className="label-micro text-[11px]">
                 Album
               </label>
               <Input
@@ -134,7 +134,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-duration" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-duration" className="label-micro text-[11px]">
                 Duration (seconds)
               </label>
               <Input
@@ -149,7 +149,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
 
             {/* Add to playlist */}
             <div className="border-t border-[var(--aurora-surface-border)] pt-3 grid gap-2">
-              <label className="label-micro text-[9.5px]">Add to playlist</label>
+              <label className="label-micro text-[11px]">Add to playlist</label>
               <div className="flex gap-2">
                 <select
                   value={selectedPlaylistId}
@@ -178,7 +178,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             {/* File info (read-only) */}
             {(song.file_format || song.bitrate || song.sample_rate || song.file_size) && (
               <div className="border-t border-[var(--aurora-surface-border)] pt-3 grid gap-1.5">
-                <label className="label-micro text-[9.5px]">File info</label>
+                <label className="label-micro text-[11px]">File info</label>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--aurora-text-secondary)]">
                   {song.file_format && (
                     <span>Format: <span className="text-[var(--aurora-text)]">{song.file_format.toUpperCase()}</span></span>

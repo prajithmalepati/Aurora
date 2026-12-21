@@ -153,7 +153,7 @@ export function SeekScrubber({ hasSong, seekTo, mobile = false }: SeekScrubberPr
   return (
     <div className={`scrub-row flex items-center gap-3${mobile ? "" : " w-full"}`}>
       <span
-        className={`scrub-time ${mobile ? "text-[10px] w-8" : "text-[11px] w-9 font-medium"} text-[var(--aurora-text-secondary)] text-right tabular-nums`}
+        className={`scrub-time ${mobile ? "text-[11px] w-9" : "text-[11px] w-9 font-medium"} text-[var(--aurora-text-secondary)] text-right tabular-nums`}
       >
         {formatDuration(seek)}
       </span>
@@ -212,7 +212,7 @@ export function SeekScrubber({ hasSong, seekTo, mobile = false }: SeekScrubberPr
         )}
       </div>
       <span
-        className={`scrub-time ${mobile ? "text-[10px] w-8" : "text-[11px] w-9 font-medium"} text-[var(--aurora-text-tertiary)] tabular-nums`}
+        className={`scrub-time ${mobile ? "text-[11px] w-9" : "text-[11px] w-9 font-medium"} text-[var(--aurora-text-tertiary)] tabular-nums`}
       >
         {formatDuration(duration)}
       </span>

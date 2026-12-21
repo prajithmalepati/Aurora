@@ -454,7 +454,7 @@ export function SettingsView() {
                     {folder.folder_path}
                   </p>
                   {folder.last_scan_at && (
-                    <p className="text-[10px] text-[var(--aurora-text-tertiary)] mt-0.5">
+                    <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-0.5">
                       Last scan: {new Date(folder.last_scan_at).toLocaleString()}
                     </p>
                   )}

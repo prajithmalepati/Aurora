@@ -98,7 +98,7 @@ export function KeyboardShortcutsOverlay({
           {categories.map((cat) => (
             <div key={cat.name}>
               <h3
-                className="text-[10px] font-semibold uppercase tracking-[0.2em] mb-2.5"
+                className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2.5"
                 style={{ color: "var(--aurora-text-tertiary)" }}
               >
                 {cat.name}
@@ -121,7 +121,7 @@ export function KeyboardShortcutsOverlay({
                         <span key={i} className="flex items-center gap-1">
                           <Kbd>{part}</Kbd>
                           {i < entry.keys.split(" + ").length - 1 && (
-                            <span className="text-[10px] text-[var(--aurora-text-tertiary)]">
+                            <span className="text-[11px] text-[var(--aurora-text-tertiary)]">
                               +
                             </span>
                           )}

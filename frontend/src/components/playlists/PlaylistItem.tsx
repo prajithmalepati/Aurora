@@ -73,7 +73,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className="text-[10px] tabular-nums text-[var(--aurora-text-tertiary)]">
+        <span className="text-[11px] tabular-nums text-[var(--aurora-text-tertiary)]">
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
         </span>
       </span>

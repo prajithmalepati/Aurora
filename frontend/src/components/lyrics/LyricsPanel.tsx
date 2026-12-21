@@ -68,7 +68,7 @@ function EmptyState({ online, onOpenSettings }: { online: boolean; onOpenSetting
           }}
         >
           <p className="text-[13px] text-[var(--aurora-text)] font-medium">Look up lyrics online</p>
-          <p className="text-[10px] text-[var(--aurora-text-tertiary)] mt-0.5">
+          <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-0.5">
             Sends the title, artist, album and duration to lrclib.net
           </p>
           <button
@@ -166,10 +166,10 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
                 <MicVocal className="h-4 w-4 flex-shrink-0 text-[var(--aurora-text-secondary)]" strokeWidth={1.5} />
                 <h2 className="font-display text-[16px] text-[var(--aurora-text)]">Lyrics</h2>
                 {title && (
-                  <span className="text-[10px] text-[var(--aurora-text-tertiary)] truncate">{title}</span>
+                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">{title}</span>
                 )}
                 {lyrics?.source && (
-                  <span className="text-[10px] text-[var(--aurora-text-tertiary)] flex-shrink-0">
+                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] flex-shrink-0">
                     · {SOURCE_LABEL[lyrics.source]}
                   </span>
                 )}

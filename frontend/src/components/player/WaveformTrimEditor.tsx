@@ -408,7 +408,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           {/* Time displays */}
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <span className="label-micro text-[10px] text-[var(--aurora-text-tertiary)] w-8">
+              <span className="label-micro text-[11px] text-[var(--aurora-text-tertiary)] w-8">
                 Start
               </span>
               {editingStart ? (
@@ -448,7 +448,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="label-micro text-[10px] text-[var(--aurora-text-tertiary)] w-8 text-right">
+              <span className="label-micro text-[11px] text-[var(--aurora-text-tertiary)] w-8 text-right">
                 End
               </span>
               {editingEnd ? (

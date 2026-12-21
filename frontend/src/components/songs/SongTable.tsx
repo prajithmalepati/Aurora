@@ -70,7 +70,7 @@ interface SongTableProps {
 }
 
 const HEADER_CLASS =
-  "px-4 py-2 text-left label-micro text-[10px] text-[var(--aurora-text-tertiary)] font-medium"
+  "px-4 py-2 text-left label-micro text-[11px] text-[var(--aurora-text-tertiary)] font-medium"
 
 export type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format"
 
@@ -272,7 +272,7 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
 
         <div className="space-y-4 pt-2">
           <div>
-            <p className="label-micro text-[9.5px] mb-2.5">Add tag</p>
+            <p className="label-micro text-[11px] mb-2.5">Add tag</p>
             <Input
               ref={inputRef}
               value={inputValue}
@@ -303,7 +303,7 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
                   className="w-full px-3 py-2 text-[13px] text-[var(--aurora-text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between"
                 >
                   <span>{tag.name}</span>
-                  <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
                     {tag.song_count}
                   </span>
                 </button>
@@ -398,7 +398,7 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
                     style={{ backgroundColor: "var(--aurora-accent-vivid)" }}
                   />
                   <span className="flex-1 text-left truncate">{playlist.name}</span>
-                  <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
                     {playlist.song_count} song{playlist.song_count === 1 ? "" : "s"}
                   </span>
                 </button>
@@ -804,7 +804,7 @@ export function SongTable({
       </button>
       {showSort && (
       <div className="flex items-center gap-2">
-        <span className="text-[10px] text-[var(--aurora-text-tertiary)] uppercase tracking-wide">Sort</span>
+        <span className="text-[11px] text-[var(--aurora-text-tertiary)] uppercase tracking-wide">Sort</span>
         <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
         <ColumnPicker columnContext={columnContext} />
       </div>

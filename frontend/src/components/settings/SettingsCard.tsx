@@ -21,7 +21,7 @@ export function SettingsCard({ label, title, description, children, className, s
       }}
     >
       <div className="px-5 py-4 border-b border-[var(--aurora-rim)]">
-        <p className="label-micro text-[10px] tracking-[0.2em] text-[var(--aurora-text-tertiary)] mb-1">
+        <p className="label-micro text-[11px] tracking-[0.2em] text-[var(--aurora-text-tertiary)] mb-1">
           {label}
         </p>
         <p className="text-[15px] text-[var(--aurora-text)] font-medium">{title}</p>

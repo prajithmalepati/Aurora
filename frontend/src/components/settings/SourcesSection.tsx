@@ -158,7 +158,7 @@ export function SourcesSection({ className, embedded }: SourcesSectionProps) {
       }}
     >
       <div className="px-5 py-3 border-b border-[var(--aurora-rim)]">
-        <p className="label-micro text-[10px] tracking-[0.2em] text-[var(--aurora-text-tertiary)]">
+        <p className="label-micro text-[11px] tracking-[0.2em] text-[var(--aurora-text-tertiary)]">
           Sources
         </p>
       </div>
@@ -292,7 +292,7 @@ function AddonRow({
         <p className="text-[13px] text-[var(--aurora-text)] truncate font-medium">
           {addon.name ?? addon.id}
         </p>
-        <p className="text-[10px] text-[var(--aurora-text-tertiary)] mt-0.5">
+        <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-0.5">
           {addon.version ? `v${addon.version}` : "unknown version"}
           {!isHealthy && (
             <span className="text-[var(--aurora-danger)] ml-2">

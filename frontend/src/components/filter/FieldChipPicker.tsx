@@ -212,7 +212,7 @@ function StringValue({ meta, onApply }: { meta: FieldMeta; onApply: (s: FieldSpe
         {matches.map((v) => (
           <CommandItem key={String(v.value)} value={`v:${String(v.value)}`} className={ROW} onSelect={() => apply(String(v.value))}>
             <span className="truncate">{String(v.value)}</span>
-            <span className="ml-auto pl-2 text-[10px] tabular-nums text-[var(--aurora-text-tertiary)]">{v.count}</span>
+            <span className="ml-auto pl-2 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)]">{v.count}</span>
           </CommandItem>
         ))}
         {showFreeText && (

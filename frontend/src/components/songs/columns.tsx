@@ -107,7 +107,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
               </span>
               {ctx.isAddon && (
                 <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium tracking-wide flex-shrink-0"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
                   style={{
                     background: "var(--aurora-surface-inset)",
                     color: "var(--aurora-text-secondary)",
@@ -140,7 +140,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide"
+              className="inline-block px-1.5 py-0.5 rounded text-[11px] font-medium uppercase tracking-wide"
               style={{
                 background: "var(--aurora-surface-inset)",
                 color: "var(--aurora-text-secondary)",

@@ -99,7 +99,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="title" className="label-micro text-[9.5px]">
+              <label htmlFor="title" className="label-micro text-[11px]">
                 Title <span className="text-[var(--aurora-accent-vivid)]">*</span>
               </label>
               <Input
@@ -111,7 +111,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="artist" className="label-micro text-[9.5px]">
+              <label htmlFor="artist" className="label-micro text-[11px]">
                 Artist <span className="text-[var(--aurora-accent-vivid)]">*</span>
               </label>
               <Input
@@ -123,7 +123,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="album" className="label-micro text-[9.5px]">
+              <label htmlFor="album" className="label-micro text-[11px]">
                 Album
               </label>
               <Input
@@ -135,7 +135,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="duration" className="label-micro text-[9.5px]">
+              <label htmlFor="duration" className="label-micro text-[11px]">
                 Duration (seconds)
               </label>
               <Input
@@ -149,7 +149,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="file-path" className="label-micro text-[9.5px]">
+              <label htmlFor="file-path" className="label-micro text-[11px]">
                 File path (leave empty for metadata-only entry)
               </label>
               <div className="flex gap-2">

@@ -108,7 +108,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label className="label-micro text-[9.5px]">Cover</label>
+              <label className="label-micro text-[11px]">Cover</label>
               <PlaylistImagePicker
                 name={name}
                 imageDataUrl={imageDataUrl}
@@ -117,7 +117,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2">
-              <label className="label-micro text-[9.5px]">Name</label>
+              <label className="label-micro text-[11px]">Name</label>
               <Input
                 type="text"
                 placeholder="My Playlist"
@@ -127,7 +127,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2.5">
-              <label className="label-micro text-[9.5px]">Color</label>
+              <label className="label-micro text-[11px]">Color</label>
               <div className="flex flex-wrap gap-2">
                 {PRESET_COLORS.map((preset) => {
                   const isSelected = color === preset.hex
@@ -157,7 +157,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2">
-              <label className="label-micro text-[9.5px]">Emoji</label>
+              <label className="label-micro text-[11px]">Emoji</label>
               <Input
                 type="text"
                 placeholder="🎸"

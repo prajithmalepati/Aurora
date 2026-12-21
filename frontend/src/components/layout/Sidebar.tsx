@@ -217,7 +217,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               >
                 <Plus className="h-3 w-3" />
               </button>
-              <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+              <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
                 {playlists.length}
               </span>
             </div>
@@ -289,7 +289,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               <div className="aurora-divider-h mx-6 my-4" />
               <div className="px-6 mb-2 flex items-center justify-between">
                 <span className="label-micro">Smart</span>
-                <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
                   {smartPlaylists.length}
                 </span>
               </div>
@@ -316,7 +316,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           {/* Tags section header */}
           <div className="px-6 mb-2 flex items-center justify-between">
             <span className="label-micro">Tags</span>
-            <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums">
+            <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
               {tags.length}
             </span>
           </div>
@@ -516,7 +516,7 @@ function TagSidebarItem({ name, count, active, onClick }: TagSidebarItemProps) {
       <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium tracking-tight">
         {name}
       </span>
-      <span className="relative z-10 text-[10px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
+      <span className="relative z-10 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
         {count}
       </span>
     </button>

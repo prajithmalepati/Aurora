@@ -90,7 +90,7 @@ export function FieldChipRow({ query, knownAtoms }: Props) {
         })}
       <FieldChipPicker ref={addRef} onApply={onApply} />
       {isCustom && (
-        <span className="text-[10px] font-medium text-[var(--aurora-text-tertiary)] italic">
+        <span className="text-[11px] font-medium text-[var(--aurora-text-tertiary)] italic">
           Hand-edited query: filters you add are appended to the text
         </span>
       )}

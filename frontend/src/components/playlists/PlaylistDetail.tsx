@@ -601,7 +601,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                         className="w-full text-left px-3 py-2 text-[12px] hover:bg-white/[0.04] transition-colors flex flex-col gap-0.5"
                       >
                         <span className="text-[var(--aurora-text)] font-medium truncate">{song.title}</span>
-                        <span className="text-[10px] text-[var(--aurora-text-tertiary)] truncate">
+                        <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">
                           {displayArtist(song)}{song.album ? ` · ${song.album}` : ""}
                         </span>
                       </button>
@@ -695,7 +695,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <label className="label-micro text-[10px]">Cover</label>
+                <label className="label-micro text-[11px]">Cover</label>
                 <PlaylistImagePicker
                   name={editName}
                   imageDataUrl={editImageDataUrl}
@@ -704,7 +704,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[10px]">Name</label>
+                <label className="label-micro text-[11px]">Name</label>
                 <Input
                   type="text"
                   value={editName}
@@ -713,7 +713,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[10px]">Color (optional)</label>
+                <label className="label-micro text-[11px]">Color (optional)</label>
                 <Input
                   type="text"
                   value={editColor}
@@ -723,7 +723,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[10px]">Emoji (optional)</label>
+                <label className="label-micro text-[11px]">Emoji (optional)</label>
                 <div className="relative">
                   <Input
                     type="text"
@@ -736,7 +736,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                     <button
                       type="button"
                       onClick={() => setEditEmoji("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium uppercase tracking-wider text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] px-2 py-1 rounded transition-colors duration-150"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium uppercase tracking-wider text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] px-2 py-1 rounded transition-colors duration-150"
                     >
                       Clear
                     </button>
@@ -748,7 +748,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <div className="space-y-3 pt-2 border-t border-[var(--aurora-rim)]">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="label-micro text-[10px]">Crossfade</p>
+                    <p className="label-micro text-[11px]">Crossfade</p>
                     <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
                       Blend songs during transitions
                     </p>
@@ -790,8 +790,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                     style={{ ["--aurora-range-pct" as string]: `${(editCrossfadeDuration / 10) * 100}%` }}
                   />
                   <div className="flex justify-between mt-1">
-                    <span className="text-[10px] text-[var(--aurora-text-tertiary)]">0s</span>
-                    <span className="text-[10px] text-[var(--aurora-text-tertiary)]">10s</span>
+                    <span className="text-[11px] text-[var(--aurora-text-tertiary)]">0s</span>
+                    <span className="text-[11px] text-[var(--aurora-text-tertiary)]">10s</span>
                   </div>
                 </div>
               </div>
@@ -935,7 +935,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         }}
         align="end"
       >
-        <p className="label-micro text-[10px] tracking-[0.15em]">Crossfade</p>
+        <p className="label-micro text-[11px] tracking-[0.15em]">Crossfade</p>
 
         <div className="space-y-1">
           {(["inherit", "on", "off"] as const).map((m) => (

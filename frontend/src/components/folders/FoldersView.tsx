@@ -201,7 +201,7 @@ export function FoldersView() {
           <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium tracking-tight">
             {node.name}
           </span>
-          <span className="relative z-10 text-[10px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
+          <span className="relative z-10 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
             {node.song_count}
           </span>
         </button>

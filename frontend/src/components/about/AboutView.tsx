@@ -415,7 +415,7 @@ export function AboutView() {
           {shortcutCategories.map((cat) => (
             <div key={cat.name}>
               <h3
-                className="text-[10px] font-semibold uppercase tracking-[0.2em] mb-2.5"
+                className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2.5"
                 style={{ color: "var(--aurora-text-tertiary)" }}
               >
                 {cat.name}
@@ -438,7 +438,7 @@ export function AboutView() {
                           <Kbd>{part}</Kbd>
                           {i < entry.keys.split(" + ").length - 1 && (
                             <span
-                              className="text-[10px]"
+                              className="text-[11px]"
                               style={{ color: "var(--aurora-text-tertiary)" }}
                             >
                               +

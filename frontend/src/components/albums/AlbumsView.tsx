@@ -274,7 +274,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
         <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate mt-0.5">
           {album.album_artist}
         </p>
-        <p className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums mt-1">
+        <p className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums mt-1">
           {album.song_count} {album.song_count === 1 ? "song" : "songs"}
           {album.total_duration > 0 && (
             <> · {formatDuration(album.total_duration)}</>

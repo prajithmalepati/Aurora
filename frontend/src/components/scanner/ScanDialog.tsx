@@ -199,7 +199,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
 
         <div className="space-y-4 pt-4">
           <div className="space-y-2">
-            <label className="label-micro text-[9.5px]">
+            <label className="label-micro text-[11px]">
               Folder path <span className="text-[var(--aurora-danger)]">*</span>
             </label>
             <div className="flex gap-2">
@@ -226,7 +226,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
           </div>
 
           <div className="space-y-2">
-            <label className="label-micro text-[9.5px]">Playlist name (optional)</label>
+            <label className="label-micro text-[11px]">Playlist name (optional)</label>
             <Input
               type="text"
               placeholder="Auto-create a playlist from this folder"

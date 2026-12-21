@@ -28,7 +28,7 @@ function AudioMetadataLine({ song }: { song: Song }) {
   if (!fmt && !quality && !size) return null
   const parts = [fmt?.toUpperCase(), quality, size].filter(Boolean)
   return (
-    <span className="text-[9px] text-[var(--aurora-text-tertiary)] truncate mt-0.5">
+    <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate mt-0.5">
       {parts.join(" · ")}
     </span>
   )
@@ -50,7 +50,7 @@ function SleepTimerIndicator() {
   const label = timer.mode === "minutes" ? `${Math.max(1, Math.ceil((timer.endsAt - now) / 60_000))}m` : "End of track"
   return (
     <span
-      className="inline-flex items-center gap-1 text-[10px] tabular-nums text-[var(--aurora-accent-interactive)] flex-shrink-0 whitespace-nowrap"
+      className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[var(--aurora-accent-interactive)] flex-shrink-0 whitespace-nowrap"
       title="Sleep timer"
       aria-label={`Sleep timer: ${label}`}
     >
@@ -156,7 +156,7 @@ export function PlayerBar() {
               <span className="font-display-italic text-[12px] leading-tight text-[var(--aurora-text-secondary)]">
                 Nothing playing
               </span>
-              <span className="text-[10px] text-[var(--aurora-text-tertiary)]">
+              <span className="text-[11px] text-[var(--aurora-text-tertiary)]">
                 Pick a song or hit Jam
               </span>
             </div>
@@ -193,7 +193,7 @@ export function PlayerBar() {
                       </span>
                       {currentSong.source.startsWith("addon:") && (
                         <span
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium tracking-wide flex-shrink-0"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
                           style={{
                             background: "var(--aurora-surface-inset)",
                             color: "var(--aurora-text-secondary)",
@@ -205,7 +205,7 @@ export function PlayerBar() {
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px] text-[var(--aurora-text-secondary)] truncate">
+                    <span className="text-[11px] text-[var(--aurora-text-secondary)] truncate">
                       {displayArtist(currentSong)}
                     </span>
                     <AudioMetadataLine song={currentSong!} />
@@ -213,7 +213,7 @@ export function PlayerBar() {
                     {isCrossfading && crossfadeFromTitle && (
                       <div className="flex items-center gap-1 mt-0.5 aurora-fade-in">
                         <Sparkles className="h-2.5 w-2.5 text-[var(--aurora-accent-interactive)] flex-shrink-0" />
-                        <span className="text-[9px] text-[var(--aurora-text-tertiary)] truncate">
+                        <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">
                           from <span className="text-[var(--aurora-accent-interactive)]">{crossfadeFromTitle}</span>
                         </span>
                       </div>
@@ -347,7 +347,7 @@ export function PlayerBar() {
                       </span>
                       {currentSong.source.startsWith("addon:") && (
                         <span
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium tracking-wide flex-shrink-0"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
                           style={{
                             background: "var(--aurora-surface-inset)",
                             color: "var(--aurora-text-secondary)",
@@ -367,7 +367,7 @@ export function PlayerBar() {
                     {isCrossfading && crossfadeFromTitle && (
                       <div className="flex items-center gap-1.5 mt-1 aurora-fade-in">
                         <Sparkles className="h-3 w-3 text-[var(--aurora-accent-interactive)] flex-shrink-0" />
-                        <span className="text-[10px] text-[var(--aurora-text-tertiary)] truncate">
+                        <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">
                           from <span className="text-[var(--aurora-accent-interactive)]">{crossfadeFromTitle}</span>
                         </span>
                       </div>
