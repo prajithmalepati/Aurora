@@ -122,6 +122,29 @@ async fn token_auth_middleware(
 
 use axum::extract::State;
 
+/// Without a token (web-dev mode) CORS only hides responses: a "simple"
+/// cross-site POST still reaches the handler. Refuse writes whose Origin is not
+/// local. Requests without an Origin (curl, scripts) pass.
+async fn local_write_guard(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::Method;
+    let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let foreign = request
+        .headers()
+        .get(axum::http::header::ORIGIN)
+        .is_some_and(|origin| !is_local_origin(origin));
+    if state.aurora_token.is_none() && !safe && foreign {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::FORBIDDEN,
+            "Forbidden",
+        ));
+    }
+    next.run(request).await
+}
+
 /// Build the axum Router with all API routes mounted.
 ///
 /// Shared by `main()` and the golden test harness.
@@ -321,6 +344,10 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
     // With a token configured any origin is reflected (the token protects
     // the API). Without one (web-dev mode) only local origins are allowed.
     api_routes
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            local_write_guard,
+        ))
         .layer(cors_layer(state.aurora_token.is_some()))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

@@ -441,3 +441,73 @@ async fn albums_group_by_album_artist() {
     // same-named albums by different artists (no album_artist) stay separate
     assert_eq!(rows.iter().filter(|r| r["album_name"] == "Greatest").count(), 2);
 }
+
+// ── Cross-site writes without a token ────────────────────────────────
+
+fn recent_play(seconds_ago: i64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    format!(r#"{{"started_at":{},"listened_ms":600000}}"#, now.as_secs() as i64 - seconds_ago)
+}
+
+fn from_origin(method: &str, uri: &str, origin: Option<&str>, body: &str) -> Request<Body> {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "text/plain");
+    if let Some(origin) = origin {
+        req = req.header("origin", origin);
+    }
+    req.body(Body::from(body.to_string())).unwrap()
+}
+
+#[tokio::test]
+async fn cross_site_writes_are_refused_without_a_token() {
+    let (app, state) = app_with(None);
+    insert_song(&state, 1, "/nonexistent/a.mp3").await;
+    let tags = r#"{"version":1,"tags":[{"name":"planted"}],"songs":[]}"#;
+    let play = recent_play(60);
+    for origin in ["https://evil.example", "null"] {
+        for (method, uri, body) in [
+            ("POST", "/api/tags/import", tags),
+            ("POST", "/api/songs/1/played", play.as_str()),
+            ("PUT", "/api/songs/1", "{}"),
+            ("PATCH", "/api/addons/x", "{}"),
+            ("DELETE", "/api/songs/1", ""),
+        ] {
+            let (s, _, _) = send(&app, from_origin(method, uri, Some(origin), body)).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{method} {uri} from {origin}");
+        }
+    }
+    let conn = state.conn.lock().await;
+    let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM tags"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM play_events"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM songs"), 1);
+}
+
+#[tokio::test]
+async fn local_and_originless_writes_still_work_without_a_token() {
+    let (app, state) = app_with(None);
+    insert_song(&state, 1, "/nonexistent/a.mp3").await;
+    for (i, origin) in [None, Some("http://localhost:5173"), Some("tauri://localhost")].into_iter().enumerate() {
+        let body = recent_play(3600 - i as i64 * 1000);
+        let (s, _, _) = send(&app, from_origin("POST", "/api/songs/1/played", origin, &body)).await;
+        assert_eq!(s, StatusCode::OK, "{origin:?}");
+    }
+    // Reads stay open; CORS already stops the page from seeing the answer.
+    let (s, _, _) = send(&app, from_origin("GET", "/api/songs", Some("https://evil.example"), "")).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_configured_token_is_the_only_write_guard() {
+    let (app, state) = app_with(Some("tok"));
+    insert_song(&state, 1, "/nonexistent/a.mp3").await;
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/songs/1?token=tok")
+        .header("origin", "https://anything.example")
+        .body(Body::empty())
+        .unwrap();
+    assert!(send(&app, req).await.0.is_success());
+}
