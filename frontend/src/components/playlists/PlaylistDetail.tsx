@@ -42,6 +42,7 @@ import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { api, BASE_URL, dataUrlToBlob, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import type { Song } from "@/types"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 function playlistSongToSong(ps: PlaylistSong): Song {
   return {
@@ -417,6 +418,26 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     return `${mins} min`
   }
 
+  const heroGlowBackdrop = (
+    <div
+      className="absolute inset-0 pointer-events-none"
+      aria-hidden="true"
+      style={{
+        background: `radial-gradient(ellipse 120% 80% at 50% -20%, ${fallbackGlow} 0%, transparent 72%)`,
+        opacity: 0.4,
+        maskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
+        WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
+      }}
+    />
+  )
+  const heroArtGrid = (
+    <div className="grid grid-cols-2 w-full h-full">
+      {gridSongs.map((s) => (
+        <AlbumArt key={s.id} song={s} size="fill" className="rounded-none" />
+      ))}
+    </div>
+  )
+
   return (
     <div className="aurora-view-enter flex flex-col h-full min-h-0">
       {/* ── HERO HEADER ── */}
@@ -431,7 +452,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
             }}
           >
-            <img
+            <CoverImage
               src={heroImage}
               alt=""
               className="absolute"
@@ -444,6 +465,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 filter: "blur(60px) saturate(1.4)",
                 opacity: 0.35,
               }}
+              fallback={heroGlowBackdrop}
             />
             {/* Dark scrim: guarantees text contrast over any image */}
             <div
@@ -454,16 +476,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             />
           </div>
         ) : (
-          <div
-            className="absolute inset-0 pointer-events-none"
-            aria-hidden="true"
-            style={{
-              background: `radial-gradient(ellipse 120% 80% at 50% -20%, ${fallbackGlow} 0%, transparent 72%)`,
-              opacity: 0.4,
-              maskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-              WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-            }}
-          />
+          heroGlowBackdrop
         )}
         <div className="relative flex flex-wrap items-end gap-4 sm:gap-7">
           {/* Hero art tile */}
@@ -481,17 +494,21 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                   : `0 20px 60px -20px ${heroGlow}, inset 0 0 0 1px var(--aurora-rim)`,
               }}
             />
-            {heroImage ? (
-              <img src={heroImage} alt="" className="w-full h-full object-cover" />
-            ) : showArtGrid ? (
-              <div className="grid grid-cols-2 w-full h-full">
-                {gridSongs.map((s) => (
-                  <AlbumArt key={s.id} song={s} size="fill" className="rounded-none" />
-                ))}
-              </div>
-            ) : (
-              activePlaylist.emoji && <span>{activePlaylist.emoji}</span>
-            )}
+            <CoverImage
+              src={heroImage}
+              alt=""
+              className="w-full h-full object-cover"
+              fallback={
+                showArtGrid ? (
+                  heroArtGrid
+                ) : (
+                  // Paints its own gradient: the tile behind it has none when an image was expected
+                  <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileGradient }}>
+                    {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
+                  </div>
+                )
+              }
+            />
           </div>
 
           {/* Metadata */}

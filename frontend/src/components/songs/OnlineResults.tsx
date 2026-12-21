@@ -5,6 +5,7 @@ import type { AddonSearchTrack } from "@/types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Plus, Check, Cloud, WifiOff } from "lucide-react"
 import { formatDuration } from "@/lib/utils"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 interface OnlineResultsProps {
   searchQuery: string
@@ -150,21 +151,20 @@ function OnlineTrackRow({
   return (
     <div className="group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[var(--aurora-surface-hover)] transition-colors">
       {/* Artwork */}
-      {track.artworkURL ? (
-        <img
-          src={remoteArtworkSrc(track.artworkURL)}
-          alt=""
-          className="h-8 w-8 rounded object-cover flex-shrink-0"
-          loading="lazy"
-        />
-      ) : (
-        <div
-          className="h-8 w-8 rounded flex-shrink-0 flex items-center justify-center"
-          style={{ background: "var(--aurora-surface-inset)" }}
-        >
-          <Cloud className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" />
-        </div>
-      )}
+      <CoverImage
+        src={track.artworkURL ? remoteArtworkSrc(track.artworkURL) : null}
+        alt=""
+        className="h-8 w-8 rounded object-cover flex-shrink-0"
+        loading="lazy"
+        fallback={
+          <div
+            className="h-8 w-8 rounded flex-shrink-0 flex items-center justify-center"
+            style={{ background: "var(--aurora-surface-inset)" }}
+          >
+            <Cloud className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" />
+          </div>
+        }
+      />
 
       {/* Title + artist + source chip */}
       <div className="flex-1 min-w-0">

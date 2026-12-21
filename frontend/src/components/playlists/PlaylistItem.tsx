@@ -1,6 +1,7 @@
 import type { Playlist } from "@/types"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { getBaseUrl, withToken } from "@/lib/api"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -53,18 +54,17 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
       )}
       {/* Thumbnail — 32x32 square */}
       <span className="relative z-10 flex-shrink-0">
-        {storedImage ? (
-          <img
-            src={storedImage}
-            alt=""
-            className="w-8 h-8 rounded object-cover"
-          />
-        ) : (
-          <span
-            className="block w-8 h-8 rounded"
-            style={{ background: gradient }}
-          />
-        )}
+        <CoverImage
+          src={storedImage}
+          alt=""
+          className="w-8 h-8 rounded object-cover"
+          fallback={
+            <span
+              className="block w-8 h-8 rounded"
+              style={{ background: gradient }}
+            />
+          }
+        />
       </span>
 
       {/* Name + count */}

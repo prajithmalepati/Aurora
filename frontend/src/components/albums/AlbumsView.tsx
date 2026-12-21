@@ -6,6 +6,7 @@ import { api, getBaseUrl, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Disc3, Play, Shuffle, ChevronLeft, Music } from "lucide-react"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 function formatDuration(seconds: number): string {
   if (!seconds || seconds <= 0) return ""
@@ -210,27 +211,26 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
       />
       {/* Cover art */}
       <div className="relative aspect-square w-full overflow-hidden">
-        {coverUrl ? (
-          <img
-            src={coverUrl}
-            alt={album.album_name}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div
-            className="h-full w-full flex items-center justify-center"
-            style={{
-              background: album.dominant_color
-                ? `linear-gradient(135deg, ${album.dominant_color}40, ${album.dominant_color}20)`
-                : "var(--aurora-surface-inset)",
-            }}
-          >
-            <Disc3
-              className="h-12 w-12 text-[var(--aurora-text-tertiary)]"
-              strokeWidth={1}
-            />
-          </div>
-        )}
+        <CoverImage
+          src={coverUrl}
+          alt={album.album_name}
+          className="h-full w-full object-cover"
+          fallback={
+            <div
+              className="h-full w-full flex items-center justify-center"
+              style={{
+                background: album.dominant_color
+                  ? `linear-gradient(135deg, ${album.dominant_color}40, ${album.dominant_color}20)`
+                  : "var(--aurora-surface-inset)",
+              }}
+            >
+              <Disc3
+                className="h-12 w-12 text-[var(--aurora-text-tertiary)]"
+                strokeWidth={1}
+              />
+            </div>
+          }
+        />
 
         {/* Hover overlay with play/shuffle buttons */}
         <div
