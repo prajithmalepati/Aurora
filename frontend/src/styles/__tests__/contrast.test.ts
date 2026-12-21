@@ -25,6 +25,11 @@ function contrast(a: string, b: string): number {
 }
 
 describe("text contrast", () => {
+  it("the primary button label is at least 4.5:1 on its accent fill", () => {
+    expect(css).toMatch(/\.aurora-btn-loud-primary \{\s*background: var\(--aurora-accent-interactive\);/)
+    expect(contrast(token("aurora-slate"), token("aurora-accent-interactive"))).toBeGreaterThanOrEqual(4.5)
+  })
+
   for (const text of ["aurora-text-secondary", "aurora-text-tertiary"]) {
     for (const level of [0, 1, 2, 3]) {
       it(`--${text} is at least 4.5:1 on surface-${level}`, () => {
