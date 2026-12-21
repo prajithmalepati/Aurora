@@ -483,6 +483,19 @@ fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
     })
 }
 
+/// The loopback origin `addon_id` may reach: the one it was registered with,
+/// and only while it is enabled.
+fn enabled_loopback_owner(
+    conn: &aurora_core::rusqlite::Connection,
+    addon_id: &str,
+) -> Option<LoopbackOrigin> {
+    let addon = aurora_core::db::queries::get_addon(conn, addon_id).ok().flatten()?;
+    if !addon["enabled"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    addon["base_url"].as_str().and_then(loopback_origin)
+}
+
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
 
 #[allow(clippy::result_large_err)]
@@ -1060,10 +1073,7 @@ pub async fn song_remote_stream(
     };
     let (file_path, stream_url, _, source, _) = info;
     // Only the song's own addon can vouch for a loopback stream.
-    let owner = source
-        .strip_prefix("addon:")
-        .and_then(|id| aurora_core::db::queries::get_addon(&conn, id).ok().flatten())
-        .and_then(|addon| addon["base_url"].as_str().and_then(loopback_origin));
+    let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));
     drop(conn);
     let url = match (file_path, stream_url) {
         (None, Some(u)) if !u.is_empty() => u,
@@ -1119,28 +1129,20 @@ const _MAX_ARTWORK_BYTES: u64 = 5 * 1024 * 1024;
 #[derive(Deserialize)]
 pub struct ArtworkParams {
     pub url: String,
+    /// The addon that supplied `url`. Only needed for loopback artwork.
+    pub addon: Option<String>,
 }
 
-/// GET /api/addons/artwork?url=<encoded> — fetch addon artwork (http/https,
+/// GET /api/addons/artwork?url=<encoded>&addon=<id> — fetch addon artwork (http/https,
 /// SSRF-checked, image/* only, 5 MB cap) so the webview never loads it directly.
 pub async fn addon_artwork(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ArtworkParams>,
 ) -> Response {
-    // No addon is named here, so loopback artwork must sit on the origin of
-    // some registered local addon; redirects are held to that same origin.
-    let owner = match loopback_origin(&params.url) {
-        Some(origin) => {
-            let conn = state.conn.lock().await;
-            let addons = match aurora_core::db::queries::list_addons(&conn) {
-                Ok(a) => a,
-                Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-            };
-            addons
-                .iter()
-                .filter_map(|a| a["base_url"].as_str().and_then(loopback_origin))
-                .find(|registered| *registered == origin)
-        }
+    // Loopback artwork must sit on the origin of the addon that supplied it;
+    // redirects are held to that same origin.
+    let owner = match &params.addon {
+        Some(id) => enabled_loopback_owner(&*state.conn.lock().await, id),
         None => None,
     };
     let resp = match safe_get(&state.addon_state.http, owner.as_ref(), &params.url, None, _MAX_ARTWORK_BYTES).await {

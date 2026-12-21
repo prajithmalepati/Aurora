@@ -235,14 +235,14 @@ async fn artwork_proxy_serves_images_only() {
     let u = upstream.uri();
     register_addon(&state, "local", &u).await;
 
-    let (s, h, b) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&format!("{u}/ok.png"))))).await;
+    let (s, h, b) = send(&app, get(&format!("/api/addons/artwork?addon=local&url={}", enc(&format!("{u}/ok.png"))))).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(h["content-type"], "image/png");
     assert!(h["cache-control"].to_str().unwrap().contains("max-age"));
     assert_eq!(b.len(), 64);
 
     for p in ["page.html", "a.svg", "big.jpg"] {
-        let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&format!("{u}/{p}"))))).await;
+        let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?addon=local&url={}", enc(&format!("{u}/{p}"))))).await;
         assert_eq!(s, StatusCode::BAD_GATEWAY, "{p}");
     }
     for bad in ["ftp://example.com/a.png", "https://10.1.1.1/a.png", "https://198.18.0.9/a.png", "file:///etc/passwd", "http://example.com/a.png"] {
@@ -268,7 +268,60 @@ async fn redirect(server: &MockServer, from: &str, to: &str) {
 }
 
 async fn artwork_status(app: &axum::Router, url: &str) -> StatusCode {
-    send(app, get(&format!("/api/addons/artwork?url={}", enc(url)))).await.0
+    artwork_status_as(app, "local", url).await
+}
+
+async fn artwork_status_as(app: &axum::Router, addon: &str, url: &str) -> StatusCode {
+    send(app, get(&format!("/api/addons/artwork?addon={addon}&url={}", enc(url)))).await.0
+}
+
+#[tokio::test]
+async fn loopback_artwork_needs_the_addon_that_supplied_it() {
+    let addon = image_server().await;
+    let (app, state) = app_with(None);
+    register_addon(&state, "local", &addon.uri()).await;
+    register_addon(&state, "other", "http://127.0.0.1:9").await;
+    register_addon(&state, "remote", "https://addon.example").await;
+    let url = format!("{}/ok.png", addon.uri());
+
+    for id in ["other", "remote", "missing"] {
+        assert_eq!(artwork_status_as(&app, id, &url).await, StatusCode::BAD_REQUEST, "{id}");
+    }
+    let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&url)))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "no addon named");
+    assert!(addon.received_requests().await.unwrap().is_empty());
+    assert_eq!(artwork_status(&app, &url).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_disabled_addon_loses_its_loopback_origin() {
+    let addon = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/ok.png"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/png").set_body_bytes(vec![1u8; 8]))
+        .mount(&addon).await;
+    Mock::given(method("GET")).and(path("/a.mp3"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "audio/mpeg").set_body_bytes(vec![7u8; 8]))
+        .mount(&addon).await;
+    let (app, state) = app_with(None);
+    register_addon(&state, "x", &addon.uri()).await;
+    insert_remote_song(&state, 7, &format!("{}/a.mp3", addon.uri())).await;
+    let art = format!("{}/ok.png", addon.uri());
+    let set = |on: bool| {
+        let state = state.clone();
+        async move {
+            let conn = state.conn.lock().await;
+            aurora_core::db::queries::toggle_addon(&conn, "x", on).unwrap();
+        }
+    };
+
+    set(false).await;
+    assert_eq!(artwork_status_as(&app, "x", &art).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, get("/api/songs/7/remote-stream")).await.0, StatusCode::BAD_REQUEST);
+    assert!(addon.received_requests().await.unwrap().is_empty());
+
+    set(true).await;
+    assert_eq!(artwork_status_as(&app, "x", &art).await, StatusCode::OK);
+    assert_eq!(send(&app, get("/api/songs/7/remote-stream")).await.0, StatusCode::OK);
 }
 
 #[tokio::test]

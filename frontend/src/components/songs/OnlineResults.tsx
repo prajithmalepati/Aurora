@@ -152,7 +152,7 @@ function OnlineTrackRow({
     <div className="group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[var(--aurora-surface-hover)] transition-colors">
       {/* Artwork */}
       <CoverImage
-        src={track.artworkURL ? remoteArtworkSrc(track.artworkURL) : null}
+        src={track.artworkURL ? remoteArtworkSrc(track.artworkURL, addonId) : null}
         alt=""
         className="h-8 w-8 rounded object-cover flex-shrink-0"
         loading="lazy"

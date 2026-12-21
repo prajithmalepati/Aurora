@@ -2,7 +2,7 @@ import { useEffect } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { getAuroraToken, getBaseUrl } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
-import { artworkProxyUrl } from "@/lib/remoteArtwork"
+import { addonIdOf, artworkProxyUrl } from "@/lib/remoteArtwork"
 import { requestSeek } from "@/lib/seekBridge"
 
 /** Same rule as the PlayerBar previous button: past 3 s restart, otherwise go back. */
@@ -30,7 +30,7 @@ export function useMediaSession(): void {
     const artPath = currentSong.album_art_path
     const artUrl = artPath
       ? `${getBaseUrl()}/api/album-art/${encodeURIComponent(artPath)}`
-      : artworkProxyUrl(currentSong.artwork_url)
+      : artworkProxyUrl(currentSong.artwork_url, addonIdOf(currentSong.source))
     if (!artUrl) return
     let objectUrl: string | null = null
     let cancelled = false
