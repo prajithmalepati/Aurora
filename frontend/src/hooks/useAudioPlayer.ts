@@ -60,6 +60,8 @@ interface ListenState {
   startedAt: number | null
   /** Start a new play instance on the same engine (repeat-one loop). */
   rearm: () => void
+  /** The play instance is over; the next play event starts another. */
+  finish: () => void
 }
 
 /** Build the PlaybackSource for a library song. URL resolution lives here —
@@ -213,6 +215,11 @@ export function useAudioPlayer() {
         listen.startedAt = Math.floor(Date.now() / 1000)
         resetReport()
       },
+      finish: () => {
+        listen.tracker.reset()
+        listen.startedAt = null
+        resetReport()
+      },
     }
     listenRef.current.set(engine, listen)
 
@@ -295,6 +302,14 @@ export function useAudioPlayer() {
                 }
               }
               next()
+              // next() only paused at the end of the queue. No `end` event
+              // fires at a trim point, so finish the play here and rewind:
+              // playing the song again is then a new, whole listen.
+              if (repeatMode === "none" && tqi >= tq.length - 1) {
+                listen.finish()
+                engine.pause()
+                engine.seek((song?.start_time_ms ?? 0) / 1000)
+              }
             }
             return
           }
@@ -470,6 +485,7 @@ export function useAudioPlayer() {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
       }
+      listen.finish()
       // An armed "end of track" sleep timer stops here: no loop, no
       // continuation (next() pauses and clears the timer)
       if (sleepAtTrackEnd()) {

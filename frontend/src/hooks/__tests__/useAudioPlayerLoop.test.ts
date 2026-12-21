@@ -191,3 +191,47 @@ describe("one song on repeat-all keeps looping", () => {
     })
   }
 })
+
+describe("replaying the last song after the queue ended", () => {
+  for (const [name, extra, replay] of [
+    ["picking it again", {}, "playSong"],
+    ["pressing play", {}, "togglePlay"],
+    ["picking a trimmed song again", { end_time_ms: 40_000 }, "playSong"],
+    ["pressing play on a trimmed song", { end_time_ms: 40_000 }, "togglePlay"],
+  ] as const) {
+    it(`records one new listen: ${name}`, async () => {
+      const t = await setup()
+      t.player().playSong(song(extra), [song(extra)])
+      await t.run(DURATION + 5)
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.listens()).toHaveLength(1)
+
+      if (replay === "playSong") t.player().playSong(song(extra), [song(extra)])
+      else t.player().togglePlay()
+      await t.run(10)
+      t.player().togglePlay()
+      await t.run(5)
+      t.player().togglePlay()
+      expect(t.listens()).toHaveLength(1)
+      await t.run(DURATION + 5)
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.listens()).toHaveLength(2)
+      const [first, second] = t.listens().map(([, body]) => (body as { started_at: number }).started_at)
+      expect(second).toBeGreaterThan(first)
+    })
+  }
+
+  it("pausing and resuming mid-song records only one listen", async () => {
+    const t = await setup()
+    t.player().playSong(song(), [song()])
+    for (let i = 0; i < 4; i++) {
+      await t.run(12)
+      t.player().togglePlay()
+      await t.run(2)
+      t.player().togglePlay()
+      await t.run(0.25)
+    }
+    await t.run(DURATION)
+    expect(t.listens()).toHaveLength(1)
+  })
+})
