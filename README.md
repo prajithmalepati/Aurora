@@ -9,8 +9,7 @@ Aurora is a local-first music player for people with large libraries. It scans f
 | | |
 |---|---|
 | ![All Songs](screenshots/01-all-songs.png) | ![Mix Filter](screenshots/02-mix-filter.png) |
-| ![Folders](screenshots/03-folders.png) | ![Playlist Detail](screenshots/04-playlist-detail.png) |
-| ![Queue Panel](screenshots/05-queue-panel.png) | ![Settings](screenshots/06-settings.png) |
+| ![Folders](screenshots/03-folders.png) | ![Settings](screenshots/06-settings.png) |
 
 ## Install
 
