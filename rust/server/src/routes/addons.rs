@@ -567,7 +567,7 @@ async fn proxy_request(
     manifest: &Value,
     path: &str,
     params: Option<&[(&str, &str)]>,
-) -> Result<Value, Response> {
+) -> Result<Value, Box<Response>> {
     let url = format!("{}{}", base_url, path);
 
     let owner = loopback_origin(base_url);
@@ -579,12 +579,12 @@ async fn proxy_request(
         let mut limiters = state.addon_state.rate_limiters.lock().await;
         let limiter = limiters.entry(addon_id.to_string()).or_insert_with(|| TokenBucket::new(rpm));
         if !limiter.consume() {
-            return Err((
+            return Err(Box::new((
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(serde_json::json!({
                     "detail": format!("Rate limit exceeded for addon {} ({} rpm)", addon_id, rpm)
                 })),
-            ).into_response());
+            ).into_response()));
         }
     }
 
@@ -604,22 +604,22 @@ async fn proxy_request(
                 let body = String::from_utf8(body_bytes).map_err(|e| {
                     (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid UTF-8: {}", e)}))).into_response()
                 })?;
-                serde_json::from_str(&body).map_err(|e| {
+                Ok(serde_json::from_str(&body).map_err(|e| {
                     (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid JSON: {}", e)}))).into_response()
-                })
+                })?)
             } else {
                 let conn = state.conn.lock().await;
                 let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-                Err((
+                Err(Box::new((
                     StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({"detail": format!("Addon returned {}", status.as_u16())})),
-                ).into_response())
+                ).into_response()))
             }
         }
         Err((s, m)) => {
             let conn = state.conn.lock().await;
             let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-            Err((s, Json(serde_json::json!({"detail": m}))).into_response())
+            Err(Box::new((s, Json(serde_json::json!({"detail": m}))).into_response()))
         }
     }
 }
@@ -792,7 +792,7 @@ pub async fn addon_search(
 
     let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, "/search", Some(&query_params)).await {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     Json(normalize_search_response(&raw, &addon_id)).into_response()
@@ -816,7 +816,7 @@ pub async fn addon_stream(
     };
     let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     Json(normalize_stream_response(&raw, &addon_id)).into_response()
@@ -844,7 +844,7 @@ pub async fn addon_lyrics(
     let query_params = [("artist", params.artist.as_str()), ("title", params.title.as_str())];
     let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, "/lyrics", Some(&query_params)).await {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     Json(normalize_lyrics_response(&raw, &addon_id)).into_response()
@@ -877,7 +877,7 @@ pub async fn save_addon_track(
         };
         let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
             Ok(v) => v,
-            Err(resp) => return resp,
+            Err(resp) => return *resp,
         };
         let url = raw["url"].as_str().unwrap_or("").to_string();
         if url.is_empty() {
@@ -967,7 +967,7 @@ pub async fn resolve_stream(
     };
     let raw = match proxy_request(&state, addon_id, &base_url, &manifest, &path, None).await {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => return *resp,
     };
 
     let new_url = raw["url"].as_str().unwrap_or("");
