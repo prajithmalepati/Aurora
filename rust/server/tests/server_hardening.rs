@@ -141,6 +141,11 @@ async fn insert_remote_song(state: &AppState, id: i64, url: &str) {
     .unwrap();
 }
 
+async fn register_addon(state: &AppState, id: &str, base_url: &str) {
+    let conn = state.conn.lock().await;
+    aurora_core::db::queries::insert_addon(&conn, id, base_url, None, None, "{}").unwrap();
+}
+
 #[tokio::test]
 async fn resolve_returns_sidecar_url_for_remote_streams() {
     let (app, state) = app_with(Some("tok"));
@@ -173,6 +178,7 @@ async fn remote_stream_proxies_with_range() {
         .mount(&upstream)
         .await;
     let (app, state) = app_with(None);
+    register_addon(&state, "x", &upstream.uri()).await;
     insert_remote_song(&state, 7, &format!("{}/a.mp3", upstream.uri())).await;
     let req = Request::builder()
         .uri("/api/songs/7/remote-stream")
@@ -200,6 +206,7 @@ async fn remote_stream_blocks_private_upstream_and_html() {
         .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string("<script>"))
         .mount(&upstream)
         .await;
+    register_addon(&state, "x", &upstream.uri()).await;
     insert_remote_song(&state, 3, &format!("{}/x", upstream.uri())).await;
     let (s, _, _) = send(&app, get("/api/songs/3/remote-stream")).await;
     assert_eq!(s, StatusCode::BAD_GATEWAY);
@@ -224,8 +231,9 @@ async fn artwork_proxy_serves_images_only() {
     Mock::given(method("GET")).and(path("/big.jpg"))
         .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/jpeg").set_body_bytes(vec![0u8; 5 * 1024 * 1024 + 1]))
         .mount(&upstream).await;
-    let (app, _) = app_with(None);
+    let (app, state) = app_with(None);
     let u = upstream.uri();
+    register_addon(&state, "local", &u).await;
 
     let (s, h, b) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(&format!("{u}/ok.png"))))).await;
     assert_eq!(s, StatusCode::OK);
@@ -241,6 +249,110 @@ async fn artwork_proxy_serves_images_only() {
         let (s, _, _) = send(&app, get(&format!("/api/addons/artwork?url={}", enc(bad)))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+// ── Loopback is only for the local addon that owns the request ───────
+
+async fn image_server() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/ok.png"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "image/png").set_body_bytes(vec![1u8; 8]))
+        .mount(&server).await;
+    server
+}
+
+async fn redirect(server: &MockServer, from: &str, to: &str) {
+    Mock::given(method("GET")).and(path(from))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", to))
+        .mount(server).await;
+}
+
+async fn artwork_status(app: &axum::Router, url: &str) -> StatusCode {
+    send(app, get(&format!("/api/addons/artwork?url={}", enc(url)))).await.0
+}
+
+#[tokio::test]
+async fn artwork_proxy_reaches_loopback_only_for_a_registered_addon_origin() {
+    let addon = image_server().await;
+    let victim = image_server().await;
+    let (app, state) = app_with(None);
+    let url = format!("{}/ok.png", addon.uri());
+    let port = addon.address().port();
+    assert_eq!(artwork_status(&app, &url).await, StatusCode::BAD_REQUEST, "nothing registered");
+
+    register_addon(&state, "local", &addon.uri()).await;
+    assert_eq!(artwork_status(&app, &url).await, StatusCode::OK);
+    for other in [
+        format!("{}/ok.png", victim.uri()),
+        format!("http://localhost:{port}/ok.png"),
+        format!("https://localhost:{}/x", victim.address().port()),
+    ] {
+        assert_eq!(artwork_status(&app, &other).await, StatusCode::BAD_REQUEST, "{other}");
+    }
+    assert!(victim.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn redirects_cannot_leave_the_owning_loopback_origin() {
+    let addon = image_server().await;
+    let victim = image_server().await;
+    redirect(&addon, "/same", "/ok.png").await;
+    redirect(&addon, "/away", &format!("{}/ok.png", victim.uri())).await;
+    let (app, state) = app_with(None);
+    register_addon(&state, "local", &addon.uri()).await;
+    register_addon(&state, "x", "https://addon.example").await;
+
+    assert_eq!(artwork_status(&app, &format!("{}/same", addon.uri())).await, StatusCode::OK);
+    assert_eq!(artwork_status(&app, &format!("{}/away", addon.uri())).await, StatusCode::BAD_REQUEST);
+    assert!(victim.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn remote_stream_reaches_loopback_only_for_its_own_addon() {
+    let addon = MockServer::start().await;
+    let victim = MockServer::start().await;
+    for server in [&addon, &victim] {
+        Mock::given(method("GET")).and(path("/a.mp3"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(vec![7u8; 4], "audio/mpeg"))
+            .mount(server).await;
+    }
+    redirect(&addon, "/away", &format!("{}/a.mp3", victim.uri())).await;
+    let (app, state) = app_with(None);
+    let stream = |id: i64| get(&format!("/api/songs/{id}/remote-stream"));
+
+    // The song's addon is remote: none of its URLs may point at this machine.
+    register_addon(&state, "x", "https://addon.example").await;
+    insert_remote_song(&state, 1, &format!("{}/a.mp3", victim.uri())).await;
+    assert_eq!(send(&app, stream(1)).await.0, StatusCode::BAD_REQUEST);
+    // A different local addon being registered does not change that.
+    register_addon(&state, "local", &victim.uri()).await;
+    assert_eq!(send(&app, stream(1)).await.0, StatusCode::BAD_REQUEST);
+
+    {
+        let conn = state.conn.lock().await;
+        aurora_core::db::queries::delete_addon(&conn, "x").unwrap();
+    }
+    register_addon(&state, "x", &addon.uri()).await;
+    insert_remote_song(&state, 2, &format!("{}/away", addon.uri())).await;
+    assert_eq!(send(&app, stream(2)).await.0, StatusCode::BAD_REQUEST);
+    insert_remote_song(&state, 3, &format!("{}/a.mp3", addon.uri())).await;
+    assert_eq!(send(&app, stream(3)).await.0, StatusCode::OK);
+    assert!(victim.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn local_addon_requests_stay_on_its_own_origin() {
+    let addon = MockServer::start().await;
+    let victim = MockServer::start().await;
+    redirect(&addon, "/manifest.json", &format!("{}/manifest.json", victim.uri())).await;
+    redirect(&addon, "/search", &format!("{}/search", victim.uri())).await;
+    let (app, state) = app_with(None);
+
+    let body = serde_json::json!({"base_url": addon.uri()}).to_string();
+    assert_eq!(send(&app, post_json("/api/addons", &body)).await.0, StatusCode::BAD_REQUEST);
+    register_addon(&state, "local", &addon.uri()).await;
+    assert_eq!(send(&app, get("/api/addons/local/search?q=a")).await.0, StatusCode::BAD_REQUEST);
+    assert!(victim.received_requests().await.unwrap().is_empty());
 }
 
 // ── Item 5: CORS ─────────────────────────────────────────────────────

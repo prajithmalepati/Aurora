@@ -86,20 +86,42 @@ fn is_allowed_loopback(host: &url::Host<&str>) -> bool {
     }
 }
 
+/// The loopback address an addon was registered with. Addons are third party,
+/// so this is the only thing on this machine their URLs may reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LoopbackOrigin {
+    host: url::Host<String>,
+    port: u16,
+}
+
+/// The origin of `url` when it names a loopback host, else `None`.
+fn loopback_origin(url: &str) -> Option<LoopbackOrigin> {
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.host()?;
+    if !is_allowed_loopback(&host) {
+        return None;
+    }
+    Some(LoopbackOrigin { host: host.to_owned(), port: parsed.port_or_known_default()? })
+}
+
 /// reqwest DNS resolver that blocks private/resolved IPs.
 /// Implements the connect-time anti-rebinding defense (F2).
-struct SsrfResolver;
+struct SsrfResolver {
+    /// Only set on the clients used for an addon's own loopback origin.
+    allow_localhost: bool,
+}
 
 impl reqwest::dns::Resolve for SsrfResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow_localhost = self.allow_localhost;
         Box::pin(async move {
             let host = name.as_str().to_string();
-            // Skip validation for localhost
-            if _LOCALHOST_HOSTNAMES.contains(&host.as_str()) {
+            if allow_localhost && _LOCALHOST_HOSTNAMES.contains(&host.as_str()) {
                 let addrs = tokio::net::lookup_host((host.as_str(), 0u16))
                     .await
                     .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
-                return Ok(Box::new(addrs.collect::<Vec<_>>().into_iter()) as Box<_>);
+                let addrs: Vec<_> = addrs.filter(|a| a.ip().is_loopback()).collect();
+                return Ok(Box::new(addrs.into_iter()) as Box<_>);
             }
 
             let vetted = resolve_and_vet(&host)
@@ -146,38 +168,41 @@ impl TokenBucket {
 
 // ── Shared State ──────────────────────────────────────────────────────
 
-/// Addon-specific state — HTTP client + rate limiters.
+/// A client for remote hosts and one for an addon's own loopback origin, so a
+/// strict connection can never resolve or reuse a path to this machine.
+struct Clients {
+    remote: reqwest::Client,
+    loopback: reqwest::Client,
+}
+
+impl Clients {
+    fn new(configure: fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> Self {
+        let build = |allow_localhost| {
+            let builder = reqwest::Client::builder()
+                .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
+                .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
+                .connect_timeout(Duration::from_secs(10))
+                .pool_max_idle_per_host(5);
+            configure(builder).build().expect("failed to build SSRF-safe HTTP client")
+        };
+        Self { remote: build(false), loopback: build(true) }
+    }
+}
+
+/// Addon-specific state — HTTP clients + rate limiters.
 pub struct AddonState {
-    pub http_client: reqwest::Client,
-    /// Same SSRF guards as `http_client` but no overall timeout, so long audio
+    http: Clients,
+    /// Same SSRF guards as `http` but no overall timeout, so long audio
     /// bodies are not cut off (only connect and per-read timeouts apply).
-    pub stream_client: reqwest::Client,
+    stream: Clients,
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
 }
 
 impl AddonState {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .dns_resolver(Arc::new(SsrfResolver))
-            .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .pool_max_idle_per_host(5)
-            .build()
-            .expect("failed to build SSRF-safe HTTP client");
-
-        let stream_client = reqwest::Client::builder()
-            .dns_resolver(Arc::new(SsrfResolver))
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .pool_max_idle_per_host(5)
-            .build()
-            .expect("failed to build SSRF-safe streaming HTTP client");
-
         Self {
-            http_client: client,
-            stream_client,
+            http: Clients::new(|b| b.timeout(Duration::from_secs(30))),
+            stream: Clients::new(|b| b.read_timeout(Duration::from_secs(30))),
             rate_limiters: Mutex::new(HashMap::new()),
         }
     }
@@ -191,8 +216,13 @@ impl Default for AddonState {
 
 // ── SSRF Validation (pre-flight) ─────────────────────────────────────
 
-/// Validate a URL against SSRF. Returns error detail string on rejection.
-async fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
+/// Validate a URL against SSRF. Returns error detail string on rejection, else
+/// whether the URL is on loopback. Loopback is refused unless it is exactly
+/// `owner`, the origin the requesting addon was registered with.
+async fn validate_url_for_ssrf(
+    url: &str,
+    owner: Option<&LoopbackOrigin>,
+) -> Result<bool, (StatusCode, String)> {
     let parsed = match url::Url::parse(url) {
         Ok(u) => u,
         Err(_) => return Err((StatusCode::BAD_REQUEST, "Invalid URL".to_string())),
@@ -218,7 +248,13 @@ async fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
     }
 
     if loopback {
-        return Ok(());
+        if owner.is_none() || loopback_origin(url).as_ref() != owner {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Loopback URLs are only allowed for the local addon that owns them".to_string(),
+            ));
+        }
+        return Ok(true);
     }
 
     match host {
@@ -237,7 +273,24 @@ async fn validate_url_for_ssrf(url: &str) -> Result<(), (StatusCode, String)> {
         }
     }
 
-    Ok(())
+    Ok(false)
+}
+
+/// Validate one request of a redirect chain. `from_loopback` describes the hop
+/// that redirected here (`None` for the first request).
+async fn check_hop(
+    url: &str,
+    owner: Option<&LoopbackOrigin>,
+    from_loopback: Option<bool>,
+) -> Result<bool, (StatusCode, String)> {
+    let loopback = validate_url_for_ssrf(url, owner).await?;
+    if loopback && from_loopback == Some(false) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Redirect from a remote host to loopback refused".to_string(),
+        ));
+    }
+    Ok(loopback)
 }
 
 // ── Safe Fetch with Redirect + Size Cap ───────────────────────────────
@@ -265,17 +318,19 @@ async fn read_body_capped(
 
 /// Fetch a URL with manual redirect following + SSRF validation on every hop.
 async fn safe_get(
-    client: &reqwest::Client,
+    clients: &Clients,
+    owner: Option<&LoopbackOrigin>,
     url: &str,
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
-    safe_get_ranged(client, url, params, max_body_bytes, None).await
+    safe_get_ranged(clients, owner, url, params, max_body_bytes, None).await
 }
 
 /// `safe_get` with an optional `Range` header forwarded on every hop.
 async fn safe_get_ranged(
-    client: &reqwest::Client,
+    clients: &Clients,
+    owner: Option<&LoopbackOrigin>,
     url: &str,
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
@@ -283,9 +338,12 @@ async fn safe_get_ranged(
 ) -> Result<reqwest::Response, (StatusCode, String)> {
     let mut current_url = url.to_string();
     let mut current_params = params;
+    let mut from_loopback = None;
 
     for _hop in 0..=_MAX_REDIRECTS {
-        validate_url_for_ssrf(&current_url).await?;
+        let loopback = check_hop(&current_url, owner, from_loopback).await?;
+        from_loopback = Some(loopback);
+        let client = if loopback { &clients.loopback } else { &clients.remote };
 
         let mut req = client.get(&current_url);
         if let Some(r) = range {
@@ -512,7 +570,8 @@ async fn proxy_request(
 ) -> Result<Value, Response> {
     let url = format!("{}{}", base_url, path);
 
-    validate_url_for_ssrf(&url).await.map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
+    let owner = loopback_origin(base_url);
+    validate_url_for_ssrf(&url, owner.as_ref()).await.map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
 
     // Rate limit
     let rpm = get_addon_rpm(manifest);
@@ -529,7 +588,7 @@ async fn proxy_request(
         }
     }
 
-    let result = safe_get(&state.addon_state.http_client, &url, params, _MAX_BODY_PROXY).await;
+    let result = safe_get(&state.addon_state.http, owner.as_ref(), &url, params, _MAX_BODY_PROXY).await;
 
     match result {
         Ok(resp) => {
@@ -598,10 +657,12 @@ pub async fn add_addon(
     let base_url = body.base_url.trim_end_matches('/').to_string();
     let manifest_url = format!("{}/manifest.json", base_url);
 
-    if let Err((s, m)) = validate_url_for_ssrf(&base_url).await {
+    // Registering a loopback addon is what grants it its own origin.
+    let owner = loopback_origin(&base_url);
+    if let Err((s, m)) = validate_url_for_ssrf(&base_url, owner.as_ref()).await {
         return (s, Json(serde_json::json!({"detail": m}))).into_response();
     }
-    if let Err((s, m)) = validate_url_for_ssrf(&manifest_url).await {
+    if let Err((s, m)) = validate_url_for_ssrf(&manifest_url, owner.as_ref()).await {
         return (s, Json(serde_json::json!({"detail": m}))).into_response();
     }
 
@@ -616,7 +677,7 @@ pub async fn add_addon(
     }
 
     // Fetch manifest
-    let result = safe_get(&state.addon_state.http_client, &manifest_url, None, _MAX_BODY_MANIFEST).await;
+    let result = safe_get(&state.addon_state.http, owner.as_ref(), &manifest_url, None, _MAX_BODY_MANIFEST).await;
     let resp = match result {
         Ok(r) => r,
         Err((s, m)) => return (s, Json(serde_json::json!({"detail": m}))).into_response(),
@@ -997,15 +1058,20 @@ pub async fn song_remote_stream(
         Ok(None) => return envelope::not_found("Song not found").into_response(),
         Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
+    let (file_path, stream_url, _, source, _) = info;
+    // Only the song's own addon can vouch for a loopback stream.
+    let owner = source
+        .strip_prefix("addon:")
+        .and_then(|id| aurora_core::db::queries::get_addon(&conn, id).ok().flatten())
+        .and_then(|addon| addon["base_url"].as_str().and_then(loopback_origin));
     drop(conn);
-    let (file_path, stream_url, _, _, _) = info;
     let url = match (file_path, stream_url) {
         (None, Some(u)) if !u.is_empty() => u,
         _ => return envelope::not_found("No remote stream for this song").into_response(),
     };
 
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    let resp = match safe_get_ranged(&state.addon_state.stream_client, &url, None, u64::MAX, range).await {
+    let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range).await {
         Ok(r) => r,
         Err((s, m)) => return detail(s, m),
     };
@@ -1061,7 +1127,23 @@ pub async fn addon_artwork(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ArtworkParams>,
 ) -> Response {
-    let resp = match safe_get(&state.addon_state.http_client, &params.url, None, _MAX_ARTWORK_BYTES).await {
+    // No addon is named here, so loopback artwork must sit on the origin of
+    // some registered local addon; redirects are held to that same origin.
+    let owner = match loopback_origin(&params.url) {
+        Some(origin) => {
+            let conn = state.conn.lock().await;
+            let addons = match aurora_core::db::queries::list_addons(&conn) {
+                Ok(a) => a,
+                Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            };
+            addons
+                .iter()
+                .filter_map(|a| a["base_url"].as_str().and_then(loopback_origin))
+                .find(|registered| *registered == origin)
+        }
+        None => None,
+    };
+    let resp = match safe_get(&state.addon_state.http, owner.as_ref(), &params.url, None, _MAX_ARTWORK_BYTES).await {
         Ok(r) => r,
         Err((s, m)) => return detail(s, m),
     };
@@ -1120,28 +1202,51 @@ mod tests {
             "https://198.18.1.1/", "https://[2001:db8::1]/", "https://[fc00::1]/",
             "https://[fe80::1]/", "https://240.0.0.1/",
         ] {
-            let e = validate_url_for_ssrf(u).await.unwrap_err();
+            let e = validate_url_for_ssrf(u, None).await.unwrap_err();
             assert_eq!(e.0, StatusCode::BAD_REQUEST, "{u}");
         }
     }
 
     #[tokio::test]
-    async fn bracketed_ipv6_loopback_is_allowed_like_ipv4() {
-        assert!(validate_url_for_ssrf("http://[::1]:8000/manifest.json").await.is_ok());
-        assert!(validate_url_for_ssrf("http://127.0.0.1:8000/").await.is_ok());
-        assert!(validate_url_for_ssrf("http://localhost:8000/").await.is_ok());
-        // other loopback addresses and non-loopback IPv6 over http stay rejected
-        assert!(validate_url_for_ssrf("http://[::2]/").await.is_err());
-        assert!(validate_url_for_ssrf("http://127.0.0.2/").await.is_err());
+    async fn loopback_is_allowed_only_for_the_owning_origin() {
+        for u in ["http://[::1]:8000/manifest.json", "http://127.0.0.1:8000/", "http://localhost:8000/", "https://localhost/"] {
+            let owner = loopback_origin(u).unwrap();
+            assert_eq!(validate_url_for_ssrf(u, Some(&owner)).await, Ok(true), "{u}");
+            assert!(validate_url_for_ssrf(u, None).await.is_err(), "{u}");
+        }
+        let owner = loopback_origin("http://127.0.0.1:8000").unwrap();
+        for u in ["http://127.0.0.1:8001/", "http://localhost:8000/", "http://[::1]:8000/", "http://[::2]/", "http://127.0.0.2:8000/"] {
+            assert!(validate_url_for_ssrf(u, Some(&owner)).await.is_err(), "{u}");
+        }
+    }
+
+    #[tokio::test]
+    async fn redirect_from_remote_to_loopback_is_refused() {
+        let owner = loopback_origin("http://127.0.0.1:8000").unwrap();
+        let target = "http://127.0.0.1:8000/x";
+        assert_eq!(check_hop(target, Some(&owner), None).await, Ok(true));
+        assert_eq!(check_hop(target, Some(&owner), Some(true)).await, Ok(true));
+        assert!(check_hop(target, Some(&owner), Some(false)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_the_loopback_client_resolves_localhost() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://localhost:{}/", listener.local_addr().unwrap().port());
+        drop(listener);
+        let clients = AddonState::new().http;
+        let strict = format!("{:?}", clients.remote.get(&url).send().await.unwrap_err());
+        assert!(strict.contains("SSRF blocked"), "{strict}");
+        // Nothing listens any more, so this fails at connect, not at resolve.
+        let local = format!("{:?}", clients.loopback.get(&url).send().await.unwrap_err());
+        assert!(!local.contains("SSRF blocked"), "{local}");
     }
 
     #[tokio::test]
     async fn resolved_loopback_name_is_rejected_by_vetting() {
         // The vetting step itself has no allow-list: localhost -> 127.0.0.1 is refused.
         assert!(resolve_and_vet("localhost").await.is_err());
-        // The dev allow-list in the URL guard is unchanged.
-        assert!(validate_url_for_ssrf("https://localhost/").await.is_ok());
-        assert!(validate_url_for_ssrf("https://no-such-host.invalid/").await.is_err());
+        assert!(validate_url_for_ssrf("https://no-such-host.invalid/", None).await.is_err());
     }
 
     #[test]
