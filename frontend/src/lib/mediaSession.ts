@@ -2,8 +2,6 @@ export interface MediaSong {
   title: string
   artist?: string | null
   album?: string | null
-  album_art_path?: string | null
-  artwork_url?: string | null
 }
 
 export interface MediaMetadataInit {
@@ -13,18 +11,17 @@ export interface MediaMetadataInit {
   artwork: { src: string }[]
 }
 
-/** Map a song to the fields of navigator.mediaSession.metadata. */
+/** Map a song to the fields of navigator.mediaSession.metadata. The OS reads
+ *  these, so `artworkSrc` must be a URL that carries no token and contacts no
+ *  third party (a blob: URL); the song's own artwork fields are never used. */
 export function songToMediaMetadata(
   song: MediaSong,
-  albumArtUrl: (path: string) => string,
+  artworkSrc: string | null = null,
 ): MediaMetadataInit {
-  const src = song.album_art_path
-    ? albumArtUrl(song.album_art_path)
-    : song.artwork_url ?? null
   return {
     title: song.title,
     artist: song.artist ?? "",
     album: song.album ?? "",
-    artwork: src ? [{ src }] : [],
+    artwork: artworkSrc ? [{ src: artworkSrc }] : [],
   }
 }

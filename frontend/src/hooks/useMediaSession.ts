@@ -2,6 +2,7 @@ import { useEffect } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { getAuroraToken, getBaseUrl } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
+import { artworkProxyUrl } from "@/lib/remoteArtwork"
 import { requestSeek } from "@/lib/seekBridge"
 
 /** Same rule as the PlayerBar previous button: past 3 s restart, otherwise go back. */
@@ -22,24 +23,26 @@ export function useMediaSession(): void {
       return
     }
     // Metadata is handed to the OS (MPRIS/D-Bus, SMTC), where any local
-    // process can read it, so artwork never carries the sidecar token: local
-    // art is fetched with the token in a header and passed as a blob: URL.
+    // process can read it, so artwork never carries the sidecar token or a
+    // remote URL: it is fetched from the sidecar (remote art through its proxy)
+    // with the token in a header and passed as a blob: URL.
+    ms.metadata = new MediaMetadata(songToMediaMetadata(currentSong))
     const artPath = currentSong.album_art_path
-    ms.metadata = new MediaMetadata(
-      songToMediaMetadata(artPath ? { ...currentSong, album_art_path: null } : currentSong, () => ""),
-    )
-    if (!artPath) return
+    const artUrl = artPath
+      ? `${getBaseUrl()}/api/album-art/${encodeURIComponent(artPath)}`
+      : artworkProxyUrl(currentSong.artwork_url)
+    if (!artUrl) return
     let objectUrl: string | null = null
     let cancelled = false
     const token = getAuroraToken()
-    fetch(`${getBaseUrl()}/api/album-art/${encodeURIComponent(artPath)}`, {
+    fetch(artUrl, {
       headers: token ? { "X-Aurora-Token": token } : {},
     })
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
         if (!blob || cancelled) return
         objectUrl = URL.createObjectURL(blob)
-        ms.metadata = new MediaMetadata(songToMediaMetadata(currentSong, () => objectUrl ?? ""))
+        ms.metadata = new MediaMetadata(songToMediaMetadata(currentSong, objectUrl))
       })
       .catch(() => { /* artwork is optional */ })
     return () => {
