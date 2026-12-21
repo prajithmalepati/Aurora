@@ -85,9 +85,16 @@ export class CompositeEngine implements PlaybackEngine {
     failed?.off("play")
     failed?.unload()
     this.start(this.createWeb(), false)
+    this.loadInner(source)
+    if (this.wantPlay) this.inner!.play()
+  }
+
+  /** Load with the volume in effect before any sound: the web engine has
+   *  nothing to set it on until load() has run, so it is applied again after. */
+  private loadInner(source: PlaybackSource): void {
     this.inner!.setVolume(this.volume)
     this.inner!.load(source)
-    if (this.wantPlay) this.inner!.play()
+    this.inner!.setVolume(this.volume)
   }
 
   private start(engine: PlaybackEngine, native: boolean): void {
@@ -105,8 +112,7 @@ export class CompositeEngine implements PlaybackEngine {
     this.wantPlay = false
     const native = wantsNative(source)
     this.start(native ? this.createNative() : this.createWeb(), native)
-    this.inner!.setVolume(this.volume)
-    this.inner!.load(source)
+    this.loadInner(source)
   }
 
   play(): void {

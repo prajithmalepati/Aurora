@@ -203,3 +203,39 @@ describe("CompositeEngine fallback", () => {
     expect(onPlay).not.toHaveBeenCalled()
   })
 })
+
+/** Like the web engine: there is nothing to set a volume on until load(). */
+class NoVolumeBeforeLoad extends Fake {
+  constructor() {
+    super("web")
+    this.setVolume = vi.fn((v: number) => {
+      if (!this.calls.includes("load")) return
+      this.calls.push(`volume ${v}`)
+      this.vol = v
+    })
+  }
+}
+
+describe("CompositeEngine volume with an engine that ignores it before load", () => {
+  it("has the volume in place after load, before play", () => {
+    useSettingsStore.setState({ audioEngine: "web" })
+    const engine = new NoVolumeBeforeLoad()
+    const e = new CompositeEngine(() => engine)
+    e.setVolume(0.2)
+    e.load(local)
+    e.play()
+    expect(engine.calls).toEqual(["load", "volume 0.2", "play"])
+  })
+
+  it("has the volume in place on the web engine after a native fallback", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const web = new NoVolumeBeforeLoad()
+    const native = new Fake("native")
+    const e = new CompositeEngine(() => web, () => native)
+    e.setVolume(0.3)
+    e.load(local)
+    e.play()
+    native.fire("loaderror", "bad")
+    expect(web.calls).toEqual(["load", "volume 0.3", "play"])
+  })
+})
