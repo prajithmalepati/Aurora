@@ -3,7 +3,8 @@
 //! Versions 1–5 match backend/app/database.py (the retired Python reference).
 //! Version 6 is Rust-only: a v6 database is not readable by v2.0.0 or by the
 //! Python backend. Before upgrading a v1–v5 file, `open_and_migrate` writes a
-//! `<db>.pre-v6.bak` copy, which is the way back.
+//! `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if that name is taken), which is
+//! the way back.
 
 pub mod history;
 pub mod lyrics;
@@ -15,20 +16,64 @@ pub mod tag_io;
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Where the one-time copy of a pre-v6 database is written.
+/// Where the one-time copy of a pre-v6 database is written. When that name is
+/// taken by a file that is not a usable backup, `.pre-v6.2.bak`,
+/// `.pre-v6.3.bak`, … are used instead.
 pub fn pre_v6_backup_path(db_path: &Path) -> PathBuf {
+    numbered_backup_path(db_path, 1)
+}
+
+fn numbered_backup_path(db_path: &Path, n: u32) -> PathBuf {
     let mut name = db_path.file_name().unwrap_or_default().to_os_string();
-    name.push(".pre-v6.bak");
+    if n == 1 {
+        name.push(".pre-v6.bak");
+    } else {
+        name.push(format!(".pre-v6.{n}.bak"));
+    }
     db_path.with_file_name(name)
 }
 
+/// Upper bound on backup names, so a broken directory cannot loop forever.
+const MAX_BACKUPS: u32 = 1000;
+
+/// An existing file counts as this database's backup only when it is a sound,
+/// non-empty pre-v6 database at least as new as the database and its WAL.
+fn is_current_backup(bak: &Path, db_path: &Path) -> bool {
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // Empty files are skipped unopened: they include another process's
+    // reservation, which Windows could not rename over while it is open.
+    if !std::fs::metadata(bak).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return false;
+    }
+    let (Some(bak_time), Some(db_time)) = (modified(bak), modified(db_path)) else {
+        return false;
+    };
+    let mut wal = db_path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let wal = PathBuf::from(wal);
+    // Merely reading a WAL database creates an empty -wal, which holds no data.
+    let wal_is_newer = std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0)
+        && modified(&wal).is_none_or(|t| t > bak_time);
+    if db_time > bak_time || wal_is_newer {
+        return false;
+    }
+    let check = || -> rusqlite::Result<bool> {
+        let conn =
+            Connection::open_with_flags(bak, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let objects: i64 =
+            conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
+        let health: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
+        Ok(version < 6 && objects > 0 && health == "ok")
+    };
+    check().unwrap_or(false)
+}
+
 /// Before the first v6 open of an existing older database (v1–v5, or an
-/// unversioned file that already has tables), copy it with `VACUUM INTO`
-/// (consistent under WAL, unlike a file copy). The copy is written to a
-/// temporary name and renamed into place only when complete, so a file under
-/// the final name is always a finished backup; when one exists the step is
-/// skipped. A failed backup aborts the open: no backup, no migration.
+/// unversioned file that already has tables), make sure a backup of it exists.
+/// A failed backup aborts the open: no backup, no migration.
 fn backup_before_v6(conn: &Connection, db_path: &Path) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let needs_backup = match version {
@@ -40,34 +85,80 @@ fn backup_before_v6(conn: &Connection, db_path: &Path) -> Result<()> {
         }
         _ => false,
     };
-    if !needs_backup {
-        return Ok(());
+    if needs_backup {
+        write_pre_v6_backup(conn, db_path)?;
     }
-    let bak = pre_v6_backup_path(db_path);
-    if bak.is_file() {
-        return Ok(());
-    }
-    let mut tmp = bak.clone().into_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
+    Ok(())
+}
+
+/// Reuse a current backup, or write a new one with `VACUUM INTO` (consistent
+/// under WAL, unlike a file copy). Existing files are never overwritten or
+/// removed. The copy is built under a per-process temporary name, and the final
+/// name is reserved with `create_new` before the rename, so no hard links are
+/// needed and nothing is clobbered.
+fn write_pre_v6_backup(conn: &Connection, db_path: &Path) -> Result<()> {
+    static ATTEMPT: AtomicU32 = AtomicU32::new(0);
+
+    let first = pre_v6_backup_path(db_path);
     let fail = |what: &str| {
         format!(
             "could not write the pre-upgrade backup {} ({what}) — the database was not upgraded",
-            bak.display()
+            first.display()
         )
     };
-    if tmp.is_file() {
-        std::fs::remove_file(&tmp).with_context(|| fail("removing a partial earlier attempt"))?;
-    }
-    let target = tmp.to_str().with_context(|| fail("path is not valid UTF-8"))?;
-    if let Err(e) = conn.execute("VACUUM INTO ?1", [target]) {
-        if tmp.is_file() {
-            let _ = std::fs::remove_file(&tmp);
+
+    let mut n = 1;
+    loop {
+        let bak = numbered_backup_path(db_path, n);
+        if bak.symlink_metadata().is_err() {
+            break;
         }
-        return Err(anyhow::Error::from(e).context(fail("copy failed")));
+        if is_current_backup(&bak, db_path) {
+            return Ok(());
+        }
+        n += 1;
+        anyhow::ensure!(n <= MAX_BACKUPS, fail("no free backup name"));
     }
-    std::fs::rename(&tmp, &bak).with_context(|| fail("rename failed"))?;
-    Ok(())
+
+    let mut tmp = first.clone().into_os_string();
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        ATTEMPT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = PathBuf::from(tmp);
+    // Only a dead process that had our id can have left this behind.
+    let _ = std::fs::remove_file(&tmp);
+
+    let publish = || -> Result<()> {
+        let target = tmp.to_str().with_context(|| fail("path is not valid UTF-8"))?;
+        conn.execute("VACUUM INTO ?1", [target])
+            .with_context(|| fail("copy failed"))?;
+        let copied: i64 = Connection::open(&tmp)
+            .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)))
+            .with_context(|| fail("the copy is unreadable"))?;
+        if copied >= 6 {
+            // Another process migrated first; this copy is not a backup.
+            return Ok(());
+        }
+        for n in n..=MAX_BACKUPS {
+            let bak = numbered_backup_path(db_path, n);
+            match std::fs::File::options().write(true).create_new(true).open(&bak) {
+                Ok(reservation) => drop(reservation),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).with_context(|| fail("reserving the name failed")),
+            }
+            return std::fs::rename(&tmp, &bak)
+                .inspect_err(|_| {
+                    let _ = std::fs::remove_file(&bak);
+                })
+                .with_context(|| fail("rename failed"));
+        }
+        anyhow::bail!(fail("no free backup name"))
+    };
+    let result = publish();
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,

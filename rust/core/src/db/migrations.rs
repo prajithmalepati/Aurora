@@ -966,16 +966,159 @@ mod tests {
             .unwrap();
     }
 
+    /// A db name so long that the backup is writable nowhere: the database
+    /// and its -wal fit in 255 bytes, the temporary backup name does not.
+    fn v5_file_unbackupable(dir: &std::path::Path) -> std::path::PathBuf {
+        let short = v5_file(dir);
+        let long = dir.join(format!("{}.db", "a".repeat(240)));
+        std::fs::rename(short, &long).unwrap();
+        long
+    }
+
+    fn backup_name(db_path: &std::path::Path, n: u32) -> std::path::PathBuf {
+        let mut name = db_path.as_os_str().to_os_string();
+        name.push(if n == 1 { ".pre-v6.bak".to_string() } else { format!(".pre-v6.{n}.bak") });
+        name.into()
+    }
+
+    fn assert_good_v5_backup(path: &std::path::Path) {
+        let b = Connection::open(path).unwrap();
+        assert_eq!(user_version(&b), 5, "{}", path.display());
+        assert_eq!(count(&b, "songs"), 1, "{}", path.display());
+    }
+
+    /// A real v5 backup of `db_path`, at `bak`.
+    fn copy_v5(db_path: &std::path::Path, bak: &std::path::Path) {
+        Connection::open(db_path)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [bak.to_str().unwrap()])
+            .unwrap();
+    }
+
+    fn set_mtime(path: &std::path::Path, t: std::time::SystemTime) {
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+    }
+
+    fn dir_names(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Open `db_path` (v5) with `existing` already under the backup name: the
+    /// file must be left alone and a good backup written beside it.
+    fn assert_rejected_backup(db_path: &std::path::Path) {
+        let bak = backup_name(db_path, 1);
+        let before = std::fs::read(&bak).unwrap();
+        let conn = crate::db::open_and_migrate(db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        assert_eq!(std::fs::read(&bak).unwrap(), before, "existing file must be untouched");
+        assert_good_v5_backup(&backup_name(db_path, 2));
+    }
+
+    #[test]
+    fn test_backup_rejects_an_empty_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        std::fs::write(backup_name(&db_path, 1), b"").unwrap();
+        assert_rejected_backup(&db_path);
+    }
+
+    #[test]
+    fn test_backup_rejects_a_corrupt_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        std::fs::write(backup_name(&db_path, 1), b"earlier backup, but not a database").unwrap();
+        assert_rejected_backup(&db_path);
+    }
+
+    #[test]
+    fn test_backup_rejects_an_existing_v6_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        drop(crate::db::open_and_migrate(&backup_name(&db_path, 1)).unwrap());
+        assert_rejected_backup(&db_path);
+    }
+
+    #[test]
+    fn test_backup_rejects_a_stale_valid_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let bak = backup_name(&db_path, 1);
+        copy_v5(&db_path, &bak);
+        set_mtime(&bak, std::time::SystemTime::now() - std::time::Duration::from_secs(3600));
+        assert_rejected_backup(&db_path);
+    }
+
+    #[test]
+    fn test_backup_reuses_a_fresh_valid_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let bak = backup_name(&db_path, 1);
+        copy_v5(&db_path, &bak);
+        set_mtime(&bak, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        let before = std::fs::read(&bak).unwrap();
+
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 6);
+        assert_eq!(std::fs::read(&bak).unwrap(), before);
+        assert!(!backup_name(&db_path, 2).exists(), "a good backup is not duplicated");
+    }
+
+    #[test]
+    fn test_two_connections_racing_publish_only_v5_backups() {
+        for _ in 0..25 {
+            let tmp = tempfile::tempdir().unwrap();
+            let db_path = v5_file(tmp.path());
+            let gate = std::sync::Barrier::new(2);
+            let results: Vec<bool> = std::thread::scope(|s| {
+                let run = || {
+                    gate.wait();
+                    crate::db::open_and_migrate(&db_path).is_ok()
+                };
+                let (a, b) = (s.spawn(run), s.spawn(run));
+                vec![a.join().unwrap(), b.join().unwrap()]
+            });
+            assert!(results.contains(&true));
+            let baks: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.contains(".pre-v6")).collect();
+            assert!(!baks.is_empty());
+            for name in baks {
+                assert!(name.ends_with(".bak"), "leftover {name}");
+                assert_good_v5_backup(&tmp.path().join(name));
+            }
+        }
+    }
+
+    /// The database was migrated between the version check and the copy: the
+    /// v6 copy must not be published.
+    #[test]
+    fn test_copy_of_an_already_migrated_database_is_discarded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, CURRENT_VERSION).unwrap();
+
+        crate::db::write_pre_v6_backup(&conn, &db_path).unwrap();
+        assert!(!dir_names(tmp.path()).iter().any(|n| n.contains(".pre-v6")));
+    }
+
     #[test]
     fn test_backup_failure_aborts_without_migrating() {
         let tmp = tempfile::tempdir().unwrap();
-        let db_path = v5_file(tmp.path());
-        // A directory where the backup file should go makes VACUUM INTO fail
-        std::fs::create_dir(crate::db::pre_v6_backup_path(&db_path)).unwrap();
+        let db_path = v5_file_unbackupable(tmp.path());
 
-        let err = crate::db::open_and_migrate(&db_path)
-            .expect_err("open must fail when the backup cannot be written");
-        assert!(err.to_string().contains("backup"), "unexpected error: {err:#}");
+        for _ in 0..2 {
+            let err = crate::db::open_and_migrate(&db_path)
+                .expect_err("open must fail when the backup cannot be written");
+            assert!(err.to_string().contains("backup"), "unexpected error: {err:#}");
+            assert!(
+                !dir_names(tmp.path()).iter().any(|n| n.contains(".pre-v6")),
+                "a failed backup must leave nothing behind"
+            );
+        }
 
         let conn = Connection::open(&db_path).unwrap();
         assert_eq!(user_version(&conn), 5, "DB must not be migrated without a backup");
@@ -985,54 +1128,18 @@ mod tests {
         assert_eq!(pc, 7);
     }
 
+    /// A partial temp file from an interrupted backup is never published.
     #[test]
-    fn test_existing_backup_is_kept() {
+    fn test_leftover_partial_backup_temp_is_ignored() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v5_file(tmp.path());
-        let bak = crate::db::pre_v6_backup_path(&db_path);
-        std::fs::write(&bak, b"earlier backup").unwrap();
-
-        let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
-        assert_eq!(std::fs::read(&bak).unwrap(), b"earlier backup");
-    }
-
-    /// Review H1: a failed backup must never leave a file under the final
-    /// backup name, so a retry (the shell restarts the sidecar) cannot skip it.
-    #[test]
-    fn test_failed_backup_leaves_no_backup_and_retry_still_refuses() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = v5_file(tmp.path());
-        let bak = crate::db::pre_v6_backup_path(&db_path);
-        // The temporary target is unusable, so VACUUM INTO fails
-        let mut tmp_target = bak.clone().into_os_string();
-        tmp_target.push(".tmp");
-        std::fs::create_dir(&tmp_target).unwrap();
-
-        assert!(crate::db::open_and_migrate(&db_path).is_err());
-        assert!(!bak.exists(), "no file may appear under the final backup name");
-        assert!(crate::db::open_and_migrate(&db_path).is_err(), "a retry must refuse again");
-        let conn = Connection::open(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 5);
-    }
-
-    /// Review H1: a leftover partial temp file from an interrupted backup is
-    /// replaced, and the finished backup is a complete v5 database.
-    #[test]
-    fn test_leftover_partial_backup_temp_is_replaced() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = v5_file(tmp.path());
-        let bak = crate::db::pre_v6_backup_path(&db_path);
-        let mut tmp_target = bak.clone().into_os_string();
+        let mut tmp_target = backup_name(&db_path, 1).into_os_string();
         tmp_target.push(".tmp");
         std::fs::write(&tmp_target, b"partial garbage").unwrap();
 
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
         assert_eq!(user_version(&conn), 6);
-        let b = Connection::open(&bak).unwrap();
-        assert_eq!(user_version(&b), 5);
-        assert_eq!(count(&b, "songs"), 1);
-        assert!(!std::path::Path::new(&tmp_target).exists());
+        assert_good_v5_backup(&backup_name(&db_path, 1));
     }
 
     /// Review M1: a pre-versioning database (user_version 0) that already
