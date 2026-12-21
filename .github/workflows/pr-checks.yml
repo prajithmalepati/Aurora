@@ -73,6 +73,10 @@ jobs:
         with:
           workspaces: rust
 
+      # The lyrics tests encode short audio files with ffmpeg
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run tests
         run: cargo test --workspace
         working-directory: rust
