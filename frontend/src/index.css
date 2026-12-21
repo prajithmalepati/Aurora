@@ -4,14 +4,15 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
-@import "@fontsource-variable/fraunces";
+@import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource-variable/fraunces/full-italic.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-sans: 'Geist Variable', system-ui, sans-serif;
     --font-heading: var(--font-sans);
-    --font-display: 'Fraunces', ui-serif, Georgia, serif;
+    --font-display: 'Fraunces Variable', 'Fraunces', ui-serif, Georgia, serif;
 
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
@@ -233,7 +234,7 @@
    opsz pushes toward display weight at large sizes; SOFT adds curvature warmth;
    WONK=0 keeps shapes composed (=1 would flip into playful mode). */
 .font-display {
-  font-family: 'Fraunces', ui-serif, Georgia, serif;
+  font-family: 'Fraunces Variable', 'Fraunces', ui-serif, Georgia, serif;
   font-weight: 600;
   letter-spacing: -0.03em;
   font-optical-sizing: auto;
@@ -241,7 +242,7 @@
 }
 
 .font-display-subtitle {
-  font-family: 'Fraunces', ui-serif, Georgia, serif;
+  font-family: 'Fraunces Variable', 'Fraunces', ui-serif, Georgia, serif;
   font-weight: 500;
   letter-spacing: -0.02em;
   font-optical-sizing: auto;
@@ -251,7 +252,7 @@
 /* Emotional italic — used for quiet copy like "Nothing playing" / empty states.
    Italic Fraunces is soft and editorial, pairs with Geist body without clashing. */
 .font-display-italic {
-  font-family: 'Fraunces', ui-serif, Georgia, serif;
+  font-family: 'Fraunces Variable', 'Fraunces', ui-serif, Georgia, serif;
   font-weight: 500;
   font-style: italic;
   letter-spacing: -0.01em;
