@@ -1313,28 +1313,12 @@ pre, code {
   position: relative;
   isolation: isolate;
   background: var(--aurora-gradient);
-  color: #060709;
+  color: var(--aurora-text);
   box-shadow:
     0 0 28px -6px rgba(94, 234, 212, 0.30),
     0 0 28px -6px rgba(167, 139, 250, 0.20),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: box-shadow 200ms ease, transform 100ms ease, background 150ms ease;
-}
-.mix-jam-primary::before {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  z-index: -1;
-  border-radius: inherit;
-  background: radial-gradient(
-    closest-side,
-    var(--aurora-accent-interactive) 0%,
-    var(--aurora-accent-interactive-glow) 55%,
-    transparent 100%
-  );
-  filter: blur(var(--aurora-backlight-blur));
-  opacity: var(--aurora-backlight-rest);
-  transition: opacity 200ms ease;
 }
 .mix-jam-primary:not(:disabled):hover {
   box-shadow:
@@ -1343,15 +1327,8 @@ pre, code {
     inset 0 1px 0 rgba(255, 255, 255, 0.10);
   transform: scale(1.02);
 }
-.mix-jam-primary:not(:disabled):hover::before {
-  opacity: var(--aurora-backlight-hover);
-}
 .mix-jam-primary:not(:disabled):active {
   transform: scale(0.97);
-}
-.mix-jam-primary:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 /* ============================================================
@@ -1413,10 +1390,6 @@ pre, code {
     0 0 var(--aurora-button-glow-hover) calc(-1 * var(--aurora-button-glow-spread-hover))
       var(--aurora-accent-interactive-glow);
 }
-.mix-float-search:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
 
 /* Jam inside the float zone — Direction C Frosted Lens, ~48px */
 .mix-float-jam {
@@ -1429,29 +1402,13 @@ pre, code {
   position: relative;
   isolation: isolate;
   background: var(--aurora-gradient);
-  color: #060709;
+  color: var(--aurora-text);
   cursor: pointer;
   box-shadow:
     0 0 28px -6px rgba(94, 234, 212, 0.30),
     0 0 28px -6px rgba(167, 139, 250, 0.20),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: box-shadow 200ms ease, transform 100ms ease, background 150ms ease;
-}
-.mix-float-jam::before {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  z-index: -1;
-  border-radius: inherit;
-  background: radial-gradient(
-    closest-side,
-    var(--aurora-accent-interactive) 0%,
-    var(--aurora-accent-interactive-glow) 55%,
-    transparent 100%
-  );
-  filter: blur(var(--aurora-backlight-blur));
-  opacity: var(--aurora-backlight-rest);
-  transition: opacity 200ms ease;
 }
 .mix-float-jam:not(:disabled):hover {
   box-shadow:
@@ -1460,15 +1417,22 @@ pre, code {
     inset 0 1px 0 rgba(255, 255, 255, 0.10);
   transform: scale(1.02);
 }
-.mix-float-jam:not(:disabled):hover::before {
-  opacity: var(--aurora-backlight-hover);
-}
 .mix-float-jam:not(:disabled):active {
   transform: scale(0.97);
 }
+
+/* Disabled and loading Mix actions: flat and quiet, but still readable. */
+.mix-btn-search:disabled,
+.mix-jam-primary:disabled,
+.mix-float-search:disabled,
 .mix-float-jam:disabled {
-  opacity: 0.55;
+  background: var(--aurora-surface);
+  box-shadow: inset 0 0 0 1px var(--aurora-rim);
+  color: var(--aurora-text-secondary);
   cursor: not-allowed;
+}
+.mix-btn-search:disabled::before {
+  opacity: 0;
 }
 
 /* ============================================================
