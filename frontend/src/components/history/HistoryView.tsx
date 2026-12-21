@@ -75,7 +75,7 @@ export function HistoryView() {
         <p className="text-[13px] text-[var(--aurora-danger)]">{error}</p>
       ) : entries.length === 0 && !loading ? (
         <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
-          <HistoryIcon className="h-8 w-8 text-[var(--aurora-text-tertiary)] opacity-40" strokeWidth={1.5} />
+          <HistoryIcon className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
           <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
             Songs you listen to will appear here
           </p>

@@ -404,7 +404,7 @@ export function QueryBuilder() {
       <div className="mt-5">
         {!hasSearched ? (
           <div className="py-16 text-center">
-            <SlidersHorizontal className="h-8 w-8 mx-auto mb-4 text-[var(--aurora-text-tertiary)] opacity-50" />
+            <SlidersHorizontal className="h-8 w-8 mx-auto mb-4 text-[var(--aurora-text-tertiary)]" />
             <p className="text-[15px] text-[var(--aurora-text-tertiary)]">
               Build a query above
             </p>

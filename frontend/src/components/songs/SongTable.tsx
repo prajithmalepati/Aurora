@@ -1001,7 +1001,7 @@ export function SongTable({
           />
         </table>
         <div className="py-20 flex flex-col items-center justify-center gap-3">
-          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)] opacity-40" />
+          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
           <p className="font-display-italic text-[22px] text-[var(--aurora-text-tertiary)]">
             {emptyTitle}
           </p>

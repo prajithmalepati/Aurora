@@ -52,7 +52,7 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
 function EmptyState({ online, onOpenSettings }: { online: boolean; onOpenSettings: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center py-20 gap-3 px-5">
-      <MicVocal className="h-8 w-8 text-[var(--aurora-text-tertiary)] opacity-40" />
+      <MicVocal className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
       <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
         No lyrics found for this song
       </p>

@@ -314,7 +314,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             <div className="flex-1 overflow-y-auto">
               {queue.length === 0 && queueHistory.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-3">
-                  <ListMusic className="h-8 w-8 text-[var(--aurora-text-tertiary)] opacity-40" />
+                  <ListMusic className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
                   <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
                     Queue is empty
                   </p>
@@ -437,7 +437,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             {recentHistory.map((song, i) => (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--aurora-surface-hover)] transition-colors cursor-pointer opacity-60 hover:opacity-100 active:bg-white/[0.03]"
+                                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--aurora-surface-hover)] transition-colors cursor-pointer active:bg-white/[0.03]"
                                 onClick={() => playSong(song, queue)}
                               >
                                 <span className="text-[10px] text-[var(--aurora-text-tertiary)] tabular-nums w-5 text-right flex-shrink-0">
