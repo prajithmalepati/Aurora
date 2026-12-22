@@ -73,17 +73,14 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
-export function lookedMessage({ imported, copies, known }: Looked, name: string): string {
-  if (imported) return `${songs(imported)} added from ${name}`
+/** What a look found; `before` songs had come along with the folder already. */
+export function lookedMessage({ imported, newSongs, moved, copies, known }: Looked, name: string, before = 0): string {
+  const found = before + moved
+  if (found) return `${songs(found)} found again in ${name}${newSongs ? `, ${newSongs.toLocaleString()} added` : ""}`
+  if (newSongs) return `${songs(newSongs)} added from ${name}`
+  if (imported) return `${songs(imported)} read again in ${name}`
   if (!copies || known) return `Nothing new in ${name}`
   return copies === 1 ? `The song in ${name} is already in your library` : `The ${songs(copies)} in ${name} are already in your library`
-}
-
-/** After a folder was chosen again; `before` songs came along with it before the look. */
-export function foundMessage(before: number, looked: Looked, name: string): string {
-  const found = before + looked.moved
-  if (!found) return lookedMessage(looked, name)
-  return `${songs(found)} found again in ${name}${looked.newSongs ? `, ${looked.newSongs.toLocaleString()} added` : ""}`
 }
 
 export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } {
@@ -94,6 +91,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const [songOpen, setSongOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const stops = useRef(new Map<number, AbortController>())
+  const moving = useRef(false)
   const listFile = useRef<HTMLInputElement>(null)
   const tagFile = useTagFile()
 
@@ -116,7 +114,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
 
   const forget = (id: number) => setLooks((all) => Object.fromEntries(Object.entries(all).filter(([k]) => Number(k) !== id)))
 
-  const lookNow = async (id: number, path: string, say = lookedMessage) => {
+  const lookNow = async (id: number, path: string, before = 0) => {
     stops.current.get(id)?.abort()
     const stop = new AbortController()
     stops.current.set(id, stop)
@@ -128,7 +126,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
         libraryChanged()
         void useSongStore.getState().refetchSongs()
       }
-      toast.success(say(result, nameOf(path)))
+      toast.success(lookedMessage(result, nameOf(path), before))
     } catch (e) {
       if (!stop.signal.aborted) toast.error(e instanceof Error ? e.message : "The folder could not be read")
     } finally {
@@ -174,7 +172,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       const { open } = await import("@tauri-apps/plugin-dialog")
       path = ((await open({ directory: true })) as string | null) ?? undefined
     }
-    if (!path?.trim()) return
+    if (!path?.trim() || moving.current) return
+    moving.current = true
     let now: { id: number; folder_path: string; moved: number }
     try {
       now = (await api.put<ApiResponse<typeof now>>(`/watch/${old.id}`, { path: path.trim() })).data
@@ -188,6 +187,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       )
       void refresh()
       return
+    } finally {
+      moving.current = false
     }
     setChoosing(null)
     if (now.moved) {
@@ -195,7 +196,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       void useSongStore.getState().refetchSongs()
     }
     await refresh()
-    void lookNow(now.id, now.folder_path, (looked, name) => foundMessage(now.moved, looked, name))
+    void lookNow(now.id, now.folder_path, now.moved)
   }
 
   const importList = async (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -12,7 +12,7 @@ const nothing = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0 }
 describe("what a look into a folder says", () => {
   it("counts the songs it added", async () => {
     const { lookedMessage } = await load()
-    expect(lookedMessage({ ...nothing, imported: 2, copies: 1 }, "New disk")).toBe("2 songs added from New disk")
+    expect(lookedMessage({ ...nothing, imported: 2, newSongs: 2, copies: 1 }, "New disk")).toBe("2 songs added from New disk")
   })
 
   it("says that a folder of copies holds songs the library has", async () => {
@@ -31,20 +31,26 @@ describe("what a look into a folder says", () => {
 
 describe("what is said once a folder is where it was chosen to be", () => {
   it("counts the songs found again, and the new ones if there are any", async () => {
-    const { foundMessage } = await load()
-    expect(foundMessage(4, { ...nothing, known: 4 }, "Renamed disk")).toBe("4 songs found again in Renamed disk")
-    expect(foundMessage(4, { ...nothing, imported: 2, newSongs: 2, known: 4 }, "Renamed disk")).toBe("4 songs found again in Renamed disk, 2 added")
+    const { lookedMessage } = await load()
+    expect(lookedMessage({ ...nothing, known: 4 }, "Renamed disk", 4)).toBe("4 songs found again in Renamed disk")
+    expect(lookedMessage({ ...nothing, imported: 2, newSongs: 2, known: 4 }, "Renamed disk", 4)).toBe("4 songs found again in Renamed disk, 2 added")
   })
 
   it("counts those the look found again itself, and does not take a reread file for a new one", async () => {
-    const { foundMessage } = await load()
-    expect(foundMessage(3, { ...nothing, imported: 4, moved: 1 }, "Renamed disk")).toBe("4 songs found again in Renamed disk")
+    const { lookedMessage } = await load()
+    expect(lookedMessage({ ...nothing, imported: 4, moved: 1 }, "Renamed disk", 3)).toBe("4 songs found again in Renamed disk")
+  })
+
+  it("does not call a song that only changed its place or its tags an added one", async () => {
+    const { lookedMessage } = await load()
+    expect(lookedMessage({ ...nothing, imported: 2, moved: 2 }, "New disk")).toBe("2 songs found again in New disk")
+    expect(lookedMessage({ ...nothing, imported: 1, known: 3 }, "New disk")).toBe("1 song read again in New disk")
   })
 
   it("says what the look found when no song was found again", async () => {
-    const { foundMessage } = await load()
-    expect(foundMessage(0, { ...nothing, imported: 2, newSongs: 2 }, "Other")).toBe("2 songs added from Other")
-    expect(foundMessage(0, nothing, "Other")).toBe("Nothing new in Other")
+    const { lookedMessage } = await load()
+    expect(lookedMessage({ ...nothing, imported: 2, newSongs: 2 }, "Other", 0)).toBe("2 songs added from Other")
+    expect(lookedMessage(nothing, "Other", 0)).toBe("Nothing new in Other")
   })
 })
 
