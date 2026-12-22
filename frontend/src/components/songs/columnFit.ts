@@ -2,7 +2,7 @@
 import type { ColumnId } from "./columns"
 
 const STAYS: ColumnId[] = ["index", "title", "duration"]
-const FIRST_OUT: ColumnId[] = ["type", "album", "artist", "tags"]
+const FIRST_OUT: ColumnId[] = ["tags", "type", "album", "artist"]
 
 /** The ids to leave out so that `columns`, in the order shown, fit into `room` px. After FIRST_OUT they go
     from the right. */

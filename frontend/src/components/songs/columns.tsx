@@ -92,7 +92,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     fixed: true,
     sortable: "title",
     defaultWidth: 300,
-    minWidth: 200,
+    minWidth: 240,
     cellClassName: "px-4 py-2",
     render: (song, ctx) => (
       <>
