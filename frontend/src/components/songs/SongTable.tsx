@@ -1,32 +1,19 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
-import { createPortal } from "react-dom"
 import { useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
-import { usePlaylistStore } from "@/stores/playlistStore"
-import { useTagStore } from "@/stores/tagStore"
+import { songsTarget } from "@/components/menu/targets"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
 import type { Song } from "@/types"
 import { SongRow } from "./SongRow"
 import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import { Input } from "@/components/ui/input"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { toast } from "@/lib/toast"
-import { api } from "@/lib/api"
 import { formatDuration } from "@/lib/utils"
-import { EditSongDialog } from "@/components/songs/EditSongDialog"
-import { TagEditor } from "@/components/tags/TagEditor"
 import { ColumnPicker } from "./ColumnPicker"
 import { AlbumArt } from "./AlbumArt"
-import { Music, ChevronUp, ChevronDown, AlertTriangle, RefreshCw, ListPlus, Tag as TagIcon, X, Trash2, Pencil, Scissors } from "lucide-react"
+import { Music, ChevronUp, ChevronDown, AlertTriangle, RefreshCw } from "lucide-react"
 import {
   DndContext,
   type DndContextProps,
@@ -140,13 +127,6 @@ function Draggable({ when, overlay, children, ...handlers }: DndContextProps & {
   )
 }
 
-/** Moves a menu opened near the bottom up until all of it is on screen. */
-const keepOnScreen = (menu: HTMLDivElement | null) => {
-  if (!menu) return
-  const lowest = window.innerHeight - menu.offsetHeight - 8
-  if (menu.offsetTop > lowest) menu.style.top = `${Math.max(8, lowest)}px`
-}
-
 function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, onResize, columnWidths }: TableHeaderProps) {
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
 
@@ -234,204 +214,6 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
         })}
       </tr>
     </thead>
-  )
-}
-
-// ── BulkTagDialog ──
-
-interface BulkTagDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  songIds: number[]
-  onComplete: () => void
-}
-
-function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialogProps) {
-  const [inputValue, setInputValue] = useState("")
-  const inputRef = useRef<HTMLInputElement>(null)
-  const allTags = useTagStore((s) => s.tags)
-  const fetchTags = useTagStore((s) => s.fetchTags)
-
-  useEffect(() => {
-    if (open) {
-      fetchTags()
-      setTimeout(() => inputRef.current?.focus(), 100)
-    }
-  }, [open, fetchTags])
-
-  const filteredTags = allTags.filter(
-    (t) => !inputValue || t.name.toLowerCase().includes(inputValue.toLowerCase())
-  )
-
-  const handleAddTag = async (name: string) => {
-    const trimmed = name.trim().toLowerCase()
-    if (!trimmed) return
-    try {
-      await Promise.all(songIds.map(id => api.post(`/songs/${id}/tags`, { tag_names: [trimmed] })))
-      await fetchTags()
-      await useSongStore.getState().refetchSongs()
-      setInputValue("")
-      toast.success(`Tag "${trimmed}" added to ${songIds.length} song${songIds.length === 1 ? "" : "s"}`)
-      onComplete()
-    } catch {
-      toast.error("Failed to add tag")
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="sec-title">
-            Tag selected songs
-          </DialogTitle>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            {songIds.length} song{songIds.length === 1 ? "" : "s"} selected
-          </p>
-        </DialogHeader>
-
-        <div className="space-y-4 pt-2">
-          <div>
-            <p className="text-[13px] font-medium mb-2.5">Add tag</p>
-            <Input
-              ref={inputRef}
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault()
-                  handleAddTag(inputValue)
-                }
-              }}
-              placeholder="Type and press Enter..."
-            />
-          </div>
-
-          {filteredTags.length > 0 && (
-            <div
-              className="max-h-[180px] overflow-y-auto rounded-md"
-              style={{
-                boxShadow: "inset 0 0 0 1px var(--hair)",
-                background: "var(--fill-soft)",
-              }}
-            >
-              {filteredTags.map((tag) => (
-                <button
-                  key={tag.id}
-                  type="button"
-                  onClick={() => handleAddTag(tag.name)}
-                  className="w-full px-3 py-2 text-[13px] text-[var(--text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between"
-                >
-                  <span>{tag.name}</span>
-                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-                    {tag.song_count}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// ── AddToPlaylistDialog ──
-
-interface AddToPlaylistDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  songIds: number[]
-  onComplete: () => void
-}
-
-function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToPlaylistDialogProps) {
-  const [searchValue, setSearchValue] = useState("")
-  const searchRef = useRef<HTMLInputElement>(null)
-  const playlists = usePlaylistStore((s) => s.playlists)
-  const fetchPlaylists = usePlaylistStore((s) => s.fetchPlaylists)
-  const addSongToPlaylist = usePlaylistStore((s) => s.addSongToPlaylist)
-
-  useEffect(() => {
-    if (open) {
-      fetchPlaylists()
-      setTimeout(() => searchRef.current?.focus(), 100)
-    }
-  }, [open, fetchPlaylists])
-
-  const filtered = playlists.filter(
-    (p) => !searchValue || p.name.toLowerCase().includes(searchValue.toLowerCase())
-  )
-
-  const handleAdd = async (playlistId: number, playlistName: string) => {
-    try {
-      for (const songId of songIds) {
-        await addSongToPlaylist(playlistId, songId)
-      }
-      toast.success(`${songIds.length} song${songIds.length === 1 ? "" : "s"} added to "${playlistName}"`)
-      onOpenChange(false)
-      onComplete()
-    } catch {
-      toast.error("Failed to add songs to playlist")
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="sec-title">
-            Add to playlist
-          </DialogTitle>
-          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            {songIds.length} song{songIds.length === 1 ? "" : "s"}
-          </p>
-        </DialogHeader>
-
-        <div className="space-y-4 pt-2">
-          <div>
-            <Input
-              ref={searchRef}
-              value={searchValue}
-              onChange={(e) => setSearchValue(e.target.value)}
-              placeholder="Search playlists..."
-            />
-          </div>
-
-          {filtered.length > 0 ? (
-            <div
-              className="max-h-[240px] overflow-y-auto rounded-md"
-              style={{
-                boxShadow: "inset 0 0 0 1px var(--hair)",
-                background: "var(--fill-soft)",
-              }}
-            >
-              {filtered.map((playlist) => (
-                <button
-                  key={playlist.id}
-                  type="button"
-                  onClick={() => handleAdd(playlist.id, playlist.name)}
-                  className="w-full px-3 py-2.5 text-[13px] text-[var(--text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center gap-2.5"
-                >
-                  <span
-                    className="w-[6px] h-[6px] rounded-sm flex-shrink-0"
-                    style={{ backgroundColor: "var(--night-lit)" }}
-                  />
-                  <span className="flex-1 text-left truncate">{playlist.name}</span>
-                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-                    {playlist.song_count} song{playlist.song_count === 1 ? "" : "s"}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[13px] text-[var(--text-3)] text-center py-4">
-              No playlists found
-            </p>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
   )
 }
 
@@ -552,9 +334,6 @@ export function SongTable({
   const hasMore = disableInfiniteScroll ? false : storeHasMore
 
   const playSong = usePlayerStore((s) => s.playSong)
-  const addToQueue = usePlayerStore((s) => s.addToQueue)
-  const deleteSong = useSongStore((s) => s.deleteSong)
-  const allTags = useTagStore((s) => s.tags)
 
   // Multi-select state
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
@@ -626,21 +405,6 @@ export function SongTable({
     setColumnWidth(columnContext, id, Math.min(width, widthOf(getColumn(id)) + free))
   }
 
-  // Context menu state (lifted from SongRow — selection-aware)
-  const [contextMenu, setContextMenu] = useState<{
-    x: number; y: number; song: Song; songIndex: number
-  } | null>(null)
-  const [contextTagSearch, setContextTagSearch] = useState("")
-
-  // Bulk dialog state
-  const [bulkTagDialogOpen, setBulkTagDialogOpen] = useState(false)
-  const [addToPlaylistDialogOpen, setAddToPlaylistDialogOpen] = useState(false)
-  // what was right-clicked, kept for the dialog after the menu has closed
-  const [playlistTargets, setPlaylistTargets] = useState<number[]>([])
-  // Single-song edit dialog state (for right-click Edit Song / Edit Tags)
-  const [contextEditSong, setContextEditSong] = useState<Song | null>(null)
-  const [contextTagSong, setContextTagSong] = useState<Song | null>(null)
-
   // Only clear selection when songs are replaced (first ID changes), not when appended
   const firstId = songs[0]?.id ?? null
   const [seenFirstId, setSeenFirstId] = useState(firstId)
@@ -707,98 +471,29 @@ export function SongTable({
     lastSelectedIndexRef.current = index
   }, [songs, selectMode])
 
-  const selectedIdsArray = useMemo(() => Array.from(selectedIds), [selectedIds])
-
-  // Determine if right-clicked song is part of the current selection
-  const contextTargets = useMemo((): Song[] => {
-    if (!contextMenu) return []
-    // If the right-clicked song is in a multi-selection, act on all selected
-    if (selectedIds.size > 1 && selectedIds.has(contextMenu.song.id)) {
-      return songs.filter((s) => selectedIds.has(s.id))
-    }
-    // Otherwise act on the single clicked song only
-    return [contextMenu.song]
-  }, [contextMenu, selectedIds, songs])
-
-  const handleContextMenuEvent = useCallback((e: React.MouseEvent, song: Song, songIndex: number) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const x = Math.min(e.clientX, window.innerWidth - 220)
-    const y = e.clientY
-    setContextMenu({ x, y, song, songIndex })
-    setContextTagSearch("")
-  }, [])
-
-  const closeContextMenu = useCallback(() => {
-    setContextMenu(null)
-    setContextTagSearch("")
-  }, [])
-
   /** After an action on `ids`: a selection it was about is done with, any other stays. */
-  const releaseSelection = useCallback((ids: number[]) => {
+  const releaseSelection = (ids: number[]) => {
     setSelectedIds((prev) => {
       if (!ids.some((id) => prev.has(id))) return prev
       lastSelectedIndexRef.current = null
       return new Set()
     })
-  }, [])
+  }
 
-  // Context menu actions (operate on contextTargets)
-  const ctxPlayNow = useCallback(() => {
-    const targets = contextTargets.filter(isPlayable)
-    if (targets.length === 0) { toast.error("No playable files"); return }
-    playSong(targets[0], targets.length > 1 ? targets : songs)
-    closeContextMenu()
-  }, [contextTargets, songs, playSong, closeContextMenu])
-
-  const ctxPlayNext = useCallback(() => {
-    const targets = contextTargets.filter(isPlayable)
-    if (targets.length === 0) { toast.error("No playable files"); return }
-    // Insert in reverse so the first selected song ends up first in queue
-    for (const s of [...targets].reverse()) usePlayerStore.getState().playNext(s)
-    toast.success(`${targets.length === 1 ? `"${targets[0].title}" will play next` : `${targets.length} songs queued next`}`)
-    closeContextMenu()
-  }, [contextTargets, closeContextMenu])
-
-  const ctxAddToQueue = useCallback(() => {
-    const targets = contextTargets.filter(isPlayable)
-    if (targets.length === 0) { toast.error("No playable files"); return }
-    for (const s of targets) addToQueue(s)
-    toast.success(`${targets.length} song${targets.length === 1 ? "" : "s"} added to queue`)
-    closeContextMenu()
-  }, [contextTargets, addToQueue, closeContextMenu])
-
-  const ctxDelete = useCallback(async () => {
-    const targets = [...contextTargets]
-    closeContextMenu()
-    for (const s of targets) {
-      try { await deleteSong(s.id) } catch { toast.error(`Failed to delete "${s.title}"`) }
-    }
-    if (targets.length > 0) toast.success(`${targets.length} song${targets.length === 1 ? "" : "s"} deleted`)
-    releaseSelection(targets.map((s) => s.id))
-  }, [contextTargets, closeContextMenu, deleteSong, releaseSelection])
-
-  const ctxAddTag = useCallback(async (tagName: string) => {
-    const trimmed = tagName.trim().toLowerCase()
-    if (!trimmed) return
-    const ids = contextTargets.map((s) => s.id)
-    try {
-      await Promise.all(ids.map((id) => api.post(`/songs/${id}/tags`, { tag_names: [trimmed] })))
-      await useTagStore.getState().fetchTags()
-      await useSongStore.getState().refetchSongs()
-      toast.success(`Tag "${trimmed}" added to ${ids.length} song${ids.length === 1 ? "" : "s"}`)
-    } catch {
-      toast.error("Failed to add tag")
-    }
-    closeContextMenu()
-  }, [contextTargets, closeContextMenu])
-
-  const ctxRemoveFromPlaylist = useCallback(async () => {
-    if (!onRemoveFromPlaylist) return
-    const targets = [...contextTargets]
-    closeContextMenu()
-    for (const s of targets) onRemoveFromPlaylist(s)
-  }, [contextTargets, onRemoveFromPlaylist, closeContextMenu])
+  /** What a row's menu is about: the selection when the row is in it, else the row's song. */
+  const menuTarget = (song: Song, index: number) => {
+    const several = selectedIds.size > 1 && selectedIds.has(song.id)
+    const targets = several ? songs.filter((s) => selectedIds.has(s.id)) : [song]
+    let play: (() => void) | undefined
+    if (!several && isPlayable(song)) play = onPlay ? () => onPlay(song, index) : () => playSong(song, songs)
+    return songsTarget(targets, {
+      onAlbumPage: columnContext === "album",
+      play,
+      removeFromPlaylist: onRemoveFromPlaylist && ((list) => list.forEach(onRemoveFromPlaylist)),
+      trim: onTrim && (() => onTrim(song.id)),
+      done: () => releaseSelection(targets.map((s) => s.id)),
+    })
+  }
 
   function handleColumnSort(field: SortField) {
     if (onSortChange) {
@@ -1124,9 +819,9 @@ export function SongTable({
                     index={virtualRow.index}
                     visibleColumns={visibleColumns}
                     onPlay={onPlay}
-                    isSelected={selectedIds.has(song.id) || contextMenu?.song.id === song.id}
+                    isSelected={selectedIds.has(song.id)}
                     onToggleSelect={(shiftKey, metaKey) => toggleSelectOne(song.id, shiftKey, metaKey)}
-                    onContextMenu={(e) => handleContextMenuEvent(e, song, virtualRow.index)}
+                    menuTarget={() => menuTarget(song, virtualRow.index)}
                     selectMode={selectMode}
                     onPlayNext={() => usePlayerStore.getState().playNext(song)}
                     onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
@@ -1190,200 +885,6 @@ export function SongTable({
         </div>
       </div>
 
-      <BulkTagDialog
-        open={bulkTagDialogOpen}
-        onOpenChange={setBulkTagDialogOpen}
-        songIds={selectedIdsArray}
-        onComplete={() => { setSelectedIds(new Set()); lastSelectedIndexRef.current = null }}
-      />
-
-      <AddToPlaylistDialog
-        open={addToPlaylistDialogOpen}
-        onOpenChange={setAddToPlaylistDialogOpen}
-        songIds={playlistTargets}
-        onComplete={() => releaseSelection(playlistTargets)}
-      />
-
-      {/* ── Selection-aware context menu (lifted from SongRow) ── */}
-      {contextMenu && createPortal(
-        <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={closeContextMenu}
-            onContextMenu={(e) => { e.preventDefault(); closeContextMenu() }}
-          />
-          <div
-            ref={keepOnScreen}
-            className="menu fixed z-50 min-w-[200px] max-w-[260px] py-1.5 max-h-[calc(100vh-16px)] overflow-y-auto"
-            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          >
-            {/* Header: selection count */}
-            {selectedIds.size > 1 && selectedIds.has(contextMenu.song.id) && (
-              <div className="px-3.5 py-1.5 border-b border-[var(--hair)] mb-1">
-                <span className="text-[13px] font-medium text-[var(--text-2)] tabular-nums">
-                  {selectedIds.size} songs
-                </span>
-              </div>
-            )}
-
-            {/* Play Now */}
-            <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={ctxPlayNow}
-            >
-              <span className="w-4 h-4 flex items-center justify-center text-[var(--night-lit)]">▶</span>
-              Play Now
-            </button>
-
-            {/* Play Next */}
-            <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={ctxPlayNext}
-            >
-              <span className="w-4 h-4 flex items-center justify-center text-[var(--text-2)]">↳</span>
-              Play Next
-            </button>
-
-            {/* Add to Queue */}
-            <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={ctxAddToQueue}
-            >
-              <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
-              Add to Queue
-            </button>
-
-            <div className="h-px my-1 bg-[var(--hair)]" />
-
-            {/* Add to Playlist */}
-            <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={() => {
-                setPlaylistTargets(contextTargets.map((s) => s.id))
-                closeContextMenu()
-                setAddToPlaylistDialogOpen(true)
-              }}
-            >
-              <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
-              Add to Playlist
-            </button>
-
-            {/* Add Tag — inline picker */}
-            <div className="px-3.5 py-2">
-              <div className="flex items-center gap-2 mb-1.5">
-                <TagIcon className="h-3.5 w-3.5 text-[var(--text-2)]" />
-                <span className="text-[13px] text-[var(--text)]">Add Tag</span>
-              </div>
-              <input
-                value={contextTagSearch}
-                onChange={(e) => setContextTagSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
-                    e.preventDefault()
-                    ctxAddTag(contextTagSearch)
-                  }
-                  if (e.key === "Escape") closeContextMenu()
-                }}
-                placeholder="Type and press Enter…"
-                className="w-full text-[13px] px-2.5 py-1.5 rounded-md bg-transparent border border-[var(--hair)] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--night-lit)]"
-                onClick={(e) => e.stopPropagation()}
-                autoFocus
-              />
-              {/* Quick-pick existing tags */}
-              {contextTagSearch === "" && (
-                <div className="mt-1.5 max-h-[100px] overflow-y-auto">
-                  {allTags.slice(0, 8).map((tag) => (
-                    <button
-                      key={tag.id}
-                      className="w-full text-left px-2 py-1 text-[13px] text-[var(--text-2)] hover:bg-[var(--fill-soft)] rounded transition-colors"
-                      onClick={(e) => { e.stopPropagation(); ctxAddTag(tag.name) }}
-                    >
-                      {tag.name}
-                      <span className="ml-1 text-[var(--text-3)] tabular-nums">{tag.song_count}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Remove from Playlist (playlist view only) */}
-            {onRemoveFromPlaylist && (
-              <>
-                <div className="h-px my-1 bg-[var(--hair)]" />
-                <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors text-left"
-                  onClick={ctxRemoveFromPlaylist}
-                >
-                  <X className="h-3.5 w-3.5" />
-                  Remove from Playlist
-                </button>
-              </>
-            )}
-
-            {/* Edit Tags / Edit Song (single-song actions) */}
-            {contextTargets.length === 1 && (
-              <>
-                <div className="h-px my-1 bg-[var(--hair)]" />
-                <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-                  onClick={() => { const song = contextTargets[0]; closeContextMenu(); setContextEditSong(song) }}
-                >
-                  <Pencil className="h-3.5 w-3.5 text-[var(--text-2)]" />
-                  Edit Song
-                </button>
-                <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-                  onClick={() => { const song = contextTargets[0]; closeContextMenu(); setContextTagSong(song) }}
-                >
-                  <TagIcon className="h-3.5 w-3.5 text-[var(--text-2)]" />
-                  Edit Tags
-                </button>
-                {onTrim && (
-                  <button
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-                    onClick={() => { const song = contextTargets[0]; closeContextMenu(); onTrim(song.id) }}
-                  >
-                    <Scissors className="h-3.5 w-3.5 text-[var(--text-2)]" />
-                    Trim
-                  </button>
-                )}
-              </>
-            )}
-
-            {/* Delete */}
-            <div className="h-px my-1 bg-[var(--hair)]" />
-            <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors text-left"
-              onClick={ctxDelete}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Delete
-            </button>
-          </div>
-        </>,
-        document.body,
-      )}
-
-      {/* Edit Song dialog (from right-click context menu) */}
-      {contextEditSong && (
-        <EditSongDialog
-          song={contextEditSong}
-          open={true}
-          onOpenChange={(open) => { if (!open) setContextEditSong(null) }}
-        />
-      )}
-
-      {/* Tag Editor dialog (from right-click context menu) */}
-      {contextTagSong && (
-        <TagEditor
-          songId={contextTagSong.id}
-          songTitle={contextTagSong.title}
-          // the list's own copy, which gets the new tags
-          currentTags={songs.find((s) => s.id === contextTagSong.id)?.tags ?? contextTagSong.tags}
-          open={true}
-          onOpenChange={(open) => { if (!open) setContextTagSong(null) }}
-        />
-      )}
     </div>
   )
 }

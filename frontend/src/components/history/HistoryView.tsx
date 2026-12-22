@@ -10,6 +10,9 @@ import { groupByDay, playTime } from "@/lib/historyGroups"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
 
 const PAGE = 50
@@ -141,14 +144,18 @@ export function HistoryView() {
 function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: HistoryEntry) => void }) {
   const { song } = entry
   const isCurrentlyPlaying = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
+  const target = () => songsTarget([song], { play: () => onPlay(entry) })
+  const menu = menuProps(target)
   return (
     <div
       role="button"
       tabIndex={0}
-      className="group flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
+      className="group has-more flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={() => onPlay(entry)}
+      {...menu}
       onKeyDown={(e) => {
-        if (e.key === "Enter") onPlay(entry)
+        menu.onKeyDown(e)
+        if (e.target === e.currentTarget && e.key === "Enter") onPlay(entry)
       }}
     >
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />
@@ -163,6 +170,7 @@ function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: Histor
       <span className="text-[13px] text-[var(--text-2)] tabular-nums flex-shrink-0 w-11 text-right">
         {playTime(entry.started_at)}
       </span>
+      <MoreButton target={target} label={`More for ${song.title}`} />
     </div>
   )
 }

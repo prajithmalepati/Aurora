@@ -1,4 +1,6 @@
 import { X } from "lucide-react"
+import { menuProps } from "@/components/menu/menuProps"
+import { tagTarget } from "@/components/menu/targets"
 
 interface TagChipProps {
   name: string
@@ -17,8 +19,12 @@ export function TagChip({ name, onRemove, onClick }: TagChipProps) {
     onRemove?.()
   }
 
+  // a chip that can be taken off stands in an editor, which does that itself
+  const menu = onRemove ? {} : menuProps(() => tagTarget(name))
+
   const chipContent = (
     <span
+      {...menu}
       onClick={onClick ? handleClick : undefined}
       title={onClick ? "Filter by this tag" : undefined}
       className={`chip min-w-0 text-[var(--text-2)] ${
