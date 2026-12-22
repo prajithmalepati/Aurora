@@ -1,10 +1,11 @@
 //! Database connection, schema, and migration ladder.
 //!
 //! Versions 1–5 match backend/app/database.py (the retired Python reference).
-//! Version 6 is Rust-only: a v6 database is not readable by v2.0.0 or by the
-//! Python backend. Before upgrading a v1–v5 file, `open_and_migrate` writes a
-//! `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if that name is taken), which is
-//! the way back.
+//! Version 6 on is Rust-only: such a database is not readable by v2.0.0, by the
+//! Python backend or by a build that knows fewer versions. Before upgrading a
+//! v1–v5 file, `open_and_migrate` writes a `<db>.pre-v6.bak` copy, and before
+//! upgrading a v6 file a `<db>.pre-v7.bak` (`.pre-v6.2.bak`, … if the name is
+//! taken), which is the way back.
 
 pub mod history;
 pub mod library_index;
@@ -23,15 +24,21 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// taken by a file that is not a usable backup, `.pre-v6.2.bak`,
 /// `.pre-v6.3.bak`, … are used instead.
 pub fn pre_v6_backup_path(db_path: &Path) -> PathBuf {
-    numbered_backup_path(db_path, 1)
+    numbered_backup_path(db_path, 6, 1)
 }
 
-fn numbered_backup_path(db_path: &Path, n: u32) -> PathBuf {
+/// The same for the one-time copy of a v6 database.
+pub fn pre_v7_backup_path(db_path: &Path) -> PathBuf {
+    numbered_backup_path(db_path, 7, 1)
+}
+
+/// `target` is the first schema version the copy must not have reached.
+fn numbered_backup_path(db_path: &Path, target: i64, n: u32) -> PathBuf {
     let mut name = db_path.file_name().unwrap_or_default().to_os_string();
     if n == 1 {
-        name.push(".pre-v6.bak");
+        name.push(format!(".pre-v{target}.bak"));
     } else {
-        name.push(format!(".pre-v6.{n}.bak"));
+        name.push(format!(".pre-v{target}.{n}.bak"));
     }
     db_path.with_file_name(name)
 }
@@ -40,8 +47,8 @@ fn numbered_backup_path(db_path: &Path, n: u32) -> PathBuf {
 const MAX_BACKUPS: u32 = 1000;
 
 /// An existing file counts as this database's backup only when it is a sound,
-/// non-empty pre-v6 database at least as new as the database and its WAL.
-fn is_current_backup(bak: &Path, db_path: &Path) -> bool {
+/// non-empty older database at least as new as the database and its WAL.
+fn is_current_backup(bak: &Path, db_path: &Path, target: i64) -> bool {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     // Empty files are skipped unopened: they include another process's
     // reservation, which Windows could not rename over while it is open.
@@ -67,27 +74,28 @@ fn is_current_backup(bak: &Path, db_path: &Path) -> bool {
         let objects: i64 =
             conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
         let health: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
-        Ok(version < 6 && objects > 0 && health == "ok")
+        Ok(version < target && objects > 0 && health == "ok")
     };
     check().unwrap_or(false)
 }
 
-/// Before the first v6 open of an existing older database (v1–v5, or an
-/// unversioned file that already has tables), make sure a backup of it exists.
-/// A failed backup aborts the open: no backup, no migration.
-fn backup_before_v6(conn: &Connection, db_path: &Path) -> Result<()> {
+/// Before an existing older database (v1–v6, or an unversioned file that
+/// already has tables) is first upgraded, make sure a backup of it exists. A
+/// failed backup aborts the open: no backup, no migration.
+fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let needs_backup = match version {
-        1..=5 => true,
+    let target = match version {
+        1..=5 => Some(6),
+        6 => Some(7),
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
-            objects > 0
+            (objects > 0).then_some(6)
         }
-        _ => false,
+        _ => None,
     };
-    if needs_backup {
-        write_pre_v6_backup(conn, db_path)?;
+    if let Some(target) = target {
+        write_backup(conn, db_path, target)?;
     }
     Ok(())
 }
@@ -97,10 +105,10 @@ fn backup_before_v6(conn: &Connection, db_path: &Path) -> Result<()> {
 /// removed. The copy is built under a per-process temporary name, and the final
 /// name is reserved with `create_new` before the rename, so no hard links are
 /// needed and nothing is clobbered.
-fn write_pre_v6_backup(conn: &Connection, db_path: &Path) -> Result<()> {
+fn write_backup(conn: &Connection, db_path: &Path, target: i64) -> Result<()> {
     static ATTEMPT: AtomicU32 = AtomicU32::new(0);
 
-    let first = pre_v6_backup_path(db_path);
+    let first = numbered_backup_path(db_path, target, 1);
     let fail = |what: &str| {
         format!(
             "could not write the pre-upgrade backup {} ({what}) — the database was not upgraded",
@@ -110,11 +118,11 @@ fn write_pre_v6_backup(conn: &Connection, db_path: &Path) -> Result<()> {
 
     let mut n = 1;
     loop {
-        let bak = numbered_backup_path(db_path, n);
+        let bak = numbered_backup_path(db_path, target, n);
         if bak.symlink_metadata().is_err() {
             break;
         }
-        if is_current_backup(&bak, db_path) {
+        if is_current_backup(&bak, db_path, target) {
             return Ok(());
         }
         n += 1;
@@ -132,18 +140,18 @@ fn write_pre_v6_backup(conn: &Connection, db_path: &Path) -> Result<()> {
     let _ = std::fs::remove_file(&tmp);
 
     let publish = || -> Result<()> {
-        let target = tmp.to_str().with_context(|| fail("path is not valid UTF-8"))?;
-        conn.execute("VACUUM INTO ?1", [target])
+        let destination = tmp.to_str().with_context(|| fail("path is not valid UTF-8"))?;
+        conn.execute("VACUUM INTO ?1", [destination])
             .with_context(|| fail("copy failed"))?;
         let copied: i64 = Connection::open(&tmp)
             .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)))
             .with_context(|| fail("the copy is unreadable"))?;
-        if copied >= 6 {
+        if copied >= target {
             // Another process migrated first; this copy is not a backup.
             return Ok(());
         }
         for n in n..=MAX_BACKUPS {
-            let bak = numbered_backup_path(db_path, n);
+            let bak = numbered_backup_path(db_path, target, n);
             match std::fs::File::options().write(true).create_new(true).open(&bak) {
                 Ok(reservation) => drop(reservation),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -192,7 +200,7 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
-        backup_before_v6(&conn, db_path)?;
+        backup_before_upgrade(&conn, db_path)?;
     }
 
     // INIT_SQL — create all tables (idempotent via IF NOT EXISTS)
