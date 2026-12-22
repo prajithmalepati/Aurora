@@ -23,7 +23,9 @@ log = "0.4"
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-window-state = "2"
-reqwest = { version = "0.13", features = ["blocking"], default-features = false }
+# "rustls" brings a crypto provider: the updater turns rustls on without one, and
+# then even a plain-http client panics while it is built.
+reqwest = { version = "0.13", features = ["blocking", "rustls"], default-features = false }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 getrandom = "0.4"
