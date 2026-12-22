@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { wallLayout } from "../layout"
+import { albumLayout, wallLayout } from "../layout"
 
 describe("wallLayout", () => {
   it("makes a few covers large and keeps them inside the window", () => {
@@ -23,5 +23,17 @@ describe("wallLayout", () => {
 
   it("copes with nothing to show", () => {
     expect(wallLayout(0, 1440, 900, 190).boxes).toEqual([])
+  })
+})
+
+describe("albumLayout", () => {
+  it("leaves room for two lines under every cover, at any width", () => {
+    for (const width of [320, 868, 1048, 1368, 2300]) {
+      const { boxes, cols, height } = albumLayout(98, width, 900, 90)
+      expect(cols).toBeGreaterThanOrEqual(2)
+      expect(boxes[cols].y - boxes[0].y - boxes[0].size).toBeGreaterThanOrEqual(46)
+      expect(boxes[cols - 1].x + boxes[0].size).toBeLessThanOrEqual(width - 32 + 0.001)
+      expect(height).toBeGreaterThan(boxes[97].y + boxes[97].size + 46)
+    }
   })
 })

@@ -1,372 +1,93 @@
-import { ViewHeader } from "@/components/layout/ViewHeader"
-import { shuffled } from "@/lib/shuffled"
-import { useEffect, useState, useCallback } from "react"
-import type { AlbumInfo, AlbumDetail, ApiResponse, Song } from "@/types"
-import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
-import { api, getBaseUrl, withToken } from "@/lib/api"
-import { SongTable } from "@/components/songs/SongTable"
-import { Skeleton } from "@/components/ui/skeleton"
-import { Disc3, Play, Shuffle, ChevronLeft, Music } from "lucide-react"
-import { CoverImage } from "@/components/ui/CoverImage"
-import { useListWindow } from "@/lib/listWindow"
+/* Albums: a wall of their covers, lit by the sky as in Mix. The cover of the one that is opened goes to stand above its
+   songs, and back to its place on the wall. */
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { CoverWall } from "@/components/wall/CoverWall"
+import type { WallOf } from "@/components/wall/useCoverWall"
+import { api } from "@/lib/api"
+import { coverId, toSceneCover } from "@/night/covers"
+import { albumLayout } from "@/night/layout"
+import { useStage } from "@/night/stage"
+import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { useSongStore } from "@/stores/songStore"
+import type { AlbumInfo, ApiResponse } from "@/types"
+import { AlbumPage } from "./AlbumPage"
+import { albumSong } from "./albumSong"
+import { fetchAlbum } from "./fetchAlbum"
 
-function formatDuration(seconds: number): string {
-  if (!seconds || seconds <= 0) return ""
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = seconds % 60
-  if (h > 0) return `${h}h ${m}m`
-  if (m > 0) return `${m}m ${s}s`
-  return `${s}s`
+/** How far the wall was scrolled: it is there again when coming back. */
+let scrolled = 0
+const memory = { read: () => scrolled, keep: (scroll: number) => void (scrolled = scroll) }
+
+const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
+
+async function playAlbum(name: string) {
+  const playable = (await fetchAlbum(name)).filter(isPlayable)
+  if (playable.length) usePlayerStore.getState().playSong(playable[0], playable)
 }
 
 export function AlbumsView() {
-  const playSong = usePlayerStore((s) => s.playSong)
+  const [albums, setAlbums] = useState<AlbumInfo[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState<number | null>(null)
+  const flat = useStage((s) => s.flat)
 
-  // Albums list state
-  const [albums, setAlbums] = useState<AlbumInfo[]>([])
-  const [albumsLoading, setAlbumsLoading] = useState(true)
-  const [albumsError, setAlbumsError] = useState<string | null>(null)
-
-  // Selected album detail state
-  const [selectedAlbum, setSelectedAlbum] = useState<AlbumDetail | null>(null)
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState<string | null>(null)
-
-  // Fetch albums on mount
   useEffect(() => {
-    api
-      .get<ApiResponse<AlbumInfo[]>>("/albums")
-      .then((res) => {
-        setAlbums(res.data)
-        setAlbumsLoading(false)
-      })
-      .catch((err: Error) => {
-        setAlbumsError(err.message)
-        setAlbumsLoading(false)
-      })
-  }, [])
-
-  // Fetch album detail
-  const fetchAlbumDetail = useCallback((albumName: string) => {
-    setDetailLoading(true)
-    setDetailError(null)
-    const encoded = encodeURIComponent(albumName)
-    api
-      .get<ApiResponse<AlbumDetail>>(`/albums/${encoded}`)
-      .then((res) => {
-        setSelectedAlbum(res.data)
-        setDetailLoading(false)
-      })
-      .catch((err: Error) => {
-        setDetailError(err.message)
-        setDetailLoading(false)
-      })
-  }, [])
-
-  // Play all songs in an album
-  const handlePlayAlbum = useCallback(
-    (albumName: string) => {
-      const encoded = encodeURIComponent(albumName)
-      api
-        .get<ApiResponse<AlbumDetail>>(`/albums/${encoded}`)
-        .then((res) => {
-          const playable = res.data.songs.filter(isPlayable)
-          if (playable.length > 0) {
-            playSong(playable[0], playable)
-          }
-        })
-        .catch(() => {})
-    },
-    [playSong]
-  )
-
-  // Shuffle play album
-  const handleShuffleAlbum = useCallback(
-    (albumName: string) => {
-      const encoded = encodeURIComponent(albumName)
-      api
-        .get<ApiResponse<AlbumDetail>>(`/albums/${encoded}`)
-        .then((res) => {
-          const playable = res.data.songs.filter(isPlayable)
-          if (playable.length > 0) {
-            const mixed = shuffled(playable)
-            playSong(mixed[0], mixed)
-          }
-        })
-        .catch(() => {})
-    },
-    [playSong]
-  )
-
-  // Album detail view
-  if (selectedAlbum) {
-    return (
-      <AlbumDetail
-        album={selectedAlbum}
-        loading={detailLoading}
-        error={detailError}
-        onBack={() => setSelectedAlbum(null)}
-        onPlaySong={playSong}
-      />
+    api.get<ApiResponse<AlbumInfo[]>>("/albums").then(
+      (res) => setAlbums(res.data),
+      (reason: Error) => setError(reason.message),
     )
-  }
+  }, [])
 
-  // Albums grid
-  return (
-    <div className="pb-4">
-      <ViewHeader
-        title="Albums"
-        count={albumsLoading ? undefined : `${albums.length} ${albums.length === 1 ? "album" : "albums"}`}
-      />
+  // "Albums" in the side bar leads back to the wall
+  useEffect(() => useSongStore.subscribe((s, was) => void (s.scrollToTop !== was.scrollToTop && setOpen(null))), [])
 
-      <div className="px-4 md:px-8">
-      {albumsLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-6">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="flex flex-col gap-2">
-              <Skeleton className="aspect-square w-full rounded-lg" />
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-3 w-1/2" />
-            </div>
-          ))}
-        </div>
-      ) : albumsError ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--danger)]">{albumsError}</p>
-        </div>
-      ) : albums.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[14px] text-[var(--text-3)]">
-            No albums yet — add some songs to get started
-          </p>
-        </div>
-      ) : (
-        <AlbumGrid
-          albums={albums}
-          card={(album) => (
-            <AlbumCard
-              key={`${album.album_name}-${album.album_artist}`}
-              album={album}
-              onClick={() => fetchAlbumDetail(album.album_name)}
-              onPlay={() => handlePlayAlbum(album.album_name)}
-              onShuffle={() => handleShuffleAlbum(album.album_name)}
-            />
-          )}
-        />
-      )}
-      </div>
-    </div>
+  const wall = useMemo<WallOf | null>(() => {
+    if (!albums) return null
+    const byId = new Map(albums.map((album) => [coverId(albumSong(album)), album]))
+    return {
+      ids: albums.map((album) => coverId(albumSong(album))),
+      cover: (id) => {
+        const album = byId.get(id)
+        return album && toSceneCover(albumSong(album))
+      },
+      expected: albums.length,
+    }
+  }, [albums])
+  const label = useCallback(
+    (at: number) => {
+      const { album_name: name, album_artist: artist, song_count: count } = albums![at]
+      return { action: `Open ${name} by ${artist}, ${songsOf(count)}`, name, detail: artist }
+    },
+    [albums],
   )
-}
+  const song = useCallback((at: number) => albumSong(albums![at]), [albums])
 
-// ── AlbumGrid ──
-
-const GAP = 24
-/** Name, artist and length under a cover. */
-const CARD_TEXT = 84
-
-/** A big library has hundreds of albums: the grid is drawn a row at a time, near the view only. */
-function AlbumGrid({ albums, card }: { albums: AlbumInfo[]; card: (album: AlbumInfo) => React.ReactNode }) {
-  const [width, setWidth] = useState(0)
-  const [box, setBox] = useState<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!box) return
-    const observer = new ResizeObserver(() => setWidth(box.clientWidth))
-    observer.observe(box)
-    return () => observer.disconnect()
-  }, [box])
-
-  const columns = Math.max(2, Math.floor((width + GAP) / (212 + GAP)))
-  const rowHeight = (width - GAP * (columns - 1)) / columns + CARD_TEXT + GAP
-  const rows = width > 0 ? Math.ceil(albums.length / columns) : 0
-  const { start, before, after, items, virtualizer } = useListWindow({ count: rows, estimateSize: () => rowHeight, getItemKey: (i) => i, overscan: 2 })
-  useEffect(() => virtualizer.measure(), [virtualizer, rowHeight])
+  if (albums && open !== null) return <AlbumPage albums={albums} at={open} onAlbum={setOpen} onBack={() => setOpen(null)} />
 
   return (
-    <div ref={setBox}>
-      <div ref={start}>
-        <div style={{ height: before }} aria-hidden="true" />
-        {items.map(({ index, key }) => (
-          <div
-            key={key}
-            className="grid"
-            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: GAP, height: rowHeight }}
-          >
-            {albums.slice(index * columns, (index + 1) * columns).map(card)}
+    <div className="mix" data-flat={flat || undefined}>
+      <CoverWall
+        named
+        wall={wall}
+        layOut={albumLayout}
+        memory={memory}
+        header={
+          <div className="wall-head">
+            <h1>Albums</h1>
+            {albums && albums.length > 0 && <p>{`${albums.length.toLocaleString()} ${albums.length === 1 ? "album" : "albums"}`}</p>}
           </div>
-        ))}
-        <div style={{ height: after }} aria-hidden="true" />
-      </div>
-    </div>
-  )
-}
-
-// ── AlbumCard ──
-
-interface AlbumCardProps {
-  album: AlbumInfo
-  onClick: () => void
-  onPlay: () => void
-  onShuffle: () => void
-}
-
-function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
-  const [hovered, setHovered] = useState(false)
-  const coverUrl = album.cover_art_path
-    ? withToken(`${getBaseUrl()}/api/album-art/${album.cover_art_path}`)
-    : null
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick() }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      className="group relative flex flex-col text-left cursor-pointer"
-    >
-      {/* Cover art */}
-      <div className="album-cover relative aspect-square w-full overflow-hidden">
-        <CoverImage
-          src={coverUrl}
-          alt={album.album_name}
-          className="h-full w-full object-cover"
-          fallback={
-            <div
-              className="h-full w-full flex items-center justify-center"
-              style={{
-                background: album.dominant_color
-                  ? `color-mix(in oklab, ${album.dominant_color} 25%, var(--panel))`
-                  : "var(--fill-soft)",
-              }}
-            >
-              <Disc3
-                className="h-12 w-12 text-[var(--text-3)]"
-                strokeWidth={1}
-              />
-            </div>
-          }
-        />
-
-        {/* Hover overlay with play/shuffle buttons */}
-        <div
-          className={`absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200 ${
-            hovered ? "opacity-100" : "opacity-0"
-          }`}
-          style={{ background: "rgba(0, 0, 0, 0.5)" }}
-        >
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onPlay()
-            }}
-            className="btn-go btn-icon !h-10 !w-10"
-            title="Play album"
-          >
-            <Play className="h-4 w-4 ml-0.5" fill="currentColor" />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onShuffle()
-            }}
-            className="btn-sec btn-icon !h-10 !w-10 !bg-[var(--panel)]"
-            title="Shuffle album"
-          >
-            <Shuffle className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Info */}
-      <div className="pt-2.5">
-        <p className="text-[13px] font-medium text-[var(--text)] truncate">
-          {album.album_name}
-        </p>
-        <p className="text-[13px] text-[var(--text-2)] truncate mt-0.5">
-          {album.album_artist}
-        </p>
-        <p className="text-[13px] text-[var(--text-3)] tabular-nums mt-1">
-          {album.song_count} {album.song_count === 1 ? "song" : "songs"}
-          {album.total_duration > 0 && (
-            <> · {formatDuration(album.total_duration)}</>
-          )}
-        </p>
-      </div>
-    </div>
-  )
-}
-
-// ── AlbumDetail ──
-
-interface AlbumDetailProps {
-  album: AlbumDetail
-  loading: boolean
-  error: string | null
-  onBack: () => void
-  onPlaySong: (song: Song, queue: Song[]) => void
-}
-
-function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailProps) {
-  const playable = album.songs.filter(isPlayable)
-  const totalDuration = album.songs.reduce((acc, s) => acc + (s.duration ?? 0), 0)
-
-  return (
-    <div className="pb-4">
-      <ViewHeader
-        above={
-          <button onClick={onBack} className="btn-quiet btn-sm -ml-3 mb-2">
-            <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-            Albums
-          </button>
         }
-        title={album.album_name}
-        count={
-          <>
-            {album.songs.length} {album.songs.length === 1 ? "song" : "songs"}
-            {totalDuration > 0 && <> · {formatDuration(totalDuration)}</>}
-          </>
-        }
-        onPlay={playable.length > 0 ? () => onPlaySong(playable[0], playable) : undefined}
-        onShuffle={
-          playable.length > 0
-            ? () => {
-                const mixed = shuffled(playable)
-                onPlaySong(mixed[0], mixed)
-              }
-            : undefined
-        }
+        label={label}
+        song={song}
+        onPress={setOpen}
+        onPlay={(at) => void playAlbum(albums![at].album_name).catch(() => {})}
       />
-
-      <div className="px-4">
-      {loading ? (
-        <div className="space-y-2">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-12 w-full rounded-md" />
-          ))}
+      {(error || albums?.length === 0) && (
+        <div className="mix-nothing">
+          <h2>{error ? "Your albums could not be read." : "No albums yet."}</h2>
+          <p>{error ?? "Add some songs and their albums appear here."}</p>
         </div>
-      ) : error ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--danger)]">{error}</p>
-        </div>
-      ) : (
-        <SongTable
-            columnContext="album"
-          songs={album.songs}
-          loading={false}
-          error={null}
-          onPlay={(song) => onPlaySong(song, album.songs)}
-          showSort={false}
-          disableInfiniteScroll
-        />
       )}
-      </div>
     </div>
   )
 }

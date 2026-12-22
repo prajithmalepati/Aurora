@@ -47,6 +47,8 @@ export interface StageOptions {
 
 /** the ground of one page waits this long for the songs of the next */
 const SHELF_GRACE = 420
+/** ms a wall's covers are held after it has gone */
+const WALL_GRACE = 500
 
 const NO_MINI = { x: 0, y: 0, width: 48, height: 48 }
 
@@ -68,6 +70,7 @@ export class Stage {
   private titleTop = Infinity
   private shelfPlace: ShelfPlace | null = null
   private shelfLeaves: ReturnType<typeof setTimeout> | undefined
+  private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
   private last: SceneFrame | null = null
   private observer: ResizeObserver | null = null
@@ -113,15 +116,19 @@ export class Stage {
   /** `covers` are those to hold, nearest first; only the ones with a box stand on the wall. */
   setWall(covers: SceneCover[], boxes: TargetBox[], head: number, expected = covers.length): void {
     this.wall = { covers, boxes, head, expected }
+    clearTimeout(this.wallLeaves)
     this.pushCovers()
     this.scene?.setBoxes(boxes)
+    // the page before it had covers of its own: nobody else will take them over
+    if (!this.shelf) this.dropShelf()
     this.measure()
   }
 
   clearWall(): void {
     this.wall = null
     this.scene?.setBoxes([])
-    this.pushCovers()
+    // its covers are held until they have faded out
+    this.wallLeaves = setTimeout(() => this.pushCovers(), WALL_GRACE)
     this.measure()
   }
 
@@ -160,7 +167,13 @@ export class Stage {
     clearTimeout(this.shelfLeaves)
     this.shelf = songs && { songs, at }
     if (songs) this.scene?.setShelf(songs, at)
-    else this.shelfLeaves = setTimeout(() => this.scene?.setShelf(null), SHELF_GRACE)
+    else if (this.wall) this.dropShelf()
+    else this.shelfLeaves = setTimeout(() => this.dropShelf(), SHELF_GRACE)
+  }
+
+  private dropShelf(): void {
+    clearTimeout(this.shelfLeaves)
+    this.scene?.setShelf(null)
   }
 
   turnShelf(index: number): void {

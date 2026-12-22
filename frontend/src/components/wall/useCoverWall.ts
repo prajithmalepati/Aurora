@@ -1,15 +1,25 @@
-/* Where the wall's covers stand, which of them are held, and what the stage is told about it. */
+/* Where a wall's covers stand, which of them are held, and what the stage is told about it. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
-import type { LibraryIndex } from "@/mix/index"
-import type { Wall } from "@/mix/model"
-import { useMix } from "@/mix/store"
-import { coverSongOf } from "@/mix/wall"
 import { stage } from "@/night/appStage"
-import { coverId, MAX_COVERS, nearSongs, toSceneCover } from "@/night/covers"
-import { wallLayout, type Box } from "@/night/layout"
+import { coverId, MAX_COVERS, nearSongs } from "@/night/covers"
+import type { Box } from "@/night/layout"
 import type { SceneCover, TargetBox } from "@/night/scene"
 import { chooseWindow, movedFar } from "@/night/window"
 import { usePlayerStore } from "@/stores/playerStore"
+
+/** The covers of a wall, in the order they stand. */
+export interface WallOf {
+  ids: string[]
+  /** also asked for a cover that has just left the wall */
+  cover(id: string): SceneCover | undefined
+  /** how many covers the wall may come to hold */
+  expected: number
+}
+
+export type LayOut = (count: number, width: number, height: number, head: number) => { boxes: Box[]; cols: number; height: number }
+
+/** px between the header and the covers */
+export const SPACE = 12
 
 export interface Frame {
   /** the view, in the window */
@@ -34,7 +44,7 @@ function useFrame(view: RefObject<HTMLElement | null>, head: RefObject<HTMLEleme
         top: box.y,
         width: view.current!.clientWidth,
         height: view.current!.clientHeight,
-        head: head.current!.offsetHeight + 12,
+        head: head.current!.offsetHeight + SPACE,
         pinned: getComputedStyle(head.current!).position === "sticky",
       }
       setFrame((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
@@ -48,17 +58,21 @@ function useFrame(view: RefObject<HTMLElement | null>, head: RefObject<HTMLEleme
   return frame
 }
 
-export function useWall(index: LibraryIndex | null, wall: Wall | null) {
+/** How far the wall was scrolled, kept while it is away. */
+export interface Memory {
+  read(): number
+  keep(scroll: number): void
+}
+
+export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory) {
   const view = useRef<HTMLDivElement>(null)
   const head = useRef<HTMLElement>(null)
   const frame = useFrame(view, head)
   const layout = useMemo(
-    () => (wall && frame ? wallLayout(wall.covers.length, frame.width, frame.height, frame.head) : null),
-    [wall, frame],
+    () => (wall && frame ? layOut(wall.ids.length, frame.width, frame.height, frame.head) : null),
+    [wall, frame, layOut],
   )
-  const ids = useMemo(() => (index && wall ? Array.from(wall.covers, (c) => index.coverKey[c]) : []), [index, wall])
-  const places = useMemo(() => new Map(ids.map((id, at) => [id, at])), [ids])
-  const byName = useMemo(() => new Map(index?.coverKey.map((key, cover) => [key, cover])), [index])
+  const places = useMemo(() => new Map(wall?.ids.map((id, at) => [id, at])), [wall])
   /** the places of the held covers that stand on the wall, in order */
   const [held, setHeld] = useState<number[]>([])
   const last = useRef({ seen: [] as string[], at: 0 })
@@ -66,19 +80,19 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
 
   const choose = useCallback(() => {
     const element = view.current
-    if (!index || !layout || !frame || !element) return
+    if (!wall || !layout || !frame || !element) return
     const scroll = element.scrollTop
     const { queue, queueIndex } = usePlayerStore.getState()
     const near = nearSongs(queue, queueIndex).map(coverId)
-    const chosen = chooseWindow({ ids, boxes: layout.boxes, scroll, height: frame.height, seen: last.current.seen, near })
+    const chosen = chooseWindow({ ids: wall.ids, boxes: layout.boxes, scroll, height: frame.height, seen: last.current.seen, near })
     last.current = { seen: chosen.seen, at: scroll }
     const covers: SceneCover[] = []
     const boxes: TargetBox[] = []
     const stand: number[] = []
     for (const id of chosen.held) {
-      const cover = byName.get(id)
-      if (cover === undefined) continue
-      covers.push(toSceneCover(coverSongOf(index, cover)))
+      const cover = wall.cover(id)
+      if (!cover) continue
+      covers.push(cover)
       const at = places.get(id)
       if (at === undefined) continue
       const box = layout.boxes[at]
@@ -87,9 +101,9 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
     }
     stage.setScroll(scroll)
     const head = frame.pinned ? frame.top + frame.head : 0
-    stage.setWall(covers, boxes, head, Math.min(MAX_COVERS, index.coverKey.length))
+    stage.setWall(covers, boxes, head, Math.min(MAX_COVERS, wall.expected))
     setHeld(stand.sort((a, b) => a - b))
-  }, [index, layout, frame, view, ids, places, byName])
+  }, [wall, layout, frame, view, places])
 
   useLayoutEffect(() => {
     const element = view.current
@@ -97,11 +111,11 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
     // back where it was left; a shorter mix starts at the top
     if (!restored.current) {
       restored.current = true
-      element.scrollTop = useMix.getState().scroll
+      element.scrollTop = memory.read()
     } else if (element.scrollTop > layout.height - frame.height) element.scrollTop = 0
     // eslint-disable-next-line react-hooks/set-state-in-effect -- which covers are held follows from the measured layout
     choose()
-  }, [layout, frame, view, choose])
+  }, [layout, frame, view, choose, memory])
 
   useEffect(
     () => () => {
@@ -113,12 +127,12 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
 
   const onScroll = useCallback(() => {
     const scroll = view.current!.scrollTop
-    useMix.setState({ scroll })
+    memory.keep(scroll)
     stage.setScroll(scroll)
     if (!frame) return
     if (!frame.pinned) stage.measure()
     if (movedFar(scroll, last.current.at, frame.height)) choose()
-  }, [view, frame, choose])
+  }, [view, frame, choose, memory])
 
   /** Scroll until the box stands between the header and the player bar. */
   const reveal = useCallback(
@@ -133,5 +147,5 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
     [frame],
   )
 
-  return { view, head, frame, layout, ids, held, onScroll, reveal }
+  return { view, head, frame, layout, held, onScroll, reveal }
 }

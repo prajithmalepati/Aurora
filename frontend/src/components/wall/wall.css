@@ -1,0 +1,80 @@
+/* What a wall of covers has beyond Mix's: names under the covers, and a Play button on the one under the pointer. */
+.wall-names {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* after the covers have come up from the ground */
+  animation: album-words 0.3s 0.4s ease-out backwards;
+}
+.wall-names > div {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.wall-names p {
+  position: absolute;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 19px;
+  color: #c6c9d2;
+}
+.wall-names b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 620;
+  color: #fff;
+}
+.mix button.wall-play {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  animation: wall-play 0.16s var(--ease);
+}
+@keyframes wall-play {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+.wall-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-height: 60px;
+  padding-top: 8px;
+}
+.wall-head h1 {
+  font-size: clamp(30px, 5vh, 52px);
+  line-height: 1.15;
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+.wall-head p {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+/* the words wait until the cover has flown past them */
+.album-page .shelf-head,
+.album-page .shelf-room + * + * {
+  animation: album-words 0.26s 0.16s ease-out backwards;
+}
+@keyframes album-words {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .album-page .shelf-head,
+  .album-page .shelf-room + * + * {
+    animation: none;
+  }
+  .mix button.wall-play,
+  .wall-names {
+    animation: none;
+  }
+}

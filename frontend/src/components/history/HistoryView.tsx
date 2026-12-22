@@ -1,6 +1,6 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { playHistory } from "@/mix/play"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { History as HistoryIcon } from "lucide-react"
 import { api } from "@/lib/api"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -79,6 +79,9 @@ export function HistoryView() {
   const play = (how: { at?: number; shuffle?: boolean }) =>
     void playHistory(entries.map((e) => e.song), nextBefore, how)
   const playFrom = (entry: HistoryEntry) => play({ at: entries.indexOf(entry) })
+  // the last play stands in front, older ones farther away
+  const songs = useMemo(() => entries.map((e) => e.song), [entries])
+  const places = useMemo(() => new Map(entries.map((e, at) => [e, at])), [entries])
 
   return (
     <div className="pb-4">
@@ -87,6 +90,7 @@ export function HistoryView() {
         count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : undefined}
         onPlay={entries.length > 0 ? () => play({}) : undefined}
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
+        shelf={{ songs, onPlay: (_, at) => play({ at }) }}
       />
 
       <div className="px-4 md:px-6">
@@ -113,7 +117,7 @@ export function HistoryView() {
                   {line.day}
                 </h2>
               ) : (
-                <HistoryRow key={key} entry={line.entry} onPlay={playFrom} />
+                <HistoryRow key={key} entry={line.entry} at={places.get(line.entry)!} onPlay={playFrom} />
               )
             })}
             <div style={{ height: after }} aria-hidden="true" />
@@ -138,13 +142,14 @@ export function HistoryView() {
 }
 
 // Row presentation mirrors the QueuePanel queue row (art, title/artist, tabular times).
-function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: HistoryEntry) => void }) {
+function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; onPlay: (e: HistoryEntry) => void }) {
   const { song } = entry
   const isCurrentlyPlaying = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
   return (
     <div
       role="button"
       tabIndex={0}
+      data-at={at}
       className="group flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={() => onPlay(entry)}
       onKeyDown={(e) => {

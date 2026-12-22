@@ -1,5 +1,6 @@
 /* What the wall needs to know about its covers, taken from the index. */
 import type { CoverSong } from "@/night/covers"
+import type { Label } from "@/components/wall/CoverWall"
 import { displayArtist } from "@/lib/displayArtist"
 import type { LibraryIndex } from "./index"
 import type { Wall } from "./model"
@@ -19,13 +20,6 @@ export function coverSongOf(index: LibraryIndex, cover: number): CoverSong & { y
     source: c.source[row] ?? "local",
     year: c.year[row],
   }
-}
-
-export interface Label {
-  /** what a screen reader says of the button */
-  action: string
-  name: string
-  detail: string
 }
 
 export function labelOf(index: LibraryIndex, wall: Wall, at: number): Label {

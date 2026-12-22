@@ -53,8 +53,8 @@
 }
 .shelf-small {
   position: absolute;
-  left: 32px;
-  top: 14px;
+  left: 0;
+  top: calc(50% - 20px);
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -62,9 +62,12 @@
   opacity: var(--fold);
 }
 /* the title keeps its room; the search field gives way first, then the count */
-.shelf-title {
+.shelf-name {
+  position: relative;
   flex: 1 0 auto;
   max-width: 62%;
+}
+.shelf-title {
   display: flex;
   align-items: baseline;
   gap: 14px;
@@ -126,8 +129,9 @@
     gap: 8px 14px;
     padding: 8px 16px;
   }
-  .shelf-title {
+  .shelf-name {
     flex-basis: 100%;
+    max-width: 100%;
   }
 }
 /* too low for covers and a list */

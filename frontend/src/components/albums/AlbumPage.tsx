@@ -1,0 +1,94 @@
+/* One album: its cover above, its songs below. */
+import { useEffect, useMemo, useState } from "react"
+import { ChevronLeft, Music } from "lucide-react"
+import { ViewHeader } from "@/components/layout/ViewHeader"
+import { openWith } from "@/components/shelf/openWith"
+import { SongTable } from "@/components/songs/SongTable"
+import { Skeleton } from "@/components/ui/skeleton"
+import { shuffled } from "@/lib/shuffled"
+import { duration } from "@/mix/wall"
+import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import type { AlbumInfo, Song } from "@/types"
+import { fetchAlbum } from "./fetchAlbum"
+
+interface AlbumPageProps {
+  albums: AlbumInfo[]
+  at: number
+  onAlbum: (at: number) => void
+  onBack: () => void
+}
+
+export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
+  const album = albums[at]
+  const [read, setRead] = useState<{ name: string; songs: Song[]; error: string | null } | null>(null)
+  const playSong = usePlayerStore((s) => s.playSong)
+
+  useEffect(() => {
+    let over = false
+    const name = album.album_name
+    fetchAlbum(name).then(
+      (songs) => !over && setRead({ name, songs, error: null }),
+      (reason: Error) => !over && setRead({ name, songs: [], error: reason.message }),
+    )
+    return () => {
+      over = true
+    }
+  }, [album])
+
+  const here = read?.name === album.album_name ? read : null
+  const songs = useMemo(() => here?.songs ?? [], [here])
+  const playable = useMemo(() => songs.filter(isPlayable), [songs])
+  const playAll = (list: Song[]) => playSong(list[0], list)
+
+  return (
+    <div className="album-page pb-4">
+      <ViewHeader
+        above={
+          <button onClick={onBack} className="btn-quiet btn-sm -ml-3">
+            <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+            Albums
+          </button>
+        }
+        title={album.album_name}
+        count={`${album.album_artist}, ${album.song_count} ${album.song_count === 1 ? "song" : "songs"}, ${duration(album.total_duration)}`}
+        onPlay={playable.length ? () => playAll(playable) : undefined}
+        onShuffle={playable.length ? () => playAll(shuffled(playable)) : undefined}
+        shelf={{
+          albums,
+          at,
+          onAlbum,
+          onOpen: () => {
+            const current = usePlayerStore.getState().currentSong
+            const on = current && playable.find((s) => s.id === current.id)
+            if (!on && playable.length) playAll(playable)
+            if (on || playable.length) openWith((on ?? playable[0]).id)
+          },
+        }}
+      />
+      <div className="px-4">
+        {here?.error ? (
+          <div className="flex flex-col items-center justify-center py-16 gap-3">
+            <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+            <p className="text-[13px] text-[var(--danger)]">{here.error}</p>
+          </div>
+        ) : here ? (
+          <SongTable
+            columnContext="album"
+            songs={songs}
+            loading={false}
+            error={null}
+            onPlay={(song) => playSong(song, songs)}
+            showSort={false}
+            disableInfiniteScroll
+          />
+        ) : (
+          <div className="space-y-2" aria-hidden="true">
+            {Array.from({ length: Math.min(8, album.song_count) }, (_, i) => (
+              <Skeleton key={i} className="h-12 w-full rounded-md" />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

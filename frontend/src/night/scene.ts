@@ -383,11 +383,19 @@ export class Scene {
   /** the place as it is now: it follows sideways moves softly, and scrolling at once */
   private stands: ShelfPlace | null = null
   private rolledUp = 0
+  private shelfWanted = false
+  /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
+   *  the window. */
+  private flight: { id: string; x: number; y: number; size: number } | null = null
+  /** where the covers of a wall stood when it went, and when that was */
+  private left = { at: -1e4, boxes: new Map<string, { x: number; y: number; size: number }>() }
+  private hoverAt = 0
   /** where the words under the current cover begin, and the lowest line it may stand on, on its way there */
   private titleAt = Infinity
   private clear: number | null = null
   /** the song page was opened from the shelf: its covers are the ones that walk */
-  private walks = false
+  /** the song page grows out of the shelf: its whole row of covers, or only the one in front */
+  private walks: "row" | "front" | false = false
   private keys: [KeyLight, KeyLight] = [
     { p: [0, 0], c: DARK, i: 0 },
     { p: [0, 0], c: DARK, i: 0 },
@@ -476,6 +484,7 @@ export class Scene {
 
   /** Where each cover of the mix goes. A cover without a box leaves the wall. */
   setBoxes(boxes: TargetBox[]): void {
+    if (!boxes.length && this.sleeves.some((e) => e.tv)) this.leaveWall()
     for (const e of this.sleeves) e.tv = 0
     for (const box of boxes) {
       const e = this.byId.get(box.id)
@@ -515,6 +524,13 @@ export class Scene {
   }
 
   setScroll(y: number): void {
+    // a wall that has gone fades out where it was seen
+    if (!this.sleeves.some((e) => e.tv)) {
+      for (const e of this.sleeves) {
+        e.y += y - this.scroll
+        e.ty += y - this.scroll
+      }
+    }
     this.scroll = y
     this.touch()
   }
@@ -591,16 +607,17 @@ export class Scene {
     if (on && !was) {
       // the page has this song and shows its covers: walk to them. The shelf turns to the song on the way
       const at = this.shelfInSight ? shelf.find(this.queue[this.index]?.id ?? -1) : -1
-      if (this.now.v < 0.02) this.walks = at >= 0 && this.sameAround(at)
-      if (this.walks && at >= 0) {
+      if (this.now.v < 0.02) this.walks = this.wayTo(at)
+      if (this.walks === "front") slide.v = slide.t
+      if (this.walks === "row") {
         shelf.turn(at)
         slide.v = slide.t + (shelf.slide.v - shelf.slide.t)
         slide.s = shelf.slide.s
       }
     } else if (!on && was && this.shelfInSight) {
       const at = shelf.find(this.queue[this.index]?.id ?? -1)
-      this.walks = at >= 0 && this.sameAround(at)
-      if (this.walks) shelf.turn(at)
+      this.walks = this.wayTo(at)
+      if (this.walks === "row") shelf.turn(at)
     }
     this.now.t = on ? 1 : 0
     this.hover = null
@@ -609,15 +626,50 @@ export class Scene {
 
   /** The songs of a page that stand above its list, or none. */
   setShelf(songs: ShelfSongs | null, at = 0): void {
+    const arrives = this.land.t < 0.5
+    // nothing of another page is in sight any more: these covers do not turn in, they are there
+    if (songs && this.land.v < 0.02) this.shelf.empty()
     if (songs) this.shelf.fill(songs, at)
-    this.land.t = songs?.length ? 1 : 0
+    this.shelfWanted = !!songs?.length
+    this.settle()
     if (!songs) this.walks = false
+    this.sendCover(arrives)
     this.wake()
+  }
+
+  /** Remember where the covers in sight stand: the next page may want to fetch one from there. */
+  private leaveWall(): void {
+    this.left = { at: this.host.now(), boxes: new Map() }
+    for (const e of this.sleeves) {
+      const y = e.y - this.scroll
+      if (e.tv && e.v > 0.3 && y + e.z > 0 && y < this.height) this.left.boxes.set(e.cover.id, { x: e.x + e.z / 2, y: y + e.z / 2, size: e.z })
+    }
+  }
+
+  /** The front cover of a page that comes flies there from the wall it stood on, and back when the page goes. */
+  private sendCover(arrives: boolean): void {
+    const id = this.shelf.front?.id
+    if (this.reduced || this.mode === "off" || this.now.t > 0.5 || id === undefined) return
+    if (!arrives && this.land.t < 0.5) {
+      const e = this.byId.get(id)
+      if (e?.tv && this.rolledUp < this.place.foot) this.flight = { id, x: 0, y: 0, size: 0 }
+    } else if (arrives && this.land.t > 0.5) {
+      const from = this.host.now() - this.left.at < 700 && this.left.boxes.get(id)
+      if (!from) return
+      this.flight = { id, ...from }
+      this.shelf.showFront()
+    }
   }
 
   setShelfPlace(place: ShelfPlace): void {
     this.place = place
+    this.settle()
     this.wake()
+  }
+
+  /** In a low window a page has no room for covers: then it is a page without them. */
+  private settle(): void {
+    this.land.t = this.shelfWanted && this.place.size >= 1 ? 1 : 0
   }
 
   /** Where the words under the current cover begin, in px from the top: the cover stands above them. */
@@ -645,6 +697,15 @@ export class Scene {
     return this.land.t > 0.5 && this.rolledUp < this.place.foot
   }
 
+  /** How the song page can be walked into when the page's list has its song at `at`. */
+  private wayTo(at: number): "row" | "front" | false {
+    if (at >= 0 && this.sameAround(at)) return "row"
+    const front = this.shelf.front
+    const { cover } = this.sleeveAt(this.index)
+    const same = front && (front.id === cover.id || (front.heroUrl !== null && front.heroUrl === cover.heroUrl))
+    return this.shelfInSight && same ? "front" : false
+  }
+
   /** Around the current song the queue goes on as the page's list does. */
   private sameAround(at: number): boolean {
     for (let d = -1; d <= 3; d++) {
@@ -669,7 +730,9 @@ export class Scene {
   setPointer({ x, y, overWall, hover, tilt }: Pointer): void {
     this.cursor = [x, y]
     this.hoverIn = overWall
-    this.hover = (hover !== null && this.byId.get(hover)) || null
+    const over = (hover !== null && this.byId.get(hover)) || null
+    if (over !== this.hover) this.hoverAt = this.host.now()
+    this.hover = over
     if (this.hover) this.tilt = tilt
     this.touch()
   }
@@ -1025,13 +1088,13 @@ export class Scene {
       ) {
         moving = true
       }
-      if (e.v < 0.01 || !e.ready || e === this.hover || e === current || e.i >= this.room.layers) continue
+      if (e.v < 0.01 || !e.ready || e === this.hover || e === current || e.i >= this.room.layers || this.flying(e.cover)) continue
       if (e.y + e.z < top || e.y > bottom) continue
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, 0, ((e.i * 37) % 100) / 100], n++ * 8)
     }
     // the current cover and the one under the pointer are drawn last, on top
     for (const e of new Set([current, this.hover])) {
-      if (e && e.v > 0.01 && e.ready && e.i < this.room.layers) {
+      if (e && e.v > 0.01 && e.ready && e.i < this.room.layers && !this.flying(e.cover)) {
         const glow = e === current ? 0.35 + 0.65 * this.power.v : 0
         this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, glow, 0.5], n++ * 8)
       }
@@ -1051,9 +1114,12 @@ export class Scene {
     if (!this.stands || this.land.v < 0.02) this.stands = { ...place }
     const { stands } = this
     const glide = this.reduced ? 1 : 1 - Math.exp(-dt / 0.14)
-    stands.x = lerp(stands.x, place.x, glide)
-    stands.size = lerp(stands.size, place.size, glide)
-    stands.foot = lerp(stands.foot, place.foot, glide)
+    // a room that closes takes its covers away as they stand: a world of no size cannot be drawn
+    if (place.size >= 1) {
+      stands.x = lerp(stands.x, place.x, glide)
+      stands.size = lerp(stands.size, place.size, glide)
+      stands.foot = lerp(stands.foot, place.foot, glide)
+    }
     // in a low window the words need the room: the song page's world moves up, and is made smaller only if it must be
     const clear = Math.min(from[1], this.titleAt - TITLE_GAP)
     if (this.clear === null || this.now.v < 0.02) this.clear = clear
@@ -1101,7 +1167,7 @@ export class Scene {
       const a = Math.abs(q)
       const [sx, sy, s] = this.spotAt(q, view, this.aside.v)
       const rise =
-        d === 0 || this.walks ? 1 : smooth(0.45 + Math.min(4, Math.abs(d)) * 0.07, 0.85 + Math.min(4, Math.abs(d)) * 0.035, own)
+        d === 0 || this.walks === "row" ? 1 : smooth(0.45 + Math.min(4, Math.abs(d)) * 0.07, 0.85 + Math.min(4, Math.abs(d)) * 0.035, own)
       let x = sx
       let y = sy
       let size = s
@@ -1118,7 +1184,7 @@ export class Scene {
       // only the song itself stands beside its words
       alpha *= 1 - smooth(0, 0.42, this.aside.v) * smooth(0.15, 0.7, a)
       const f = 1 - Math.min(1, a)
-      sprites.push(this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks ? 1 : own, a))
+      sprites.push(this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, a))
       queue.push({ index: i, away: Math.abs(d), x, y, size, alpha })
     }
     sprites.sort((a, b) => b.z - a.z)
@@ -1145,22 +1211,47 @@ export class Scene {
   private shelved(own: number, still: boolean, view: View): { sprites: Sprite[]; shelf: QueueSpot[] } {
     const sprites: Sprite[] = []
     const shelf: QueueSpot[] = []
-    const there = smooth(0.4, 0.95, this.land.v) * (this.walks ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
-    if (there < 0.01 || view.to[1] <= 0) return { sprites, shelf }
+    const { flight } = this
+    if (flight && Math.abs(this.land.t - this.land.v) < 0.004) this.flight = null
+    const there = smooth(0.4, 0.95, this.land.v) * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
+    if (!flight && (there < 0.01 || view.to[1] <= 0)) return { sprites, shelf }
     for (const { song, cover, place, alpha } of this.shelf.covers()) {
       const layer = this.hero(cover)
       if (layer < 0) continue
       const a = Math.abs(place)
-      const [x, y, size] = this.spotAt(place, view)
-      const seen = there * alpha * (1 - smooth(4, 5, place)) * (1 - smooth(1.8, 2.6, -place))
-      if (seen < 0.004) continue
+      let [x, y, size] = this.spotAt(place, view)
+      let seen = there * alpha * (1 - smooth(4, 5, place)) * (1 - smooth(1.8, 2.6, -place))
+      let wide = view.k
       const tint = this.layerOf(cover).tint
-      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, a), wide: view.k })
+      if (a < 0.5 && this.walks === "front" && own > 0.015) continue // the song page has it now
+      if (a < 0.5 && this.flying(cover)) {
+        ;[x, y, size] = this.onTheWay()
+        wide = size / view.size
+        seen = 1
+      }
+      if (seen < 0.004) continue
+      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, a), wide })
       if (seen > 0.5) shelf.push({ index: song, away: a, x, y, size, alpha: seen })
     }
     // a cover that changes is drawn over the one it was: the order of equals stays
     sprites.sort((a, b) => b.z - a.z)
     return { sprites, shelf }
+  }
+
+  /** Whether this cover is drawn on its way between the wall and the shelf. */
+  private flying(cover: SceneCover): boolean {
+    return this.flight?.id === cover.id && this.heroes.get(cover.id)?.ok === true
+  }
+
+  /** Where the flying cover is: on the wall when the shelf is gone, at the shelf's front when it is there. */
+  private onTheWay(): [x: number, y: number, size: number] {
+    const flight = this.flight!
+    const e = this.byId.get(flight.id)
+    // its place on the wall may have moved
+    if (e?.tv) Object.assign(flight, { x: e.tx + e.tz / 2, y: e.ty - this.scroll + e.tz / 2, size: e.tz })
+    const { x, foot, size } = this.stands ?? this.place
+    const t = clamp(this.land.v)
+    return [lerp(flight.x, x, t), lerp(flight.y, foot - this.rolledUp - size / 2, t) - Math.sin(t * Math.PI) * 14, lerp(flight.size, size, t)]
   }
 
   private layerOf(cover: SceneCover): HeroLayer {
@@ -1260,6 +1351,8 @@ export class Scene {
 
     // its large picture is fetched when a song starts, not when the page opens
     if (song && current !== this.nobody && this.gpu) this.hero(current.cover)
+    // a cover someone rests on may be opened next: have it at full size by then
+    if (this.gpu && this.hover && (this.press === this.hover || this.host.now() - this.hoverAt > 120)) this.hero(this.hover.cover)
     const { sprites, queue } = this.standing(own, still, view)
     if (this.gpu && this.shelf.length && this.land.v > 0.02) moving = this.shelf.advance(dt, (c) => this.hero(c) >= 0, this.reduced || this.mode === "off") || moving
     const above = this.shelved(own, still, view)

@@ -3,10 +3,12 @@
    stays at the top as a slim line with one small cover. */
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
+import { AlbumShelf, type AlbumsOf } from "@/components/shelf/AlbumShelf"
 import { CoverShelf, type ShelfOf } from "@/components/shelf/CoverShelf"
 import { useShelfShown } from "@/components/shelf/useShelfShown"
 import { AlbumArt } from "@/components/songs/AlbumArt"
-import type { Song } from "@/types"
+import { albumSong } from "@/components/albums/albumSong"
+import type { CoverSong } from "@/night/covers"
 import "@/components/shelf/shelf.css"
 
 interface ViewHeaderProps {
@@ -24,12 +26,12 @@ interface ViewHeaderProps {
   disabled?: boolean
   actions?: ReactNode
   search?: { value: string; onChange: (value: string) => void; placeholder: string }
-  /** The songs of the list below, whose covers stand above it. */
-  shelf?: ShelfOf
+  /** What stands above the list: the covers of its songs, or an album among others. */
+  shelf?: ShelfOf | AlbumsOf
 }
 
 export function ViewHeader({ shelf, ...rest }: ViewHeaderProps) {
-  const shown = useShelfShown(shelf?.songs)
+  const shown = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
   return shown && shelf ? <ShelfHeader shelf={shelf} {...rest} /> : <PlainHeader {...rest} />
 }
 
@@ -80,9 +82,10 @@ function PlainHeader({ title, count, above, lead, ...controls }: ViewHeaderProps
   )
 }
 
-function ShelfHeader({ title, count, above, shelf, ...controls }: ViewHeaderProps & { shelf: ShelfOf }) {
+function ShelfHeader({ title, count, above, shelf, ...controls }: ViewHeaderProps & { shelf: ShelfOf | AlbumsOf }) {
   const head = useRef<HTMLElement>(null)
-  const [front, setFront] = useState<Song | null>(null)
+  const [front, setFront] = useState<CoverSong | null>(null)
+  const small = "songs" in shelf ? front : albumSong(shelf.albums[shelf.at])
 
   // the head becomes slim over the last stretch before it reaches the top
   useEffect(() => {
@@ -115,13 +118,15 @@ function ShelfHeader({ title, count, above, shelf, ...controls }: ViewHeaderProp
 
   return (
     <>
-      <CoverShelf {...shelf} onFront={setFront} />
+      {"songs" in shelf ? <CoverShelf {...shelf} onFront={setFront} /> : <AlbumShelf {...shelf} />}
       <header ref={head} className="shelf-head">
         {above}
-        <span className="shelf-small">{front && <AlbumArt song={front} size="fill" />}</span>
-        <div className="shelf-title">
-          <h1>{title}</h1>
-          {count != null && <p>{count}</p>}
+        <div className="shelf-name">
+          <span className="shelf-small">{small && <AlbumArt song={small} size="fill" />}</span>
+          <div className="shelf-title">
+            <h1>{title}</h1>
+            {count != null && <p>{count}</p>}
+          </div>
         </div>
         <Controls title={title} {...controls} className="shelf-controls" />
       </header>

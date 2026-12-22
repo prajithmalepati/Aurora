@@ -55,6 +55,23 @@ export class Shelf {
     return this.middle
   }
 
+  /** the cover in the middle */
+  get front(): SceneCover | null {
+    return this.slots.get(this.slide.t)?.cover ?? null
+  }
+
+  empty(): void {
+    this.slots.clear()
+    this.slide.v = this.slide.t
+    this.slide.s = 0
+  }
+
+  /** The cover in the middle is there already, and does not have to come out of a sleeve. */
+  showFront(): void {
+    const slot = this.slots.get(this.slide.t)
+    if (slot) Object.assign(slot, { was: null, mix: 1 })
+  }
+
   /** The place of a song in the list, looked for around `near` first. */
   find(id: number, near = this.middle): number {
     const n = this.songs.length

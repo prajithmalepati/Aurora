@@ -501,12 +501,105 @@ describe("Scene", () => {
       expect(front(w).s).toBeGreaterThan(380)
     })
 
+    describe("coming from a wall", () => {
+      const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+      const wallOf = () => boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+      const AT = 7
+      const albums = { length: covers.length, id: (i: number) => -1 - i, cover: (i: number) => covers[i] }
+      const layer = async (w: ReturnType<typeof world>) => {
+        // resting on it loads its large picture
+        w.scene.setPointer({ x: 0, y: 0, overWall: true, hover: covers[AT].id, tilt: [0, 0] })
+        await w.run(0.4)
+        w.scene.setPointer({ x: 0, y: 0, overWall: false, hover: null, tilt: [0, 0] })
+        await w.run(0.2)
+      }
+      const open = (w: ReturnType<typeof world>) => {
+        w.scene.setBoxes([])
+        w.scene.setScroll(0)
+        w.scene.setShelfPlace(PLACE)
+        w.scene.setShelf(albums, AT)
+      }
+      /** the largest step between two frames, of the cover in front */
+      const strides = (w: ReturnType<typeof world>) => {
+        const fronts = w.drawn.filter((f) => f.sprites.length).map((f) => f.sprites.reduce((a, b) => (b.z < a.z ? b : a)))
+        return Math.max(...fronts.slice(1).map((s, i) => Math.hypot(s.x - fronts[i].x, s.y - fronts[i].y) + Math.abs(s.s - fronts[i].s)))
+      }
+
+      it("the opened cover flies from its place there, and is never gone", async () => {
+        const w = world()
+        await layer(w)
+        w.drawn.length = 0
+        open(w)
+        await w.run(0.02)
+        const start = front(w)
+        expect(Math.abs(start.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(20)
+        expect(Math.abs(start.y - boxes[AT].y - boxes[AT].size / 2)).toBeLessThan(20)
+        await w.run(3)
+        expect(w.drawn.every((f) => f.sprites.some((s) => s.a > 0.99))).toBe(true)
+        expect(strides(w)).toBeLessThan(60)
+        expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+        expect(front(w).s).toBeCloseTo(PLACE.size, -1)
+      })
+
+      it("goes back to its place when the wall returns", async () => {
+        const w = world()
+        await layer(w)
+        open(w)
+        await w.run(3)
+        w.drawn.length = 0
+        w.scene.setBoxes(wallOf())
+        w.scene.setShelf(null)
+        await w.run(3)
+        const last = w.drawn.filter((f) => f.sprites.length).at(-1)!.sprites.reduce((a, b) => (b.z < a.z ? b : a))
+        expect(Math.abs(last.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(6)
+        expect(Math.abs(last.s - boxes[AT].size)).toBeLessThan(6)
+        // then it is a cover of the wall again
+        expect(w.last().sprites).toEqual([])
+        expect(w.last().count).toBe(covers.length)
+      })
+
+      it("nothing flies with reduced motion", async () => {
+        const w = world()
+        w.scene.setReducedMotion(true)
+        await layer(w)
+        open(w)
+        await w.run(0.05)
+        expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+      })
+
+      it("an album whose song plays grows into the song page", async () => {
+        const w = world()
+        await layer(w)
+        open(w)
+        w.scene.setSong(queue, AT)
+        await w.run(3)
+        w.drawn.length = 0
+        w.scene.lift(true)
+        await w.run(3)
+        expect(strides(w)).toBeLessThan(40)
+        expect(front(w).s).toBeGreaterThan(380)
+      })
+    })
+
     it("cost nothing once they have been scrolled away", async () => {
       const w = await shelved()
       w.scene.setShelfScroll(600)
       await w.run(0.5)
       expect(w.last().sprites).toEqual([])
       expect(w.last().fieldFade).toBe(0)
+    })
+
+    it("leave when a low window has no room for them, and come back with it", async () => {
+      const w = await shelved()
+      w.drawn.length = 0
+      w.scene.setShelfPlace({ ...PLACE, foot: -18, size: 0 })
+      await w.run(3)
+      expect(w.last().sprites).toEqual([])
+      const sizes = w.drawn.map((f) => (f.u.uView as number[])[0])
+      expect(Math.min(...sizes)).toBeGreaterThan(0.1)
+      w.scene.setShelfPlace(PLACE)
+      await w.run(3)
+      expect(front(w).s).toBeCloseTo(PLACE.size, -1)
     })
 
     it("stand still with the light show off", async () => {
