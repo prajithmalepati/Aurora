@@ -11,6 +11,7 @@ import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { UpdateCard } from "@/components/settings/UpdateCard"
 import { ZoomControl } from "@/components/settings/ZoomControl"
+import { LightShowControl } from "@/components/settings/LightShowControl"
 import { SourcesSection } from "@/components/settings/SourcesSection"
 import { SettingsCard } from "@/components/settings/SettingsCard"
 import { AudioEngineSection } from "@/components/settings/AudioEngineSection"
@@ -511,6 +512,11 @@ export function SettingsView() {
           </p>
         </div>
         <ZoomControl />
+      </div>
+
+      <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between gap-3">
+        <p className="text-[14px] text-[var(--aurora-text)] font-medium">Light show</p>
+        <LightShowControl />
       </div>
 
       {/* Update card (embedded) */}
