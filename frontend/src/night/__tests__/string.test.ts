@@ -86,8 +86,6 @@ describe("PluckedString", () => {
         expect(y).toBeLessThanOrEqual(44)
       }
     }
-    const numbers = string.markD(1).match(/-?[\d.]+|NaN/g)!.map(Number)
-    expect(numbers.every((v) => v >= 0 && v <= 100)).toBe(true)
   })
 
   it("has no strands when flat, and still draws the line", () => {

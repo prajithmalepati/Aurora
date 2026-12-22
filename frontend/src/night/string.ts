@@ -148,19 +148,4 @@ export class PluckedString {
     trace(A.length ? A : null)
     ctx.stroke()
   }
-
-  /** The logo: an A whose crossbar is this same string. */
-  markD(flow: number): string {
-    const top: string[] = []
-    const bot: string[] = []
-    const sway = this.turn[0] * 0.22
-    const a = 4.4 + 7 * flow * Math.min(1, Math.max(0, this.fast[0] - this.slow[0] * 0.6))
-    for (let k = 0; k <= 22; k++) {
-      const x = 26 + (k * 48) / 22
-      const y = 65 + a * Math.sin((x / 40) * 2 * Math.PI + 2.2 - sway)
-      top.push(`${x.toFixed(1)} ${(y - 6).toFixed(1)}`)
-      bot.push(`${x.toFixed(1)} ${(y + 6).toFixed(1)}`)
-    }
-    return `M${top.join("L")}L${bot.reverse().join("L")}Z`
-  }
 }
