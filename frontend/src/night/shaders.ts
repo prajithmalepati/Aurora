@@ -28,16 +28,20 @@ vec4 project(vec3 P){ vec3 q=P-uC; float s=sin(uTh),c=cos(uTh);
 export const FS_AUR = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uAsp,uTick,uKeep; uniform sampler2D uEnv,uPrev;
 ${NOISE}${LIGHT}
+// ns() blended in full precision: a texture unit blends in 1/256 steps, which cut teeth into the edge of a ribbon
+float nt(ivec2 i){return texelFetch(uNoise,i&255,0).r;}
+float nf(vec2 p){vec2 b=floor(p),f=p-b;ivec2 i=ivec2(b);f=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(nt(i),nt(i+ivec2(1,0)),f.x),mix(nt(i+ivec2(0,1)),nt(i+1),f.x),f.y);}
 void main(){
   vec2 uv=gl_FragCoord.xy/uSize; float row=uv.y; uv.y*=row; vec3 r=vec3((uv.x*2.-1.)*uAsp*.62,uv.y*.56+.035,1.);
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uTick*.61803399);
   vec3 sum=vec3(0); const float N=16.;
-  vec2 mid=r.xz/r.y*1.15*.34; vec2 wp=vec2(ns(mid*.62+vec2(uT*.016,3.)),ns(mid*.62+vec2(17.,-uT*.013)))-.5;
+  vec2 mid=r.xz/r.y*1.15*.34; vec2 wp=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85; float patchy=smoothstep(.20,.60,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
   float e=texture(uEnv,vec2(uv.x,.5)).r, k=.34/r.y; // k: how far the ground plane moves per unit of view
   float foot=length(vec2(k*length(r.xz)/r.y*.56*2.*row/uSize.y, k*uAsp*1.24/uSize.x))+k*length(r.xz)*.52/N*.42;
   for(float i=0.;i<N;i++){ float s=(i+jit)/N,h=1.+s*.52,t=h/r.y; vec2 q=r.xz*t*.34+wp*2.1+vec2(uT*.009,uT*.012);
-    float a=ns(q)*.5+ns(mat2(.80,.60,-.60,.80)*q*1.17+vec2(5.2,1.3+uT*.016))*.5-.5; float w=1.+t*.10,w2=sqrt(w*w+foot*foot*900.);
+    float a=nf(q)*.5+nf(mat2(.80,.60,-.60,.80)*q*1.17+vec2(5.2,1.3+uT*.016))*.5-.5; float w=1.+t*.10,w2=sqrt(w*w+foot*foot*900.);
     float rib=exp(-a*a*2100./(w2*w2))*w/w2+.045*exp(-a*a*95.); float ray=mix(1.,.66+.68*ns(q*6.+vec2(uT*.04,0.)),exp(-foot*foot*260.));
     float prof=smoothstep(0.,.07,s)*(.25+.75*exp(-s*5.))*(1.-s);
     sum+=mix(pal(hue),pal(hue+.30),smoothstep(.05,.7,s))*(rib*ray*prof*exp(-t*.060)); }
