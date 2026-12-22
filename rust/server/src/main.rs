@@ -1,5 +1,4 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
@@ -34,9 +33,8 @@ fn spawn_parent_watch() {}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let db_path = std::env::var("AURORA_DB_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| aurora_core::paths::DB_PATH.clone());
+    let db_path = aurora_core::paths::env_path("AURORA_DB_PATH")
+        .unwrap_or_else(|| aurora_core::paths::DB_PATH.clone());
 
     let port: u16 = std::env::var("AURORA_PORT")
         .ok()
