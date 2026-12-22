@@ -46,7 +46,7 @@ describe("toQuery", () => {
   })
 
   it("asks for all of a group when told to", () => {
-    const out = toQuery(setJoin(state([["genre:Rock", 1], ["genre:Hip Hop", 1]]), "genre", true), index)
+    const out = toQuery(setJoin(state([["genre:rock", 1], ["genre:hip hop", 1]]), "genre", true), index)
     expect(out.query).toBe('genre:"Rock" AND genre:"Hip Hop"')
     expect(parses(out.query)).toBe(true)
   })
@@ -59,17 +59,34 @@ describe("toQuery", () => {
   })
 
   it("warns that genre and artist match by contains", () => {
-    const out = query([["genre:Rock", 1], ["artist:Guns N' Roses", -1]])
+    const out = query([["genre:rock", 1], ["artist:guns n' roses", -1]])
     expect(out.query).toBe(`genre:"Rock" AND NOT artist:"Guns N' Roses"`)
     expect(out.inexact).toHaveLength(2)
     expect(out.inexact.join(" ")).toMatch(/Genre.*contains.*Artist.*contains/)
     expect(parses(out.query)).toBe(true)
   })
 
-  it("searches the three fields and warns about accents", () => {
-    const out = query([], { q: " café " })
-    expect(out.query).toBe('(title:"café" OR artist:"café" OR album:"café")')
-    expect(out.inexact.join(" ")).toMatch(/accents/)
+  it("asks for every word in one of the three fields", () => {
+    const out = query([], { q: " toto  café " })
+    expect(out.query).toBe(
+      '(title:"toto" OR artist:"toto" OR album:"toto") AND (title:"café" OR artist:"café" OR album:"café")',
+    )
+    expect(out.inexact).toHaveLength(1)
+    expect(out.inexact[0]).toMatch(/accents/)
+    expect(out.inexact[0]).not.toMatch(/one at a time/)
+    expect(parses(out.query)).toBe(true)
+  })
+
+  it("leaves out only the word it cannot write", () => {
+    const out = query([], { q: `toto '"` })
+    expect(out.query).toBe('(title:"toto" OR artist:"toto" OR album:"toto")')
+    expect(out.inexact.join(" ")).toMatch(/left out/)
+  })
+
+  it("keeps a long search within the parser's limit", () => {
+    const out = query([], { q: "one two three four five six" })
+    expect(out.query).toContain("(title:one | artist:one | album:one) & (title:two")
+    expect(out.inexact).toHaveLength(1)
     expect(parses(out.query)).toBe(true)
   })
 
@@ -79,9 +96,9 @@ describe("toQuery", () => {
       ["tag:3", '"and"'],
       ["tag:4", '"QTAG0"'],
       ["tag:5", `'say "hi"'`],
-      ['genre:12" Mix', `genre:'12" Mix'`],
-      ['artist:The "Best"', `artist:'The "Best"'`],
-      ["artist:AC/DC (live) & | ~", 'artist:"AC/DC (live) & | ~"'],
+      ['genre:12" mix', `genre:'12" Mix'`],
+      ['artist:the "best"', `artist:'The "Best"'`],
+      ["artist:ac/dc (live) & | ~", 'artist:"AC/DC (live) & | ~"'],
     ]) {
       const out = query([[key, 1]])
       expect(out.query).toBe(written)

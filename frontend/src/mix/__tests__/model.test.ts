@@ -29,23 +29,23 @@ describe("matching", () => {
   })
 
   it("takes any of a group by default, or all of them", () => {
-    const picks: [string, PickMode][] = [["genre:Rock", 1], ["genre:Pop", 1]]
+    const picks: [string, PickMode][] = [["genre:rock", 1], ["genre:pop", 1]]
     expect(ids(index, state(picks))).toEqual([1, 2, 3])
     expect(ids(index, setJoin(state(picks), "genre", true))).toEqual([2])
   })
 
   it("narrows across groups", () => {
-    expect(ids(index, state([["genre:Rock", 1], ["era:2000s", 1]]))).toEqual([2])
+    expect(ids(index, state([["genre:rock", 1], ["era:2000s", 1]]))).toEqual([2])
   })
 
   it("lets leave-out beat include", () => {
-    expect(ids(index, state([["genre:Rock", 1], ["genre:Pop", -1]]))).toEqual([1])
+    expect(ids(index, state([["genre:rock", 1], ["genre:pop", -1]]))).toEqual([1])
     expect(ids(index, state([["tag:1", 1], ["playlist:1", -1]]))).toEqual([2])
   })
 
   it("finds songs with no year, and keeps songs with no value when leaving one out", () => {
     expect(ids(index, state([["era:unknown", 1]]))).toEqual([3, 4])
-    expect(ids(index, state([["artist:A", -1], ["genre:Pop", -1]]))).toEqual([4])
+    expect(ids(index, state([["artist:a", -1], ["genre:pop", -1]]))).toEqual([4])
   })
 
   it("matches nothing for a value that no song has", () => {
@@ -60,22 +60,41 @@ describe("matching", () => {
     expect(ids(index, state([], { q: "zzz" }))).toEqual([])
   })
 
+  it("wants every word of the search, in any order and any field", () => {
+    expect(ids(index, state([], { q: "mar ibiza" }))).toEqual([4])
+    expect(ids(index, state([], { q: "  ibiza \t del  cafe " }))).toEqual([4])
+    expect(ids(index, state([], { q: "ibiza zzz" }))).toEqual([])
+  })
+
   it("adds up the duration of the matches", () => {
-    expect(runMix(index, state([["genre:Pop", 1]])).duration).toBe(600)
+    expect(runMix(index, state([["genre:pop", 1]])).duration).toBe(600)
   })
 })
 
 describe("counts", () => {
-  it("count what clicking the value gives when another of the group is in", () => {
-    expect(countOf(index, state([["genre:Rock", 1]]), "genre:Pop")).toBe(3)
-    expect(countOf(index, setJoin(state([["genre:Rock", 1]]), "genre", true), "genre:Pop")).toBe(1)
+  it("are the value's own songs in any mode, whatever else of the group is in", () => {
+    const rock = state([["genre:rock", 1]])
+    expect(countOf(index, rock, "genre:pop")).toBe(2)
+    expect(countOf(index, rock, "genre:rock")).toBe(2)
+    expect(countOf(index, state([["genre:rock", 1], ["era:1990s", 1]]), "genre:pop")).toBe(0)
   })
 
-  it("count what including a left-out value gives", () => {
-    expect(countOf(index, state([["genre:Pop", -1]]), "genre:Pop")).toBe(2)
+  it("are what would remain once added in all mode", () => {
+    const s = setJoin(state([["genre:rock", 1]]), "genre", true)
+    expect(countOf(index, s, "genre:pop")).toBe(1)
+    expect(countOf(index, s, "genre:rock")).toBe(2)
   })
 
-  it("equal the songs after the click, for random states of a generated library", () => {
+  it("keep to the group's other leave-outs", () => {
+    expect(countOf(index, state([["genre:rock", -1]]), "genre:pop")).toBe(1)
+  })
+
+  it("say what including a left-out value would bring back", () => {
+    expect(countOf(index, state([["genre:pop", -1]]), "genre:pop")).toBe(2)
+    expect(countOf(index, state([["genre:rock", 1], ["genre:pop", -1]]), "genre:pop")).toBe(2)
+  })
+
+  it("agree with filtering again, for random states of a generated library", () => {
     const big = buildIndex(generated(600))
     const next = random(3)
     const keys = GROUPS.flatMap((g) => big.facets[g.id].values.map((v) => v.key))
@@ -92,8 +111,13 @@ describe("counts", () => {
       for (let i = 0; i < 12; i++) {
         const picked = [...s.picks.keys()]
         const key = i < picked.length ? picked[i] : keys[Math.floor(next() * keys.length)]
+        // in any mode the value stands alone: the group's other includes are set aside
+        const group = key.slice(0, key.indexOf(":")) as GroupId
+        let alone = s
+        if (!s.all.has(group))
+          for (const [k, mode] of s.picks) if (mode === 1 && k.startsWith(`${group}:`)) alone = setPick(alone, k, 0)
         expect(countOf(big, s, key), `${key} ${JSON.stringify([...s.picks])} all=${[...s.all]} q=${s.q}`).toBe(
-          runMix(big, setPick(s, key, 1)).count,
+          runMix(big, setPick(alone, key, 1)).count,
         )
         checked++
       }
@@ -105,10 +129,10 @@ describe("counts", () => {
 describe("state", () => {
   it("is changed by copying", () => {
     const a = emptyState()
-    const b = setPick(a, "genre:Rock", -1)
+    const b = setPick(a, "genre:rock", -1)
     expect(a.picks.size).toBe(0)
-    expect(b.picks.get("genre:Rock")).toBe(-1)
-    expect(setPick(b, "genre:Rock", 0).picks.size).toBe(0)
+    expect(b.picks.get("genre:rock")).toBe(-1)
+    expect(setPick(b, "genre:rock", 0).picks.size).toBe(0)
     expect(setJoin(setJoin(a, "tag", true), "tag", false).all.size).toBe(0)
     expect(setJoin(a, "era", true).all.size).toBe(0)
   })
@@ -141,6 +165,18 @@ describe("the wall", () => {
     expect(albums(state([], { arrange: "artist" }))).toEqual(["Red", "Grey", "Dark red", "Blue", "None"])
   })
 
+  it("sorts one artist by year whatever the spelling", () => {
+    const two = buildIndex(
+      library([
+        { album: "C", artist: "abba", year: 1980 },
+        { album: "A", artist: "ABBA", year: 1975 },
+        { album: "B", artist: "Abba", year: 1977 },
+      ]),
+    )
+    const { wall } = runMix(two, state([], { arrange: "artist" }))
+    expect([...wall.covers].map((c) => two.columns.album[two.coverSong[c]])).toEqual(["A", "B", "C"])
+  })
+
   it("groups the matching songs under their cover", () => {
     const { wall } = runMix(index, state())
     expect([...wall.starts]).toEqual([0, 1, 2, 4, 5, 6])
@@ -166,8 +202,8 @@ describe("sentence", () => {
   it("reads the picks in the order of the prototype", () => {
     const s = state(
       [
-        ["length:short", 1], ["playlist:1", 1], ["artist:B", 1], ["artist:A", 1], ["era:1990s", 1],
-        ["genre:Rock", 1], ["genre:Pop", 1], ["tag:1", 1], ["tag:2", -1], ["era:unknown", -1],
+        ["length:short", 1], ["playlist:1", 1], ["artist:b", 1], ["artist:a", 1], ["era:1990s", 1],
+        ["genre:rock", 1], ["genre:pop", 1], ["tag:1", 1], ["tag:2", -1], ["era:unknown", -1],
       ],
       { q: " mar " },
     )
@@ -177,7 +213,7 @@ describe("sentence", () => {
   })
 
   it("marks the words that switch between any and all", () => {
-    const s = setJoin(state([["genre:Rock", 1], ["genre:Pop", 1], ["era:1990s", 1], ["era:2000s", 1]]), "genre", true)
+    const s = setJoin(state([["genre:rock", 1], ["genre:pop", 1], ["era:1990s", 1], ["era:2000s", 1]]), "genre", true)
     const joins = sentence(index, s).filter((p) => p.kind === "join")
     expect(joins).toEqual([
       { kind: "join", group: "genre", word: "and", switchable: true },
@@ -210,6 +246,14 @@ describe("shuffled", () => {
     const a = shuffled(big, all, 5)
     const repeats = [...a].filter((s, i) => i && artist(s) !== null && artist(s) === artist(a[i - 1]))
     expect(repeats.length).toBeLessThanOrEqual(1)
+  })
+
+  it("treats two spellings of a name as one artist", () => {
+    const two = buildIndex(library([{ artist: "Abba" }, { artist: "ABBA" }, { artist: "Can" }, { artist: "Can" }]))
+    for (let seed = 1; seed < 20; seed++) {
+      const order = [...shuffled(two, runMix(two, emptyState()).wall.songs, seed)].map((i) => (i < 2 ? "abba" : "can"))
+      expect(order.filter((a, i) => a === order[i - 1]).length).toBeLessThanOrEqual(1)
+    }
   })
 
   it("finishes quickly when there is only one artist", () => {

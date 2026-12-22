@@ -49,8 +49,6 @@ interface Test {
   wanted: number
   all: boolean
   counts: Int32Array
-  /** any-mode: songs that already match and so are counted under every value */
-  base: number
   /** of the song being looked at */
   hits: number
   out: number
@@ -69,7 +67,7 @@ function prepare(index: LibraryIndex, state: MixState, group: GroupId): Test {
     if (at !== undefined) pick[at] = mode
   }
   const counts = new Int32Array(values.length)
-  return { offsets, codes, pick, wanted, all: state.all.has(group), counts, base: 0, hits: 0, out: 0, outCode: -1 }
+  return { offsets, codes, pick, wanted, all: state.all.has(group), counts, hits: 0, out: 0, outCode: -1 }
 }
 
 /** Does the song pass this group? Also notes what the counts need to know. */
@@ -89,12 +87,14 @@ function passes(t: Test, song: number): boolean {
   return !t.wanted || (t.all ? t.hits === t.wanted : t.hits > 0)
 }
 
-/** Count the song under each value of `t` whose inclusion would show it. All other groups pass. */
+/**
+ * Count the song under its own values of `t`: in any mode whatever else is included, in all mode only
+ * if it has every pick. A left-out value counts what including it would bring back. All other groups pass.
+ */
 function count(t: Test, song: number): void {
   if (t.out > 1 || (t.all && t.hits !== t.wanted)) return
   // left out by one value only: including that value brings it back
   if (t.out === 1) t.counts[t.outCode]++
-  else if (!t.all && t.hits > 0) t.base++
   else for (let k = t.offsets[song], end = t.offsets[song + 1]; k < end; k++) t.counts[t.codes[k]]++
 }
 
@@ -104,18 +104,18 @@ export interface Evaluation {
   count: number
   /** seconds */
   duration: number
-  /** per value of each group: how many songs there are once that value is included */
+  /** per value of each group: the songs that have it, as far as the rest of the picks allow */
   counts: Record<GroupId, Int32Array>
 }
 
 export function evaluate(index: LibraryIndex, state: MixState): Evaluation {
-  const q = fold(state.q.trim())
+  const words = fold(state.q).split(/\s+/).filter(Boolean)
   const tests = GROUPS.map((g) => prepare(index, state, g.id))
   const matched = new Uint8Array(index.size)
   let total = 0
   let duration = 0
   for (let song = 0; song < index.size; song++) {
-    if (q && !index.search[song].includes(q)) continue
+    if (words.length && !words.every((w) => index.search[song].includes(w))) continue
     let failures = 0
     let failed = -1
     for (let g = 0; g < tests.length; g++) {
@@ -131,7 +131,6 @@ export function evaluate(index: LibraryIndex, state: MixState): Evaluation {
       for (let g = 0; g < tests.length; g++) count(tests[g], song)
     } else if (failures === 1) count(tests[failed], song)
   }
-  for (const t of tests) if (t.base) for (let v = 0; v < t.counts.length; v++) t.counts[v] += t.base
   const counts = Object.fromEntries(GROUPS.map((g, i) => [g.id, tests[i].counts])) as Evaluation["counts"]
   return { matched, count: total, duration, counts }
 }
@@ -224,8 +223,9 @@ export function sentence(index: LibraryIndex, state: MixState): Part[] {
 /** A reordering of `songs` that avoids one artist twice in a row. The same seed gives the same order. */
 export function shuffled(index: LibraryIndex, songs: Int32Array, seed = 7): Int32Array {
   const a = songs.slice()
-  const artist = index.columns.artist
-  const same = (x: number, y: number) => artist[x] !== null && artist[x] === artist[y]
+  const { offsets, codes } = index.facets.artist
+  const artist = (song: number) => (offsets[song] < offsets[song + 1] ? codes[offsets[song]] : -1)
+  const same = (x: number, y: number) => artist(x) >= 0 && artist(x) === artist(y)
   const swap = (i: number, j: number) => {
     const held = a[i]
     a[i] = a[j]

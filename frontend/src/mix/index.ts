@@ -36,10 +36,11 @@ export type GroupId = "genre" | "era" | "artist" | "playlist" | "tag" | "length"
 export type Arrange = "colour" | "year" | "artist"
 
 export interface FacetValue {
-  /** genre or artist name, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
+  /** genre or artist name in lower case, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
   value: string
   /** `group:value`, which is how a pick names it */
   key: string
+  /** as most songs spell it */
   label: string
   /** songs in the whole library that have it */
   total: number
@@ -93,14 +94,23 @@ const eraOf = (year: number | null) => (year ? `${Math.floor(year / 10) * 10}s` 
 const genresOf = (genre: string | null) =>
   genre
     ? // eslint-disable-next-line no-control-regex -- tag files separate several genres with NUL
-      [...new Set(genre.split(/[;\u0000]/).map((g) => g.trim()).filter(Boolean))]
+      genre.split(/[;\u0000]/).map((g) => g.trim()).filter(Boolean)
     : []
 
+const lower = (text: string | null) => (text ?? "").toLowerCase()
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const byCount = (a: FacetValue, b: FacetValue) => b.total - a.total || compareText(a.label, b.label)
 const byValue = (a: FacetValue, b: FacetValue) => compareText(a.value, b.value)
 const LENGTH_ORDER = Object.keys(LENGTHS)
 const byLength = (a: FacetValue, b: FacetValue) => LENGTH_ORDER.indexOf(a.value) - LENGTH_ORDER.indexOf(b.value)
+
+/** The most used spelling; the first one seen wins a tie. */
+function commonest(spellings: Map<string, number>): string {
+  let best = ""
+  let most = 0
+  for (const [text, songs] of spellings) if (songs > most) [best, most] = [text, songs]
+  return best
+}
 
 function facet(
   group: GroupId,
@@ -108,23 +118,33 @@ function facet(
   valuesOf: (song: number) => string[],
   label: (value: string) => string,
   sort: (a: FacetValue, b: FacetValue) => number,
+  /** texts with the same result are one value */
+  same: (text: string) => string = (text) => text,
 ): Facet {
   const found = new Map<string, number>()
   const values: FacetValue[] = []
+  /** per value: how many songs write it each way, in the order first seen */
+  const spellings: Map<string, number>[] = []
   const codes: number[] = []
   const offsets = new Int32Array(size + 1)
   for (let song = 0; song < size; song++) {
-    for (const value of valuesOf(song)) {
+    const start = codes.length
+    for (const text of new Set(valuesOf(song))) {
+      const value = same(text)
       let code = found.get(value)
       if (code === undefined) {
-        code = values.push({ value, key: `${group}:${value}`, label: label(value), total: 0 }) - 1
+        code = values.push({ value, key: `${group}:${value}`, label: "", total: 0 }) - 1
         found.set(value, code)
+        spellings.push(new Map())
       }
+      spellings[code].set(text, (spellings[code].get(text) ?? 0) + 1)
+      if (codes.indexOf(code, start) >= 0) continue
       values[code].total++
       codes.push(code)
     }
     offsets[song + 1] = codes.length
   }
+  values.forEach((v, code) => (v.label = label(commonest(spellings[code]))))
   const sorted = [...values].sort(sort)
   const moved = new Int32Array(values.length)
   sorted.forEach((v, code) => (moved[found.get(v.value) as number] = code))
@@ -136,13 +156,13 @@ function buildFacets(data: LibraryIndexData): Record<GroupId, Facet> {
   const size = songs.id.length
   const linked = (group: GroupId, links: number[][], named: Named[]) => {
     const names = new Map(named.map((n) => [String(n.id), n.name]))
-    return facet(group, size, (i) => [...new Set(links[i].map(String))], (v) => names.get(v) ?? v, byCount)
+    return facet(group, size, (i) => links[i].map(String), (v) => names.get(v) ?? v, byCount)
   }
-  const same = (value: string) => value
+  const asIs = (value: string) => value
   return {
-    genre: facet("genre", size, (i) => genresOf(songs.genre[i]), same, byCount),
+    genre: facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, lower),
     era: facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue),
-    artist: facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), same, byCount),
+    artist: facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower),
     playlist: linked("playlist", songs.playlists, data.playlists),
     tag: linked("tag", songs.tags, data.tags),
     length: facet(
@@ -155,6 +175,16 @@ function buildFacets(data: LibraryIndexData): Record<GroupId, Facet> {
   }
 }
 
+/** What names the cover of song `i`. A picture is named by its hash, so it ties a compilation together. */
+function coverName(songs: SongColumns, i: number): string {
+  const album = lower(songs.album[i])
+  if (!album) return `song:${songs.id[i]}`
+  if (songs.album_artist[i]) return JSON.stringify(["albumartist", lower(songs.album_artist[i]), album])
+  const picture = songs.art[i] || songs.artwork_url[i]
+  if (picture) return JSON.stringify(["picture", picture, album])
+  return JSON.stringify(["artist", lower(songs.artist[i]), album])
+}
+
 function buildCovers(songs: SongColumns) {
   const size = songs.id.length
   const coverOf = new Int32Array(size)
@@ -163,8 +193,7 @@ function buildCovers(songs: SongColumns) {
   const found = new Map<string, number>()
   const pictured = (i: number) => Boolean(songs.art[i] || songs.artwork_url[i])
   for (let i = 0; i < size; i++) {
-    const album = songs.album[i]
-    const key = album ? JSON.stringify([songs.album_artist[i] || songs.artist[i] || "", album]) : `song:${songs.id[i]}`
+    const key = coverName(songs, i)
     let cover = found.get(key)
     if (cover === undefined) {
       cover = coverKey.push(key) - 1
@@ -186,16 +215,16 @@ function colourOf(text: string | null): [hue: number, light: number] {
 }
 
 /** Each song's place among the artists, by name; songs without one come last. */
-function artistRanks(artists: (string | null)[]): Int32Array {
+function artistRanks(artists: string[]): Int32Array {
   const collator = new Intl.Collator()
-  const names = [...new Set(artists.filter((a): a is string => Boolean(a)))].sort(collator.compare)
+  const names = [...new Set(artists.filter(Boolean))].sort(collator.compare)
   const rank = new Map(names.map((name, i) => [name, i]))
-  return Int32Array.from(artists, (a) => (a ? (rank.get(a) as number) : names.length))
+  return Int32Array.from(artists, (a) => rank.get(a) ?? names.length)
 }
 
 function buildOrders(songs: SongColumns, coverOf: Int32Array, coverSong: Int32Array): Record<Arrange, Int32Array> {
   const size = songs.id.length
-  const artist = artistRanks(songs.artist)
+  const artist = artistRanks(songs.artist.map(lower))
   // one colour per cover, so that an album never splits
   const colours = Array.from(coverSong, (song) => colourOf(songs.color[song]))
   songs.color.forEach((text, i) => {

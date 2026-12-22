@@ -8,7 +8,7 @@ it("answers a click over 20 000 songs with three filters on", () => {
   const built = performance.now()
   const index = buildIndex(data)
   const build = performance.now() - built
-  let state = setPick(emptyState(), "genre:Rock", 1)
+  let state = setPick(emptyState(), "genre:rock", 1)
   state = setPick(state, "era:1990s", 1)
   state = setPick(state, "length:short", -1)
   const times = Array.from({ length: 50 }, () => {

@@ -57,7 +57,7 @@ function term(index: LibraryIndex, group: GroupId, value: string, notes: Set<str
     return value === "unknown" ? "NOT year:>0" : null
   }
   if (group === "genre" || group === "artist") {
-    const quoted = quote(value)
+    const quoted = quote(index.facets[group].values.find((v) => v.value === value)?.label ?? value)
     if (quoted === null) return null
     notes.add(
       group === "genre"
@@ -102,14 +102,15 @@ function addGroup(out: Clauses, index: LibraryIndex, state: MixState, group: Gro
 }
 
 function addSearch(out: Clauses, q: string): void {
-  if (!q) return
-  const quoted = quote(q)
-  if (quoted === null) {
-    out.notes.add("Search text with both quote marks cannot be written in a query and was left out.")
-    return
+  for (const word of new Set(q.split(/\s+/).filter(Boolean))) {
+    const quoted = quote(word)
+    if (quoted === null) {
+      out.notes.add(`“${word}” has both quote marks, so it was left out of the search.`)
+      continue
+    }
+    out.all.push(["title", "artist", "album"].map((field) => `${field}:${quoted}`))
+    out.notes.add("The query does not ignore accents.")
   }
-  out.all.push(["title", "artist", "album"].map((field) => `${field}:${quoted}`))
-  out.notes.add("The query does not ignore accents, and looks in title, artist and album one at a time.")
 }
 
 /** The same term in fewer words: the symbol for NOT, and no quotes round a one-word value. */
@@ -121,7 +122,7 @@ const join = (clauses: string[][], and: string, or: string) =>
 export function toQuery(state: MixState, index: LibraryIndex): Query {
   const out: Clauses = { all: [], notes: new Set() }
   for (const g of GROUPS) addGroup(out, index, state, g.id)
-  addSearch(out, state.q.trim())
+  addSearch(out, state.q)
   let query = join(out.all, "AND", "OR")
   if (countWords(query) > WORD_LIMIT) {
     // symbol operators are not counted, nor is a second word per field value

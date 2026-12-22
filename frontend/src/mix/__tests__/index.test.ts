@@ -22,9 +22,29 @@ describe("fold", () => {
 describe("facet values", () => {
   it("splits genre on semicolon and NUL only, once per song", () => {
     const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}]))
-    expect(codesOf(index, "genre", 0)).toEqual(["Rock", "Pop"])
-    expect(codesOf(index, "genre", 1)).toEqual(["R&B/Soul, Funk"])
+    expect(codesOf(index, "genre", 0)).toEqual(["rock", "pop"])
+    expect(codesOf(index, "genre", 1)).toEqual(["r&b/soul, funk"])
     expect(codesOf(index, "genre", 2)).toEqual([])
+  })
+
+  it("makes one value of two spellings, shown as most songs write it", () => {
+    const index = buildIndex(
+      library([
+        { genre: "rock", artist: "the beatles" },
+        { genre: "Rock; ROCK", artist: "The Beatles" },
+        { genre: "Rock", artist: "The Beatles" },
+        { artist: "Sigur Ros" },
+        { artist: "Sigur Rós" },
+      ]),
+    )
+    expect(index.facets.genre.values).toMatchObject([{ value: "rock", key: "genre:rock", label: "Rock", total: 3 }])
+    expect(labels(index, "artist")).toEqual(["The Beatles", "Sigur Ros", "Sigur Rós"])
+    expect(index.facets.artist.values[0].total).toBe(3)
+  })
+
+  it("shows the first spelling in id order on a tie", () => {
+    const index = buildIndex(library([{ genre: "IDM" }, { genre: "Idm" }]))
+    expect(labels(index, "genre")).toEqual(["IDM"])
   })
 
   it("orders eras by time with unknown last, and lengths from short to long", () => {
@@ -79,6 +99,46 @@ describe("covers", () => {
     expect(keys[0]).toBe(keys[1])
   })
 
+  it("ignores the case of the names, not the accents", () => {
+    const [a, b, c] = covers(
+      library([{ album: "Hits", artist: "Ana" }, { album: "HITS", artist: "ana" }, { album: "Hits", artist: "Aná" }]),
+    )
+    expect(a).toBe(b)
+    expect(a).not.toBe(c)
+    const [d, e] = covers(
+      library([
+        { album: "Now", album_artist: "Various" },
+        { album: "now", album_artist: "VARIOUS" },
+      ]),
+    )
+    expect(d).toBe(e)
+  })
+
+  it("makes one cover of a compilation that only shares its picture", () => {
+    const [a, b] = covers(library([{ album: "OST", artist: "A", art: "h1.jpg" }, { album: "OST", artist: "B", art: "h1.jpg" }]))
+    expect(a).toBe(b)
+  })
+
+  it("keeps albums of one title and different pictures apart", () => {
+    const [a, b] = covers(library([{ album: "Hits", artist: "A", art: "h1.jpg" }, { album: "Hits", artist: "A", art: "h2.jpg" }]))
+    expect(a).not.toBe(b)
+  })
+
+  it("keeps two albums of one picture and different titles apart", () => {
+    const [a, b] = covers(library([{ album: "One", artist: "A", art: "h.jpg" }, { album: "Two", artist: "A", art: "h.jpg" }]))
+    expect(a).not.toBe(b)
+  })
+
+  it("goes by the album artist before the picture", () => {
+    const [a, b] = covers(
+      library([
+        { album: "X", album_artist: "V", art: "h1.jpg" },
+        { album: "X", album_artist: "V", art: "h2.jpg" },
+      ]),
+    )
+    expect(a).toBe(b)
+  })
+
   it("gives every song without an album its own cover", () => {
     const keys = covers(library([{ artist: "A" }, { artist: "A" }, { artist: "A", album: "" }]))
     expect(new Set(keys).size).toBe(3)
@@ -87,10 +147,10 @@ describe("covers", () => {
   it("shows a cover by its first song that has a picture", () => {
     const index = buildIndex(
       library([
-        { album: "X", artist: "A" },
-        { album: "X", artist: "A", art: "x.jpg" },
-        { album: "Y", artist: "A" },
-        { album: "Y", artist: "A", artwork_url: "http://y" },
+        { album: "X", album_artist: "A" },
+        { album: "X", album_artist: "A", art: "x.jpg" },
+        { album: "Y", album_artist: "A" },
+        { album: "Y", album_artist: "A", artwork_url: "http://y" },
       ]),
     )
     expect([...index.coverSong]).toEqual([1, 3])
