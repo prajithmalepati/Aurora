@@ -16,6 +16,9 @@ const CHILD: &str = "scanner::crash_guard::tests::child_scan";
 pub(crate) fn die_here(path: &Path) {
     let Ok(plan) = std::env::var("SCAN_TEST_DIE") else { return };
     let (how, name) = plan.split_once(':').unwrap();
+    if how == "crowd" {
+        return die_in_a_crowd(path, name);
+    }
     if path.file_name().and_then(|n| n.to_str()) != Some(name) {
         return;
     }
@@ -28,6 +31,23 @@ pub(crate) fn die_here(path: &Path) {
             std::process::exit(1);
         }
     }
+}
+
+/// Abort on `bad` once three other files are being read too (or, when they are
+/// kept from being read beside it, after a while).
+fn die_in_a_crowd(path: &Path, bad: &str) {
+    let root = PathBuf::from(std::env::var("SCAN_TEST_ROOT").unwrap());
+    let name = path.file_name().unwrap().to_str().unwrap();
+    if name != bad {
+        fs::write(root.join(format!("{name}.in")), "").unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        return;
+    }
+    let start = Instant::now();
+    while names(&root, "in").len() < 3 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::process::abort();
 }
 
 /// Not a test of its own: one scan in a fresh process, driven by the tests below.
@@ -112,6 +132,12 @@ impl Library {
         self.data_dir().join("cache").join("scanning")
     }
 
+    fn forget_library(&self) {
+        for name in ["test.db", "test.db-wal", "test.db-shm"] {
+            let _ = fs::remove_file(self.root.path().join(name));
+        }
+    }
+
     fn command(&self, die: Option<&str>) -> Command {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args([CHILD, "--exact", "--ignored", "--test-threads=1", "--nocapture"])
@@ -119,6 +145,7 @@ impl Library {
             .env("SCAN_TEST_ROOT", self.root.path())
             .env("SCAN_TEST_HANGING", self.root.path().join("hanging"))
             .env_remove("SCAN_TEST_DIE")
+            .env("SCAN_TEST_WORKERS", "1")
             .env_remove("SCAN_TEST_CANCEL")
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -225,6 +252,7 @@ fn a_clean_read_clears_a_strike() {
     let lib = Library::new();
     lib.abort();
     lib.assert_all_imported(&lib.scan());
+    lib.forget_library(); // or the unchanged file is not read again
     lib.abort();
     // One strike again, not two: the file is still read.
     lib.assert_all_imported(&lib.scan());
@@ -399,4 +427,41 @@ fn half_written_entries_and_strangers_are_harmless() {
     drop(guard);
     assert!(names(&dir, "reading").is_empty() && names(&dir, "strikes").is_empty());
     assert!(dir.join("keep.txt").exists());
+}
+
+#[test]
+fn a_crash_with_several_files_in_flight_skips_only_the_bad_one() {
+    let lib = Library::new();
+    fs::write(lib.root.path().join("music").join("d.wav"), wav(800)).unwrap();
+    let crowd = || {
+        for flag in names(lib.root.path(), "in") {
+            fs::remove_file(flag).unwrap();
+        }
+        let mut cmd = lib.command(Some("crowd"));
+        cmd.env("SCAN_TEST_WORKERS", "4");
+        cmd
+    };
+    let strike_counts = || {
+        let mut counts: Vec<u32> = names(&lib.scanning(), "strikes")
+            .iter()
+            .map(|record| strikes(record).unwrap().0)
+            .collect();
+        counts.sort_unstable();
+        counts
+    };
+
+    assert!(lib.run(crowd()).is_none());
+    settle(&lib.scanning(), true);
+    assert_eq!(strike_counts(), [1, 1, 1, 1], "all four were being read");
+
+    // Every one of them is now read alone, so only the bad one dies again.
+    assert!(lib.run(crowd()).is_none());
+    settle(&lib.scanning(), true);
+    let counts = strike_counts();
+    assert_eq!(counts.last(), Some(&2));
+    assert!(counts.iter().rev().skip(1).all(|&n| n == 1), "{counts:?}");
+
+    let report = lib.run(crowd()).expect("the bad file is left out");
+    assert_eq!((report.songs, report.scanned, report.errors.len()), (3, 4, 1), "{:?}", report.errors);
+    assert!(report.errors[0].starts_with(lib.bad.to_str().unwrap()));
 }

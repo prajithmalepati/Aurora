@@ -149,6 +149,7 @@ export interface ScanResult {
   songs: Song[]
   replaced_songs: { id: number; replaced_path: string; title: string; artist: string }[]
   art_extracted: number
+  playlists_created: number
 }
 
 export interface AlbumInfo {

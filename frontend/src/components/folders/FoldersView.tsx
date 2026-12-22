@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useMemo } from "react"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { api } from "@/lib/api"
+import { makeFolderPlaylists } from "./makePlaylists"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChevronRight, ChevronDown, FolderOpen, Home } from "lucide-react"
@@ -260,6 +261,10 @@ export function FoldersView() {
         disabled={songs.length === 0}
         actions={
           currentPath ? (
+            <>
+            <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec">
+              Make playlists
+            </button>
             <span className="flex items-center gap-2 px-2 text-[13px] text-[var(--text-2)]">
               <button
                 type="button"
@@ -271,6 +276,7 @@ export function FoldersView() {
               />
               Subfolders
             </span>
+            </>
           ) : undefined
         }
       />

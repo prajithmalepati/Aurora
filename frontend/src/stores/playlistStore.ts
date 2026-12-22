@@ -42,7 +42,8 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   error: null,
 
   fetchPlaylists: async () => {
-    set({ loading: true, error: null })
+    // placeholders only while there is nothing to show
+    set((s) => ({ loading: s.playlists.length === 0, error: null }))
     try {
       const res = await api.get<ApiResponse<Playlist[]>>("/playlists")
       set({ playlists: res.data, loading: false })

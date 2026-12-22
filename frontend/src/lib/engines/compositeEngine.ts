@@ -5,6 +5,8 @@
  * enabled it, the app runs under Tauri and the source is a local library
  * song; the web engine otherwise. If the native engine fails to load before
  * it ever started playing, the same source is retried once on the web engine.
+ * If the web engine cannot decode a local library song, the native one gets
+ * one try. An error reported after both failed carries `bothFailed`.
  */
 
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -23,13 +25,15 @@ function underTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 }
 
+/** MediaError: the file could not be decoded, or is called unsupported. */
+const UNDECODABLE = [3, 4]
+
+function nativeCanOpen(source: PlaybackSource): boolean {
+  return underTauri() && !!source.local && !!source.songId
+}
+
 function wantsNative(source: PlaybackSource): boolean {
-  return (
-    useSettingsStore.getState().audioEngine === "native" &&
-    underTauri() &&
-    !!source.local &&
-    !!source.songId
-  )
+  return useSettingsStore.getState().audioEngine === "native" && nativeCanOpen(source)
 }
 
 export class CompositeEngine implements PlaybackEngine {
@@ -38,6 +42,10 @@ export class CompositeEngine implements PlaybackEngine {
   private isNative = false
   private played = false
   private fellBack = false
+  /** What the web engine said, while the native one is having its try. */
+  private webFailure: object | null = null
+  /** Where to go on in the native engine after a failure in mid-song. */
+  private resuming = false
   private wantPlay = false
   private volume = 1
   private dead = false
@@ -69,23 +77,63 @@ export class CompositeEngine implements PlaybackEngine {
 
   private onInner(event: PlaybackEvent, payload: unknown): void {
     if (event === "play") this.played = true
-    if ((event === "loaderror" || event === "playerror") && this.isNative && !this.played && !this.fellBack && this.source) {
-      this.fallBack(payload)
+    // The listener had this song's load event already; a second one would
+    // send them back to its start
+    if (event === "load" && this.resuming) {
+      this.resuming = false
+      return
+    }
+    if (event === "loaderror" || event === "playerror") {
+      this.onFailure(event, payload)
       return
     }
     this.emit(event, payload as never)
   }
 
-  private fallBack(reason: unknown): void {
-    console.warn("[audio] native engine failed, using web engine", reason)
+  private onFailure(event: "loaderror" | "playerror", payload: unknown): void {
+    const source = this.source
+    if (source && !this.fellBack) {
+      if (this.isNative && !this.played) {
+        this.fallBackToWeb(source, payload)
+        return
+      }
+      const code = (payload as { code?: number } | null)?.code
+      if (!this.isNative && code !== undefined && UNDECODABLE.includes(code) && nativeCanOpen(source)) {
+        this.fallBackToNative(source, payload as object)
+        return
+      }
+      this.emit(event, payload as never)
+      return
+    }
+    // Both engines have had it: what the web engine said is the better report
+    const report = this.webFailure ?? payload
+    const marked = !this.isNative || this.webFailure !== null
+    this.emit(event, (marked && typeof report === "object" ? { ...report, bothFailed: true } : report) as never)
+  }
+
+  private swap(source: PlaybackSource, engine: PlaybackEngine, native: boolean): void {
     this.fellBack = true
     const failed = this.inner
-    const source = this.source!
     this.inner = null
     failed?.off("play")
     failed?.unload()
-    this.start(this.createWeb(), false)
+    this.start(engine, native)
     this.loadInner(source)
+  }
+
+  private fallBackToWeb(source: PlaybackSource, reason: unknown): void {
+    console.warn("[audio] native engine failed, using web engine", reason)
+    this.swap(source, this.createWeb(), false)
+    if (this.wantPlay) this.inner!.play()
+  }
+
+  private fallBackToNative(source: PlaybackSource, failure: object): void {
+    console.warn("[audio] web engine failed, using native engine", failure)
+    const at = this.played ? (this.inner?.position() ?? 0) : 0
+    this.webFailure = failure
+    this.resuming = this.played
+    this.swap(source, this.createNative(), true)
+    if (at > 0) this.inner!.seek(at)
     if (this.wantPlay) this.inner!.play()
   }
 
@@ -109,6 +157,8 @@ export class CompositeEngine implements PlaybackEngine {
     this.source = source
     this.played = false
     this.fellBack = false
+    this.webFailure = null
+    this.resuming = false
     this.wantPlay = false
     const native = wantsNative(source)
     this.start(native ? this.createNative() : this.createWeb(), native)

@@ -48,6 +48,8 @@ interface SongState {
   fetchSongs: (search?: string) => Promise<void>
   /** Loads the list again after a change, within the search it shows. */
   refetchSongs: () => Promise<void>
+  /** Reloads what is shown, in place, while songs are being added. */
+  takeInNewSongs: () => Promise<void>
   fetchMore: () => Promise<void>
   sortSongs: (field: SortField, order: "asc" | "desc") => Promise<void>
   createSong: (data: {
@@ -119,6 +121,29 @@ export const useSongStore = create<SongState>((set, get) => ({
   },
 
   refetchSongs: () => get().fetchSongs(get().lastSearch),
+
+  takeInNewSongs: async () => {
+    const { songs, sortField, sortOrder, loading, lastSearch, lastSourceFilter } = get()
+    // a load under way will bring them
+    if (loading) return
+    const myId = ++fetchId
+    const params = new URLSearchParams({
+      limit: String(Math.max(PAGE_SIZE, songs.length)),
+      offset: "0",
+      sort: sortField,
+      order: sortOrder,
+    })
+    if (lastSearch) params.set("search", lastSearch)
+    if (lastSourceFilter) params.set("source", lastSourceFilter)
+    try {
+      const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
+      if (myId !== fetchId) return
+      const total = res.meta?.total ?? res.data.length
+      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0 })
+    } catch {
+      // the list stays as it is; the next round asks again
+    }
+  },
 
   fetchMore: async () => {
     const { sortField, sortOrder, songs, totalCount, loading, lastSearch, lastSourceFilter } = get()

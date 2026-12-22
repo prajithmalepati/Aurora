@@ -58,6 +58,13 @@ fn a_library_of_the_python_version_keeps_songs_tags_and_playlists() {
         );
         assert_eq!(text("PRAGMA integrity_check"), "ok");
         assert!(rows(&conn, "PRAGMA foreign_key_check").is_empty());
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, 7);
+        // nothing of the old library is taken for a folder's playlist
+        let none = |sql: &str| assert!(rows(&conn, sql).is_empty(), "{sql}");
+        none("SELECT 1 FROM playlists WHERE folder_path IS NOT NULL");
+        none("SELECT 1 FROM watched_folders WHERE folder_playlists <> 0");
     }
     assert!(dir.path().join("aurora.db.pre-v6.bak").is_file());
+    assert!(!dir.path().join("aurora.db.pre-v7.bak").exists());
 }

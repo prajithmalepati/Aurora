@@ -2202,6 +2202,14 @@ pub fn insert_watched_folder(conn: &Connection, path: &str) -> Result<i64> {
 }
 
 /// Check if a watched folder exists by ID.
+pub fn set_watched_folder_playlists(conn: &Connection, folder_id: i64, wanted: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE watched_folders SET folder_playlists = ?1 WHERE id = ?2",
+        rusqlite::params![wanted, folder_id],
+    )?;
+    Ok(())
+}
+
 pub fn watched_folder_exists(conn: &Connection, folder_id: i64) -> Result<bool> {
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM watched_folders WHERE id = ?1",

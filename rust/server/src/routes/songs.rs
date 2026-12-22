@@ -2,7 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -313,16 +313,108 @@ fn parse_range(range_str: &str, file_size: u64) -> Option<(u64, u64)> {
     }
 }
 
+/// What is left out when a FLAC is streamed, because web engines call the whole
+/// file unsupported over it. The file itself stays as it is.
+#[derive(Default)]
+struct FlacFix {
+    /// Where the `fLaC` marker is: ID3v2 tags may stand in front of it.
+    start: u64,
+    /// New block headers, by offset from `start`: PICTURE turned into PADDING of
+    /// the same length (an empty mime type in one is enough for a refusal).
+    patches: Vec<(u64, u8)>,
+}
+
+/// More metadata blocks than this is a damaged file.
+const MAX_FLAC_BLOCKS: usize = 1024;
+
+/// Looks only at tag and block headers, seeking past what they hold.
+async fn flac_fix(file: &mut tokio::fs::File, len: u64) -> std::io::Result<FlacFix> {
+    let mut start = 0;
+    loop {
+        let mut header = [0; 10];
+        if start + 10 > len {
+            return Ok(FlacFix::default());
+        }
+        file.seek(SeekFrom::Start(start)).await?;
+        file.read_exact(&mut header).await?;
+        if header.starts_with(b"fLaC") {
+            break;
+        }
+        if !header.starts_with(b"ID3") {
+            return Ok(FlacFix::default());
+        }
+        let body = header[6..].iter().fold(0, |n, &b| (n << 7) | u64::from(b & 0x7f));
+        let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
+        start += 10 + body + footer;
+    }
+    let mut patches = Vec::new();
+    let mut at = start + 4;
+    for _ in 0..MAX_FLAC_BLOCKS {
+        let mut header = [0; 4];
+        if at + 4 > len {
+            break;
+        }
+        file.seek(SeekFrom::Start(at)).await?;
+        file.read_exact(&mut header).await?;
+        let body = u64::from(u32::from_be_bytes([0, header[1], header[2], header[3]]));
+        if at + 4 + body > len {
+            break;
+        }
+        const LAST: u8 = 0x80;
+        const PADDING: u8 = 1;
+        const PICTURE: u8 = 6;
+        if header[0] & !LAST == PICTURE {
+            patches.push((at - start, header[0] & LAST | PADDING));
+        }
+        if header[0] & LAST != 0 {
+            break;
+        }
+        at += 4 + body;
+    }
+    Ok(FlacFix { start, patches })
+}
+
+/// `chunk`, which begins at offset `at`, with the patches that fall inside it.
+fn patched(chunk: Bytes, at: u64, patches: &[(u64, u8)]) -> Bytes {
+    let inside = |offset: u64| offset >= at && offset < at + chunk.len() as u64;
+    if !patches.iter().any(|&(offset, _)| inside(offset)) {
+        return chunk;
+    }
+    let mut bytes = chunk.to_vec();
+    for &(offset, value) in patches.iter().filter(|p| inside(p.0)) {
+        bytes[(offset - at) as usize] = value;
+    }
+    bytes.into()
+}
+
+/// The body for `reader`, whose first byte is at offset `from`.
+fn audio_body(
+    reader: impl tokio::io::AsyncRead + Send + 'static,
+    from: u64,
+    patches: Vec<(u64, u8)>,
+) -> Body {
+    let chunks = ReaderStream::new(reader);
+    Body::from_stream(async_stream::stream! {
+        let mut at = from;
+        for await chunk in chunks {
+            yield chunk.map(|chunk| {
+                let begins = at;
+                at += chunk.len() as u64;
+                patched(chunk, begins, &patches)
+            });
+        }
+    })
+}
+
 /// Compute ETag and Last-Modified headers from file metadata.
 /// ETag mirrors Python/Starlette: `"{md5(str(st_mtime) + '-' + str(st_size))}"`.
 /// Last-Modified: RFC 1123 from file mtime.
-fn etag_and_lm(metadata: &std::fs::Metadata) -> (String, String) {
+fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String) {
     let mtime = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
     let mtime_epoch = mtime
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64();
-    let file_size = metadata.len();
 
     // ETag: md5(str(st_mtime) + "-" + str(st_size))
     // Python str() on a float always includes at least one decimal digit
@@ -399,13 +491,27 @@ pub async fn stream_song(
     };
     let path = canon.as_path();
 
-    let file_size = metadata.len();
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("");
     let content_type = mime_from_extension(ext);
-    let (etag, last_modified) = etag_and_lm(&metadata);
+
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return envelope::not_found("Audio file not found on disk").into_response();
+    };
+    let fix = if ext.eq_ignore_ascii_case("flac") {
+        flac_fix(&mut file, metadata.len()).await.unwrap_or_default()
+    } else {
+        FlacFix::default()
+    };
+    // Everything below speaks of the file from where the sent bytes begin.
+    let file_size = metadata.len() - fix.start;
+    let (mut etag, last_modified) = etag_and_lm(&metadata, file_size);
+    if !fix.patches.is_empty() {
+        // not to be confused with a cached copy of the file as it is
+        etag.insert_str(etag.len() - 1, "-nopic");
+    }
 
     // Helper: build a base Response::builder with common headers.
     // 200/206 include ETag + Last-Modified; 416 omits them (Starlette parity).
@@ -445,24 +551,18 @@ pub async fn stream_song(
             let len = end - start + 1;
             let content_range = format!("bytes {}-{}/{}", start, end, file_size);
 
-            // Open file, seek, take, stream
-            let mut file = match tokio::fs::File::open(path).await {
-                Ok(f) => f,
-                Err(_) => return envelope::not_found("Audio file not found on disk").into_response(),
-            };
-            if file.seek(SeekFrom::Start(start)).await.is_err() {
+            if file.seek(SeekFrom::Start(fix.start + start)).await.is_err() {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({"detail": "seek failed"})),
                 )
                     .into_response();
             }
-            let limited = file.take(len);
-            let stream = ReaderStream::new(limited);
+            let body = audio_body(file.take(len), start, fix.patches);
 
             return base_headers(StatusCode::PARTIAL_CONTENT, len, true)
                 .header(header::CONTENT_RANGE, content_range)
-                .body(Body::from_stream(stream))
+                .body(body)
                 .unwrap();
         } else {
             // Unsatisfiable range — Starlette quirk: no "bytes " prefix, no validators
@@ -474,13 +574,11 @@ pub async fn stream_song(
     }
 
     // Full response (no Range header)
-    let file = match tokio::fs::File::open(path).await {
-        Ok(f) => f,
-        Err(_) => return envelope::not_found("Audio file not found on disk").into_response(),
-    };
-    let stream = ReaderStream::new(file);
+    if file.seek(SeekFrom::Start(fix.start)).await.is_err() {
+        return internal_error("seek failed");
+    }
     base_headers(StatusCode::OK, file_size, true)
-        .body(Body::from_stream(stream))
+        .body(audio_body(file, 0, fix.patches))
         .unwrap()
 }
 
@@ -836,7 +934,7 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), b"test content").unwrap();
         let metadata = std::fs::metadata(tmp.path()).unwrap();
-        let (etag, lm) = etag_and_lm(&metadata);
+        let (etag, lm) = etag_and_lm(&metadata, metadata.len());
 
         // ETag must be quoted hex
         assert!(etag.starts_with('"') && etag.ends_with('"'), "ETag must be quoted: {}", etag);

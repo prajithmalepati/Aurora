@@ -235,3 +235,37 @@ describe("replaying the last song after the queue ended", () => {
     expect(t.listens()).toHaveLength(1)
   })
 })
+
+describe("a song that does not load", () => {
+  const failure = { code: 4, name: "x", message: "", format: "flac", bothFailed: true }
+  const fail = async (status: number) => {
+    const fetched = vi.fn().mockResolvedValue({ status })
+    vi.stubGlobal("fetch", fetched)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup()
+    const { toast } = await import("@/lib/toast")
+    vi.mocked(toast.error).mockClear()
+    t.player().playSong(song({ file_path: "/music/Album/a.flac" }), [song()])
+    await t.run(1)
+    ;(h.engines as Engine[])[0].emit("loaderror", failure)
+    await t.run(1)
+    return { toast, fetched }
+  }
+
+  it("names the folder of a file that is not there", async () => {
+    const { toast, fetched } = await fail(404)
+    expect(fetched).toHaveBeenCalledWith("http://sidecar/api/songs/1/stream", {
+      headers: { Range: "bytes=0-0" },
+    })
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to load "T" — the file is missing or cannot be opened in /music/Album',
+    )
+  })
+
+  it("gives the engine's reason for a file that is there", async () => {
+    const { toast } = await fail(206)
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to load "T" — FLAC is not supported by Aurora\'s audio engine yet',
+    )
+  })
+})

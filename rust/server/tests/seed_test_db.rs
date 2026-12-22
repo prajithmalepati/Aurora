@@ -54,7 +54,7 @@ fn seed_fresh_temp_db_succeeds() {
     assert_eq!(pl_count, 3, "expected 3 playlists");
 
     let uv: i64 = query_scalar(&db_path, "PRAGMA user_version");
-    assert_eq!(uv, 6, "expected user_version = 6");
+    assert_eq!(uv, 7, "expected user_version = 7");
 
     // Verify specific tag names (sorted)
     let tags: Vec<String> = query_column(&db_path, "SELECT name FROM tags ORDER BY name");

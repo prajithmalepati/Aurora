@@ -7,7 +7,7 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
 import { getBaseUrl, withToken, api } from "@/lib/api"
 import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEngine"
-import { buildPlaybackErrorHint } from "@/lib/playbackErrorHints"
+import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
@@ -80,6 +80,34 @@ function streamSource(
     songId,
     local: !!filePath,
   }
+}
+
+interface EngineFailure {
+  code: number | null
+  name: string
+  message: string
+  format?: string
+  bothFailed?: boolean
+}
+
+/** Say why a song could not be played: a file that is not there or cannot be
+ *  opened is named as such, whatever the audio engine made of it. */
+async function reportFailure(
+  songId: string,
+  song: Song | null | undefined,
+  failure: EngineFailure,
+  context: "load" | "play",
+) {
+  const lead = context === "load" ? "Failed to load" : "Playback error for"
+  const fmt = failure.format ?? song?.file_format ?? "unknown"
+  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed)
+  if (song?.file_path) {
+    const res = await fetch(streamSource(songId, song.file_path).url, {
+      headers: { Range: "bytes=0-0" },
+    }).catch(() => null)
+    if (res?.status === 404) hint = missingFileHint(song.file_path)
+  }
+  toast.error(`${lead} "${song?.title ?? "Unknown song"}"${hint}`)
 }
 
 /** Fetch random songs from the library for queue-end continuation.
@@ -567,37 +595,19 @@ export function useAudioPlayer() {
       }
     })
 
-    engine.on("loaderror", (error) => {
-      const diag = error as { code: number | null; name: string; message: string; format?: string }
-      console.error(`[Aurora] loaderror song ${songId}:`, diag)
-      const song = usePlayerStore.getState().currentSong
-      const songTitle = song?.title ?? "Unknown song"
-      const fmt = diag.format ?? song?.file_format ?? "unknown"
-      const hint = buildPlaybackErrorHint(diag.code, fmt, "load")
-      toast.error(`Failed to load "${songTitle}"${hint}`)
-      setTimeout(() => {
-        const { currentSong } = usePlayerStore.getState()
-        if (currentSong && String(currentSong.id) === songId) {
-          usePlayerStore.getState().next()
-        }
-      }, 1500)
-    })
-
-    engine.on("playerror", (error) => {
-      const diag = error as { code: number | null; name: string; message: string; format?: string }
-      console.error(`[Aurora] playerror song ${songId}:`, diag)
-      const song = usePlayerStore.getState().currentSong
-      const songTitle = song?.title ?? "Unknown song"
-      const fmt = diag.format ?? song?.file_format ?? "unknown"
-      const hint = buildPlaybackErrorHint(diag.code, fmt, "play")
-      toast.error(`Playback error for "${songTitle}"${hint}`)
-      setTimeout(() => {
-        const { currentSong } = usePlayerStore.getState()
-        if (currentSong && String(currentSong.id) === songId) {
-          usePlayerStore.getState().next()
-        }
-      }, 1500)
-    })
+    for (const [event, context] of [["loaderror", "load"], ["playerror", "play"]] as const) {
+      engine.on(event, (error) => {
+        const failure = error as EngineFailure
+        console.error(`[Aurora] ${event} song ${songId}:`, failure)
+        void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
+        setTimeout(() => {
+          const { currentSong } = usePlayerStore.getState()
+          if (currentSong && String(currentSong.id) === songId) {
+            usePlayerStore.getState().next()
+          }
+        }, 1500)
+      })
+    }
   }
 
   /** Create a preload engine for the next song and store in nextEngineRef.
