@@ -97,6 +97,8 @@ interface PlayerState {
   setSleepTimer: (timer: SleepTimer) => void
   clearSleepTimer: () => void
   previous: () => void
+  /** Play another song of the queue, leaving the queue and shuffle as they are. */
+  jumpTo: (index: number) => void
   setVolume: (v: number) => void
   toggleMute: () => void
   setSeek: (s: number) => void
@@ -250,6 +252,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       // end of queue, no repeat — stop but keep currentSong visible
       set({ isPlaying: false })
     }
+  },
+
+  jumpTo: (index) => {
+    const { queue, currentSong, queueHistory } = get()
+    const song = queue[index]
+    if (!song) return
+    const history = currentSong && currentSong.id !== song.id
+      ? [...queueHistory, currentSong].slice(-MAX_HISTORY)
+      : queueHistory
+    set({
+      currentSong: song,
+      queueIndex: index,
+      queueHistory: history,
+      isPlaying: true,
+      seek: 0,
+      duration: song.duration ?? 0,
+    })
+    saveQueueToStorage(get)
   },
 
   previous: () => {
