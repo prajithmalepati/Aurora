@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
 import { activeLineIndex } from "@/lib/lyrics"
+import { requestSeek } from "@/lib/seekBridge"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
@@ -37,17 +38,23 @@ export function SkyLyrics({ songId }: { songId: number }) {
   }, [active, lines])
 
   const loaded = held?.id === songId
+  const words = loaded ? held.lyrics?.plain : null
   return (
     <div className="sky-lyrics" inert={!open} aria-label="Lyrics">
-      <div ref={box} className="sky-lines">
-        {lines.map((l, i) => (
-          <button key={i} data-far={Math.min(4, Math.abs(i - Math.max(0, active)))} aria-current={i === active || undefined}
-            onClick={() => window.dispatchEvent(new CustomEvent("aurora-seek", { detail: l.t_ms / 1000 }))}>
-            {l.line || "\u00a0"}
-          </button>
-        ))}
-        {loaded && !lines.length && <p>{held.lyrics?.plain ?? "No lyrics found for this song."}</p>}
-      </div>
+      {lines.length > 0 ? (
+        <div ref={box} className="sky-lines">
+          {lines.map((l, i) => (
+            <button key={i} data-far={Math.min(4, Math.abs(i - Math.max(0, active)))} aria-current={i === active || undefined}
+              onClick={() => requestSeek(l.t_ms / 1000)}>
+              {l.line || "\u00a0"}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
+          {words ? <p>{words}</p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
+        </div>
+      )}
     </div>
   )
 }

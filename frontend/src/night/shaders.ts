@@ -40,18 +40,19 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uFogIn,uHorY;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uFogIn,uHorY; uniform vec3 uLine; uniform vec2 uHor2; uniform float uHeard[48],uPhase,uStep;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l).rgb;}
 ${NOISE}${LIGHT}${CAM}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 void main(){
   vec2 px=gl_FragCoord.xy-uRes*.5; float s=sin(uTh),c=cos(uTh);
   vec3 d=vec3(px.x, px.y*c+uF*s, px.y*s-uF*c); float up=(px.y-uF*c/s)/uRes.y; vec3 col;
-  // the sky never moves: it stands where the song page has it, whatever the camera does. A page shows its top, dim
-  // enough to read on; opening the song page takes the cover off it and lays the ground down below.
-  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHorY)/uRes.y/.62, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf);
+  // over a page the sky stands on the player's edge (uLine.x); opening the song page lifts the horizon from there to
+  // where the ground of covers ends. uHor2 is the horizon now, uHor2.y the height of the sky above it.
+  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf), hl=(gl_FragCoord.y-uLine.x)/uRes.y;
   vec3 S=vf>0.?sky(vec2(x,vf+.02*(1.-h0)),mix(1.2,3.*(1.-h0),uOpen))*mix(uPage,uAur*mix(.62,1.,h0),uOpen):vec3(0.);
-  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4); float cap=uCap*mix(1.75,1.,smoothstep(.07,.20,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
+  float heard=smoothstep(uLine.y+.09,uLine.y-.14,x);
+  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(hl,0.)*7.)*.8*mix(.45,1.,heard); float cap=uCap*mix(1.75,1.,smoothstep(.07,.20,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
   if(uNP>.001&&d.z>0.){ float v=up/.62;
     col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5)+S;
     vec2 g=vec2(px.x/uRes.x*2.,v)*vec2(150.,66.); vec2 id=floor(g); float k=h2(id+3.1);
@@ -59,8 +60,16 @@ void main(){
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
     vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004*vec3(.55,.80,1.7)+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
     float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uNP>.001) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uFogIn);
-    float low=smoothstep(.70,1.,ty)*(1.-uOpen); if(low>0.) col+=sky(vec2(x,(ty-.66)*1.1),3.5)*uPage*.30*low; col+=S;
+    col+=S;
   }
+  // light rises from the horizon, which is the upper edge of the player. The song raises it at the playhead, and what
+  // was raised travels back over the part that has been heard
+  if(hl>0.&&uLine.z>.001){
+    float back=(uLine.y-x)*uRes.x/uStep+uPhase, hi=0.; if(back>=0.&&back<46.){ int k=int(back); hi=mix(uHeard[k],uHeard[k+1],smoothstep(0.,1.,fract(back)))*(1.-smoothstep(14.,46.,back)); }
+    else if(back<0.) hi=uHeard[0]*exp(back*.55);
+    vec3 R=pal(x*.85+.35*ns(vec2(x*2.6+uT*.010,uT*.014+7.)))*(.35+.9*ns(vec2(x*5.+uT*.030,uT*.022)))*mix(.30,1.,heard);
+    R=R*(exp(-hl*42.)*.17+exp(-hl*9.)*.065)+mix(R*1.2,uKeyC[1]*.75,.42)*hi*exp(-hl/(.010+.050*hi))*.95;
+    float room=mix(.27,.048,smoothstep(.002,.046,hl)); R*=uLine.z*(1.-uOpen); float rl=dot(R,vec3(.2126,.7152,.0722)); col+=R*(room/(room+rl)); }
   o=vec4(col,1); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
@@ -76,14 +85,14 @@ void main(){
   vec2 w=c+l; gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
   vA=aurLight(w)*uAur*.8+uAmb; vP=l;vHalf=sz*sc*.5;vW=w;vUV=l/(sz*sc)+.5;vEx=aEx;vZ=gl_Position.w; }`
 export const FS_TILE = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uDpr,uHead; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l).rgb;}
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
 ${NOISE}${LIGHT}float corner(vec2 q,float r){ if(q.x<=0.||q.y<=0.) return max(q.x,q.y)-r; vec2 c=q*q*q; return pow(c.x+c.y,1./3.)-r; }
 void main(){
   float r=min(19.,vHalf*.29); vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
   float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; vec2 at=gl_FragCoord.xy/uDpr;
   // the ground lies down below the horizon; the wall passes out of sight under the header, and the sky stays
-  a*=uFog<9e4?1.-smoothstep(-.02,.20,(at.y-uMir)/uRes.y/.62):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
+  a*=uFog<9e4?1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
   vec3 t=texture(uArr,vec3(clamp(vUV,0.,1.),vEx.y)).rgb; t*=t; vec3 L=vA+keyLight(vW);
   if(uRing>=0.) L+=ringAt(vW)*(uKeyC[1]*1.1+.25);
   if(uTorch>.01){ vec2 dc=vW-uCur; L+=uTorch*exp(-dot(dc,dc)/42000.)*.6; }

@@ -1,7 +1,10 @@
 /* One accent, --night-lit (night.css), which follows the playing cover; the rest is neutral. */
 :root {
   --ground: #050609;
-  --panel: #15161b;
+  /* the land: the player, and what is stuck to the top of a list */
+  --land: #08090d;
+  /* one step lighter: what lies over something */
+  --panel: #14161d;
   --hair: rgb(255 255 255 / 0.08);
   --hair-2: rgb(255 255 255 / 0.14);
 

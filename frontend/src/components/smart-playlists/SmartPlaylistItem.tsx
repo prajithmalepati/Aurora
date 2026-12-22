@@ -45,7 +45,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
           setMenuOpen(true)
         }}
         className={`group w-full flex items-center gap-2.5 h-9 pr-3 rounded-[10px] transition-colors duration-150 ${
-          isActive ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
+          isActive ? "font-[620] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
         }`}
       >
         <button

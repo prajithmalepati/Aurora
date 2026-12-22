@@ -329,10 +329,12 @@ function SectionHead({ label, count, className, children }: {
   )
 }
 
-/** An entry of the sidebar: the chosen one is filled and white. */
+/** An entry of the sidebar: the chosen one is white and bold, and its icon is lit. */
 const entry = (active: boolean) =>
   `w-full flex items-center gap-3 px-3 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
-    active ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
+    active
+      ? "font-[620] text-[var(--text)] [&>svg]:text-[var(--night-lit)]"
+      : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
   }`
 
 interface NavItemProps {

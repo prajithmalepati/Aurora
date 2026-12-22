@@ -163,7 +163,7 @@ export const SongRow = memo(function SongRow({
         {/* Drag handle cell (playlist mode — outside registry) */}
         {isDraggable && (
           <td
-            className="px-1 py-2 w-6 text-center cursor-grab active:cursor-grabbing"
+            className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
           >

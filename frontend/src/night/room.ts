@@ -46,6 +46,13 @@ export interface RoomFrame {
   wallFade: number
   fieldFade: number
   copies: [number, number][]
+  /** the horizon of the pages: height above the bottom in px, how far the song is, how strong its light */
+  line: [number, number, number]
+  /** the horizon as it is now: height above the bottom in px, and the height of the sky above it in windows */
+  rim: [number, number]
+  /** how high the song has raised that light: at the playhead first, then what was before, and how far to the next */
+  heard: number[]
+  phase: number
   sprites: Sprite[]
   glass: GlassPane[]
   hor: number
@@ -375,7 +382,7 @@ export function createRoom(
     bind(1, T.a.t)
     into(T.s)
     gl.useProgram(p.back.p)
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D })
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D, uLine: [f.line[0] * D, f.line[1], f.line[2]], uHor2: [f.rim[0] * D, f.rim[1]], uHeard: f.heard, uPhase: f.phase, uStep: 14 * D })
     full()
 
     gl.enable(gl.BLEND)
@@ -393,7 +400,7 @@ export function createRoom(
     }
     if (f.fieldFade > 0.003 && field) {
       gl.bindVertexArray(field.vao)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uDpr: D })
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.rim[0], uDpr: D })
       for (const c of f.copies) {
         set(p.tile, { uCopy: c })
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fieldN)

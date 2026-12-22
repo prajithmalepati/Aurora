@@ -101,10 +101,8 @@
   height: 40px;
   padding: 0 16px;
   border-radius: 20px;
+  background: var(--fill);
   color: #b9bcc6;
-}
-.mix[data-flat] .mix-search {
-  background: rgb(40 43 52 / 0.72);
 }
 .mix-search input,
 .mix-find input {
@@ -356,7 +354,6 @@
   z-index: 30;
   width: min(330px, 100vw - 32px);
   border-radius: 22px;
-  background: rgb(13 14 19 / 0.7);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -365,9 +362,6 @@
 }
 .mix-panel[data-wide] {
   width: min(560px, 100vw - 32px);
-}
-.mix[data-flat] .mix-panel {
-  background: #15171d;
 }
 @keyframes mix-open {
   from {
@@ -578,12 +572,6 @@
   .mix-panel {
     animation: none !important;
     transition: none !important;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .mix-panel,
-  .mix-search {
-    background: #14161c;
   }
 }
 @supports (corner-shape: squircle) {

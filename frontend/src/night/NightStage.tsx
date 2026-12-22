@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "./appStage"
+import { rgb } from "./ink"
 import { Scene, type SceneFrame } from "./scene"
 import { useStage } from "./stage"
 import "./night.css"
@@ -12,6 +13,7 @@ import "./night.css"
 function paintPage() {
   let key = ""
   let aside = ""
+  let sky: SceneFrame["sky"] | null = null
   return (frame: SceneFrame) => {
     const root = document.documentElement
     if (frame.key !== key) {
@@ -19,6 +21,10 @@ function paintPage() {
       // with nothing on there is no light to take a colour from: the stylesheet's own stays
       if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
       else root.style.setProperty("--night-key", key)
+    }
+    if (frame.sky !== sky) {
+      sky = frame.sky
+      sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
     }
     root.toggleAttribute("data-night-flying", frame.flying)
     const next = frame.aside.toFixed(3)

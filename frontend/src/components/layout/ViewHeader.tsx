@@ -1,5 +1,5 @@
 /* The head of every view: title and count on the left, Play, Shuffle and the view's own actions on the right,
-   the search field below. */
+   with the search field before them. */
 import type { ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
 
@@ -31,6 +31,17 @@ export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playL
           {count != null && <p className="mt-0.5 text-[13px] tabular-nums text-[var(--text-2)]">{count}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {search && (
+            <label className="field-box view-search">
+              <Search className="h-4 w-4" aria-hidden="true" />
+              <input
+                type="search"
+                placeholder={search.placeholder}
+                value={search.value}
+                onChange={(e) => search.onChange(e.target.value)}
+              />
+            </label>
+          )}
           {onPlay && (
             <button onClick={onPlay} disabled={disabled} aria-label={playLabel} className="btn-go">
               <Play className="h-4 w-4" fill="currentColor" aria-hidden="true" />
@@ -46,17 +57,6 @@ export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playL
           {actions}
         </div>
       </div>
-      {search && (
-        <div className="field-box mt-4">
-          <Search className="h-4 w-4" aria-hidden="true" />
-          <input
-            type="text"
-            placeholder={search.placeholder}
-            value={search.value}
-            onChange={(e) => search.onChange(e.target.value)}
-          />
-        </div>
-      )}
     </header>
   )
 }

@@ -32,7 +32,6 @@ import { CSS } from "@dnd-kit/utilities"
 function SortableQueueItem({
   song,
   actualIndex,
-  displayIndex,
   queueLength,
   onSongClick,
   onMoveUp,
@@ -41,7 +40,6 @@ function SortableQueueItem({
 }: {
   song: Song
   actualIndex: number
-  displayIndex: number
   queueLength: number
   onSongClick: () => void
   onMoveUp: () => void
@@ -68,21 +66,17 @@ function SortableQueueItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="group flex h-[52px] items-center gap-2 px-2 rounded-[10px] transition-colors cursor-pointer select-none active:bg-white/[0.03]"
+      className="group relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={onSongClick}
     >
       {/* Drag handle */}
       <span
-        className="flex-shrink-0 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+        className="absolute -left-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
         aria-label="Drag to reorder"
         {...attributes}
         {...listeners}
       >
         <GripVertical className="h-3.5 w-3.5" />
-      </span>
-
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
-        {displayIndex}
       </span>
 
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />
@@ -111,12 +105,13 @@ function SortableQueueItem({
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible">
         {formatDuration(song.duration)}
       </span>
 
-      {/* Reorder buttons */}
-      <div className="flex flex-col opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+      {/* what can be done with a row takes the place of its length */}
+      <div className="absolute right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+      <div className="flex flex-col flex-shrink-0">
         <button
           onClick={(e) => { e.stopPropagation(); onMoveUp() }}
           disabled={actualIndex === 0}
@@ -138,11 +133,12 @@ function SortableQueueItem({
       {/* Remove */}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove() }}
-        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors opacity-0 group-hover:opacity-100"
+        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
         aria-label={`Remove ${song.title} from queue`}
       >
         <X className="h-3.5 w-3.5" />
       </button>
+      </div>
     </div>
   )
 }
@@ -188,7 +184,7 @@ function SleepTimerControl() {
   return (
     <div
       className="px-5 py-3 flex-shrink-0"
-      style={{ borderBottom: "1px solid var(--hair)" }}
+      style={{ borderTop: "1px solid var(--hair)" }}
     >
       <div className="flex items-center gap-1.5 mb-2">
         <Moon className="h-3 w-3 text-[var(--text-3)]" strokeWidth={1.5} />
@@ -285,8 +281,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
         </>
       }
     >
-            <SleepTimerControl />
-
             {/* Scrollable content */}
             <div data-scroll-box="" className="flex-1 overflow-y-auto">
               <div>
@@ -309,13 +303,12 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         Now Playing
                       </p>
                       <div
-                        className="flex items-center gap-3 p-2 rounded-lg"
-                        style={{ background: "color-mix(in oklab, var(--night-key) 16%, transparent)" }}
+                        className="flex items-center gap-3 p-2"
                       >
                         <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <p className="text-[14px] font-medium text-[var(--text)] truncate">
+                            <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
                             {currentSong.source.startsWith("addon:") && (
@@ -373,7 +366,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   key={`${song.id}-${actualIndex}`}
                                   song={song}
                                   actualIndex={actualIndex}
-                                  displayIndex={i + 1}
                                   queueLength={queue.length}
                                   onSongClick={() => jumpTo(actualIndex)}
                                   onMoveUp={() => {
@@ -476,6 +468,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
               </div>
             </div>
 
+            <SleepTimerControl />
             {/* Footer */}
             {queue.length > 1 && (
               <div

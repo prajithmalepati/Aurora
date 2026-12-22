@@ -4,7 +4,6 @@ import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
 import { X } from "lucide-react"
-import { stage } from "@/night/appStage"
 
 interface SidePanelProps {
   open: boolean
@@ -53,24 +52,19 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
   }, [open])
 
   return createPortal(
+    <div className="side-well">
     <AnimatePresence>
       {open && (
         <motion.aside
           data-side-panel=""
           aria-label={label}
-          ref={(element) => {
-            stage.setGlass("sheet", element, { r: 26, frost: 5 })
-            return () => stage.setGlass("sheet", null)
-          }}
-          onUpdate={() => stage.measure()}
-          className="fixed right-3 top-3 z-40 flex w-[calc(100%-24px)] flex-col overflow-hidden rounded-[26px] md:w-[368px]"
-          style={{ bottom: "calc(var(--night-dock, 102px) + 4px)" }}
-          initial={{ x: "calc(100% + 12px)" }}
-          animate={{ x: 0 }}
-          exit={{ x: "calc(100% + 12px)" }}
-          transition={reduced ? { duration: 0 } : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+          className="side-panel"
+          initial={{ y: "100%" }}
+          animate={{ y: 0 }}
+          exit={{ y: "100%", transition: reduced ? { duration: 0 } : { duration: 0.2, ease: [0.4, 0, 1, 1] } }}
+          transition={reduced ? { duration: 0 } : { duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
         >
-          <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--hair)] py-3 pl-5 pr-3">
+          <div className="flex flex-shrink-0 items-center justify-between gap-3 pt-3 pb-1 pl-5 pr-3">
             <div className="flex min-w-0 items-center gap-2">{head}</div>
             <button ref={closeRef} onClick={onClose} className="btn-quiet btn-icon flex-none" aria-label={closeLabel}>
               <X className="h-4 w-4" />
@@ -79,7 +73,8 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
           {children}
         </motion.aside>
       )}
-    </AnimatePresence>,
+    </AnimatePresence>
+    </div>,
     document.body,
   )
 }

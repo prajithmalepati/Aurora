@@ -123,7 +123,7 @@ export function AlbumsView() {
 
       <div className="px-4 md:px-8">
       {albumsLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-6">
           {Array.from({ length: 8 }).map((_, i) => (
             <div key={i} className="flex flex-col gap-2">
               <Skeleton className="aspect-square w-full rounded-lg" />
@@ -165,7 +165,7 @@ export function AlbumsView() {
 
 // ── AlbumGrid ──
 
-const GAP = 16
+const GAP = 24
 /** Name, artist and length under a cover. */
 const CARD_TEXT = 84
 
@@ -180,7 +180,7 @@ function AlbumGrid({ albums, card }: { albums: AlbumInfo[]; card: (album: AlbumI
     return () => observer.disconnect()
   }, [box])
 
-  const columns = width < 640 ? 2 : width < 760 ? 3 : 4
+  const columns = Math.max(2, Math.floor((width + GAP) / (212 + GAP)))
   const rowHeight = (width - GAP * (columns - 1)) / columns + CARD_TEXT + GAP
   const rows = width > 0 ? Math.ceil(albums.length / columns) : 0
   const { start, before, after, items, virtualizer } = useListWindow({ count: rows, estimateSize: () => rowHeight, getItemKey: (i) => i, overscan: 2 })
@@ -194,7 +194,7 @@ function AlbumGrid({ albums, card }: { albums: AlbumInfo[]; card: (album: AlbumI
           <div
             key={key}
             className="grid"
-            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: GAP, height: rowHeight, paddingBottom: GAP }}
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: GAP, height: rowHeight }}
           >
             {albums.slice(index * columns, (index + 1) * columns).map(card)}
           </div>
@@ -228,30 +228,10 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick() }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="group relative flex flex-col rounded-xl overflow-hidden text-left cursor-pointer"
-      style={{
-        background: "var(--fill-soft)",
-        ...(album.dominant_color
-          ? {
-              boxShadow: hovered
-                ? `inset 0 -40px 30px -20px color-mix(in oklch, ${album.dominant_color} 25%, transparent)`
-                : `inset 0 -40px 30px -20px color-mix(in oklch, ${album.dominant_color} 15%, transparent)`,
-              transition: "box-shadow 200ms ease",
-            }
-          : {}),
-      }}
+      className="group relative flex flex-col text-left cursor-pointer"
     >
-      {/* Composited rim — opacity transition (GPU-composited, no box-shadow jank) */}
-      <div
-        className="pointer-events-none absolute inset-0 z-10 rounded-xl transition-opacity duration-200"
-        style={{
-          boxShadow: "inset 0 0 0 1px var(--hair)",
-          opacity: hovered ? 1 : 0.6,
-        }}
-        aria-hidden
-      />
       {/* Cover art */}
-      <div className="relative aspect-square w-full overflow-hidden">
+      <div className="album-cover relative aspect-square w-full overflow-hidden">
         <CoverImage
           src={coverUrl}
           alt={album.album_name}
@@ -304,7 +284,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
       </div>
 
       {/* Info */}
-      <div className="px-3 py-2.5">
+      <div className="pt-2.5">
         <p className="text-[13px] font-medium text-[var(--text)] truncate">
           {album.album_name}
         </p>

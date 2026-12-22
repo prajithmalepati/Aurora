@@ -23,9 +23,6 @@ export interface Frame {
   pinned: boolean
 }
 
-export const dockHeight = () =>
-  parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--night-dock")) || 102
-
 /** The sizes of the view and its header, as they change. */
 function useFrame(view: RefObject<HTMLElement | null>, head: RefObject<HTMLElement | null>): Frame | null {
   const [frame, setFrame] = useState<Frame | null>(null)
@@ -129,7 +126,7 @@ export function useWall(index: LibraryIndex | null, wall: Wall | null) {
       const element = view.current
       if (!element || !frame) return
       const top = box.y - (frame.pinned ? frame.head : 0) - 10
-      const bottom = box.y + box.size - (frame.height - dockHeight()) + 10
+      const bottom = box.y + box.size - frame.height + 10
       if (element.scrollTop > top) element.scrollTop = top
       else if (element.scrollTop < bottom) element.scrollTop = bottom
     },

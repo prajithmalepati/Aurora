@@ -8,6 +8,7 @@ import {
   paletteOfImage,
   PLACEHOLDER_PALETTE,
   rememberPalette,
+  skyOver,
   type Palette,
   type RGB,
 } from "./palette"
@@ -65,6 +66,8 @@ export interface Chrome {
   head: number
   /** the small cover in the player bar, from which Now Playing lifts */
   mini: Rect
+  /** height of the player, the ground: its upper edge is the horizon */
+  ground?: number
   glass: GlassBox[]
 }
 
@@ -85,6 +88,8 @@ export interface SceneFrame {
   idle: boolean
   /** the light of the current song as a CSS colour */
   key: string
+  /** the colours of the sky from left to right; the same array until they change */
+  sky: RGB[]
   queue: QueueSpot[]
   /** 0..1, how far the filter panel is open */
   pop: number
@@ -203,6 +208,9 @@ interface HeroLayer {
 /** while pictures arrive one by one, their mipmaps are made at most this often */
 const MIP_EVERY = 100
 
+/** seconds between two values of the light on the horizon */
+const HEARD_EVERY = 0.085
+
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
 
@@ -251,6 +259,7 @@ export class Scene {
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
+  private ground = 0
   private scroll = 0
   private queue: SceneSong[] = []
   private index = 0
@@ -291,6 +300,8 @@ export class Scene {
   private treb = 0
   private loud = 0
   private pal: RGB[] = OWN_PALETTE.pal
+  private skyOf: Palette = OWN_PALETTE
+  private sky: RGB[] = OWN_PALETTE.pal
   private q = 1
   private slowN = 0
   private tickN = 0
@@ -305,6 +316,9 @@ export class Scene {
   private raf = 0
   private slow = 0
   private lv: Levels4 = [0, 0, 0, 0]
+  /** the light on the horizon behind the playhead, newest first */
+  private heard: number[] = Array.from({ length: 48 }, () => 0)
+  private heardFor = 0
 
   constructor(canvas: HTMLCanvasElement, options: SceneOptions) {
     this.canvas = canvas
@@ -398,6 +412,7 @@ export class Scene {
     this.head = chrome.head
     this.mini = chrome.mini
     this.glassBoxes = chrome.glass
+    this.ground = chrome.ground ?? 0
     this.wake()
   }
 
@@ -765,6 +780,13 @@ export class Scene {
     this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
     this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
     this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.35, 0.9)
+    const now = clamp(still ? 0.35 * on : this.bass * 0.75 + this.mid * 0.45)
+    this.heard[0] += (now - this.heard[0]) * (1 - Math.exp(-dt / 0.09))
+    if (!this.playing && this.heard[0] < 0.004) return
+    for (this.heardFor += dt; this.heardFor >= HEARD_EVERY; this.heardFor -= HEARD_EVERY) {
+      this.heard.pop()
+      this.heard.unshift(this.heard[0])
+    }
   }
 
   /** Move every spring. Returns whether any is still moving. */
@@ -894,8 +916,8 @@ export class Scene {
       } else {
         y += (1 - rise) * s * 0.35
       }
-      // what comes next steps back while the words stand there
-      if (d > 0) alpha *= 1 - smooth(0, 0.42, this.aside.v)
+      // only the song itself stands beside its words
+      alpha *= 1 - smooth(0, 0.42, this.aside.v) * smooth(0.15, 0.7, a)
       const f = 1 - Math.min(1, a)
       size *= 1 + f * this.bass * 0.012 * (still ? 0 : 1)
       sprites.push({
@@ -966,9 +988,13 @@ export class Scene {
 
     let moving = false
     const ease = 1 - Math.exp(-dt / 0.45)
-    this.pal = this.pal.map((c, i) => mix3(c, current.palette.pal[i], ease))
+    if (this.skyOf !== current.palette) {
+      this.skyOf = current.palette
+      this.sky = skyOver(current.palette)
+    }
+    this.pal = this.pal.map((c, i) => mix3(c, this.sky[i], ease))
     const far = (c: RGB, i: number) => {
-      const to = current.palette.pal[i]
+      const to = this.sky[i]
       return Math.abs(c[0] - to[0]) + Math.abs(c[1] - to[1]) + Math.abs(c[2] - to[2]) > 0.01
     }
     if (this.pal.some(far)) moving = true
@@ -1018,6 +1044,8 @@ export class Scene {
     const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, np)
     const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v)
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
+    const open = smooth(0.08, 0.72, np)
+    const hor = H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602)
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
@@ -1054,7 +1082,7 @@ export class Scene {
         uNP: np,
         uStars: 0.8,
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v,
-        uOpen: smooth(0.08, 0.72, np),
+        uOpen: open,
         uCap: 0.05,
         uFogIn: smooth(0.04, 0.4, np),
       },
@@ -1067,9 +1095,13 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade: smooth(0.2, 0.72, np),
       copies,
+      heard: this.heard,
+      phase: this.heardFor / HEARD_EVERY,
+      rim: [lerp(this.ground, hor, open), lerp((H - this.ground) / H, 0.62, open)],
+      line: [this.ground, song && song.duration > 0 ? clamp(pos / song.duration) : 1, this.ground ? this.show.v * lerp(0.6, 1, this.power.v) * lerp(0.85, 1.15, this.loud) : 0],
       sprites,
       glass: this.glass(np),
-      hor: H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602),
+      hor,
       head: this.head,
       bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, np)) * this.show.v,
       thr: lerp(0.4, 0.24, Math.max(np, dk * 0.55)),
@@ -1081,6 +1113,7 @@ export class Scene {
       flying: this.now.v > 0.02,
       idle,
       key: rgb(tint),
+      sky: this.sky,
       queue,
       pop: clamp(this.pop.v),
       aside: clamp(this.aside.v),
