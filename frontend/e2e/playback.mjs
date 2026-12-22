@@ -621,7 +621,7 @@ async function wholeList({ page }) {
   await page.unroute(/\/api\/songs\?limit=/)
 }
 
-/** The queue and lyrics panels lie over the view: opening and closing them moves nothing, on a list or on Mix. */
+/** The queue and lyrics panels lie over the walls of covers, which do not move. In a wide window a list makes room, so that its buttons can be reached. */
 async function panelRoom({ page, lib }) {
   const before = page.viewportSize()
   await setCrossfade(page, 0)
@@ -642,16 +642,23 @@ async function panelRoom({ page, lib }) {
     await page.reload()
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
     await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
-    for (const view of ["All Songs", "Mix"]) {
+    for (const view of ["All Songs", "Mix", "Albums"]) {
       await page.locator(".night-sidebar").getByRole("button", { name: view, exact: true }).click()
-      await main.locator(view === "Mix" ? ".mix-hit" : "tbody tr").nth(1).waitFor()
+      await main.locator(view === "All Songs" ? "tbody tr" : ".mix-hit").first().waitFor()
       if (view === "All Songs") await main.evaluate((el) => (el.scrollTop = 300))
       await sleep(800)
       const stood = await boxes()
       for (const name of ["Open queue", "Open lyrics"]) {
         await page.getByRole("button", { name }).click()
         await sleep(500)
-        check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
+        if (view === "All Songs" && width >= 1100) {
+          const under = await page.evaluate(() => {
+            const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
+            const all = [...document.querySelectorAll("[data-scroll-main] button, [data-scroll-main] input")]
+            return all.filter((e) => e.offsetWidth && e.getBoundingClientRect().right > edge).map((e) => e.innerText || e.getAttribute("aria-label") || e.placeholder)
+          })
+          check(`panel at ${width}, ${view}, ${name}: no button of the list lies under it`, under.length === 0, under.slice(0, 5).join(", "))
+        } else check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
         await page.keyboard.press("Escape")
         await sleep(400)
         check(`panel at ${width}, ${view}, ${name}: nothing moves on closing`, (await boxes()) === stood)
