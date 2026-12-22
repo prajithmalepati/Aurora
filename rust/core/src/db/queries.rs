@@ -2178,7 +2178,6 @@ pub fn list_watched_folders(conn: &Connection) -> Result<Vec<serde_json::Value>>
         let mut folder = r?;
         let path = folder["folder_path"].as_str().unwrap_or_default();
         folder["song_count"] = count_songs_under(conn, path)?.into();
-        folder["last_scan"] = folder["last_scan_at"].clone();
         data.push(folder);
     }
     Ok(data)

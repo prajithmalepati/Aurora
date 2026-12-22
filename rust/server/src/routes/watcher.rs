@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout_at};
 
 use super::envelope;
@@ -46,6 +47,8 @@ async fn signal_reconfigure(state: &AppState) {
 
 /// How long all folders together may take to answer; a dead network drive hangs.
 const PROBE_LIMIT: Duration = Duration::from_millis(1500);
+/// A drive that hangs keeps its thread until the system gives up: no more than this many.
+static PROBES: Semaphore = Semaphore::const_new(32);
 
 /// Ask `probe` about every path at once; no answer within `limit` is a no.
 async fn probe_all(
@@ -56,11 +59,20 @@ async fn probe_all(
     let deadline = Instant::now() + limit;
     let tasks: Vec<_> = paths
         .into_iter()
-        .map(|path| tokio::task::spawn_blocking(move || probe(&path)))
+        .map(|path| {
+            tokio::spawn(timeout_at(deadline, async move {
+                let permit = PROBES.acquire().await.ok()?;
+                let asked = tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    probe(&path)
+                });
+                asked.await.ok()
+            }))
+        })
         .collect();
     let mut answers = Vec::with_capacity(tasks.len());
     for task in tasks {
-        answers.push(matches!(timeout_at(deadline, task).await, Ok(Ok(true))));
+        answers.push(matches!(task.await, Ok(Ok(Some(true)))));
     }
     answers
 }
@@ -235,7 +247,10 @@ pub async fn trigger_scan(
                 None,
                 None,
             );
-            let _ = aurora_core::db::queries::update_watched_folder_last_scan(&conn, folder_id);
+            if result.is_ok() {
+                let _ =
+                    aurora_core::db::queries::update_watched_folder_last_scan(&conn, folder_id);
+            }
             return match result {
                 Ok(scan_result) => {
                     envelope::ok(build_scan_response(scan_result), "ok").into_response()
@@ -257,7 +272,7 @@ pub async fn trigger_scan(
     .await;
 
     // Phase 3: Update last_scan_at (re-acquire lock briefly)
-    {
+    if matches!(scan_result, Ok(Ok(_))) {
         let conn = state.conn.lock().await;
         let _ = aurora_core::db::queries::update_watched_folder_last_scan(&conn, folder_id);
     }

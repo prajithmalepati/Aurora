@@ -84,7 +84,7 @@ async fn a_folder_counts_its_songs_and_those_below_it() {
 
     assert_eq!(rock["exists"], true);
     assert_eq!(rock["song_count"], 2);
-    assert_eq!(rock["last_scan"], Value::Null);
+    assert_eq!(rock["last_scan_at"], Value::Null);
     assert_eq!(rock["is_active"], true);
 }
 
@@ -97,8 +97,7 @@ async fn the_time_of_the_last_import_is_given() {
 
     let scanned = folder(&app, id).await;
 
-    assert!(scanned["last_scan"].as_str().unwrap().ends_with("+00:00"));
-    assert_eq!(scanned["last_scan"], scanned["last_scan_at"]);
+    assert!(scanned["last_scan_at"].as_str().unwrap().ends_with("+00:00"));
     assert_eq!(scanned["song_count"], 1);
 }
 
