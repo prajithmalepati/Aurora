@@ -8,7 +8,7 @@ import { toast } from "@/lib/toast"
 import type { WatchedFolder } from "@/types"
 import type { ApiResponse } from "@/types"
 import { checkForUpdates } from "@/lib/updater"
-import { ScanDialog } from "@/components/scanner/ScanDialog"
+import { useImportStore } from "@/stores/importStore"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { UpdateCard } from "@/components/settings/UpdateCard"
 import { ZoomControl } from "@/components/settings/ZoomControl"
@@ -39,7 +39,6 @@ export function SettingsView() {
   const durPct = ((crossfadeDuration - 1) / 11) * 100
 
   // ── Library management state ──────────────────────────────────────
-  const [scanOpen, setScanOpen] = useState(false)
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [importLoading, setImportLoading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -326,7 +325,7 @@ export function SettingsView() {
       <div className="grid grid-cols-3 lg:grid-cols-1 xl:grid-cols-3 gap-3 p-4">
         {/* Scan Folder tile */}
         <button
-          onClick={() => setScanOpen(true)}
+          onClick={() => useImportStore.getState().openDialog(() => void fetchWatchedFolders())}
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group"
         >
           <FolderSearch className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
@@ -530,7 +529,6 @@ export function SettingsView() {
       />
 
       {/* Dialogs */}
-      <ScanDialog open={scanOpen} onOpenChange={setScanOpen} onScanComplete={fetchWatchedFolders} />
       <AddSongDialog open={addSongOpen} onOpenChange={setAddSongOpen} />
     </div>
   )

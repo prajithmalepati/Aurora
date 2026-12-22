@@ -1,6 +1,5 @@
 /* The Mix screen: a wall of covers under a header that says in words what it will play. */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
-import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 import { playMix } from "@/mix/play"
 import { emptyState, runMix, shuffled, type MixState } from "@/mix/model"
@@ -10,6 +9,7 @@ import { libraryVersion, onLibraryChange } from "@/mix/stale"
 import { useMix } from "@/mix/store"
 import { useStage } from "@/night/stage"
 import { useFilterStore } from "@/stores/filterStore"
+import { useImportStore } from "@/stores/importStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
@@ -69,7 +69,6 @@ export function MixView() {
   const result = useMemo(() => (index ? runMix(index, state) : null), [index, state])
   const [menu, setMenu] = useState<{ group: GroupId; anchor: HTMLElement } | null>(null)
   const [saving, setSaving] = useState<Query | null>(null)
-  const [scanning, setScanning] = useState(false)
   const slow = useSlow(!index && loading)
   const [headHeight, setHeadHeight] = useState(0)
 
@@ -162,7 +161,7 @@ export function MixView() {
           title="No music yet."
           hint="Add a folder and it appears here."
           action="Add a folder"
-          onAction={() => setScanning(true)}
+          onAction={() => useImportStore.getState().openDialog(() => void useSongStore.getState().refetchSongs())}
         />
       )}
       {index && index.size > 0 && result?.count === 0 && (
@@ -179,11 +178,6 @@ export function MixView() {
         onOpenChange={(open) => !open && setSaving(null)}
         query={saving?.query ?? ""}
         notes={saving?.inexact}
-      />
-      <ScanDialog
-        open={scanning}
-        onOpenChange={setScanning}
-        onScanComplete={() => void useSongStore.getState().refetchSongs()}
       />
     </div>
   )

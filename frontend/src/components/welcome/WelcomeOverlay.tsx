@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { useImportStore } from "@/stores/importStore"
 import { useSongStore } from "@/stores/songStore"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
@@ -36,7 +36,8 @@ function openSources() {
 }
 
 export function WelcomeOverlay() {
-  const [scanOpen, setScanOpen] = useState(false)
+  // the first songs are best seen as covers flying in
+  const addFolder = () => useImportStore.getState().openDialog(() => useSongStore.getState().setView({ kind: "filter" }))
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
@@ -47,7 +48,7 @@ export function WelcomeOverlay() {
           <h1 className="text-[64px] font-[680] leading-none tracking-[-0.045em] text-[var(--text)]">Aurora</h1>
           <p className="mt-3 text-[17px] text-[var(--text-2)]">Your music, on this computer.</p>
           <div className="mt-8 flex flex-wrap gap-2">
-            <button onClick={() => setScanOpen(true)} className="btn-go">
+            <button onClick={addFolder} className="btn-go">
               Add a music folder
             </button>
             <button onClick={() => setAddSongOpen(true)} className="btn-sec">
@@ -66,12 +67,6 @@ export function WelcomeOverlay() {
       </div>
 
       {/* Dialogs */}
-      {/* the first songs are best seen as covers flying in */}
-      <ScanDialog
-        open={scanOpen}
-        onOpenChange={setScanOpen}
-        onScanComplete={() => useSongStore.getState().setView({ kind: "filter" })}
-      />
       <AddSongDialog open={addSongOpen} onOpenChange={setAddSongOpen} />
       <KeyboardShortcutsOverlay open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </>

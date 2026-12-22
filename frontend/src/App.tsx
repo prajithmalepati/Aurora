@@ -11,6 +11,7 @@ import { useAddonStore } from "@/stores/addonStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
+import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
 import { Sidebar } from "@/components/layout/Sidebar"
@@ -316,6 +317,7 @@ function App() {
         }}
       />
       <ToastClickDismiss />
+      <ScanDialog />
       <KeyboardShortcutsOverlay
         open={isOverlayOpen}
         onOpenChange={(open) => {

@@ -19,12 +19,6 @@ import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 
-interface ScanDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onScanComplete?: () => void
-}
-
 interface FormState {
   folderPath: string
   playlistName: string
@@ -58,8 +52,10 @@ async function countSongFolders(folderPath: string): Promise<number | null> {
   }
 }
 
-export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogProps) {
+/** Mounted once, beside the pages; open it with openDialog of the import store. */
+export function ScanDialog() {
   const [state, setState] = useState<FormState>(INITIAL_STATE)
+  const open = useImportStore((s) => s.dialogOpen)
   const running = useImportStore((s) => s.running)
   const progress = useImportStore((s) => s.progress)
   const results = useImportStore((s) => s.result)
@@ -100,21 +96,21 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
   }
 
   const handleDone = () => {
-    useImportStore.getState().clear()
+    const { clear, closeDialog, onDone } = useImportStore.getState()
+    clear()
     refetchSongs()
     fetchPlaylists()
-    onScanComplete?.()
-    onOpenChange(false)
+    onDone?.()
+    closeDialog()
     setState(INITIAL_STATE)
   }
 
   const handleClose = (open: boolean) => {
-    onOpenChange(open)
-    if (!open) {
-      // a running import goes on; only a finished one is forgotten
-      useImportStore.getState().clear()
-      setState(INITIAL_STATE)
-    }
+    if (open) return
+    // a running import goes on; only a finished one is forgotten
+    useImportStore.getState().closeDialog()
+    useImportStore.getState().clear()
+    setState(INITIAL_STATE)
   }
 
   const handleBrowse = async () => {

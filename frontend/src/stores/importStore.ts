@@ -24,6 +24,12 @@ interface ImportState {
   stop: () => void
   /** Forgets the outcome of a finished import. */
   clear: () => void
+  /** The one import dialog. It belongs to no page: the page that opened it may go once songs arrive. */
+  dialogOpen: boolean
+  /** Called when the person leaves the dialog with Done. */
+  onDone: (() => void) | null
+  openDialog: (onDone?: () => void) => void
+  closeDialog: () => void
 }
 
 let abort: AbortController | null = null
@@ -81,6 +87,11 @@ export const useImportStore = create<ImportState>((set, get) => ({
   progress: null,
   result: null,
   error: null,
+  dialogOpen: false,
+  onDone: null,
+
+  openDialog: (onDone) => set({ dialogOpen: true, onDone: onDone ?? null }),
+  closeDialog: () => set({ dialogOpen: false, onDone: null }),
 
   start: async (request, watch) => {
     if (get().running) return
