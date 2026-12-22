@@ -1,5 +1,8 @@
 /* The scrolling wall. The stage draws the covers; over them stand the buttons that can be pressed. */
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { Fragment, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { coverTarget } from "@/components/menu/coverTarget"
 import type { LibraryIndex } from "@/mix/index"
 import type { Wall as MixWall } from "@/mix/model"
 import { coverSongOf, labelOf, type Label } from "@/mix/wall"
@@ -54,17 +57,26 @@ const Buttons = memo(function Buttons({ index, wall, boxes, held, tabStop, flat 
     // the list of held covers can be a step behind a shorter wall
     if (at >= wall.covers.length || at >= boxes.length) return null
     const box = boxes[at]
+    const label = labelOf(index, wall, at)
     return (
-      <button
-        key={index.coverKey[wall.covers[at]]}
-        className="mix-hit"
-        data-n={at}
-        tabIndex={at === tabStop ? 0 : -1}
-        aria-label={labelOf(index, wall, at).action}
-        style={{ left: box.x, top: box.y, width: box.size, height: box.size }}
-      >
-        {flat && <Cover song={coverSongOf(index, wall.covers[at])} />}
-      </button>
+      <Fragment key={index.coverKey[wall.covers[at]]}>
+        <button
+          className="mix-hit"
+          data-n={at}
+          tabIndex={at === tabStop ? 0 : -1}
+          aria-label={label.action}
+          style={{ left: box.x, top: box.y, width: box.size, height: box.size }}
+        >
+          {flat && <Cover song={coverSongOf(index, wall.covers[at])} />}
+        </button>
+        <MoreButton
+          className="more-over"
+          style={{ left: box.x + box.size - 34, top: box.y + 6 }}
+          target={() => coverTarget(index, wall, at)}
+          label={`More for ${label.name}`}
+          tabIndex={at === tabStop ? 0 : -1}
+        />
+      </Fragment>
     )
   })
 })
@@ -77,7 +89,9 @@ const STEPS: Record<string, (columns: number) => number> = {
 }
 
 const placeOf = (target: EventTarget) => {
-  const hit = (target as Element).closest<HTMLElement>("[data-n]")
+  // a cover's dots stand right after it, and count as it
+  const on = (target as Element).closest(".more")?.previousElementSibling ?? (target as Element)
+  const hit = on.closest<HTMLElement>("[data-n]")
   return hit ? { element: hit, at: Number(hit.dataset.n) } : null
 }
 
@@ -182,6 +196,11 @@ export function Wall({ index, wall, menuOpen, header, onHead, onPlay }: WallProp
     if (hit && event.target.matches(":focus-visible")) stage.setPointer({ ...NO_HOVER, hover: ids[hit.at] })
   }
 
+  const menu = menuProps((on) => {
+    const hit = placeOf(on)
+    return hit && index && wall && hit.at < wall.covers.length ? coverTarget(index, wall, hit.at) : null
+  })
+
   const tabStop = held.includes(focused) ? focused : (held[0] ?? 0)
   return (
     <div
@@ -203,10 +222,23 @@ export function Wall({ index, wall, menuOpen, header, onHead, onPlay }: WallProp
             : undefined
         }
         onClick={onClick}
-        onKeyDown={onKeyDown}
-        onPointerMove={onPointerMove}
+        onContextMenu={(e) => {
+          leave()
+          menu.onContextMenu(e)
+        }}
+        onKeyDown={(e) => {
+          menu.onKeyDown(e)
+          onKeyDown(e)
+        }}
+        onPointerMove={(e) => {
+          menu.onPointerMove(e)
+          onPointerMove(e)
+        }}
+        onPointerUp={menu.onPointerUp}
+        onPointerCancel={menu.onPointerCancel}
         onPointerLeave={leave}
         onPointerDown={(e) => {
+          menu.onPointerDown(e)
           const hit = placeOf(e.target)
           if (hit) stage.setPress(ids[hit.at])
         }}

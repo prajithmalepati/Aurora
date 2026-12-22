@@ -7,10 +7,12 @@ import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Sparkles, AlertCircle, Pencil } from "lucide-react"
+import { ListFilter, AlertCircle, Pencil } from "lucide-react"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
+import { useMenu } from "@/components/menu/store"
+import { smartTarget } from "@/components/menu/targets"
 
 // ── Pure reconciliation helper (exported for testing) ───────────────────
 
@@ -141,6 +143,13 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     return () => { cancelled = true }
   }, [playlistId])
 
+  // after the menu changed songs, read the matches again
+  const revision = useMenu((s) => s.revision)
+  useEffect(() => {
+    if (!revision) return
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
+  }, [revision, playlistId])
+
   const playable = buildSmartPlaylistQueue(songs)
 
   const handlePlay = useCallback(() => {
@@ -168,6 +177,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     <div className="pb-4">
       <ViewHeader
         title={`${definition?.emoji ? `${definition.emoji} ` : ""}${definition?.name ?? "Smart Playlist"}`}
+        menu={definition ? () => smartTarget(definition) : undefined}
         count={
           <>
             {!loading && !error && `${songs.length} ${songs.length === 1 ? "match" : "matches"}`}
@@ -203,7 +213,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         </div>
       ) : songs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Sparkles className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <ListFilter className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
           <p className="text-[14px] text-[var(--text-3)]">
             No songs match this query
           </p>

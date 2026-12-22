@@ -4,7 +4,7 @@ import { useSongStore } from "@/stores/songStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
-  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Sparkles, Cloud,
+  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Cloud,
   Moon,
 } from "lucide-react"
 import { PlayerSeek } from "@/components/player/PlayerSeek"
@@ -19,6 +19,9 @@ import { displayArtist } from "@/lib/displayArtist"
 import { addonName } from "@/lib/addonName"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { queueTarget } from "@/components/menu/targets"
 import { useStage } from "@/night/stage"
 import { squircle } from "@/night/shape"
 
@@ -85,9 +88,10 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
   const crossfadeFromTitle = usePlayerStore((s) => s.crossfadeFromTitle)
   const addons = useAddonStore((s) => s.addons)
+  const target = () => queueTarget(song, usePlayerStore.getState().queueIndex, true)
 
   return (
-    <div className="night-who">
+    <div className="night-who has-more" {...menuProps(target)}>
       <button
         className="night-open"
         onClick={() => stage.lift(!lifted)}
@@ -110,7 +114,6 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
           <em>{displayArtist(song)}</em>
           {isCrossfading && crossfadeFromTitle ? (
             <small className="night-fade">
-              <Sparkles size={11} />
               <span>
                 from <i>{crossfadeFromTitle}</i>
               </span>
@@ -124,6 +127,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
           <em>Nothing playing</em>
         </span>
       )}
+      {hasSong && !lifted && <MoreButton target={target} label={`More for ${song.title}`} className="relative z-10" />}
       {lifted && (
         <span className="night-nx">
           <em>Up next</em>

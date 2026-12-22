@@ -6,6 +6,8 @@ import { isPlayable } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
 import { queueIds } from "@/lib/queueIds"
 import { useState, useCallback, useRef, memo } from "react"
+import { menuProps } from "@/components/menu/menuProps"
+import type { Target } from "@/components/menu/types"
 import { TagEditor } from "@/components/tags/TagEditor"
 import { EditSongDialog } from "@/components/songs/EditSongDialog"
 import {
@@ -29,7 +31,7 @@ interface SongRowProps {
   onPlay?: (song: Song, index: number) => void
   isSelected?: boolean
   onToggleSelect?: (shiftKey: boolean, metaKey?: boolean) => void
-  onContextMenu?: (e: React.MouseEvent) => void
+  menuTarget: () => Target
   selectMode?: boolean
   // Actions from parent (context-menu parity)
   onPlayNext?: () => void
@@ -41,7 +43,7 @@ interface SongRowProps {
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, visibleColumns, onPlay, isSelected, onToggleSelect, onContextMenu: onContextMenuProp, selectMode,
+  song, index, visibleColumns, onPlay, isSelected, onToggleSelect, menuTarget, selectMode,
   onPlayNext,
   onRemoveFromPlaylist, onTrim,
   isDraggable,
@@ -137,6 +139,7 @@ export const SongRow = memo(function SongRow({
     onPlayNext,
     onTrim,
     onRemoveFromPlaylist,
+    menuTarget,
   }
 
   // Merge refs (rowRef + sortable ref)
@@ -150,8 +153,8 @@ export const SongRow = memo(function SongRow({
       <tr
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
-        onContextMenu={onContextMenuProp}
-        className={`group relative transition-[opacity,border-color,background-color] duration-100 ${
+        {...menuProps(menuTarget)}
+        className={`group has-more relative transition-[opacity,border-color,background-color] duration-100 ${
           canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
         } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--fill-soft)]"}`}
         style={{

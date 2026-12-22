@@ -21,8 +21,10 @@ import { PlaylistItem } from "@/components/playlists/PlaylistItem"
 import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialog"
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
-import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 import { ImportStatus } from "@/components/scanner/ImportStatus"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useState } from "react"
@@ -43,7 +45,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const tagsError = useTagStore((state) => state.error)
   const setQuery = useFilterStore((state) => state.setQuery)
   const setIsQuickTagView = useFilterStore((state) => state.setIsQuickTagView)
-  const setTyping = useFilterStore((state) => state.setTyping)
   const isQuickTagView = useFilterStore((state) => state.isQuickTagView)
   const filterQuery = useFilterStore((state) => state.query)
   const updateStatus = useUpdateStore((state) => state.status)
@@ -54,22 +55,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const enabledAddons = addons.filter((a) => a.enabled)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
-  const beginEditing = useSmartPlaylistStore((s) => s.beginEditing)
-
-  const [renameDialogOpen, setRenameDialogOpen] = useState(false)
-
-  const handleSmartEditInMix = (sp: typeof smartPlaylists[number]) => {
-    setQuery(sp.query)
-    setIsQuickTagView(false)
-    beginEditing(sp)
-    setTyping(true)
-    onViewChange({ kind: "filter" })
-  }
-
-  const handleSmartRename = (sp: typeof smartPlaylists[number]) => {
-    beginEditing(sp)
-    setRenameDialogOpen(true)
-  }
 
   const handleTagClick = (tagName: string) => {
     const term = `"${tagName}"`
@@ -226,8 +211,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
                       sp={sp}
                       isActive={isActive({ kind: "smart-playlist", playlistId: sp.id })}
                       onSelect={() => onViewChange({ kind: "smart-playlist", playlistId: sp.id })}
-                      onEditInMix={handleSmartEditInMix}
-                      onRename={handleSmartRename}
                     />
                   ))}
                 </div>
@@ -303,16 +286,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         onOpenChange={setCreateDialogOpen}
       />
 
-      {/* Rename smart playlist dialog — reuses SaveSmartPlaylistDialog in edit mode */}
-      <SaveSmartPlaylistDialog
-        open={renameDialogOpen}
-        onOpenChange={(open) => {
-          setRenameDialogOpen(open)
-          if (!open) useSmartPlaylistStore.getState().cancelEditing()
-        }}
-        query=""
-      />
-
     </>
   )
 }
@@ -381,10 +354,13 @@ interface TagSidebarItemProps {
 
 function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItemProps) {
   return (
-    <button onClick={onClick} className={`h-8 ${entry(active)}`}>
-      <span className="h-1 w-1 flex-shrink-0 rounded-full bg-[var(--text-3)]" aria-hidden="true" />
-      <span className="flex-1 min-w-0 truncate">{name}</span>
-      <span className={`text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
-    </button>
+    <div className="has-more relative" {...menuProps(() => tagTarget(name))}>
+      <button onClick={onClick} className={`h-8 ${entry(active)}`}>
+        <span className="h-1 w-1 flex-shrink-0 rounded-full bg-[var(--text-3)]" aria-hidden="true" />
+        <span className="flex-1 min-w-0 truncate">{name}</span>
+        <span className={`more-under text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
+      </button>
+      <MoreButton target={() => tagTarget(name)} label={`More for ${name}`} className="absolute right-1 top-0.5" />
+    </div>
   )
 }

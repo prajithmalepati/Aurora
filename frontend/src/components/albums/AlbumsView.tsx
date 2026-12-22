@@ -10,6 +10,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Disc3, Play, Shuffle, ChevronLeft, Music } from "lucide-react"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useListWindow } from "@/lib/listWindow"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { useMenu } from "@/components/menu/store"
+import { albumTarget, artistTarget } from "@/components/menu/targets"
 
 function formatDuration(seconds: number): string {
   if (!seconds || seconds <= 0) return ""
@@ -64,6 +68,27 @@ export function AlbumsView() {
         setDetailLoading(false)
       })
   }, [])
+
+  const visit = useMenu((s) => s.visit)
+  useEffect(() => {
+    if (!visit || !("album" in visit)) return
+    useMenu.setState({ visit: null })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this album
+    fetchAlbumDetail(visit.album)
+  }, [visit, fetchAlbumDetail])
+
+  // after the menu changed songs, read again what is shown
+  const revision = useMenu((s) => s.revision)
+  const openName = selectedAlbum?.album_name
+  useEffect(() => {
+    if (!revision) return
+    api.get<ApiResponse<AlbumInfo[]>>("/albums").then((res) => setAlbums(res.data), () => {})
+    if (openName === undefined) return
+    api.get<ApiResponse<AlbumDetail>>(`/albums/${encodeURIComponent(openName)}`).then(
+      (res) => setSelectedAlbum(res.data),
+      () => setSelectedAlbum(null),
+    )
+  }, [revision, openName])
 
   // Play all songs in an album
   const handlePlayAlbum = useCallback(
@@ -220,15 +245,22 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
     ? withToken(`${getBaseUrl()}/api/album-art/${album.cover_art_path}`)
     : null
 
+  const target = () => albumTarget({ name: album.album_name, artist: album.album_artist })
+  const menu = menuProps(target)
+
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick() }}
+      {...menu}
+      onKeyDown={(e) => {
+        menu.onKeyDown(e)
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) onClick()
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="group relative flex flex-col rounded-xl overflow-hidden text-left cursor-pointer"
+      className="group has-more relative flex flex-col rounded-xl overflow-hidden text-left cursor-pointer"
       style={{
         background: "var(--fill-soft)",
         ...(album.dominant_color
@@ -273,6 +305,8 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
           }
         />
 
+        <MoreButton target={target} label={`More for ${album.album_name}`} className="more-over right-1.5 top-1.5" />
+
         {/* Hover overlay with play/shuffle buttons */}
         <div
           className={`absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200 ${
@@ -308,7 +342,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
         <p className="text-[13px] font-medium text-[var(--text)] truncate">
           {album.album_name}
         </p>
-        <p className="text-[13px] text-[var(--text-2)] truncate mt-0.5">
+        <p {...menuProps(() => artistTarget(album.album_artist))} className="text-[13px] text-[var(--text-2)] truncate mt-0.5">
           {album.album_artist}
         </p>
         <p className="text-[13px] text-[var(--text-3)] tabular-nums mt-1">
@@ -346,6 +380,14 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
           </button>
         }
         title={album.album_name}
+        menu={() =>
+          albumTarget({
+            name: album.album_name,
+            artist: album.songs[0]?.album_artist || album.songs[0]?.artist,
+            onAlbumPage: true,
+            load: () => Promise.resolve(album.songs),
+          })
+        }
         count={
           <>
             {album.songs.length} {album.songs.length === 1 ? "song" : "songs"}
