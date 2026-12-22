@@ -115,7 +115,8 @@ export interface SceneHost {
 function picture(size: number, image: CanvasImageSource | null, cover: SceneCover): HTMLCanvasElement {
   const canvas = document.createElement("canvas")
   canvas.width = canvas.height = size
-  const g = canvas.getContext("2d")!
+  // kept in memory: the palette is read back from it, which stalls a canvas that lives on the graphics card
+  const g = canvas.getContext("2d", { willReadFrequently: true })!
   if (image) {
     g.drawImage(image, 0, 0, size, size)
     return canvas
