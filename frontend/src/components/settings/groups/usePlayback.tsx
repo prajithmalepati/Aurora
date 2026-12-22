@@ -1,6 +1,6 @@
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
-import { CURVES, fadeAt } from "../fadeCurves"
+import { CURVES, fadeAt } from "@/lib/fadeCurves"
 import { FadePicture } from "../FadePicture"
 import { differs, type Setting } from "../setting"
 
