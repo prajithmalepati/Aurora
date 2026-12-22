@@ -1,4 +1,5 @@
 import { useState, useRef } from "react"
+import { musicFolderExample } from "@/lib/musicFolder"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -207,7 +208,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
             <div className="flex gap-2">
               <Input
                 type="text"
-                placeholder="C:\Users\rockz\Music\Rock"
+                placeholder={musicFolderExample(navigator.platform)}
                 value={state.folderPath}
                 onChange={(e) => setState((s) => ({ ...s, folderPath: e.target.value, error: null }))}
                 disabled={state.loading}
