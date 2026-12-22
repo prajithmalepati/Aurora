@@ -213,3 +213,34 @@ async fn a_pass_ended_by_a_bad_answer_marks_nothing_missing() {
     assert_eq!(f.sync().await, Err(Failure::Remote(Error::NotSubsonic("it gave an id that is too long"))));
     assert_eq!(f.count(MISSING).await, 0);
 }
+
+/// An unmounted music drive or a database being rebuilt answers successfully
+/// with nothing.
+#[tokio::test]
+async fn an_empty_server_marks_nothing_missing() {
+    let f = fixture().await;
+    at(&f.server, 0, page(1..3)).await;
+    at(&f.server, 2, page(0..0)).await;
+    f.sync().await.unwrap();
+
+    f.server.reset().await;
+    at(&f.server, 0, page(0..0)).await;
+    Mock::given(path("/rest/getAlbumList2"))
+        .respond_with(ok(json!({"albumList2": {}})))
+        .mount(&f.server)
+        .await;
+    let out = f.sync().await.unwrap();
+    assert_eq!((out.complete, out.missing), (false, 0));
+    assert_eq!(f.count(MISSING).await, 0);
+}
+
+#[tokio::test]
+async fn an_empty_server_and_an_empty_library_are_a_complete_pass() {
+    let f = fixture().await;
+    at(&f.server, 0, page(0..0)).await;
+    Mock::given(path("/rest/getAlbumList2"))
+        .respond_with(ok(json!({"albumList2": {}})))
+        .mount(&f.server)
+        .await;
+    assert!(f.sync().await.unwrap().complete);
+}

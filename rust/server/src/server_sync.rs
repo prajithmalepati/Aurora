@@ -15,8 +15,8 @@ pub struct Outcome {
     #[serde(flatten)]
     pub counts: Counts,
     pub missing: usize,
-    /// False when part of the server could not be read; nothing is then
-    /// marked missing.
+    /// False when part of the server could not be read, or it gave no songs at
+    /// all while the library has some of its; nothing is then marked missing.
     pub complete: bool,
 }
 
@@ -104,7 +104,13 @@ async fn pass(
         out.counts.restored += n.restored;
         progress(pager.seen().len());
     }
-    out.complete = pager.complete();
+    // A server with an unmounted drive or a database being rebuilt answers with
+    // nothing; that says nothing about the songs already here.
+    let emptied = pager.seen().is_empty()
+        && servers::get(&*db.lock().await, server_id)
+            .map_err(|_| Failure::Storage)?
+            .is_some_and(|s| s.song_count > 0);
+    out.complete = pager.complete() && !emptied;
     if out.complete {
         out.missing = servers::mark_missing(&*db.lock().await, server_id, pager.seen())
             .map_err(|_| Failure::Storage)?;
