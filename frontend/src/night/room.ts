@@ -78,6 +78,15 @@ export interface RoomOptions {
 
 export const HERO_LAYERS = 12
 
+const SKY_MIN = 480
+const SKY_MAX = 1280
+
+/** The aurora's own picture: a third of the canvas wide, within limits, and always the same shape. */
+export function skySize(canvasWidth: number): { w: number; h: number } {
+  const w = Math.min(SKY_MAX, Math.max(SKY_MIN, Math.round(canvasWidth / 3)))
+  return { w, h: Math.round(w * 0.45) }
+}
+
 interface Program {
   p: WebGLProgram
   a: WebGLShader
@@ -325,12 +334,13 @@ export function createRoom(
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
     const { target, HDR } = res
+    const sky = skySize(w2)
     T = {
       s: target(w2, h2, HDR, false),
       h: target(hw, hh, HDR, true),
       b: target(w2 >> 3, h2 >> 3, HDR, false),
-      a: target(480, 216, HDR, true),
-      a2: target(480, 216, HDR, true),
+      a: target(sky.w, sky.h, HDR, true),
+      a2: target(sky.w, sky.h, HDR, true),
     }
     skyOK = false
   }
@@ -351,7 +361,7 @@ export function createRoom(
     const { programs: p, noise, env, empty, wall, thumbs, hi } = res
     const R = [canvas.width, canvas.height]
     const np = f.u.uNP
-    const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3 }
+    const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3, uSkyLod: Math.log2(T.a.w / SKY_MIN) }
     bind(2, noise)
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
@@ -365,7 +375,7 @@ export function createRoom(
       bind(1, T.a2.t)
       into(T.a)
       gl.useProgram(p.aur.p)
-      set(p.aur, { ...base, uSize: [480, 216], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
+      set(p.aur, { ...base, uSize: [T.a.w, T.a.h], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
       full()
       bind(1, T.a.t)
       gl.generateMipmap(gl.TEXTURE_2D)
