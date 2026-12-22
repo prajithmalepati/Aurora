@@ -1709,14 +1709,54 @@ fn tree_path(path: &str) -> String {
     format!("/{}", path.trim_matches('/'))
 }
 
+/// What a folder's prefix compare ignores: letter case, on Windows only.
+const PATH_CASE: &str = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
+
+/// A song whose file is in a folder or below it.
+pub struct SongBelow {
+    pub id: i64,
+    pub file_path: String,
+    /// The path from the folder, separated by '/'.
+    pub below: String,
+    pub size: Option<i64>,
+    pub mtime: Option<f64>,
+}
+
+pub fn songs_below(conn: &Connection, folder: &str) -> rusqlite::Result<Vec<SongBelow>> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    let sql = format!(
+        "SELECT s.id, s.file_path, substr({TREE_PATH_COLUMN}, length(?1) + 1), s.file_size, s.file_mtime
+         FROM songs s WHERE substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([prefix], |r| {
+        Ok(SongBelow { id: r.get(0)?, file_path: r.get(1)?, below: r.get(2)?, size: r.get(3)?, mtime: r.get(4)? })
+    })?;
+    rows.collect()
+}
+
+/// Playlists that stand for `folder` or one below it: id, folder, path from
+/// `folder` (empty for the folder itself).
+pub fn playlist_folders_below(conn: &Connection, folder: &str) -> rusqlite::Result<Vec<(i64, String, String)>> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    // the column the tree form is made from is called file_path
+    let sql = format!(
+        "SELECT s.id, s.file_path, substr({TREE_PATH_COLUMN} || '/', length(?1) + 1)
+         FROM (SELECT id, folder_path AS file_path FROM playlists) s
+         WHERE substr({TREE_PATH_COLUMN} || '/', 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    rows.collect()
+}
+
 /// How many songs have their file in `folder` or below it.
 fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
     let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
     // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
-    let case = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
     let sql = format!(
         "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
-         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {case}"
+         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
     );
     conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
 }

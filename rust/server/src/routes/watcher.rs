@@ -2,6 +2,7 @@
 //!
 //! GET /watch — list watched folders.
 //! POST /watch — add folder to watch list.
+//! PUT /watch/{id} — a watched folder is now somewhere else.
 //! DELETE /watch/{id} — remove watched folder.
 //! POST /watch/{id}/scan — trigger scan of watched folder.
 
@@ -24,6 +25,27 @@ pub struct WatchFolderRequest {
     pub path: String,
     /// Whether new folders below get playlists of their own; left as it is if absent.
     pub folder_playlists: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct MoveFolderRequest {
+    pub path: String,
+}
+
+/// A folder that is there, in the form paths are stored.
+fn existing_folder(path: &str) -> Option<String> {
+    let folder = std::path::Path::new(path).canonicalize().ok()?;
+    folder
+        .is_dir()
+        .then(|| aurora_core::paths::strip_verbatim_prefix(&folder.to_string_lossy()))
+}
+
+fn no_such_folder() -> Response {
+    envelope::not_found("Path does not exist or is not a directory").into_response()
+}
+
+fn failed(e: impl std::fmt::Display) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response()
 }
 
 /// Build the scan result JSON envelope (shared by trigger_scan paths).
@@ -106,19 +128,9 @@ pub async fn add_watched_folder(
     State(state): State<Arc<AppState>>,
     Json(req): Json<WatchFolderRequest>,
 ) -> Response {
-    let folder_path = std::path::Path::new(&req.path).canonicalize();
-    let folder_path = match folder_path {
-        Ok(p) => p,
-        Err(_) => {
-            return envelope::not_found("Path does not exist or is not a directory").into_response();
-        }
+    let Some(path_str) = existing_folder(&req.path) else {
+        return no_such_folder();
     };
-
-    if !folder_path.is_dir() {
-        return envelope::not_found("Path does not exist or is not a directory").into_response();
-    }
-
-    let path_str = aurora_core::paths::strip_verbatim_prefix(&folder_path.to_string_lossy());
     let conn = state.conn.lock().await;
 
     let existing = aurora_core::db::queries::get_watched_folder_by_path(&conn, &path_str);
@@ -181,6 +193,51 @@ fn remember_folder_playlists(
     match wanted {
         Some(wanted) => aurora_core::db::queries::set_watched_folder_playlists(conn, folder_id, wanted),
         None => Ok(()),
+    }
+}
+
+/// PUT /api/watch/{id} — this watched folder is now there. Its songs follow;
+/// what else is there is left to the next scan.
+pub async fn move_watched_folder(
+    State(state): State<Arc<AppState>>,
+    Path(folder_id): Path<i64>,
+    Json(req): Json<MoveFolderRequest>,
+) -> Response {
+    let Some(new_path) = existing_folder(&req.path) else {
+        return no_such_folder();
+    };
+    use aurora_core::scanner::moved_folder::{MoveError, move_watched_folder};
+
+    let moved = match state.db_path.clone() {
+        // its own connection: looking at the files must not hold up other requests
+        Some(db_path) => {
+            let new_path = new_path.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                let conn = aurora_core::db::open_and_migrate(&db_path)?;
+                anyhow::Ok(move_watched_folder(&conn, folder_id, &new_path))
+            });
+            match task.await {
+                Ok(Ok(moved)) => moved,
+                Ok(Err(e)) => return failed(e),
+                Err(e) => return failed(e),
+            }
+        }
+        // Test harness: use shared connection
+        None => move_watched_folder(&*state.conn.lock().await, folder_id, &new_path),
+    };
+
+    match moved {
+        Ok(moved) => {
+            signal_reconfigure(&state).await;
+            envelope::ok(
+                serde_json::json!({"id": moved.id, "folder_path": new_path, "is_active": moved.is_active, "moved": moved.songs}),
+                "ok",
+            )
+            .into_response()
+        }
+        Err(MoveError::UnknownFolder) => envelope::not_found("Watched folder not found").into_response(),
+        Err(MoveError::StillThere) => envelope::conflict("The old folder is still there").into_response(),
+        Err(MoveError::Db(e)) => failed(e),
     }
 }
 
