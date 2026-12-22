@@ -140,9 +140,25 @@
   padding: 12px 0 10px;
   min-height: 70px;
 }
-.mix-mid h1 {
+/* the sentence keeps to one line, so that picking never moves the wall */
+.mix-say {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
+}
+.mix-mid h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: -4px -16px -4px -4px;
+  padding: 4px 24px 4px 4px;
+  /* a sentence too long for its line fades out; one that fits ends before the fade */
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   font-size: 34px;
   line-height: 1.36;
   font-weight: 640;
@@ -153,7 +169,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 100%;
+  max-width: 11em;
   padding: 0 9px 0 13px;
   border-radius: 14px;
   color: var(--lit);
@@ -164,6 +180,11 @@
   transition:
     background-color 0.15s,
     transform 0.12s ease-out;
+}
+.mix-token span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mix-token svg {
   opacity: 0.65;
@@ -233,6 +254,7 @@
   text-align: center;
 }
 .mix-clear {
+  flex: none;
   gap: 5px;
   padding: 0 13px 0 10px;
   color: var(--lit);
@@ -244,6 +266,12 @@
   color: #b9bcc6;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.mix-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 .mix-seg {
   display: flex;
@@ -268,7 +296,8 @@
 }
 /* the sidebar takes its part of the window, so these go by the view's width */
 @container mix (max-width: 1150px) {
-  .mix-by {
+  .mix-by,
+  .mix-time {
     display: none;
   }
   .mix-mid h1 {
@@ -276,6 +305,13 @@
   }
   .mix-search {
     width: 230px;
+  }
+}
+/* in a window under 1280 the order of the covers has its own line, filters or not */
+@container mix (max-width: 1039px) {
+  .mix-sort {
+    flex-basis: 100%;
+    justify-content: flex-end;
   }
 }
 @container mix (max-width: 880px) {
@@ -292,6 +328,9 @@
   }
   .mix-mid h1 {
     font-size: 24px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    mask-image: none;
   }
   .mix-acts {
     flex-wrap: wrap;

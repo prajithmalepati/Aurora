@@ -511,7 +511,43 @@ async function queueBeside({ page, lib }) {
   check("queue open: Escape closes it", await panel.count() === 0)
 }
 
+/** Picking filters must not move the wall, nor part the sort buttons from their line. */
+async function mixHeaderStill({ page }) {
+  const before = page.viewportSize()
+  const have = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e row ")).length
+  for (let i = have; i < 12; i++) {
+    await apiCall("POST", "/songs", { title: `e2e row ${i}`, artist: `E2e Row Artist With A Long Name ${i}` })
+  }
+  const measure = () => page.evaluate(() => ({
+    head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
+    sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
+  }))
+  for (const width of [1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+    await page.locator(".mix-hit").first().waitFor()
+    await sleep(500)
+    const empty = await measure()
+    await page.locator('[data-filter="artist"]').click()
+    const values = page.locator(".mix-panel li")
+    await values.first().waitFor()
+    const seen = []
+    for (let i = 0; i < 11; i++) {
+      await values.nth(i).locator("button").first().click()
+      if (i === 0 || i === 10) seen.push(await measure())
+    }
+    await page.keyboard.press("Escape")
+    await page.locator(".mix-clear").click()
+    seen.push(await measure())
+    check(`mix header at ${width}: picking and clearing move nothing`,
+      seen.every((m) => m.head === empty.head && m.sort === empty.sort), JSON.stringify([empty, ...seen]))
+  }
+  await page.setViewportSize(before)
+}
+
 const SCENARIOS = {
+  "mix-header-still": mixHeaderStill,
   "long-list": longList,
   "first-scan": firstScan,
   "queue-beside": queueBeside,

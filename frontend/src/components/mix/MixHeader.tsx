@@ -36,7 +36,7 @@ function Word({ part, onChange }: { part: Part; onChange: Change }) {
       aria-label={search ? "Clear search" : `Remove ${part.label}`}
       onClick={() => onChange((s) => (part.kind === "search" ? { ...s, q: "" } : setPick(s, part.key, 0)))}
     >
-      {part.kind === "search" ? `“${part.q}”` : part.label}
+      <span>{part.kind === "search" ? `“${part.q}”` : part.label}</span>
       <X size={15} strokeWidth={2.4} />
     </button>
   )
@@ -92,15 +92,23 @@ export function MixHeader(props: MixHeaderProps) {
       </div>
 
       <div className="mix-row mix-mid">
-        <h1 aria-live="polite">
-          Play{" "}
-          {index &&
-            sentence(index, state).map((part, i) => (
-              <span key={i}>
-                <Word part={part} onChange={onChange} />{" "}
-              </span>
-            ))}
-        </h1>
+        <div className="mix-say">
+          <h1 aria-live="polite">
+            Play{" "}
+            {index &&
+              sentence(index, state).map((part, i) => (
+                <span key={i}>
+                  <Word part={part} onChange={onChange} />{" "}
+                </span>
+              ))}
+          </h1>
+          {any && (
+            <button className="mix-clear" onClick={props.onClear}>
+              <X size={15} strokeWidth={1.8} />
+              Clear all
+            </button>
+          )}
+        </div>
         <div className="mix-acts">
           <button className="btn-go" disabled={none} onClick={props.onPlay}>
             <Play size={18} fill="currentColor" strokeWidth={0} />
@@ -133,26 +141,23 @@ export function MixHeader(props: MixHeaderProps) {
             <ChevronDown size={15} strokeWidth={1.8} />
           </button>
         ))}
-        {any && (
-          <button className="mix-clear" onClick={props.onClear}>
-            <X size={15} strokeWidth={1.8} />
-            Clear all
-          </button>
-        )}
         <p className="mix-count">
-          {result && (result.count ? `${result.count} ${result.count === 1 ? "song" : "songs"}, ${duration(result.duration)}` : "No songs")}
+          {result && (result.count ? `${result.count} ${result.count === 1 ? "song" : "songs"}` : "No songs")}
+          {!!result?.count && <span className="mix-time">, {duration(result.duration)}</span>}
         </p>
-        <span className="mix-by">Sort by</span>
-        <div className="mix-seg" role="group" aria-label="Sort covers by">
-          {ARRANGE.map(([arrange, label]) => (
-            <button
-              key={arrange}
-              aria-pressed={state.arrange === arrange}
-              onClick={() => onChange((s) => ({ ...s, arrange }))}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="mix-sort">
+          <span className="mix-by">Sort by</span>
+          <div className="mix-seg" role="group" aria-label="Sort covers by">
+            {ARRANGE.map(([arrange, label]) => (
+              <button
+                key={arrange}
+                aria-pressed={state.arrange === arrange}
+                onClick={() => onChange((s) => ({ ...s, arrange }))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </>
