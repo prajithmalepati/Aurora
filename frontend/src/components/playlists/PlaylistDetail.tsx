@@ -618,7 +618,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <label htmlFor="playlist-name" className="text-[13px] font-medium">Name</label>
+                <label htmlFor="playlist-name" className="dlg-label">Name</label>
                 <Input
                   id="playlist-name"
                   type="text"
@@ -629,7 +629,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <span className="text-[13px] font-medium">Cover</span>
+                <span className="dlg-label">Cover</span>
                 <PlaylistImagePicker
                   name={editName}
                   imageDataUrl={editImageDataUrl}
@@ -638,7 +638,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label htmlFor="playlist-color" className="text-[13px] font-medium">Color (optional)</label>
+                <label htmlFor="playlist-color" className="dlg-label">Color (optional)</label>
                 <Input
                   id="playlist-color"
                   type="text"
@@ -649,7 +649,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label htmlFor="playlist-emoji" className="text-[13px] font-medium">Emoji (optional)</label>
+                <label htmlFor="playlist-emoji" className="dlg-label">Emoji (optional)</label>
                 <div className="relative">
                   <Input
                     id="playlist-emoji"
@@ -675,7 +675,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <div className="space-y-3 pt-2 border-t border-[var(--hair)]">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[13px] font-medium">Crossfade</p>
+                    <p className="dlg-label">Crossfade</p>
                     <p className="text-[13px] text-[var(--text-2)] mt-0.5">
                       Blend songs during transitions
                     </p>
@@ -851,7 +851,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         }}
         align="end"
       >
-        <p className="text-[13px] font-medium">Crossfade</p>
+        <p className="dlg-label">Crossfade</p>
 
         <div className="space-y-1">
           {(["inherit", "on", "off"] as const).map((m) => (

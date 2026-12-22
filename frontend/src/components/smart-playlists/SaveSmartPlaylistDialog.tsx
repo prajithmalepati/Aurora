@@ -148,7 +148,7 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label htmlFor="mix-name" className="text-[13px] font-medium">Name</label>
+              <label htmlFor="mix-name" className="dlg-label">Name</label>
               <Input
                 id="mix-name"
                 type="text"
@@ -162,7 +162,7 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
             {isEditing && (
               <>
               <div className="space-y-2.5">
-                <label className="text-[13px] font-medium">Color</label>
+                <label className="dlg-label">Color</label>
                 <div className="flex flex-wrap gap-2">
                   {PRESET_COLORS.map((preset) => {
                     const isSelected = color === preset.hex
@@ -192,7 +192,7 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
               </div>
 
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Emoji</label>
+                <label className="dlg-label">Emoji</label>
                 <Input
                   type="text"
                   placeholder="🎸"
@@ -205,7 +205,7 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
 
             {/* Read-only query display */}
             <div className="space-y-2">
-              <label className="text-[13px] font-medium">Query</label>
+              <label className="dlg-label">Query</label>
               <div className="rounded-md px-3 py-2 text-[13px] font-mono text-[var(--text-3)] break-all" style={{ background: "var(--fill-soft)" }}>
                 {effectiveQuery}
               </div>

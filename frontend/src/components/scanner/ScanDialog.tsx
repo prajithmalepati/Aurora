@@ -149,7 +149,7 @@ export function ScanDialog() {
         >
         <div className="space-y-4 pt-4">
           <div className="space-y-2">
-            <label htmlFor="scan-path" className="text-[13px] font-medium">
+            <label htmlFor="scan-path" className="dlg-label">
               Folder path <span className="text-[var(--danger)]">*</span>
             </label>
             <div className="flex gap-2">

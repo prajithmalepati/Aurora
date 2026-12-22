@@ -78,7 +78,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label htmlFor="new-playlist-name" className="text-[13px] font-medium">Name</label>
+              <label htmlFor="new-playlist-name" className="dlg-label">Name</label>
               <Input
                 id="new-playlist-name"
                 type="text"
@@ -90,7 +90,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2">
-              <span className="text-[13px] font-medium">Cover (optional)</span>
+              <span className="dlg-label">Cover (optional)</span>
               <PlaylistImagePicker
                 name={name}
                 imageDataUrl={imageDataUrl}
