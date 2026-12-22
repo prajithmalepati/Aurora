@@ -23,6 +23,17 @@ describe("jumpTo", () => {
     expect(s.queueHistory.map((x) => x.id)).toEqual([1])
   })
 
+  it("starts the song again when the entry is another copy of the current one", async () => {
+    const { usePlayerStore } = await import("../playerStore")
+    usePlayerStore.getState().playSong(songs[0], [songs[0], songs[0], songs[1]])
+    const before = usePlayerStore.getState().songStarts
+    usePlayerStore.getState().jumpTo(1)
+    expect(usePlayerStore.getState().queueIndex).toBe(1)
+    expect(usePlayerStore.getState().songStarts).toBe(before + 1)
+    usePlayerStore.getState().jumpTo(2)
+    expect(usePlayerStore.getState().songStarts).toBe(before + 1)
+  })
+
   it("ignores an entry that is not there", async () => {
     const { usePlayerStore } = await import("../playerStore")
     usePlayerStore.getState().playSong(songs[0], songs)

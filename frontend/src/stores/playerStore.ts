@@ -61,6 +61,14 @@ const removeOneById = (list: Song[], id: number) => {
   return i === -1 ? list : [...list.slice(0, i), ...list.slice(i + 1)]
 }
 
+/** The audio hook starts a song when `currentSong.id` changes. A queue can hold
+ *  one song in neighbouring places, so those starts are counted separately. A
+ *  one-song queue is left to `loopsCurrentSong`. */
+const songStartsAfter = (
+  s: { songStarts: number; currentSong: Song | null; queue: Song[] },
+  nextSong: Song,
+) => (s.queue.length > 1 && s.currentSong?.id === nextSong.id ? s.songStarts + 1 : s.songStarts)
+
 export type SleepTimer =
   | { mode: "minutes"; endsAt: number }
   | { mode: "end-of-track" }
@@ -71,6 +79,8 @@ let sleepTimeout: ReturnType<typeof setTimeout> | null = null
 interface PlayerState {
   sleepTimer: SleepTimer
   currentSong: Song | null
+  /** Raised when the queue moves from a song to the same song. */
+  songStarts: number
   queue: Song[]
   queueIndex: number
   queueHistory: Song[]
@@ -134,6 +144,7 @@ function shuffleArray<T>(arr: T[]): T[] {
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
+  songStarts: 0,
   sleepTimer: null,
   queue: [],
   queueIndex: 0,
@@ -227,6 +238,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : queueHistory
       set({
         currentSong: nextSong,
+        songStarts: songStartsAfter(get(), nextSong),
         queueIndex: queueIndex + 1,
         queueHistory: history,
         isPlaying: true,
@@ -241,6 +253,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : queueHistory
       set({
         currentSong: firstSong,
+        songStarts: songStartsAfter(get(), firstSong),
         queueIndex: 0,
         queueHistory: history,
         isPlaying: true,
@@ -263,6 +276,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       : queueHistory
     set({
       currentSong: song,
+      songStarts: songStartsAfter(get(), song),
       queueIndex: index,
       queueHistory: history,
       isPlaying: true,
@@ -285,6 +299,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const idx = queue.findIndex((s) => s.id === historySong.id)
       set({
         currentSong: historySong,
+        songStarts: songStartsAfter(get(), historySong),
         queueIndex: idx >= 0 ? idx : queueIndex,
         queueHistory: queueHistory.slice(0, -1),
         isPlaying: true,
@@ -298,6 +313,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const prevSong = queue[queueIndex - 1]
       set({
         currentSong: prevSong,
+        songStarts: songStartsAfter(get(), prevSong),
         queueIndex: queueIndex - 1,
         isPlaying: true,
         seek: 0,

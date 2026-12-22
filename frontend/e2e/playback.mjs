@@ -232,7 +232,8 @@ async function addonBar(ctx) {
   await sleep(2500)
   const playing = await readState(page)
   check("add-on song: plays", playing.songId === song.id && playing.seek > 0.5, JSON.stringify(playing))
-  check("add-on song: its title is in the bar", await page.getByText(song.title, { exact: true }).first().isVisible())
+  check("add-on song: its title is in the bar",
+    (await page.getByText(song.title, { exact: true }).filter({ visible: true }).count()) === 1)
   check("add-on song: the bar does not say nothing is playing",
     (await page.getByText("Nothing playing").filter({ visible: true }).count()) === 0)
   for (const [role, name] of [["button", "Previous"], ["button", "Next"], ["slider", "Seek"], ["button", "Open queue"]]) {
@@ -244,7 +245,110 @@ async function addonBar(ctx) {
   await page.unroute(resolve)
 }
 
+/** A, A, B left alone: the second A plays from the start, counts, and B follows. */
+async function sameSongNaturalEnd(ctx, xfadeSec) {
+  const { page, lib, plays } = ctx
+  const a = lib.get("len_45s.flac")
+  const b = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, xfadeSec)
+  plays.length = 0
+  await playQueue(page, [a, a, b])
+  const samples = await sample(page, (a.duration * 2 + b.duration) * 1000 + 4000)
+  const second = samples.filter((s) => s.queueIndex === 1).map((s) => s.seek)
+  const tag = `same song twice xfade=${xfadeSec}`
+  check(`${tag}: second copy starts at 0 and plays to its end`,
+    Math.min(...second) < 1 && Math.max(...second) >= a.duration - xfadeSec - 1,
+    `seek ${Math.min(...second).toFixed(2)}..${Math.max(...second).toFixed(2)} of ${a.duration.toFixed(2)}`)
+  const final = samples[samples.length - 1]
+  check(`${tag}: B followed and the queue ended`,
+    final.songId === b.id && final.queueIndex === 2 && !final.isPlaying && final.playingHowls === 0,
+    JSON.stringify(final))
+  check(`${tag}: each copy counts as its own listen`, plays.filter((p) => p.songId === a.id).length === 2,
+    `${plays.filter((p) => p.songId === a.id).length} posts`)
+  const maxHowls = Math.max(...samples.map((s) => s.playingHowls))
+  check(`${tag}: never more than two sounds at once`, maxHowls <= 2, `max ${maxHowls}`)
+}
+
+/** Next from A to the A behind it restarts it, and it still hands over to B. */
+async function sameSongNext(ctx, xfadeSec) {
+  const { page, lib } = ctx
+  const a = lib.get("len_20s.flac")
+  const b = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, xfadeSec)
+  await playQueue(page, [a, a, b])
+  await sleep(6000)
+  await next(page)
+  const early = await sample(page, xfadeSec * 1000 + 1500)
+  const st = early[early.length - 1]
+  const tag = `same song twice, Next, xfade=${xfadeSec}`
+  check(`${tag}: the second copy plays from the start, alone`,
+    st.queueIndex === 1 && st.seek > 0.3 && st.seek < xfadeSec + 3 && st.playingHowls === 1, JSON.stringify(st))
+  check(`${tag}: never more than two sounds at once`, early.every((s) => s.playingHowls <= 2))
+  const rest = await sample(page, (a.duration + b.duration) * 1000)
+  const final = rest[rest.length - 1]
+  check(`${tag}: B followed`, final.songId === b.id && final.queueIndex === 2, JSON.stringify(final))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+}
+
+async function sameSongSleep(ctx) {
+  const { page, lib } = ctx
+  const a = lib.get("tone_16_44.flac")
+  await setRepeat(page, "none")
+  await setCrossfade(page, 3)
+  await playQueue(page, [a, a])
+  await page.evaluate(() => window.__auroraTest.player.getState().setSleepTimer({ mode: "end-of-track" }))
+  await sleep(a.duration * 1000 + 2500)
+  const st = await readState(page)
+  check("same song twice: end-of-track sleep timer stops on the first copy",
+    st.queueIndex === 0 && !st.isPlaying && st.playingHowls === 0, JSON.stringify(st))
+}
+
+/** Next while an add-on song is still resolving: its late failure must not skip the second copy. */
+async function sameSongAddon(ctx) {
+  const { page, lib } = ctx
+  const local = lib.get("len_20s.flac")
+  const song = {
+    ...local, id: 987654322, title: "Twice from an add-on", source: "addon:org.example.catalog", file_path: null,
+    file_format: "flac",
+  }
+  const resolve = `**/api/songs/${song.id}/resolve`
+  const url = `${API}/api/songs/${local.id}/stream${TOKEN ? `?token=${TOKEN}` : ""}`
+  let calls = 0
+  await page.route(resolve, async (route) => {
+    const call = ++calls
+    await sleep(call === 1 ? 1500 : 200)
+    if (call === 1) return route.fulfill({ status: 500, headers: { "Access-Control-Allow-Origin": "*" } })
+    await route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { data: { type: "stream", url }, meta: {}, message: "ok" },
+    })
+  })
+  await setRepeat(page, "none")
+  await setCrossfade(page, 0)
+  await playQueue(page, [song, song])
+  await sleep(300)
+  await next(page)
+  await sleep(4000)
+  const st = await readState(page)
+  check("same add-on song twice: the skipped copy's late failure leaves the second playing",
+    st.queueIndex === 1 && st.isPlaying && st.seek > 0.5 && st.playingHowls === 1, JSON.stringify(st))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  await page.unroute(resolve)
+}
+
+async function sameSongTwice(ctx) {
+  for (const xfade of [0, 3]) {
+    await sameSongNext(ctx, xfade)
+    await sameSongNaturalEnd(ctx, xfade)
+  }
+  await sameSongSleep(ctx)
+  await sameSongAddon(ctx)
+}
+
 const SCENARIOS = {
+  "same-song-twice": sameSongTwice,
   "addon-bar": addonBar,
   "sleep-end-of-track": sleepEndOfTrack,
   "eq-volume": eqVolume,

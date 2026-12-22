@@ -130,6 +130,7 @@ export function useAudioPlayer() {
   const listenRef = useRef(new WeakMap<PlaybackEngine, ListenState>())
 
   const currentSong = usePlayerStore((state) => state.currentSong)
+  const songStarts = usePlayerStore((state) => state.songStarts)
   const isPlaying = usePlayerStore((state) => state.isPlaying)
   const volume = usePlayerStore((state) => state.volume)
   const replaygainMode = useSettingsStore((state) => state.replaygainMode)
@@ -534,9 +535,13 @@ export function useAudioPlayer() {
         if (atQueueEnd && useSettingsStore.getState().continuePlayback) {
           const excludeIds = queue.map(s => s.id)
           const curId = state.currentSong?.id
+          const starts = state.songStarts
           // The user may pick another song while this fetch runs: only
           // advance if the song that ended is still the current one.
-          const stillCurrent = () => usePlayerStore.getState().currentSong?.id === curId
+          const stillCurrent = () => {
+            const now = usePlayerStore.getState()
+            return now.currentSong?.id === curId && now.songStarts === starts
+          }
           fetchContinuationSongs(excludeIds).then(songs => {
             if (!stillCurrent()) return
             if (songs.length === 0) {
@@ -635,10 +640,6 @@ export function useAudioPlayer() {
     }
 
     const preId = String(nextSong.id)
-    const curId = currentSong?.id != null ? String(currentSong.id) : null
-    // Allow same-song preload for a gapless self-loop
-    if (preId === curId && !loops) return
-
     // Already preloaded the correct song
     if (nextEngineRef.current?.songId === preId) return
 
@@ -685,7 +686,8 @@ export function useAudioPlayer() {
     }
   }, [])
 
-  // Song-change effect — fires only when currentSong.id changes.
+  // Song-change effect — fires when currentSong.id changes, or when the queue
+  // moves to the same song again (songStarts).
   // Cleanup does NOT stop the outgoing engine; it hands it to prevEngineRef so
   // this effect's body can crossfade it instead of hard-cutting.
   useEffect(() => {
@@ -818,13 +820,15 @@ export function useAudioPlayer() {
             prev.unload()
           }
         }
+        // Skipped on, possibly to this same song again (its id still matches)
+        const superseded = () => currentSongRef.current !== songId || engineRef.current !== engine
         const doResolve = async () => {
           try {
             const res = await api.get<{ data: { type: string; url: string; expires_at?: string } }>(
               `/songs/${songId}/resolve`
             )
             // Staleness guard (§0.5): rapid skip during resolve must not start a ghost engine
-            if (currentSongRef.current !== songId) return
+            if (superseded()) return
             const { url, type } = res.data
             if (type === "local") {
               // Backend returned a local file path — use the stream endpoint
@@ -839,12 +843,12 @@ export function useAudioPlayer() {
           } catch (err) {
             console.error(`Addon resolve failed for song ${songId}:`, err)
             // Re-check staleness before showing error (§0.5)
-            if (currentSongRef.current !== songId) return
+            if (superseded()) return
             const song = usePlayerStore.getState().currentSong
             toast.error(`Failed to resolve stream for "${song?.title ?? "Unknown"}"`)
             usePlayerStore.getState().setIsBuffering(false)
             setTimeout(() => {
-              if (currentSongRef.current === songId) {
+              if (!superseded()) {
                 usePlayerStore.getState().next()
               }
             }, 1500)
@@ -1050,7 +1054,7 @@ export function useAudioPlayer() {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSong?.id])
+  }, [currentSong?.id, songStarts])
 
   // Pause / resume
   useEffect(() => {
