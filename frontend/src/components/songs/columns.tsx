@@ -1,5 +1,5 @@
 import type { Song } from "@/types"
-import { formatDuration } from "@/lib/utils"
+import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
@@ -66,7 +66,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
           {ctx.isCurrentSong ? (
             <Equalizer playing={ctx.isCurrentlyPlaying} />
           ) : (
-            <span className="text-xs tabular-nums transition-opacity duration-150 group-hover:opacity-0 select-none">
+            <span className="text-[13px] tabular-nums transition-opacity duration-150 group-hover:opacity-0 select-none">
               {ctx.index + 1}
             </span>
           )}
@@ -95,23 +95,23 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     render: (song, ctx) => (
       <>
         <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <AlbumArt song={song} size="sm" className="aurora-rim" />
+          <AlbumArt song={song} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)]" />
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-1.5">
               <span
                 className={`truncate text-[14px] font-medium leading-tight ${
-                  ctx.isCurrentSong ? "text-white/90" : "text-[var(--aurora-text)]"
+                  ctx.isCurrentSong ? "text-white/90" : "text-[var(--text)]"
                 }`}
               >
                 {song.title || "Untitled"}
               </span>
               {ctx.isAddon && (
                 <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                   style={{
-                    background: "var(--aurora-surface-inset)",
-                    color: "var(--aurora-text-secondary)",
-                    border: "1px solid var(--aurora-rim)",
+                    background: "var(--fill-soft)",
+                    color: "var(--text-2)",
+                    border: "1px solid var(--hair)",
                   }}
                 >
                   <Cloud className="h-2.5 w-2.5" />
@@ -119,7 +119,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
                 </span>
               )}
             </div>
-            <span className="truncate text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
               {displayArtist(song)}
             </span>
           </div>
@@ -134,23 +134,23 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     defaultWidth: 64,
     minWidth: 48,
     headerClassName: "",
-    cellClassName: "relative px-4 py-2 text-[12px]",
+    cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
       <>
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[11px] font-medium uppercase tracking-wide"
+              className="inline-block px-1.5 py-0.5 rounded text-[12px] font-medium"
               style={{
-                background: "var(--aurora-surface-inset)",
-                color: "var(--aurora-text-secondary)",
-                border: "1px solid var(--aurora-rim)",
+                background: "var(--fill-soft)",
+                color: "var(--text-2)",
+                border: "1px solid var(--hair)",
               }}
             >
-              {song.file_format}
+              {formatLabel(song.file_format)}
             </span>
           ) : (
-            <span className="text-[var(--aurora-text-tertiary)]">—</span>
+            <span className="text-[var(--text-3)]">—</span>
           )}
         </span>
       </>
@@ -160,10 +160,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     id: "duration",
     label: "Duration",
     sortable: "duration",
-    defaultWidth: 80,
-    minWidth: 64,
-    headerClassName: "w-20",
-    cellClassName: "relative px-4 py-2 w-20 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    defaultWidth: 96,
+    minWidth: 96,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (_song) => (
       <>
         <span className="relative z-10 tabular-nums whitespace-nowrap">
@@ -182,7 +182,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
       <>
-        <span className="relative z-10 truncate text-[var(--aurora-text-secondary)]">
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
           {displayArtist(song)}
         </span>
       </>
@@ -198,8 +198,8 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
       <>
-        <span className="relative z-10 inline-block truncate max-w-full text-[var(--aurora-text-secondary)]">
-          {song.album || "—"}
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
+          {song.album}
         </span>
       </>
     ),
@@ -210,7 +210,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     defaultWidth: 64,
     minWidth: 56,
     headerClassName: "",
-    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
       <span className="relative z-10 tabular-nums whitespace-nowrap">{song.year || "—"}</span>
     ),
@@ -223,7 +223,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
-      <span className="relative z-10 inline-block truncate max-w-full text-[var(--aurora-text-secondary)]">
+      <span className="relative z-10 block truncate text-[var(--text-2)]">
         {song.genre || "—"}
       </span>
     ),
@@ -234,7 +234,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     defaultWidth: 64,
     minWidth: 52,
     headerClassName: "",
-    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
       <span className="relative z-10 tabular-nums whitespace-nowrap">{song.play_count ?? 0}</span>
     ),
@@ -245,7 +245,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     defaultWidth: 104,
     minWidth: 88,
     headerClassName: "whitespace-nowrap",
-    cellClassName: "relative px-4 py-2 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
       <span
         className="relative z-10 tabular-nums whitespace-nowrap"

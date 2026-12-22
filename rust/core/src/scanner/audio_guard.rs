@@ -7,8 +7,8 @@ use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_ALAC};
 const MAX_PACKET_FRAMES: u64 = 65_536;
 /// Sample rates and channel counts worth believing. Code that resamples sizes
 /// its output by the stated rate, so a rate of 1 Hz asks for gigabytes.
-const RATES: std::ops::RangeInclusive<u32> = 4000..=768_000;
-const CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
+pub(crate) const RATES: std::ops::RangeInclusive<u32> = 4000..=768_000;
+pub(crate) const CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 
 /// False when the header states an unbelievable rate, channel count or packet
 /// length; values it leaves out pass.

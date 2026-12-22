@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback } from "react"
 import type { SmartPlaylistDefinition, ApiResponse, Song } from "@/types"
 import type { ListReadyState } from "@/stores/smartPlaylistStore"
@@ -6,7 +7,7 @@ import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Sparkles, Play, Shuffle, AlertCircle, Pencil } from "lucide-react"
+import { Sparkles, AlertCircle, Pencil } from "lucide-react"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
@@ -75,6 +76,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   const beginEditing = useSmartPlaylistStore((s) => s.beginEditing)
   const setQuery = useFilterStore((s) => s.setQuery)
   const setIsQuickTagView = useFilterStore((s) => s.setIsQuickTagView)
+  const setTyping = useFilterStore((s) => s.setTyping)
 
   const [definition, setDefinition] = useState<SmartPlaylistDefinition | null>(null)
   const [songs, setSongs] = useState<Song[]>([])
@@ -107,8 +109,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     setQuery(definition.query)
     setIsQuickTagView(false)
     beginEditing(definition)
+    setTyping(true)
     useSongStore.getState().setView({ kind: "filter" })
-  }, [definition, setQuery, setIsQuickTagView, beginEditing])
+  }, [definition, setQuery, setIsQuickTagView, setTyping, beginEditing])
 
   // Fetch definition + resolved songs on mount / ID change
   useEffect(() => {
@@ -162,61 +165,28 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   )
 
   return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
-      {/* Header */}
-      <div className="flex items-center gap-3 mb-2">
-        <Sparkles className="h-5 w-5 text-[var(--aurora-accent-interactive)]" strokeWidth={1.5} />
-        <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)] truncate">
-          {definition?.emoji ? `${definition.emoji} ` : ""}{definition?.name ?? "Smart Playlist"}
-        </h1>
-        {!loading && !error && (
-          <span className="label-micro text-[var(--aurora-text-secondary)] ml-auto">
-            {songs.length} {songs.length === 1 ? "match" : "matches"}
-          </span>
-        )}
-      </div>
-
-      {/* Query line */}
-      {definition && (
-        <div className="flex items-center gap-2 mb-4">
-          <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)] truncate">
-            {definition.query}
-          </code>
-        </div>
-      )}
-
-      {/* Play / Shuffle controls */}
-      {!loading && !error && playable.length > 0 && (
-        <div className="flex items-center gap-2 mb-4">
-          <button
-            onClick={handlePlay}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-accent-interactive)", color: "var(--aurora-slate)" }}
-          >
-            <Play className="h-3.5 w-3.5" fill="currentColor" />
-            Play
-          </button>
-          <button
-            onClick={handleShuffle}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
-          >
-            <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
-            Shuffle
-          </button>
-          {definition && (
-            <button
-              onClick={handleEditInMix}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
-            >
-              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+    <div className="pb-4">
+      <ViewHeader
+        title={`${definition?.emoji ? `${definition.emoji} ` : ""}${definition?.name ?? "Smart Playlist"}`}
+        count={
+          <>
+            {!loading && !error && `${songs.length} ${songs.length === 1 ? "match" : "matches"}`}
+            {definition && <code className="block truncate font-mono text-[13px] text-[var(--text-3)]">{definition.query}</code>}
+          </>
+        }
+        onPlay={!loading && !error && playable.length > 0 ? handlePlay : undefined}
+        onShuffle={!loading && !error && playable.length > 0 ? handleShuffle : undefined}
+        actions={
+          definition && !loading && !error && songs.length > 0 ? (
+            <button onClick={handleEditInMix} className="btn-sec">
+              <Pencil className="h-4 w-4" strokeWidth={1.5} />
               Edit in Mix
             </button>
-          )}
-        </div>
-      )}
+          ) : undefined
+        }
+      />
 
+      <div className="px-4">
       {/* Content */}
       {loading ? (
         <div className="space-y-2">
@@ -226,27 +196,26 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         </div>
       ) : error ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <AlertCircle className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--aurora-danger)]">
+          <AlertCircle className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[13px] text-[var(--danger)]">
             Failed to load smart playlist
           </p>
         </div>
       ) : songs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Sparkles className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="font-display-italic text-[14px] text-[var(--aurora-text-tertiary)]">
+          <Sparkles className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[14px] text-[var(--text-3)]">
             No songs match this query
           </p>
           {definition && (
-            <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)]">
+            <code className="text-[13px] font-mono text-[var(--text-3)]">
               {definition.query}
             </code>
           )}
           {definition && (
             <button
               onClick={handleEditInMix}
-              className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="btn-sec mt-2"
             >
               <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
               Edit in Mix
@@ -262,9 +231,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           columnContext="all-songs"
           showSort={false}
           disableInfiniteScroll
-          fillHeight
         />
       )}
+      </div>
     </div>
   )
 }

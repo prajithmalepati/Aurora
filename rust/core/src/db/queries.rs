@@ -153,33 +153,19 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
     push_v21_fields(song, row, col::V21_FIELDS)
 }
 
-/// List songs with optional search, source filter, sort, limit, offset.
-/// Returns `(songs_json, total_count)`.
-///
-/// `source` filter values:
-/// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
-/// - `"addon:<id>"` => exact source match
-/// - `None` => no source filter (all songs)
-pub fn list_songs(
-    conn: &Connection,
-    search: Option<&str>,
-    source: Option<&str>,
-    sort: &str,
-    order: &str,
-    limit: i64,
-    offset: i64,
-) -> Result<(Vec<serde_json::Value>, i64)> {
-    let sort_col = sort_column(sort);
-    let order_str = if order == "desc" { "DESC" } else { "ASC" };
+type SqlParams = Vec<Box<dyn rusqlite::types::ToSql>>;
 
+/// The WHERE clause of the song list, and its parameters.
+fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams) {
     // Build WHERE clause dynamically
     let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut params: SqlParams = Vec::new();
 
     if let Some(q) = search {
         let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let pattern = format!("%{}%", escaped);
-        conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
+        conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.album LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
+        params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern.clone()));
         params.push(Box::new(pattern.clone()));
@@ -200,6 +186,56 @@ pub fn list_songs(
     } else {
         format!(" WHERE {}", conditions.join(" AND "))
     };
+
+    (where_clause, params)
+}
+
+/// The ids of the whole list `list_songs` pages through, in the same order.
+pub fn list_song_ids(
+    conn: &Connection,
+    search: Option<&str>,
+    source: Option<&str>,
+    sort: &str,
+    order: &str,
+) -> Result<Vec<i64>> {
+    let (where_clause, params) = list_filter(search, source);
+    let order_str = if order == "desc" { "DESC" } else { "ASC" };
+    // the two play stats are columns of their own only so that they can be sorted by
+    let sql = format!(
+        "SELECT s.id, \
+         COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count, \
+         (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at \
+         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC",
+        sort_column(sort),
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let ids = stmt.query_map(
+        rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+        |row| row.get(0),
+    )?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+/// List songs with optional search, source filter, sort, limit, offset.
+/// Returns `(songs_json, total_count)`.
+///
+/// `source` filter values:
+/// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
+/// - `"addon:<id>"` => exact source match
+/// - `None` => no source filter (all songs)
+pub fn list_songs(
+    conn: &Connection,
+    search: Option<&str>,
+    source: Option<&str>,
+    sort: &str,
+    order: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<serde_json::Value>, i64)> {
+    let sort_col = sort_column(sort);
+    let order_str = if order == "desc" { "DESC" } else { "ASC" };
+
+    let (where_clause, params) = list_filter(search, source);
 
     // Count query
     let count_sql = format!("{COUNT_SONGS}{where_clause}");
@@ -921,7 +957,7 @@ fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(
         e,
         rusqlite::Error::SqliteFailure(f, _)
-            if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+            if f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
     )
 }
 

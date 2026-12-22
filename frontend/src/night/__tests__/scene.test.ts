@@ -1,0 +1,292 @@
+import { describe, expect, it } from "vitest"
+import { PLACEHOLDER_PALETTE } from "../palette"
+import type { Room, RoomFrame } from "../room"
+import { Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
+import { wallLayout } from "../layout"
+import { chooseWindow, type CoverWindow } from "../window"
+
+const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
+  id: `c${i}`,
+  thumbUrl: `t${i}`,
+  heroUrl: `h${i}`,
+  letter: "A",
+  hue: i,
+}))
+const queue = covers.map((c, i) => ({ id: i + 1, coverId: c.id, duration: 200 }))
+
+/** A browser whose clock only moves when the test says so. */
+function world(gpu = true) {
+  let clock = 1000
+  let frames: ((now: number) => void)[] = []
+  let timers: { at: number; run: () => void }[] = []
+  const drawn: RoomFrame[] = []
+  const seen: SceneFrame[] = []
+  const heroLayers: number[] = []
+  const thumbs: number[] = []
+  const loaded: string[] = []
+  let disposed = 0
+  const capacities: number[] = []
+  const scales: number[] = []
+  const room: Room = {
+    layers: 30,
+    size: (_w, _h, d) => void scales.push(d),
+    draw: (f) => void drawn.push({ ...f, sprites: [...f.sprites] }),
+    thumb: (layer) => void thumbs.push(layer),
+    thumbsDone: () => {},
+    cover: (layer) => void heroLayers.push(layer),
+    setField: () => {},
+    dispose: () => void disposed++,
+  }
+  const host: SceneHost = {
+    now: () => clock,
+    frame: (callback) => frames.push(callback),
+    cancelFrame: () => (frames = []),
+    later: (run, ms) => timers.push({ at: clock + ms, run }),
+    cancelLater: () => (timers = []),
+    createRoom: (_canvas, count) => {
+      capacities.push(count)
+      return gpu ? room : null
+    },
+    loadCover: async (url) => {
+      loaded.push(url)
+      return {} as CanvasImageSource
+    },
+    picture: () => ({}) as HTMLCanvasElement,
+    palette: () => PLACEHOLDER_PALETTE,
+  }
+  const flush = () => new Promise((resolve) => setTimeout(resolve))
+  /** run the browser for `seconds` at 60 Hz */
+  const run = async (seconds: number, gap = 1000 / 60) => {
+    for (let i = 0; i < (seconds * 1000) / gap; i++) {
+      clock += gap
+      const due = timers.filter((t) => t.at <= clock)
+      timers = timers.filter((t) => t.at > clock)
+      due.forEach((t) => t.run())
+      const now = frames
+      frames = []
+      now.forEach((f) => f(clock))
+      await flush()
+    }
+  }
+  const scene = new Scene({} as HTMLCanvasElement, { covers, host, onFrame: (f) => seen.push(f) })
+  const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+  scene.setViewport(1440, 900, 1)
+  scene.setBoxes(boxes.map((b, i) => ({ ...b, id: covers[i].id })))
+  scene.setPosition(() => 12)
+  scene.setSong(queue, 0)
+  return {
+    scene,
+    run,
+    drawn,
+    seen,
+    heroLayers,
+    thumbs,
+    loaded,
+    scales,
+    host,
+    pending: () => frames.length + timers.length,
+    disposals: () => disposed,
+    capacities,
+    last: () => drawn[drawn.length - 1],
+  }
+}
+
+describe("Scene", () => {
+  it("gives the renderer room for the next 64, so that one more cover does not rebuild it", () => {
+    const w = world()
+    w.scene.setCovers([...covers, { ...covers[0], id: "one more" }])
+    expect(w.capacities).toEqual([64])
+    const many = Array.from({ length: 65 }, (_, i) => ({ ...covers[0], id: `m${i}` }))
+    w.scene.setCovers(many)
+    expect(w.capacities).toEqual([64, 128])
+  })
+
+  it("keeps the layer and the picture of a cover that stays, and reuses the layers of those that left", async () => {
+    const w = world()
+    await w.run(0.5)
+    w.thumbs.length = w.loaded.length = 0
+    const more = [30, 31].map((i) => ({ ...covers[0], id: `c${i}`, thumbUrl: `t${i}` }))
+    w.scene.setCovers([...covers.slice(2), ...more])
+    await w.run(0.5)
+    expect(w.loaded.filter((u) => u.startsWith("t"))).toEqual(["t30", "t31"])
+    expect(w.thumbs).toEqual([0, 1])
+    expect(w.capacities).toEqual([64])
+  })
+
+  it("does not show a layer before its new picture is in it", async () => {
+    const w = world()
+    await w.run(0.5)
+    const before = w.last().count
+    w.host.loadCover = () => new Promise(() => {})
+    w.scene.setCovers([...covers.slice(1), { ...covers[0], id: "slow", thumbUrl: "slow" }])
+    const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+    w.scene.setBoxes(boxes.map((b, i) => ({ ...b, id: i < 29 ? covers[i + 1].id : "slow" })))
+    await w.run(2)
+    expect(w.last().count).toBe(before - 1)
+  })
+
+  it("makes room at once for as many covers as are coming", () => {
+    const w = world()
+    w.scene.setCovers(covers, 600)
+    w.scene.setCovers(Array.from({ length: 500 }, (_, i) => ({ ...covers[0], id: `x${i}` })), 600)
+    expect(w.capacities).toEqual([64, 640])
+  })
+
+  it("loads no picture twice while its cover stays held, scrolling through 3 000", async () => {
+    const w = world()
+    const count = 3000
+    const all = Array.from({ length: count }, (_, i) => ({ ...covers[0], id: `w${i}`, thumbUrl: `w${i}` }))
+    const byId = new Map(all.map((c) => [c.id, c]))
+    const { boxes, height } = wallLayout(count, 1200, 900, 190)
+    let window: CoverWindow = { held: [], seen: [] }
+    let held = new Set<string>()
+    for (let scroll = 0; scroll < height - 900; scroll += 2400) {
+      window = chooseWindow({ ids: all.map((c) => c.id), boxes, scroll, height: 900, seen: window.seen, near: [] })
+      const stay = window.held.filter((id) => held.has(id))
+      w.loaded.length = 0
+      w.scene.setCovers(window.held.map((id) => byId.get(id)!), 600)
+      for (let i = 0; i < 4; i++) await w.run(0.05)
+      expect(window.held.length).toBeLessThanOrEqual(600)
+      expect(w.loaded.filter((u) => stay.includes(u))).toEqual([])
+      held = new Set(window.held)
+    }
+    expect(w.capacities).toEqual([64, 640])
+  })
+
+  it("uploads every cover and draws a tile for each one on the wall", async () => {
+    const w = world()
+    await w.run(1)
+    expect(new Set(w.thumbs).size).toBe(30)
+    expect(w.last().count).toBe(30)
+    expect(w.scene.gpu).toBe(true)
+  })
+
+  it("asks for no frames at all when paused and still", async () => {
+    const w = world()
+    await w.run(4)
+    expect(w.pending()).toBe(0)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length).toBe(before)
+  })
+
+  it("comes to rest with the pointer resting on a cover", async () => {
+    const w = world()
+    w.scene.setPointer({ x: 100, y: 300, overWall: true, hover: "c2", tilt: [0.1, 0.1] })
+    await w.run(6)
+    expect(w.pending()).toBe(0)
+  })
+
+  it("draws again when something happens", async () => {
+    const w = world()
+    await w.run(4)
+    const before = w.drawn.length
+    w.scene.setScroll(40)
+    await w.run(0.1)
+    expect(w.drawn.length).toBeGreaterThan(before)
+  })
+
+  it("draws half as often when only the light moves", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    await w.run(1)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(29)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(31)
+  })
+
+  it("drops to four frames a second when the light show is off", async () => {
+    const w = world()
+    w.scene.setMode("off")
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(5)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(9)
+  })
+
+  it("lifts into Now Playing with the queue standing around the current song", async () => {
+    const w = world()
+    w.scene.setSong(queue, 10)
+    w.scene.lift(true)
+    await w.run(3)
+    const frame = w.seen[w.seen.length - 1]
+    expect(frame.lifted).toBeCloseTo(1, 2)
+    expect(frame.flying).toBe(true)
+    expect(w.last().wallFade).toBe(0)
+    expect(frame.queue.map((q) => q.index).sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13, 14, 15])
+    const front = frame.queue.find((q) => q.index === 10)!
+    expect(front.x).toBeCloseTo(720, 0)
+  })
+
+  it("keeps up with four fast skips without running out of picture layers", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.lift(true)
+    await w.run(2)
+    for (let i = 1; i <= 4; i++) {
+      w.scene.setSong(queue, i)
+      await w.run(0.08)
+    }
+    await w.run(3)
+    expect(Math.max(...w.heroLayers)).toBeLessThan(12)
+    const indices = w.seen[w.seen.length - 1].queue.map((q) => q.index).sort((a, b) => a - b)
+    expect(indices).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
+    expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
+    for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
+  })
+
+  it("keeps one frame loop when a lettered cover lifts", async () => {
+    const w = world()
+    w.scene.setCovers(covers.map((c, i) => (i === 3 ? { ...c, thumbUrl: null, heroUrl: null } : c)))
+    w.scene.setSong(queue, 3)
+    w.scene.lift(true)
+    for (let i = 0; i < 120; i++) {
+      await w.run(1 / 60)
+      expect(w.pending()).toBeLessThanOrEqual(1)
+    }
+    await w.run(4)
+    expect(w.pending()).toBe(0)
+  })
+
+  it("renders a smaller picture on a slow machine, down to a floor", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.setScroll(1)
+    await w.run(0.5)
+    expect(w.scales[w.scales.length - 1]).toBe(1)
+    w.scene.lift(true) // every frame is drawn in Now Playing
+    await w.run(3, 30)
+    expect(w.scales[w.scales.length - 1]).toBeLessThan(1)
+    await w.run(8, 30)
+    // as in the prototype: 1 - .2 - .2 is a hair above .6, so it takes one more step
+    expect(w.scales[w.scales.length - 1]).toBeCloseTo(0.4)
+  })
+
+  it("has its renderer even before the library has loaded", async () => {
+    const w = world()
+    const early = new Scene({} as HTMLCanvasElement, { covers: [], host: w.host })
+    expect(early.gpu).toBe(true)
+  })
+
+  it("still runs without WebGL", async () => {
+    const w = world(false)
+    w.scene.setPlaying(true)
+    await w.run(1)
+    expect(w.scene.gpu).toBe(false)
+    expect(w.seen.length).toBeGreaterThan(0)
+    expect(w.seen[w.seen.length - 1].key).toMatch(/^rgb\(/)
+  })
+
+  it("stops for good when disposed", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(0.5)
+    w.scene.dispose()
+    w.scene.wake()
+    expect(w.pending()).toBe(0)
+    expect(w.disposals()).toBe(1)
+  })
+})

@@ -336,7 +336,7 @@ Shadcn `<Dialog>` for scanning a local music folder.
 **Opens from:** "Scan Folder" button in Sidebar.
 
 **Fields:**
-1. **Folder path input:** `<Input>` where user types/pastes the absolute path. Placeholder: `C:\Users\rockz\Music\Rock`
+1. **Folder path input:** `<Input>` where user types/pastes the absolute path. Placeholder: `C:\Users\you\Music\Rock`
 2. **Playlist name input (optional):** `<Input>` placeholder: "Auto-create playlist with this name"
 
 **Scan button:** Calls `api.post<ApiResponse<ScanResult>>("/scan", { folder_path, playlist_name })`.

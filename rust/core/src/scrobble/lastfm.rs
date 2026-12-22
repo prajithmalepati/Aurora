@@ -21,7 +21,7 @@ pub fn sign(params: &[(String, String)], secret: &str) -> String {
         s.push_str(v);
     }
     s.push_str(secret);
-    Md5::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex(&Md5::digest(s.as_bytes()))
 }
 
 fn kv(k: &str, v: &str) -> (String, String) {

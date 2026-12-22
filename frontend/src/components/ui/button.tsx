@@ -11,36 +11,28 @@ export interface ButtonProps
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "default", size = "default", ...props }, ref) => {
-    const baseStyles =
-      "relative inline-flex items-center justify-center rounded-md font-medium tracking-tight transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 aurora-focus disabled:opacity-40 disabled:pointer-events-none active:scale-[0.97]"
-
+    // the pills of the whole app, see index.css
     const variants = {
-      default:
-        "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] bg-white/[0.02] hover:bg-white/[0.04] shadow-[inset_0_0_0_1px_var(--aurora-rim)] hover:shadow-[inset_0_0_0_1px_var(--aurora-rim-bright)]",
-      primary:
-        "aurora-btn-loud-primary text-[var(--aurora-slate)]",
-      secondary:
-        "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] bg-white/[0.02] hover:bg-white/[0.04] shadow-[inset_0_0_0_1px_var(--aurora-rim)]",
-      ghost:
-        "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.03]",
-      outline:
-        "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] shadow-[inset_0_0_0_1px_var(--aurora-rim)] hover:shadow-[inset_0_0_0_1px_var(--aurora-rim-bright)]",
-      destructive:
-        "bg-[var(--aurora-danger)] text-[var(--aurora-slate)] shadow-[0_0_22px_-6px_rgba(248,113,113,0.45)] hover:bg-[var(--aurora-danger)]/90 hover:shadow-[0_0_28px_-4px_rgba(248,113,113,0.6)]",
+      default: "btn-sec",
+      primary: "btn-go",
+      secondary: "btn-sec",
+      ghost: "btn-quiet",
+      outline: "btn-sec",
+      destructive: "btn-danger",
     }
 
     const sizes = {
-      default: "h-10 px-4 text-[13px]",
-      sm: "h-8 px-3 text-[12px]",
-      lg: "h-11 px-6 text-[14px]",
-      icon: "h-9 w-9",
-      "icon-sm": "h-7 w-7",
+      default: "",
+      sm: "btn-sm",
+      lg: "",
+      icon: "btn-icon",
+      "icon-sm": "btn-icon !h-7 !w-7",
     }
 
     return (
       <button
         ref={ref}
-        className={cn(baseStyles, variants[variant], sizes[size], className)}
+        className={cn(variants[variant], sizes[size], className)}
         {...props}
       />
     )

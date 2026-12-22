@@ -171,6 +171,10 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             axum::routing::get(routes::stream_song),
         )
         .route(
+            "/api/songs/{song_id}/levels",
+            axum::routing::get(routes::song_levels),
+        )
+        .route(
             "/api/songs/{song_id}/bleed-thumb",
             axum::routing::get(routes::bleed_thumb),
         )
@@ -334,7 +338,8 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         .merge(routes::scrobble::router())
         .merge(routes::lyrics::router())
         .merge(routes::tag_io::router())
-        .merge(routes::facets::router());
+        .merge(routes::facets::router())
+        .merge(routes::library::router());
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.

@@ -133,6 +133,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     ctx.scale(dpr, dpr)
 
     // Clear
+    const lit = getComputedStyle(canvas).color // the accent, see the canvas class
     ctx.clearRect(0, 0, w, h)
 
     const barCount = peaks.length
@@ -152,7 +153,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
 
       const isSelected = barCenterX >= startXPos && barCenterX <= endXPos
       if (isSelected) {
-        ctx.fillStyle = "rgba(94, 234, 212, 0.7)"
+        ctx.fillStyle = lit
       } else {
         ctx.fillStyle = "rgba(255, 255, 255, 0.12)"
       }
@@ -178,9 +179,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
       const hx = xPos - handleW / 2
 
       // Handle body
-      ctx.fillStyle = isHovered
-        ? "rgba(94, 234, 212, 0.9)"
-        : "rgba(94, 234, 212, 0.6)"
+      ctx.fillStyle = isHovered ? "#fff" : lit
       ctx.fillRect(hx, 0, handleW, handleH)
 
       // Grip lines
@@ -369,17 +368,17 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-2xl max-w-[calc(100%-2rem)]">
         <DialogHeader>
-          <DialogTitle className="font-display text-[22px]">Trim Waveform</DialogTitle>
+          <DialogTitle className="sec-title">Trim Waveform</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4">
           {/* Song info */}
           <div className="flex items-center gap-3">
             <div className="flex flex-col min-w-0">
-              <span className="text-[14px] font-medium text-[var(--aurora-text)] truncate">
+              <span className="text-[14px] font-medium text-[var(--text)] truncate">
                 {song.title}
               </span>
-              <span className="text-[12px] text-[var(--aurora-text-secondary)] truncate">
+              <span className="text-[13px] text-[var(--text-2)] truncate">
                 {displayArtist(song)}
               </span>
             </div>
@@ -389,7 +388,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           <div ref={containerRef} className="relative w-full" style={{ height: CANVAS_HEIGHT }}>
             <canvas
               ref={canvasRef}
-              className="w-full rounded-lg"
+              className="text-[var(--night-lit)] w-full rounded-lg"
               style={{ height: CANVAS_HEIGHT }}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
@@ -398,7 +397,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             />
             {peaks.length === 0 && (
               <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-[13px] text-[var(--aurora-text-tertiary)]">
+                <span className="text-[13px] text-[var(--text-3)]">
                   No waveform data available
                 </span>
               </div>
@@ -408,7 +407,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           {/* Time displays */}
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <span className="label-micro text-[11px] text-[var(--aurora-text-tertiary)] w-8">
+              <span className="text-[13px] font-medium text-[var(--text-3)] w-8">
                 Start
               </span>
               {editingStart ? (
@@ -426,7 +425,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
                     if (e.key === "Enter") e.currentTarget.blur()
                     if (e.key === "Escape") setEditingStart(false)
                   }}
-                  className="w-14 text-center text-[13px] bg-[var(--aurora-surface-3)] border border-[var(--aurora-rim)] rounded px-1 py-0.5 text-[var(--aurora-text)] outline-none"
+                  className="w-14 text-center text-[13px] bg-[var(--panel)] border border-[var(--hair)] rounded px-1 py-0.5 text-[var(--text)] outline-none"
                 />
               ) : (
                 <button
@@ -434,7 +433,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
                     setStartText(formatMs(startMs))
                     setEditingStart(true)
                   }}
-                  className="w-14 text-center text-[13px] tabular-nums text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors"
+                  className="w-14 text-center text-[13px] tabular-nums text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
                 >
                   {formatMs(startMs)}
                 </button>
@@ -442,13 +441,13 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-[var(--aurora-accent-interactive)] tabular-nums">
+              <span className="text-[13px] text-[var(--night-lit)] tabular-nums">
                 {formatMs(trimDurationMs)} selected
               </span>
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="label-micro text-[11px] text-[var(--aurora-text-tertiary)] w-8 text-right">
+              <span className="text-[13px] font-medium text-[var(--text-3)] w-8 text-right">
                 End
               </span>
               {editingEnd ? (
@@ -466,7 +465,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
                     if (e.key === "Enter") e.currentTarget.blur()
                     if (e.key === "Escape") setEditingEnd(false)
                   }}
-                  className="w-14 text-center text-[13px] bg-[var(--aurora-surface-3)] border border-[var(--aurora-rim)] rounded px-1 py-0.5 text-[var(--aurora-text)] outline-none"
+                  className="w-14 text-center text-[13px] bg-[var(--panel)] border border-[var(--hair)] rounded px-1 py-0.5 text-[var(--text)] outline-none"
                 />
               ) : (
                 <button
@@ -474,7 +473,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
                     setEndText(formatMs(endMs))
                     setEditingEnd(true)
                   }}
-                  className="w-14 text-center text-[13px] tabular-nums text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors"
+                  className="w-14 text-center text-[13px] tabular-nums text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
                 >
                   {formatMs(endMs)}
                 </button>
@@ -483,7 +482,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           </div>
 
           {isInvalid && (
-            <p className="text-[11px] text-[var(--aurora-danger)]">
+            <p className="text-[13px] text-[var(--danger)]">
               Start time must be before end time
             </p>
           )}
@@ -494,7 +493,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             <button
               onClick={handlePreview}
               disabled={!song.file_path}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.06] transition-colors duration-150 disabled:opacity-30 disabled:pointer-events-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-medium text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.06] transition-colors duration-150 disabled:opacity-30 disabled:pointer-events-none"
             >
               {isCurrent && isPlaying ? (
                 <Pause className="h-3.5 w-3.5" />

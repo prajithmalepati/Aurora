@@ -24,7 +24,10 @@ interface FilterState {
   isQuickTagView: boolean
   // True when the user has clicked "Edit query" in quick-tag compact view.
   quickTagEditorOpen: boolean
+  // True while the Mix screen shows the typed query instead of the covers.
+  typing: boolean
 
+  setTyping: (v: boolean) => void
   setQuery: (query: string) => void
   appendToQuery: (text: string) => void
   appendTerm: (term: string) => void
@@ -93,7 +96,9 @@ export const useFilterStore = create<FilterState>((set, get) => ({
   error: null,
   isQuickTagView: false,
   quickTagEditorOpen: false,
+  typing: false,
 
+  setTyping: (v) => set({ typing: v }),
   setQuery: (query) => set({ query }),
   setIsQuickTagView: (v) => set({ isQuickTagView: v, quickTagEditorOpen: false }),
   setQuickTagEditorOpen: (v) => set({ quickTagEditorOpen: v }),

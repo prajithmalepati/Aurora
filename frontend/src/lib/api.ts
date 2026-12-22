@@ -1,3 +1,5 @@
+import { changesLibrary, libraryChanged } from "@/mix/stale"
+
 /** Globals injected by the Tauri initialization script. */
 type AuroraWindow = Window & { __AURORA_BASE_URL__?: string; __AURORA_TOKEN__?: string }
 
@@ -66,6 +68,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const err = await res.json().catch(() => ({ detail: "Unknown error" }))
     throw new ApiError(err.detail || res.statusText, res.status)
   }
+  if (changesLibrary(options.method ?? "GET", path)) libraryChanged()
   return res.json()
 }
 

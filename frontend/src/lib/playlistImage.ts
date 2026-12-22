@@ -1,11 +1,5 @@
-const GRADIENTS = [
-  "linear-gradient(135deg, #5eead4, #86efac)",
-  "linear-gradient(135deg, #a78bfa, #f472b6)",
-  "linear-gradient(135deg, #86efac, #5eead4)",
-  "linear-gradient(135deg, #5eead4, #a78bfa)",
-  "linear-gradient(135deg, #7dd3fc, #5eead4)",
-  "linear-gradient(135deg, #c084fc, #a78bfa)",
-]
+// flat tiles for playlists without a picture, dark enough for white letters
+const TILES = ["#2f4858", "#43395c", "#35503f", "#55404a", "#38496b", "#5a4a35"]
 
 function hashString(str: string): number {
   let hash = 0
@@ -17,5 +11,5 @@ function hashString(str: string): number {
 }
 
 export function playlistThumbnail(name: string): string {
-  return GRADIENTS[hashString(name) % GRADIENTS.length]
+  return TILES[hashString(name) % TILES.length]
 }

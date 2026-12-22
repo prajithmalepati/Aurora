@@ -2,6 +2,7 @@ import { create } from "zustand"
 
 export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
+export type LightShow = "full" | "calm" | "off"
 
 interface SettingsState {
   crossfadeEnabled: boolean
@@ -13,6 +14,7 @@ interface SettingsState {
   zoomLevel: number
   audioEngine: AudioEngine
   lyricsOnlineLookup: boolean
+  lightShow: LightShow
 
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
@@ -22,6 +24,7 @@ interface SettingsState {
   setContinuePlayback: (continuePlayback: boolean) => void
   setAudioEngine: (engine: AudioEngine) => void
   setLyricsOnlineLookup: (on: boolean) => void
+  setLightShow: (lightShow: LightShow) => void
   setZoomLevel: (level: number) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -66,6 +69,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   continuePlayback: load("aurora-continue-playback", true),
   audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
+
+  lightShow: (() => {
+    const raw = load<string>("aurora-light-show", "full")
+    return raw === "calm" || raw === "off" ? raw : "full"
+  })(),
+
+  setLightShow: (lightShow) => {
+    localStorage.setItem("aurora-light-show", JSON.stringify(lightShow))
+    set({ lightShow })
+  },
 
   setCrossfadeEnabled: (enabled) => {
     localStorage.setItem("aurora-xfade-enabled", JSON.stringify(enabled))

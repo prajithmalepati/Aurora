@@ -244,15 +244,15 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
         onFocus={handleFocus}
         onClick={handleClick}
         placeholder="slow AND (rock OR anime) NOT sad"
-        className="aurora-focus w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] placeholder:font-display-italic placeholder:text-[13px]"
+        className=" w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-3)] placeholder:text-[13px]"
         style={{ fontFamily: "var(--font-mono)" }}
       />
       {showIndicator && (
         <span className="absolute right-2.5 top-1/2 -translate-y-1/2">
           {isValid ? (
-            <Check className="h-3.5 w-3.5 text-[var(--aurora-accent-interactive)]" strokeWidth={2.5} />
+            <Check className="h-3.5 w-3.5 text-[var(--night-lit)]" strokeWidth={2.5} />
           ) : (
-            <X className="h-3.5 w-3.5 text-[var(--aurora-danger)]" strokeWidth={2.5} />
+            <X className="h-3.5 w-3.5 text-[var(--danger)]" strokeWidth={2.5} />
           )}
         </span>
       )}

@@ -76,10 +76,10 @@ export function TagPortabilitySection() {
   }
 
   return (
-    <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex flex-wrap items-center justify-between gap-3">
+    <div className="px-5 py-4 border-t border-[var(--hair)] flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <p className="text-[13px] text-[var(--aurora-text)] font-medium">Portable tags</p>
-        <p className="text-[11px] text-[var(--aurora-text-secondary)] mt-0.5">
+        <p className="text-[13px] text-[var(--text)] font-medium">Portable tags</p>
+        <p className="text-[13px] text-[var(--text-2)] mt-0.5">
           Save your tags to a file, or bring them back later. Your music files are never changed.
         </p>
       </div>

@@ -1,0 +1,474 @@
+/* The WebGL2 renderer. It draws one frame description and keeps nothing about the music or the songs. */
+import type { RGB } from "./palette"
+import * as S from "./shaders"
+
+/** A cover standing on the ground in Now Playing. */
+export interface Sprite {
+  x: number
+  y: number
+  s: number
+  a: number
+  l: number
+  layer: number
+  refl: number
+  glow: number
+  tint: RGB
+  /** distance from the front, for drawing order */
+  z: number
+}
+
+/** A pane of glass to draw over the scene, in CSS pixels. */
+export interface GlassPane {
+  x: number
+  y: number
+  w: number
+  h: number
+  rx: number
+  ry: number
+  /** power of the corner curve */
+  n: number
+  frost: number
+  a: number
+}
+
+export type Uniform = number | number[]
+
+export interface RoomFrame {
+  u: Record<string, Uniform> & { uNP: number; uF: number }
+  /** advance the aurora picture this frame */
+  sky: boolean
+  env: Uint8Array
+  /** eight floats per tile: x, y, size, lift, visibility, layer, glow, seed */
+  tiles: Float32Array
+  count: number
+  tilt: [number, number]
+  beat: number
+  wallFade: number
+  fieldFade: number
+  copies: [number, number][]
+  sprites: Sprite[]
+  glass: GlassPane[]
+  hor: number
+  head: number
+  bloom: number
+  thr: number
+  tint: RGB
+}
+
+export interface Room {
+  /** how many different covers the wall can hold */
+  readonly layers: number
+  size(w: number, h: number, d: number): void
+  draw(frame: RoomFrame): void
+  /** a 144×144 picture for a wall layer */
+  thumb(layer: number, source: HTMLCanvasElement): void
+  thumbsDone(): void
+  /** a 440×440 picture for one of the 12 Now Playing layers */
+  cover(layer: number, source: HTMLCanvasElement): void
+  setField(data: Float32Array, n: number): void
+  dispose(): void
+}
+
+export interface RoomOptions {
+  /** draw even when the processor does the drawing (tests only) */
+  allowSoftware?: boolean
+  /** the context came back: every picture has to be uploaded again */
+  onRestore?: () => void
+}
+
+export const HERO_LAYERS = 12
+
+interface Program {
+  p: WebGLProgram
+  a: WebGLShader
+  b: WebGLShader
+  u: Record<string, [WebGLUniformLocation, number]>
+}
+interface Target {
+  t: WebGLTexture
+  f: WebGLFramebuffer
+  w: number
+  h: number
+}
+interface Instances {
+  vao: WebGLVertexArrayObject
+  b: WebGLBuffer
+}
+type Targets = Record<"s" | "h" | "b" | "a" | "a2", Target>
+
+/** Make every GL object. Called again after a lost context comes back. */
+function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
+  const made: (() => void)[] = []
+  const float = gl.getExtension("EXT_color_buffer_float")
+  const HDR = float ? gl.R11F_G11F_B10F : gl.RGBA8
+
+  const sh = (type: number, source: string) => {
+    const shader = gl.createShader(type)!
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
+    made.push(() => gl.deleteShader(shader))
+    return shader
+  }
+  const prog = (v: string, f: string): Program => {
+    const p = gl.createProgram()
+    const a = sh(gl.VERTEX_SHADER, v)
+    const b = sh(gl.FRAGMENT_SHADER, f)
+    gl.attachShader(p, a)
+    gl.attachShader(p, b)
+    gl.linkProgram(p)
+    made.push(() => gl.deleteProgram(p))
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error([gl.getProgramInfoLog(p), gl.getShaderInfoLog(a), gl.getShaderInfoLog(b)].join("\n"))
+    }
+    const u: Program["u"] = {}
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number; i < n; i++) {
+      const info = gl.getActiveUniform(p, i)!
+      u[info.name.replace("[0]", "")] = [gl.getUniformLocation(p, info.name)!, info.type]
+    }
+    return { p, a, b, u }
+  }
+  const programs = {
+    back: prog(S.VS_FULL, S.FS_BACK),
+    aur: prog(S.VS_FULL, S.FS_AUR),
+    tile: prog(S.VS_TILE, S.FS_TILE),
+    spr: prog(S.VS_SPR, S.FS_SPR),
+    half: prog(S.VS_FULL, S.FS_HALF),
+    blm: prog(S.VS_FULL, S.FS_BLOOM),
+    comp: prog(S.VS_FULL, S.FS_COMP),
+    gls: prog(S.VS_GL, S.FS_GL),
+  }
+
+  const texture = () => {
+    const t = gl.createTexture()
+    made.push(() => gl.deleteTexture(t))
+    return t
+  }
+  const par = (T: number, min: number, wrap: number) => {
+    gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, min)
+    gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(T, gl.TEXTURE_WRAP_S, wrap)
+    gl.texParameteri(T, gl.TEXTURE_WRAP_T, wrap)
+  }
+  const arr = (size: number, n: number) => {
+    const t = texture()
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t)
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size, n)
+    par(gl.TEXTURE_2D_ARRAY, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE)
+    return t
+  }
+  const thumbs = arr(144, layers)
+  const hi = arr(440, HERO_LAYERS)
+  const aniso = gl.getExtension("EXT_texture_filter_anisotropic")
+  if (aniso) {
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
+    gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8)
+  }
+
+  const small = (w: number, h: number, d: Uint8Array | null, wrap: number) => {
+    const t = texture()
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, d)
+    par(gl.TEXTURE_2D, gl.LINEAR, wrap)
+    return t
+  }
+  let seed = 9
+  const rnd = new Uint8Array(65536).map(() => ((seed = (seed * 48271) % 2147483647) >> 8) & 255)
+  const noise = small(256, 256, rnd, gl.REPEAT)
+  const env = small(64, 1, null, gl.CLAMP_TO_EDGE)
+
+  const vertexArray = () => {
+    const vao = gl.createVertexArray()
+    made.push(() => gl.deleteVertexArray(vao))
+    return vao
+  }
+  const buffer = (data: Float32Array): Instances => {
+    const vao = vertexArray()
+    const b = gl.createBuffer()
+    made.push(() => gl.deleteBuffer(b))
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, b)
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
+    for (const i of [0, 1]) {
+      gl.enableVertexAttribArray(i)
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16)
+      gl.vertexAttribDivisor(i, 1)
+    }
+    gl.bindVertexArray(null)
+    return { vao, b }
+  }
+  const wall = buffer(new Float32Array(tileCount * 8))
+  const empty = vertexArray()
+
+  const target = (w: number, h: number, fmt: number, mips: boolean): Target => {
+    const t = gl.createTexture()
+    const f = gl.createFramebuffer()
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    gl.texStorage2D(gl.TEXTURE_2D, mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, fmt, w, h)
+    par(gl.TEXTURE_2D, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, gl.CLAMP_TO_EDGE)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
+    return { t, f, w, h }
+  }
+  const drop = (t: Targets | null) => {
+    if (!t) return
+    for (const k of Object.values(t)) {
+      gl.deleteTexture(k.t)
+      gl.deleteFramebuffer(k.f)
+    }
+  }
+
+  const free = () => {
+    for (const d of made) d()
+  }
+  return { HDR, programs, thumbs, hi, noise, env, buffer, wall, empty, target, drop, free }
+}
+
+export function createRoom(
+  canvas: HTMLCanvasElement,
+  tileCount: number,
+  wantedLayers: number,
+  options: RoomOptions = {},
+): Room | null {
+  const context = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    powerPreference: "default",
+  })
+  if (!context) return null
+  const gl: WebGL2RenderingContext = context
+  const info = gl.getExtension("WEBGL_debug_renderer_info")
+  const who = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+  // drawn by the processor: plain covers are faster
+  if (/llvmpipe|softpipe|swiftshader|software/i.test(who) && !options.allowSoftware) return null
+
+  const layers = Math.max(1, Math.min(wantedLayers, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number))
+  const tiles = Math.max(1, tileCount)
+  let res = build(gl, tiles, layers)
+  let field: Instances | null = null
+  let fieldData: Float32Array | null = null
+  let fieldN = 0
+  let W = 0
+  let H = 0
+  let D = 0
+  let T: Targets | null = null
+  let skyOK = false
+  let tick = 0
+  let lost = false
+
+  const uploadField = () => {
+    if (!fieldData) return
+    if (field) {
+      gl.deleteVertexArray(field.vao)
+      gl.deleteBuffer(field.b)
+    }
+    field = res.buffer(fieldData)
+  }
+
+  const onLost = (event: Event) => {
+    event.preventDefault() // ask for the context back
+    lost = true
+  }
+  const onRestored = () => {
+    // everything made before is gone with the old context
+    res = build(gl, tiles, layers)
+    T = null
+    field = null
+    W = H = D = 0
+    skyOK = false
+    lost = false
+    uploadField()
+    options.onRestore?.()
+  }
+  canvas.addEventListener("webglcontextlost", onLost)
+  canvas.addEventListener("webglcontextrestored", onRestored)
+
+  const set = (program: Program, o: Record<string, Uniform>) => {
+    for (const k in o) {
+      const e = program.u[k]
+      if (!e) continue
+      const [location, type] = e
+      const v = o[k]
+      if (type === gl.FLOAT) {
+        if (typeof v === "number") gl.uniform1f(location, v)
+        else gl.uniform1fv(location, v)
+      } else if (type === gl.FLOAT_VEC2) gl.uniform2fv(location, v as number[])
+      else if (type === gl.FLOAT_VEC3) gl.uniform3fv(location, v as number[])
+      else if (type === gl.FLOAT_VEC4) gl.uniform4fv(location, v as number[])
+      else gl.uniform1i(location, v as number)
+    }
+  }
+  const put = (t: WebGLTexture, layer: number, source: HTMLCanvasElement) => {
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t)
+    gl.texSubImage3D(
+      gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, source.width, source.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, source,
+    )
+  }
+  const mip = (t: WebGLTexture) => {
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t)
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+  }
+
+  function size(w: number, h: number, d: number) {
+    if (lost || (w === W && h === H && d === D && T)) return
+    W = w
+    H = h
+    D = d
+    // at least 8 px, so that the eighth-size bloom target exists even in a window of no size
+    const w2 = (canvas.width = Math.max(8, Math.round(w * d)))
+    const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
+    const hw = w2 >> 1
+    const hh = h2 >> 1
+    gl.activeTexture(gl.TEXTURE0)
+    res.drop(T)
+    const { target, HDR } = res
+    T = {
+      s: target(w2, h2, HDR, false),
+      h: target(hw, hh, HDR, true),
+      b: target(w2 >> 3, h2 >> 3, HDR, false),
+      a: target(480, 216, HDR, true),
+      a2: target(480, 216, HDR, true),
+    }
+    skyOK = false
+  }
+
+  const bind = (n: number, t: WebGLTexture) => {
+    gl.activeTexture(gl.TEXTURE0 + n)
+    gl.bindTexture(gl.TEXTURE_2D, t)
+  }
+  const into = (t: Target | null) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.f : null)
+    gl.viewport(0, 0, t ? t.w : canvas.width, t ? t.h : canvas.height)
+  }
+  const full = () => gl.drawArrays(gl.TRIANGLES, 0, 3)
+  const quad = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+  function draw(f: RoomFrame) {
+    if (lost || !T) return
+    const { programs: p, noise, env, empty, wall, thumbs, hi } = res
+    const R = [canvas.width, canvas.height]
+    const np = f.u.uNP
+    const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3 }
+    bind(2, noise)
+    gl.disable(gl.BLEND)
+    gl.bindVertexArray(empty)
+    if (np <= 0.01) skyOK = false
+    if (np > 0.01 && (f.sky || !skyOK)) {
+      const keep = skyOK ? 0.82 : 0
+      skyOK = true
+      bind(3, env)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 1, gl.RED, gl.UNSIGNED_BYTE, f.env)
+      ;[T.a, T.a2] = [T.a2, T.a]
+      bind(1, T.a2.t)
+      into(T.a)
+      gl.useProgram(p.aur.p)
+      set(p.aur, { ...base, uSize: [480, 216], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
+      full()
+      bind(1, T.a.t)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+    bind(1, T.a.t)
+    into(T.s)
+    gl.useProgram(p.back.p)
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D })
+    full()
+
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
+    gl.useProgram(p.tile.p)
+    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0 })
+    if (f.wallFade > 0.003) {
+      gl.bindVertexArray(wall.vao)
+      gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
+      set(p.tile, { uCopy: [0, 0], uFade: f.wallFade, uFog: 1e5 })
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
+    }
+    if (f.fieldFade > 0.003 && field) {
+      gl.bindVertexArray(field.vao)
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uDpr: D })
+      for (const c of f.copies) {
+        set(p.tile, { uCopy: c })
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fieldN)
+      }
+    }
+    if (f.sprites.length) {
+      gl.bindVertexArray(empty)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, hi)
+      gl.useProgram(p.spr.p)
+      set(p.spr, { uRes: [W, H], uHi: 0 })
+      for (const s of f.sprites) {
+        if (s.refl > 0.01) {
+          set(p.spr, { uBox: [s.x, s.y + s.s, s.s, -1], uM: 2, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: s.refl, uGlow: 0, uTint: s.tint })
+          quad()
+        }
+      }
+      for (const s of f.sprites) {
+        set(p.spr, { uBox: [s.x, s.y, s.s, 1], uM: s.glow > 0.02 ? 220 : 60, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: 0, uGlow: s.glow, uTint: s.tint })
+        quad()
+      }
+    }
+
+    gl.disable(gl.BLEND)
+    gl.bindVertexArray(empty)
+    bind(0, T.s.t)
+    into(T.h)
+    gl.useProgram(p.half.p)
+    set(p.half, { uS: 0, uSize: [T.h.w, T.h.h] })
+    full()
+    bind(1, T.h.t)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    into(T.b)
+    gl.useProgram(p.blm.p)
+    set(p.blm, { uH: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
+    full()
+    bind(3, T.b.t)
+    into(null)
+    gl.useProgram(p.comp.p)
+    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: f.bloom, uK: D })
+    full()
+    gl.enable(gl.BLEND)
+    gl.useProgram(p.gls.p)
+    set(p.gls, { uH: 1, uRes: R, uK: D, uTint: f.tint })
+    for (const b of f.glass) {
+      set(p.gls, { uG: [b.x * D, b.y * D, b.w * D, b.h * D], uGp: [b.rx * D, b.frost, b.a, b.n], uRy: b.ry * D })
+      quad()
+    }
+  }
+
+  return {
+    layers,
+    size,
+    draw,
+    thumb: (layer, source) => {
+      if (!lost && layer < layers) put(res.thumbs, layer, source)
+    },
+    thumbsDone: () => {
+      if (!lost) mip(res.thumbs)
+    },
+    cover: (layer, source) => {
+      if (lost) return
+      put(res.hi, layer, source)
+      mip(res.hi)
+    },
+    setField: (data, n) => {
+      fieldData = data
+      fieldN = n
+      if (!lost) uploadField()
+    },
+    dispose: () => {
+      canvas.removeEventListener("webglcontextlost", onLost)
+      canvas.removeEventListener("webglcontextrestored", onRestored)
+      if (lost) return
+      // field's objects are among those `build` made
+      res.drop(T)
+      T = null
+      res.free()
+    },
+  }
+}

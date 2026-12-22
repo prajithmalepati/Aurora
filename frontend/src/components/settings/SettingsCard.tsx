@@ -1,35 +1,21 @@
-import type { CSSProperties, ReactNode } from "react"
+import type { ReactNode } from "react"
 
 interface SettingsCardProps {
-  label: string
+  id?: string
   title: string
   description?: string
   children: ReactNode
   className?: string
-  style?: CSSProperties
 }
 
-export function SettingsCard({ label, title, description, children, className, style }: SettingsCardProps) {
+export function SettingsCard({ id, title, description, children, className }: SettingsCardProps) {
   return (
-    <div
-      className={`rounded-2xl overflow-hidden ${className ?? ""}`}
-      style={{
-        background: "var(--aurora-surface)",
-        border: "1px solid var(--aurora-rim)",
-        backdropFilter: "blur(12px)",
-        ...style,
-      }}
-    >
-      <div className="px-5 py-4 border-b border-[var(--aurora-rim)]">
-        <p className="label-micro text-[11px] tracking-[0.2em] text-[var(--aurora-text-tertiary)] mb-1">
-          {label}
-        </p>
-        <p className="text-[15px] text-[var(--aurora-text)] font-medium">{title}</p>
-        {description && (
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">{description}</p>
-        )}
+    <section id={id} className={`card overflow-hidden ${className ?? ""}`}>
+      <div className="px-5 py-4 border-b border-[var(--hair)]">
+        <h2 className="sec-title text-[var(--text)]">{title}</h2>
+        {description && <p className="text-[13px] text-[var(--text-2)] mt-0.5">{description}</p>}
       </div>
       {children}
-    </div>
+    </section>
   )
 }

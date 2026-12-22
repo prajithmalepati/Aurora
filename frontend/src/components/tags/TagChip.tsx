@@ -21,13 +21,13 @@ export function TagChip({ name, onRemove, onClick }: TagChipProps) {
     <span
       onClick={onClick ? handleClick : undefined}
       title={onClick ? "Filter by this tag" : undefined}
-      className={`aurora-chip inline-flex items-center text-[11px] font-medium tracking-wide text-[var(--aurora-text-secondary)] px-2.5 py-[2px] rounded-full transition-[color,background-color,border-color,box-shadow,transform] duration-150 ${
+      className={`chip min-w-0 text-[var(--text-2)] ${
         onClick
-          ? "cursor-pointer hover:text-[var(--aurora-text)] hover:scale-[1.03]"
+          ? "cursor-pointer hover:text-[var(--text)] hover:scale-[1.03]"
           : "cursor-default"
       }`}
     >
-      {name}
+      <span className="max-w-[120px] truncate">{name}</span>
     </span>
   )
 
@@ -37,7 +37,7 @@ export function TagChip({ name, onRemove, onClick }: TagChipProps) {
         {chipContent}
         <button
           onClick={handleRemove}
-          className="text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] transition-colors duration-150"
+          className="text-[var(--text-3)] hover:text-[var(--danger)] transition-colors duration-150"
           aria-label={`Remove tag ${name}`}
         >
           <X className="h-3 w-3" />

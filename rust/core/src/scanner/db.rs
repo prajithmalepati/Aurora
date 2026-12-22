@@ -244,8 +244,9 @@ const SCAN_BATCH_SIZE: usize = 50;
 
 /// Scan folder, import new songs, optionally add to playlist.
 ///
-/// Format-aware dedup: if (title, artist) already exists at lower quality,
-/// the existing song is replaced and its tags/playlists are migrated.
+/// Format-aware dedup: if the same recording (title, artist, album, length,
+/// disc and track) already exists at lower quality, the existing song is
+/// replaced and its tags/playlists are migrated.
 ///
 /// `cancel_token`: if set, checked before each file — allows cancellation.
 /// `progress_cb`: if set, called with progress events for SSE streaming.
@@ -452,6 +453,138 @@ pub fn import_scanned_songs_opts(
     Ok(result)
 }
 
+/// A row with the title and artist of a scanned file. That alone does not make
+/// it the same song: albums are full of "Intro"s and "Allegro"s.
+struct Namesake {
+    id: i64,
+    path: Option<String>,
+    format: Option<String>,
+    source: String,
+    missing: bool,
+    duration: Option<i64>,
+    album: Option<String>,
+    disc: Option<i64>,
+    track: Option<i64>,
+}
+
+/// All rows with this title and artist, the flagged ones first.
+fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, file_path, file_format, source, missing_since, duration,
+                album, disc_number, track_number
+         FROM songs WHERE title = ?1 AND artist = ?2
+         ORDER BY missing_since IS NULL, id",
+    )?;
+    let rows = stmt.query_map([title, artist], |row| {
+        Ok(Namesake {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            format: row.get(2)?,
+            source: row.get(3)?,
+            missing: row.get::<_, Option<String>>(4)?.is_some(),
+            duration: row.get(5)?,
+            album: row.get(6)?,
+            disc: row.get(7)?,
+            track: row.get(8)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Lengths of one recording differ by at most this much between files.
+const SAME_LENGTH_SECS: i64 = 2;
+
+/// Equal wherever both are known.
+fn agree(a: Option<i64>, b: Option<i64>) -> bool {
+    a.zip(b).is_none_or(|(a, b)| a == b)
+}
+
+impl Namesake {
+    fn tier(&self) -> i32 {
+        format_tier(self.format.as_deref().unwrap_or(""))
+    }
+
+    fn same_album(&self, file: &ScannedMetadata) -> bool {
+        self.album.as_deref().unwrap_or("") == file.album.as_deref().unwrap_or("")
+    }
+
+    /// Only such a row may be replaced by the file, or cause it to be skipped.
+    fn same_recording(&self, file: &ScannedMetadata) -> bool {
+        self.same_album(file)
+            && self
+                .duration
+                .zip(file.duration)
+                .is_some_and(|(a, b)| (a - b).abs() <= SAME_LENGTH_SECS)
+            && agree(self.disc, file.disc_number)
+            && agree(self.track, file.track_number)
+    }
+
+    fn file_present(&self) -> bool {
+        self.path
+            .as_deref()
+            .is_some_and(|p| matches!(Path::new(p).try_exists(), Ok(true)))
+    }
+
+    /// The row's file is definitely gone (same rule as missing.rs).
+    fn file_confirmed_gone(&self, scan_prefix: &str) -> bool {
+        self.path.as_deref().is_some_and(|p| {
+            let old = Path::new(p);
+            old.is_absolute()
+                && matches!(old.try_exists(), Ok(false))
+                && old.parent().is_some_and(|d| std::fs::read_dir(d).is_ok())
+                && (self.missing || p.starts_with(scan_prefix))
+        })
+    }
+
+    /// The file may be this row's own, moved.
+    fn may_have_moved_to(&self, file: &ScannedMetadata, scan_prefix: &str) -> bool {
+        self.path.as_deref().is_some_and(|p| {
+            let old = Path::new(p);
+            old.is_absolute()
+                && self.source == "local_scan"
+                && matches!(old.try_exists(), Ok(false))
+                && (self.missing || p.starts_with(scan_prefix))
+                && self
+                    .duration
+                    .zip(file.duration)
+                    .is_none_or(|(a, b)| (a - b).abs() <= SAME_LENGTH_SECS)
+        })
+    }
+
+    /// Smallest for the row a moved file most likely had: its album, then the
+    /// nearest length, then disc and track, then the file's name.
+    fn distance_to(&self, file: &ScannedMetadata) -> (bool, i64, bool, bool) {
+        let length = self.duration.zip(file.duration);
+        (
+            !self.same_album(file),
+            length.map_or(i64::MAX, |(a, b)| (a - b).abs()),
+            !(agree(self.disc, file.disc_number) && agree(self.track, file.track_number)),
+            self.path.as_deref().and_then(|p| Path::new(p).file_name())
+                != Path::new(&file.file_path).file_name(),
+        )
+    }
+}
+
+/// The row to re-attach a moved file to. A file that is a second copy of a
+/// song still on disk may only take back a row of that same recording.
+fn moved_from<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &str) -> Option<&'a Namesake> {
+    let second_copy = rows.iter().any(|r| r.same_recording(file) && r.file_present());
+    rows.iter()
+        .filter(|r| r.may_have_moved_to(file, scan_prefix))
+        .filter(|r| !second_copy || r.same_recording(file))
+        .min_by_key(|r| r.distance_to(file))
+}
+
+/// The row that already holds this recording: the one in the best format. A row
+/// whose file is gone does not keep the file out unless the file is better.
+fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &str) -> Option<&'a Namesake> {
+    let incoming = format_tier(&file.file_format);
+    rows.iter()
+        .filter(|r| r.same_recording(file))
+        .filter(|r| incoming > r.tier() || !r.file_confirmed_gone(scan_prefix))
+        .min_by_key(|r| std::cmp::Reverse(r.tier()))
+}
+
 /// Apply one scanned file to the database: dedup, replace, move or insert.
 /// Runs inside the caller's batch transaction.
 #[allow(clippy::collapsible_if)]
@@ -517,79 +650,33 @@ fn import_one(
         return Ok(());
     }
 
-    // Rule 2-5: check for (title, artist) match
-    let title_artist_match = conn
-        .query_row(
-            "SELECT id, file_path, file_format, source, missing_since, duration
-             FROM songs WHERE title = ?1 AND artist = ?2
-             ORDER BY missing_since IS NULL, id",
-            rusqlite::params![metadata.title, metadata.artist],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                ))
-            },
-        )
-        .optional()?;
+    // Rules 2-5: rows with the same title and artist
+    let rows = namesakes(conn, &metadata.title, &metadata.artist)?;
 
-    if let Some((existing_id, existing_path, existing_fmt, source, old_missing, old_duration)) =
-        title_artist_match
-    {
-        // Moved file: the old location is definitely gone, so keep the row
-        // (tags, playlists, history) and point it at the new file.
-        let is_moved = existing_path.as_deref().is_some_and(|p| {
-            let old = Path::new(p);
-            old.is_absolute()
-                && source == "local_scan"
-                && matches!(old.try_exists(), Ok(false))
-                && (old_missing.is_some() || p.starts_with(scan_prefix))
-                && match (old_duration, metadata.duration) {
-                    (Some(a), Some(b)) => (a - b).abs() <= 2,
-                    _ => true,
-                }
-        });
-        if is_moved {
-            let art_path = save_art(metadata.album_art_bytes.as_deref());
-            if art_path.is_some() {
-                result.art_extracted += 1;
-            }
-            update_song_in_place(conn, existing_id, metadata, art_path.as_deref(), now)?;
-            result.imported += 1;
-            result.songs.push(song_json_from_metadata(metadata, existing_id));
-            playlist_song_ids.push(existing_id);
-            return Ok(());
+    // Moved file: the old location is definitely gone, so keep the row
+    // (tags, playlists, history) and point it at the new file.
+    if let Some(row) = moved_from(&rows, metadata, scan_prefix) {
+        let art_path = save_art(metadata.album_art_bytes.as_deref());
+        if art_path.is_some() {
+            result.art_extracted += 1;
         }
+        update_song_in_place(conn, row.id, metadata, art_path.as_deref(), now)?;
+        result.imported += 1;
+        result.songs.push(song_json_from_metadata(metadata, row.id));
+        playlist_song_ids.push(row.id);
+        return Ok(());
+    }
+
+    if let Some(row) = duplicate_of(&rows, metadata, scan_prefix) {
         let incoming_tier = format_tier(incoming_fmt);
-        let existing_tier = format_tier(existing_fmt.as_deref().unwrap_or(""));
-
-        // The old file is confirmed gone (same rule as missing.rs) but the row
-        // was not re-attached (e.g. a different duration): the old row is about
-        // to be flagged missing, so the incoming file must become its own row
-        // instead of being skipped as a duplicate of it.
-        let old_confirmed_gone = existing_path.as_deref().is_some_and(|p| {
-            let old = Path::new(p);
-            old.is_absolute()
-                && matches!(old.try_exists(), Ok(false))
-                && old.parent().is_some_and(|d| std::fs::read_dir(d).is_ok())
-                && (old_missing.is_some() || p.starts_with(scan_prefix))
-        });
-        let import_as_new = old_confirmed_gone && incoming_tier <= existing_tier;
-
-        if import_as_new {
-            // fall through to the fresh import below
-        } else if incoming_tier > existing_tier {
+        if incoming_tier > row.tier() {
             // Incoming is HIGHER quality → replace
             let art_path = save_art(metadata.album_art_bytes.as_deref());
             if art_path.is_some() {
                 result.art_extracted += 1;
             }
 
-            match replace_song(conn, existing_id, metadata, art_path.as_deref(), now) {
+            match replace_song(conn, row.id, metadata, art_path.as_deref(), now) {
                 Ok(new_id) => {
                     result.replaced += 1;
                     let song_json = song_json_from_metadata(metadata, new_id);
@@ -601,21 +688,19 @@ fn import_one(
                         file: incoming_path.clone(),
                         error: format!("Replace failed (kept existing): {}", e),
                     });
-                    playlist_song_ids.push(existing_id);
+                    playlist_song_ids.push(row.id);
                 }
             }
-        } else if incoming_tier == existing_tier {
-            result.skipped_same_format += 1;
-            result.skipped += 1;
-            playlist_song_ids.push(existing_id);
         } else {
-            result.skipped_lower_quality += 1;
+            if incoming_tier == row.tier() {
+                result.skipped_same_format += 1;
+            } else {
+                result.skipped_lower_quality += 1;
+            }
             result.skipped += 1;
-            playlist_song_ids.push(existing_id);
+            playlist_song_ids.push(row.id);
         }
-        if !import_as_new {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     // No match → fresh import
@@ -689,7 +774,7 @@ fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     use sha1::{Digest, Sha1};
     let mut hasher = Sha1::new();
     hasher.update(art_bytes);
-    let hash = format!("{:x}", hasher.finalize());
+    let hash = crate::hex(&hasher.finalize());
 
     // Extension: match Python logic — "png" if PNG magic bytes, else "jpg"
     let ext = if art_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
@@ -924,12 +1009,12 @@ mod tests {
         use sha1::{Digest, Sha1};
         let mut hasher = Sha1::new();
         hasher.update(art_bytes);
-        let hash = format!("{:x}", hasher.finalize());
+        let hash = crate::hex(&hasher.finalize());
         assert_eq!(hash.len(), 40, "SHA-1 digest must be 40 hex chars");
         // Verify determinism
         let mut hasher2 = Sha1::new();
         hasher2.update(art_bytes);
-        let hash2 = format!("{:x}", hasher2.finalize());
+        let hash2 = crate::hex(&hasher2.finalize());
         assert_eq!(hash, hash2);
     }
 
@@ -1442,3 +1527,6 @@ mod tests {
         assert_eq!(songs, 1);
     }
 }
+
+#[cfg(test)]
+mod namesake_tests;

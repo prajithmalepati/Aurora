@@ -1,0 +1,58 @@
+# Weekly updates, each at least a week old (the same rule as .cargo/config.toml,
+# frontend/.npmrc and scripts/release-age.mjs). Security updates skip the wait
+# and are switched on in the repository settings, not here.
+# @tauri-apps/* (npm) and the tauri crates (cargo) must share minor versions:
+# take those pull requests together, the desktop build fails otherwise.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not accept TypeScript 6.1 or later, 7 included.
+      # Remove once it does.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+
+  - package-ecosystem: cargo
+    directories:
+      - /rust
+      - /frontend/src-tauri
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)

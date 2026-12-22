@@ -1,8 +1,12 @@
 // Real-browser playback checks for the audio orchestrator.
-// Usage: node e2e/playback.mjs [scenario ...]   (no args = all)
+// Usage: node e2e/playback.mjs [scenario ...]   (no args = all). "mix" needs ffmpeg.
+import { execFileSync } from "node:child_process"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
-  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN,
+  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
 
 const failures = []
@@ -347,7 +351,342 @@ async function sameSongTwice(ctx) {
   await sameSongAddon(ctx)
 }
 
+/** Six songs with genres of their own, so that the Mix screen has something to pick. */
+async function genreLibrary() {
+  const folder = mkdtempSync(join(tmpdir(), "aurora-e2e-mix-"))
+  const made = [["E2eRock", "One"], ["E2eRock", "One"], ["E2eRock", "One"], ["E2ePop", "Two"], ["E2ePop", "Two"], ["E2eJazz", "Three"]]
+  made.forEach(([genre, album], i) => {
+    execFileSync("ffmpeg", [
+      "-loglevel", "error", "-f", "lavfi", "-i", `sine=frequency=${300 + i * 50}:duration=30`,
+      "-metadata", `title=e2e mix ${i + 1}`, "-metadata", "artist=e2e mix", "-metadata", `album=E2e ${album}`,
+      "-metadata", `track=${i + 1}`, "-metadata", `genre=${genre}`, join(folder, `mix${i + 1}.flac`),
+    ])
+  })
+  await apiCall("POST", "/scan", { folder_path: folder })
+}
+
+/** The Mix screen: filters, both ways of pressing play, saving, and the typed query. */
+async function mix(ctx) {
+  const { page } = ctx
+  await genreLibrary()
+  await page.reload()
+  await page.waitForSelector(".mix-hit")
+  const playing = () => page.evaluate(() => {
+    const p = window.__auroraTest.player.getState()
+    return { title: p.currentSong?.title, album: p.currentSong?.album, queue: p.queue.map((s) => s.title).sort(), isPlaying: p.isPlaying }
+  })
+  const pick = async (value, how = ".mix-value") => {
+    await page.locator('[data-filter="genre"]').click()
+    const row = page.locator(".mix-panel li").filter({ hasText: value })
+    await row.locator(how).click()
+    await page.keyboard.press("Escape")
+  }
+  const count = () => page.locator(".mix-count").textContent()
+
+  await pick("E2eRock")
+  check("mix: picking a genre narrows the wall", (await count()).startsWith("3 songs"), await count())
+  // the view's Play: a queue restored from the scenario before gives the player bar a Play of its own
+  await page.locator("[data-scroll-main]").getByRole("button", { name: "Play", exact: true }).click()
+  await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.title.startsWith("e2e mix"))
+  let now = await playing()
+  check("mix: Play queues the picked songs", now.queue.join() === "e2e mix 1,e2e mix 2,e2e mix 3" && now.isPlaying, now.queue.join())
+
+  await pick("E2ePop")
+  await page.getByRole("button", { name: /E2e Two/ }).click()
+  await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.album === "E2e Two")
+  now = await playing()
+  check("mix: pressing a cover starts that album within the mix", now.queue.length === 5 && now.isPlaying, `${now.title}, ${now.queue.length} queued`)
+
+  await page.locator(".mix-clear").click()
+  const all = parseInt((await count()).replace(/\D/g, " "), 10)
+  await pick("E2eJazz", ".mix-not")
+  check("mix: leaving a value out removes its song", parseInt((await count()).replace(/\D/g, " "), 10) === all - 1, await count())
+
+  await page.locator(".mix-clear").click()
+  await pick("E2eRock")
+  const sentence = await page.locator("h1").textContent()
+  await page.getByRole("button", { name: "Save mix" }).click()
+  await page.getByPlaceholder("My smart playlist").fill("e2e saved mix")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await page.getByRole("dialog").waitFor({ state: "hidden" })
+  await page.locator(".night-sidebar").getByText("e2e saved mix").click()
+  await page.getByRole("button", { name: "Edit in Mix" }).waitFor()
+  await page.locator(".night-main tbody tr").filter({ hasText: "e2e mix 3" }).waitFor()
+  const rows = await page.locator(".night-main tbody tr").filter({ hasText: "e2e mix" }).count()
+  check("mix: the saved mix opens from the sidebar with its songs", rows === 3, `${rows} rows`)
+
+  await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+  await page.locator(".mix-write").click()
+  const query = await page.locator('.mix-query-bar input[type="text"]').inputValue()
+  check("mix: the typed query holds the picks", query === 'genre:"E2eRock"', query)
+  await page.getByRole("button", { name: "Back to covers" }).click()
+  await page.waitForSelector(".mix-hit")
+  const back = await page.locator("h1").textContent()
+  check("mix: coming back from the typed query keeps the picks", back === sentence, back)
+}
+
+/** A list of 12 000 songs draws only the rows near the view, all the way down and back. */
+async function longList({ page }) {
+  const pl = await apiCall("POST", "/playlists", { name: "e2e long list" })
+  const id = pl.data.id
+  const songs = Array.from({ length: 12_000 }, (_, i) => ({
+    id: 1_000_000 + i, title: `long ${String(i).padStart(5, "0")}`, artist: "e2e", album: "", duration: 60,
+    file_path: `/nowhere/${i}.flac`, source: "local_scan", tags: [], position: i,
+  }))
+  const url = `**/api/playlists/${id}`
+  await page.route(url, async (route) => {
+    if (route.request().method() !== "GET") return route.continue()
+    const res = await route.fetch()
+    const body = await res.json()
+    await route.fulfill({ response: res, json: { ...body, data: { ...body.data, songs } } })
+  })
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.locator(".night-sidebar").getByText("e2e long list").click()
+  const rows = page.locator(".night-main tbody tr:not([aria-hidden])")
+  await rows.filter({ hasText: "long 00000" }).waitFor()
+  const scrollTo = async (part) => {
+    await page.evaluate((part) => {
+      const view = document.querySelector("[data-scroll-main]")
+      view.scrollTop = (view.scrollHeight - view.clientHeight) * part
+    }, part)
+    await sleep(250)
+    return rows.count()
+  }
+  let most = await rows.count()
+  for (const part of [0.1, 0.35, 0.6, 0.85]) most = Math.max(most, await scrollTo(part))
+  most = Math.max(most, await scrollTo(1))
+  check("long list: the last song is reached", await rows.filter({ hasText: "long 11999" }).count() === 1)
+  most = Math.max(most, await scrollTo(0.5), await scrollTo(0))
+  check("long list: and the first again", await rows.filter({ hasText: "long 00000" }).count() === 1)
+  check("long list: at most 60 rows in the page", most > 0 && most <= 60, `most ${most}`)
+  await page.unroute(url)
+  await apiCall("DELETE", `/playlists/${id}`)
+}
+
+/** An empty library shows the welcome screen, and the first scan ends in Mix. */
+async function firstScan({ page }) {
+  let scanned = false
+  const onRequest = (req) => { if (req.url().includes("/api/scan/stream")) scanned = true }
+  page.on("request", onRequest)
+  // the library looks empty until something has been scanned
+  const url = /\/api\/songs\?/
+  await page.route(url, (route) => (scanned ? route.continue() : route.fulfill({ json: { data: [], meta: { total: 0 } } })))
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("e2e-first-run")) localStorage.removeItem("aurora-welcome-dismissed")
+  })
+  await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByRole("button", { name: "Add a music folder" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
+  await dialog.getByRole("button", { name: "Scan", exact: true }).click()
+  await dialog.getByRole("button", { name: "Done" }).click()
+  await page.locator(".mix-hit").first().waitFor()
+  check("first scan: ends in Mix", await page.locator(".night-main .mix").count() === 1)
+  await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
+  page.off("request", onRequest)
+  await page.unroute(url)
+}
+
+/** With the queue open, the player bar works as before; Escape closes the queue. */
+async function queueBeside({ page, lib }) {
+  const songs = [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")]
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Open queue" }).click()
+  const panel = page.locator("[data-side-panel]")
+  await panel.waitFor()
+  await page.getByRole("button", { name: "Next", exact: true }).click({ timeout: 3000 })
+  await sleep(500)
+  const state = await readState(page)
+  check("queue open: Next works", state.songId === songs[1].id, `song ${state.songId}`)
+  await page.getByRole("button", { name: "Pause", exact: true }).click({ timeout: 3000 })
+  await sleep(300)
+  check("queue open: Pause works", (await readState(page)).isPlaying === false)
+  check("queue open: it stays open", await panel.count() === 1)
+  await page.keyboard.press("Escape")
+  await panel.waitFor({ state: "detached", timeout: 3000 })
+  check("queue open: Escape closes it", await panel.count() === 0)
+}
+
+/** Picking filters must not move the wall, nor part the sort buttons from their line. */
+async function mixHeaderStill({ page }) {
+  const before = page.viewportSize()
+  const have = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e row ")).length
+  for (let i = have; i < 12; i++) {
+    await apiCall("POST", "/songs", { title: `e2e row ${i}`, artist: `E2e Row Artist With A Long Name ${i}` })
+  }
+  const measure = () => page.evaluate(() => ({
+    head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
+    sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
+  }))
+  for (const width of [1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+    await page.locator(".mix-hit").first().waitFor()
+    await sleep(500)
+    const empty = await measure()
+    await page.locator('[data-filter="artist"]').click()
+    const values = page.locator(".mix-panel li")
+    await values.first().waitFor()
+    const seen = []
+    for (let i = 0; i < 11; i++) {
+      await values.nth(i).locator("button").first().click()
+      if (i === 0 || i === 10) seen.push(await measure())
+    }
+    await page.keyboard.press("Escape")
+    await page.locator(".mix-clear").click()
+    seen.push(await measure())
+    check(`mix header at ${width}: picking and clearing move nothing`,
+      seen.every((m) => m.head === empty.head && m.sort === empty.sort), JSON.stringify([empty, ...seen]))
+  }
+  await page.setViewportSize(before)
+}
+
+/** The shortcuts, pressed as a keyboard sends them: on a US layout, and `?` also as a German one does. */
+async function shortcuts({ page, lib }) {
+  const songs = [lib.get("len_20s.flac"), lib.get("tone.mp3")]
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+  await playQueue(page, songs)
+  await sleep(1000)
+  const overview = page.getByRole("dialog").filter({ hasText: "Keyboard Shortcuts" })
+  const opens = async () => overview.waitFor({ timeout: 2000 }).then(() => true, () => false)
+  const shut = async () => {
+    await page.keyboard.press("Escape")
+    await overview.waitFor({ state: "detached", timeout: 3000 }).catch(() => {})
+  }
+
+  await page.keyboard.press("Shift+?")
+  check("shortcuts: ? with Shift opens the overview (US)", await opens())
+  await shut()
+  const cdp = await page.context().newCDPSession(page)
+  const german = { key: "?", code: "Minus", windowsVirtualKeyCode: 219, modifiers: 8 }
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", text: "?", ...german })
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...german })
+  check("shortcuts: Shift+ß opens the overview (German)", await opens())
+  await shut()
+
+  const before = await readState(page)
+  await page.keyboard.press("ArrowRight")
+  await sleep(300)
+  const after = await readState(page)
+  check("shortcuts: → seeks 5 s on in the same song",
+    after.songId === before.songId && after.seek - before.seek > 4, `${before.seek} → ${after.seek}`)
+  await page.keyboard.press("ArrowLeft")
+  await sleep(300)
+  const back = await readState(page)
+  check("shortcuts: ← seeks 5 s back", back.songId === before.songId && back.seek < after.seek - 3, `${after.seek} → ${back.seek}`)
+  await page.keyboard.press("n")
+  await sleep(500)
+  check("shortcuts: N plays the next song", (await readState(page)).songId === songs[1].id)
+
+  await page.keyboard.press("Control+Shift+F")
+  await sleep(500)
+  const full = await page.evaluate(() => document.fullscreenElement !== null)
+  check("shortcuts: Ctrl+Shift+F goes fullscreen", full)
+  if (full) await page.evaluate(() => document.exitFullscreen())
+}
+
+/** Play, Shuffle and a pressed row take the whole list, not only the page on screen. */
+async function wholeList({ page }) {
+  // the first page holds two songs, and the next one never comes
+  await page.route(/\/api\/songs\?limit=/, async (route) => {
+    if (!route.request().url().includes("offset=0")) return
+    const response = await route.fetch()
+    const body = await response.json()
+    await route.fulfill({ response, json: { ...body, data: body.data.slice(0, 2) } })
+  })
+  const playable = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.file_path).length
+  await setCrossfade(page, 0)
+  const queued = () => page.evaluate(() => new Set(window.__auroraTest.player.getState().queue.map((s) => s.id)).size)
+  const main = page.locator("[data-scroll-main]")
+  for (const view of ["All Songs", "Recently Added"]) {
+    for (const press of ["Play", "Shuffle", "a row"]) {
+      await page.reload()
+      await page.locator(".night-sidebar").getByRole("button", { name: view, exact: true }).click()
+      await main.locator("tbody tr").nth(1).waitFor()
+      await sleep(600)
+      if (press === "a row") await main.locator("tbody tr").nth(1).click()
+      else await main.getByRole("button", { name: press === "Play" ? /^Play/ : /^Shuffle/ }).first().click()
+      await sleep(1500)
+      const n = await queued()
+      check(`whole list: ${view}, ${press}`, n === playable, `${n} of ${playable} queued`)
+    }
+  }
+  await page.unroute(/\/api\/songs\?limit=/)
+}
+
+/** An open panel stands beside the view from 1100 px on: nothing of the view lies under it. */
+async function panelRoom({ page, lib }) {
+  const before = page.viewportSize()
+  await setCrossfade(page, 0)
+  for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+    await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+  }
+  const main = page.locator("[data-scroll-main]")
+  const measure = () => page.evaluate(() => {
+    const view = document.querySelector("[data-scroll-main]")
+    const panel = document.querySelector("[data-side-panel]")?.getBoundingClientRect()
+    const limit = panel ? panel.left : innerWidth
+    const named = [...view.querySelectorAll("button")].filter((b) => /^(Play|Shuffle|Columns)/.test(b.textContent.trim()))
+    return {
+      width: view.clientWidth,
+      scroll: view.scrollTop,
+      sideways: view.scrollWidth - view.clientWidth,
+      reachable: named.length >= 3 && named.every((b) => b.getBoundingClientRect().right <= limit),
+    }
+  })
+  // a table wider than the view scrolls: its last column must come out from under
+  const lastColumn = () => page.evaluate(() => {
+    const view = document.querySelector("[data-scroll-main]")
+    view.scrollLeft = view.scrollWidth
+    const right = [...view.querySelectorAll("th")].pop().getBoundingClientRect().right
+    view.scrollLeft = 0
+    return right <= document.querySelector("[data-side-panel]").getBoundingClientRect().left + 1
+  })
+  for (const width of [1440, 1100, 1000]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await main.locator("tbody tr").nth(5).waitFor()
+    await main.evaluate((el) => (el.scrollTop = 300))
+    await sleep(300)
+    const shut = await measure()
+    for (const name of ["Open queue", "Open lyrics"]) {
+      await page.getByRole("button", { name }).click()
+      await sleep(500)
+      const open = await measure()
+      if (width >= 1100) {
+        check(`panel room at ${width}, ${name}: the view gives it 380 px`, shut.width - open.width === 380, `${shut.width} → ${open.width}`)
+        check(`panel room at ${width}, ${name}: Play, Shuffle and Columns stay reachable`, open.reachable, JSON.stringify(open))
+        check(`panel room at ${width}, ${name}: the last column can be scrolled into view`, await lastColumn())
+      } else {
+        check(`panel room at ${width}, ${name}: the panel lies on top`, open.width === shut.width, `${shut.width} → ${open.width}`)
+      }
+      check(`panel room at ${width}, ${name}: the list keeps its place`, open.scroll === shut.scroll, `${shut.scroll} → ${open.scroll}`)
+    }
+    await page.keyboard.press("Escape")
+    await sleep(500)
+    check(`panel room at ${width}: closing gives the room back`, (await measure()).width === shut.width)
+  }
+  await page.setViewportSize(before)
+}
+
 const SCENARIOS = {
+  "panel-room": panelRoom,
+  "whole-list": wholeList,
+  "shortcuts": shortcuts,
+  "mix-header-still": mixHeaderStill,
+  "long-list": longList,
+  "first-scan": firstScan,
+  "queue-beside": queueBeside,
+  "mix": mix,
   "same-song-twice": sameSongTwice,
   "addon-bar": addonBar,
   "sleep-end-of-track": sleepEndOfTrack,

@@ -408,10 +408,10 @@ fn differential_on_seeded_library() {
 }
 
 /// Run against a copy of a real library: set AURORA_DIFF_DB to the path of a
-/// scratch COPY (opened read-only here). Skipped when unset.
+/// scratch COPY under the temporary directory (opened read-only here). Skipped when unset.
 #[test]
 fn differential_on_real_library_copy() {
-    let Ok(path) = std::env::var("AURORA_DIFF_DB") else {
+    let Some(path) = crate::paths::env_path("AURORA_DIFF_DB") else {
         eprintln!("AURORA_DIFF_DB not set; skipping");
         return;
     };

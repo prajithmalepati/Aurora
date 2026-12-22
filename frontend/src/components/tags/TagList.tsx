@@ -12,7 +12,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
   const [expanded, setExpanded] = useState(false)
 
   if (tags.length === 0) {
-    return <span className="text-[var(--aurora-text-tertiary)] text-[12px]">—</span>
+    return null
   }
 
   const showAll = expanded || tags.length <= maxVisible
@@ -20,7 +20,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
   const remaining = tags.length - visible.length
 
   return (
-    <div className="flex flex-wrap gap-1 max-w-[200px]">
+    <div className={`flex gap-1 max-w-[200px] ${expanded ? "flex-wrap" : "overflow-hidden"}`}>
       {visible.map((tag) => (
         <TagChip
           key={tag}
@@ -35,7 +35,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
             e.stopPropagation()
             setExpanded(true)
           }}
-          className="aurora-chip inline-flex items-center text-[11px] font-medium tracking-wide text-[var(--aurora-text-tertiary)] px-2.5 py-[2px] rounded-full transition-[color,background-color,border-color] duration-150 hover:text-[var(--aurora-text)] cursor-pointer"
+          className="chip flex-none whitespace-nowrap text-[var(--text-3)] hover:text-[var(--text)] cursor-pointer"
         >
           +{remaining} more
         </button>

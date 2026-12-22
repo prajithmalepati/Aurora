@@ -16,25 +16,25 @@ type Step =
 
 // Row look borrowed from AutocompleteDropdown: surface-hover fill + 3px accent bar on the active row.
 const ROW =
-  "relative rounded-none px-3 py-1.5 text-[12px] text-[var(--aurora-text-secondary)] " +
-  "data-selected:bg-[var(--aurora-surface-hover)] data-selected:text-[var(--aurora-text)] " +
+  "relative rounded-none px-3 py-1.5 text-[13px] text-[var(--text-2)] " +
+  "data-selected:bg-[var(--fill-soft)] data-selected:text-[var(--text)] " +
   "data-selected:before:absolute data-selected:before:left-0 data-selected:before:top-0 data-selected:before:bottom-0 " +
-  "data-selected:before:w-[3px] data-selected:before:rounded-r data-selected:before:bg-[var(--aurora-accent-interactive)]"
+  "data-selected:before:w-[3px] data-selected:before:rounded-r data-selected:before:bg-[var(--night-lit)]"
 
 // Fields and chips use the same quiet-button vocabulary as the Mix action buttons.
 const FIELD_INPUT =
-  "h-8 w-full rounded-md bg-white/[0.02] px-2.5 text-[12px] tabular-nums text-[var(--aurora-text)] " +
-  "shadow-[inset_0_0_0_1px_var(--aurora-rim)] focus-visible:outline-none " +
-  "focus-visible:shadow-[inset_0_0_0_1px_rgba(45,212,191,0.35)] placeholder:text-[var(--aurora-text-tertiary)]"
+  "h-8 w-full rounded-md bg-white/[0.02] px-2.5 text-[13px] tabular-nums text-[var(--text)] " +
+  "shadow-[inset_0_0_0_1px_var(--hair)] focus-visible:outline-none " +
+  "placeholder:text-[var(--text-3)]"
 const NO_SPIN = "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 const QUIET_BTN =
-  "h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 " +
-  "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 " +
-  "motion-reduce:transition-none disabled:opacity-40 disabled:pointer-events-none aurora-focus"
+  "h-8 px-3 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 " +
+  "text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 " +
+  "motion-reduce:transition-none disabled:opacity-40 disabled:pointer-events-none"
 const STEP_BTN =
-  "h-8 w-8 flex-shrink-0 rounded-md inline-flex items-center justify-center text-[var(--aurora-text-secondary)] " +
-  "hover:text-[var(--aurora-text)] transition-colors duration-150 motion-reduce:transition-none aurora-focus"
-const QUIET_SURFACE = { background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }
+  "h-8 w-8 flex-shrink-0 rounded-md inline-flex items-center justify-center text-[var(--text-2)] " +
+  "hover:text-[var(--text)] transition-colors duration-150 motion-reduce:transition-none"
+const QUIET_SURFACE = { background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }
 
 const PLURAL: Partial<Record<FieldId, string>> = {
   genre: "genres", artist: "artists", albumartist: "album artists", album: "albums", format: "formats",
@@ -62,7 +62,7 @@ function Crumb({ children, onBack }: { children: ReactNode; onBack: () => void }
       <button type="button" onClick={onBack} aria-label="Back" className={`${STEP_BTN} !h-6 !w-6`}>
         <ChevronLeft className="h-3.5 w-3.5" />
       </button>
-      <span className="label-micro text-[var(--aurora-text-secondary)] truncate">{children}</span>
+      <span className="text-[13px] font-medium text-[var(--text-2)] truncate">{children}</span>
     </div>
   )
 }
@@ -93,7 +93,7 @@ function NumberField({
       <button type="button" tabIndex={-1} aria-label={`Increase ${label}`} onClick={() => bump(1)} className={STEP_BTN}>
         <Plus className="h-3.5 w-3.5" />
       </button>
-      {suffix && <span className="text-[11px] text-[var(--aurora-text-tertiary)] w-9 flex-shrink-0">{suffix}</span>}
+      {suffix && <span className="text-[13px] text-[var(--text-3)] w-9 flex-shrink-0">{suffix}</span>}
     </div>
   )
 }
@@ -117,12 +117,12 @@ function NumberValue({ meta, op, onApply }: { meta: FieldMeta; op: FieldOp; onAp
       <NumberField value={a} onChange={setA} label={between ? `${meta.label} from` : meta.label} suffix={meta.unit} autoFocus />
       {between && (
         <>
-          <span className="text-[11px] text-[var(--aurora-text-tertiary)] text-center">and</span>
+          <span className="text-[13px] text-[var(--text-3)] text-center">and</span>
           <NumberField value={b} onChange={setB} label={`${meta.label} to`} suffix={meta.unit} />
         </>
       )}
       {between && !valid && a.trim() !== "" && b.trim() !== "" && (
-        <p className="text-[11px] text-[var(--aurora-danger)]">The first number must not be larger than the second.</p>
+        <p className="text-[13px] text-[var(--danger)]">The first number must not be larger than the second.</p>
       )}
       <button type="submit" disabled={!valid} className={`${QUIET_BTN} self-end`} style={QUIET_SURFACE}>
         Add filter
@@ -149,7 +149,7 @@ function DateValue({ meta, op, onApply }: { meta: FieldMeta; op: "within" | "old
         </CommandList>
       </Command>
       <form
-        className="flex items-center gap-1.5 px-3 pb-3 pt-2 border-t border-[var(--aurora-rim)]"
+        className="flex items-center gap-1.5 px-3 pb-3 pt-2 border-t border-[var(--hair)]"
         onSubmit={(e) => { e.preventDefault(); if (valid) onApply(custom) }}
       >
         <input
@@ -196,23 +196,23 @@ function StringValue({ meta, onApply }: { meta: FieldMeta; onApply: (s: FieldSpe
       />
       <CommandList className="py-1">
         {meta.facet && facets.status === "loading" && (
-          <p className="px-3 py-3 text-[12px] text-[var(--aurora-text-tertiary)]">Loading {noun}…</p>
+          <p className="px-3 py-3 text-[13px] text-[var(--text-3)]">Loading {noun}…</p>
         )}
         {meta.facet && facets.status === "error" && (
-          <p className="px-3 py-3 text-[12px] text-[var(--aurora-danger)]">Couldn't load {noun}. You can still type one.</p>
+          <p className="px-3 py-3 text-[13px] text-[var(--danger)]">Couldn't load {noun}. You can still type one.</p>
         )}
         {meta.facet && facets.status === "ready" && facets.values.length === 0 && (
-          <p className="px-3 py-3 text-[12px] font-display-italic text-[var(--aurora-text-tertiary)]">
+          <p className="px-3 py-3 text-[13px] text-[var(--text-3)]">
             No {noun} in your library yet
           </p>
         )}
         {meta.facet && facets.status === "ready" && facets.values.length > 0 && matches.length === 0 && !showFreeText && (
-          <p className="px-3 py-3 text-[12px] text-[var(--aurora-text-tertiary)]">No matching {noun}</p>
+          <p className="px-3 py-3 text-[13px] text-[var(--text-3)]">No matching {noun}</p>
         )}
         {matches.map((v) => (
           <CommandItem key={String(v.value)} value={`v:${String(v.value)}`} className={ROW} onSelect={() => apply(String(v.value))}>
             <span className="truncate">{String(v.value)}</span>
-            <span className="ml-auto pl-2 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)]">{v.count}</span>
+            <span className="ml-auto pl-2 text-[13px] tabular-nums text-[var(--text-3)]">{v.count}</span>
           </CommandItem>
         ))}
         {showFreeText && (
@@ -221,10 +221,10 @@ function StringValue({ meta, onApply }: { meta: FieldMeta; onApply: (s: FieldSpe
           </CommandItem>
         )}
         {text.includes('"') && (
-          <p className="px-3 py-2 text-[11px] text-[var(--aurora-danger)]">Double quotes can't be used in a filter value.</p>
+          <p className="px-3 py-2 text-[13px] text-[var(--danger)]">Double quotes can't be used in a filter value.</p>
         )}
         {!meta.facet && text === "" && (
-          <p className="px-3 py-3 text-[12px] text-[var(--aurora-text-tertiary)]">Type part of the {meta.label.toLowerCase()}</p>
+          <p className="px-3 py-3 text-[13px] text-[var(--text-3)]">Type part of the {meta.label.toLowerCase()}</p>
         )}
       </CommandList>
     </Command>
@@ -317,7 +317,7 @@ export const FieldChipPicker = forwardRef<HTMLButtonElement, { onApply: (spec: F
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           ref={ref}
-          className="aurora-chip flex-shrink-0 whitespace-nowrap text-[11px] font-medium px-2.5 py-[2px] rounded-full inline-flex items-center gap-1 text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] motion-reduce:transition-none"
+          className="chip"
           aria-label="Add filter"
           onKeyDown={(e) => {
             // The app binds Space to play/pause globally; on this button it opens the picker instead.
@@ -333,7 +333,7 @@ export const FieldChipPicker = forwardRef<HTMLButtonElement, { onApply: (spec: F
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-[min(320px,calc(100vw-32px))] gap-0 p-0 overflow-hidden bg-[var(--aurora-surface-2)] shadow-[0_8px_30px_rgba(0,0,0,0.5)] ring-[var(--aurora-rim)] motion-reduce:!animate-none motion-reduce:!duration-0"
+          className="w-[min(320px,calc(100vw-32px))] gap-0 p-0 overflow-hidden bg-[var(--panel)] shadow-[0_8px_30px_rgba(0,0,0,0.5)] ring-[var(--hair)] motion-reduce:!animate-none motion-reduce:!duration-0"
         >
           <PickerBody onApply={onApply} onClose={() => setOpen(false)} />
         </PopoverContent>

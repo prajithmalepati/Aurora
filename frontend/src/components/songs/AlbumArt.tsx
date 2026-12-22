@@ -1,17 +1,17 @@
 import { useState, useEffect, useRef } from "react"
-import { albumGradient } from "@/lib/albumGradient"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
+import { toSceneCover, type CoverSong } from "@/night/covers"
 
 const SIZE_CLASSES: Record<string, string> = {
-  sm: "w-10 h-10",
-  md: "w-14 h-14",
-  lg: "w-[120px] h-[120px]",
-  fill: "w-full h-full",
+  sm: "w-10 h-10 text-[17px]",
+  md: "w-14 h-14 text-[22px]",
+  lg: "w-[120px] h-[120px] text-[44px]",
+  fill: "w-full h-full text-[28px]",
 }
 
 interface AlbumArtProps {
-  song: { id?: number; title?: string; album_art_path?: string | null; artwork_url?: string | null; source?: string | null }
+  song: CoverSong
   size: "sm" | "md" | "lg" | "fill"
   className?: string
   style?: React.CSSProperties
@@ -22,7 +22,8 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   const [error, setError] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
 
-  const art = albumGradient(song.id ?? song.title ?? "void")
+  // the same lettered sleeve as the player bar and the wall
+  const sleeve = toSceneCover(song)
   // Base URL read at render time: the sidecar can move to a new port
   const src = song.album_art_path
     ? withToken(`${getBaseUrl()}/api/album-art/${song.album_art_path}`)
@@ -41,10 +42,11 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
 
   return (
     <div
-      className={`relative ${SIZE_CLASSES[size]} rounded-md flex-shrink-0 overflow-hidden ${className}`}
-      style={{ background: art.background, ...style }}
+      className={`relative grid place-items-center ${SIZE_CLASSES[size]} rounded-md flex-shrink-0 overflow-hidden ${className}`}
+      style={{ background: `oklch(.32 .07 ${sleeve.hue})`, ...style }}
       aria-hidden="true"
     >
+      {!showImg && sleeve.letter}
       {showImg && (
         <img
           ref={imgRef}

@@ -5,6 +5,7 @@ pub(crate) mod facets;
 mod filter;
 mod folders;
 pub(crate) mod history;
+pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
 pub mod scanner;
@@ -28,7 +29,7 @@ pub use smart_playlists::{
     create_smart_playlist, delete_smart_playlist, get_smart_playlist, list_smart_playlists,
     resolve_smart_playlist, update_smart_playlist,
 };
-pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, songs_by_ids, stream_song, update_song};
+pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
 pub use tags::{assign_tags, create_tag, delete_tag, list_tags, remove_tag};
 
 use axum::extract::State;

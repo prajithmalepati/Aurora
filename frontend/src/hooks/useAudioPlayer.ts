@@ -1061,8 +1061,7 @@ export function useAudioPlayer() {
     if (!engineRef.current) return
     if (isPlaying) {
       // Unlock audio output before play — must happen in the leaf effect closest
-      // to the user gesture. useAudioAnalyser runs later (App.tsx root) and may
-      // miss the browser's activation window.
+      // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()
       // Guard: don't play an unloaded engine (addon resolve in flight).
       // Howler queues play-on-load, which conflicts with doResolve's post-load play.

@@ -63,14 +63,14 @@ fn build(dir: &std::path::Path, n: i64) -> Connection {
         )
         .unwrap();
         for _ in 0..3 {
-            let t = (next() % 40) + 1;
+            let t = (next() % 40) as i64 + 1;
             let _ = tx.execute(
                 "INSERT OR IGNORE INTO song_tags (song_id, tag_id) VALUES (?1, ?2)",
                 params![i, t],
             );
         }
         if next() % 5 == 0 {
-            let p = (next() % 10) + 1;
+            let p = (next() % 10) as i64 + 1;
             let _ = tx.execute(
                 "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at)
                  VALUES (?1, ?2, 0, 'x')",
@@ -91,8 +91,8 @@ fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {
 #[test]
 #[ignore]
 fn bench_and_plans() {
-    let dir = std::env::var("AURORA_BENCH_DIR").expect("set AURORA_BENCH_DIR");
-    let c = build(std::path::Path::new(&dir), 50_000);
+    let dir = crate::paths::env_path("AURORA_BENCH_DIR").expect("set AURORA_BENCH_DIR under the temporary directory");
+    let c = build(&dir, 50_000);
     println!("(debug build; relative numbers only)");
     for q in ["tag3", "tag3 AND NOT tag7", "\"Playlist 2\" OR tag11"] {
         let (old, t_old) = time(|| filter_songs_in_memory(&c, q).unwrap());

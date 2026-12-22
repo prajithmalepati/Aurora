@@ -3,6 +3,7 @@ name = "aurora_audio"
 version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
+rust-version = "1.100"
 
 [dependencies]
 rodio = { version = "=0.22.2", default-features = false, features = ["flac", "mp3", "mp4", "vorbis", "wav"] }

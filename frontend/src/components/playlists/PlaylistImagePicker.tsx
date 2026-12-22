@@ -31,7 +31,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        className="relative w-16 h-16 rounded-md overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--aurora-rim-bright)]"
+        className="relative w-16 h-16 rounded-md overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--hair-2)]"
       >
         <CoverImage
           src={imageDataUrl}
@@ -47,7 +47,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="text-[11px] text-[var(--aurora-accent-vivid)] hover:underline text-left"
+          className="text-[13px] text-[var(--night-lit)] hover:underline text-left"
         >
           Upload image
         </button>
@@ -55,7 +55,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
           <button
             type="button"
             onClick={() => onImageChange(null)}
-            className="text-[11px] text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] text-left transition-colors duration-150"
+            className="text-[13px] text-[var(--text-3)] hover:text-[var(--danger)] text-left transition-colors duration-150"
           >
             Remove
           </button>
