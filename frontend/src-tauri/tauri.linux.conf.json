@@ -2,6 +2,22 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "mainBinaryName": "aurora",
   "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/aurora/copyright": "deb-copyright",
+          "/usr/share/doc/aurora/LICENSE": "../../LICENSE",
+          "/usr/share/doc/aurora/THIRD-PARTY-LICENSES.txt": "../public/THIRD-PARTY-LICENSES.txt"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/aurora/copyright": "deb-copyright",
+          "/usr/share/doc/aurora/LICENSE": "../../LICENSE",
+          "/usr/share/doc/aurora/THIRD-PARTY-LICENSES.txt": "../public/THIRD-PARTY-LICENSES.txt"
+        }
+      }
+    },
     "category": "Music",
     "shortDescription": "Music player for the music you own",
     "longDescription": "Aurora plays the music on your own computer. It works offline, builds mixes from your library, crossfades between songs and shows lyrics."

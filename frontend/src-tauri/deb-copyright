@@ -1,0 +1,17 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Aurora
+Source: https://github.com/prajithmalepati/Aurora
+
+Files: *
+Copyright: 2026 Prajith Malepati
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation, either version 3 of the License, or (at your option) any later
+ version. It comes with no warranty.
+ .
+ The full text is in the file LICENSE beside this one, and on Debian and Ubuntu
+ in /usr/share/common-licenses/GPL-3.
+ .
+ The parts Aurora is built from, each with its own licence, are listed in
+ THIRD-PARTY-LICENSES.txt beside this file.

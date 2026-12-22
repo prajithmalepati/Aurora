@@ -5,6 +5,7 @@ import { getBaseUrl } from "@/lib/api"
 import { shortcutCategories } from "@/lib/shortcuts"
 import { checkForUpdates } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/updateStore"
+import { LicenceNotice } from "./LicenceNotice"
 
 // ── Data dir / log path (platform-detected) ───────────────────────────
 const isWindows =
@@ -471,6 +472,11 @@ export function AboutView() {
             />
           </a>
         </div>
+      </Section>
+
+      {/* ── Licence ────────────────────────────────────────────── */}
+      <Section title="Licence">
+        <LicenceNotice />
       </Section>
 
       {/* ── Diagnostics ────────────────────────────────────────── */}
