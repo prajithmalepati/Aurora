@@ -2,7 +2,7 @@
    whether the canvas exists yet, and it never puts a frame into React state. */
 import { create } from "zustand"
 import type { Song } from "@/types"
-import { coverId, pickCovers } from "./covers"
+import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
 import type { Chrome, GlassBox, Pointer, Scene, SceneCover, SceneFrame, SceneSong, TargetBox } from "./scene"
 
@@ -28,6 +28,8 @@ interface Wall {
   covers: SceneCover[]
   boxes: TargetBox[]
   head: number
+  /** how many covers the wall may come to hold */
+  expected: number
 }
 
 interface Pane {
@@ -95,8 +97,9 @@ export class Stage {
     this.scene?.setPlaying(playing)
   }
 
-  setWall(covers: SceneCover[], boxes: TargetBox[], head: number): void {
-    this.wall = { covers, boxes, head }
+  /** `covers` are those to hold, nearest first; only the ones with a box stand on the wall. */
+  setWall(covers: SceneCover[], boxes: TargetBox[], head: number, expected = covers.length): void {
+    this.wall = { covers, boxes, head, expected }
     this.pushCovers()
     this.scene?.setBoxes(boxes)
     this.measure()
@@ -107,6 +110,11 @@ export class Stage {
     this.scene?.setBoxes([])
     this.pushCovers()
     this.measure()
+  }
+
+  /** Covers are named differently now: look at them all again. */
+  renamed(): void {
+    this.feed()
   }
 
   setScroll(y: number): void {
@@ -191,17 +199,23 @@ export class Stage {
     this.askLevels()
   }
 
+  /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than 600. */
+  private coversToHold(): SceneCover[] {
+    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked))
+    const near = distinct(nearSongs(this.queue, this.index), 0, MAX_COVERS)
+    const wall = this.wall.covers
+    const onWall = new Set(wall.map((c) => c.id))
+    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, MAX_COVERS)
+  }
+
   private pushCovers(): void {
     if (!this.scene) return
-    this.picked = pickCovers(this.queue, this.index, this.picked)
-    const wall = this.wall?.covers ?? []
-    const onWall = new Set(wall.map((c) => c.id))
-    const covers = [...wall, ...this.picked.filter((c) => !onWall.has(c.id))]
+    const covers = this.coversToHold()
     // a new address (another port, another picture) counts as a change; another order does not
     const held = covers.map((c) => `${c.id} ${c.thumbUrl}`).sort().join("\n")
     if (held === this.held) return
     this.held = held
-    this.scene.setCovers(covers)
+    this.scene.setCovers(covers, this.wall?.expected)
     if (this.wall) this.scene.setBoxes(this.wall.boxes)
     // a bigger renderer is a new one, and it may not be granted
     useStage.setState({ flat: !this.scene.gpu })

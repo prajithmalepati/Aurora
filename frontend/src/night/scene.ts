@@ -175,11 +175,13 @@ interface Sleeve {
   tv: number
   k: number
   palette: Palette
+  /** its picture is in its layer, mipmaps and all: until then the layer may hold another cover's */
+  ready: boolean
 }
 
 const sleeve = (cover: SceneCover, i: number): Sleeve => ({
   cover, i, x: 0, y: 0, z: 100, v: 0, l: 0, vx: 0, vy: 0, vz: 0, vv: 0, vl: 0,
-  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE,
+  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false,
 })
 
 interface KeyLight {
@@ -193,6 +195,9 @@ interface HeroLayer {
   ok: boolean
   at: number
 }
+
+/** while pictures arrive one by one, their mipmaps are made at most this often */
+const MIP_EVERY = 100
 
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
@@ -230,7 +235,9 @@ export class Scene {
   private loading = 0
   /** bumped when every picture has to be loaded again, so that late arrivals are dropped */
   private generation = 0
-  private thumbsDirty = false
+  /** uploaded pictures that still wait for their mipmaps */
+  private uploaded: Sleeve[] = []
+  private mippedAt = 0
   private nobody = sleeve({ id: "", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }, 0)
 
   // inputs
@@ -308,18 +315,42 @@ export class Scene {
 
   // ---------- inputs ----------
 
-  setCovers(covers: SceneCover[]): void {
+  /** The covers to hold. One that stays keeps its layer, its place and its picture; only new ones are loaded, into
+   *  the layers of those that left. `expected` makes room at once for as many as are coming. */
+  setCovers(covers: SceneCover[], expected = covers.length): void {
     const old = this.byId
-    this.sleeves = covers.map((cover, i) => {
+    const used = new Set(covers.flatMap((c) => old.get(c.id)?.i ?? []))
+    let free = 0
+    const layer = () => {
+      while (used.has(free)) free++
+      used.add(free)
+      return free
+    }
+    const fresh: Sleeve[] = []
+    this.sleeves = covers.map((cover) => {
       const was = old.get(cover.id)
-      return was ? Object.assign(was, { cover, i }) : sleeve(cover, i)
+      const e = was ?? sleeve(cover, layer())
+      // another port or another picture: the old one shows until the new one is here
+      if (!was || was.cover.thumbUrl !== cover.thumbUrl) fresh.push(e)
+      e.cover = cover
+      return e
     })
     this.byId = new Map(this.sleeves.map((e) => [e.cover.id, e]))
     if (this.hover && !this.byId.has(this.hover.cover.id)) this.hover = null
-    this.press = null
-    if (!this.capacity || covers.length > this.capacity) this.makeRoom(roomFor(covers.length))
+    if (this.press && !this.byId.has(this.press.cover.id)) this.press = null
+    const count = Math.max(covers.length, expected)
+    if (!this.capacity || count > this.capacity) {
+      // a new renderer has no pictures at all
+      this.sleeves.forEach((e, i) => (e.i = i))
+      this.makeRoom(roomFor(count))
+      this.loadAll()
+    } else {
+      this.waiting = this.waiting.filter((e) => this.byId.get(e.cover.id) === e && !fresh.includes(e))
+      this.waiting.push(...fresh)
+      this.uploaded = this.uploaded.filter((e) => this.byId.get(e.cover.id) === e)
+      this.loadMore()
+    }
     this.makeField()
-    this.loadAll()
     this.wake()
   }
 
@@ -504,6 +535,8 @@ export class Scene {
   private loadAll(): void {
     this.generation++
     this.loading = 0
+    this.uploaded = []
+    for (const e of this.sleeves) e.ready = false
     this.waiting = [...this.sleeves]
     this.loadMore()
   }
@@ -529,15 +562,30 @@ export class Scene {
       }
     }
     if (generation !== this.generation) return
+    this.loading--
+    this.loadMore()
+    // it may have left, or been given another picture, in the meantime
+    if (this.byId.get(e.cover.id) !== e || e.cover.thumbUrl !== url) return
     thumb ??= this.host.picture(144, null, e.cover)
     e.palette = palette ?? this.host.palette(thumb)
     if (this.gpu) {
       this.room.thumb(e.i, thumb)
-      this.thumbsDirty = true
-    }
-    this.loading--
-    this.loadMore()
+      this.uploaded.push(e)
+    } else e.ready = true
     this.wake()
+  }
+
+  /** Mipmaps are made for all layers at once, so not for every picture that arrives. Returns whether any waits. */
+  private mip(): boolean {
+    if (!this.uploaded.length) return false
+    const now = this.host.now()
+    if (this.loading && now - this.mippedAt < MIP_EVERY) return true
+    this.mippedAt = now
+    this.room.thumbsDone()
+    for (const e of this.uploaded) e.ready = true
+    this.uploaded = []
+    this.makeField()
+    return true
   }
 
   /** The Now Playing layer of a cover, or -1 while its picture is on the way. */
@@ -573,7 +621,8 @@ export class Scene {
 
   /** The covers lying on the ground in Now Playing. */
   private makeField(): void {
-    const count = Math.min(this.sleeves.length, this.room.layers)
+    const layers = this.sleeves.flatMap((e) => (e.ready && e.i < this.room.layers ? [e.i] : []))
+    const count = layers.length
     if (!count) {
       this.fieldN = 0
       return
@@ -583,7 +632,7 @@ export class Scene {
     const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => ((a * 7919) % 313) - ((b * 7919) % 313))
     for (let i = 0; i < n; i++) {
       data.set(
-        [(i % FIELD_COLS) * FIELD_CELL, Math.floor(i / FIELD_COLS) * FIELD_CELL, FIELD_CELL - 11, 0, 1, order[i % count], 0, ((i * 37) % 100) / 100],
+        [(i % FIELD_COLS) * FIELD_CELL, Math.floor(i / FIELD_COLS) * FIELD_CELL, FIELD_CELL - 11, 0, 1, layers[order[i % count]], 0, ((i * 37) % 100) / 100],
         i * 8,
       )
     }
@@ -760,13 +809,13 @@ export class Scene {
       ) {
         moving = true
       }
-      if (e.v < 0.01 || e === this.hover || e === current || e.i >= this.room.layers) continue
+      if (e.v < 0.01 || !e.ready || e === this.hover || e === current || e.i >= this.room.layers) continue
       if (e.y + e.z < top || e.y > bottom) continue
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, 0, ((e.i * 37) % 100) / 100], n++ * 8)
     }
     // the current cover and the one under the pointer are drawn last, on top
     for (const e of new Set([current, this.hover])) {
-      if (e && e.v > 0.01 && e.i < this.room.layers) {
+      if (e && e.v > 0.01 && e.ready && e.i < this.room.layers) {
         const glow = e === current ? 0.35 + 0.65 * this.power.v : 0
         this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, glow, 0.5], n++ * 8)
       }
@@ -949,10 +998,8 @@ export class Scene {
     )
 
     this.room.size(W, H, Math.round(Math.min(this.dpr || 1, 1.5) * this.q * 20) / 20)
-    if (this.thumbsDirty) {
-      this.room.thumbsDone()
-      this.thumbsDirty = false
-    }
+    // what gets its mipmaps now is drawn in the next frame
+    if (this.mip()) moving = true
     this.room.draw({
       u: {
         uT: this.t,

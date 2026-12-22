@@ -18,8 +18,17 @@ export interface CoverUrls {
 
 export const MAX_COVERS = 600
 
+let named: (songId: number) => string | undefined = () => undefined
+
+/** The wall groups albums by more than the names on one song. Once the library index is there, every part of the
+ *  scene names a library song's cover as the wall does. */
+export function nameCovers(names: (songId: number) => string | undefined): void {
+  named = names
+}
+
 export const coverId = (song: CoverSong) =>
-  song.album ? `album:${song.album_artist || song.artist}\u0000${song.album}` : `song:${song.id}`
+  named(song.id) ??
+  (song.album ? `album:${song.album_artist || song.artist}\u0000${song.album}` : `song:${song.id}`)
 
 /** The base and the token are read now: the server can come back on another port. */
 export function coverUrls(song: CoverSong): CoverUrls {
@@ -45,8 +54,18 @@ export function toSceneCover(song: CoverSong): SceneCover {
 const BEHIND = 3
 const AHEAD = 6
 
+/** The songs of the queue that Now Playing can stand up, nearest first. */
+export function nearSongs<T>(queue: T[], index: number): T[] {
+  const near: T[] = []
+  for (let d = 0; d <= AHEAD; d++) {
+    if (queue[index + d]) near.push(queue[index + d])
+    if (d && d <= BEHIND && queue[index - d]) near.push(queue[index - d])
+  }
+  return near
+}
+
 /** The distinct covers of the queue, from `start` round to where it began. */
-function distinct(queue: CoverSong[], start: number, limit: number): SceneCover[] {
+export function distinct(queue: CoverSong[], start: number, limit: number): SceneCover[] {
   const found = new Map<string, SceneCover>()
   for (let i = 0; i < queue.length; i++) {
     const song = queue[(start + i) % queue.length]

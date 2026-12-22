@@ -143,4 +143,15 @@ describe("Stage", () => {
     w.stage.onFrame((f) => seen.push(f))
     expect(seen).toHaveLength(2)
   })
+
+  it("holds the wall's covers and the queue's nearest, never more than 600", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setQueue(Array.from({ length: 900 }, (_, i) => song(i + 1)), 400)
+    const wall = Array.from({ length: 600 }, (_, i) => ({ id: `w${i}`, thumbUrl: "u", heroUrl: "u", letter: "a", hue: 1 }))
+    w.stage.setWall(wall, [], 100, 600)
+    const held = w.calls.covers.at(-1)!
+    expect(held).toHaveLength(600)
+    expect(held.slice(0, 10).map((c) => c.id)).toContain("album:A\u0000al401")
+  })
 })

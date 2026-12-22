@@ -3,6 +3,7 @@ import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
+import { chooseWindow, type CoverWindow } from "../window"
 
 const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
   id: `c${i}`,
@@ -22,6 +23,7 @@ function world(gpu = true) {
   const seen: SceneFrame[] = []
   const heroLayers: number[] = []
   const thumbs: number[] = []
+  const loaded: string[] = []
   let disposed = 0
   const capacities: number[] = []
   const scales: number[] = []
@@ -45,7 +47,10 @@ function world(gpu = true) {
       capacities.push(count)
       return gpu ? room : null
     },
-    loadCover: async () => ({}) as CanvasImageSource,
+    loadCover: async (url) => {
+      loaded.push(url)
+      return {} as CanvasImageSource
+    },
     picture: () => ({}) as HTMLCanvasElement,
     palette: () => PLACEHOLDER_PALETTE,
   }
@@ -76,6 +81,7 @@ function world(gpu = true) {
     seen,
     heroLayers,
     thumbs,
+    loaded,
     scales,
     host,
     pending: () => frames.length + timers.length,
@@ -93,6 +99,58 @@ describe("Scene", () => {
     const many = Array.from({ length: 65 }, (_, i) => ({ ...covers[0], id: `m${i}` }))
     w.scene.setCovers(many)
     expect(w.capacities).toEqual([64, 128])
+  })
+
+  it("keeps the layer and the picture of a cover that stays, and reuses the layers of those that left", async () => {
+    const w = world()
+    await w.run(0.5)
+    w.thumbs.length = w.loaded.length = 0
+    const more = [30, 31].map((i) => ({ ...covers[0], id: `c${i}`, thumbUrl: `t${i}` }))
+    w.scene.setCovers([...covers.slice(2), ...more])
+    await w.run(0.5)
+    expect(w.loaded.filter((u) => u.startsWith("t"))).toEqual(["t30", "t31"])
+    expect(w.thumbs).toEqual([0, 1])
+    expect(w.capacities).toEqual([64])
+  })
+
+  it("does not show a layer before its new picture is in it", async () => {
+    const w = world()
+    await w.run(0.5)
+    const before = w.last().count
+    w.host.loadCover = () => new Promise(() => {})
+    w.scene.setCovers([...covers.slice(1), { ...covers[0], id: "slow", thumbUrl: "slow" }])
+    const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+    w.scene.setBoxes(boxes.map((b, i) => ({ ...b, id: i < 29 ? covers[i + 1].id : "slow" })))
+    await w.run(2)
+    expect(w.last().count).toBe(before - 1)
+  })
+
+  it("makes room at once for as many covers as are coming", () => {
+    const w = world()
+    w.scene.setCovers(covers, 600)
+    w.scene.setCovers(Array.from({ length: 500 }, (_, i) => ({ ...covers[0], id: `x${i}` })), 600)
+    expect(w.capacities).toEqual([64, 640])
+  })
+
+  it("loads no picture twice while its cover stays held, scrolling through 3 000", async () => {
+    const w = world()
+    const count = 3000
+    const all = Array.from({ length: count }, (_, i) => ({ ...covers[0], id: `w${i}`, thumbUrl: `w${i}` }))
+    const byId = new Map(all.map((c) => [c.id, c]))
+    const { boxes, height } = wallLayout(count, 1200, 900, 190)
+    let window: CoverWindow = { held: [], seen: [] }
+    let held = new Set<string>()
+    for (let scroll = 0; scroll < height - 900; scroll += 2400) {
+      window = chooseWindow({ ids: all.map((c) => c.id), boxes, scroll, height: 900, seen: window.seen, near: [] })
+      const stay = window.held.filter((id) => held.has(id))
+      w.loaded.length = 0
+      w.scene.setCovers(window.held.map((id) => byId.get(id)!), 600)
+      for (let i = 0; i < 4; i++) await w.run(0.05)
+      expect(window.held.length).toBeLessThanOrEqual(600)
+      expect(w.loaded.filter((u) => stay.includes(u))).toEqual([])
+      held = new Set(window.held)
+    }
+    expect(w.capacities).toEqual([64, 640])
   })
 
   it("uploads every cover and draws a tile for each one on the wall", async () => {
