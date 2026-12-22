@@ -170,3 +170,20 @@ async fn no_data_is_404() {
     let (st, _) = get(&app_with_song(14, None), 999).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_good_request_still_works_after_a_failed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("bad.wav");
+    write_tone(&bad, 1);
+    let mut bytes = std::fs::read(&bad).unwrap();
+    bytes[24..28].copy_from_slice(&0u32.to_le_bytes()); // sample rate 0
+    std::fs::write(&bad, bytes).unwrap();
+    assert_eq!(get(&app_with_song(20, Some(&bad)), 20).await.0, StatusCode::NOT_FOUND);
+
+    let good = dir.path().join("good.wav");
+    write_tone(&good, 1);
+    let app = app_with_song(21, Some(&good));
+    let next = tokio::time::timeout(std::time::Duration::from_secs(10), get(&app, 21)).await;
+    assert_eq!(next.expect("request hung").0, StatusCode::OK);
+}

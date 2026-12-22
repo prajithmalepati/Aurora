@@ -11,7 +11,7 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::Value;
@@ -494,19 +494,33 @@ pub async fn song_levels(
     }
 }
 
+/// Run `work` off the async threads while holding one permit of `gate`. The
+/// permit goes with the work, so it is released when the work returns or panics,
+/// and is held until then even if the client goes away. None if it panicked.
+async fn gated_blocking<T: Send + 'static>(
+    gate: &'static Semaphore,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let permit = gate.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The cached levels, else decode the file and cache the result.
 async fn cached_or_extract(path: PathBuf, cache: PathBuf) -> Option<Vec<u8>> {
-    if let Some(levels) = read_levels(&cache).await {
+    if let Some(levels) = tokio::fs::read(&cache).await.ok().filter(|b| is_levels(b)) {
         return Some(levels);
     }
-    let permit = LEVELS_GATE.acquire().await.ok()?;
-    // Another request may have written it while this one waited.
-    if let Some(levels) = read_levels(&cache).await {
-        return Some(levels);
-    }
-    tokio::task::spawn_blocking(move || {
-        // Held until the work ends, even if the client goes away.
-        let _permit = permit;
+    gated_blocking(&LEVELS_GATE, move || {
+        // Another request may have written it while this one waited.
+        if let Some(levels) = std::fs::read(&cache).ok().filter(|b| is_levels(b)) {
+            return Some(levels);
+        }
         let levels = extract_levels(&path)?;
         // A failed write only costs a recompute next time.
         if write_atomic(&cache, &levels).is_ok()
@@ -517,13 +531,10 @@ async fn cached_or_extract(path: PathBuf, cache: PathBuf) -> Option<Vec<u8>> {
         Some(levels)
     })
     .await
-    .ok()
-    .flatten()
 }
 
-async fn read_levels(cache: &std::path::Path) -> Option<Vec<u8>> {
-    let bytes = tokio::fs::read(cache).await.ok()?;
-    (!bytes.is_empty() && bytes.len() % 3 == 0).then_some(bytes)
+fn is_levels(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len().is_multiple_of(3)
 }
 
 /// `{mtime_secs}-{file_size}`: changes whenever the source file does.
@@ -750,23 +761,36 @@ async fn small_art(art_path: PathBuf, safe_name: &str, size: u32) -> Response {
 
 async fn resize_and_cache(source: PathBuf, cache: PathBuf, size: u32) -> Option<Vec<u8>> {
     static GATE: Semaphore = Semaphore::const_new(2);
-    let permit = GATE.acquire().await.ok()?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    gated_blocking(&GATE, move || {
         let bytes = shrink(&std::fs::read(source).ok()?, size)?;
         // A failed write only costs a resize next time.
         let _ = write_atomic(&cache, &bytes);
         Some(bytes)
     })
     .await
-    .ok()
-    .flatten()
 }
+
+/// Covers above this are served as they are rather than decoded.
+const MAX_COVER_PIXELS: u64 = 64_000_000;
 
 /// Fit inside `size`×`size` without enlarging. PNG if anything is see-through,
 /// else JPEG at quality 85.
 fn shrink(source: &[u8], size: u32) -> Option<Vec<u8>> {
-    let mut image = image::load_from_memory(source).ok()?;
+    shrink_within(source, size, MAX_COVER_PIXELS)
+}
+
+fn shrink_within(source: &[u8], size: u32, max_pixels: u64) -> Option<Vec<u8>> {
+    let reader = || ImageReader::new(Cursor::new(source)).with_guessed_format().ok();
+    // Dimensions come from the header, before any pixel buffer is allocated.
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let mut decoder = reader()?;
+    decoder.limits(limits);
+    let mut image = decoder.decode().ok()?;
     if image.width() > size || image.height() > size {
         image = image.resize(size, size, FilterType::CatmullRom);
     }
@@ -850,5 +874,24 @@ mod tests {
         left.sort();
         assert_eq!(left, ["0.bin", "1.bin", "keep.txt", "sub.bin"]);
         assert!(outside.exists());
+    }
+
+    #[tokio::test]
+    async fn a_panic_in_gated_work_releases_the_permit() {
+        static GATE: Semaphore = Semaphore::const_new(1);
+        assert_eq!(gated_blocking::<u8>(&GATE, || panic!("decoder bug")).await, None);
+        let next = gated_blocking(&GATE, || Some(1u8));
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), next).await;
+        assert_eq!(next.expect("permit was not released"), Some(1));
+    }
+
+    #[test]
+    fn a_cover_above_the_pixel_limit_is_not_decoded() {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::from(image::RgbImage::new(200, 100))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        assert!(shrink_within(png.get_ref(), 160, 19_999).is_none());
+        assert!(shrink_within(png.get_ref(), 160, 20_000).is_some());
     }
 }

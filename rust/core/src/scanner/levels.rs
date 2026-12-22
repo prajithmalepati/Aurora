@@ -4,7 +4,9 @@
 //! current frame and three floats per finished frame are kept.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::ops::RangeInclusive;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
@@ -21,15 +23,39 @@ const BASS_TOP_HZ: f64 = 160.0;
 const TREBLE_BOTTOM_HZ: f64 = 2500.0;
 /// A band whose 98th percentile is below this is treated as silent.
 const SILENCE: f32 = 1e-4;
+const RATES: RangeInclusive<u32> = 4000..=768_000;
+const CHANNELS: RangeInclusive<usize> = 1..=32;
+
+/// How much work one file may cost.
+struct Limits {
+    max_frames: usize,
+    time: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    max_frames: HZ as usize * 60 * 60 * 12,
+    time: Duration::from_secs(60),
+};
 
 /// `frames * 3` bytes, frame by frame `[bass, mid, treble]`; frame `i` covers
-/// `i/25 .. (i+1)/25` seconds. None when the file cannot be read or decoded.
+/// `i/25 .. (i+1)/25` seconds. None when the file cannot be read or decoded,
+/// has an implausible rate or channel count, runs past 12 hours, or takes more
+/// than 60 seconds.
 pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
+    // The parsers can panic on malformed headers (e.g. a sample rate of 0).
+    std::panic::catch_unwind(|| extract_within(path, &LIMITS)).ok()?
+}
+
+fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
+    let start = Instant::now();
     let (mut format, mut decoder, track_id) = open(path)?;
     let mut meter: Option<Meter> = None;
     let mut buf: Option<SampleBuffer<f32>> = None;
 
     while let Ok(packet) = format.next_packet() {
+        if start.elapsed() >= limits.time {
+            return None;
+        }
         if packet.track_id() != track_id {
             continue;
         }
@@ -39,6 +65,9 @@ pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
             Err(_) => break,
         };
         let spec = *decoded.spec();
+        if !plausible(Some(spec.rate), Some(spec.channels.count())) {
+            return None;
+        }
         let needed = decoded.capacity() * spec.channels.count();
         if buf.as_ref().is_none_or(|b| b.capacity() < needed) {
             buf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
@@ -46,18 +75,29 @@ pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
         let samples = buf.as_mut()?;
         samples.copy_interleaved_ref(decoded);
 
-        let channels = spec.channels.count().max(1);
+        let channels = spec.channels.count();
         let m = meter.get_or_insert_with(|| Meter::new(spec.rate));
         for frame in samples.samples().chunks_exact(channels) {
             m.push(frame.iter().sum::<f32>() / channels as f32);
         }
+        if m.frames.len() > limits.max_frames {
+            return None;
+        }
     }
 
     let frames = meter?.finish();
-    (!frames.is_empty()).then(|| quantise(&frames))
+    (!frames.is_empty() && frames.len() <= limits.max_frames).then(|| quantise(&frames))
 }
 
-fn open(path: &Path) -> Option<(Box<dyn FormatReader>, Box<dyn Decoder>, u32)> {
+/// False when a reported value is out of range; unreported values pass here.
+fn plausible(rate: Option<u32>, channels: Option<usize>) -> bool {
+    rate.is_none_or(|r| RATES.contains(&r)) && channels.is_none_or(|c| CHANNELS.contains(&c))
+}
+
+/// The container, the decoder for its default track, and that track's id.
+type Opened = (Box<dyn FormatReader>, Box<dyn Decoder>, u32);
+
+fn open(path: &Path) -> Option<Opened> {
     let file = std::fs::File::open(path).ok()?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -69,6 +109,10 @@ fn open(path: &Path) -> Option<(Box<dyn FormatReader>, Box<dyn Decoder>, u32)> {
         .ok()?
         .format;
     let track = format.default_track()?;
+    let params = &track.codec_params;
+    if !plausible(params.sample_rate, params.channels.map(|c| c.count())) {
+        return None;
+    }
     let decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .ok()?;
@@ -200,6 +244,7 @@ fn quantise(frames: &[[f32; 3]]) -> Vec<u8> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     /// 16-bit mono WAV.
     fn wav(dir: &Path, rate: u32, samples: &[f32]) -> PathBuf {
@@ -212,7 +257,7 @@ mod tests {
         out.extend_from_slice(&1u16.to_le_bytes());
         out.extend_from_slice(&1u16.to_le_bytes());
         out.extend_from_slice(&rate.to_le_bytes());
-        out.extend_from_slice(&(rate * 2).to_le_bytes());
+        out.extend_from_slice(&rate.saturating_mul(2).to_le_bytes());
         out.extend_from_slice(&2u16.to_le_bytes());
         out.extend_from_slice(&16u16.to_le_bytes());
         out.extend_from_slice(b"data");
@@ -297,6 +342,51 @@ mod tests {
         std::fs::write(&junk, b"not audio at all").unwrap();
         assert_eq!(extract_levels(&junk), None);
         assert_eq!(extract_levels(&dir.path().join("missing.flac")), None);
+    }
+
+    fn limits(max_frames: usize, time: Duration) -> Limits {
+        Limits { max_frames, time }
+    }
+
+    #[test]
+    fn more_frames_than_the_limit_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wav(dir.path(), 8000, &tone(8000, 440.0, 2.0));
+        let minute = Duration::from_secs(60);
+        assert_eq!(extract_within(&path, &limits(49, minute)), None);
+        assert_eq!(extract_within(&path, &limits(50, minute)).unwrap().len(), 150);
+    }
+
+    #[test]
+    fn a_passed_deadline_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wav(dir.path(), 8000, &tone(8000, 440.0, 2.0));
+        assert_eq!(extract_within(&path, &limits(1000, Duration::ZERO)), None);
+    }
+
+    #[test]
+    fn absurd_header_values_are_none_quickly() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        for rate in [0, 1, 3999, 768_001, u32::MAX] {
+            let path = wav(dir.path(), rate, &[0.5; 4000]);
+            assert_eq!(extract_levels(&path), None, "{rate} Hz");
+        }
+        for channels in [0u16, 33, u16::MAX] {
+            let path = wav(dir.path(), 44100, &[0.5; 4000]);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[22..24].copy_from_slice(&channels.to_le_bytes());
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(extract_levels(&path), None, "{channels} channels");
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_rate_limits_themselves_are_accepted() {
+        for rate in [4000, 768_000] {
+            assert!(!levels_of(rate, &vec![0.0; rate as usize / 5]).is_empty(), "{rate} Hz");
+        }
     }
 
     /// Timing, run by hand:
