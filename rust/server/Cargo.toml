@@ -22,8 +22,8 @@ chrono = { version = "0.4", features = ["serde"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 md-5 = "0.10"
-notify = "8"
-notify-debouncer-mini = "0.7"
+notify = "9"
+notify-debouncer-mini = "0.8"
 
 [dev-dependencies]
 aurora_core = { path = "../core", features = ["test-utils"] }
