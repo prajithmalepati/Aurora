@@ -20,6 +20,9 @@ const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 const NPM_REGISTRY = "https://registry.npmjs.org/"
 const HEADERS = { "User-Agent": "release-age-check" }
 
+const NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i
+
 /** The registry's address for one version: what npm downloads for it. */
 const tarball = (name, version) => `${NPM_REGISTRY}${name}/-/${name.split("/").pop()}-${version}.tgz`
 
@@ -34,6 +37,8 @@ export function npmPackages(text) {
     if (!path || entry.link) return []
     const name = entry.name ?? path.split("node_modules/").pop()
     const found = { kind: "npm", name, version: entry.version }
+    // Checked first: the name goes into addresses that are asked for below.
+    if (!NAME.test(name) || !VERSION.test(entry.version)) return [{ ...found, origin: "with an invalid name or version" }]
     const bundled = entry.inBundle && !entry.resolved
     if (bundled || entry.resolved === tarball(name, entry.version)) return [found]
     return [{ ...found, origin: entry.resolved ?? "without a download address" }]
@@ -76,7 +81,7 @@ async function get(url) {
 }
 
 async function npmTimes(name) {
-  const doc = await (await get(NPM_REGISTRY + name.replace("/", "%2F"))).json()
+  const doc = await (await get(NPM_REGISTRY + encodeURIComponent(name))).json()
   return Object.entries(doc.time)
 }
 

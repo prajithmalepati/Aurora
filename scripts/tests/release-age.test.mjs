@@ -34,6 +34,19 @@ test("npm lock: a young package falsely marked as bundled is still dated and rep
   assert.deepEqual(tooYoung(found, published, Date.parse("2026-01-03"), {}).map(key), ["npm:sneaky@1.0.0"])
 })
 
+test("npm lock: only plain names and exact versions are dated, bundled or not", () => {
+  const bad = (name, version, extra) => ({ [`node_modules/${name}`]: { version, resolved: tgz(name, version), ...extra } })
+  const found = npmLock({
+    ...bad("../left-pad", "1.0.0"),
+    ...bad("@s/b/c", "1.0.0"),
+    ...bad("ranged", "^1.0.0"),
+    ...bad("addressed", "https://example.invalid/x.tgz"),
+    "node_modules/x": { name: "a/../b", version: "1.0.0", inBundle: true },
+  })
+  assert.equal(found.length, 5)
+  for (const p of found) assert.equal(p.origin, "with an invalid name or version", p.name)
+})
+
 test("Cargo.lock: workspace members are skipped, a git copy does not hide behind the registry one", () => {
   const entry = (source) => `[[package]]\nname = "serde"\nversion = "1.0.0"\n${source}`
   const lock = [
