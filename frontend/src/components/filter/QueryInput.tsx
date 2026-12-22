@@ -237,6 +237,8 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
       <input
         ref={inputRef}
         type="text"
+        autoFocus
+        aria-label="Query"
         value={query}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
@@ -244,7 +246,7 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
         onFocus={handleFocus}
         onClick={handleClick}
         placeholder="slow AND (rock OR anime) NOT sad"
-        className=" w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-3)] placeholder:text-[13px]"
+        className="w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-3)] placeholder:text-[13px]"
         style={{ fontFamily: "var(--font-mono)" }}
       />
       {showIndicator && (

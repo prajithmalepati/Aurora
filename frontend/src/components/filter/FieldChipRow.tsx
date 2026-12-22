@@ -62,7 +62,7 @@ export function FieldChipRow({ query, knownAtoms }: Props) {
     <div
       role="group"
       aria-label="Field filters"
-      className="flex flex-wrap items-center gap-1.5 border-t border-[rgba(255,255,255,0.05)] px-3 py-2"
+      className="contents"
     >
       {!isCustom &&
         terms.map((term, i) => {

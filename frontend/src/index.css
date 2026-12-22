@@ -455,7 +455,8 @@
 
 /* ---------- typed query ---------- */
 .mix-query-bar {
-  background: var(--fill);
+  display: flex;
+  align-items: center;
 }
 .mix-query-bar:focus-within {
   outline: 2px solid var(--night-lit);
@@ -473,13 +474,14 @@
   height: 28px;
   padding: 0 10px;
   border-radius: 14px;
-  background: var(--fill);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 .mix-kbd:hover {
   background: var(--fill-2);
+  color: var(--text);
 }
 
 /* ============================================================
