@@ -123,6 +123,9 @@
   flex: none;
   overflow: hidden;
   transition: transform 0.14s ease-out;
+  /* Chromium on a GPU paints a path()-clipped box a second time, a few pixels off, into the bar:
+     a layer of its own stops it */
+  will-change: transform;
 }
 .night-open:active + .night-mini {
   transform: scale(0.95);
