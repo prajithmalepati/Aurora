@@ -76,6 +76,10 @@
 }
 
 @layer base {
+  /* the system's own parts (select lists, number spinners, scroll bars) are dark like the rest */
+  :root {
+    color-scheme: dark;
+  }
   * {
     @apply border-border;
   }

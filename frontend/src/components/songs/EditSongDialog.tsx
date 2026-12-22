@@ -154,7 +154,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
                 <select
                   value={selectedPlaylistId}
                   onChange={(e) => setSelectedPlaylistId(e.target.value)}
-                  className="flex-1 min-w-0 h-9 rounded-md border border-[var(--hair-2)] bg-[var(--fill-soft)] px-3 text-[13px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--night-lit)]"
+                  className="field flex-1 !w-auto min-w-0"
                 >
                   <option value="">Select a playlist…</option>
                   {playlists.map((p) => (
