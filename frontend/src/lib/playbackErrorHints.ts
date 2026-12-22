@@ -12,15 +12,19 @@
  *  @param code  — HTML MediaError.code (1–4) or null
  *  @param format — file extension or codec hint (e.g. "flac", "mp3")
  *  @param context — whether this is a load-time or play-time error
+ *  @param bothFailed — whether the web and the native engine both refused it
  */
 export function buildPlaybackErrorHint(
   code: number | null,
   format: string,
   context: "load" | "play",
+  bothFailed = false,
 ): string {
   const fmt = format.toUpperCase()
   if (code === 4) {
-    return ` — ${fmt} is not supported by Aurora's audio engine yet`
+    return bothFailed
+      ? ` — ${fmt} is not supported by Aurora's audio engine yet`
+      : ` — ${fmt} could not be played`
   }
   if (code === 3) {
     return context === "load"
@@ -31,4 +35,10 @@ export function buildPlaybackErrorHint(
     return " — network error"
   }
   return ""
+}
+
+/** For a song whose file the backend cannot open. */
+export function missingFileHint(filePath: string): string {
+  const folder = filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\")))
+  return ` — the file is missing or cannot be opened in ${folder}`
 }

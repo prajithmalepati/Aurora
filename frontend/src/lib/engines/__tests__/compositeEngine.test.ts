@@ -239,3 +239,97 @@ describe("CompositeEngine volume with an engine that ignores it before load", ()
     expect(web.calls).toEqual(["load", "volume 0.3", "play"])
   })
 })
+
+describe("CompositeEngine: a local file the web engine cannot decode", () => {
+  const failure = { code: 4, name: "MEDIA_ERR_SRC_NOT_SUPPORTED", message: "" }
+  const setup = () => {
+    useSettingsStore.setState({ audioEngine: "web" })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const e = make()
+    const events = { load: vi.fn(), play: vi.fn(), loaderror: vi.fn(), playerror: vi.fn() }
+    for (const [name, handler] of Object.entries(events)) e.on(name as PlaybackEvent, handler)
+    return { e, events }
+  }
+
+  it.each([3, 4])("is tried in the native engine, silently (code %i)", (code) => {
+    const { e, events } = setup()
+    e.setVolume(0.5)
+    e.load(local)
+    e.play()
+    webs[0].fire("loaderror", { ...failure, code })
+
+    expect(webs[0].unload).toHaveBeenCalled()
+    expect(natives).toHaveLength(1)
+    expect(natives[0].load).toHaveBeenCalledWith(local)
+    expect(natives[0].setVolume).toHaveBeenCalledWith(0.5)
+    expect(natives[0].play).toHaveBeenCalled()
+    expect(events.loaderror).not.toHaveBeenCalled()
+    natives[0].fire("load", 7)
+    natives[0].fire("play")
+    expect(events.load).toHaveBeenCalledWith(7)
+    expect(events.play).toHaveBeenCalled()
+  })
+
+  it("does not start playing a preloaded song", () => {
+    const { e } = setup()
+    e.load(local)
+    webs[0].fire("loaderror", failure)
+    expect(natives[0].play).not.toHaveBeenCalled()
+  })
+
+  it("goes on where it was when decoding fails in the middle", () => {
+    const { e, events } = setup()
+    e.load(local)
+    webs[0].fire("load", 9)
+    e.play()
+    webs[0].fire("play")
+    webs[0].fire("loaderror", { ...failure, code: 3 })
+    natives[0].fire("load", 9)
+
+    expect(natives[0].seek).toHaveBeenCalledWith(3)
+    expect(natives[0].play).toHaveBeenCalled()
+    // a second load would send the player back to the song's start
+    expect(events.load).toHaveBeenCalledTimes(1)
+  })
+
+  it("reports the web engine's error, once, when the native one fails too", () => {
+    const { e, events } = setup()
+    e.load(local)
+    e.play()
+    webs[0].fire("loaderror", failure)
+    natives[0].fire("loaderror", "cannot decode")
+
+    expect(events.loaderror).toHaveBeenCalledExactlyOnceWith({ ...failure, bothFailed: true })
+    expect(webs).toHaveLength(1)
+  })
+
+  it.each([
+    ["a network error", local, { ...failure, code: 2 }],
+    ["a stream that is not a local file", { url: "u", songId: "5", local: false }, failure],
+  ])("reports %s as it is", (_name, source, error) => {
+    const { e, events } = setup()
+    e.load(source)
+    webs[0].fire("loaderror", error)
+    expect(natives).toHaveLength(0)
+    expect(events.loaderror).toHaveBeenCalledWith(error)
+  })
+
+  it("has nothing else to try outside the desktop app", () => {
+    const { e, events } = setup()
+    vi.stubGlobal("window", {})
+    e.load(local)
+    webs[0].fire("loaderror", failure)
+    expect(natives).toHaveLength(0)
+    expect(events.loaderror).toHaveBeenCalledWith(failure)
+  })
+
+  it("starts the next song in the web engine again", () => {
+    const { e } = setup()
+    e.load(local)
+    webs[0].fire("loaderror", failure)
+    const next = make()
+    next.load({ url: "v", songId: "6", local: true })
+    expect(webs).toHaveLength(2)
+    expect(natives).toHaveLength(1)
+  })
+})
