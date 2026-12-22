@@ -840,10 +840,6 @@ export function SongTable({
           </div>
         )}
 
-        {/* Song count footer */}
-        <div className="text-center py-2.5 text-[13px] text-[var(--text-3)] ">
-          Showing {songs.length} of {totalCount.toLocaleString()}
-        </div>
       </div>
 
     </div>
