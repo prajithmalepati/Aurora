@@ -1,69 +1,75 @@
 <h1 align="center">Aurora</h1>
 
 <p align="center">
-  A music player for the music you own.<br>
-  Free and open source, for Windows and Linux.
+  <b>Every album has its own northern lights.</b><br>
+  A free, open source music player for the music you own. Works offline, needs no account.
 </p>
 
 <p align="center">
-  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp; <a href="docs/guide.md">Guide</a>
-  &nbsp;·&nbsp; <a href="docs/development.md">Build it yourself</a>
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" height="46" alt="Download for Windows"></picture></a>
+  &nbsp;
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/linux-dark.png"><img src="docs/images/linux-light.png" height="46" alt="Download for Linux"></picture></a>
 </p>
 
 <p align="center">
-  <img src="docs/images/mix.webp" width="1080" alt="Aurora's Mix screen: a wall of album covers, sorted by colour, under the words Play everything">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/skies-still.webp"><img src="docs/images/skies.webp" width="1200" alt="Aurora playing four albums in turn. Northern lights hang over a floor made of album covers, and with each album they take on the colours of its cover: blue for water lilies, ember for a volcano, green for a spring landscape."></picture>
 </p>
 
-Point Aurora at your music folder and your collection becomes a wall of covers. Say what you want to hear, and the wall moves until only that is left. No account, no subscription, and nothing about your library leaves your computer unless you ask for it.
+The light comes from the cover and moves with the music. The floor is your own collection.
 
-## Say it, play it
+## Say what you want to hear
 
-Pick a few things and the title says what will play. Press a word to drop it, or press a cover to start there.
+Your library is a wall of covers. Finish the sentence, and the wall moves until only that is left. Keep a mix you like, and new songs that fit join it by themselves.
 
-> Play **Piano** or **Chamber** from the **1890s** without **Erik Satie**
+**This works right here. Press a line:**
 
-Keep a mix you like and it stays up to date by itself: new songs that fit simply appear in it. If you would rather type, there is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
+<details open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/piano-1890s-dark.png"><img src="docs/images/piano-1890s-light.png" height="44" alt="Play Piano from the 1890s"></picture></summary>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/mix-still.webp"><img src="docs/images/mix.webp" width="1200" alt="Choosing Piano, then the 1890s. The wall of covers shrinks to four, and playing it turns the light to the colour of the first cover."></picture></p>
+</details>
 
-<p align="center">
-  <img src="docs/images/mix-filtered.webp" width="1080" alt="The same wall after picking two genres and a decade">
-</p>
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/all-1900s-dark.png"><img src="docs/images/all-1900s-light.png" height="44" alt="Play everything from the 1900s"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-1900s.webp" width="1200" alt="The wall moves until 17 covers are left: 40 songs"></picture></p>
+</details>
 
-## Now playing
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/debussy-ravel-dark.png"><img src="docs/images/debussy-ravel-light.png" height="44" alt="Play everything by Claude Debussy or Maurice Ravel"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-artists.webp" width="1200" alt="The wall moves until only albums by Debussy and Ravel are left: 20 songs"></picture></p>
+</details>
 
-The cover fills the room with its own light, and the light follows the music. Turn it down or off in Settings if you prefer it calm.
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/baroque-dark.png"><img src="docs/images/baroque-light.png" height="44" alt="Play Baroque or Choral"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-baroque.webp" width="1200" alt="The wall moves until Baroque and Choral albums are left: 39 songs"></picture></p>
+</details>
 
-<p align="center">
-  <img src="docs/images/now-playing.webp" width="1080" alt="The Now Playing screen, lit by the cover of the current album">
-</p>
+Rather type? There is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
 
 ## Also in there
 
-| | |
-|---|---|
-| **Playing** | Gapless, crossfade with four curves, ReplayGain, trim points for the start and end of a song, sleep timer, media keys |
-| **Sorting things out** | Your own tags, playlists, smart playlists, albums, folders, M3U import and export, a folder watcher for new files |
-| **Listening** | Play counts and history, lyrics that follow the song, ListenBrainz |
-| **Files** | FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them |
-| **Add-ons** | Connect other sources through an [open protocol](docs/addon-protocol.md). Aurora comes with none and hosts none |
+<table>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, trim points for the start and end of a song, sleep timer, media keys</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, albums, folders, M3U import and export, a folder watcher for new files</td></tr>
+<tr><td><b>Listening</b></td><td>Play counts and history, lyrics that follow the song, ListenBrainz</td></tr>
+<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
+<tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
+</table>
 
 ## Install
 
-Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest).
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), then choose **Add a music folder**. That is the whole setup.
 
-| System | File | |
+| System | File | Good to know |
 |---|---|---|
 | Windows | `Aurora_…_x64-setup.exe` | Windows warns about an unknown publisher, because the installer has no paid certificate. Choose **More info**, then **Run anyway**. |
 | Debian, Ubuntu | `Aurora_…_amd64.deb` | `sudo apt install ./Aurora_…_amd64.deb` |
 | Other Linux | `Aurora_…_amd64.AppImage` | Make it executable and start it. |
 
-Then choose **Add a music folder**. That is the whole setup.
-
 ## What goes online
 
 Playing music never needs a connection. This is everything that uses one:
 
-| | When | What is sent |
+| What | When | What is sent |
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
@@ -78,4 +84,6 @@ Playing music never needs a connection. This is everything that uses one:
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The covers in the pictures above are public-domain works from the [Art Institute of Chicago](https://www.artic.edu/open-access).
+Aurora is free software under the [GNU GPL, version 3 or later](LICENSE). Use it, change it and share it. If you pass on a version of your own, keep the credit and keep it open under the same license.
+
+The covers in these pictures are public-domain works from the [Art Institute of Chicago](https://www.artic.edu/open-access).
