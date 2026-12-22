@@ -13,6 +13,7 @@ pub mod lyrics;
 mod migrations;
 pub mod queries;
 pub mod scrobble;
+pub mod servers;
 pub mod tag_io;
 
 use anyhow::{Context, Result};

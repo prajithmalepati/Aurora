@@ -158,7 +158,7 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
 ///
 /// `source` filter values:
 /// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
-/// - `"addon:<id>"` => exact source match
+/// - `"addon:<id>"`, `"server:<id>"` => exact source match
 /// - `None` => no source filter (all songs)
 pub fn list_songs(
     conn: &Connection,
@@ -192,6 +192,9 @@ pub fn list_songs(
         } else if let Some(addon_id) = src.strip_prefix("addon:") {
             conditions.push("s.source = ?".to_string());
             params.push(Box::new(format!("addon:{}", addon_id)));
+        } else if src.starts_with("server:") {
+            conditions.push("s.source = ?".to_string());
+            params.push(Box::new(src.to_string()));
         }
     }
 
