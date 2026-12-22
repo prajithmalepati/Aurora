@@ -29,8 +29,8 @@ const stacks = sheets.flatMap((css) =>
 )
 
 describe("bundled fonts", () => {
-  it("imports the three bundled families", () => {
-    expect([...bundled].sort()).toEqual(["Fraunces", "Geist", "JetBrains Mono"])
+  it("imports the four bundled families", () => {
+    expect([...bundled].sort()).toEqual(["Fraunces", "Geist", "Inter", "JetBrains Mono"])
   })
 
   it("asks for a registered name before any unregistered alias", () => {
@@ -39,6 +39,10 @@ describe("bundled fonts", () => {
       return first !== undefined && !registered.has(first)
     })
     expect(broken).toEqual([])
+  })
+
+  it("loads Inter with its optical sizes", () => {
+    expect(sheets.join("")).toContain("@fontsource-variable/inter/opsz.css")
   })
 
   it("loads Fraunces italic", () => {
