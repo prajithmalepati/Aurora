@@ -48,6 +48,7 @@ function followWindow(scene: Scene): () => void {
   const here = () => {
     if (usePlayerStore.getState().isPlaying) scene.touch()
   }
+  const rolled = () => scene.rolled()
   size()
   motion()
   window.addEventListener("resize", size)
@@ -55,12 +56,14 @@ function followWindow(scene: Scene): () => void {
   document.addEventListener("visibilitychange", seen)
   document.addEventListener("pointermove", here, { passive: true })
   document.addEventListener("keydown", here)
+  document.addEventListener("scroll", rolled, { passive: true, capture: true })
   return () => {
     window.removeEventListener("resize", size)
     reduced.removeEventListener("change", motion)
     document.removeEventListener("visibilitychange", seen)
     document.removeEventListener("pointermove", here)
     document.removeEventListener("keydown", here)
+    document.removeEventListener("scroll", rolled, { capture: true })
   }
 }
 

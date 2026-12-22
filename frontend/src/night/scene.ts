@@ -310,6 +310,8 @@ export class Scene {
   private fly = 0
   private last = 0
   private idleAt = 0
+  private rolledAt = -1e4
+  private tilesShown = 0
   private awake = 0
   private still = false
   private odd = false
@@ -530,6 +532,11 @@ export class Scene {
     }
   }
 
+  /** The page scrolls over the sky: on a plain page the sky gives way to it. */
+  rolled(): void {
+    this.rolledAt = this.host.now()
+  }
+
   /** Someone is here: put the idle clock back. */
   touch(): void {
     this.idleAt = this.host.now()
@@ -732,6 +739,11 @@ export class Scene {
     this.raf = 0
     if (this.disposed) return
     // nothing is moving but the light: half the frames look the same and cost half as much
+    // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
+    if (this.still && !this.tilesShown && this.now.v < 0.02 && this.host.now() - this.rolledAt < 180 && now - this.last < 62) {
+      this.schedule()
+      return
+    }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
     if (quiet && (this.odd = !this.odd)) {
       this.schedule()
@@ -762,6 +774,7 @@ export class Scene {
     let moving = this.advance(dt, idle)
     const current = this.sleeveAt(this.index)
     const [count, coversMoving] = this.moveCovers(dt, current)
+    this.tilesShown = count
     moving = coversMoving || moving
     moving = this.draw(dt, pos, current, count, still, idle) || moving
     this.still = !moving

@@ -138,8 +138,10 @@ class Painter {
       this.second = second
       this.input.value = String(position)
       this.input.setAttribute("aria-valuetext", formatDuration(position))
-      this.labels[0].textContent = formatDuration(position)
-      this.labels[1].textContent = `-${formatDuration(Math.max(0, duration - position))}`
+      const texts = [formatDuration(position), `-${formatDuration(Math.max(0, duration - position))}`]
+      this.labels.forEach((label, i) => {
+        if (label.textContent !== texts[i]) label.textContent = texts[i]
+      })
     }
     const ctx = this.canvas.getContext("2d")
     if (!ctx || !this.inks || !this.width) return
