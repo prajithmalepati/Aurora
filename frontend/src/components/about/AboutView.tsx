@@ -2,14 +2,9 @@ import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState } from "react"
 import { ExternalLink, Bug, ClipboardCheck, Download } from "lucide-react"
 import { getBaseUrl } from "@/lib/api"
+import { shortcutCategories } from "@/lib/shortcuts"
 import { checkForUpdates } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/updateStore"
-
-// Platform detection for keyboard shortcuts
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPod|iPhone|iPad/.test(navigator.platform)
-const mod = isMac ? "⌘" : "Ctrl"
 
 // ── Data dir / log path (platform-detected) ───────────────────────────
 const isWindows =
@@ -31,55 +26,6 @@ interface HealthData {
   db_path: string
   data_dir: string
 }
-
-// ── Keyboard shortcuts ────────────────────────────────────────────────
-interface ShortcutEntry {
-  keys: string
-  action: string
-}
-interface ShortcutCategory {
-  name: string
-  shortcuts: ShortcutEntry[]
-}
-
-const shortcutCategories: ShortcutCategory[] = [
-  {
-    name: "Playback",
-    shortcuts: [
-      { keys: "Space", action: "Play / Pause" },
-      { keys: "N", action: "Next song" },
-      { keys: "P", action: "Previous song" },
-      { keys: "M", action: "Mute / Unmute" },
-      { keys: "[", action: "Volume −5%" },
-      { keys: "]", action: "Volume +5%" },
-    ],
-  },
-  {
-    name: "Queue",
-    shortcuts: [
-      { keys: "L", action: "Toggle shuffle" },
-      { keys: "R", action: "Cycle repeat (off → all → one)" },
-    ],
-  },
-  {
-    name: "Navigation",
-    shortcuts: [
-      { keys: "/", action: "Focus search" },
-      { keys: `${mod} + F`, action: "Focus search" },
-      { keys: `${mod} + K`, action: "Command palette" },
-      { keys: `${mod} + Shift + F`, action: "Toggle fullscreen" },
-      { keys: "S", action: "Toggle Settings" },
-      { keys: "1 — 9", action: "Quick playlist switch" },
-    ],
-  },
-  {
-    name: "General",
-    shortcuts: [
-      { keys: "?", action: "Show keyboard shortcuts" },
-      { keys: "Esc", action: "Close dialogs" },
-    ],
-  },
-]
 
 const filterExamples: { expression: string; meaning: string }[] = [
   { expression: "rock", meaning: 'Songs tagged "rock"' },
@@ -386,7 +332,7 @@ export function AboutView() {
       {/* ── Keyboard Shortcuts ────────────────────────────────── */}
       <Section title="Keyboard Shortcuts">
         <div className="flex flex-col gap-5">
-          {shortcutCategories.map((cat) => (
+          {shortcutCategories().map((cat) => (
             <div key={cat.name}>
               <h3
                 className="text-[13px] font-semibold mb-2.5"
@@ -397,7 +343,7 @@ export function AboutView() {
               <div className="flex flex-col gap-2">
                 {cat.shortcuts.map((entry) => (
                   <div
-                    key={entry.action}
+                    key={entry.keys}
                     className="flex items-center justify-between gap-4"
                   >
                     <span
