@@ -84,6 +84,10 @@ jobs:
         run: npm run lint
         working-directory: frontend
 
+      # Fails on a new package whose licence is not on the allow list, or has no text
+      - name: Licences of what ships
+        run: node --test scripts/tests/notices.test.mjs && node scripts/notices.mjs
+
       - name: Type-check and build
         run: npm run build
         working-directory: frontend
@@ -174,6 +178,7 @@ jobs:
           mkdir -p frontend/dist frontend/src-tauri/backend-bin
           echo '<!doctype html>' > frontend/dist/index.html
           touch frontend/src-tauri/backend-bin/aurora_server
+          touch frontend/public/THIRD-PARTY-LICENSES.txt
 
       - name: Check
         run: cargo check --all-targets --locked

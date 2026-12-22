@@ -74,3 +74,6 @@ docs/design/
 
 # Playwright snapshots
 .playwright-mcp/
+
+# Written by scripts/notices.mjs
+frontend/public/THIRD-PARTY-LICENSES.txt
