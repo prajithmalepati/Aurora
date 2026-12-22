@@ -1712,10 +1712,11 @@ fn tree_path(path: &str) -> String {
 /// How many songs have their file in `folder` or below it.
 fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
     let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
-    // not LIKE: it ignores case, and `/music/Rock` is not `/music/rock`
+    // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
+    let case = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
     let sql = format!(
         "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
-         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1"
+         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {case}"
     );
     conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
 }
