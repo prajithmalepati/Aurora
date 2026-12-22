@@ -313,16 +313,38 @@ fn parse_range(range_str: &str, file_size: u64) -> Option<(u64, u64)> {
     }
 }
 
+/// The offset of the `fLaC` marker when ID3v2 tags stand in front of it, else 0.
+/// Web engines call such a file unsupported.
+async fn flac_start(file: &mut tokio::fs::File, len: u64) -> std::io::Result<u64> {
+    let mut start = 0;
+    loop {
+        let mut header = [0; 10];
+        file.seek(SeekFrom::Start(start)).await?;
+        if start + 10 > len {
+            return Ok(0);
+        }
+        file.read_exact(&mut header).await?;
+        if header.starts_with(b"fLaC") {
+            return Ok(start);
+        }
+        if !header.starts_with(b"ID3") {
+            return Ok(0);
+        }
+        let body = header[6..].iter().fold(0, |n, &b| (n << 7) | u64::from(b & 0x7f));
+        let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
+        start += 10 + body + footer;
+    }
+}
+
 /// Compute ETag and Last-Modified headers from file metadata.
 /// ETag mirrors Python/Starlette: `"{md5(str(st_mtime) + '-' + str(st_size))}"`.
 /// Last-Modified: RFC 1123 from file mtime.
-fn etag_and_lm(metadata: &std::fs::Metadata) -> (String, String) {
+fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String) {
     let mtime = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
     let mtime_epoch = mtime
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64();
-    let file_size = metadata.len();
 
     // ETag: md5(str(st_mtime) + "-" + str(st_size))
     // Python str() on a float always includes at least one decimal digit
@@ -399,13 +421,23 @@ pub async fn stream_song(
     };
     let path = canon.as_path();
 
-    let file_size = metadata.len();
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("");
     let content_type = mime_from_extension(ext);
-    let (etag, last_modified) = etag_and_lm(&metadata);
+
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return envelope::not_found("Audio file not found on disk").into_response();
+    };
+    // Where the sent bytes begin: everything below speaks of the file from there.
+    let start_of_audio = if ext.eq_ignore_ascii_case("flac") {
+        flac_start(&mut file, metadata.len()).await.unwrap_or(0)
+    } else {
+        0
+    };
+    let file_size = metadata.len() - start_of_audio;
+    let (etag, last_modified) = etag_and_lm(&metadata, file_size);
 
     // Helper: build a base Response::builder with common headers.
     // 200/206 include ETag + Last-Modified; 416 omits them (Starlette parity).
@@ -445,12 +477,7 @@ pub async fn stream_song(
             let len = end - start + 1;
             let content_range = format!("bytes {}-{}/{}", start, end, file_size);
 
-            // Open file, seek, take, stream
-            let mut file = match tokio::fs::File::open(path).await {
-                Ok(f) => f,
-                Err(_) => return envelope::not_found("Audio file not found on disk").into_response(),
-            };
-            if file.seek(SeekFrom::Start(start)).await.is_err() {
+            if file.seek(SeekFrom::Start(start_of_audio + start)).await.is_err() {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(serde_json::json!({"detail": "seek failed"})),
@@ -474,10 +501,9 @@ pub async fn stream_song(
     }
 
     // Full response (no Range header)
-    let file = match tokio::fs::File::open(path).await {
-        Ok(f) => f,
-        Err(_) => return envelope::not_found("Audio file not found on disk").into_response(),
-    };
+    if file.seek(SeekFrom::Start(start_of_audio)).await.is_err() {
+        return internal_error("seek failed");
+    }
     let stream = ReaderStream::new(file);
     base_headers(StatusCode::OK, file_size, true)
         .body(Body::from_stream(stream))
@@ -836,7 +862,7 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), b"test content").unwrap();
         let metadata = std::fs::metadata(tmp.path()).unwrap();
-        let (etag, lm) = etag_and_lm(&metadata);
+        let (etag, lm) = etag_and_lm(&metadata, metadata.len());
 
         // ETag must be quoted hex
         assert!(etag.starts_with('"') && etag.ends_with('"'), "ETag must be quoted: {}", etag);
