@@ -253,9 +253,8 @@ mod tests {
         let p = tagged(dir.path(), "a.flac", "Rock");
         let ids: Vec<i64> = (0..150)
             .map(|i| {
-                // distinct paths pointing at copies would be costly; use symlinks
                 let link = dir.path().join(format!("l{i}.flac"));
-                std::os::unix::fs::symlink(&p, &link).unwrap();
+                std::fs::hard_link(&p, &link).unwrap();
                 insert(&conn, link.to_str(), 0)
             })
             .collect();

@@ -907,7 +907,10 @@ mod tests {
         let wav_path = tmp.path().join("real.wav");
         std::fs::write(&wav_path, create_minimal_wav()).unwrap();
         let link_path = tmp.path().join("link.wav");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&wav_path, &link_path).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&wav_path, &link_path).unwrap();
 
         let result = walk_audio_files(tmp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);

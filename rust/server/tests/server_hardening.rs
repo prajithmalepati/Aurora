@@ -72,7 +72,10 @@ async fn stream_refuses_mp3_symlink_to_non_audio_target() {
     let target = d.path().join("id_ed25519");
     std::fs::write(&target, b"private key").unwrap();
     let link = d.path().join("evil.mp3");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&target, &link).unwrap();
     insert_song(&state, 1, link.to_str().unwrap()).await;
     let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
