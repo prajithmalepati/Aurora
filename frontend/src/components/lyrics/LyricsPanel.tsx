@@ -146,7 +146,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
           <motion.div
             className="fixed right-0 top-0 bottom-0 z-50 w-[380px] max-w-[90vw] flex flex-col"
             style={{
-              background: "var(--aurora-surface)",
+              background: "var(--aurora-surface-2)",
               boxShadow: "-8px 0 30px rgba(0,0,0,0.5)",
               borderLeft: "1px solid var(--aurora-rim)",
             }}

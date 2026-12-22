@@ -223,6 +223,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const reorderQueue = usePlayerStore((state) => state.reorderQueue)
   const clearQueue = usePlayerStore((state) => state.clearQueue)
   const playSong = usePlayerStore((state) => state.playSong)
+  const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
 
@@ -254,10 +255,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
     [reorderQueue]
   )
 
-  const handleSongClick = (song: Song) => {
-    playSong(song, queue)
-  }
-
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -276,7 +273,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
           <motion.div
             className="fixed right-0 top-0 bottom-0 z-50 w-[380px] max-w-[90vw] flex flex-col"
             style={{
-              background: "var(--aurora-surface)",
+              background: "var(--aurora-surface-2)",
               boxShadow: "-8px 0 30px rgba(0,0,0,0.5)",
               borderLeft: "1px solid var(--aurora-rim)",
             }}
@@ -393,7 +390,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   actualIndex={actualIndex}
                                   displayIndex={i + 1}
                                   queueLength={queue.length}
-                                  onSongClick={() => handleSongClick(song)}
+                                  onSongClick={() => jumpTo(actualIndex)}
                                   onMoveUp={() => {
                                     if (actualIndex > 0) reorderQueue(actualIndex, actualIndex - 1)
                                   }}
