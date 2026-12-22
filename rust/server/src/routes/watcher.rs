@@ -12,6 +12,8 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::{Instant, timeout_at};
 
 use super::envelope;
 use crate::AppState;
@@ -42,11 +44,43 @@ async fn signal_reconfigure(state: &AppState) {
     }
 }
 
+/// How long all folders together may take to answer; a dead network drive hangs.
+const PROBE_LIMIT: Duration = Duration::from_millis(1500);
+
+/// Ask `probe` about every path at once; no answer within `limit` is a no.
+async fn probe_all(
+    paths: Vec<String>,
+    limit: Duration,
+    probe: impl Fn(&str) -> bool + Copy + Send + 'static,
+) -> Vec<bool> {
+    let deadline = Instant::now() + limit;
+    let tasks: Vec<_> = paths
+        .into_iter()
+        .map(|path| tokio::task::spawn_blocking(move || probe(&path)))
+        .collect();
+    let mut answers = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        answers.push(matches!(timeout_at(deadline, task).await, Ok(Ok(true))));
+    }
+    answers
+}
+
 /// GET /api/watch — list all watched folders.
 pub async fn list_watched_folders(State(state): State<Arc<AppState>>) -> Response {
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::list_watched_folders(&conn) {
-        Ok(data) => envelope::ok(Value::Array(data), "ok").into_response(),
+    // the lock is let go before the disk is asked
+    let listed = aurora_core::db::queries::list_watched_folders(&*state.conn.lock().await);
+    match listed {
+        Ok(mut data) => {
+            let paths = data
+                .iter()
+                .map(|f| f["folder_path"].as_str().unwrap_or_default().to_string())
+                .collect();
+            let readable = probe_all(paths, PROBE_LIMIT, |p| std::fs::read_dir(p).is_ok()).await;
+            for (folder, exists) in data.iter_mut().zip(readable) {
+                folder["exists"] = exists.into();
+            }
+            envelope::ok(Value::Array(data), "ok").into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"detail": e.to_string()})),
@@ -240,5 +274,27 @@ pub async fn trigger_scan(
             Json(serde_json::json!({"detail": e.to_string()})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn folders_that_do_not_answer_in_time_share_one_wait_and_are_a_no() {
+        let paths = ["hung", "here", "hung"].map(String::from).to_vec();
+        let started = std::time::Instant::now();
+
+        let answers = probe_all(paths, Duration::from_millis(100), |path| {
+            if path == "hung" {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            true
+        })
+        .await;
+
+        assert_eq!(answers, [false, true, false]);
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 }
