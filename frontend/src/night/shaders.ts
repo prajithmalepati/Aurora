@@ -6,12 +6,12 @@ float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return te
 `
 export const LIGHT = `
 uniform float uT,uAmb,uAur,uTorch,uBass,uLoud,uRing,uR;
-uniform vec2 uCur,uRingP,uKeyP[2]; uniform vec3 uKeyC[2],uPal[5],uHor; uniform float uKeyI[2];
+uniform vec3 uPulse; uniform vec2 uCur,uRingP,uKeyP[2]; uniform vec3 uKeyC[2],uPal[5],uHor; uniform float uKeyI[2];
 vec3 pal(float u){u=fract(u)*5.;int i=int(u);return mix(uPal[i],uPal[(i+1)%5],smoothstep(.15,.85,fract(u)));}
 vec3 keyLight(vec2 w){ vec3 L=vec3(0);
   for(int k=0;k<2;k++){vec2 d=w-uKeyP[k];float q=dot(d,d)/(uR*uR);L+=uKeyC[k]*uKeyI[k]*(1./(1.+q*2.2)*exp(-q*.10));}
   return L; }
-float ringAt(vec2 w){ if(uRing<0.) return 0.; float d=length(w-uRingP),r=uRing*1700.; float q=(d-r)/(90.+uRing*120.); return exp(-q*q)*exp(-uRing*2.6); }
+float ringAt(vec2 w){ if(uRing<0.) return 0.; float d=length(w-uRingP),r=uRing*1700.; float q=(d-r)/((90.+uRing*120.)*uPulse.y); return uPulse.x*exp(-q*q)*exp(-uRing*uPulse.z); }
 vec3 aurLight(vec2 w){ float a=smoothstep(.40,.85,ns(w*vec2(.0013,.0026)+vec2(uT*.03,-uT*.02))); return pal(.1+.9*ns(w*vec2(.0009,.0016)+vec2(9.+uT*.012,3.)))*a*(.30+uLoud*.9); }
 `
 export const CAM = `

@@ -208,6 +208,12 @@ const MIP_EVERY = 100
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
 
+/** The ring of light that leaves a song's cover when it starts: how bright, how wide, how fast it dies and after how
+ *  many seconds it is gone. "strong" is the prototype's. */
+const PULSES = {
+  soft: { gain: 0.4, width: 0.6, decay: 4.5, life: 0.9 },
+  strong: { gain: 1, width: 1, decay: 2.6, life: 1.5 },
+}
 /** pictures the floor waits for while others are still loading */
 const FLOOR_AT_LEAST = 64
 /** places around the current song that are drawn standing */
@@ -956,6 +962,7 @@ export class Scene {
     const tint = mix3(k0.i ? k0.c : k1.c, k1.c, clamp(this.fade.v))
 
     let moving = false
+    const pulse = PULSES.soft
     const ease = 1 - Math.exp(-dt / 0.45)
     this.pal = this.pal.map((c, i) => mix3(c, current.palette.pal[i], ease))
     const far = (c: RGB, i: number) => {
@@ -965,7 +972,7 @@ export class Scene {
     if (this.pal.some(far)) moving = true
     if (this.ring >= 0) {
       this.ring += dt
-      if (this.ring > 1.5) this.ring = -1
+      if (this.ring > pulse.life) this.ring = -1
       moving = true
     }
     const amp = (0.3 + this.loud * 0.34 + this.bass * 0.95) * lerp(0.35, 1, this.power.v) * this.show.v
@@ -1022,6 +1029,7 @@ export class Scene {
         uBass: this.bass,
         uLoud: this.loud,
         uRing: this.ring,
+        uPulse: [pulse.gain, pulse.width, pulse.decay],
         uR: lerp(lerp(215, 330, dk), 760, np),
         uCur: [this.cursor[0], this.cursor[1] + this.scroll],
         uRingP: this.ringP,

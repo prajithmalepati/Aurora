@@ -241,6 +241,19 @@ describe("Scene", () => {
     expect(w.drawn.filter((f) => f.u.uNP > 0.3).every((f) => f.u.uHaze === 1)).toBe(true)
   })
 
+  it("sends a soft, short pulse from a new song", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const from = w.drawn.length
+    w.scene.setSong(queue, 1)
+    await w.run(2)
+    const ringing = w.drawn.slice(from).filter((f) => (f.u.uRing as number) >= 0)
+    expect(ringing[0].u.uPulse).toEqual([0.4, 0.6, 4.5])
+    expect(Math.max(...ringing.map((f) => f.u.uRing as number))).toBeLessThanOrEqual(0.9)
+    expect(w.last().u.uRing).toBe(-1)
+  })
+
   it("does not deal the floor from the first few pictures while the rest are on the way", async () => {
     const w = world()
     w.host.loadCover = () => new Promise(() => {})
