@@ -20,7 +20,7 @@ import { ScrobblingSection } from "@/components/settings/ScrobblingSection"
 import { LyricsSection } from "@/components/settings/LyricsSection"
 import { TagPortabilitySection } from "@/components/settings/TagPortabilitySection"
 import { usePlaylistStore } from "@/stores/playlistStore"
-import { FolderSearch, Music, Upload } from "lucide-react"
+import { FolderSearch, Music, Upload, Ellipsis } from "lucide-react"
 
 export function SettingsView() {
   const crossfadeEnabled = useSettingsStore((s) => s.crossfadeEnabled)
@@ -359,7 +359,7 @@ export function SettingsView() {
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group disabled:opacity-50"
         >
           {importLoading ? (
-            <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent text-[var(--text-2)]" />
+            <Ellipsis className="h-5 w-5 text-[var(--text-2)]" />
           ) : (
             <Upload className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
           )}

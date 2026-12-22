@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react"
 import { useAddonStore } from "@/stores/addonStore"
 import type { Addon } from "@/types"
-import { Plus, Trash2, Cloud, AlertCircle } from "lucide-react"
+import { Plus, Trash2, Cloud, AlertCircle, Ellipsis } from "lucide-react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -84,7 +84,7 @@ export function SourcesSection({ className, embedded }: SourcesSectionProps) {
               }}
             >
               {adding ? (
-                <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent" />
+                <Ellipsis className="h-3.5 w-3.5" />
               ) : (
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               )}
@@ -189,7 +189,7 @@ export function SourcesSection({ className, embedded }: SourcesSectionProps) {
             }}
           >
             {adding ? (
-              <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent" />
+              <Ellipsis className="h-3.5 w-3.5" />
             ) : (
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             )}

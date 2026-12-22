@@ -261,9 +261,7 @@ function App() {
     return (
       <AnimatePresence mode="wait">
         <Suspense fallback={
-          <div className="flex items-center justify-center h-64">
-            <div className="w-6 h-6 border-2 border-[var(--night-lit)] border-t-transparent rounded-full animate-spin" />
-          </div>
+          <div className="h-64" />
         }>
           <motion.div
             key={viewKey(view)}
