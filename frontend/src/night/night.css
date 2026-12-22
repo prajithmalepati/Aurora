@@ -380,6 +380,7 @@
   border-radius: 21px;
   font-weight: 600;
   /* stands on the brightest part of the sky */
+  background: rgb(14 17 26 / 0.5);
   text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
   opacity: 0;
   transition:
@@ -750,15 +751,15 @@ body:has([data-stuck]) .night-dusk::before { opacity: 1; }
 .sky-lines button, .sky-words p {
   display: block; width: 100%; padding: 9px 0; text-align: left; white-space: pre-line; cursor: pointer;
   font-size: clamp(24px, 3.9vh, 38px); line-height: 1.22; font-weight: 660; letter-spacing: -0.022em; text-wrap: balance;
-  color: rgb(245 245 247 / 0.56); transition: color 0.35s ease;
+  color: rgb(245 245 247 / 0.68); transition: color 0.35s ease;
 }
 .sky-words { height: 100%; display: grid; align-items: center; }
 .sky-words[data-words] { overflow-y: auto; display: block; padding: 24vh 0; overscroll-behavior: contain; scrollbar-width: none; outline: 0; }
 .sky-words p { color: rgb(245 245 247 / 0.66); cursor: default; animation: words-in 0.3s 0.25s backwards; }
 .sky-words[data-words] p { font-size: clamp(20px, 2.9vh, 28px); line-height: 1.5; font-weight: 560; letter-spacing: -0.012em; color: rgb(245 245 247 / 0.86); }
 @keyframes words-in { from { opacity: 0; } }
-.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.62); }
+.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.74); }
 .sky-lines button[aria-current] { color: #fff; }
-.sky-lines button:hover { color: rgb(245 245 247 / 0.85); }
+.sky-lines button:hover { color: rgb(245 245 247 / 0.88); }
 .album-cover { border-radius: 14px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 28px rgb(0 0 0 / 0.35); }
 @supports (corner-shape: squircle) { .album-cover { border-radius: 22px; corner-shape: squircle; } }

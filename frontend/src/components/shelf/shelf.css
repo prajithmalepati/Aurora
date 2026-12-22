@@ -141,3 +141,12 @@
     overflow: hidden;
   }
 }
+/* the horizon behind the side bar is the brightest part of the sky */
+[data-shelf] .night-sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, rgb(8 10 16 / 0.5) 45%, rgb(8 10 16 / 0.32) 70%, transparent);
+  pointer-events: none;
+}
