@@ -194,6 +194,9 @@ interface HeroLayer {
   at: number
 }
 
+/** A library that grows an album at a time must not rebuild the renderer each time. */
+const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
+
 const DARK: RGB = [0, 0, 0]
 const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
 const FIELD_COLS = 24
@@ -314,7 +317,7 @@ export class Scene {
     this.byId = new Map(this.sleeves.map((e) => [e.cover.id, e]))
     if (this.hover && !this.byId.has(this.hover.cover.id)) this.hover = null
     this.press = null
-    if (!this.capacity || covers.length > this.capacity) this.makeRoom(Math.max(1, covers.length))
+    if (!this.capacity || covers.length > this.capacity) this.makeRoom(roomFor(covers.length))
     this.makeField()
     this.loadAll()
     this.wake()

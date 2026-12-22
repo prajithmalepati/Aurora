@@ -23,6 +23,7 @@ function world(gpu = true) {
   const heroLayers: number[] = []
   const thumbs: number[] = []
   let disposed = 0
+  const capacities: number[] = []
   const scales: number[] = []
   const room: Room = {
     layers: 30,
@@ -40,7 +41,10 @@ function world(gpu = true) {
     cancelFrame: () => (frames = []),
     later: (run, ms) => timers.push({ at: clock + ms, run }),
     cancelLater: () => (timers = []),
-    createRoom: () => (gpu ? room : null),
+    createRoom: (_canvas, count) => {
+      capacities.push(count)
+      return gpu ? room : null
+    },
     loadCover: async () => ({}) as CanvasImageSource,
     picture: () => ({}) as HTMLCanvasElement,
     palette: () => PLACEHOLDER_PALETTE,
@@ -76,11 +80,21 @@ function world(gpu = true) {
     host,
     pending: () => frames.length + timers.length,
     disposals: () => disposed,
+    capacities,
     last: () => drawn[drawn.length - 1],
   }
 }
 
 describe("Scene", () => {
+  it("gives the renderer room for the next 64, so that one more cover does not rebuild it", () => {
+    const w = world()
+    w.scene.setCovers([...covers, { ...covers[0], id: "one more" }])
+    expect(w.capacities).toEqual([64])
+    const many = Array.from({ length: 65 }, (_, i) => ({ ...covers[0], id: `m${i}` }))
+    w.scene.setCovers(many)
+    expect(w.capacities).toEqual([64, 128])
+  })
+
   it("uploads every cover and draws a tile for each one on the wall", async () => {
     const w = world()
     await w.run(1)
