@@ -31,4 +31,10 @@ describe("the groups of Settings", () => {
     const { findSettings } = await import("../setting")
     for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(1)
   })
+
+  it("show each heading of Look and motion once: the sky, the song page, lists", async () => {
+    const look = await rows(async () => (await import("../groups/useLook")).useLook)
+    const headings = look.map((s) => s.section).filter((section, i) => section !== look[i - 1]?.section)
+    expect(headings).toEqual(["The sky", "The song page", "Lists"])
+  })
 })
