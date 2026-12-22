@@ -1,0 +1,128 @@
+/* The seek string. Set --night-lit to the light of the current song. */
+.night-seek {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.night-seek-time {
+  width: 42px;
+  font-size: 13px;
+  color: #d2d4dc;
+  font-variant-numeric: tabular-nums;
+}
+.night-seek-time:first-child {
+  text-align: right;
+}
+.night-seek-bar {
+  position: relative;
+  flex: 1;
+  height: 40px;
+  min-width: 0;
+  --p: 0%;
+  --h: 0%;
+  cursor: pointer;
+  touch-action: none;
+}
+.night-seek-bar[data-disabled] {
+  cursor: default;
+  opacity: 0.4;
+}
+.night-seek-bar input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  pointer-events: none;
+}
+.night-seek-bar:has(input:focus-visible) {
+  outline: 2px solid var(--night-lit, #c3ceff);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+.night-seek-bar canvas {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 48px;
+  margin-top: -24px;
+}
+.night-seek-thumb {
+  position: absolute;
+  left: var(--p);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+  transform: scale(0.72);
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: none;
+}
+.night-seek-bar[data-drag] .night-seek-thumb {
+  transform: scale(1.15);
+}
+.night-seek-bar[data-buffering] .night-seek-thumb {
+  animation: night-buffering 0.9s ease-in-out infinite alternate;
+}
+@keyframes night-buffering {
+  to {
+    opacity: 0.25;
+    box-shadow: 0 0 0 6px rgb(255 255 255 / 0.18);
+  }
+}
+/* where the playlist trim starts and ends */
+.night-seek-notch {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin: -6px -1px;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 0.7);
+  pointer-events: none;
+}
+.night-seek-bubble {
+  position: absolute;
+  left: var(--h);
+  bottom: 100%;
+  transform: translate(-50%, 2px);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: #15171d;
+  color: #f5f5f7;
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.night-seek-bar[data-drag] .night-seek-bubble {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .night-seek-bar:not([data-disabled]):hover .night-seek-thumb {
+    transform: none;
+  }
+  .night-seek-bar[data-drag]:hover .night-seek-thumb {
+    transform: scale(1.15);
+  }
+  .night-seek-bar:not([data-disabled]):hover .night-seek-bubble {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .night-seek-thumb,
+  .night-seek-bubble {
+    transition: none;
+  }
+  .night-seek-bar[data-buffering] .night-seek-thumb {
+    animation: none;
+    opacity: 0.5;
+  }
+}
