@@ -18,7 +18,7 @@ export interface CoverUrls {
 
 export const MAX_COVERS = 600
 
-const coverId = (song: CoverSong) =>
+export const coverId = (song: CoverSong) =>
   song.album ? `album:${song.album_artist || song.artist}\u0000${song.album}` : `song:${song.id}`
 
 /** The base and the token are read now: the server can come back on another port. */
