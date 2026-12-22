@@ -8,10 +8,10 @@ import { libraryChanged } from "@/mix/stale"
 import { useImportStore } from "@/stores/importStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { ApiResponse, FolderNode, FolderTreeResponse, WatchedFolder } from "@/types"
+import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
 import { Action } from "../controls"
 import type { Setting } from "../setting"
-import { ago, commonRoot, songsUnder } from "../folderFacts"
+import { commonRoot, folderFacts, type Watched } from "../folderFacts"
 import { useTagFile } from "../useTagFile"
 
 interface Look {
@@ -52,9 +52,8 @@ const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? pa
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } {
-  const [folders, setFolders] = useState<WatchedFolder[] | null>(null)
+  const [folders, setFolders] = useState<Watched[] | null>(null)
   const [tree, setTree] = useState<FolderNode[]>([])
-  const [gone, setGone] = useState<number[]>([])
   const [looks, setLooks] = useState<Record<number, Look>>({})
   const [choosing, setChoosing] = useState<number | null>(null)
   const [songOpen, setSongOpen] = useState(false)
@@ -66,13 +65,12 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const refresh = useCallback(async () => {
     void api.get<FolderTreeResponse>("/folders").then((r) => setTree(r.data.folders), () => {})
     try {
-      const { data } = await api.get<ApiResponse<WatchedFolder[]>>("/watch")
+      const { data } = await api.get<ApiResponse<Watched[]>>("/watch")
       setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path))))
-      // the server does not say whether a folder is still there; adding one again changes nothing, and fails if it is not
-      const missing = await Promise.all(data.filter((f) => f.is_active).map((f) => api.post("/watch", { path: f.folder_path }).then(() => 0, () => f.id)))
-      setGone(missing.filter(Boolean))
+      return data
     } catch {
       setFolders([])
+      return []
     }
   }, [])
   useEffect(() => {
@@ -114,7 +112,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
-  const remove = async ({ id, folder_path }: WatchedFolder) => {
+  const remove = async ({ id, folder_path }: Watched) => {
     stops.current.get(id)?.abort()
     setFolders((all) => all && all.filter((f) => f.id !== id))
     try {
@@ -130,7 +128,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
-  const chooseAgain = async (old: WatchedFolder, typed?: string) => {
+  const chooseAgain = async (old: Watched, typed?: string) => {
     let path = typed
     if (path === undefined) {
       if (!("__TAURI_INTERNALS__" in window)) return setChoosing(old.id)
@@ -140,9 +138,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     if (!path?.trim() || !(await watch(path.trim()))) return
     setChoosing(null)
     await api.delete(`/watch/${old.id}`).catch(() => {})
-    await refresh()
-    const { data } = await api.get<ApiResponse<WatchedFolder[]>>("/watch")
-    const now = data.find((f) => f.folder_path.replace(/[\\/]$/, "") === path.trim().replace(/[\\/]$/, ""))
+    const now = (await refresh()).find((f) => f.folder_path.replace(/[\\/]$/, "") === path.trim().replace(/[\\/]$/, ""))
     if (now) void lookNow(now.id, now.folder_path)
   }
 
@@ -166,30 +162,29 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   }
 
   const rows: Setting[] = (folders ?? []).map((folder) => {
-    const { id, folder_path: path, last_scan_at } = folder
+    const { id, folder_path: path } = folder
     const step = looks[id]
-    const missing = gone.includes(id)
-    const count = songsUnder(tree, path)
+    const { gone, songs: count, looked } = folderFacts(folder)
     return {
       id: `folder-${id}`,
       group: "folders",
       section: "Your folders",
       name: nameOf(path),
       words: `watch scan rescan refresh import ${path}`,
-      line: missing ? (
-        <><span className="set-warn">Not found.</span> Moved, renamed, or on a disk that is not connected? <span className="set-path">{path}</span></>
+      line: gone ? (
+        <><span className="set-warn">Not found.</span> Moved, renamed, or on a disk that is not connected? Its songs stay. <span className="set-path">{path}</span></>
       ) : step ? (
         <span role="status">{step.total ? `Looking: ${step.done.toLocaleString()} of ${step.total.toLocaleString()} files` : "Looking for files…"}</span>
       ) : (
-        <>{count === null ? "No songs from here yet" : songs(count)}{last_scan_at ? `, looked ${ago(last_scan_at)}` : ". New ones are added by themselves"} <span className="set-path">{path}</span></>
+        <>{count === undefined ? "Looked" : `${count ? songs(count) : "No songs from here yet"}, looked`} {looked} <span className="set-path">{path}</span></>
       ),
       control: (
         <>
-          {missing ? <Action go onClick={() => void chooseAgain(folder)}>Choose again</Action>
+          {gone ? <Action go onClick={() => void chooseAgain(folder)}>Choose again</Action>
             : step ? <Action onClick={() => stops.current.get(id)?.abort()}>Stop</Action>
             : <Action onClick={() => void lookNow(id, path)}>Look now</Action>}
           <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${nameOf(path)}`} title="Remove" onClick={() => void remove(folder)}>
-            <X className="h-4 w-4" strokeWidth={1.75} />
+            <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
         </>
       ),
@@ -205,7 +200,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   })
 
   const all = tree.reduce((n, f) => n + f.song_count, 0)
-  const watched = (folders ?? []).reduce((n, f) => n + (songsUnder(tree, f.folder_path) ?? 0), 0)
+  // without the server's counts nobody can tell which songs lie outside the watched folders
+  const watched = folders?.every((f) => f.song_count !== undefined) ? folders.reduce((n, f) => n + f.song_count!, 0) : all
   const root = commonRoot(tree)
   if (folders && root && all > watched && !folders.some((f) => root.startsWith(f.folder_path))) {
     rows.push({

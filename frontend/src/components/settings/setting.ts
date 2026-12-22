@@ -16,12 +16,25 @@ export interface Setting {
   control?: ReactNode
   /** what a press anywhere on the row does */
   press?: () => void
-  /** given only while the value is not the default */
+  /** given, with `restore`, only while the value is not the default */
   reset?: () => void
+  /** brings back what `reset` took away */
+  restore?: () => void
   /** full width under the row */
   below?: ReactNode
   /** why it has no effect at the moment */
   idle?: string | false
+}
+
+export function differs<T>(value: T, usual: T, set: (value: T) => void): Pick<Setting, "reset" | "restore"> {
+  return value === usual ? {} : { reset: () => set(usual), restore: () => set(value) }
+}
+
+/** Takes every changed setting back to how it came; returns what undoes that. */
+export function resetAll(settings: Setting[]): () => void {
+  const changed = settings.filter((s) => s.reset)
+  for (const s of changed) s.reset!()
+  return () => changed.forEach((s) => s.restore?.())
 }
 
 const plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")

@@ -1,8 +1,8 @@
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
-import { CURVES, fadeAt } from "../fadeCurves"
+import { CURVES, fadeAt } from "@/lib/fadeCurves"
 import { FadePicture } from "../FadePicture"
-import type { Setting } from "../setting"
+import { differs, type Setting } from "../setting"
 
 const LENGTHS: [number, string][] = [[3, "Short"], [5, "Medium"], [8, "Long"], [12, "Very long"]]
 
@@ -20,7 +20,7 @@ export function usePlayback(): Setting[] {
       line: "The end of one song runs into the start of the next. With Next it takes one second.", words: "crossfade transition blend gap gapless mix",
       control: <Switch label="Fade between songs" on={fades} onChange={s.setCrossfadeEnabled} />,
       press: () => s.setCrossfadeEnabled(!fades),
-      reset: fades ? undefined : () => s.setCrossfadeEnabled(true),
+      ...differs(fades, true, s.setCrossfadeEnabled),
       below: fades ? <FadePicture /> : undefined,
     },
     {
@@ -34,25 +34,25 @@ export function usePlayback(): Setting[] {
       ),
       idle: !fades && "Only with “Fade between songs”.",
       control: <Slider label="Length of the fade" value={s.crossfadeDuration} min={1} max={12} text={`${s.crossfadeDuration} s`} onChange={s.setCrossfadeDuration} />,
-      reset: s.crossfadeDuration === 5 ? undefined : () => s.setCrossfadeDuration(5),
+      ...differs(s.crossfadeDuration, 5, s.setCrossfadeDuration),
     },
     {
       id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",
       words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
-      reset: s.continuePlayback ? undefined : () => s.setContinuePlayback(true),
+      ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },
     {
       id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
       line: { off: "Every song as it was made.", track: "Quiet and loud songs sound equally loud.", album: "Albums keep their own quiet and loud songs." }[s.replaygainMode],
       words: "replaygain normalize normalise volume level gain loud quiet track album",
       control: <Choice name="loudness" label="Same loudness" value={s.replaygainMode} onChange={s.setReplaygainMode} options={[["off", "Off"], ["track", "By song"], ["album", "By album"]]} />,
-      reset: s.replaygainMode === "track" ? undefined : () => s.setReplaygainMode("track"),
+      ...differs(s.replaygainMode, "track", s.setReplaygainMode),
     },
     {
       id: "fade-shape", group: "playback", more: true, name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
       words: "crossfade curve linear equal power equalpower overlap lagged",
-      reset: s.crossfadeCurve === "equalpower" ? undefined : () => s.setCrossfadeCurve("equalpower"),
+      ...differs(s.crossfadeCurve, "equalpower", s.setCrossfadeCurve),
       below: (
         <div role="radiogroup" aria-label="Shape of the fade" className="curves">
           {CURVES.map(({ value, name }) => (
@@ -72,7 +72,7 @@ export function usePlayback(): Setting[] {
       id: "trims", group: "playback", more: true, name: "Use your cuts", line: "In playlists, songs start and end where you cut them.", words: "trim trims start end respect",
       control: <Switch label="Use your cuts" on={s.respectTrims} onChange={s.setRespectTrims} />,
       press: () => s.setRespectTrims(!s.respectTrims),
-      reset: s.respectTrims ? undefined : () => s.setRespectTrims(true),
+      ...differs(s.respectTrims, true, s.setRespectTrims),
     },
   ]
   if ("__TAURI_INTERNALS__" in window) {
@@ -80,7 +80,7 @@ export function usePlayback(): Setting[] {
       id: "engine", group: "playback", more: true, name: "Aurora's own sound engine (beta)", line: "Plays FLAC and studio-quality files the usual one cannot.",
       words: "native engine hi-res hires flac web audio", control: <Switch label="Aurora's own sound engine" on={native} onChange={(on) => s.setAudioEngine(on ? "native" : "web")} />,
       press: () => s.setAudioEngine(native ? "web" : "native"),
-      reset: native ? () => s.setAudioEngine("web") : undefined,
+      ...differs(s.audioEngine, "web", s.setAudioEngine),
     })
   }
   return settings

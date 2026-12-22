@@ -3,7 +3,7 @@ import { getBaseUrl, withToken } from "@/lib/api"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import type { Song } from "@/types"
-import { fadeAt } from "./fadeCurves"
+import { fadeAt } from "@/lib/fadeCurves"
 
 /** seconds heard before the fade starts and after it has ended */
 export const AROUND = 3

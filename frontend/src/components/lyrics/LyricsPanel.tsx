@@ -127,7 +127,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
     >
             <div className="flex-1 overflow-y-auto">
               {songId === undefined ? (
-                <EmptyState online={online} onOpenSettings={() => { openSettings("lyrics"); onClose() }} />
+                <EmptyState online={online} onOpenSettings={() => { openSettings("connections"); onClose() }} />
               ) : !current ? (
                 <p className="text-[15px] text-[var(--text-3)] text-center py-20">
                   Looking for lyrics
@@ -143,7 +143,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
                   {lyrics.plain}
                 </pre>
               ) : (
-                <EmptyState online={online} onOpenSettings={() => { openSettings("lyrics"); onClose() }} />
+                <EmptyState online={online} onOpenSettings={() => { openSettings("connections"); onClose() }} />
               )}
             </div>
     </SidePanel>

@@ -1,17 +1,7 @@
-import type { FolderNode } from "@/types"
+import type { FolderNode, WatchedFolder } from "@/types"
 
-const clean = (path: string) => path.replace(/[\\/]+$/, "")
-
-/** How many songs lie in a folder and the folders in it; null when the library has none from there. */
-export function songsUnder(tree: FolderNode[], path: string): number | null {
-  const wanted = clean(path)
-  for (const node of tree) {
-    const here = clean(node.path)
-    if (here === wanted) return node.song_count
-    if (wanted.startsWith(here) && /[\\/]/.test(wanted[here.length] ?? "") && node.subfolders) return songsUnder(node.subfolders, path)
-  }
-  return null
-}
+/** what the server tells beside the folder itself; an older one does not */
+export type Watched = WatchedFolder & { exists?: boolean; song_count?: number }
 
 /** The deepest folder that holds every song. */
 export function commonRoot(tree: FolderNode[]): string | null {
@@ -25,10 +15,15 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [["day", 86400], ["hour",
 
 /** "3 hours ago", "yesterday", or the date when it is more than a month back. */
 export function ago(when: string, now = Date.now()): string {
-  const then = new Date(when)
+  // the database writes UTC without saying so
+  const then = new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(when) ? `${when.replace(" ", "T")}Z` : when)
   const seconds = (then.getTime() - now) / 1000
   if (seconds > -60) return "just now"
   if (seconds < -30 * 86400) return `on ${then.toLocaleDateString()}`
   const [unit, size] = UNITS.find(([, s]) => -seconds >= s)!
   return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(Math.round(seconds / size), unit)
+}
+
+export function folderFacts(folder: Watched, now = Date.now()): { gone: boolean; songs: number | undefined; looked: string } {
+  return { gone: folder.exists === false, songs: folder.song_count, looked: ago(folder.last_scan_at ?? folder.created_at, now) }
 }

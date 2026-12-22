@@ -71,7 +71,7 @@ export function useConnections(): DrawnSetting[] {
         control: (
           <>
             <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
-              <X className="h-4 w-4" strokeWidth={1.75} />
+              <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </button>
             <Switch label={name} on={a.enabled} onChange={(on) => void toggleAddon(a.id, on)} />
           </>
@@ -88,7 +88,7 @@ export function useConnections(): DrawnSetting[] {
         </form>
       ),
     },
-    ...places.map((status): DrawnSetting => ({
+    ...places.filter((status) => status.available).map((status): DrawnSetting => ({
       id: status.provider, group: "connections", section: "What you listened to", name: status.provider === "lastfm" ? "Last.fm" : "ListenBrainz",
       words: "scrobble scrobbling history lastfm listenbrainz account login",
       row: <ScrobbleRow status={status} busy={busy === status.provider} error={errors[status.provider] ?? null} onConnect={connect} onDisconnect={disconnect} />,

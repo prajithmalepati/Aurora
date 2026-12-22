@@ -825,7 +825,41 @@ async function rightClick({ page, lib }) {
   await page.getByRole("button", { name: "Close queue panel" }).click()
 }
 
+/** A press on a row switches it and Reset brings it back, search finds the lyrics, and the song page's words stay there. */
+async function settings({ page, lib }) {
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Playback" }).click()
+  const row = page.locator('[data-setting="continue"]')
+  const keep = row.getByRole("switch")
+  const state = () => keep.getAttribute("aria-checked")
+  if ((await state()) !== "true") await keep.click()
+  await row.locator(".set-line").click()
+  check("settings: a press on the row switches it", (await state()) === "false")
+  const stood = await keep.boundingBox()
+  await row.getByRole("button", { name: "Reset Keep playing" }).click()
+  check("settings: Reset brings it back", (await state()) === "true")
+  check("settings: and the switch never moved", JSON.stringify(await keep.boundingBox()) === JSON.stringify(stood))
+
+  await page.getByRole("searchbox").fill("lyrics")
+  check("settings: search finds “lyrics”", (await page.locator('[data-setting="lyrics-online"]').count()) === 1)
+  await page.getByRole("searchbox").fill("")
+
+  await playQueue(page, [lib.get("len_300s.flac")])
+  const words = page.locator(".sky-lyrics")
+  await page.getByRole("button", { name: "Open Now Playing" }).click()
+  await sleep(900)
+  await page.getByRole("button", { name: "Open lyrics" }).click()
+  await sleep(600)
+  check("settings: lyrics open on the song page", !(await words.evaluate((el) => el.inert)))
+  await page.getByRole("button", { name: "Close Now Playing" }).click()
+  await sleep(900)
+  check("settings: and are closed after leaving it",
+    (await page.locator("[data-side-panel]").count()) === 0 && (await page.getByRole("button", { name: "Open lyrics" }).getAttribute("aria-expanded")) === "false")
+}
+
 const SCENARIOS = {
+  "settings": settings,
   "song-menu": menuTargets,
   "right-click": rightClick,
   "panel-room": panelRoom,

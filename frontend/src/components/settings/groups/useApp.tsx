@@ -9,7 +9,7 @@ import { checkForUpdates } from "@/lib/updater"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { Action } from "../controls"
-import type { Setting } from "../setting"
+import { differs, type Setting } from "../setting"
 
 const REPO = "https://github.com/prajithmalepati/Aurora"
 const windows = /Win/.test(navigator.platform)
@@ -44,7 +44,7 @@ function useFacts() {
 const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`), () => toast.error("Copying is not allowed here"))
 
 export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
-  const { zoomLevel, zoomIn, zoomOut, zoomReset } = useSettingsStore()
+  const { zoomLevel, zoomIn, zoomOut, setZoomLevel } = useSettingsStore()
   const { status, availableVersion, install } = useUpdateStore()
   const { version, health } = useFacts()
   const [keysOpen, setKeysOpen] = useState(false)
@@ -73,7 +73,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
 
   const link = (id: string, name: string, line: string, words: string, href: string): Setting => ({
     id, group: "app", section: "Help", name, line, words, press: () => window.open(href, "_blank", "noopener"),
-    control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-4 w-4" strokeWidth={1.75} /></a>,
+    control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></a>,
   })
 
   return {
@@ -94,7 +94,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
             <button type="button" onClick={zoomIn} disabled={zoomLevel >= 130} aria-label="Bigger">+</button>
           </div>
         ),
-        reset: zoomLevel === 100 ? undefined : zoomReset,
+        ...differs(zoomLevel, 100, setZoomLevel),
       },
       {
         id: "keys", group: "app", section: "Help", name: "Keyboard shortcuts", line: "Press ? anywhere to see them.", words: "keys hotkeys shortcut keyboard help",

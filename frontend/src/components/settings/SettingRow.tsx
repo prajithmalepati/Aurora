@@ -17,16 +17,18 @@ export function SettingRow({ setting }: { setting: Setting }) {
     >
       <div className="set-text">
         {/* a row that opens something, and has no control of its own, is a button by its name */}
-        {press && !control ? <button type="button" className="set-name" onClick={press}>{name}</button> : <p className="set-name">{name}</p>}
+        <div className="set-head">
+          {press && !control ? <button type="button" className="set-name" onClick={press}>{name}</button> : <p className="set-name">{name}</p>}
+          {reset && (
+            <button type="button" className="set-reset" onClick={reset} aria-label={`Reset ${name}`} inert={!!idle}>
+              Reset
+            </button>
+          )}
+        </div>
         {(idle || line) && <div className="set-line">{idle || line}</div>}
       </div>
       <div className="set-side" inert={!!idle}>
-        {reset && (
-          <button type="button" className="set-reset" onClick={reset} aria-label={`Reset ${name}`}>
-            Reset
-          </button>
-        )}
-        {control ?? (press && <ChevronRight className="h-4 w-4 text-[var(--text-3)]" strokeWidth={1.75} aria-hidden="true" />)}
+        {control ?? (press && <ChevronRight className="h-[18px] w-[18px] text-[var(--text-3)]" strokeWidth={1.75} aria-hidden="true" />)}
       </div>
       {below && <div className="set-below" inert={!!idle}>{below}</div>}
     </div>

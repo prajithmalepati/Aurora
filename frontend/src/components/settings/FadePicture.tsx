@@ -8,7 +8,7 @@ import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore, type CrossfadeCurve } from "@/stores/settingsStore"
 import type { Song } from "@/types"
 import { AROUND, listen } from "./fadePreview"
-import { fadeAt } from "./fadeCurves"
+import { fadeAt } from "@/lib/fadeCurves"
 
 const W = 496
 const H = 112

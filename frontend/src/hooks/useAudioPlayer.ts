@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from "react"
+import { fadeAt } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -416,8 +417,9 @@ export function useAudioPlayer() {
                     usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
                     const eqInterval = setInterval(() => {
                       const t = Math.min(1, (performance.now() - startEq) / fadeDurationMs)
-                      newEngine.setVolume(Math.sin(t * Math.PI / 2) * resolveVolume())
-                      if (oldEngine.isPlaying()) oldEngine.setVolume(Math.cos(t * Math.PI / 2) * prevVol)
+                      const [out, into] = fadeAt('equalpower', t)
+                      newEngine.setVolume(into * resolveVolume())
+                      if (oldEngine.isPlaying()) oldEngine.setVolume(out * prevVol)
                       if (t >= 1) {
                         clearInterval(eqInterval)
                         xfadeIntervalRef.current = null
@@ -917,7 +919,7 @@ export function useAudioPlayer() {
           } else if (curve === 'equalpower') {
             engine.setVolume(0)
             engine.play()
-            // Equal Power: cosine curve for constant-power transition
+            // Equal Power: the curve the Settings page draws
             const prevVol = outgoing.getVolume()
             const startTime = performance.now()
             usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined)
@@ -925,12 +927,10 @@ export function useAudioPlayer() {
             const equalPowerInterval = setInterval(() => {
               const elapsed = performance.now() - startTime
               const t = Math.min(1, elapsed / fadeDurationMs)
-              // Cosine curves: sin² + cos² = 1 → constant power
               // Live target: a volume change during the fade must stick
-              const fadeInVol = Math.sin(t * Math.PI / 2) * resolveVolume()
-              const fadeOutVol = Math.cos(t * Math.PI / 2) * prevVol
-              engine.setVolume(fadeInVol)
-              if (outgoing.isPlaying()) outgoing.setVolume(fadeOutVol)
+              const [out, into] = fadeAt('equalpower', t)
+              engine.setVolume(into * resolveVolume())
+              if (outgoing.isPlaying()) outgoing.setVolume(out * prevVol)
               if (t >= 1) {
                 clearInterval(equalPowerInterval)
                 xfadeIntervalRef.current = null

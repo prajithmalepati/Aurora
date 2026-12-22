@@ -14,10 +14,10 @@
   font: 500 12px/20px var(--font-sans, inherit);
   color: var(--text-2);
 }
-.set-search button { color: var(--text-2); cursor: pointer; }
+.set-search button { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; color: var(--text-2); cursor: pointer; }
 .set-search button:hover { color: var(--text); }
 
-/* ---------- the six groups ---------- */
+/* ---------- the groups ---------- */
 .set-groups {
   position: sticky;
   top: 24px;
@@ -41,11 +41,10 @@
 .set-groups i { width: 7px; height: 7px; border-radius: 50%; background: var(--night-lit); }
 
 /* ---------- a group ---------- */
-.set-column { margin-top: 30px; }
+.set-column { margin-top: 26px; }
 .set-group { animation: set-in 0.16s ease-out; }
 @keyframes set-in { from { opacity: 0; } }
-.set-group > h2 { font-size: 22px; line-height: 28px; font-weight: 660; letter-spacing: -0.018em; }
-.set-group > h2 + p { margin-top: 2px; color: var(--text-2); }
+.set-group > h2 + p { line-height: 40px; color: var(--text-2); }
 .set-section {
   display: block;
   margin: 30px 0 6px;
@@ -57,7 +56,9 @@
 .set-goto { cursor: pointer; }
 .set-goto:hover { color: var(--text); }
 .set-count { color: var(--text-2); }
-.set-group > h2 + p + .set-row { margin-top: 14px; }
+.set-group > h2 + p + .set-row { margin-top: 8px; }
+.set-group > h2 + p + .set-section { margin-top: 10px; }
+.set-all { margin-top: 22px; }
 
 /* ---------- one setting ---------- */
 .set-row {
@@ -82,15 +83,17 @@
 .set-value[data-warn] { color: var(--danger); }
 .set-side { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 36px; }
 .set-side > .btn-icon:last-child { margin-right: -10px; }
+.set-head { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+/* a target of 36 px that does not make the line it stands in any higher */
 .set-reset {
-  height: 32px;
+  height: 36px;
+  margin: -8px 0;
   padding: 0 10px;
   border-radius: 10px;
   font-size: 13px;
   color: var(--text-2);
   cursor: pointer;
 }
-.set-reset:last-child { margin-right: -10px; }
 .set-reset:hover { color: var(--text); background: var(--fill); }
 .set-below { grid-column: 1 / -1; margin-top: 12px; cursor: default; }
 
@@ -113,15 +116,15 @@
 .set-rest { animation: set-in 0.18s ease-out; }
 
 /* ---------- controls ---------- */
-.set-choice { display: flex; padding: 3px; border-radius: 18px; background: var(--fill); }
+.set-choice { display: flex; padding: 2px; border-radius: 20px; background: var(--fill); }
 .set-choice input, .sky input, .curves input { position: absolute; opacity: 0; pointer-events: none; }
 .set-choice span {
   display: grid;
   place-items: center;
-  height: 30px;
+  height: 36px;
   min-width: 56px;
   padding: 0 14px;
-  border-radius: 15px;
+  border-radius: 18px;
   font-size: 13px;
   font-weight: 540;
   color: var(--text-2);
@@ -135,7 +138,14 @@
   outline-offset: 2px;
 }
 .set-slider { display: flex; align-items: center; gap: 14px; }
-.set-slider .range { width: 196px; }
+.set-slider .range {
+  width: 196px;
+  height: 36px;
+  /* the line stays 4 px, what takes the pointer is as high as a button */
+  background:
+    linear-gradient(var(--night-lit), var(--night-lit)) left / var(--pct) 4px no-repeat,
+    linear-gradient(var(--fill-2), var(--fill-2)) center / 100% 4px no-repeat;
+}
 .settings .range:focus-visible { outline: none; }
 .settings .range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--night-lit); outline-offset: 2px; }
 .settings .range:focus-visible::-moz-range-thumb { outline: 2px solid var(--night-lit); outline-offset: 2px; }
@@ -149,7 +159,7 @@
 .set-form .field { flex: 1; width: auto; min-width: 180px; min-height: 36px; font-size: 14px; }
 .set-form .set-warn { flex-basis: 100%; font-size: 13px; }
 .set-marks { display: flex; gap: 2px; margin-left: -8px; }
-.set-marks button { height: 26px; padding: 0 8px; border-radius: 8px; color: var(--text-2); cursor: pointer; }
+.set-marks button { height: 36px; margin-bottom: -6px; padding: 0 8px; border-radius: 8px; color: var(--text-2); cursor: pointer; }
 .set-marks button:hover { color: var(--text); background: var(--fill); }
 .set-marks button[aria-pressed="true"] { color: var(--night-lit); font-weight: 600; }
 .set-progress { height: 3px; margin-top: 10px; border-radius: 2px; overflow: hidden; background: var(--fill); }
@@ -183,8 +193,15 @@
 
 /* ---------- the fade: two songs ---------- */
 .fade {
-  --a: oklch(from var(--from) 0.76 max(c, 0.09) h);
-  --b: oklch(from var(--to) 0.8 max(c, 0.09) h);
+  --a: var(--from);
+  --b: var(--to);
+}
+/* lifts dull cover colours where the engine can; where it cannot, they are shown as they are */
+@supports (color: oklch(from red l c h)) {
+  .fade {
+    --a: oklch(from var(--from) 0.76 max(c, 0.09) h);
+    --b: oklch(from var(--to) 0.8 max(c, 0.09) h);
+  }
 }
 .fade-field { display: grid; grid-template-columns: 112px minmax(0, 1fr) 112px; height: 112px; }
 .fade-time { position: relative; }
