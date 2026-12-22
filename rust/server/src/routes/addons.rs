@@ -413,7 +413,7 @@ fn check_circuit(fail_count: i64, last_fail_at: Option<&str>) -> bool {
 // ── Manifest Validation ───────────────────────────────────────────────
 
 fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
-    let required = ["id", "name", "version", "resources", "types"];
+    let required = ["id", "name", "version", "resources"];
     let missing: Vec<_> = required.iter().filter(|f| data.get(**f).is_none()).collect();
     if !missing.is_empty() {
         let fields: Vec<_> = missing.iter().map(|s| s.to_string()).collect();
@@ -424,7 +424,9 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
     }
 
     let valid_types = ["track", "album", "artist", "playlist"];
-    if let Some(types) = data["types"].as_array() {
+    // Optional in the Eclipse format; a manifest without it offers tracks.
+    let default_types = serde_json::json!(["track"]);
+    if let Some(types) = data.get("types").unwrap_or(&default_types).as_array() {
         let invalid: Vec<_> = types
             .iter()
             .filter_map(|t| t.as_str())
@@ -1265,5 +1267,13 @@ mod tests {
         let u = url::Url::parse(&format!("https://h.example{}", upstream_stream_path("../x?y").unwrap())).unwrap();
         assert_eq!(u.path(), "/stream/..%2Fx%3Fy");
         assert_eq!(u.query(), None);
+    }
+
+    #[test]
+    fn manifest_without_types_is_accepted() {
+        let mut m = serde_json::json!({"id": "a", "name": "A", "version": "1", "resources": ["search"]});
+        assert_eq!(validate_manifest(&m), Ok(()));
+        m["types"] = serde_json::json!(["video"]);
+        assert_eq!(validate_manifest(&m).unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
