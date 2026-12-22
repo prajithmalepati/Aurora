@@ -1,3 +1,5 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
+import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import type { PlaylistSong, PlaylistDetail as PlaylistDetailType } from "@/types"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -5,7 +7,6 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { albumGradient } from "@/lib/albumGradient"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
@@ -152,26 +153,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
-  // Fallback: procedural gradient from playlist identity
-  const fallbackGlow = useMemo(
-    () => albumGradient(activePlaylist?.songs[0]?.id?.toString() ?? activePlaylist?.name ?? `playlist-${playlistId}`).glow,
-    [activePlaylist?.songs, activePlaylist?.name, playlistId]
-  )
-
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
   const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
 
-  // Procedural fallback color (no cover image)
-  const heroGlow = fallbackGlow
-
-  // Neutral dark gradient for the hero tile — no teal/violet bias.
-  // If the playlist has a custom accent colour we let a whisper of it through.
-  const heroTileGradient = useMemo(() => {
-    const accent = activePlaylist?.color
-    return accent
-      ? `linear-gradient(135deg, ${accent}22 0%, var(--panel) 100%)`
-      : "linear-gradient(135deg, var(--panel) 0%, var(--panel) 100%)"
-  }, [activePlaylist?.color])
+  // The tile without a picture: flat, with a little of the colour the user gave the playlist
+  const heroTileColor = activePlaylist?.color
+    ? `color-mix(in oklab, ${activePlaylist.color} 30%, var(--panel))`
+    : "var(--panel)"
 
   const totalDuration = useMemo(() => {
     if (!activePlaylist) return 0
@@ -418,18 +406,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     return `${mins} min`
   }
 
-  const heroGlowBackdrop = (
-    <div
-      className="absolute inset-0 pointer-events-none"
-      aria-hidden="true"
-      style={{
-        background: `radial-gradient(ellipse 120% 80% at 50% -20%, ${fallbackGlow} 0%, transparent 72%)`,
-        opacity: 0.4,
-        maskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-        WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-      }}
-    />
-  )
   const heroArtGrid = (
     <div className="grid grid-cols-2 w-full h-full">
       {gridSongs.map((s) => (
@@ -438,62 +414,16 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     </div>
   )
 
+  const playable = buildPlaylistQueue(sortedSongs)
+
   return (
-    <div>
-      {/* ── HERO HEADER ── */}
-      <div className="relative px-4 pt-6 pb-6 sm:px-10 sm:pt-10 sm:pb-8 overflow-hidden shrink-0">
-        {/* Background bleed: zoomed-in blurred cover image, or procedural color fallback */}
-        {heroImage ? (
+    <div className="pb-4">
+      <ViewHeader
+        lead={
           <div
-            className="absolute inset-0 pointer-events-none overflow-hidden"
-            aria-hidden="true"
-            style={{
-              maskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-              WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 40%, transparent 100%)",
-            }}
+            className="relative h-[96px] w-[96px] flex-shrink-0 overflow-hidden rounded-[16px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-3xl"
+            style={{ background: heroImage || showArtGrid ? undefined : heroTileColor }}
           >
-            <CoverImage
-              src={heroImage}
-              alt=""
-              className="absolute"
-              style={{
-                top: "-50%",
-                left: "-10%",
-                width: "120%",
-                height: "200%",
-                objectFit: "cover",
-                filter: "blur(60px) saturate(1.4)",
-                opacity: 0.35,
-              }}
-              fallback={heroGlowBackdrop}
-            />
-            {/* Dark scrim: guarantees text contrast over any image */}
-            <div
-              className="absolute inset-0"
-              style={{
-                background: "linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, rgba(0,0,0,0.3) 50%, rgba(0,0,0,0.8) 100%)",
-              }}
-            />
-          </div>
-        ) : (
-          heroGlowBackdrop
-        )}
-        <div className="relative flex flex-wrap items-end gap-4 sm:gap-7">
-          {/* Hero art tile */}
-          <div
-            className="relative w-[96px] h-[96px] sm:w-[168px] sm:h-[168px] rounded-xl flex-shrink-0 shadow-[inset_0_0_0_1px_var(--hair)] overflow-hidden flex items-center justify-center text-3xl sm:text-5xl"
-            style={{
-              background: heroImage || showArtGrid ? undefined : heroTileGradient,
-            }}
-          >
-            <div
-              className="absolute inset-0 rounded-xl pointer-events-none"
-              style={{
-                boxShadow: heroImage
-                  ? "inset 0 0 0 1px var(--hair), 0 20px 60px -20px rgba(0,0,0,0.6)"
-                  : `0 20px 60px -20px ${heroGlow}, inset 0 0 0 1px var(--hair)`,
-              }}
-            />
             <CoverImage
               src={heroImage}
               alt=""
@@ -502,36 +432,31 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 showArtGrid ? (
                   heroArtGrid
                 ) : (
-                  // Paints its own gradient: the tile behind it has none when an image was expected
-                  <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileGradient }}>
+                  // Paints its own ground: the tile behind it has none when an image was expected
+                  <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
                     {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
                   </div>
                 )
               }
             />
           </div>
-
-          {/* Metadata */}
-          <div className="flex-1 min-w-[180px] pb-2">
-            <p className="text-[13px] font-medium mb-3">Playlist</p>
-            <h1 className="font-display text-[28px] sm:text-[44px] lg:text-[64px] leading-[0.95] text-[var(--text)] truncate">
-              {activePlaylist.name}
-            </h1>
-            <div className="flex items-center gap-2 mt-4 text-[13px] text-[var(--text-2)]">
-              <span className="tabular-nums font-medium">
-                {activePlaylist.songs.length} {activePlaylist.songs.length === 1 ? "song" : "songs"}
-              </span>
-              {totalDuration > 0 && (
-                <>
-                  <span className="text-[var(--text-3)]">·</span>
-                  <span className="tabular-nums">{formatTotal(totalDuration)}</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="flex items-center gap-1 pb-4">
+        }
+        title={activePlaylist.name}
+        count={
+          `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
+          (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")
+        }
+        onPlay={playable.length > 0 ? () => playSong(playable[0], playable, activePlaylist.id) : undefined}
+        onShuffle={
+          playable.length > 0
+            ? () => {
+                const mixed = shuffled(playable)
+                playSong(mixed[0], mixed, activePlaylist.id)
+              }
+            : undefined
+        }
+        actions={
+          <div className="flex items-center gap-1">
             {activePlaylist && (
               <CrossfadeChip playlist={activePlaylist} />
             )}
@@ -539,7 +464,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <PopoverTrigger
                 title="Export playlist"
                 aria-label="Export playlist"
-                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+                className="btn-quiet btn-icon"
               >
                 <Download className="h-4 w-4" />
               </PopoverTrigger>
@@ -566,7 +491,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <PopoverTrigger
                 title="Add song to playlist"
                 aria-label="Add song to playlist"
-                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+                className="btn-quiet btn-icon"
               >
                 <Plus className="h-4 w-4" />
               </PopoverTrigger>
@@ -614,7 +539,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={handleEdit}
               title="Edit playlist"
               aria-label="Edit playlist"
-              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+              className="btn-quiet btn-icon"
             >
               <Pencil className="h-4 w-4" />
             </button>
@@ -622,41 +547,20 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={() => setDeleteDialogOpen(true)}
               title="Delete playlist"
               aria-label="Delete playlist"
-              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-[color,background-color] duration-150"
+              className="btn-quiet btn-icon"
             >
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
-        </div>
-      </div>
+        }
+        search={
+          activePlaylist.songs.length > 0
+            ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search in playlist..." }
+            : undefined
+        }
+      />
 
-      {/* Fade divider before song list */}
-      <div className="aurora-divider-h mx-4 sm:mx-10" />
-
-      {/* ── SONG LIST ── */}
-      <div className="px-6 py-4">
-        {activePlaylist.songs.length > 0 && (
-          <div className="flex items-center gap-2 mb-4">
-            <div
-              className="search-shell relative flex-1 flex items-center rounded-full transition-[box-shadow] duration-200"
-              style={{
-                background: "rgba(255, 255, 255, 0.06)",
-              }}
-            >
-              <Search
-                className="absolute left-4 h-3.5 w-3.5 text-[var(--text-3)] pointer-events-none"
-                strokeWidth={2}
-              />
-              <input
-                type="text"
-                placeholder="Search in playlist..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus-visible:shadow-none"
-              />
-            </div>
-          </div>
-        )}
+      <div className="px-4">
         <SongTable
             columnContext="playlist"
           songs={songsForTable}

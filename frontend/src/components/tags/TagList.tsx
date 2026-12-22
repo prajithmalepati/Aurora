@@ -20,7 +20,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
   const remaining = tags.length - visible.length
 
   return (
-    <div className="flex flex-wrap gap-1 max-w-[200px]">
+    <div className={`flex gap-1 max-w-[200px] ${expanded ? "flex-wrap" : "overflow-hidden"}`}>
       {visible.map((tag) => (
         <TagChip
           key={tag}
@@ -35,7 +35,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
             e.stopPropagation()
             setExpanded(true)
           }}
-          className="chip text-[var(--text-3)] hover:text-[var(--text)] cursor-pointer"
+          className="chip flex-none whitespace-nowrap text-[var(--text-3)] hover:text-[var(--text)] cursor-pointer"
         >
           +{remaining} more
         </button>

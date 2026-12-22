@@ -138,6 +138,13 @@ function Draggable({ when, overlay, children, ...handlers }: DndContextProps & {
   )
 }
 
+/** Moves a menu opened near the bottom up until all of it is on screen. */
+const keepOnScreen = (menu: HTMLDivElement | null) => {
+  if (!menu) return
+  const lowest = window.innerHeight - menu.offsetHeight - 8
+  if (menu.offsetTop > lowest) menu.style.top = `${Math.max(8, lowest)}px`
+}
+
 function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, onResize, columnWidths }: TableHeaderProps) {
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
 
@@ -700,7 +707,7 @@ export function SongTable({
     e.preventDefault()
     e.stopPropagation()
     const x = Math.min(e.clientX, window.innerWidth - 220)
-    const y = Math.min(e.clientY, window.innerHeight - 300)
+    const y = e.clientY
     setContextMenu({ x, y, song, songIndex })
     setContextTagSearch("")
   }, [])
@@ -1192,14 +1199,9 @@ export function SongTable({
             onContextMenu={(e) => { e.preventDefault(); closeContextMenu() }}
           />
           <div
-            className="fixed z-50 min-w-[200px] max-w-[260px] py-1.5 rounded-lg shadow-xl border"
-            style={{
-              left: `${contextMenu.x}px`,
-              top: `${contextMenu.y}px`,
-              background: "var(--panel)",
-              borderColor: "var(--hair)",
-              boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
-            }}
+            ref={keepOnScreen}
+            className="menu fixed z-50 min-w-[200px] max-w-[260px] py-1.5 max-h-[calc(100vh-16px)] overflow-y-auto"
+            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
           >
             {/* Header: selection count */}
             {selectedIds.size > 1 && selectedIds.has(contextMenu.song.id) && (

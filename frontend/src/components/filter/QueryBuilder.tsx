@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useRef, useEffect, useState, useMemo } from "react"
 import { useFilterStore } from "@/stores/filterStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -6,7 +7,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { QueryInput, validateQuery } from "./QueryInput"
 import { AutocompleteDropdown, type SuggestionItem } from "./AutocompleteDropdown"
 import { SongTable } from "@/components/songs/SongTable"
-import { Search, X, Shuffle, Sparkles, SlidersHorizontal, Tag, Bookmark, ChevronLeft } from "lucide-react"
+import { Search, X, SlidersHorizontal, Bookmark, ChevronLeft } from "lucide-react"
 import type { Song } from "@/types"
 import { parseChipStates, isAtomRepresentable } from "@/lib/chipState"
 import { chipClassName } from "./chipClass"
@@ -20,11 +21,8 @@ const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
 
 function BackToCovers() {
   return (
-    <button
-      onClick={showCovers}
-      className="h-8 px-3 mb-3 -ml-3 rounded-full text-[13px] font-semibold inline-flex items-center gap-1 text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-    >
-      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
+    <button onClick={showCovers} className="btn-quiet btn-sm mb-2 -ml-3">
+      <ChevronLeft className="h-4 w-4" strokeWidth={2} />
       Back to covers
     </button>
   )
@@ -100,21 +98,6 @@ export function QueryBuilder() {
     setDropdownIdx(idx)
   }
 
-  // Floating action zone: appears once user scrolls past the query bar
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  const [showFloat, setShowFloat] = useState(false)
-
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el) return
-    const obs = new IntersectionObserver(
-      ([entry]) => setShowFloat(!entry.isIntersecting),
-      { threshold: 0 }
-    )
-    obs.observe(el)
-    return () => obs.disconnect()
-  }, [])
-
   const handlePlaySong = (song: Song) => {
     playSong(song, results)
   }
@@ -127,46 +110,24 @@ export function QueryBuilder() {
   /* ── COMPACT HEADER (quick-tag mode, editor hidden) ─────────────────────── */
   if (isQuickTagView && !quickTagEditorOpen) {
     return (
-      <div className="p-4 sm:px-10 sm:pt-6 max-w-[1400px] mx-auto">
-        <BackToCovers />
-        <div className="flex items-center justify-between mb-5 gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <Tag
-              className="h-[18px] w-[18px] flex-shrink-0"
-              style={{ color: "var(--night-lit)" }}
-              strokeWidth={2}
-            />
-            <span className="view-title text-[var(--text)] truncate">
-              {displayTagName}
-            </span>
-            {!loading && results.length > 0 && (
-              <span className="text-[14px] text-[var(--text-3)] mt-[3px] flex-shrink-0">
-                · {results.length} {results.length === 1 ? "song" : "songs"}
-              </span>
-            )}
-            {loading && (
-              <span className="text-[13px] text-[var(--text-3)] mt-[3px] flex-shrink-0">
-                …
-              </span>
-            )}
-          </div>
-
-          <button
-            onClick={() => setQuickTagEditorOpen(true)}
-            className="h-8 px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 transition-colors duration-150 hover:text-[var(--text)]"
-            style={{
-              background: "var(--fill-soft)",
-              boxShadow: "inset 0 0 0 1px var(--hair)",
-              color: "var(--text-2)",
-            }}
-          >
-            <SlidersHorizontal className="h-3 w-3" strokeWidth={2} />
-            Edit query
-          </button>
-        </div>
+      <div className="pb-4">
+        <ViewHeader
+          above={<BackToCovers />}
+          title={displayTagName}
+          count={loading ? "…" : `${results.length} ${results.length === 1 ? "song" : "songs"}`}
+          onPlay={results.length > 0 ? jamFilter : undefined}
+          onShuffle={results.length > 0 ? shuffleAndJamFilter : undefined}
+          disabled={loading}
+          actions={
+            <button onClick={() => setQuickTagEditorOpen(true)} className="btn-sec">
+              <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
+              Edit query
+            </button>
+          }
+        />
 
         {/* Results */}
-        <div>
+        <div className="px-4">
           {loading ? (
             <SongTable songs={[]} loading={true} showSort={false} columnContext="tags" />
           ) : error ? (
@@ -185,45 +146,36 @@ export function QueryBuilder() {
 
   /* ── FULL QUERY BUILDER (manual mode or after "Edit query") ─────────────── */
   return (
-    <div className="p-4 sm:px-10 sm:pt-6 max-w-[1400px] mx-auto">
-      <BackToCovers />
-      {/* Row 1 — Title + compact action buttons (Search, Shuffle, Clear) */}
-      <div className="flex items-center justify-between mb-4 gap-4">
-        <h1 className="view-title text-[var(--text)]">
-          Mix
-        </h1>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <button
-            onClick={() => { setSearchFired(true); executeFilter() }}
-            disabled={loading}
-            className="mix-btn-search h-8 px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5"
-          >
-            <Search className="h-3 w-3" strokeWidth={2.5} />
-            {loading ? "..." : "Search"}
-          </button>
-          <button
-            onClick={shuffleAndJamFilter}
-            disabled={loading}
-            title="Shuffle & play"
-            aria-label="Shuffle and play"
-            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40"
-            style={{
-              background: "var(--fill-soft)",
-              boxShadow: "inset 0 0 0 1px var(--hair)",
-            }}
-          >
-            <Shuffle className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={clearResults}
-            className="h-8 px-2 text-[13px] font-medium text-[var(--text-3)] hover:text-[var(--text-2)] inline-flex items-center gap-1 transition-colors duration-150"
-          >
-            <X className="h-3 w-3" />
-            Clear
-          </button>
-        </div>
-      </div>
+    <div className="pb-4">
+      <ViewHeader
+        above={<BackToCovers />}
+        title="Mix"
+        count={hasSearched && !error && !loading ? `${results.length} ${results.length === 1 ? "song" : "songs"}` : undefined}
+        onPlay={jamFilter}
+        onShuffle={shuffleAndJamFilter}
+        shuffleLabel="Shuffle and play"
+        disabled={loading || !query.trim()}
+        actions={
+          <>
+            <button onClick={() => { setSearchFired(true); executeFilter() }} disabled={loading} className="btn-sec">
+              <Search className="h-4 w-4" strokeWidth={2} />
+              {loading ? "..." : "Search"}
+            </button>
+            {(editingSmartPlaylist || (query.trim() && !error && results.length > 0)) && (
+              <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !query.trim()} className="btn-sec">
+                <Bookmark className="h-4 w-4" strokeWidth={2} />
+                {editingSmartPlaylist ? "Save changes" : "Save mix"}
+              </button>
+            )}
+            <button onClick={clearResults} className="btn-quiet">
+              <X className="h-4 w-4" />
+              Clear
+            </button>
+          </>
+        }
+      />
 
+      <div className="px-4 md:px-8">
       {/* Row 2 — The Query Bar: input + chip tray in one glass container */}
       <div
         className={`rounded-lg overflow-hidden mix-query-bar ${error ? "mix-query-bar--error" : ""}`}
@@ -363,54 +315,14 @@ export function QueryBuilder() {
         <p className="text-[var(--danger)] text-[13px] px-1 mt-1.5">{error}</p>
       )}
 
-      {/* Row 3 — Primary Jam button + Save affordance (inline, between query bar and results) */}
-      <div className="flex items-center justify-between mt-4 gap-3">
-        {/* Left: editing indicator */}
-        <div className="flex items-center gap-2 min-w-0">
-          {editingSmartPlaylist && (
-            <span className="flex items-center gap-2 text-[13px] text-[var(--text-2)]">
-              <span className="truncate">Editing <strong className="text-[var(--text)]">{editingSmartPlaylist.name}</strong></span>
-              <button
-                onClick={cancelEditing}
-                className="flex-shrink-0 text-[var(--text-3)] hover:text-[var(--text)] transition-colors duration-150"
-                aria-label="Cancel editing"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          )}
-        </div>
-
-        {/* Right: Save + Jam */}
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {(editingSmartPlaylist || (query.trim() && !error && results.length > 0)) && (
-            <button
-              onClick={() => setSaveDialogOpen(true)}
-              disabled={loading || !query.trim()}
-              className="h-8 px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 transition-colors duration-150 hover:text-[var(--text)] disabled:opacity-40"
-              style={{
-                background: "var(--fill-soft)",
-                boxShadow: "inset 0 0 0 1px var(--hair)",
-                color: "var(--text-2)",
-              }}
-            >
-              <Bookmark className="h-3 w-3" strokeWidth={2} />
-              {editingSmartPlaylist ? "Save changes" : "Save mix"}
-            </button>
-          )}
-          <button
-            onClick={jamFilter}
-            disabled={loading || !query.trim()}
-            className="mix-jam-primary"
-          >
-            <Sparkles className="h-[18px] w-[18px]" strokeWidth={2} />
-            <span className="sec-title">Jam</span>
+      {editingSmartPlaylist && (
+        <div className="mt-3 flex items-center gap-2 text-[13px] text-[var(--text-2)]">
+          <span className="truncate">Editing <strong className="text-[var(--text)]">{editingSmartPlaylist.name}</strong></span>
+          <button onClick={cancelEditing} className="btn-quiet btn-icon !h-7 !w-7" aria-label="Cancel editing">
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
-      </div>
-
-      {/* Sentinel — IntersectionObserver watches this to trigger floating zone */}
-      <div ref={sentinelRef} aria-hidden />
+      )}
 
       {/* Results */}
       <div className="mt-5">
@@ -435,36 +347,10 @@ export function QueryBuilder() {
         ) : results.length === 0 ? (
           <MixEmptyState />
         ) : (
-          <>
-            <p className="text-[13px] font-medium mb-3 text-[var(--text-2)]">
-              {results.length} {results.length === 1 ? "song" : "songs"}
-            </p>
             <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} showSort={false} disableInfiniteScroll columnContext="tags" />
-          </>
         )}
       </div>
 
-      {/* Floating action zone — fades in once user scrolls past the query bar */}
-      <div
-        className={`mix-float-zone${showFloat ? " mix-float-zone--visible" : ""}`}
-        aria-hidden={!showFloat}
-      >
-        <button
-          onClick={executeFilter}
-          disabled={loading || !query.trim()}
-          className="mix-float-search"
-        >
-          <Search className="h-3 w-3" strokeWidth={2.5} />
-          {loading ? "…" : "Search"}
-        </button>
-        <button
-          onClick={jamFilter}
-          disabled={loading || !query.trim()}
-          className="mix-float-jam"
-        >
-          <Sparkles className="h-[18px] w-[18px]" strokeWidth={2} />
-          <span className="sec-title">Jam</span>
-        </button>
       </div>
 
       {/* Save Smart Playlist Dialog */}

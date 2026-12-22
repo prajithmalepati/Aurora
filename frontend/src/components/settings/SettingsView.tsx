@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useState, useEffect, useCallback, useRef } from "react"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
@@ -548,19 +549,11 @@ export function SettingsView() {
   )
 
   return (
-    <div className=" w-full max-w-[1280px] mx-auto p-4 sm:p-8 lg:p-10 pb-28">
-      {/* Header */}
-      <div className="mb-6 sm:mb-8">
-        <h1 className="font-display text-[30px] sm:text-[34px] leading-none text-[var(--text)]">
-          Settings
-        </h1>
-        <p className="text-[13px] text-[var(--text-2)] mt-2">
-          Tune playback, sources, library intake, and desktop behavior.
-        </p>
-      </div>
+    <div className="w-full max-w-[1280px] pb-4">
+      <ViewHeader title="Settings" />
 
       {/* 2-column card grid — all sections visible simultaneously */}
-      <div className="grid gap-4 lg:gap-5 xl:gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] items-start">
+      <div className="px-4 md:px-8 grid gap-4 lg:gap-5 xl:gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] items-start">
         {playbackCard}
         {libraryCard}
         {watchCard}

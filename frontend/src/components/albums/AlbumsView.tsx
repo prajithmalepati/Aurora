@@ -1,3 +1,5 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
+import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useCallback } from "react"
 import type { AlbumInfo, AlbumDetail, ApiResponse, Song } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -89,8 +91,8 @@ export function AlbumsView() {
         .then((res) => {
           const playable = res.data.songs.filter(isPlayable)
           if (playable.length > 0) {
-            const shuffled = [...playable].sort(() => Math.random() - 0.5)
-            playSong(shuffled[0], shuffled)
+            const mixed = shuffled(playable)
+            playSong(mixed[0], mixed)
           }
         })
         .catch(() => {})
@@ -113,19 +115,13 @@ export function AlbumsView() {
 
   // Albums grid
   return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1400px] mx-auto">
-      <div className="flex items-center gap-3 mb-6">
-        <Disc3 className="h-5 w-5 text-[var(--night-lit)]" strokeWidth={1.5} />
-        <h1 className="view-title text-[var(--text)]">
-          Albums
-        </h1>
-        {!albumsLoading && (
-          <span className="text-[13px] font-medium text-[var(--text-2)] ml-auto">
-            {albums.length} {albums.length === 1 ? "album" : "albums"}
-          </span>
-        )}
-      </div>
+    <div className="pb-4">
+      <ViewHeader
+        title="Albums"
+        count={albumsLoading ? undefined : `${albums.length} ${albums.length === 1 ? "album" : "albums"}`}
+      />
 
+      <div className="px-4 md:px-8">
       {albumsLoading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {Array.from({ length: 8 }).map((_, i) => (
@@ -162,6 +158,7 @@ export function AlbumsView() {
           )}
         />
       )}
+      </div>
     </div>
   )
 }
@@ -344,51 +341,33 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
   const totalDuration = album.songs.reduce((acc, s) => acc + (s.duration ?? 0), 0)
 
   return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1400px] mx-auto">
-      {/* Header with back button */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-          style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
-        >
-          <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.5} />
-          Albums
-        </button>
-        <div className="flex-1 min-w-0">
-          <h1 className="sec-title text-[var(--text)] truncate">
-            {album.album_name}
-          </h1>
-          <p className="text-[13px] text-[var(--text-2)] mt-1">
+    <div className="pb-4">
+      <ViewHeader
+        above={
+          <button onClick={onBack} className="btn-quiet btn-sm -ml-3 mb-2">
+            <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+            Albums
+          </button>
+        }
+        title={album.album_name}
+        count={
+          <>
             {album.songs.length} {album.songs.length === 1 ? "song" : "songs"}
             {totalDuration > 0 && <> · {formatDuration(totalDuration)}</>}
-          </p>
-        </div>
-        {playable.length > 0 && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onPlaySong(playable[0], playable)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text)] transition-colors duration-150"
-              style={{ background: "var(--night-lit)", color: "var(--on-lit)" }}
-            >
-              <Play className="h-3.5 w-3.5" fill="currentColor" />
-              Play
-            </button>
-            <button
-              onClick={() => {
-                const shuffled = [...playable].sort(() => Math.random() - 0.5)
-                onPlaySong(shuffled[0], shuffled)
-              }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
-            >
-              <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Shuffle
-            </button>
-          </div>
-        )}
-      </div>
+          </>
+        }
+        onPlay={playable.length > 0 ? () => onPlaySong(playable[0], playable) : undefined}
+        onShuffle={
+          playable.length > 0
+            ? () => {
+                const mixed = shuffled(playable)
+                onPlaySong(mixed[0], mixed)
+              }
+            : undefined
+        }
+      />
 
+      <div className="px-4">
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, i) => (
@@ -411,6 +390,7 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
           disableInfiniteScroll
         />
       )}
+      </div>
     </div>
   )
 }

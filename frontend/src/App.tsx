@@ -1,3 +1,6 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
+import { shuffled } from "@/lib/shuffled"
+import { isPlayable } from "@/stores/playerStore"
 import { useEffect, useState, useRef, lazy, Suspense, type ReactNode } from "react"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -17,7 +20,7 @@ import { Toaster } from "sonner"
 import { ToastClickDismiss } from "@/components/ui/ToastClickDismiss"
 import { AnimatePresence, motion } from "motion/react"
 import { WelcomeOverlay, dismissWelcome, isWelcomeDismissed } from "@/components/welcome/WelcomeOverlay"
-import { Search, Shuffle, Cloud, HardDrive } from "lucide-react"
+import { Cloud, HardDrive } from "lucide-react"
 import type { Song } from "@/types"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
 
@@ -154,6 +157,18 @@ function App() {
     playSong(song, songs)
   }
 
+  const playList = (list: Song[]) => {
+    const first = list.find(isPlayable)
+    if (first) playSong(first, list)
+  }
+  const songCount = `${totalCount} ${totalCount === 1 ? "song" : "songs"}`
+  const listHeader = {
+    count: songCount,
+    disabled: songs.length === 0,
+    onPlay: () => playList(songs),
+    onShuffle: () => playList(shuffled(songs)),
+  }
+
   const renderMainContent = () => {
     // Show welcome overlay when library is empty and not yet dismissed
     if (songs.length === 0 && !songsLoading && !isWelcomeDismissed()) {
@@ -164,50 +179,17 @@ function App() {
     if (view.kind === "all-songs") {
       // Server-backed source filter — songs already filtered by API
       content = (
-        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
-          <div className="flex items-center justify-between mb-6">
-            <h1 className="view-title text-[var(--text)]">
-              All Songs
-            </h1>
-            <button
-              onClick={() => {
-                const shuffled = [...songs].sort(() => Math.random() - 0.5)
-                if (shuffled.length > 0) {
-                  usePlayerStore.getState().playSong(shuffled[0], shuffled)
-                }
-              }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
-              aria-label="Shuffle all songs"
-            >
-              <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Shuffle</span>
-            </button>
-            <span className="text-[13px] font-medium text-[var(--text-2)]">
-              {totalCount} {totalCount === 1 ? "song" : "songs"}
-            </span>
-          </div>
-          <div
-            className="search-shell relative flex items-center rounded-full mb-4 transition-[box-shadow] duration-200"
-            style={{
-              background: "rgba(255, 255, 255, 0.06)",
-            }}
-          >
-            <Search
-              className="absolute left-4 h-3.5 w-3.5 text-[var(--text-3)] pointer-events-none"
-              strokeWidth={2}
-            />
-            <input
-              type="text"
-              placeholder="Search titles, artists, albums..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus-visible:shadow-none"
-            />
-          </div>
+        <div className="pb-4">
+          <ViewHeader
+            title="All Songs"
+            {...listHeader}
+            shuffleLabel="Shuffle all songs"
+            search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
+          />
+          <div className="px-4 md:px-4">
           {/* Source filter chips — visible when addons exist or filter is active */}
           {(addons.length > 0 || sourceFilter !== null) && (
-            <div className="flex items-center gap-2 mb-4 flex-wrap">
+            <div className="flex items-center gap-2 px-4 mb-4 flex-wrap">
               <SourceFilterChip
                 label="All Sources"
                 active={sourceFilter === null}
@@ -240,26 +222,22 @@ function App() {
             emptyTitle={searchQuery.trim() ? "No results" : undefined}
             emptyHint={searchQuery.trim() ? `Nothing matches "${searchQuery.trim()}"` : undefined}
           />
+          </div>
         </div>
       )
     } else if (view.kind === "recently-added") {
       content = (
-        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
-          <div className="flex items-center justify-between mb-6">
-            <h1 className="view-title text-[var(--text)]">
-              Recently Added
-            </h1>
-            <span className="text-[13px] font-medium text-[var(--text-2)]">
-              {totalCount} {totalCount === 1 ? "song" : "songs"}
-            </span>
+        <div className="pb-4">
+          <ViewHeader title="Recently Added" {...listHeader} />
+          <div className="px-4">
+            <SongTable
+              songs={songs}
+              loading={songsLoading}
+              error={songsError}
+              onPlay={handlePlaySong}
+              columnContext="all-songs"
+            />
           </div>
-          <SongTable
-            songs={songs}
-            loading={songsLoading}
-            error={songsError}
-            onPlay={handlePlaySong}
-            columnContext="all-songs"
-          />
         </div>
       )
     } else if (view.kind === "history") {
@@ -314,11 +292,7 @@ function App() {
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="mt-2 px-5 py-2 rounded-full text-[13px] font-semibold"
-              style={{
-                background: "var(--night-lit)",
-                color: "var(--on-lit)",
-              }}
+              className="btn-go mt-2"
             >
               Reload App
             </button>
@@ -339,8 +313,8 @@ function App() {
         offset={{ top: 24, right: 24 }}
         toastOptions={{
           style: {
-            background: "rgba(10, 12, 17, 0.95)",
-            border: "1px solid var(--hair-2)",
+            background: "var(--panel)",
+            border: "1px solid var(--hair)",
             color: "var(--text)",
           },
         }}
@@ -382,20 +356,7 @@ interface SourceFilterChipProps {
 
 function SourceFilterChip({ label, icon, active, onClick }: SourceFilterChipProps) {
   return (
-    <button
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-medium transition-all duration-150 ${
-        active
-          ? "text-[var(--text)]"
-          : "text-[var(--text-2)] hover:text-[var(--text)]"
-      }`}
-      style={{
-        background: active ? "rgba(45, 212, 191, 0.12)" : "transparent",
-        border: active
-          ? "1px solid rgba(45, 212, 191, 0.3)"
-          : "1px solid var(--hair)",
-      }}
-    >
+    <button onClick={onClick} aria-pressed={active} className="chip">
       {icon}
       <span>{label}</span>
     </button>

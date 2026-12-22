@@ -21,13 +21,13 @@ export function TagChip({ name, onRemove, onClick }: TagChipProps) {
     <span
       onClick={onClick ? handleClick : undefined}
       title={onClick ? "Filter by this tag" : undefined}
-      className={`chip text-[var(--text-2)] ${
+      className={`chip min-w-0 text-[var(--text-2)] ${
         onClick
           ? "cursor-pointer hover:text-[var(--text)] hover:scale-[1.03]"
           : "cursor-default"
       }`}
     >
-      {name}
+      <span className="max-w-[120px] truncate">{name}</span>
     </span>
   )
 

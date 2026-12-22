@@ -1,3 +1,4 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState } from "react"
 import { ExternalLink, Bug, ClipboardCheck, Download } from "lucide-react"
 import { getBaseUrl } from "@/lib/api"
@@ -251,25 +252,9 @@ export function AboutView() {
   }
 
   return (
-    <div className=" p-4 sm:p-10 max-w-[680px] mx-auto">
-      {/* Header: name + version */}
-      <div className="flex items-end gap-4 mb-2">
-        <span className="text-[20px] font-[680] leading-none tracking-[-0.03em]">Aurora</span>
-        <span
-          className="pb-1 text-[13px] font-medium"
-          style={{ color: "var(--text-3)" }}
-        >
-          v{appVersion || "..."}
-        </span>
-      </div>
-
-      {/* Tagline */}
-      <p
-        className="text-[15px] mb-10 "
-        style={{ color: "var(--text-2)" }}
-      >
-        A beautiful offline music library
-      </p>
+    <div className="max-w-[680px] pb-4">
+      <ViewHeader title="About" count={<>Aurora v{appVersion || "..."} · A beautiful offline music library</>} />
+      <div className="px-4 md:px-8">
 
       {/* ── System card ──────────────────────────────────────── */}
       <Section title="System">
@@ -590,7 +575,7 @@ export function AboutView() {
       </Section>
 
       {/* Footer spacer */}
-      <div className="h-8" />
+      </div>
     </div>
   )
 }

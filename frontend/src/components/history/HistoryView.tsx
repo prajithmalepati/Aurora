@@ -1,3 +1,5 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
+import { shuffled } from "@/lib/shuffled"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { History as HistoryIcon } from "lucide-react"
 import { api } from "@/lib/api"
@@ -77,19 +79,22 @@ export function HistoryView() {
     usePlayerStore.getState().playSong(entry.song, entries.map((e) => e.song))
   }
 
-  return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="view-title text-[var(--text)]">
-          History
-        </h1>
-        {entries.length > 0 && (
-          <span className="text-[13px] font-medium text-[var(--text-2)]">
-            {entries.length}{nextBefore !== null ? "+" : ""} {entries.length === 1 ? "play" : "plays"}
-          </span>
-        )}
-      </div>
+  const shufflePlays = () => {
+    // a song heard five times is still one song
+    const songs = shuffled([...new Map(entries.map((e) => [e.song.id, e.song])).values()])
+    usePlayerStore.getState().playSong(songs[0], songs)
+  }
 
+  return (
+    <div className="pb-4">
+      <ViewHeader
+        title="History"
+        count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : undefined}
+        onPlay={entries.length > 0 ? () => playFrom(entries[0]) : undefined}
+        onShuffle={entries.length > 0 ? shufflePlays : undefined}
+      />
+
+      <div className="px-4 md:px-6">
       {error && entries.length === 0 ? (
         <p className="text-[13px] text-[var(--danger)]">{error}</p>
       ) : entries.length === 0 && !loading ? (
@@ -132,6 +137,7 @@ export function HistoryView() {
           )}
         </div>
       )}
+      </div>
     </div>
   )
 }
