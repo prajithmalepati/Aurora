@@ -88,7 +88,7 @@ export function useConnections(): DrawnSetting[] {
         </form>
       ),
     },
-    ...places.map((status): DrawnSetting => ({
+    ...places.filter((status) => status.available).map((status): DrawnSetting => ({
       id: status.provider, group: "connections", section: "What you listened to", name: status.provider === "lastfm" ? "Last.fm" : "ListenBrainz",
       words: "scrobble scrobbling history lastfm listenbrainz account login",
       row: <ScrobbleRow status={status} busy={busy === status.provider} error={errors[status.provider] ?? null} onConnect={connect} onDisconnect={disconnect} />,

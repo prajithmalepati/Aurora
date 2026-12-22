@@ -38,7 +38,4 @@ describe("ScrobbleRow", () => {
     expect(h).toContain("Reconnect")
     expect(h).toContain("rejected the saved login")
   })
-  it("Last.fm without build credentials", () => {
-    expect(html({ provider: "lastfm", available: false })).toContain("Not available in this build")
-  })
 })
