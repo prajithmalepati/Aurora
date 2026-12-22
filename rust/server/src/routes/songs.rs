@@ -1,4 +1,4 @@
-//! Songs router — ported from backend/app/routers/songs.py.
+//! Songs router — ported from the Python backend.
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};

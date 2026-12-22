@@ -1,4 +1,4 @@
-//! Addons router — ported from backend/app/routers/addons.py (N37).
+//! Addons router — ported from the Python backend.
 //!
 //! CRUD + proxy endpoints for music addon protocol.
 //! SSRF two-layer defense, rate limiter, circuit breaker.

@@ -9,7 +9,6 @@
 | `rust/audio` | The native audio engine |
 | `frontend/` | The window: React, TypeScript, Vite, Tailwind CSS, WebGL |
 | `frontend/src-tauri` | The desktop app (Tauri 2). It starts the server on a free port on `127.0.0.1` with a random token and opens the window |
-| `backend/` | The first version in Python, kept for reference. Not used |
 
 Every `/api` request except `/api/health` must carry the token, as the `X-Aurora-Token` header or `?token=`.
 

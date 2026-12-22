@@ -1,6 +1,5 @@
-//! Schema + migration ladder. Versions 1–5 were ported 1:1 from
-//! backend/app/database.py; from version 6 the Rust ladder is the only one
-//! (the Python backend is a retired reference).
+//! Schema + migration ladder. Versions 1–5 were ported 1:1 from the Python
+//! backend of Aurora 1.0.0 and before (git tag `python-backend`).
 //!
 //! INIT_SQL creates all tables with ALL columns (the final state). It runs on
 //! every open, BEFORE the ladder, so it must never reference a column that an
@@ -15,11 +14,9 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 /// Current schema version — derived from the migration ladder length.
-/// Matches Python's `CURRENT_VERSION = len(MIGRATIONS)`.
 pub const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// INIT_SQL — creates all tables and indexes.
-/// Must match backend/app/database.py INIT_SQL exactly.
 pub const INIT_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -155,13 +152,12 @@ CREATE TABLE IF NOT EXISTS smart_playlist_definitions (
 "#;
 
 /// A single migration step: (version, list of SQL statements).
-/// Matches Python MIGRATIONS exactly.
 struct Migration {
     version: i64,
     stmts: &'static [&'static str],
 }
 
-/// The migration ladder — must match backend/app/database.py MIGRATIONS exactly.
+/// The migration ladder. Libraries of every version are out there: only append.
 const MIGRATIONS: &[Migration] = &[
     // Version 1: base schema columns (added by ALTER for pre-existing DBs)
     Migration {

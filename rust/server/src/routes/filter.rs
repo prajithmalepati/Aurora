@@ -1,4 +1,4 @@
-//! Filter router — ported from backend/app/routers/filter.py.
+//! Filter router — ported from the Python backend.
 
 use axum::extract::State;
 use axum::http::StatusCode;

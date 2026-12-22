@@ -11,7 +11,7 @@
 //! feature) stay in the temporary directory: they get a directory of their own
 //! there, and take a path from the environment only when it lies below it.
 //!
-//! Matches Python `backend/app/paths.py` exactly.
+//! The same folders as those of the Python backend, so an old library is found.
 
 use std::path::{Component, PathBuf};
 use std::sync::LazyLock;

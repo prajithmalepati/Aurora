@@ -1,4 +1,4 @@
-//! Playlists router — ported from backend/app/routers/playlists.rs.
+//! Playlists router — ported from the Python backend.
 //!
 //! 15 endpoints: CRUD, songs in playlist, image, export/import.
 

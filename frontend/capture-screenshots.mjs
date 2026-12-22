@@ -4,7 +4,7 @@
  * Aurora Screenshot Capture Script
  *
  * Prerequisites:
- *   1. Backend running:  cd backend && source venv/bin/activate && python run.py
+ *   1. Server running:   see "Run it" in docs/development.md
  *   2. Frontend running: cd frontend && npm run dev
  *   3. Run:               cd frontend && node capture-screenshots.mjs
  *

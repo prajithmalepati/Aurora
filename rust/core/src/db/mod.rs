@@ -1,6 +1,6 @@
 //! Database connection, schema, and migration ladder.
 //!
-//! Versions 1–5 match backend/app/database.py (the retired Python reference).
+//! Versions 1–5 are those of the Python backend (git tag `python-backend`).
 //! Version 6 is Rust-only: a v6 database is not readable by v2.0.0 or by the
 //! Python backend. Before upgrading a v1–v5 file, `open_and_migrate` writes a
 //! `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if that name is taken), which is

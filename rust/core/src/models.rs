@@ -1,4 +1,4 @@
-//! Row structs mirroring backend/app/models.py.
+//! Row structs mirroring the Python backend.
 //!
 //! Only enough coverage to prove a read through core::db this cycle.
 //! Full model coverage comes with the router ports.

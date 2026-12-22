@@ -1,4 +1,4 @@
-//! Canonical song serializer — ported from backend/app/serializers.py.
+//! Canonical song serializer — ported from the Python backend.
 //!
 //! Every endpoint that returns song data uses these functions.
 //! No HTTP dependencies — pure data transformation.

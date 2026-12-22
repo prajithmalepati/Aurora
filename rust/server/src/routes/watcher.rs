@@ -1,4 +1,4 @@
-//! Watcher router — ported from backend/app/routers/watcher.py.
+//! Watcher router — ported from the Python backend.
 //!
 //! GET /watch — list watched folders.
 //! POST /watch — add folder to watch list.

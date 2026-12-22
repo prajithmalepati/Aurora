@@ -16,7 +16,7 @@ use tower::ServiceExt;
 
 use aurora_server::AppState;
 
-// ── Seed data — must match backend/tests/conftest.py exactly ────────────
+// ── Seed data — the answers in golden/ were recorded with it ────────────
 
 const TS_CREATE: &str = "2025-06-01T12:00:00Z";
 const TS_CREATE_2: &str = "2025-06-01T12:01:00Z";
@@ -128,8 +128,7 @@ fn seed_database(conn: &aurora_core::rusqlite::Connection) {
 
 fn load_golden(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent().unwrap().parent().unwrap()
-        .join("backend/tests/golden").join(format!("{name}.json"));
+        .join("tests/golden").join(format!("{name}.json"));
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("Failed to read {}: {}", path.display(), e));
     serde_json::from_str(&text).unwrap()

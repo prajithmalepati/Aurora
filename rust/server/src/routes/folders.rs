@@ -1,4 +1,4 @@
-//! Folders router — ported from backend/app/routers/folders.rs.
+//! Folders router — ported from the Python backend.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;

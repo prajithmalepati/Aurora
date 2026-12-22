@@ -1,4 +1,4 @@
-//! Scanner router — ported from backend/app/routers/scanner.py.
+//! Scanner router — ported from the Python backend.
 //!
 //! POST /scan — scan folder, import songs.
 //! POST /scan/stream — SSE streaming scan progress.
