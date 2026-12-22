@@ -19,6 +19,8 @@ use crate::AppState;
 #[derive(Deserialize)]
 pub struct WatchFolderRequest {
     pub path: String,
+    /// Whether new folders below get playlists of their own; left as it is if absent.
+    pub folder_playlists: Option<bool>,
 }
 
 /// Build the scan result JSON envelope (shared by trigger_scan paths).
@@ -85,6 +87,10 @@ pub async fn add_watched_folder(
             } else {
                 "Folder reactivated"
             };
+            if let Err(e) = remember_folder_playlists(&conn, id, req.folder_playlists) {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()})))
+                    .into_response();
+            }
             drop(conn);
             signal_reconfigure(&state).await;
             envelope::ok(
@@ -95,6 +101,10 @@ pub async fn add_watched_folder(
         }
         Ok(None) => match aurora_core::db::queries::insert_watched_folder(&conn, &path_str) {
             Ok(id) => {
+                if let Err(e) = remember_folder_playlists(&conn, id, req.folder_playlists) {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()})))
+                        .into_response();
+                }
                 drop(conn);
                 signal_reconfigure(&state).await;
                 envelope::ok(
@@ -114,6 +124,17 @@ pub async fn add_watched_folder(
             Json(serde_json::json!({"detail": e.to_string()})),
         )
             .into_response(),
+    }
+}
+
+fn remember_folder_playlists(
+    conn: &aurora_core::rusqlite::Connection,
+    folder_id: i64,
+    wanted: Option<bool>,
+) -> anyhow::Result<()> {
+    match wanted {
+        Some(wanted) => aurora_core::db::queries::set_watched_folder_playlists(conn, folder_id, wanted),
+        None => Ok(()),
     }
 }
 

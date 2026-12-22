@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
+use super::folder_playlists::ScanFolders;
 use super::{extract_metadata, format_tier, ScannedMetadata};
 use crate::db::queries::chrono_now;
 use crate::paths;
@@ -23,6 +24,15 @@ use crate::paths;
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".wma", ".aac", ".aiff", ".ape", ".wv",
 ];
+
+/// What a scan does beyond bringing files into the library.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ImportOptions {
+    /// Add each imported or updated file's genre as a plain tag.
+    pub genre_tags: bool,
+    /// Give every folder that directly holds songs a playlist of its own.
+    pub folder_playlists: bool,
+}
 
 /// Scan result summary.
 #[derive(Debug, Clone, Default)]
@@ -38,6 +48,7 @@ pub struct ScanResult {
     pub songs: Vec<serde_json::Value>,
     pub replaced_songs: Vec<serde_json::Value>,
     pub art_extracted: usize,
+    pub playlists_created: usize,
 }
 
 /// Scan error entry.
@@ -71,6 +82,7 @@ pub enum ScanProgress {
         #[serde(rename = "errors")]
         errors: Vec<serde_json::Value>,
         art_extracted: usize,
+        playlists_created: usize,
         songs: Vec<serde_json::Value>,
         replaced_songs: Vec<serde_json::Value>,
     },
@@ -345,11 +357,12 @@ pub fn import_scanned_songs(
     cancel_token: Option<&AtomicBool>,
     progress_cb: Option<&dyn Fn(ScanProgress)>,
 ) -> Result<ScanResult> {
-    import_scanned_songs_opts(conn, folder_path, playlist_name, cancel_token, progress_cb, false)
+    let options = ImportOptions::default();
+    import_scanned_songs_opts(conn, folder_path, playlist_name, cancel_token, progress_cb, options)
 }
 
-/// Same as [`import_scanned_songs`]; when `import_genre_as_tags` is set, the
-/// genre read from each imported or updated file is also added as a plain tag.
+/// Same as [`import_scanned_songs`], with [`ImportOptions`]. Folder playlists
+/// that exist, or that a watched folder asks for, are kept up either way.
 #[allow(clippy::collapsible_if)]
 pub fn import_scanned_songs_opts(
     conn: &Connection,
@@ -357,7 +370,7 @@ pub fn import_scanned_songs_opts(
     playlist_name: Option<&str>,
     cancel_token: Option<&AtomicBool>,
     progress_cb: Option<&dyn Fn(ScanProgress)>,
-    import_genre_as_tags: bool,
+    options: ImportOptions,
 ) -> Result<ScanResult> {
     let audio_files = walk_audio_files(folder_path)?;
     let total_files = audio_files.len();
@@ -371,6 +384,7 @@ pub fn import_scanned_songs_opts(
     let mut playlist_song_ids: Vec<i64> = Vec::new();
     let now = chrono_now();
     let scan_prefix = super::missing::folder_prefix(folder_path);
+    let mut folders = ScanFolders::before_scan(conn, folder_path)?;
 
     // Reading (waveform, art, colours) is the slow part: workers do it, with no
     // write lock held. This thread writes what they read, in walk order, in one
@@ -440,6 +454,7 @@ pub fn import_scanned_songs_opts(
                     let read = match read {
                         Read::Unchanged => match unchanged(conn, file_path)? {
                             Some(row) => {
+                                folders.add(&super::stored_path(file_path), row.id, false);
                                 keep_unchanged(conn, row, &mut result, &mut playlist_song_ids)?;
                                 continue;
                             }
@@ -463,7 +478,7 @@ pub fn import_scanned_songs_opts(
                         Read::Unchanged => continue,
                     };
                     let touched_before = result.songs.len() + result.replaced_songs.len();
-                    import_one(
+                    let outcome = import_one(
                         conn,
                         &metadata,
                         &now,
@@ -471,7 +486,17 @@ pub fn import_scanned_songs_opts(
                         &mut result,
                         &mut playlist_song_ids,
                     )?;
-                    if import_genre_as_tags
+                    if let Outcome::Replaced(old) = outcome {
+                        // files read earlier in this scan spoke of the old row
+                        if let Some(&new) = playlist_song_ids.last() {
+                            folders.rename(old, new);
+                            playlist_song_ids.iter_mut().filter(|id| **id == old).for_each(|id| *id = new);
+                        }
+                    }
+                    if let Some(&song_id) = playlist_song_ids.last() {
+                        folders.add(&metadata.file_path, song_id, !matches!(outcome, Outcome::Known));
+                    }
+                    if options.genre_tags
                         && result.songs.len() + result.replaced_songs.len() > touched_before
                     {
                         let genre = metadata.genre.as_deref().map(str::trim).unwrap_or("");
@@ -502,6 +527,8 @@ pub fn import_scanned_songs_opts(
     } else if !cancelled {
         super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
+
+    result.playlists_created = folders.update_playlists(conn, options.folder_playlists)?;
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
@@ -574,6 +601,7 @@ pub fn import_scanned_songs_opts(
             skipped_lower_quality: result.skipped_lower_quality,
             errors: errors_json,
             art_extracted: result.art_extracted,
+            playlists_created: result.playlists_created,
             songs: result.songs.clone(),
             replaced_songs: result.replaced_songs.clone(),
         });
@@ -694,6 +722,31 @@ impl Namesake {
     }
 }
 
+/// The song a file on disk stands for: the row of that path, else the row a
+/// scan would count it as a copy of.
+pub(crate) fn song_of_file(
+    conn: &Connection,
+    file_path: &Path,
+    scan_prefix: &str,
+) -> rusqlite::Result<Option<i64>> {
+    let stored = super::stored_path(file_path);
+    let exact = conn
+        .prepare_cached("SELECT id FROM songs WHERE file_path = ?1")?
+        .query_row([&stored], |r| r.get(0))
+        .optional()?;
+    if exact.is_some() {
+        return Ok(exact);
+    }
+    let path = file_path.to_string_lossy();
+    let Some(file) = std::panic::catch_unwind(|| super::read_metadata(&path, false)).ok().flatten()
+    else {
+        return Ok(None);
+    };
+    let mut rows = namesakes(conn, &file.title, &file.artist)?;
+    rows.retain(|r| !r.missing);
+    Ok(duplicate_of(&rows, &file, scan_prefix).map(|r| r.id))
+}
+
 /// The row to re-attach a moved file to. A file that is a second copy of a
 /// song still on disk may only take back a row of that same recording.
 fn moved_from<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &str) -> Option<&'a Namesake> {
@@ -714,6 +767,15 @@ fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &
         .min_by_key(|r| std::cmp::Reverse(r.tier()))
 }
 
+/// What a scanned file meant for the library.
+enum Outcome {
+    /// A song it already had.
+    Known,
+    Added,
+    /// A better copy took the place of the song with this id.
+    Replaced(i64),
+}
+
 /// Apply one scanned file to the database: dedup, replace, move or insert.
 /// Runs inside the caller's batch transaction.
 #[allow(clippy::collapsible_if)]
@@ -724,14 +786,15 @@ fn import_one(
     scan_prefix: &str,
     result: &mut ScanResult,
     playlist_song_ids: &mut Vec<i64>,
-) -> Result<()> {
+) -> Result<Outcome> {
     let incoming_path = &metadata.file_path;
     let incoming_fmt = &metadata.file_format;
     let incoming_mtime = metadata.file_mtime;
 
     // Rule 1: exact file_path match
     if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime)? {
-        return Ok(keep_unchanged(conn, row, result, playlist_song_ids)?);
+        keep_unchanged(conn, row, result, playlist_song_ids)?;
+        return Ok(Outcome::Known);
     }
     let exact: Option<i64> = conn
         .query_row("SELECT id FROM songs WHERE file_path = ?1", [incoming_path], |r| r.get(0))
@@ -751,7 +814,7 @@ fn import_one(
         let song_json = song_json_from_metadata(metadata, existing_id);
         result.songs.push(song_json);
         playlist_song_ids.push(existing_id);
-        return Ok(());
+        return Ok(Outcome::Known);
     }
 
     // Rules 2-5: rows with the same title and artist
@@ -768,7 +831,7 @@ fn import_one(
         result.imported += 1;
         result.songs.push(song_json_from_metadata(metadata, row.id));
         playlist_song_ids.push(row.id);
-        return Ok(());
+        return Ok(Outcome::Known);
     }
 
     if let Some(row) = duplicate_of(&rows, metadata, scan_prefix) {
@@ -786,6 +849,7 @@ fn import_one(
                     let song_json = song_json_from_metadata(metadata, new_id);
                     result.replaced_songs.push(song_json);
                     playlist_song_ids.push(new_id);
+                    return Ok(Outcome::Replaced(row.id));
                 }
                 Err(e) => {
                     result.errors.push(ScanError {
@@ -804,7 +868,7 @@ fn import_one(
             result.skipped += 1;
             playlist_song_ids.push(row.id);
         }
-        return Ok(());
+        return Ok(Outcome::Known);
     }
 
     // No match → fresh import
@@ -861,7 +925,7 @@ fn import_one(
     let song_json = song_json_from_metadata(metadata, song_id);
     result.songs.push(song_json);
     playlist_song_ids.push(song_id);
-    Ok(())
+    Ok(Outcome::Added)
 }
 
 /// Save album art bytes to the art directory.
@@ -1484,6 +1548,8 @@ mod tests {
 
     /// Opt-in: the file's genre becomes a plain (normalised) tag for songs the
     /// scan imports or updates; off by default.
+    const GENRE_TAGS: ImportOptions = ImportOptions { genre_tags: true, folder_playlists: false };
+
     #[test]
     fn test_scan_genre_as_tags_opt_in() {
         if !crate::scanner::tests::ffmpeg_available() {
@@ -1514,18 +1580,18 @@ mod tests {
         assert!(tags(&conn).is_empty());
 
         // unchanged file is skipped, so nothing is added even with the flag on
-        import_scanned_songs_opts(&conn, p, None, None, None, true).unwrap();
+        import_scanned_songs_opts(&conn, p, None, None, None, GENRE_TAGS).unwrap();
         assert!(tags(&conn).is_empty());
 
         // updated file + flag on: genre tag added, trimmed and lowercased
         conn.execute("UPDATE songs SET file_mtime=0", []).unwrap();
-        let r = import_scanned_songs_opts(&conn, p, None, None, None, true).unwrap();
+        let r = import_scanned_songs_opts(&conn, p, None, None, None, GENRE_TAGS).unwrap();
         assert_eq!(r.imported, 1);
         assert_eq!(tags(&conn), vec!["\u{e9}lectro".to_string()]);
 
         // fresh import path
         let conn2 = open_memory().unwrap();
-        import_scanned_songs_opts(&conn2, p, None, None, None, true).unwrap();
+        import_scanned_songs_opts(&conn2, p, None, None, None, GENRE_TAGS).unwrap();
         assert_eq!(tags(&conn2), vec!["\u{e9}lectro".to_string()]);
     }
 

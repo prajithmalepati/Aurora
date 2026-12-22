@@ -15,6 +15,6 @@ export function onLibraryChange(listener: () => void): () => void {
 }
 
 /** Writes that change songs, tags or playlists. Asking for songs by id is only a read. */
-const WRITES = /^\/(songs(?!\/by-ids)|tags(?!\/import\?dry_run)|playlists|watch\/\d+\/scan|addons\/)/
+const WRITES = /^\/(songs(?!\/by-ids)|tags(?!\/import\?dry_run)|playlists|folders\/playlists|watch\/\d+\/scan|addons\/)/
 
 export const changesLibrary = (method: string, path: string) => method !== "GET" && WRITES.test(path)

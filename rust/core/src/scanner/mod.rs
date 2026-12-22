@@ -11,6 +11,7 @@ pub mod color_utils;
 mod crash_guard;
 pub use crash_guard::settle_last_exit;
 pub mod db;
+pub mod folder_playlists;
 pub mod levels;
 pub mod missing;
 pub mod peaks;
@@ -333,6 +334,12 @@ fn file_mtime(path: &Path) -> Option<f64> {
 
 /// Extract metadata from an audio file. Returns None on failure (no panic).
 pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
+    read_metadata(file_path, true)
+}
+
+/// With `analyse` off the audio is not decoded and the art not looked at, which
+/// leaves what tells one song from another.
+pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMetadata> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::probe::Probe;
     use lofty::tag::{Accessor, ItemKey};
@@ -426,7 +433,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
     // --- N31 analysis fields ---
 
     // Waveform peaks (from file path, independent of art)
-    let waveform_peaks = peaks::extract_peaks(file_path, 1000);
+    let waveform_peaks = analyse.then(|| peaks::extract_peaks(file_path, 1000)).flatten();
 
     // Dominant colors + bleed from album art
     let (
@@ -437,7 +444,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
         bleed_region_y,
         bleed_region_w,
         bleed_region_h,
-    ) = if let Some(ref art) = album_art_bytes {
+    ) = if let Some(art) = album_art_bytes.as_ref().filter(|_| analyse) {
         let (c1, c2) = analysis::extract_dominant_colors(art);
         let (thumb, bx, by, bw, bh) = analysis::extract_bright_region(art);
         (c1, c2, thumb, bx, by, bw, bh)

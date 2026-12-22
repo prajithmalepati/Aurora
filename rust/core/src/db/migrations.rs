@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS playlists (
     crossfade_enabled   INTEGER DEFAULT NULL,
     crossfade_duration_s INTEGER DEFAULT NULL,
     dominant_color      TEXT,
-    dominant_color_2    TEXT
+    dominant_color_2    TEXT,
+    folder_path         TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tags (
@@ -120,7 +121,8 @@ CREATE TABLE IF NOT EXISTS watched_folders (
     folder_path TEXT NOT NULL UNIQUE,
     is_active INTEGER DEFAULT 1,
     last_scan_at TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    folder_playlists INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS addons (
@@ -281,6 +283,14 @@ const MIGRATIONS: &[Migration] = &[
             "CREATE INDEX IF NOT EXISTS idx_songs_missing_since ON songs(missing_since)",
             "CREATE INDEX IF NOT EXISTS idx_songs_year ON songs(year)",
             "CREATE INDEX IF NOT EXISTS idx_songs_genre ON songs(genre)",
+        ],
+    },
+    // Version 7 (v2.1): playlists that stand for folders
+    Migration {
+        version: 7,
+        stmts: &[
+            "ALTER TABLE playlists ADD COLUMN folder_path TEXT",
+            "ALTER TABLE watched_folders ADD COLUMN folder_playlists INTEGER NOT NULL DEFAULT 0",
         ],
     },
 ];
@@ -601,7 +611,7 @@ mod tests {
 
         run_migrations(&conn).unwrap();
 
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
 
         // Every pre-existing row survived
         let (title, artist): (String, String) = conn
@@ -835,13 +845,13 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 6);
+        assert_eq!(CURRENT_VERSION, 7);
     }
 
     #[test]
     fn test_fresh_db_has_every_v6_table_column_and_index() {
         let conn = crate::db::open_memory().unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         for t in ["play_events", "scrobble_queue", "lyrics_cache", "aurora_ext"] {
             assert!(table_exists(&conn, t), "missing table {t}");
         }
@@ -876,7 +886,7 @@ mod tests {
         let db_path = v5_file(tmp.path());
 
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
 
         let bak = crate::db::pre_v6_backup_path(&db_path);
         assert!(bak.is_file(), "backup must exist at {}", bak.display());
@@ -907,7 +917,7 @@ mod tests {
         .unwrap();
         drop(conn);
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         let pc: i64 = conn
             .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
             .unwrap();
@@ -926,7 +936,7 @@ mod tests {
         conn.execute_batch("UPDATE aurora_ext SET play_count = 2 WHERE song_id = 1")
             .unwrap();
         run_migrations(&conn).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         let pc: i64 = conn
             .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
             .unwrap();
@@ -936,7 +946,101 @@ mod tests {
         let conn2 = Connection::open_in_memory().unwrap();
         conn2.execute_batch(INIT_SQL).unwrap();
         run_migrations(&conn2).unwrap();
-        assert_eq!(user_version(&conn2), 6);
+        assert_eq!(user_version(&conn2), CURRENT_VERSION);
+    }
+
+    /// What a test build of v2.1 left on a user's machine: a v6 library in use.
+    fn v6_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v5_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 6).unwrap();
+        conn.execute_batch(
+            "UPDATE songs SET year = 1999, genre = 'jazz', metadata_version = 1;
+             UPDATE aurora_ext SET play_count = 4;
+             INSERT INTO watched_folders (folder_path) VALUES ('/music');
+             INSERT INTO play_events (id, song_id, started_at, listened_ms) VALUES (1, 1, 10, 20);
+             INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
+               VALUES (1, 'listenbrainz', 'MySong', 'MyArtist', 'pending');
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'x', 'la', 1);",
+        )
+        .unwrap();
+        assert_eq!(user_version(&conn), 6);
+        db_path
+    }
+
+    const V6_TABLES: [&str; 10] = [
+        "songs", "playlists", "playlist_songs", "tags", "song_tags", "aurora_ext",
+        "watched_folders", "play_events", "scrobble_queue", "lyrics_cache",
+    ];
+
+    /// Every row of every table, by the columns `conn` has now.
+    fn dump(conn: &Connection, columns_of: &Connection) -> Vec<Vec<String>> {
+        V6_TABLES
+            .iter()
+            .map(|table| {
+                let names: Vec<String> = columns_of
+                    .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                let sql = format!("SELECT quote({}) FROM {table}", names.join(") || quote("));
+                conn.prepare(&sql)
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_v6_library_is_backed_up_and_upgraded_to_v7_with_everything_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v6_file(tmp.path());
+        let old = tmp.path().join("copy-of-v6.db");
+        std::fs::copy(&db_path, &old).unwrap();
+        let old = Connection::open(&old).unwrap();
+
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), 7);
+            assert_eq!(dump(&conn, &old), dump(&old, &old));
+            assert!(column_exists(&conn, "playlists", "folder_path"));
+            let flag: i64 = conn
+                .query_row("SELECT folder_playlists FROM watched_folders", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(flag, 0);
+        }
+
+        let bak = tmp.path().join("aurora.db.pre-v7.bak");
+        let backup = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&backup), 6);
+        assert_eq!(dump(&backup, &old), dump(&old, &old));
+        assert!(!crate::db::pre_v6_backup_path(&db_path).exists());
+        assert!(!tmp.path().join("aurora.db.pre-v7.2.bak").exists());
+    }
+
+    #[test]
+    fn a_v5_library_goes_to_v7_with_the_one_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let conn = crate::db::open_and_migrate(&db_path).unwrap();
+        assert_eq!(user_version(&conn), 7);
+        assert_good_v5_backup(&crate::db::pre_v6_backup_path(&db_path));
+        assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
+    }
+
+    #[test]
+    fn a_v7_step_that_fails_leaves_v6() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = Connection::open(v6_file(tmp.path())).unwrap();
+        conn.execute_batch("DROP TABLE watched_folders").unwrap();
+        assert!(run_migrations(&conn).is_err());
+        assert_eq!(user_version(&conn), 6);
+        assert!(!column_exists(&conn, "playlists", "folder_path"));
     }
 
     #[test]
@@ -1012,7 +1116,7 @@ mod tests {
         let bak = backup_name(db_path, 1);
         let before = std::fs::read(&bak).unwrap();
         let conn = crate::db::open_and_migrate(db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_eq!(std::fs::read(&bak).unwrap(), before, "existing file must be untouched");
         assert_good_v5_backup(&backup_name(db_path, 2));
     }
@@ -1061,7 +1165,7 @@ mod tests {
         let before = std::fs::read(&bak).unwrap();
 
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_eq!(std::fs::read(&bak).unwrap(), before);
         assert!(!backup_name(&db_path, 2).exists(), "a good backup is not duplicated");
     }
@@ -1099,7 +1203,7 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         run_migrations_to(&conn, CURRENT_VERSION).unwrap();
 
-        crate::db::write_pre_v6_backup(&conn, &db_path).unwrap();
+        crate::db::write_backup(&conn, &db_path, 6).unwrap();
         assert!(!dir_names(tmp.path()).iter().any(|n| n.contains(".pre-v6")));
     }
 
@@ -1136,7 +1240,7 @@ mod tests {
         std::fs::write(&tmp_target, b"partial garbage").unwrap();
 
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 6);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_good_v5_backup(&backup_name(&db_path, 1));
     }
 

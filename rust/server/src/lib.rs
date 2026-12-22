@@ -280,6 +280,14 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             axum::routing::post(routes::scanner::scan_folder_endpoint),
         )
         .route(
+            "/api/scan/folders",
+            axum::routing::post(routes::scanner::count_song_folders),
+        )
+        .route(
+            "/api/folders/playlists",
+            axum::routing::post(routes::make_folder_playlists),
+        )
+        .route(
             "/api/scan/stream",
             axum::routing::post(routes::scanner::scan_folder_stream),
         )

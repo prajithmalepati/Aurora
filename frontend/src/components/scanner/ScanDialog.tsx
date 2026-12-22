@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +16,8 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
 import { api, getBaseUrl, getAuroraToken } from "@/lib/api"
 import { libraryChanged } from "@/mix/stale"
+import { PlaylistChoice } from "./PlaylistChoice"
+import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 
@@ -34,6 +36,9 @@ interface ScanProgress {
 interface ScanState {
   folderPath: string
   playlistName: string
+  chosenPlaylists: PlaylistMode | null
+  /** Folders under folderPath that directly hold songs; null while unknown. */
+  folders: number | null
   results: ScanResult | null
   loading: boolean
   error: string | null
@@ -45,6 +50,8 @@ interface ScanState {
 const INITIAL_STATE: ScanState = {
   folderPath: "",
   playlistName: "",
+  chosenPlaylists: null,
+  folders: null,
   results: null,
   loading: false,
   error: null,
@@ -53,12 +60,38 @@ const INITIAL_STATE: ScanState = {
   importGenreTags: false,
 }
 
+/** Null when the folder cannot be read; nothing is preselected then. */
+async function countSongFolders(folderPath: string): Promise<number | null> {
+  try {
+    const res = await api.post<{ data: { folders: number } }>("/scan/folders", { folder_path: folderPath })
+    return res.data.folders
+  } catch {
+    return null
+  }
+}
+
 export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogProps) {
   const [state, setState] = useState<ScanState>(INITIAL_STATE)
   const abortRef = useRef<AbortController | null>(null)
 
   const refetchSongs = useSongStore((s) => s.refetchSongs)
   const fetchPlaylists = usePlaylistStore((s) => s.fetchPlaylists)
+
+  const folderPath = state.folderPath.trim()
+  // How many folders hold songs, asked once the path stops changing
+  useEffect(() => {
+    if (!folderPath) return
+    let stale = false
+    const timer = window.setTimeout(async () => {
+      const folders = await countSongFolders(folderPath)
+      if (!stale) setState((s) => ({ ...s, folders }))
+    }, 400)
+    return () => {
+      stale = true
+      window.clearTimeout(timer)
+    }
+  }, [folderPath])
+  const mode = playlistMode(state.chosenPlaylists, state.folders)
 
   const handleScan = async () => {
     if (!state.folderPath.trim()) {
@@ -72,14 +105,14 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
     abortRef.current = controller
 
     try {
+      // Scan pressed before the count arrived: the preselection needs it
+      const folders = state.folders ?? (await countSongFolders(folderPath))
+      const playlists = playlistMode(state.chosenPlaylists, folders)
+      setState((s) => ({ ...s, folders, chosenPlaylists: playlists }))
       const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(getAuroraToken() ? { "X-Aurora-Token": getAuroraToken()! } : {}) },
-        body: JSON.stringify({
-          folder_path: state.folderPath.trim(),
-          playlist_name: state.playlistName.trim() || undefined,
-          import_genre_as_tags: state.importGenreTags || undefined,
-        }),
+        body: JSON.stringify(scanRequest(state, playlists)),
         signal: controller.signal,
       })
 
@@ -128,6 +161,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
             const parts: string[] = []
             if (result.imported) parts.push(`${result.imported} new`)
             if (result.replaced) parts.push(`${result.replaced} upgraded`)
+            if (result.playlists_created) parts.push(`${result.playlists_created} playlists`)
             toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
           } else if (data.type === "error") {
             throw new Error(data.message as string)
@@ -155,7 +189,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
     // If "watch this folder" is checked, register the folder
     if (state.watchFolder && state.folderPath.trim()) {
       try {
-        await api.post("/watch", { path: state.folderPath.trim() })
+        await api.post("/watch", { path: state.folderPath.trim(), folder_playlists: mode === "folders" })
         toast.success("Folder added to watch list")
       } catch {
         toast.error("Failed to add folder to watch list")
@@ -182,7 +216,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
     const { open } = await import("@tauri-apps/plugin-dialog")
     const selected = await open({ directory: true })
     if (selected) {
-      setState((s) => ({ ...s, folderPath: selected as string, error: null }))
+      setState((s) => ({ ...s, folderPath: selected as string, folders: null, error: null }))
     }
   }
 
@@ -210,7 +244,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
                 type="text"
                 placeholder={musicFolderExample(navigator.platform)}
                 value={state.folderPath}
-                onChange={(e) => setState((s) => ({ ...s, folderPath: e.target.value, error: null }))}
+                onChange={(e) => setState((s) => ({ ...s, folderPath: e.target.value, folders: null, error: null }))}
                 disabled={state.loading}
                 className="flex-1"
               />
@@ -228,16 +262,14 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="text-[13px] font-medium">Playlist name (optional)</label>
-            <Input
-              type="text"
-              placeholder="Auto-create a playlist from this folder"
-              value={state.playlistName}
-              onChange={(e) => setState((s) => ({ ...s, playlistName: e.target.value, error: null }))}
-              disabled={state.loading}
-            />
-          </div>
+          <PlaylistChoice
+            mode={mode}
+            folders={folderPath ? state.folders : null}
+            name={state.playlistName}
+            disabled={state.loading}
+            onMode={(chosenPlaylists) => setState((s) => ({ ...s, chosenPlaylists }))}
+            onName={(playlistName) => setState((s) => ({ ...s, playlistName }))}
+          />
 
           {/* Watch folder checkbox */}
           <label className="flex items-center gap-2 cursor-pointer select-none">

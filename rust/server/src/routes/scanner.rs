@@ -2,6 +2,7 @@
 //!
 //! POST /scan — scan folder, import songs.
 //! POST /scan/stream — SSE streaming scan progress.
+//! POST /scan/folders — how many folders under a path hold songs.
 
 use axum::body::Body;
 use axum::extract::State;
@@ -11,6 +12,8 @@ use axum::Json;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+use aurora_core::scanner::db::ImportOptions;
 
 use crate::AppState;
 use super::envelope;
@@ -22,6 +25,36 @@ pub struct ScanRequest {
     /// Also add each imported/updated song's genre as a plain tag (default off).
     #[serde(default)]
     pub import_genre_as_tags: bool,
+    /// Give every folder that directly holds songs a playlist of its own.
+    #[serde(default)]
+    pub folder_playlists: bool,
+}
+
+impl ScanRequest {
+    fn options(&self) -> ImportOptions {
+        ImportOptions { genre_tags: self.import_genre_as_tags, folder_playlists: self.folder_playlists }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CountRequest {
+    pub folder_path: String,
+}
+
+/// POST /api/scan/folders — walks the folder, reads no file.
+pub async fn count_song_folders(Json(req): Json<CountRequest>) -> Response {
+    if req.folder_path.is_empty() || !std::path::Path::new(&req.folder_path).is_dir() {
+        return envelope::not_found("folder_path does not exist or is not a directory").into_response();
+    }
+    let count = tokio::task::spawn_blocking(move || {
+        aurora_core::scanner::folder_playlists::count_song_folders(&req.folder_path)
+    })
+    .await;
+    match count {
+        Ok(Ok(folders)) => envelope::ok(serde_json::json!({ "folders": folders }), "ok").into_response(),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "could not read the folder"})))
+            .into_response(),
+    }
 }
 
 /// Build the scan result JSON + human message (shared by all scan paths).
@@ -93,7 +126,7 @@ pub async fn scan_folder_endpoint(
 
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
-    let genre_tags = req.import_genre_as_tags;
+    let options = req.options();
 
     // F1 req 2: AppState.conn mutex is NOT held — /api/health stays responsive
     let result = tokio::task::spawn_blocking(move || {
@@ -104,7 +137,7 @@ pub async fn scan_folder_endpoint(
             playlist_name.as_deref(),
             None,
             None,
-            genre_tags,
+            options,
         )
     })
     .await;
@@ -132,7 +165,7 @@ async fn scan_with_shared_conn(state: &AppState, req: &ScanRequest) -> Response 
         req.playlist_name.as_deref(),
         None,
         None,
-        req.import_genre_as_tags,
+        req.options(),
     ) {
         Ok(result) => {
             let (data, message) = build_scan_envelope(result);
@@ -162,7 +195,7 @@ pub async fn scan_folder_stream(
     let cancel_clone = cancel.clone();
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
-    let genre_tags = req.import_genre_as_tags;
+    let options = req.options();
     let db_path = state.db_path.clone();
 
     // Use tokio::sync::mpsc for SSE event channel
@@ -206,7 +239,7 @@ pub async fn scan_folder_stream(
             playlist_name.as_deref(),
             Some(&cancel_clone),
             Some(&progress_cb),
-            genre_tags,
+            options,
         );
 
         match result {

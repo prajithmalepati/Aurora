@@ -18,7 +18,7 @@ pub mod watcher;
 
 pub use albums::{get_album, list_albums};
 pub use filter::filter_endpoint;
-pub use folders::{get_folder_tree, get_folder_songs};
+pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{
     add_song_to_playlist, create_playlist, delete_playlist, delete_playlist_image,
     export_playlist, get_playlist, import_playlist, list_playlists, remove_song_from_playlist,

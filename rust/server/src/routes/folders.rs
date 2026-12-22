@@ -73,3 +73,33 @@ pub async fn get_folder_songs(
             .into_response(),
     }
 }
+
+#[derive(Deserialize)]
+pub struct FolderPlaylistsRequest {
+    pub path: String,
+}
+
+/// POST /api/folders/playlists — a playlist for every folder at or below `path`.
+pub async fn make_folder_playlists(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<FolderPlaylistsRequest>,
+) -> Response {
+    use aurora_core::scanner::folder_playlists::make_folder_playlists as make;
+    let made = match state.db_path.clone() {
+        // reads tags from disk: off the async threads, on a connection of its own
+        Some(db_path) => tokio::task::spawn_blocking(move || {
+            make(&aurora_core::db::open_and_migrate(&db_path)?, &req.path)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.into())),
+        None => make(&*state.conn.lock().await, &req.path),
+    };
+    match made {
+        Ok(created) => envelope::ok(serde_json::json!({ "created": created }), "ok").into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"detail": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
