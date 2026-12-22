@@ -1020,8 +1020,8 @@ export function SongTable({
 
   return (
     <div>
-      <div className="w-full @container" style={{ minWidth: tableMinWidth }}>
-        {toolbar}
+      <div className="sticky left-0 @container">{toolbar}</div>
+      <div className="w-full" style={{ minWidth: tableMinWidth }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
                     <DragOverlay dropAnimation={null}>

@@ -22,7 +22,7 @@ interface ViewHeaderProps {
 
 export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, search }: ViewHeaderProps) {
   return (
-    <header className="px-4 pt-2 pb-4 md:px-8 md:pt-8">
+    <header className="sticky left-0 px-4 pt-2 pb-4 md:px-8 md:pt-8">
       {above}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         {lead}
