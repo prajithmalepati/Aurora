@@ -6,6 +6,7 @@ const key = (code: string, over: object = {}) => ({
   key: code === "Escape" ? "Escape" : "f",
   ctrlKey: false,
   metaKey: false,
+  shiftKey: false,
   altKey: false,
   defaultPrevented: false,
   ...over,
@@ -16,6 +17,12 @@ describe("nowPlayingKey", () => {
   it("opens and closes with F", () => {
     expect(nowPlayingKey(key("KeyF"), at)).toBe(true)
     expect(nowPlayingKey(key("KeyF"), { ...at, open: true })).toBe(false)
+  })
+
+  it("goes by the typed letter, and by the place where the layout has no Latin ones", () => {
+    expect(nowPlayingKey(key("KeyT", { key: "f" }), at)).toBe(true)
+    expect(nowPlayingKey(key("KeyF", { key: "u" }), at)).toBeNull()
+    expect(nowPlayingKey(key("KeyF", { key: "а" }), at)).toBe(true)
   })
 
   it("leaves F alone with a modifier, or with no song to show", () => {

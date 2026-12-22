@@ -42,6 +42,32 @@ describe("shortcutFor", () => {
     expect(shortcutFor(press("n", "KeyN"))).toBe("next")
     expect(shortcutFor(press("p", "KeyP"))).toBe("previous")
   })
+  it("with Ctrl or Cmd, only the commands: no letter or digit shortcut behind them", () => {
+    for (const mod of ["ctrlKey", "metaKey"] as const) {
+      expect(shortcutFor(press("s", "KeyS", { [mod]: true }))).toBeNull()
+      expect(shortcutFor(press("r", "KeyR", { [mod]: true }))).toBeNull()
+      expect(shortcutFor(press("p", "KeyP", { [mod]: true }))).toBeNull()
+      expect(shortcutFor(press("1", "Digit1", { [mod]: true }))).toBeNull()
+      expect(shortcutFor(press(" ", "Space", { [mod]: true }))).toBeNull()
+    }
+  })
+  it("AltGr (Ctrl+Alt on Windows) types [ and ], and is no command", () => {
+    const altGr = { ctrlKey: true, altKey: true }
+    expect(shortcutFor(press("[", "Digit8", altGr))).toBe("volume-down")
+    expect(shortcutFor(press("]", "Digit9", altGr))).toBe("volume-up")
+    expect(shortcutFor(press("{", "Digit7", altGr))).toBeNull()
+  })
+  it("reads the typed letter: the French M is where the US ; is", () => {
+    expect(shortcutFor(press("m", "Semicolon"))).toBe("mute")
+    expect(shortcutFor(press("z", "KeyW"))).toBeNull()
+    expect(shortcutFor(press("s", "KeyO"))).toBe("settings")
+  })
+  it("takes the place of the key on a layout without Latin letters", () => {
+    expect(shortcutFor(press("ь", "KeyM"))).toBe("mute")
+    expect(shortcutFor(press("т", "KeyN"))).toBe("next")
+    expect(shortcutFor(press("а", "KeyF"))).toBe("now-playing")
+    expect(shortcutFor(press("а", "KeyF", { ctrlKey: true }))).toBe("find")
+  })
   it("keeps the rest", () => {
     expect(shortcutFor(press(" ", "Space"))).toBe("play")
     expect(shortcutFor(press("+", "BracketRight", { ctrlKey: true }))).toBe("zoom-in")
