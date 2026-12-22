@@ -17,6 +17,15 @@ function moveNowPlaying(e: KeyboardEvent): void {
   if (open !== null) stage.lift(open)
 }
 
+/** The Mix search box, or the typed query's. The view may still be on its way. */
+function focusSearch(triesLeft = 10): void {
+  setTimeout(() => {
+    const input = document.querySelector<HTMLInputElement>('.mix-search input, .mix-query-bar input[type="text"]')
+    if (input) input.focus()
+    else if (triesLeft) focusSearch(triesLeft - 1)
+  }, 50)
+}
+
 export function useKeyboardShortcuts() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false)
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
@@ -99,12 +108,7 @@ export function useKeyboardShortcuts() {
         if (viewRef.current.kind !== "filter") {
           setView({ kind: "filter" })
         }
-        setTimeout(() => {
-          const input = document.querySelector<HTMLInputElement>(
-            '.mix-query-bar input[type="text"]'
-          )
-          input?.focus()
-        }, 50)
+        focusSearch()
         return
       }
 
@@ -211,12 +215,7 @@ export function useKeyboardShortcuts() {
           if (viewRef.current.kind !== "filter") {
             setView({ kind: "filter" })
           }
-          setTimeout(() => {
-            const input = document.querySelector<HTMLInputElement>(
-              '.mix-query-bar input[type="text"]'
-            )
-            input?.focus()
-          }, 50)
+          focusSearch()
           break
 
         case "Digit1":

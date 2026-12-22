@@ -26,7 +26,7 @@ import { scheduleStartupUpdateCheck } from "@/lib/updater"
 const OnlineResults = lazy(() => import("@/components/songs/OnlineResults").then(m => ({ default: m.OnlineResults })))
 const SongTable = lazy(() => import("@/components/songs/SongTable").then(m => ({ default: m.SongTable })))
 const PlaylistDetail = lazy(() => import("@/components/playlists/PlaylistDetail").then(m => ({ default: m.PlaylistDetail })))
-const QueryBuilder = lazy(() => import("@/components/filter/QueryBuilder").then(m => ({ default: m.QueryBuilder })))
+const MixScreen = lazy(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
 const SettingsView = lazy(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
 const AlbumsView = lazy(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
 const FoldersView = lazy(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
@@ -282,7 +282,7 @@ function App() {
     } else if (view.kind === "history") {
       content = <HistoryView />
     } else if (view.kind === "filter") {
-      content = <QueryBuilder />
+      content = <MixScreen />
     } else if (view.kind === "playlist") {
       content = <PlaylistDetail key={view.playlistId} playlistId={view.playlistId} />
     } else if (view.kind === "smart-playlist") {

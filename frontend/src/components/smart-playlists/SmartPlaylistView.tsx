@@ -75,6 +75,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   const beginEditing = useSmartPlaylistStore((s) => s.beginEditing)
   const setQuery = useFilterStore((s) => s.setQuery)
   const setIsQuickTagView = useFilterStore((s) => s.setIsQuickTagView)
+  const setTyping = useFilterStore((s) => s.setTyping)
 
   const [definition, setDefinition] = useState<SmartPlaylistDefinition | null>(null)
   const [songs, setSongs] = useState<Song[]>([])
@@ -107,8 +108,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     setQuery(definition.query)
     setIsQuickTagView(false)
     beginEditing(definition)
+    setTyping(true)
     useSongStore.getState().setView({ kind: "filter" })
-  }, [definition, setQuery, setIsQuickTagView, beginEditing])
+  }, [definition, setQuery, setIsQuickTagView, setTyping, beginEditing])
 
   // Fetch definition + resolved songs on mount / ID change
   useEffect(() => {

@@ -15,7 +15,9 @@ function paintPage() {
     const root = document.documentElement
     if (frame.key !== key) {
       key = frame.key
-      root.style.setProperty("--night-key", key)
+      // with nothing on there is no light to take a colour from: the stylesheet's own stays
+      if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
+      else root.style.setProperty("--night-key", key)
     }
     root.toggleAttribute("data-night-flying", frame.flying)
   }

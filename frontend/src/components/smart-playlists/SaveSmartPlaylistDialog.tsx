@@ -57,9 +57,11 @@ interface SaveSmartPlaylistDialogProps {
   query: string
   /** Called after a successful create so the parent can navigate to the new view. */
   onCreated?: (definition: { id: number }) => void
+  /** What the query does not say exactly as it was picked. */
+  notes?: string[]
 }
 
-export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated }: SaveSmartPlaylistDialogProps) {
+export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, notes = [] }: SaveSmartPlaylistDialogProps) {
   const editingSmartPlaylist = useSmartPlaylistStore((s) => s.editingSmartPlaylist)
   const createSmartPlaylist = useSmartPlaylistStore((s) => s.createSmartPlaylist)
   const updateSmartPlaylist = useSmartPlaylistStore((s) => s.updateSmartPlaylist)
@@ -208,6 +210,13 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated }
               <div className="rounded-md px-3 py-2 text-[12px] font-mono text-[var(--aurora-text-tertiary)] break-all" style={{ background: "var(--aurora-surface)" }}>
                 {effectiveQuery}
               </div>
+              {notes.length > 0 && (
+                <ul className="space-y-1 text-[12px] text-[var(--aurora-text-secondary)]" aria-label="How the saved mix differs">
+                  {notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {error && (

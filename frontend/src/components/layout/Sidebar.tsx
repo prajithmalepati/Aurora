@@ -13,6 +13,7 @@ import { motion } from "motion/react"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"
+import { showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useSongStore } from "@/stores/songStore"
@@ -67,6 +68,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const tagsError = useTagStore((state) => state.error)
   const setQuery = useFilterStore((state) => state.setQuery)
   const setIsQuickTagView = useFilterStore((state) => state.setIsQuickTagView)
+  const setTyping = useFilterStore((state) => state.setTyping)
   const isQuickTagView = useFilterStore((state) => state.isQuickTagView)
   const filterQuery = useFilterStore((state) => state.query)
   const updateStatus = useUpdateStore((state) => state.status)
@@ -85,6 +87,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
     setQuery(sp.query)
     setIsQuickTagView(false)
     beginEditing(sp)
+    setTyping(true)
     onViewChange({ kind: "filter" })
   }
 
@@ -159,7 +162,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             label="Mix"
             active={isActive({ kind: "filter" }) && !isQuickTagView}
             onClick={() => {
-              setIsQuickTagView(false)
+              showCovers()
               onViewChange({ kind: "filter" })
             }}
           />

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Menu, X } from "lucide-react"
 import { motion } from "motion/react"
 import { NowPlaying } from '@/components/player/NowPlaying'
@@ -15,10 +15,25 @@ interface AppShellProps {
   }
 }
 
+/** The player bar floats over the views, which keep clear of it by its height. */
+function useDockHeight() {
+  const [dock, setDock] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!dock) return
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--night-dock", `${dock.offsetHeight}px`)
+    })
+    observer.observe(dock)
+    return () => observer.disconnect()
+  }, [dock])
+  return setDock
+}
+
 export function AppShell({ children }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   // what is behind Now Playing cannot be reached while it is open
   const lifted = useStage((s) => s.lifted)
+  const dock = useDockHeight()
 
   return (
     <>
@@ -66,16 +81,16 @@ export function AppShell({ children }: AppShellProps) {
         <ErrorBoundary>{children.sidebar}</ErrorBoundary>
       </div>
 
-      <motion.div className="relative z-10 grid grid-cols-1 md:grid-cols-[240px_1fr] grid-rows-[1fr_auto] h-screen overflow-hidden">
+      <motion.div className="relative z-10 grid grid-cols-1 md:grid-cols-[240px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
         {/* Desktop sidebar */}
         <motion.div layout="position" inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto aurora-keyline-right">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </motion.div>
-        <div data-scroll-main="" inert={lifted} className="night-behind overflow-y-auto relative pt-14 md:pt-0">
+        <div data-scroll-main="" inert={lifted} className="night-behind night-main overflow-y-auto relative pt-14 md:pt-0">
           <div className="aurora-scrim-top" aria-hidden="true" />
           {children.main}
         </div>
-        <div className="md:col-span-2 min-w-0"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>
+        <div ref={dock} className="night-float"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>
       </motion.div>
 
       <NowPlaying />

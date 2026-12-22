@@ -6,16 +6,29 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { QueryInput, validateQuery } from "./QueryInput"
 import { AutocompleteDropdown, type SuggestionItem } from "./AutocompleteDropdown"
 import { SongTable } from "@/components/songs/SongTable"
-import { Search, X, Shuffle, Sparkles, SlidersHorizontal, Tag, Bookmark } from "lucide-react"
+import { Search, X, Shuffle, Sparkles, SlidersHorizontal, Tag, Bookmark, ChevronLeft } from "lucide-react"
 import type { Song } from "@/types"
 import { parseChipStates, isAtomRepresentable } from "@/lib/chipState"
 import { chipClassName } from "./chipClass"
 import { FieldChipRow } from "./FieldChipRow"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
+import { showCovers } from "@/mix/showCovers"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 
 const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
+
+function BackToCovers() {
+  return (
+    <button
+      onClick={showCovers}
+      className="h-8 px-3 mb-3 -ml-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 aurora-focus"
+    >
+      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
+      Back to covers
+    </button>
+  )
+}
 
 export function QueryBuilder() {
   const query = useFilterStore((state) => state.query)
@@ -115,6 +128,7 @@ export function QueryBuilder() {
   if (isQuickTagView && !quickTagEditorOpen) {
     return (
       <div className="p-4 sm:px-10 sm:pt-6 max-w-[1400px] mx-auto aurora-view-enter">
+        <BackToCovers />
         <div className="flex items-center justify-between mb-5 gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <Tag
@@ -172,6 +186,7 @@ export function QueryBuilder() {
   /* ── FULL QUERY BUILDER (manual mode or after "Edit query") ─────────────── */
   return (
     <div className="p-4 sm:px-10 sm:pt-6 max-w-[1400px] mx-auto aurora-view-enter">
+      <BackToCovers />
       {/* Row 1 — Title + compact action buttons (Search, Shuffle, Clear) */}
       <div className="flex items-center justify-between mb-4 gap-4">
         <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)]">

@@ -30,10 +30,28 @@
 
 /* the sidebar stops above the floating bar: let it end softly */
 .night-sidebar {
+  height: calc(100vh - var(--night-dock, 102px));
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
 /* ---------- player bar ---------- */
+/* it floats over the views: only the bar itself and its panels take the pointer */
+.night-float {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  min-width: 0;
+  pointer-events: none;
+}
+.night-dock > * {
+  pointer-events: auto;
+}
+.night-main {
+  padding-bottom: var(--night-dock, 102px);
+}
+
 .night-dock {
   padding: 8px 18px 18px;
 }
