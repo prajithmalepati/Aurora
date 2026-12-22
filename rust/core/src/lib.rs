@@ -11,3 +11,8 @@ pub mod serializer;
 // Re-export rusqlite so server can reference the Connection type
 // without adding rusqlite as a direct dependency.
 pub use rusqlite;
+
+/// Lower-case hexadecimal, two digits a byte.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
