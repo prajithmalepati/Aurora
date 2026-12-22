@@ -293,11 +293,10 @@ fn song(dir: &Path) -> PathBuf {
 
 /// What a dead scan that was reading `path` leaves behind.
 fn leftover(scanning: &Path, name: &str, path: &Path) {
-    let mut guard = ReadGuard::begin(scanning.to_path_buf());
-    let mut left = Vec::new();
-    guard.read(path, || left = fs::read(&names(scanning, "reading")[0]).unwrap());
-    drop(guard);
-    fs::write(scanning.join(name), left).unwrap();
+    fs::create_dir_all(scanning).unwrap();
+    let mut entry = fs::File::create(scanning.join(name)).unwrap();
+    let stamp = Stamp::of(path).unwrap();
+    note(&mut entry, stamp, path.as_os_str().as_encoded_bytes()).unwrap();
 }
 
 #[test]
@@ -320,9 +319,7 @@ fn one_death_is_one_strike_even_with_two_scans_on_the_same_file() {
     let tmp = tempfile::tempdir().unwrap();
     let (dir, path) = (tmp.path().join("scanning"), song(tmp.path()));
     leftover(&dir, "1.reading", &path);
-    leftover(&tmp.path().join("other"), "2.reading", &path);
-    fs::rename(tmp.path().join("other").join("2.reading"), dir.join("2.reading")).unwrap();
-    assert_eq!(names(&dir, "reading").len(), 2);
+    leftover(&dir, "2.reading", &path);
     let mut guard = ReadGuard::begin(dir);
     assert_eq!(guard.read(&path, || ()), Some(()));
 }
