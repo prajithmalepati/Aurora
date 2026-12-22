@@ -87,7 +87,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     setLooks((l) => ({ ...l, [id]: { done: 0, total: 0 } }))
     try {
       const added = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
-      void api.post(`/watch/${id}/scan`, {}).then(refresh, () => {})
+      void refresh()
       if (added) {
         libraryChanged()
         void useSongStore.getState().refetchSongs()
