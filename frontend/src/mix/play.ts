@@ -1,7 +1,8 @@
-/* Playing a mix. It can hold 20 000 songs, so it starts with a few and the rest join the queue behind its back. */
+/* Playing a long list: a mix, or All Songs. It can hold 20 000 songs, so it starts with a few and the rest
+   join the queue behind its back. */
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
-import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 
 /** enough to start with, and quick to come */
@@ -31,33 +32,101 @@ async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[];
   return null
 }
 
+const player = () => usePlayerStore.getState()
+
+/** A new load. Its `stale` says whether something else has been started since. */
+function newLoad() {
+  const mine = ++latest
+  let queue = player().queueSeq
+  return {
+    stale: () => mine !== latest || player().queueSeq !== queue,
+    /** play, and take the queue this makes as the load's own */
+    play: (song: Song, songs: Song[]) => {
+      player().playSong(song, songs)
+      queue = player().queueSeq
+    },
+  }
+}
+
+/** Add `ids` around the queue: those from `end` on behind it, those before `start` ahead of it. */
+async function bringIn(ids: number[], start: number, end: number, stale: () => boolean): Promise<void> {
+  for (let from = end; from < ids.length; from += BATCH) {
+    const songs = await songsOf(ids.slice(from, from + BATCH))
+    if (stale()) return
+    player().extendQueue([], songs)
+  }
+  // what stands before, nearest first, so that the queue stays in order
+  for (let to = start; to > 0; to -= BATCH) {
+    const songs = await songsOf(ids.slice(Math.max(0, to - BATCH), to))
+    if (stale()) return
+    player().extendQueue(songs, [])
+  }
+}
+
+async function playFrom(
+  ids: number[],
+  from: number,
+  load: ReturnType<typeof newLoad>,
+  nothing = "No playable songs in this mix",
+): Promise<void> {
+  const first = await firstSongs(ids, from)
+  if (load.stale()) return
+  if (!first) {
+    toast.error(nothing)
+    return
+  }
+  load.play(first.songs[0], first.songs)
+  await bringIn(ids, first.start, first.end, load.stale)
+}
+
+function report(error: unknown): void {
+  toast.error(error instanceof Error ? error.message : "Could not load the songs")
+}
+
 /** Play `ids` as the queue, beginning with the one at `from`. */
 export async function playMix(ids: number[], from = 0): Promise<void> {
-  const mine = ++latest
-  const player = () => usePlayerStore.getState()
-  let queue = player().queueSeq
-  const stale = () => mine !== latest || player().queueSeq !== queue
+  const load = newLoad()
   try {
-    const first = await firstSongs(ids, from)
-    if (stale()) return
-    if (!first) {
-      toast.error("No playable songs in this mix")
-      return
-    }
-    player().playSong(first.songs[0], first.songs)
-    queue = player().queueSeq
-    for (let start = first.end; start < ids.length; start += BATCH) {
-      const songs = await songsOf(ids.slice(start, start + BATCH))
-      if (stale()) return
-      player().extendQueue([], songs)
-    }
-    // what stands before, nearest first, so that the queue stays in order
-    for (let end = first.start; end > 0; end -= BATCH) {
-      const songs = await songsOf(ids.slice(Math.max(0, end - BATCH), end))
-      if (stale()) return
-      player().extendQueue(songs, [])
-    }
+    await playFrom(ids, from, load)
   } catch (error) {
-    if (!stale()) toast.error(error instanceof Error ? error.message : "Could not load the mix")
+    if (!load.stale()) report(error)
+  }
+}
+
+/** The list `GET /api/songs` pages through: what `songStore` sends for it. */
+export interface SongListParams {
+  search?: string
+  source?: string
+  sort: string
+  order: "asc" | "desc"
+}
+
+/** The ids of the whole list, in its order. */
+async function listIds({ search, source, sort, order }: SongListParams): Promise<number[]> {
+  const query = new URLSearchParams({ ids_only: "true", sort, order })
+  if (search) query.set("search", search)
+  if (source) query.set("source", source)
+  return (await api.get<{ data: number[] }>(`/songs?${query}`)).data
+}
+
+/** Play All Songs: the whole list, not only the pages on screen. `from` is the pressed song. */
+export async function playAllSongs(
+  params: SongListParams,
+  { from, shuffle = false }: { from?: Song; shuffle?: boolean } = {},
+): Promise<void> {
+  const load = newLoad()
+  const pressed = from && isPlayable(from) ? from : undefined
+  // before anything is fetched: the pressed song is already here
+  if (pressed) load.play(pressed, [pressed])
+  try {
+    const ids = await listIds(params)
+    if (load.stale()) return
+    if (!pressed) return await playFrom(shuffle ? shuffleArray(ids) : ids, 0, load, "No playable songs here")
+    if (shuffle) return await bringIn(shuffleArray(ids.filter((id) => id !== pressed.id)), 0, 0, load.stale)
+    const at = ids.indexOf(pressed.id)
+    // a song that has left the list leads it
+    await bringIn(ids, Math.max(at, 0), at + 1, load.stale)
+  } catch (error) {
+    if (!load.stale()) report(error)
   }
 }

@@ -22,6 +22,8 @@ export interface SongColumns {
   artwork_url: (string | null)[]
   source: (string | null)[]
   color: (string | null)[]
+  disc: (number | null)[]
+  track: (number | null)[]
   tags: number[][]
   playlists: number[][]
 }
@@ -74,6 +76,8 @@ export interface LibraryIndex {
   coverSong: Int32Array
   /** all songs in the order of each arrangement */
   order: Record<Arrange, Int32Array>
+  /** all songs by disc, track and id: how they stand under their cover */
+  trackOrder: Int32Array
 }
 
 const LETTERS: Record<string, string> = { ø: "o", ł: "l", đ: "d" }
@@ -244,6 +248,14 @@ function buildOrders(songs: SongColumns, coverOf: Int32Array, coverSong: Int32Ar
   }
 }
 
+/** A song without a disc is on the first; one without a track comes after those that have one. */
+function byTrack(songs: SongColumns): Int32Array {
+  const disc = songs.disc.map((d) => d ?? 1)
+  const track = songs.track.map((t) => t ?? Number.MAX_SAFE_INTEGER)
+  const all = Array.from({ length: songs.id.length }, (_, i) => i)
+  return Int32Array.from(all.sort((a, b) => disc[a] - disc[b] || track[a] - track[b] || a - b))
+}
+
 export function buildIndex(data: LibraryIndexData): LibraryIndex {
   const { songs } = data
   const covers = buildCovers(songs)
@@ -258,6 +270,7 @@ export function buildIndex(data: LibraryIndexData): LibraryIndex {
     facets: buildFacets(data),
     ...covers,
     order: buildOrders(songs, covers.coverOf, covers.coverSong),
+    trackOrder: byTrack(songs),
   }
 }
 

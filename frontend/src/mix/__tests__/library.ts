@@ -13,6 +13,8 @@ export interface Song {
   art?: string | null
   artwork_url?: string | null
   color?: string | null
+  disc?: number | null
+  track?: number | null
   tags?: number[]
   playlists?: number[]
 }
@@ -33,6 +35,8 @@ export function library(songs: Song[], tags: string[] = [], playlists: string[] 
       artwork_url: column("artwork_url"),
       source: songs.map(() => "local_scan"),
       color: column("color"),
+      disc: column("disc"),
+      track: column("track"),
       tags: songs.map((s) => s.tags ?? []),
       playlists: songs.map((s) => s.playlists ?? []),
     },

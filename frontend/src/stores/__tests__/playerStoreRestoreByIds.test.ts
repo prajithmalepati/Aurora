@@ -70,16 +70,6 @@ describe("restoreQueueFromServer", () => {
     expect(s.currentSong?.id).toBe(10)
   })
 
-  it("sends exactly 5000 unique ids when more are saved", async () => {
-    save(range(6000), { originalQueueIds: range(6000) })
-    serverKnows(() => true)
-    const { usePlayerStore } = await import("@/stores/playerStore")
-    await usePlayerStore.getState().restoreQueueFromServer()
-    const body = post.mock.calls[0][1] as { ids: number[] }
-    expect(body.ids).toHaveLength(5000)
-    expect(new Set(body.ids).size).toBe(5000)
-  })
-
   it("leaves the queue empty and logs once when the request fails", async () => {
     save(range(5))
     post.mockRejectedValue(new Error("down"))
@@ -90,17 +80,6 @@ describe("restoreQueueFromServer", () => {
     expect(usePlayerStore.getState().currentSong).toBeNull()
     expect(err).toHaveBeenCalledTimes(1)
     err.mockRestore()
-  })
-
-  it("puts the current song first so truncation never drops it", async () => {
-    save(range(6000), { originalQueueIds: range(6000), currentSongId: 5500, currentIndex: 5499 })
-    serverKnows(() => true)
-    const { usePlayerStore } = await import("@/stores/playerStore")
-    await usePlayerStore.getState().restoreQueueFromServer()
-    const body = post.mock.calls[0][1] as { ids: number[] }
-    expect(body.ids).toHaveLength(5000)
-    expect(body.ids[0]).toBe(5500)
-    expect(new Set(body.ids).size).toBe(5000)
   })
 
   it("does not overwrite a song started while the restore was in flight", async () => {
@@ -126,5 +105,86 @@ describe("restoreQueueFromServer", () => {
     const { usePlayerStore } = await import("@/stores/playerStore")
     await usePlayerStore.getState().restoreQueueFromServer()
     expect(post).not.toHaveBeenCalled()
+  })
+
+  const restore = async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    await usePlayerStore.getState().restoreQueueFromServer()
+    return usePlayerStore.getState()
+  }
+  const sent = () => post.mock.calls.map((c) => (c[1] as { ids: number[] }).ids)
+
+  it("restores a whole library in batches of 5000, at the saved place", async () => {
+    save(range(12_000), { originalQueueIds: range(12_000), currentSongId: 9001, currentIndex: 9000, seek: 42 })
+    serverKnows(() => true)
+    const s = await restore()
+    expect(sent().map((ids) => ids.length)).toEqual([5000, 5000, 2000])
+    expect(new Set(sent().flat()).size).toBe(12_000)
+    expect(s.queue.map((x) => x.id)).toEqual(range(12_000))
+    expect(s.originalQueue).toHaveLength(12_000)
+    expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([9000, 9001, 42])
+  })
+
+  it("moves the place back by the songs before it that are gone, keeping the right copy", async () => {
+    save([1, 2, 3, 4, 2, 5], { currentSongId: 2, currentIndex: 4 })
+    serverKnows((id) => id !== 3)
+    const s = await restore()
+    expect(s.queue.map((x) => x.id)).toEqual([1, 2, 4, 2, 5])
+    expect(s.queueIndex).toBe(3)
+  })
+
+  it("keeps the second copy current", async () => {
+    save([7, 1, 7, 2], { currentSongId: 7, currentIndex: 2 })
+    serverKnows(() => true)
+    expect((await restore()).queueIndex).toBe(2)
+  })
+
+  it.each([
+    ["missing", undefined, 1],
+    ["negative", -3, 1],
+    ["a fraction", 3.5, 1],
+    ["text", "3", 1],
+    ["too large", 99, 3],
+    ["another song's, after the copy", 2, 1],
+  ])("takes the nearest copy when the saved place is %s", async (_name, currentIndex, expected) => {
+    save([1, 7, 2, 7, 3], { currentSongId: 7, currentIndex })
+    serverKnows(() => true)
+    expect((await restore()).queueIndex).toBe(expected)
+  })
+
+  it("starts at the top when the current song is gone", async () => {
+    save(range(5), { currentSongId: 4, currentIndex: 3 })
+    serverKnows((id) => id !== 4)
+    const s = await restore()
+    expect([s.queueIndex, s.currentSong?.id]).toEqual([0, 1])
+  })
+
+  it("restores nothing and keeps the saved data when a later batch fails", async () => {
+    save(range(12_000))
+    serverKnows(() => true)
+    post.mockImplementationOnce(post.getMockImplementation()!).mockRejectedValue(new Error("down"))
+    const err = vi.spyOn(console, "error").mockImplementation(() => {})
+    const saved = store["aurora-queue-v1"]
+    const s = await restore()
+    expect(s.queue).toEqual([])
+    expect(s.currentSong).toBeNull()
+    expect(store["aurora-queue-v1"]).toBe(saved)
+    expect(err).toHaveBeenCalledTimes(1)
+    err.mockRestore()
+  })
+
+  it.each(["a song is started", "the saved data changes"])("stops between batches when %s", async (what) => {
+    save(range(12_000))
+    serverKnows(() => true)
+    const answer = post.getMockImplementation()!
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    post.mockImplementationOnce(async (path, body) => {
+      if (what === "a song is started") usePlayerStore.setState({ currentSong: makeSong(99) as never })
+      else store["aurora-queue-v1"] += " "
+      return answer(path, body)
+    })
+    await usePlayerStore.getState().restoreQueueFromServer()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(usePlayerStore.getState().queue).toEqual([])
   })
 })

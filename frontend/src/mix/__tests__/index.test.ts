@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
 import { buildIndex, fold, loadIndex, type GroupId, type LibraryIndex } from "../index"
+import { wall } from "../model"
 import { library } from "./library"
 
 const labels = (index: LibraryIndex, group: GroupId) => index.facets[group].values.map((v) => v.label)
@@ -175,5 +176,39 @@ describe("loadIndex", () => {
     expect(index.size).toBe(0)
     expect(index.facets.genre.values).toEqual([])
     expect(index.order.colour.length).toBe(0)
+  })
+})
+
+describe("songs under one cover", () => {
+  const album = { album: "Alb", album_artist: "Band" }
+  const data = library([
+    { ...album, artist: "B", year: 2001, disc: 2, track: 1, art: "x.jpg" },
+    { ...album, artist: "A", year: 2003, track: null },
+    { ...album, artist: "A", year: 2000, disc: 1, track: 2 },
+    { ...album, artist: "B", year: 2002, track: 1 },
+    { ...album, artist: "A", year: 2000, disc: 1, track: 2 },
+  ])
+
+  it.each(["colour", "year", "artist"] as const)("stand by disc, track and id when sorted by %s", (arrange) => {
+    const index = buildIndex(data)
+    const all = new Uint8Array(index.size).fill(1)
+    const { songs } = wall(index, all, arrange)
+    expect([...songs].map((row) => index.id[row])).toEqual([4, 3, 5, 2, 1])
+  })
+
+  it("leaves the cover's own song and the order of the covers alone", () => {
+    const index = buildIndex(
+      library([
+        { album: "Two", artist: "B", year: 2000, track: 2 },
+        { album: "One", artist: "A", year: 1990 },
+        { album: "Two", artist: "B", year: 1980, track: 1 },
+      ]),
+    )
+    const all = new Uint8Array(index.size).fill(1)
+    const shown = wall(index, all, "year")
+    // "Two" still stands first, for its song from 1980, and is still pictured by its first song
+    expect([...shown.covers].map((c) => index.coverKey[c])).toEqual([index.coverKey[0], index.coverKey[1]])
+    expect([...index.coverSong]).toEqual([0, 1])
+    expect([...shown.songs]).toEqual([2, 0, 1])
   })
 })

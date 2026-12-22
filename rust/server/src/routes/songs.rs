@@ -1,5 +1,6 @@
 //! Songs router — ported from backend/app/routers/songs.py.
 
+use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -36,16 +37,21 @@ pub struct ListParams {
     pub offset: Option<i64>,
     /// Source filter: "offline" for local_scan+manual+NULL, "addon:<id>" for specific addon.
     pub source: Option<String>,
+    /// Answer with the ids of the whole list, whatever `limit` and `offset` say.
+    pub ids_only: Option<bool>,
 }
 
 /// GET /api/songs — list with search/sort/pagination/source-filter.
 pub async fn list_songs(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
-) -> Json<Value> {
+) -> Response {
     let conn = state.conn.lock().await;
     let sort = params.sort.as_deref().unwrap_or("title");
     let order = params.order.as_deref().unwrap_or("asc");
+    if params.ids_only == Some(true) {
+        return song_ids(&conn, &params, sort, order);
+    }
     let limit = params.limit.unwrap_or(50);
     let offset = params.offset.unwrap_or(0);
 
@@ -65,6 +71,21 @@ pub async fn list_songs(
         "ok",
         serde_json::json!({"total": total}),
     )
+    .into_response()
+}
+
+fn song_ids(conn: &Connection, params: &ListParams, sort: &str, order: &str) -> Response {
+    let (search, source) = (params.search.as_deref(), params.source.as_deref());
+    match aurora_core::db::queries::list_song_ids(conn, search, source, sort, order) {
+        Ok(ids) => {
+            let total = ids.len();
+            envelope::ok_meta(serde_json::json!(ids), "ok", serde_json::json!({"total": total})).into_response()
+        }
+        Err(e) => {
+            eprintln!("song ids failed: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
+        }
+    }
 }
 
 /// GET /api/songs/{song_id} — get single song with waveform_peaks.

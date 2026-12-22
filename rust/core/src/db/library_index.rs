@@ -28,6 +28,8 @@ pub struct SongColumns {
     pub artwork_url: Vec<Option<String>>,
     pub source: Vec<Option<String>>,
     pub color: Vec<Option<String>>,
+    pub disc: Vec<Option<i64>>,
+    pub track: Vec<Option<i64>>,
     pub tags: Vec<Vec<i64>>,
     pub playlists: Vec<Vec<i64>>,
 }
@@ -41,7 +43,8 @@ pub struct Named {
 const SONGS: &str = "SELECT id, NULLIF(title, ''), NULLIF(artist, ''), NULLIF(album, ''), \
      NULLIF(album_artist, ''), NULLIF(CAST(year AS INTEGER), 0), NULLIF(genre, ''), CAST(duration AS INTEGER), \
      NULLIF(album_art_path, ''), NULLIF(artwork_url, ''), NULLIF(source, ''), \
-     NULLIF(dominant_color, '') \
+     NULLIF(dominant_color, ''), NULLIF(CAST(disc_number AS INTEGER), 0), \
+     NULLIF(CAST(track_number AS INTEGER), 0) \
      FROM songs WHERE missing_since IS NULL ORDER BY id";
 
 pub fn library_index(conn: &Connection) -> Result<LibraryIndex> {
@@ -88,6 +91,8 @@ fn push_song(out: &mut SongColumns, row: &Row) -> Result<()> {
     out.artwork_url.push(row.get(9)?);
     out.source.push(row.get(10)?);
     out.color.push(row.get(11)?);
+    out.disc.push(row.get(12)?);
+    out.track.push(row.get(13)?);
     Ok(())
 }
 
