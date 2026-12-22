@@ -35,7 +35,7 @@ fn build(dir: &std::path::Path, n: i64) -> Connection {
         state
     };
     let genres = ["Rock", "Electronic", "Jazz", "Hip Hop", "Classical", "Ambient"];
-    for i in 1..=n as i64 {
+    for i in 1..=n {
         let r = next();
         tx.execute(
             "INSERT INTO songs (id, title, artist, genre, year, duration, file_format, file_path, source,
