@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use lofty::prelude::*;
 use lofty::probe::Probe;
-use lofty::tag::ItemKey;
+use lofty::tag::{ItemKey, Tag, TagType};
 
 use super::lrc::{parse_lrc, ParsedLrc};
 
@@ -42,16 +42,26 @@ pub fn find_lrc(audio: &Path) -> Option<PathBuf> {
     hits.into_iter().next()
 }
 
-/// Lyrics text from embedded tags. `ItemKey::Lyrics` maps ID3v2 USLT,
-/// Vorbis LYRICS and MP4 the (c)lyr atom. SYLT frames are not read.
+/// Lyrics text from embedded tags: ID3v2 USLT, Vorbis LYRICS and the MP4
+/// (c)lyr atom. SYLT frames are not read.
 pub fn read_embedded(audio: &Path) -> Option<String> {
     let tagged = Probe::open(audio).ok()?.read().ok()?;
     let tags = tagged.tags();
     tags.iter()
-        .filter_map(|t| t.get_string(&ItemKey::Lyrics))
+        .filter_map(embedded_text)
         .map(|s| s.trim())
         .find(|s| !s.is_empty())
         .map(|s| s.to_string())
+}
+
+/// USLT is the only frame ID3v2 calls unsynchronized lyrics; in the other
+/// formats that name means a second field, which is not read.
+fn embedded_text(tag: &Tag) -> Option<&str> {
+    let key = match tag.tag_type() {
+        TagType::Id3v2 => ItemKey::UnsyncLyrics,
+        _ => ItemKey::Lyrics,
+    };
+    tag.get_string(key)
 }
 
 fn non_empty(p: ParsedLrc) -> Option<ParsedLrc> {
@@ -113,12 +123,11 @@ mod tests {
     #[test]
     fn embedded_mp3_uslt_written_with_lofty() {
         use lofty::config::WriteOptions;
-        use lofty::tag::{Tag, TagType};
         let d = tempfile::tempdir().unwrap();
         let audio = d.path().join("t.mp3");
         assert!(ffmpeg_tone(&audio, None));
         let mut tag = Tag::new(TagType::Id3v2);
-        tag.insert_text(ItemKey::Lyrics, "[00:01.00]embedded line".into());
+        tag.insert_text(ItemKey::UnsyncLyrics, "[00:01.00]embedded line".into());
         tag.save_to_path(&audio, WriteOptions::default()).unwrap();
         let (src, p) = resolve_local(&audio).unwrap();
         assert_eq!(src, LocalSource::Embedded);

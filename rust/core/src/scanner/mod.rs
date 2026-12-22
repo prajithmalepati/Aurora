@@ -73,6 +73,22 @@ pub struct TagFields {
     pub album_artist: Option<String>,
 }
 
+/// The year a tag states: the four leading digits of its year field, else of
+/// its recording date.
+fn tag_year(tag: &lofty::tag::Tag) -> Option<u32> {
+    use lofty::tag::ItemKey;
+    let text = tag
+        .get_string(ItemKey::Year)
+        .or_else(|| tag.get_string(ItemKey::RecordingDate))?;
+    let digits: String = text
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .take(4)
+        .collect();
+    (digits.len() == 4).then(|| digits.parse().ok()).flatten()
+}
+
 fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
     use lofty::tag::{Accessor, ItemKey};
     let Some(t) = tag else {
@@ -83,16 +99,16 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
         (!s.is_empty()).then(|| s.to_string())
     };
     TagFields {
-        year: t.year().map(i64::from),
+        year: tag_year(t).map(i64::from),
         genre: t.genre().and_then(|g| non_empty(&g)),
         track_number: t.track().map(i64::from),
         // "1/2" style values are not parsed by lofty's disk(); take the part before '/'.
         disc_number: t.disk().map(i64::from).or_else(|| {
-            t.get_string(&ItemKey::DiscNumber)
+            t.get_string(ItemKey::DiscNumber)
                 .and_then(|v| v.split('/').next()?.trim().parse().ok())
         }),
         album_artist: t
-            .get_string(&ItemKey::AlbumArtist)
+            .get_string(ItemKey::AlbumArtist)
             .and_then(non_empty),
     }
 }
@@ -228,7 +244,7 @@ fn detect_m4a_format(path: &Path) -> String {
     };
 
     match mp4_file.properties().codec() {
-        Mp4Codec::ALAC => "m4a_alac".to_string(),
+        Some(Mp4Codec::ALAC) => "m4a_alac".to_string(),
         _ => "m4a_aac".to_string(),
     }
 }
@@ -281,7 +297,7 @@ pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>
     ];
 
     for (key, name) in &rg_keys {
-        if let Some(text) = tag.get_string(key) {
+        if let Some(text) = tag.get_string(*key) {
             let cleaned = text.replace(" dB", "").trim().to_string();
             if let Ok(val) = cleaned.parse::<f64>() {
                 match *name {
@@ -371,7 +387,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
     // Artist — join multiple values with "; " then parse
     let raw_artist = if let Some(t) = tag {
         let artists: Vec<String> = t
-            .get_strings(&ItemKey::TrackArtist)
+            .get_strings(ItemKey::TrackArtist)
             .map(|s| s.to_string())
             .collect();
         if artists.is_empty() {
@@ -467,6 +483,18 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn year_is_four_digits_of_the_year_field_before_the_recording_date() {
+        use lofty::tag::{ItemKey, Tag, TagType};
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.insert_text(ItemKey::RecordingDate, "1983-01-02".into());
+        assert_eq!(super::tag_year(&tag), Some(1983));
+        tag.insert_text(ItemKey::Year, " 1990".into());
+        assert_eq!(super::tag_year(&tag), Some(1990));
+        tag.insert_text(ItemKey::Year, "90".into());
+        assert_eq!(super::tag_year(&tag), None);
+    }
+
     use super::*;
 
     // ----- parse_artists tests -----

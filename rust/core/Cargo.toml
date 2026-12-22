@@ -11,7 +11,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"
-lofty = "0.22"
+lofty = "0.26"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac"] }
