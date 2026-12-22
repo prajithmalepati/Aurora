@@ -166,3 +166,315 @@ async fn songs_flagged_as_missing_are_not_counted() {
 
     assert_eq!(folder(&app, id).await["song_count"], 1);
 }
+
+// ── PUT /api/watch/{id}: the folder is now somewhere else ──
+
+async fn ask(app: &axum::Router, id: i64, path: &Path) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/watch/{id}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "path": path.to_str().unwrap() }).to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn move_to(app: &axum::Router, id: i64, path: &Path) -> Value {
+    let (status, body) = ask(app, id, path).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["data"].clone()
+}
+
+/// A path as the library stores it.
+fn on_record(path: &Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap();
+    aurora_core::paths::strip_verbatim_prefix(&real.to_string_lossy())
+}
+
+async fn rows_of(state: &AppState, sql: &str) -> Vec<String> {
+    let conn = state.conn.lock().await;
+    let mut stmt = conn.prepare(sql).unwrap();
+    let columns = stmt.column_count();
+    let rows = stmt.query_map([], |r| {
+        let cells: Result<Vec<_>, _> = (0..columns)
+            .map(|i| r.get::<_, aurora_core::rusqlite::types::Value>(i))
+            .collect();
+        Ok(format!("{:?}", cells?))
+    });
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
+/// Everything a move may touch, to tell that nothing did.
+async fn everything(state: &AppState) -> Vec<String> {
+    let mut all = rows_of(state, "SELECT * FROM songs ORDER BY id").await;
+    all.extend(rows_of(state, "SELECT * FROM playlists ORDER BY id").await);
+    all.extend(rows_of(state, "SELECT * FROM watched_folders ORDER BY id").await);
+    all
+}
+
+const PATHS: &str = "SELECT id, file_path, missing_since FROM songs ORDER BY id";
+const KEPT: &str = "SELECT s.id, s.title, t.tag_id, p.playlist_id, p.position, p.start_time_ms, p.end_time_ms,
+        x.play_count, e.started_at
+    FROM songs s
+    LEFT JOIN song_tags t ON t.song_id = s.id
+    LEFT JOIN playlist_songs p ON p.song_id = s.id
+    LEFT JOIN aurora_ext x ON x.song_id = s.id
+    LEFT JOIN play_events e ON e.song_id = s.id
+    ORDER BY s.id, p.playlist_id";
+
+fn expect_paths(rows: &[String], files: &[std::path::PathBuf]) {
+    assert_eq!(rows.len(), files.len(), "{rows:?}");
+    for file in files {
+        let wanted = format!("Text({:?})", on_record(file));
+        assert!(rows.iter().any(|r| r.contains(&wanted)), "{wanted} not in {rows:?}");
+    }
+}
+
+/// `Rock/a.wav` and `Rock/live/b.wav`, watched and imported.
+async fn rock(app: &axum::Router, root: &Path) -> i64 {
+    let id = watch(app, &root.join("Rock")).await;
+    import(app, &root.join("Rock")).await;
+    id
+}
+
+fn rename(root: &Path, from: &str, to: &str) {
+    std::fs::rename(root.join(from), root.join(to)).unwrap();
+}
+
+#[tokio::test]
+async fn a_renamed_folder_keeps_its_songs_and_all_that_belongs_to_them() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let id = rock(&app, root.path()).await;
+    state.conn.lock().await.execute_batch(
+        "INSERT INTO tags (name, created_at) VALUES ('fav', '');
+         INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
+         INSERT INTO playlists (name, created_at, updated_at) VALUES ('Mine', '', '');
+         INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms)
+           VALUES (1, 2, 0, '', 100, 900), (1, 1, 1, '', 0, 0);
+         INSERT INTO aurora_ext (song_id, play_count) VALUES (1, 4);
+         INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 1000, 60000);
+         UPDATE songs SET missing_since = 'then' WHERE id = 2;",
+    ).unwrap();
+    let before = rows_of(&state, KEPT).await;
+    rename(root.path(), "Rock", "Metal");
+    let metal = root.path().join("Metal");
+
+    let answer = move_to(&app, id, &metal).await;
+
+    assert_eq!(answer["moved"], 2);
+    assert_eq!(answer["id"], id);
+    assert_eq!(answer["folder_path"], on_record(&metal));
+    assert_eq!(answer["is_active"], true);
+    assert_eq!(rows_of(&state, KEPT).await, before);
+    let paths = rows_of(&state, PATHS).await;
+    expect_paths(&paths, &[metal.join("a.wav"), metal.join("live").join("b.wav")]);
+    assert!(paths.iter().all(|p| p.ends_with("Null]")), "{paths:?}");
+    assert_eq!(folder(&app, id).await["song_count"], 2);
+    // the scan that follows finds nothing new
+    import(&app, &metal).await;
+    assert_eq!(rows_of(&state, PATHS).await, paths);
+}
+
+#[tokio::test]
+async fn a_file_missing_at_the_new_place_stays_as_it_was() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let id = rock(&app, root.path()).await;
+    let before = rows_of(&state, "SELECT * FROM songs WHERE title = 'b'").await;
+    rename(root.path(), "Rock", "Metal");
+    std::fs::remove_file(root.path().join("Metal").join("live").join("b.wav")).unwrap();
+
+    let answer = move_to(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(answer["moved"], 1);
+    assert_eq!(rows_of(&state, "SELECT * FROM songs WHERE title = 'b'").await, before);
+}
+
+#[tokio::test]
+async fn a_sibling_whose_name_starts_the_same_is_not_touched() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock2/c.wav"]);
+    let id = rock(&app, root.path()).await;
+    import(&app, &root.path().join("Rock2")).await;
+    let sibling = rows_of(&state, "SELECT * FROM songs WHERE title = 'c'").await;
+    // gone too, and with a file of its name waiting at the new place
+    rename(root.path(), "Rock", "Metal");
+    rename(root.path(), "Rock2", "Elsewhere");
+    std::fs::copy(root.path().join("Elsewhere").join("c.wav"), root.path().join("Metal").join("c.wav")).unwrap();
+
+    let answer = move_to(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(answer["moved"], 1);
+    assert_eq!(rows_of(&state, "SELECT * FROM songs WHERE title = 'c'").await, sibling);
+}
+
+#[tokio::test]
+async fn folder_playlists_follow_and_are_not_made_again() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let rock_path = root.path().join("Rock");
+    let added = send(&app, "POST", "/api/watch", json!({ "path": rock_path.to_str().unwrap(), "folder_playlists": true })).await;
+    let id = added["data"]["id"].as_i64().unwrap();
+    import(&app, &rock_path).await;
+    const LISTS: &str = "SELECT id, folder_path FROM playlists ORDER BY id";
+    assert_eq!(rows_of(&state, LISTS).await.len(), 2);
+    let songs = rows_of(&state, "SELECT * FROM playlist_songs ORDER BY id").await;
+    rename(root.path(), "Rock", "Metal");
+    let metal = root.path().join("Metal");
+
+    move_to(&app, id, &metal).await;
+    let lists = rows_of(&state, LISTS).await;
+    expect_paths(&lists, &[metal.clone(), metal.join("live")]);
+    import(&app, &metal).await;
+
+    assert_eq!(rows_of(&state, LISTS).await, lists);
+    assert_eq!(rows_of(&state, "SELECT * FROM playlist_songs ORDER BY id").await, songs);
+}
+
+#[tokio::test]
+async fn a_folder_playlist_stays_if_the_new_place_has_one_already() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav"]);
+    let id = rock(&app, root.path()).await;
+    let old = on_record(&root.path().join("Rock"));
+    rename(root.path(), "Rock", "Metal");
+    let new = on_record(&root.path().join("Metal"));
+    for (name, path) in [("old", &old), ("new", &new)] {
+        state.conn.lock().await.execute(
+            "INSERT INTO playlists (name, folder_path, created_at, updated_at) VALUES (?1, ?2, '', '')",
+            [name, path.as_str()],
+        ).unwrap();
+    }
+    let lists = rows_of(&state, "SELECT * FROM playlists ORDER BY id").await;
+
+    move_to(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(rows_of(&state, "SELECT * FROM playlists ORDER BY id").await, lists);
+}
+
+#[tokio::test]
+async fn a_new_place_that_is_watched_already_takes_over() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav"]);
+    let id = rock(&app, root.path()).await;
+    state.conn.lock().await
+        .execute("UPDATE watched_folders SET folder_playlists = 1", [])
+        .unwrap();
+    rename(root.path(), "Rock", "Metal");
+    let metal = root.path().join("Metal");
+    let other = watch(&app, &metal).await;
+
+    let answer = move_to(&app, id, &metal).await;
+
+    assert_eq!(answer["id"], other);
+    assert_eq!(answer["moved"], 1);
+    let watched = rows_of(&state, "SELECT id, folder_playlists, folder_path FROM watched_folders").await;
+    assert_eq!(watched, [format!("[Integer({other}), Integer(1), Text({:?})]", on_record(&metal))]);
+}
+
+#[tokio::test]
+async fn a_row_that_has_the_new_path_keeps_it_to_itself() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let id = rock(&app, root.path()).await;
+    rename(root.path(), "Rock", "Metal");
+    let taken = on_record(&root.path().join("Metal").join("a.wav"));
+    state.conn.lock().await
+        .execute(
+            "INSERT INTO songs (title, artist, created_at, updated_at, file_path) VALUES ('x', 'y', '', '', ?1)",
+            [&taken],
+        )
+        .unwrap();
+    let rows = rows_of(&state, "SELECT * FROM songs WHERE title IN ('a', 'x') ORDER BY id").await;
+
+    let answer = move_to(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(answer["moved"], 1);
+    assert_eq!(rows_of(&state, "SELECT * FROM songs WHERE title IN ('a', 'x') ORDER BY id").await, rows);
+}
+
+#[tokio::test]
+async fn another_song_under_the_same_name_is_not_taken_for_it() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let id = rock(&app, root.path()).await;
+    let before = rows_of(&state, "SELECT * FROM songs WHERE title = 'a'").await;
+    rename(root.path(), "Rock", "Metal");
+    // ten times as long: another recording that happens to be called a.wav
+    let mut other = aurora_core::scanner::db::create_minimal_wav();
+    let data = 10 * (other.len() - 44);
+    other.resize(44 + data, 0);
+    other[4..8].copy_from_slice(&(36 + data as u32).to_le_bytes());
+    other[40..44].copy_from_slice(&(data as u32).to_le_bytes());
+    std::fs::write(root.path().join("Metal").join("a.wav"), other).unwrap();
+
+    let answer = move_to(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(answer["moved"], 1);
+    assert_eq!(rows_of(&state, "SELECT * FROM songs WHERE title = 'a'").await, before);
+}
+
+#[tokio::test]
+async fn a_copy_that_lost_the_time_of_the_file_is_still_the_song() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav"]);
+    let id = rock(&app, root.path()).await;
+    state.conn.lock().await.execute("UPDATE songs SET file_mtime = 1", []).unwrap();
+    rename(root.path(), "Rock", "Metal");
+
+    assert_eq!(move_to(&app, id, &root.path().join("Metal")).await["moved"], 1);
+    assert_eq!(rows_of(&state, PATHS).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_old_folder_that_is_still_there_changes_nothing() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Metal/a.wav"]);
+    let id = rock(&app, root.path()).await;
+    std::fs::remove_file(root.path().join("Rock").join("a.wav")).unwrap();
+    let before = everything(&state).await;
+
+    let (status, _) = ask(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(everything(&state).await, before);
+}
+
+#[tokio::test]
+async fn an_unknown_folder_and_a_new_place_that_is_not_there_are_not_found() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "file.wav"]);
+    let id = rock(&app, root.path()).await;
+    rename(root.path(), "Rock", "Metal");
+    let before = everything(&state).await;
+
+    for (id, path) in [(id + 1, "Metal"), (id, "Nowhere"), (id, "file.wav")] {
+        let (status, _) = ask(&app, id, &root.path().join(path)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id} {path}");
+    }
+    assert_eq!(everything(&state).await, before);
+}
+
+#[tokio::test]
+async fn a_failure_in_the_middle_leaves_the_library_as_it_was() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Rock/live/b.wav"]);
+    let id = rock(&app, root.path()).await;
+    state.conn.lock().await
+        .execute_batch(
+            "CREATE TRIGGER fail BEFORE UPDATE OF file_path ON songs WHEN old.id = 2
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+    rename(root.path(), "Rock", "Metal");
+    let before = everything(&state).await;
+
+    let (status, _) = ask(&app, id, &root.path().join("Metal")).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(everything(&state).await, before);
+}

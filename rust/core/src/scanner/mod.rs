@@ -14,6 +14,7 @@ pub mod db;
 pub mod folder_playlists;
 pub mod levels;
 pub mod missing;
+pub mod moved_folder;
 pub mod peaks;
 
 use regex::Regex;

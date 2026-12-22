@@ -299,7 +299,8 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         )
         .route(
             "/api/watch/{folder_id}",
-            axum::routing::delete(routes::watcher::remove_watched_folder),
+            axum::routing::delete(routes::watcher::remove_watched_folder)
+                .put(routes::watcher::move_watched_folder),
         )
         .route(
             "/api/watch/{folder_id}/scan",

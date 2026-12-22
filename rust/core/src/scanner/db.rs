@@ -49,6 +49,10 @@ pub struct ScanResult {
     pub replaced_songs: Vec<serde_json::Value>,
     pub art_extracted: usize,
     pub playlists_created: usize,
+    /// Songs the library did not have.
+    pub new_songs: usize,
+    /// Songs found again at another path.
+    pub moved: usize,
 }
 
 /// Scan error entry.
@@ -83,6 +87,10 @@ pub enum ScanProgress {
         errors: Vec<serde_json::Value>,
         art_extracted: usize,
         playlists_created: usize,
+        #[serde(default)]
+        new_songs: usize,
+        #[serde(default)]
+        moved: usize,
         songs: Vec<serde_json::Value>,
         replaced_songs: Vec<serde_json::Value>,
     },
@@ -606,6 +614,8 @@ pub fn import_scanned_songs_opts(
             errors: errors_json,
             art_extracted: result.art_extracted,
             playlists_created: result.playlists_created,
+            new_songs: result.new_songs,
+            moved: result.moved,
             songs: result.songs.clone(),
             replaced_songs: result.replaced_songs.clone(),
         });
@@ -616,8 +626,8 @@ pub fn import_scanned_songs_opts(
 
 /// A row with the title and artist of a scanned file. That alone does not make
 /// it the same song: albums are full of "Intro"s and "Allegro"s.
-struct Namesake {
-    id: i64,
+pub(super) struct Namesake {
+    pub(super) id: i64,
     path: Option<String>,
     format: Option<String>,
     source: String,
@@ -629,7 +639,7 @@ struct Namesake {
 }
 
 /// All rows with this title and artist, the flagged ones first.
-fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
+pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, file_path, file_format, source, missing_since, duration,
                 album, disc_number, track_number
@@ -670,7 +680,7 @@ impl Namesake {
     }
 
     /// Only such a row may be replaced by the file, or cause it to be skipped.
-    fn same_recording(&self, file: &ScannedMetadata) -> bool {
+    pub(super) fn same_recording(&self, file: &ScannedMetadata) -> bool {
         self.same_album(file)
             && self
                 .duration
@@ -697,18 +707,21 @@ impl Namesake {
         })
     }
 
-    /// The file may be this row's own, moved.
+    /// The file may be this row's own, moved. Any row whose file is not there
+    /// takes a file of its recording that is no worse: the old place need not
+    /// have been scanned, or still be there to be looked at.
     fn may_have_moved_to(&self, file: &ScannedMetadata, scan_prefix: &str) -> bool {
         self.path.as_deref().is_some_and(|p| {
             let old = Path::new(p);
             old.is_absolute()
                 && self.source == "local_scan"
                 && matches!(old.try_exists(), Ok(false))
-                && (self.missing || p.starts_with(scan_prefix))
-                && self
-                    .duration
-                    .zip(file.duration)
-                    .is_none_or(|(a, b)| (a - b).abs() <= SAME_LENGTH_SECS)
+                && (((self.missing || p.starts_with(scan_prefix))
+                    && self
+                        .duration
+                        .zip(file.duration)
+                        .is_none_or(|(a, b)| (a - b).abs() <= SAME_LENGTH_SECS))
+                    || (self.same_recording(file) && format_tier(&file.file_format) >= self.tier()))
         })
     }
 
@@ -833,6 +846,7 @@ fn import_one(
         }
         update_song_in_place(conn, row.id, metadata, art_path.as_deref(), now)?;
         result.imported += 1;
+        result.moved += 1;
         result.songs.push(song_json_from_metadata(metadata, row.id));
         playlist_song_ids.push(row.id);
         return Ok(Outcome::Known);
@@ -926,6 +940,7 @@ fn import_one(
     let song_id = conn.last_insert_rowid();
 
     result.imported += 1;
+    result.new_songs += 1;
     let song_json = song_json_from_metadata(metadata, song_id);
     result.songs.push(song_json);
     playlist_song_ids.push(song_id);

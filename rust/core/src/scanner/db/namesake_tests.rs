@@ -37,6 +37,11 @@ impl Library {
 
     /// Put a file on disk and scan it.
     fn add(&mut self, name: &str, tags: Tags) {
+        self.add_scanning("", name, tags);
+    }
+
+    /// As `add`, by a scan of the folder `scanned` only.
+    fn add_scanning(&mut self, scanned: &str, name: &str, tags: Tags) {
         let path = self.path(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"x").unwrap();
@@ -79,7 +84,11 @@ impl Library {
             file_path: format!("{prefix}{name}"),
             ..metadata
         };
-        import_one(&self.conn, &metadata, "now", &prefix, &mut self.result, &mut Vec::new()).unwrap();
+        let scanned = match scanned {
+            "" => prefix,
+            below => format!("{prefix}{below}{}", std::path::MAIN_SEPARATOR),
+        };
+        import_one(&self.conn, &metadata, "now", &scanned, &mut self.result, &mut Vec::new()).unwrap();
     }
 
     fn remove(&self, name: &str) {
@@ -285,4 +294,93 @@ fn a_library_that_lost_songs_gets_them_back_on_the_next_scan() {
     assert_eq!((third.imported, third.replaced, third.skipped_exact), (0, 0, 3));
     let rows: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 3);
+}
+
+#[test]
+fn a_file_of_the_same_recording_in_no_lower_format_takes_the_row_of_a_file_that_is_not_there() {
+    for (old, new) in [("old/s.flac", "new/s.flac"), ("old/s.mp3", "new/s.flac")] {
+        let mut lib = Library::new();
+        lib.add(old, SONG);
+        lib.tag(old, "mine");
+        let id = lib.id_of(old);
+        std::fs::remove_dir_all(lib.path("old")).unwrap();
+        lib.add_scanning("new", new, SONG);
+        assert_eq!(lib.files(), [new]);
+        assert_eq!((lib.id_of(new), lib.tags_of(new)), (id, vec!["mine".to_string()]));
+    }
+}
+
+#[test]
+fn a_lower_format_or_another_recording_does_not_take_the_row() {
+    let mut lib = Library::new();
+    lib.add("old/s.flac", SONG);
+    std::fs::remove_dir_all(lib.path("old")).unwrap();
+    lib.add_scanning("new", "new/s.mp3", SONG);
+    assert_eq!(lib.files(), ["old/s.flac"]);
+    lib.add_scanning("new", "new/other.flac", Tags { album: Some("B"), ..SONG });
+    lib.add_scanning("new", "new/unknown.flac", Tags { secs: None, ..SONG });
+    assert_eq!(lib.files(), ["new/other.flac", "new/unknown.flac", "old/s.flac"]);
+}
+
+/// The folder was renamed, or the music copied to another drive, and the new
+/// place imported.
+#[test]
+fn importing_the_new_place_keeps_ids_and_tags() {
+    let conn = open_memory().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (old, new) = (root.path().join("old"), root.path().join("new"));
+    std::fs::create_dir(&old).unwrap();
+    write_wav(&old.join("1.wav"), "A", 1);
+    write_wav(&old.join("2.wav"), "B", 1);
+    let scan = |folder: &Path| import_scanned_songs(&conn, folder.to_str().unwrap(), None, None, None).unwrap();
+    scan(&old);
+    crate::db::queries::assign_tags(&conn, 1, &["mine".to_string()]).unwrap();
+    let rows = || -> Vec<(i64, Option<String>, i64)> {
+        conn.prepare("SELECT s.id, s.album, COUNT(t.tag_id) FROM songs s LEFT JOIN song_tags t ON t.song_id = s.id GROUP BY s.id ORDER BY s.id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let before = rows();
+    std::fs::rename(&old, &new).unwrap();
+
+    let result = scan(&new);
+
+    assert_eq!((result.imported, result.moved, result.new_songs), (2, 2, 0));
+    assert_eq!(rows(), before);
+    let there: i64 = conn
+        .query_row("SELECT COUNT(*) FROM songs WHERE instr(file_path, ?1) > 0 AND missing_since IS NULL",
+            [format!("new{}", std::path::MAIN_SEPARATOR)], |r| r.get(0))
+        .unwrap();
+    assert_eq!(there, 2);
+}
+
+#[test]
+fn two_copies_do_not_fight_over_the_row_of_a_file_that_is_gone() {
+    let conn = open_memory().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (old, new) = (root.path().join("old"), root.path().join("new"));
+    std::fs::create_dir(&old).unwrap();
+    write_wav(&old.join("s.wav"), "A", 1);
+    let scan = |folder: &Path| import_scanned_songs(&conn, folder.to_str().unwrap(), None, None, None).unwrap();
+    scan(&old);
+    std::fs::remove_dir_all(&old).unwrap();
+    std::fs::create_dir(&new).unwrap();
+    write_wav(&new.join("one.wav"), "A", 1);
+    write_wav(&new.join("two.wav"), "A", 1);
+    let row = || -> (i64, i64, String) {
+        conn.query_row("SELECT COUNT(*), id, file_path FROM songs", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    };
+
+    assert_eq!(scan(&new).new_songs, 0);
+    let first = row();
+    assert_eq!((first.0, first.1), (1, 1));
+    assert_eq!(Path::new(&first.2).parent().unwrap().file_name().unwrap(), "new", "{}", first.2);
+    for _ in 0..2 {
+        let again = scan(&new);
+        assert_eq!((again.imported, again.moved, again.skipped_same_format), (0, 0, 1));
+        assert_eq!(row(), first);
+    }
 }
