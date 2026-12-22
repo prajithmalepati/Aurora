@@ -214,7 +214,7 @@ function Transport({ hasSong, seekTo }: { hasSong: boolean; seekTo: (s: number) 
         disabled={!hasSong}
         aria-label="Previous"
       >
-        <SkipBack size={20} fill="currentColor" strokeWidth={0} />
+        <SkipBack size={20} fill="currentColor" strokeWidth={2} />
       </button>
       <button
         className="night-pp"
@@ -231,7 +231,7 @@ function Transport({ hasSong, seekTo }: { hasSong: boolean; seekTo: (s: number) 
         )}
       </button>
       <button className="night-ib" onClick={next} disabled={!hasSong} aria-label="Next">
-        <SkipForward size={20} fill="currentColor" strokeWidth={0} />
+        <SkipForward size={20} fill="currentColor" strokeWidth={2} />
       </button>
       <button
         className="night-ib night-toggle"
