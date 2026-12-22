@@ -9,7 +9,7 @@ type View =
   | { kind: "folders" }
   | { kind: "settings" }
   | { kind: "about" }
-import { motion } from "motion/react"
+import { motion } from "motion/react-sync"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"

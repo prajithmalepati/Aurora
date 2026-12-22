@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { useState } from "react"
 import { Menu, X } from "lucide-react"
-import { motion } from "motion/react"
+import { motion } from "motion/react-sync"
 import { AuroraCanvas } from '@/components/aurora/AuroraCanvas'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 

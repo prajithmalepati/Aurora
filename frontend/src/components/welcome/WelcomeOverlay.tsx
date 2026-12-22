@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { FolderSearch, Music, Keyboard } from "lucide-react"
-import { motion } from "motion/react"
+import { motion } from "motion/react-sync"
 import { AuroraWordmark } from "@/components/aurora/AuroraWordmark"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"

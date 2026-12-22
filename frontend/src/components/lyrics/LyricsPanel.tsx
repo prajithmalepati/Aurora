@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom"
 import { useEffect, useRef, useState } from "react"
 import { X, MicVocal } from "lucide-react"
-import { motion, AnimatePresence, useReducedMotion } from "motion/react"
+import { motion, AnimatePresence, useReducedMotion } from "motion/react-sync"
 import { api } from "@/lib/api"
 import { activeLineIndex } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
