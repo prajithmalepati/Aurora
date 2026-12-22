@@ -43,6 +43,7 @@ class Painter {
   private grab = spring(0, 0.2)
   private levels: Levels4 = [0, 0, 0, 0]
   private raf = 0
+  private tick = 0
   private last = 0
   private width = 0
   private inks: CanvasGradient[] | null = null
@@ -90,12 +91,14 @@ class Painter {
   }
 
   wake(): void {
+    window.clearTimeout(this.tick)
     if (this.raf) return
     this.last = performance.now()
     this.raf = requestAnimationFrame(this.frame)
   }
 
   stop(): void {
+    window.clearTimeout(this.tick)
     cancelAnimationFrame(this.raf)
     this.raf = 0
   }
@@ -116,8 +119,9 @@ class Painter {
     const position = this.position()
     this.string.hear(now, levelsAt(levels, position, this.levels), playing || held, mode === "calm")
     this.paint(position, duration)
-    // nothing moves in a flat bar that is paused: ask for no more frames
+    // nothing moves in a flat bar that is paused: ask for no more frames. Flat and playing, only the thumb creeps on
     if (alive || moving) this.raf = requestAnimationFrame(this.frame)
+    else if (playing) this.tick = window.setTimeout(() => this.wake(), 250)
   }
 
   private paint(position: number, duration: number): void {
