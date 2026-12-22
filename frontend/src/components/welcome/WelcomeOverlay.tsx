@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
+import { stage } from "@/night/appStage"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
@@ -39,22 +40,29 @@ export function WelcomeOverlay() {
   const [scanOpen, setScanOpen] = useState(false)
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // nothing else to show yet: the whole window is the sky
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-first-start", true)
+    stage.setVista(true)
+    return () => {
+      document.documentElement.toggleAttribute("data-first-start", false)
+      stage.setVista(false)
+    }
+  }, [])
 
   return (
     <>
-      <div className="flex h-full min-h-[420px] items-center justify-center px-6">
+      <div className="first-start">
         <div className="welcome-in max-w-full">
-          <h1 className="text-[64px] font-[680] leading-none tracking-[-0.045em] text-[var(--text)]">Aurora</h1>
-          <p className="mt-3 text-[17px] text-[var(--text-2)]">Your music, on this computer.</p>
-          <div className="mt-8 flex flex-wrap gap-2">
-            <button onClick={() => setScanOpen(true)} className="btn-go">
-              Add a music folder
-            </button>
-            <button onClick={() => setAddSongOpen(true)} className="btn-sec">
+          <h1>Aurora</h1>
+          <p>Your music, on this computer.</p>
+          <button onClick={() => setScanOpen(true)} className="btn-go first-go">
+            Choose your music folder
+          </button>
+          <div className="first-more">
+            <button onClick={() => setAddSongOpen(true)} className="btn-quiet btn-sm">
               Add one song
             </button>
-          </div>
-          <div className="-ml-3 mt-10 flex flex-wrap gap-1">
             <button onClick={() => setShortcutsOpen(true)} className="btn-quiet btn-sm">
               Keyboard shortcuts
             </button>

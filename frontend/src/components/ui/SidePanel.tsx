@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
 import { X } from "lucide-react"
+import { stage } from "@/night/appStage"
 
 interface SidePanelProps {
   open: boolean
@@ -57,11 +58,16 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
         <motion.aside
           data-side-panel=""
           aria-label={label}
-          className="fixed right-0 top-0 z-40 flex w-full flex-col border-l border-[var(--hair)] bg-[var(--panel)] md:w-[380px]"
-          style={{ bottom: "var(--night-dock, 102px)" }}
-          initial={{ x: "100%" }}
+          ref={(element) => {
+            stage.setGlass("sheet", element, { r: 26, frost: 5 })
+            return () => stage.setGlass("sheet", null)
+          }}
+          onUpdate={() => stage.measure()}
+          className="fixed right-3 top-3 z-40 flex w-[calc(100%-24px)] flex-col overflow-hidden rounded-[26px] md:w-[368px]"
+          style={{ bottom: "calc(var(--night-dock, 102px) + 4px)" }}
+          initial={{ x: "calc(100% + 12px)" }}
           animate={{ x: 0 }}
-          exit={{ x: "100%" }}
+          exit={{ x: "calc(100% + 12px)" }}
           transition={reduced ? { duration: 0 } : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
         >
           <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--hair)] py-3 pl-5 pr-3">

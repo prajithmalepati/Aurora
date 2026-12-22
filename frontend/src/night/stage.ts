@@ -9,7 +9,7 @@ import type { Chrome, GlassBox, Pointer, Scene, SceneCover, SceneFrame, SceneSon
 export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
-  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setPanel" | "setPointer" | "setPress"
+  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setVista" | "setAside" | "setPanel" | "setPointer" | "setPress"
   | "wake" | "touch" | "dispose"
 >
 
@@ -59,6 +59,7 @@ export class Stage {
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
   private chrome = ""
+  private vista = false
   private listeners = new Set<(frame: SceneFrame) => void>()
   private last: SceneFrame | null = null
   private observer: ResizeObserver | null = null
@@ -80,6 +81,7 @@ export class Stage {
     this.feed()
     this.measure()
     scene.lift(useStage.getState().lifted)
+    if (this.vista) scene.setVista(true, true)
   }
 
   detach(): void {
@@ -131,6 +133,15 @@ export class Stage {
 
   setPanel(open: boolean): void {
     this.scene?.setPanel(open)
+  }
+
+  setVista(on: boolean): void {
+    this.vista = on
+    this.scene?.setVista(on)
+  }
+
+  setAside(on: boolean): void {
+    this.scene?.setAside(on)
   }
 
   lift(on: boolean): void {

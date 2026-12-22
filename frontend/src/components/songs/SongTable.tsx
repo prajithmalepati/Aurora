@@ -189,10 +189,10 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
     <thead>
       <tr>
         {isDraggable && (
-          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-1 py-2 w-6" />
+          <th className="song-head sticky top-0 z-[25] px-1 py-2 w-6" />
         )}
         {showCheckbox && (
-          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-2 py-2 w-10 text-center">
+          <th className="song-head sticky top-0 z-[25] px-2 py-2 w-10 text-center">
             <Checkbox
               checked={isAllSelected}
               indeterminate={isIndeterminate}
@@ -208,7 +208,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} sticky top-0 z-[25] bg-[var(--panel)] group/th`}
+              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25] group/th`}
               onClick={isSortable ? () => onSort(col.sortable!) : undefined}
             >
               {isSortable ? (

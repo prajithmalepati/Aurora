@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
+import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
@@ -128,6 +129,7 @@ export function NowPlaying() {
       </button>
       <QueueCovers flat={flat} />
       {song && <Title song={song} />}
+      {song && <SkyLyrics songId={song.id} />}
     </section>
   )
 }

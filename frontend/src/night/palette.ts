@@ -24,6 +24,15 @@ export const PLACEHOLDER_PALETTE: Palette = {
   grey: false,
 }
 
+/** The aurora's own colours, while nothing plays: green low down, violet above it. */
+export const OWN_PALETTE: Palette = {
+  pal: [[0.02, 0.62, 0.3], [0.02, 0.5, 0.42], [0.1, 0.22, 0.75], [0.36, 0.12, 0.8], [0.04, 0.55, 0.45]],
+  c1: [0.35, 1, 0.68],
+  c2: [0.55, 0.45, 1],
+  hue: 0,
+  grey: false,
+}
+
 function toLab(red: number, green: number, blue: number): RGB {
   const f = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
   const r = f(red)

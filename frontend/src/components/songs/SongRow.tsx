@@ -151,12 +151,13 @@ export const SongRow = memo(function SongRow({
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
         onContextMenu={onContextMenuProp}
-        className={`group relative transition-[opacity,border-color,background-color] duration-100 ${
+        data-current={isCurrentSong || undefined}
+        data-selected={isSelected || undefined}
+        className={`song-row group relative transition-opacity duration-100 ${
           canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--fill-soft)]"}`}
+        }`}
         style={{
           ...sortableStyle,
-          ...(isCurrentSong ? { background: "color-mix(in oklab, var(--night-key) 16%, transparent)" } : {}),
         }}
       >
         {/* Drag handle cell (playlist mode — outside registry) */}

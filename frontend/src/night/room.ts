@@ -325,12 +325,15 @@ export function createRoom(
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
     const { target, HDR } = res
+    // as sharp as the window needs, not as sharp as the window
+    const sw = Math.max(480, Math.min(1120, Math.round(w2 / 2.4 / 16) * 16))
+    const sh = Math.round(sw * 0.45)
     T = {
       s: target(w2, h2, HDR, false),
       h: target(hw, hh, HDR, true),
       b: target(w2 >> 3, h2 >> 3, HDR, false),
-      a: target(480, 216, HDR, true),
-      a2: target(480, 216, HDR, true),
+      a: target(sw, sh, HDR, true),
+      a2: target(sw, sh, HDR, true),
     }
     skyOK = false
   }
@@ -355,8 +358,7 @@ export function createRoom(
     bind(2, noise)
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
-    if (np <= 0.01) skyOK = false
-    if (np > 0.01 && (f.sky || !skyOK)) {
+    if (f.sky || !skyOK) {
       const keep = skyOK ? 0.82 : 0
       skyOK = true
       bind(3, env)
@@ -365,7 +367,7 @@ export function createRoom(
       bind(1, T.a2.t)
       into(T.a)
       gl.useProgram(p.aur.p)
-      set(p.aur, { ...base, uSize: [480, 216], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
+      set(p.aur, { ...base, uSize: [T.a.w, T.a.h], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
       full()
       bind(1, T.a.t)
       gl.generateMipmap(gl.TEXTURE_2D)
@@ -373,7 +375,7 @@ export function createRoom(
     bind(1, T.a.t)
     into(T.s)
     gl.useProgram(p.back.p)
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D })
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D })
     full()
 
     gl.enable(gl.BLEND)
@@ -381,7 +383,7 @@ export function createRoom(
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
     gl.useProgram(p.tile.p)
-    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0 })
+    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0, uDpr: D, uHead: f.head })
     if (f.wallFade > 0.003) {
       gl.bindVertexArray(wall.vao)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)

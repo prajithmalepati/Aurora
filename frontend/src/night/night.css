@@ -16,22 +16,25 @@
 .night-gl[data-flat] {
   background: #050609;
 }
-/* what is behind Now Playing gives way to the scene */
+/* what is behind Now Playing gives way to the scene: it sinks a little, as the ground comes up */
 .night-behind {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.26s ease 0.2s, transform 0.5s cubic-bezier(0.23, 1, 0.32, 1) 0.14s;
 }
 [data-night-now] .night-behind {
   opacity: 0;
   visibility: hidden;
+  transform: translateY(26px);
   transition:
     opacity 0.2s ease,
-    visibility 0s 0.2s;
+    transform 0.3s ease-in,
+    visibility 0s 0.3s;
 }
 
 /* the sidebar stops above the floating bar: let it end softly */
 .night-sidebar {
-  height: calc(100vh - var(--night-dock, 102px));
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  height: calc(100vh - var(--night-dock, 102px) - 16px);
+  margin: 12px 0 0 12px;
+  border-radius: 26px;
 }
 
 /* ---------- player bar ---------- */
@@ -68,11 +71,11 @@
 }
 
 .night-dock {
-  padding: 8px 18px 18px;
+  padding: 4px 12px 12px;
 }
 .night-bar {
   position: relative;
-  width: min(1240px, 100%);
+  width: 100%;
   min-height: 76px;
   margin: 0 auto;
   padding: 0 18px 0 14px;
@@ -396,6 +399,8 @@
   right: 32px;
   bottom: 114px;
   text-align: center;
+  translate: calc(var(--aside, 0) * -20vw) 0;
+  padding-inline: calc(var(--aside, 0) * 20vw);
   opacity: 0;
   transform: translateY(10px);
   transition:
@@ -594,3 +599,48 @@
     background: #14161c;
   }
 }
+
+/* ---------- one sky (draft) ---------- */
+/* beside the sky a surface needs no blur of its own: the sky is soft already. A light edge says it is glass */
+:root {
+  --glass: rgb(255 255 255 / 0.065);
+  --glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.13), inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+.night-main .card { background: rgb(255 255 255 / 0.045); box-shadow: var(--glass-edge); border-radius: 22px; }
+.night-main .field-box, .night-main .btn-sec, .night-main .chip:not([aria-pressed="true"], [data-on]) { background: var(--glass); box-shadow: var(--glass-edge); }
+.night-main .btn-sec:hover:not(:disabled), .night-main .chip:hover:not([aria-pressed="true"], [data-on]) { background: rgb(255 255 255 / 0.12); }
+[data-slot="dialog-overlay"] { background: rgb(4 5 9 / 0.42) !important; }
+.dialog { background: linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02)), rgb(24 27 36 / 0.66); backdrop-filter: blur(40px) saturate(1.9); box-shadow: var(--glass-edge), 0 30px 70px rgb(0 0 0 / 0.55); }
+.menu { background: rgb(26 28 36 / 0.88); backdrop-filter: blur(24px) saturate(1.6); box-shadow: var(--glass-edge), 0 16px 40px rgb(0 0 0 / 0.5); }
+.song-head { transition: background-color 0.15s; }
+[data-scrolled] .song-head { background: rgb(9 11 15 / 0.94); }
+.song-head:first-child { border-radius: 12px 0 0 12px; }
+.song-head:last-child { border-radius: 0 12px 12px 0; }
+.song-row > td:first-child { border-radius: 14px 0 0 14px; }
+.song-row > td:last-child { border-radius: 0 14px 14px 0; }
+.song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }
+.song-row[data-current] > td { background: color-mix(in oklab, var(--night-key) 17%, transparent); }
+
+[data-first-start] .night-sidebar, [data-first-start] .night-float { display: none; }
+[data-first-start] .night-main { grid-column: 1 / -1; mask-image: none; padding: 0; }
+.first-start { position: fixed; inset: 0; display: grid; place-items: center; padding: 0 24px 12vh; text-align: center; }
+.first-start h1 { font-size: clamp(64px, 12vh, 116px); line-height: 1; font-weight: 680; letter-spacing: -0.05em; }
+.first-start p { margin-top: 14px; font-size: 19px; color: var(--text-2); }
+.first-go { height: 54px; padding: 0 30px; margin-top: 36px; font-size: 17px; }
+.first-more { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+
+.sky-lyrics {
+  position: absolute; left: 53vw; right: 5vw; top: 72px; bottom: 112px; overflow: hidden;
+  opacity: clamp(0, (var(--aside, 0) - 0.4) * 2, 1);
+  transform: translateX(calc((1 - var(--aside, 0)) * 9vw));
+  mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent);
+}
+.sky-lines { position: absolute; left: 0; right: 0; top: 44%; transition: transform 0.55s cubic-bezier(0.23, 1, 0.32, 1); }
+.sky-lines button, .sky-lines p {
+  display: block; width: 100%; padding: 9px 0; text-align: left; white-space: pre-line; cursor: pointer;
+  font-size: clamp(24px, 3.9vh, 38px); line-height: 1.22; font-weight: 660; letter-spacing: -0.022em; text-wrap: balance;
+  color: rgb(245 245 247 / 0.5); transition: color 0.35s ease;
+}
+.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.62); }
+.sky-lines button[aria-current] { color: #fff; }
+.sky-lines button:hover { color: rgb(245 245 247 / 0.85); }

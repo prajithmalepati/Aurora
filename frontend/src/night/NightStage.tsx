@@ -11,6 +11,7 @@ import "./night.css"
 /** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
 function paintPage() {
   let key = ""
+  let aside = ""
   return (frame: SceneFrame) => {
     const root = document.documentElement
     if (frame.key !== key) {
@@ -20,6 +21,8 @@ function paintPage() {
       else root.style.setProperty("--night-key", key)
     }
     root.toggleAttribute("data-night-flying", frame.flying)
+    const next = frame.aside.toFixed(3)
+    if (next !== aside) root.style.setProperty("--aside", (aside = next))
   }
 }
 
