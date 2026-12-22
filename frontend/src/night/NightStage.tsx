@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "./appStage"
+import { rgb } from "./ink"
 import { Scene, type Look, type SceneFrame } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
@@ -12,6 +13,8 @@ import "./night.css"
 /** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
 function paintPage() {
   let key = ""
+  let aside = ""
+  let sky: SceneFrame["sky"] | null = null
   return (frame: SceneFrame) => {
     const root = document.documentElement
     if (frame.key !== key) {
@@ -20,7 +23,13 @@ function paintPage() {
       if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
       else root.style.setProperty("--night-key", key)
     }
+    if (frame.sky !== sky) {
+      sky = frame.sky
+      sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
+    }
     root.toggleAttribute("data-night-flying", frame.flying)
+    const next = frame.aside.toFixed(3)
+    if (next !== aside) root.style.setProperty("--aside", (aside = next))
   }
 }
 
@@ -39,6 +48,7 @@ function followWindow(scene: Scene): () => void {
   const here = () => {
     if (usePlayerStore.getState().isPlaying) scene.touch()
   }
+  const rolled = () => scene.rolled()
   size()
   motion()
   window.addEventListener("resize", size)
@@ -46,12 +56,14 @@ function followWindow(scene: Scene): () => void {
   document.addEventListener("visibilitychange", seen)
   document.addEventListener("pointermove", here, { passive: true })
   document.addEventListener("keydown", here)
+  document.addEventListener("scroll", rolled, { passive: true, capture: true })
   return () => {
     window.removeEventListener("resize", size)
     reduced.removeEventListener("change", motion)
     document.removeEventListener("visibilitychange", seen)
     document.removeEventListener("pointermove", here)
     document.removeEventListener("keydown", here)
+    document.removeEventListener("scroll", rolled, { capture: true })
   }
 }
 

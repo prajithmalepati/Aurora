@@ -17,7 +17,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
     <button
       onClick={() => onSelect(playlist.id)}
       className={`relative w-full flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
-        isActive ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
+        isActive ? "font-[620] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
       }`}
     >
       {/* Thumbnail — 32x32 square */}

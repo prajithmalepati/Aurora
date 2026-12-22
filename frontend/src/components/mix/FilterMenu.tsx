@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { fold, type FacetValue, type GroupId, type LibraryIndex } from "@/mix/index"
 import { GROUPS, setJoin, setPick, type MixState, type PickMode } from "@/mix/model"
 import { stage } from "@/night/appStage"
-import { squircle } from "@/night/shape"
 import { ROW, rowsInView, scrollTo } from "./rows"
 
 /** more values than this get a find box and, where there is room, two columns */
@@ -31,21 +30,14 @@ function place(panel: HTMLElement, anchor: HTMLElement) {
   panel.style.top = `${button.bottom + 10}px`
   panel.style.maxHeight = `${Math.max(240, window.innerHeight - button.bottom - 10 - Math.min(dock, 110))}px`
   panel.style.transformOrigin = `${button.x + button.width / 2 - x}px 0`
-  panel.style.clipPath = squircle(width, panel.offsetHeight, 24)
 }
 
-/** The panel is glass while it is open, and closes when anything else is pressed. */
+/** The wall steps back while the panel is open, and it closes when anything else is pressed. */
 function usePanel(panel: React.RefObject<HTMLDivElement | null>, anchor: HTMLElement, close: () => void) {
   useLayoutEffect(() => {
-    const element = panel.current!
-    const measure = () => stage.measure()
-    element.addEventListener("animationend", measure)
-    stage.setGlass("panel", element, { r: 22, frost: 4.6 })
     stage.setPanel(true)
     return () => {
-      element.removeEventListener("animationend", measure)
       stage.setPanel(false)
-      stage.setGlass("panel", null)
     }
   }, [panel])
   useEffect(() => {

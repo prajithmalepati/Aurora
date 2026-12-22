@@ -1,10 +1,8 @@
 /* The header: search, the mix said as a sentence, the ways to play it and the filters. */
 import { Bookmark, ChevronDown, Code, Play, Search, Shuffle, X } from "lucide-react"
-import { useCallback, type Ref } from "react"
 import type { Arrange, GroupId, LibraryIndex } from "@/mix/index"
 import { GROUPS, groupOf, sentence, setJoin, setPick, type Evaluation, type MixState, type Part } from "@/mix/model"
 import { duration } from "@/mix/wall"
-import { stage } from "@/night/appStage"
 
 type Change = (next: (state: MixState) => MixState) => void
 
@@ -42,14 +40,6 @@ function Word({ part, onChange }: { part: Part; onChange: Change }) {
   )
 }
 
-/** The search box, drawn as glass by the stage. */
-function useSearchGlass(): Ref<HTMLLabelElement> {
-  return useCallback((element: HTMLLabelElement | null) => {
-    stage.setGlass("top", element, { r: 20, frost: 3.6 })
-    return () => stage.setGlass("top", null)
-  }, [])
-}
-
 interface MixHeaderProps {
   index: LibraryIndex | null
   state: MixState
@@ -67,14 +57,13 @@ interface MixHeaderProps {
 
 export function MixHeader(props: MixHeaderProps) {
   const { index, state, result, open, onChange } = props
-  const glass = useSearchGlass()
   const any = state.picks.size > 0 || state.q.trim() !== ""
   const none = !result?.count
   const chosen = (group: GroupId) => [...state.picks.keys()].filter((key) => groupOf(key) === group).length
   return (
     <>
       <div className="mix-row mix-top">
-        <label className="mix-search" ref={glass}>
+        <label className="mix-search">
           <Search size={17} strokeWidth={1.8} />
           <input
             type="search"

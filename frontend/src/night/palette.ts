@@ -24,6 +24,27 @@ export const PLACEHOLDER_PALETTE: Palette = {
   grey: false,
 }
 
+/** The aurora's own colours, while nothing plays: green low down, violet above it. */
+export const OWN_PALETTE: Palette = {
+  pal: [[0.02, 0.62, 0.3], [0.02, 0.5, 0.42], [0.1, 0.22, 0.75], [0.36, 0.12, 0.8], [0.04, 0.55, 0.45]],
+  c1: [0.35, 1, 0.68],
+  c2: [0.55, 0.45, 1],
+  hue: 0,
+  grey: false,
+}
+
+const hueOf = ([r, g, b]: RGB) => (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI
+
+/** The five colours of the sky over a song: its light, and always some of the aurora's own green and violet, so that a
+ *  brown or grey cover still has an aurora over it. */
+export function skyOver(palette: Palette): RGB[] {
+  if (palette === OWN_PALETTE) return palette.pal
+  const [a, b, , d] = palette.pal
+  const [green, , , violet] = OWN_PALETTE.pal
+  // neighbours on the colour wheel stand side by side: opposite colours mix to grey
+  return [a, b, green, d, violet].sort((p, q) => hueOf(p) - hueOf(q))
+}
+
 function toLab(red: number, green: number, blue: number): RGB {
   const f = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
   const r = f(red)

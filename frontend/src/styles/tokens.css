@@ -1,12 +1,17 @@
 /* One accent, --night-lit (night.css), which follows the playing cover; the rest is neutral. */
 :root {
   --ground: #050609;
-  --panel: #15161b;
+  /* the land: the player, and what is stuck to the top of a list */
+  --land: #08090d;
+  /* one step lighter: what lies over something */
+  --panel: #14161d;
   --hair: rgb(255 255 255 / 0.08);
   --hair-2: rgb(255 255 255 / 0.14);
 
   --fill-soft: rgb(255 255 255 / 0.05);
   --fill: rgb(255 255 255 / 0.09);
+  /* a field to write in: dark enough for its words over the brightest sky */
+  --field: color-mix(in srgb, rgb(38 40 48) 62%, transparent);
   --fill-2: rgb(255 255 255 / 0.15);
 
   --text: #f5f5f7;

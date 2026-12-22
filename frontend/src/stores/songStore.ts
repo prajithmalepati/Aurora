@@ -17,7 +17,6 @@ type View =
   | { kind: "albums" }
   | { kind: "folders" }
   | { kind: "settings" }
-  | { kind: "about" }
 
 type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format"
 

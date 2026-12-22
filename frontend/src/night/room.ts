@@ -48,6 +48,13 @@ export interface RoomFrame {
   fieldFade: number
   /** the floor's place under the camera, and how far it has rolled */
   floor: { at: [number, number]; roll: number }
+  /** the horizon of the pages: height above the bottom in px, how far the song is, how strong its light */
+  line: [number, number, number]
+  /** the horizon as it is now: height above the bottom in px, and the height of the sky above it in windows */
+  rim: [number, number]
+  /** how high the song has raised that light: at the playhead first, then what was before, and how far to the next */
+  heard: number[]
+  phase: number
   sprites: Sprite[]
   glass: GlassPane[]
   hor: number
@@ -109,7 +116,7 @@ interface Instances {
   vao: WebGLVertexArrayObject
   b: WebGLBuffer
 }
-type Targets = Record<"s" | "h" | "b" | "a" | "a2", Target>
+type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target> & { h?: Target }
 
 /** The floor's pictures outlive a renderer that is rebuilt for more covers: what lies on the ground must not change
  *  while it is looked at. */
@@ -152,6 +159,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     tile: prog(S.VS_TILE, S.FS_TILE),
     spr: prog(S.VS_SPR, S.FS_SPR),
     half: prog(S.VS_FULL, S.FS_HALF),
+    quarter: prog(S.VS_FULL, S.FS_QUARTER),
     blm: prog(S.VS_FULL, S.FS_BLOOM),
     comp: prog(S.VS_FULL, S.FS_COMP),
     gls: prog(S.VS_GL, S.FS_GL),
@@ -338,15 +346,13 @@ export function createRoom(
     // at least 8 px, so that the eighth-size bloom target exists even in a window of no size
     const w2 = (canvas.width = Math.max(8, Math.round(w * d)))
     const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
-    const hw = w2 >> 1
-    const hh = h2 >> 1
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
     const { target, HDR } = res
     const sky = skySize(w2)
     T = {
       s: target(w2, h2, HDR, false),
-      h: target(hw, hh, HDR, true),
+      q: target(w2 >> 2, h2 >> 2, HDR, true),
       b: target(w2 >> 3, h2 >> 3, HDR, false),
       a: target(sky.w, sky.h, HDR, true),
       a2: target(sky.w, sky.h, HDR, true),
@@ -374,8 +380,7 @@ export function createRoom(
     bind(2, noise)
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
-    if (np <= 0.01) skyOK = false
-    if (np > 0.01 && (f.sky || !skyOK)) {
+    if (f.sky || !skyOK) {
       const keep = skyOK ? 0.82 : 0
       skyOK = true
       bind(3, env)
@@ -392,7 +397,7 @@ export function createRoom(
     bind(1, T.a.t)
     into(T.s)
     gl.useProgram(p.back.p)
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D })
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D, uLine: [f.line[0] * D, f.line[1], f.line[2]], uHor2: [f.rim[0] * D, f.rim[1]], uHeard: f.heard, uPhase: f.phase, uStep: 14 * D })
     full()
 
     gl.enable(gl.BLEND)
@@ -400,7 +405,7 @@ export function createRoom(
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
     gl.useProgram(p.tile.p)
-    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0, uRoll: [0, 0] })
+    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0, uRoll: [0, 0], uDpr: D, uHead: f.head })
     if (f.wallFade > 0.003) {
       gl.bindVertexArray(wall.vao)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
@@ -411,7 +416,7 @@ export function createRoom(
     if (f.fieldFade > 0.003) {
       gl.bindVertexArray(ground.vao)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.rim[0], uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
     }
     if (f.sprites.length) {
@@ -434,24 +439,35 @@ export function createRoom(
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
     bind(0, T.s.t)
-    into(T.h)
-    gl.useProgram(p.half.p)
-    set(p.half, { uS: 0, uSize: [T.h.w, T.h.h] })
-    full()
-    bind(1, T.h.t)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    into(T.b)
-    gl.useProgram(p.blm.p)
-    set(p.blm, { uH: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
-    full()
-    bind(3, T.b.t)
+    // the sky alone is darker than what glows: a plain page needs neither the small copy nor the glow
+    const glow = f.bloom > 0.003 && (f.sprites.length > 0 || f.fieldFade > 0.003 || (f.wallFade > 0.003 && f.count > 0))
+    const glass = f.glass.length > 0
+    if (glow || glass) {
+      const small = glass ? (T.h ??= res.target(canvas.width >> 1, canvas.height >> 1, res.HDR, true)) : T.q
+      const pass = glass ? p.half : p.quarter
+      into(small)
+      gl.useProgram(pass.p)
+      bind(0, T.s.t)
+      set(pass, { uS: 0, uSize: [small.w, small.h] })
+      full()
+      bind(1, small.t)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+    if (glow) {
+      into(T.b)
+      gl.useProgram(p.blm.p)
+      set(p.blm, { uH: 1, uStart: glass ? 0 : 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
+      full()
+      bind(3, T.b.t)
+    }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: f.bloom, uK: D })
+    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: glow ? f.bloom : 0, uK: D })
     full()
+    if (!glass) return
     gl.enable(gl.BLEND)
     gl.useProgram(p.gls.p)
-    set(p.gls, { uH: 1, uRes: R, uK: D, uTint: f.tint })
+    set(p.gls, { uH: 1, uStart: 0, uRes: R, uK: D, uTint: f.tint })
     for (const b of f.glass) {
       set(p.gls, { uG: [b.x * D, b.y * D, b.w * D, b.h * D], uGp: [b.rx * D, b.frost, b.a, b.n], uRy: b.ry * D })
       quad()

@@ -1,7 +1,9 @@
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
+import { stage } from "@/night/appStage"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { useImportStore } from "@/stores/importStore"
+import { openSettings } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
@@ -21,18 +23,9 @@ export function isWelcomeDismissed(): boolean {
   return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"
 }
 
-/** Opens Settings at "Online sources"; the view is loaded and drawn first. */
 function openSources() {
   dismissWelcome()
-  useSongStore.getState().setView({ kind: "settings" })
-  let tries = 20
-  const scroll = () => {
-    const card = document.getElementById("sources")
-    // a little later: the view first puts its own scroll position back
-    if (card) setTimeout(() => card.scrollIntoView(), 150)
-    else if (--tries > 0) setTimeout(scroll, 100)
-  }
-  setTimeout(scroll, 100)
+  openSettings("connections")
 }
 
 export function WelcomeOverlay() {
@@ -40,22 +33,29 @@ export function WelcomeOverlay() {
   const addFolder = () => useImportStore.getState().openDialog(() => useSongStore.getState().setView({ kind: "filter" }))
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // nothing else to show yet: the whole window is the sky
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-first-start", true)
+    stage.setVista(true)
+    return () => {
+      document.documentElement.toggleAttribute("data-first-start", false)
+      stage.setVista(false)
+    }
+  }, [])
 
   return (
     <>
-      <div className="flex h-full min-h-[420px] items-center justify-center px-6">
+      <div className="first-start">
         <div className="welcome-in max-w-full">
-          <h1 className="text-[64px] font-[680] leading-none tracking-[-0.045em] text-[var(--text)]">Aurora</h1>
-          <p className="mt-3 text-[17px] text-[var(--text-2)]">Your music, on this computer.</p>
-          <div className="mt-8 flex flex-wrap gap-2">
-            <button onClick={addFolder} className="btn-go">
-              Add a music folder
-            </button>
-            <button onClick={() => setAddSongOpen(true)} className="btn-sec">
+          <h1>Aurora</h1>
+          <p>Your music, on this computer.</p>
+          <button onClick={addFolder} className="btn-go first-go">
+            Choose your music folder
+          </button>
+          <div className="first-more">
+            <button onClick={() => setAddSongOpen(true)} className="btn-quiet btn-sm">
               Add one song
             </button>
-          </div>
-          <div className="-ml-3 mt-10 flex flex-wrap gap-1">
             <button onClick={() => setShortcutsOpen(true)} className="btn-quiet btn-sm">
               Keyboard shortcuts
             </button>

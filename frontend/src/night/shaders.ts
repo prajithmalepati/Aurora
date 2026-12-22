@@ -48,7 +48,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uHaze,uSkyLod;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uHorY,uSkyLod; uniform vec3 uLine; uniform vec2 uHor2; uniform float uHeard[48],uPhase,uStep;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -63,15 +63,29 @@ float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fr
 void main(){
   vec2 px=gl_FragCoord.xy-uRes*.5; float s=sin(uTh),c=cos(uTh);
   vec3 d=vec3(px.x, px.y*c+uF*s, px.y*s-uF*c); float up=(px.y-uF*c/s)/uRes.y; vec3 col;
+  // over a page the sky stands on the player's edge (uLine.x); opening the song page lifts the horizon from there to
+  // where the ground of covers ends. uHor2 is the horizon now, uHor2.y the height of the sky above it.
+  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf), hl=(gl_FragCoord.y-uLine.x)/uRes.y;
+  vec3 S=vf>0.?skyAbove(vec2(x,vf+.02*(1.-h0)),mix(1.2,3.*(1.-h0),uOpen))*mix(uPage,uAur*mix(.62,1.,h0),uOpen):vec3(0.);
+  float heard=smoothstep(uLine.y+.09,uLine.y-.14,x);
+  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(hl,0.)*7.)*.8*mix(.45,1.,heard); float cap=uCap*mix(1.75,1.,smoothstep(.03,.09,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
   if(uNP>.001&&d.z>0.){ float v=up/.62;
-    col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5);
-    float h=smoothstep(0.,.08,v); col+=skyAbove(vec2(gl_FragCoord.x/uRes.x,v+.02*(1.-h)),3.*(1.-h))*uAur*mix(.62,1.,h);
+    col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5)+S;
     vec2 g=vec2(px.x/uRes.x*2.,v)*vec2(150.,66.); vec2 id=floor(g); float k=h2(id+3.1);
-    if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; col+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars;}
+    if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; col+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars*uOpen;}
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
-    vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
-    float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+sky(vec2(gl_FragCoord.x/uRes.x,-up/.62+.02),3.)*uAur*.62,(1.-fog)*uHaze);
+    vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004*vec3(.55,.80,1.7)+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
+    float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uHaze);
+    col+=S;
   }
+  // light rises from the horizon, which is the upper edge of the player. The song raises it at the playhead, and what
+  // was raised travels back over the part that has been heard
+  if(hl>0.&&hl<.45&&uLine.z*(1.-uOpen)>.001){
+    float back=(uLine.y-x)*uRes.x/uStep+uPhase, hi=0.; if(back>=0.&&back<46.){ int k=int(back); hi=mix(uHeard[k],uHeard[k+1],smoothstep(0.,1.,fract(back)))*(1.-smoothstep(14.,46.,back)); }
+    else if(back<0.) hi=uHeard[0]*exp(back*.55);
+    vec3 R=pal(x*.85+.35*ns(vec2(x*2.6+uT*.010,uT*.014+7.)))*(.35+.9*ns(vec2(x*5.+uT*.030,uT*.022)))*mix(.30,1.,heard);
+    R=R*(exp(-hl*42.)*.17+exp(-hl*9.)*.065)+mix(R*1.2,uKeyC[1]*.75,.42)*hi*exp(-hl/(.010+.050*hi))*.95;
+    float room=mix(.27,.048,smoothstep(.002,.046,hl)); R*=uLine.z*(1.-uOpen); float rl=dot(R,vec3(.2126,.7152,.0722)); col+=R*(room/(room+rl)); }
   o=vec4(col,1); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
@@ -88,12 +102,14 @@ void main(){
   vec2 w=c+l; gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
   vA=aurLight(w)*uAur*.8+uAmb; vP=l;vHalf=sz*sc*.5;vW=w;vUV=l/(sz*sc)+.5;vEx=aEx;vZ=gl_Position.w; }`
 export const FS_TILE = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uDpr,uSkyLod; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
 ${NOISE}${LIGHT}${CORNER}
 void main(){
   float r=min(13.4,vHalf*.204)*${SUPER.reach}; vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
-  float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; if(a<.004) discard;
+  float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; vec2 at=gl_FragCoord.xy/uDpr;
+  // the ground lies down below the horizon; the wall passes out of sight under the header, and the sky stays
+  a*=uFog<9e4?1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
   vec3 t=texture(uArr,vec3(clamp(vUV,0.,1.),vEx.y)).rgb; t*=t; vec3 L=vA+keyLight(vW);
   if(uRing>=0.) L+=ringAt(vW)*(uKeyC[1]*1.1+.25);
   if(uTorch>.01){ vec2 dc=vW-uCur; L+=uTorch*exp(-dot(dc,dc)/42000.)*.6; }
@@ -117,8 +133,12 @@ void main(){ float s=uBox.z,r=s*.065*${SUPER.reach}; vec2 q=abs(vL)-s*.5+r; floa
   o=vec4(mix(halo,t,a),mix(sh,1.,a))*uA; } `
 export const FS_HALF = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){o=vec4(min(textureLod(uS,gl_FragCoord.xy/uSize,0.).rgb,vec3(6.)),1);}`
+/* A quarter of the size straight from the picture: enough for the glow, when no glass needs the finer steps. */
+export const FS_QUARTER = `#version 300 es
+precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){ vec2 p=gl_FragCoord.xy/uSize,d=.25/uSize; vec3 c=vec3(0);
+  for(int i=0;i<4;i++) c+=min(textureLod(uS,p+d*vec2(i&1,i>>1)*2.-d,0.).rgb,vec3(6.)); o=vec4(c*.25,1);}`
 export const SOFT = `
-uniform sampler2D uH; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l).rgb;}
+uniform sampler2D uH; uniform float uStart; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l-uStart).rgb;}
 vec3 soft(vec2 p,float l){float e=exp2(l+1.)*.62;vec3 s=S(p,l)*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708+.4;vec2 d=vec2(cos(a),sin(a))*e;s+=S(p+d,l)*2.+S(p+d.yx*vec2(1.5,-1.5),l);}return s/16.;}
 `
 export const FS_BLOOM = `#version 300 es
@@ -128,9 +148,7 @@ export const FS_COMP = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS,uB,uH; uniform vec2 uRes; uniform float uHead,uNP,uBloom,uK;
 vec3 tone(vec3 c){c=c/(1.+max(c-.72,0.)*.85);return pow(max(c,0.),vec3(1./2.2));}
 void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec3 c=textureLod(uS,uv,0.).rgb;
-  float hd=(1.-uNP)*(1.-smoothstep(uHead-18.*uK,uHead+16.*uK,y));
-  if(hd>0.) c=mix(c,textureLod(uH,uv,5.).rgb*.05+vec3(.0020,.0024,.0036),hd);
-  c+=textureLod(uB,uv,0.).rgb*uBloom*(1.-hd); c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
+  c+=textureLod(uB,uv,0.).rgb*uBloom; c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
   c=tone(c); c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/220.; o=vec4(c,1);} `
 /* Glass: the edge is a lens, the middle is frosted, and light catches two opposite corners. No outline. */
 export const VS_GL = `#version 300 es

@@ -75,12 +75,16 @@ export function AppShell({ children }: AppShellProps) {
         <ErrorBoundary>{children.sidebar}</ErrorBoundary>
       </div>
 
-      <div className="relative z-10 grid grid-cols-1 md:grid-cols-[240px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
+      <div className="grid grid-cols-1 md:grid-cols-[252px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
+        <div className="night-behind night-dusk" aria-hidden="true" />
         {/* Desktop sidebar */}
         <div inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </div>
-        <div data-scroll-main="" inert={lifted} className="night-behind night-main overflow-auto relative pt-14 md:pt-0">
+        <div
+          data-scroll-main=""
+          inert={lifted}
+          className="night-behind night-main overflow-auto relative pt-14 md:pt-0">
           {children.main}
         </div>
         <div ref={dock} className="night-float"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>

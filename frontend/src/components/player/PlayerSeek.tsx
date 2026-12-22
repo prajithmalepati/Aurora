@@ -48,6 +48,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
   return (
     <SeekString
       className="night-sk"
+      horizon
       position={position}
       getPosition={playerPosition}
       duration={duration}

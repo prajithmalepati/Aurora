@@ -43,19 +43,19 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
   }, [open])
 
   return createPortal(
+    <div className="side-well">
     <AnimatePresence>
       {open && (
         <motion.aside
           data-side-panel=""
           aria-label={label}
-          className="fixed right-0 top-0 z-40 flex w-full flex-col border-l border-[var(--hair)] bg-[var(--panel)] md:w-[380px]"
-          style={{ bottom: "var(--night-dock, 102px)" }}
-          initial={{ x: "100%" }}
-          animate={{ x: 0 }}
-          exit={{ x: "100%" }}
-          transition={reduced ? { duration: 0 } : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+          className="side-panel"
+          initial={{ y: "100%" }}
+          animate={{ y: 0 }}
+          exit={{ y: "100%", transition: reduced ? { duration: 0 } : { duration: 0.2, ease: [0.4, 0, 1, 1] } }}
+          transition={reduced ? { duration: 0 } : { duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
         >
-          <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[var(--hair)] py-3 pl-5 pr-3">
+          <div className="flex flex-shrink-0 items-center justify-between gap-3 pt-3 pb-1 pl-5 pr-3">
             <div className="flex min-w-0 items-center gap-2">{head}</div>
             <button ref={closeRef} onClick={onClose} className="btn-quiet btn-icon flex-none" aria-label={closeLabel}>
               <X className="h-4 w-4" />
@@ -64,7 +64,8 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
           {children}
         </motion.aside>
       )}
-    </AnimatePresence>,
+    </AnimatePresence>
+    </div>,
     document.body,
   )
 }

@@ -5,9 +5,11 @@ import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 import {
   loadCover,
+  OWN_PALETTE,
   paletteOfImage,
   PLACEHOLDER_PALETTE,
   rememberPalette,
+  skyOver,
   type Palette,
   type RGB,
 } from "./palette"
@@ -59,7 +61,7 @@ export interface TargetBox extends Box {
 
 /** A box of the page that is drawn as glass. */
 export interface GlassBox {
-  key: "top" | "back" | "panel" | "bar"
+  key: "top" | "back" | "panel" | "bar" | "side" | "sheet"
   x: number
   y: number
   w: number
@@ -80,6 +82,8 @@ export interface Chrome {
   head: number
   /** the small cover in the player bar, from which Now Playing lifts */
   mini: Rect
+  /** height of the player, the ground: its upper edge is the horizon */
+  ground?: number
   glass: GlassBox[]
 }
 
@@ -102,9 +106,13 @@ export interface SceneFrame {
   idle: boolean
   /** the light of the current song as a CSS colour */
   key: string
+  /** the colours of the sky from left to right; the same array until they change */
+  sky: RGB[]
   queue: QueueSpot[]
   /** 0..1, how far the filter panel is open */
   pop: number
+  /** 0..1, how far the cover has stepped aside for the lyrics */
+  aside: number
 }
 
 export interface Pointer {
@@ -220,6 +228,9 @@ interface HeroLayer {
 /** while pictures arrive one by one, their mipmaps are made at most this often */
 const MIP_EVERY = 100
 
+/** seconds between two values of the light on the horizon */
+const HEARD_EVERY = 0.085
+
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
 
@@ -269,7 +280,7 @@ export class Scene {
   /** uploaded pictures that still wait for their mipmaps */
   private uploaded: Sleeve[] = []
   private mippedAt = 0
-  private nobody = sleeve({ id: "", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }, 0)
+  private nobody: Sleeve = { ...sleeve({ id: "", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }, 0), palette: OWN_PALETTE }
 
   // inputs
   private width = 1
@@ -278,6 +289,7 @@ export class Scene {
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
+  private ground = 0
   private scroll = 0
   private queue: SceneSong[] = []
   private index = 0
@@ -306,6 +318,9 @@ export class Scene {
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
   private pop = spring(0, 0.22)
+  /** the sky alone, on the first start */
+  private vista = spring(0, 1.1)
+  private aside = spring(0, 0.62)
   private keys: [KeyLight, KeyLight] = [
     { p: [0, 0], c: DARK, i: 0 },
     { p: [0, 0], c: DARK, i: 0 },
@@ -317,7 +332,9 @@ export class Scene {
   private mid = 0
   private treb = 0
   private loud = 0
-  private pal: RGB[] = PLACEHOLDER_PALETTE.pal
+  private pal: RGB[] = OWN_PALETTE.pal
+  private skyOf: Palette = OWN_PALETTE
+  private sky: RGB[] = OWN_PALETTE.pal
   private q = 1
   private slowN = 0
   private tickN = 0
@@ -326,12 +343,17 @@ export class Scene {
   private fly = 0
   private last = 0
   private idleAt = 0
+  private rolledAt = -1e4
+  private tilesShown = 0
   private awake = 0
   private still = false
   private odd = false
   private raf = 0
   private slow = 0
   private lv: Levels4 = [0, 0, 0, 0]
+  /** the light on the horizon behind the playhead, newest first */
+  private heard: number[] = Array.from({ length: 48 }, () => 0)
+  private heardFor = 0
 
   constructor(canvas: HTMLCanvasElement, options: SceneOptions) {
     this.canvas = canvas
@@ -425,6 +447,7 @@ export class Scene {
     this.head = chrome.head
     this.mini = chrome.mini
     this.glassBoxes = chrome.glass
+    this.ground = chrome.ground ?? 0
     this.wake()
   }
 
@@ -505,6 +528,19 @@ export class Scene {
     this.touch()
   }
 
+  /** Show the whole sky and the empty ground, with nothing standing on it. */
+  setVista(on: boolean, at_once = false): void {
+    this.vista.t = on ? 1 : 0
+    if (at_once) this.vista.v = this.vista.t
+    this.wake()
+  }
+
+  /** The current cover makes room at its right, or takes the middle again. */
+  setAside(on: boolean): void {
+    this.aside.t = on ? 1 : 0
+    this.touch()
+  }
+
   setPanel(open: boolean): void {
     if (open && (!this.pop.t || this.pop.v < 0.5)) this.pop.v = Math.min(this.pop.v, 0.4)
     this.pop.t = open ? 1 : 0
@@ -534,6 +570,11 @@ export class Scene {
       this.last = this.host.now()
       this.schedule()
     }
+  }
+
+  /** The page scrolls over the sky: on a plain page the sky gives way to it. */
+  rolled(): void {
+    this.rolledAt = this.host.now()
   }
 
   /** Someone is here: put the idle clock back. */
@@ -733,6 +774,11 @@ export class Scene {
     this.raf = 0
     if (this.disposed) return
     // nothing is moving but the light: half the frames look the same and cost half as much
+    // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
+    if (this.still && !this.tilesShown && this.now.v < 0.02 && this.host.now() - this.rolledAt < 180 && now - this.last < 62) {
+      this.schedule()
+      return
+    }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
     if (quiet && (this.odd = !this.odd)) {
       this.schedule()
@@ -742,7 +788,7 @@ export class Scene {
     const dt = Math.min(0.05, gap)
     this.last = now
     // a slow machine gets a smaller picture, not a slower one
-    if (!quiet && gap < 0.2) {
+    if (!quiet && gap < 0.2 && (this.playing || !this.still)) {
       this.slowN = clamp(this.slowN + (gap > 0.0225 ? 1 : -1), 0, 45)
       if (this.slowN === 45 && this.q > 0.6) {
         this.q -= 0.2
@@ -753,6 +799,7 @@ export class Scene {
     const still = this.mode === "calm" || off || this.reduced
     const calmed = this.mode === "calm" || this.reduced
     const pos = this.position()
+    if (!this.playing && !still) this.t += Math.min(gap, 0.2) * 0.5
     if (this.playing) {
       this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
       this.fly += dt * (still ? 0 : 26 + this.loud * 30) * this.now.v
@@ -762,18 +809,19 @@ export class Scene {
     let moving = this.advance(dt, idle)
     const current = this.sleeveAt(this.index)
     const [count, coversMoving] = this.moveCovers(dt, current)
+    this.tilesShown = count
     moving = coversMoving || moving
     moving = this.draw(dt, pos, current, count, still, idle) || moving
     this.still = !moving
 
     if ((this.playing && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
-    else if (this.playing) {
+    else if (this.playing || !still) {
       this.host.cancelLater(this.slow)
       this.slow = this.host.later(() => {
         if (this.raf || this.disposed) return
-        this.last = this.host.now() - 16
+        if (this.playing) this.last = this.host.now() - 16
         this.schedule()
-      }, 250)
+      }, this.playing ? 250 : 50)
     }
   }
 
@@ -787,6 +835,13 @@ export class Scene {
     this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
     this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
     this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.35, 0.9)
+    const now = clamp(still ? 0.35 * on : this.bass * 0.75 + this.mid * 0.45)
+    this.heard[0] += (now - this.heard[0]) * (1 - Math.exp(-dt / 0.09))
+    if (!this.playing && this.heard[0] < 0.004) return
+    for (this.heardFor += dt; this.heardFor >= HEARD_EVERY; this.heardFor -= HEARD_EVERY) {
+      this.heard.pop()
+      this.heard.unshift(this.heard[0])
+    }
   }
 
   /** Move every spring. Returns whether any is still moving. */
@@ -797,10 +852,10 @@ export class Scene {
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.vista, this.aside]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.vista)) {
         p.v = p.t
         p.s = 0
         continue
@@ -899,6 +954,7 @@ export class Scene {
       const z = foot * (1 + 0.42 * Math.pow(a, 0.9))
       const X = (Math.sign(q) * W * 0.285 * Math.pow(a, a < 1 ? 1 : 0.55) * z) / F
       const g = project(X, z - 60, 0)
+      g[0] -= this.aside.v * W * 0.2
       const s = ((S0 * F) / g[2]) * (1 - 0.16 * Math.min(1, a))
       if (e === this.nobody) continue
       const layer = this.hero(e)
@@ -918,6 +974,8 @@ export class Scene {
       } else {
         y += (1 - rise) * s * 0.35
       }
+      // only the song itself stands beside its words
+      alpha *= 1 - smooth(0, 0.42, this.aside.v) * smooth(0.15, 0.7, a)
       const f = 1 - Math.min(1, a)
       size *= 1 + f * this.bass * 0.012 * (still || !this.look.bass ? 0 : 1)
       sprites.push({
@@ -939,6 +997,7 @@ export class Scene {
   }
 
   private glass(np: number): GlassPane[] {
+    const own = clamp(this.now.v)
     const v = clamp(this.pop.v)
     const out: GlassPane[] = []
     for (const g of this.glassBoxes) {
@@ -947,10 +1006,12 @@ export class Scene {
         g.key === "top"
           ? 1 - smooth(0, 0.3, np)
           : g.key === "back"
-            ? smooth(0.45, 0.9, np)
+            ? smooth(0.45, 0.9, own)
             : g.key === "panel"
               ? v * (1 - smooth(0, 0.3, np))
-              : 1
+              : g.key === "side"
+                ? 1 - smooth(0, 0.3, own)
+                : 1
       if (a > 0.01) {
         out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { width: g.w, height: g.h }), frost: g.frost, a })
       }
@@ -969,7 +1030,7 @@ export class Scene {
   ): boolean {
     const W = this.width
     const H = this.height
-    const np = clamp(this.now.v, 0, 1.02)
+    const np = clamp(Math.max(this.now.v, this.vista.v), 0, 1.02)
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
     const onWall = current.tv && current.v > 0.3
@@ -986,9 +1047,13 @@ export class Scene {
     let moving = false
     const pulse = PULSES[this.look.pulse === "strong" ? "strong" : "soft"]
     const ease = 1 - Math.exp(-dt / 0.45)
-    this.pal = this.pal.map((c, i) => mix3(c, current.palette.pal[i], ease))
+    if (this.skyOf !== current.palette) {
+      this.skyOf = current.palette
+      this.sky = skyOver(current.palette)
+    }
+    this.pal = this.pal.map((c, i) => mix3(c, this.sky[i], ease))
     const far = (c: RGB, i: number) => {
-      const to = current.palette.pal[i]
+      const to = this.sky[i]
       return Math.abs(c[0] - to[0]) + Math.abs(c[1] - to[1]) + Math.abs(c[2] - to[2]) > 0.01
     }
     if (this.pal.some(far)) moving = true
@@ -1012,14 +1077,17 @@ export class Scene {
       for (const p of keyP) {
         p[0] = lerp(p[0], O[0], g)
         p[1] = lerp(p[1], O[1] - foot + 60, g)
+        p[0] -= (g * this.aside.v * W * 0.2 * foot) / F
       }
     }
     const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
-    const { sprites, queue } = this.standing(np, still)
-    if (np > 0.01) {
+    // its large picture is fetched when a song starts, not when the page opens
+    if (song && current !== this.nobody && this.gpu) this.hero(current)
+    const { sprites, queue } = this.standing(clamp(this.now.v, 0, 1.02), still)
+    {
       const c = song ? this.calmOf(song) : null
       for (let i = 0; i < 64; i++) {
         const heard = still || !c ? 0.55 : calmAt(c, pos + (i / 63 - 0.5) * 16)
@@ -1030,6 +1098,8 @@ export class Scene {
     const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, np)
     const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v) * this.look.brightness
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
+    const open = smooth(0.08, 0.72, np)
+    const hor = H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602)
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
@@ -1069,8 +1139,11 @@ export class Scene {
         uStars: 0.8,
         // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
         uHaze: smooth(0.02, 0.3, np),
+        uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
+        uOpen: open,
+        uCap: 0.05 * this.look.brightness,
       },
-      sky: !(this.tickN++ & 1),
+      sky: !this.playing || !(this.tickN++ & 1),
       env: this.envWindow,
       tiles: this.tiles,
       count,
@@ -1079,9 +1152,13 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
+      heard: this.heard,
+      phase: this.heardFor / HEARD_EVERY,
+      rim: [lerp(this.ground, hor, open), lerp((H - this.ground) / H, 0.62, open)],
+      line: [this.ground, song && song.duration > 0 ? clamp(pos / song.duration) : 1, this.ground ? this.show.v * lerp(0.6, 1, this.power.v) * lerp(0.85, 1.15, this.loud) : 0],
       sprites,
       glass: this.glass(np),
-      hor: H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602),
+      hor,
       head: this.head,
       bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, np)) * this.show.v,
       thr: lerp(0.4, 0.24, Math.max(np, dk * 0.55)),
@@ -1089,12 +1166,15 @@ export class Scene {
     })
 
     this.onFrame({
-      lifted: np,
-      flying: np > 0.02,
+      lifted: clamp(this.now.v, 0, 1.02),
+      // under the player's edge the cover is behind the ground: the small one stands there until it has risen over it
+      flying: this.now.v > (this.ground ? 0.1 : 0.02),
       idle,
       key: rgb(tint),
+      sky: this.sky,
       queue,
       pop: clamp(this.pop.v),
+      aside: clamp(this.aside.v),
     })
     return moving
   }

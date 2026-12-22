@@ -1,7 +1,7 @@
 import { playAllSongs } from "@/mix/play"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { isPlayable } from "@/stores/playerStore"
-import { useEffect, useState, useRef, lazy, Suspense, type ReactNode } from "react"
+import { useEffect, useState, useRef, lazy, Suspense, type ComponentType, type ReactNode } from "react"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -26,16 +26,27 @@ import type { Song } from "@/types"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
 
 // Lazy-loaded views — only one renders at a time
-const OnlineResults = lazy(() => import("@/components/songs/OnlineResults").then(m => ({ default: m.OnlineResults })))
-const SongTable = lazy(() => import("@/components/songs/SongTable").then(m => ({ default: m.SongTable })))
-const PlaylistDetail = lazy(() => import("@/components/playlists/PlaylistDetail").then(m => ({ default: m.PlaylistDetail })))
-const MixScreen = lazy(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
-const SettingsView = lazy(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
-const AlbumsView = lazy(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
-const FoldersView = lazy(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
-const AboutView = lazy(() => import("@/components/about/AboutView").then(m => ({ default: m.AboutView })))
-const HistoryView = lazy(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
-const SmartPlaylistView = lazy(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
+const fetches: (() => Promise<unknown>)[] = []
+/** A page that comes with its first visit, or before it. Once it is here React gets it without a pause:
+    any pause, however short, shows an empty page for 300 ms. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as in React's own type of lazy
+function page<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  let here: { default: T } | undefined
+  const fetch = async () => (here = await load())
+  const ready = { then: (done: (m: typeof here) => void) => done(here) } as unknown as Promise<{ default: T }>
+  fetches.push(fetch)
+  return lazy(() => (here ? ready : fetch()))
+}
+const OnlineResults = page(() => import("@/components/songs/OnlineResults").then(m => ({ default: m.OnlineResults })))
+const SongTable = page(() => import("@/components/songs/SongTable").then(m => ({ default: m.SongTable })))
+const PlaylistDetail = page(() => import("@/components/playlists/PlaylistDetail").then(m => ({ default: m.PlaylistDetail })))
+const MixScreen = page(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
+const SettingsView = page(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
+const AlbumsView = page(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
+const FoldersView = page(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
+const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
+const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
+const fetchViews = () => fetches.forEach((fetch) => void fetch().catch(() => {}))
 
 /** One key per screen: each keeps its own scroll position. */
 const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
@@ -60,6 +71,11 @@ function App() {
   const fetchTags = useTagStore((state) => state.fetchTags)
   const playSong = usePlayerStore((state) => state.playSong)
   const restoreQueueFromServer = usePlayerStore((state) => state.restoreQueueFromServer)
+
+  useEffect(() => {
+    const id = window.setTimeout(fetchViews, 1200)
+    return () => window.clearTimeout(id)
+  }, [])
 
   useEffect(() => {
     fetchSongs()
@@ -251,8 +267,6 @@ function App() {
       content = <FoldersView />
     } else if (view.kind === "albums") {
       content = <AlbumsView />
-    } else if (view.kind === "about") {
-      content = <AboutView />
     } else {
       content = <SettingsView />
     }
@@ -305,15 +319,12 @@ function App() {
         />
       </ErrorBoundary>
       <Toaster
-        position="top-right"
+        position="bottom-right"
         theme="dark"
-        offset={{ top: 24, right: 24 }}
+        offset={{ bottom: "calc(var(--night-dock, 88px) + 16px)", right: 16 }}
         toastOptions={{
-          style: {
-            background: "var(--panel)",
-            border: "1px solid var(--hair)",
-            color: "var(--text)",
-          },
+          style: { background: "var(--panel)", color: "var(--text)", fontFamily: "inherit" },
+          actionButtonStyle: { height: 30, padding: "0 12px", borderRadius: 15, fontSize: 13, fontWeight: 600, background: "var(--fill-2)", color: "var(--text)" },
         }}
       />
       <ToastClickDismiss />

@@ -5,7 +5,7 @@ import { api } from "@/lib/api"
 import { activeLineIndex } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
-import { useSongStore } from "@/stores/songStore"
+import { openSettings } from "@/stores/settingsPageStore"
 import type { Lyrics } from "@/types/lyrics"
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -92,7 +92,6 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
   const songId = usePlayerStore((s) => s.currentSong?.id)
   const title = usePlayerStore((s) => s.currentSong?.title)
   const online = useSettingsStore((s) => s.lyricsOnlineLookup)
-  const setView = useSongStore((s) => s.setView)
   const [result, setResult] = useState<Result | null>(null)
   const key = `${songId}:${online}`
   const current = result && result.key === key ? result : null
@@ -128,7 +127,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
     >
             <div className="flex-1 overflow-y-auto">
               {songId === undefined ? (
-                <EmptyState online={online} onOpenSettings={() => { setView({ kind: "settings" }); onClose() }} />
+                <EmptyState online={online} onOpenSettings={() => { openSettings("lyrics"); onClose() }} />
               ) : !current ? (
                 <p className="text-[15px] text-[var(--text-3)] text-center py-20">
                   Looking for lyrics
@@ -144,7 +143,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
                   {lyrics.plain}
                 </pre>
               ) : (
-                <EmptyState online={online} onOpenSettings={() => { setView({ kind: "settings" }); onClose() }} />
+                <EmptyState online={online} onOpenSettings={() => { openSettings("lyrics"); onClose() }} />
               )}
             </div>
     </SidePanel>

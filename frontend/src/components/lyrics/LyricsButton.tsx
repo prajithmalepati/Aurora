@@ -2,6 +2,7 @@ import { useEffect } from "react"
 import { MicVocal } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { usePanelStore } from "@/stores/panelStore"
+import { useStage } from "@/night/stage"
 import { LyricsPanel } from "@/components/lyrics/LyricsPanel"
 
 /** Player-bar button + its panel. Same look as the queue button beside it. */
@@ -15,6 +16,8 @@ export function LyricsButton({ seekTo }: { seekTo: (s: number) => void }) {
     },
     [],
   )
+  // on the song page the words stand in the sky, see SkyLyrics
+  const lifted = useStage((s) => s.lifted)
   const hasSong = usePlayerStore((s) => s.currentSong !== null)
   return (
     <>
@@ -27,7 +30,7 @@ export function LyricsButton({ seekTo }: { seekTo: (s: number) => void }) {
       >
         <MicVocal size={18} strokeWidth={1.75} />
       </button>
-      <LyricsPanel open={open} onClose={close} seekTo={seekTo} />
+      <LyricsPanel open={open && !lifted} onClose={close} seekTo={seekTo} />
     </>
   )
 }

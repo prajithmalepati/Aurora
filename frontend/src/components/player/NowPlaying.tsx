@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
+import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
@@ -122,11 +123,6 @@ export function NowPlaying() {
   const view = useSongStore((s) => s.view)
   const back = useFocusInAndBack(lifted)
 
-  useEffect(() => {
-    stage.setGlass("back", back.current, { r: 21, frost: 3.4 })
-    return () => stage.setGlass("back", null)
-  }, [back])
-
   // going anywhere else closes it
   useEffect(() => stage.lift(false), [view])
 
@@ -138,6 +134,7 @@ export function NowPlaying() {
       </button>
       <QueueCovers flat={flat} />
       {song && <Title song={song} />}
+      {song && <SkyLyrics songId={song.id} />}
     </section>
   )
 }

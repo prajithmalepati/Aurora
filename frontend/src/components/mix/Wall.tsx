@@ -9,7 +9,7 @@ import type { Box } from "@/night/layout"
 import { useStage } from "@/night/stage"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
-import { dockHeight, useWall } from "./useWall"
+import { useWall } from "./useWall"
 
 interface TipContent extends Label {
   x: number
@@ -199,7 +199,7 @@ export function Wall({ index, wall, menuOpen, header, onHead, onPlay }: WallProp
         className="mix-pad"
         style={
           layout && frame
-            ? { height: layout.height + Math.max(0, dockHeight() - 110), marginTop: -frame.head }
+            ? { height: layout.height, marginTop: -frame.head }
             : undefined
         }
         onClick={onClick}

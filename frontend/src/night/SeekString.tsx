@@ -29,6 +29,8 @@ export interface SeekStringProps {
   trimStart?: number
   trimEnd?: number
   disabled?: boolean
+  /** a straight line across the window instead of a string */
+  horizon?: boolean
   className?: string
 }
 
@@ -105,11 +107,11 @@ class Painter {
 
   private frame = (now: number) => {
     this.raf = 0
-    const { playing, mode = "full", reduced, levels = null, duration } = this.live()
+    const { playing, mode = "full", reduced, levels = null, duration, horizon } = this.live()
     const dt = Math.min(0.05, Math.max(0, now - this.last) / 1000 || 0.016)
     this.last = now
     const held = this.drag !== null
-    const alive = (playing || held) && mode !== "off" && !reduced
+    const alive = (playing || held) && mode !== "off" && !reduced && !horizon
     this.flow.t = alive ? 1 : 0
     this.grab.t = held ? 1 : 0
     if (reduced) this.flow.v = this.flow.s = 0
@@ -121,7 +123,12 @@ class Painter {
     this.paint(position, duration)
     // nothing moves in a flat bar that is paused: ask for no more frames. Flat and playing, only the thumb creeps on
     if (alive || moving) this.raf = requestAnimationFrame(this.frame)
-    else if (playing) this.tick = window.setTimeout(() => this.wake(), 250)
+    else if (playing) this.tick = window.setTimeout(() => this.wake(), this.pause(duration))
+  }
+
+  /** how long until the playhead has moved by half a pixel */
+  private pause(duration: number): number {
+    return duration > 0 && this.width ? clamp((500 * duration) / this.width, 30, 250) : 250
   }
 
   private paint(position: number, duration: number): void {
@@ -131,8 +138,10 @@ class Painter {
       this.second = second
       this.input.value = String(position)
       this.input.setAttribute("aria-valuetext", formatDuration(position))
-      this.labels[0].textContent = formatDuration(position)
-      this.labels[1].textContent = `-${formatDuration(Math.max(0, duration - position))}`
+      const texts = [formatDuration(position), `-${formatDuration(Math.max(0, duration - position))}`]
+      this.labels.forEach((label, i) => {
+        if (label.textContent !== texts[i]) label.textContent = texts[i]
+      })
     }
     const ctx = this.canvas.getContext("2d")
     if (!ctx || !this.inks || !this.width) return
@@ -141,7 +150,18 @@ class Painter {
     if (key === this.drawn) return
     this.drawn = key
     this.bar.style.setProperty("--p", `${progress * 100}%`)
-    this.string.draw(ctx, { width: this.width, progress, flow, grab: this.grab.v, inks: this.inks })
+    if (this.live().horizon) this.line(ctx, progress * this.width)
+    else this.string.draw(ctx, { width: this.width, progress, flow, grab: this.grab.v, inks: this.inks })
+  }
+
+  /** The horizon: straight and thin. The song moves the light above it, which the scene draws. */
+  private line(ctx: CanvasRenderingContext2D, x: number): void {
+    const thick = 2 + 2 * this.grab.v
+    ctx.clearRect(0, 0, this.width, HEIGHT)
+    ctx.fillStyle = "rgb(255 255 255/.2)"
+    ctx.fillRect(x, HEIGHT / 2 - 1, this.width - x, 1)
+    ctx.fillStyle = this.inks![0]
+    ctx.fillRect(0, HEIGHT / 2 - thick / 2, x, thick)
   }
 
   /** The props changed: labels and drawing are out of date. */
@@ -152,7 +172,7 @@ class Painter {
 }
 
 export function SeekString(props: SeekStringProps) {
-  const { duration, palette, buffering, trimStart, trimEnd, disabled, className } = props
+  const { duration, palette, buffering, trimStart, trimEnd, disabled, horizon, className } = props
   const reduced = useReducedMotion()
   const live = useRef<Live>({ ...props, reduced })
   const painter = useRef<Painter | null>(null)
@@ -232,7 +252,7 @@ export function SeekString(props: SeekStringProps) {
     ) : null
 
   return (
-    <div className={`night-seek${className ? ` ${className}` : ""}`}>
+    <div className={`night-seek${className ? ` ${className}` : ""}`} data-horizon={horizon || undefined}>
       <span className="night-seek-time" ref={passed} />
       <div
         ref={bar}

@@ -99,7 +99,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
             <div className="flex items-center gap-1.5">
               <span
                 className={`truncate text-[14px] font-medium leading-tight ${
-                  ctx.isCurrentSong ? "text-white/90" : "text-[var(--text)]"
+                  ctx.isCurrentSong ? "text-[var(--night-lit)]" : "text-[var(--text)]"
                 }`}
               >
                 {song.title || "Untitled"}

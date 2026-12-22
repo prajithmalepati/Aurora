@@ -167,20 +167,28 @@ describe("Scene", () => {
     expect(w.scene.gpu).toBe(true)
   })
 
-  it("asks for no frames at all when paused and still", async () => {
+  it("lets the sky drift slowly when paused and still", async () => {
     const w = world()
     await w.run(4)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length - before).toBeGreaterThan(20)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(42)
+  })
+
+  it.each([
+    ["the light show is calm", (w: ReturnType<typeof world>) => w.scene.setMode("calm")],
+    ["the light show is off", (w: ReturnType<typeof world>) => w.scene.setMode("off")],
+    ["less motion is wanted", (w: ReturnType<typeof world>) => w.scene.setReducedMotion(true)],
+  ])("asks for no frames at all when paused and %s", async (_, still) => {
+    const w = world()
+    still(w)
+    w.scene.setPointer({ x: 100, y: 300, overWall: true, hover: "c2", tilt: [0.1, 0.1] })
+    await w.run(6)
     expect(w.pending()).toBe(0)
     const before = w.drawn.length
     await w.run(2)
     expect(w.drawn.length).toBe(before)
-  })
-
-  it("comes to rest with the pointer resting on a cover", async () => {
-    const w = world()
-    w.scene.setPointer({ x: 100, y: 300, overWall: true, hover: "c2", tilt: [0.1, 0.1] })
-    await w.run(6)
-    expect(w.pending()).toBe(0)
   })
 
   it("draws again when something happens", async () => {
@@ -366,8 +374,11 @@ describe("Scene", () => {
       await w.run(1 / 60)
       expect(w.pending()).toBeLessThanOrEqual(1)
     }
+    // and only the slow drift of the sky is left
     await w.run(4)
-    expect(w.pending()).toBe(0)
+    const before = w.drawn.length
+    await w.run(1)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(21)
   })
 
   it("renders a smaller picture on a slow machine, down to a floor", async () => {

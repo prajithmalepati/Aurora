@@ -9,7 +9,7 @@ import type { Chrome, GlassBox, Pointer, Scene, SceneCover, SceneFrame, SceneSon
 export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
-  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setPanel" | "setPointer" | "setPress"
+  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setVista" | "setAside" | "setPanel" | "setPointer" | "setPress"
   | "wake" | "touch" | "dispose"
 >
 
@@ -59,7 +59,9 @@ export class Stage {
   private asked = new Set<number>()
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
+  private ground: Element | null = null
   private chrome = ""
+  private vista = false
   private listeners = new Set<(frame: SceneFrame) => void>()
   private last: SceneFrame | null = null
   private observer: ResizeObserver | null = null
@@ -81,6 +83,7 @@ export class Stage {
     this.feed()
     this.measure()
     scene.lift(useStage.getState().lifted)
+    if (this.vista) scene.setVista(true, true)
   }
 
   detach(): void {
@@ -135,6 +138,15 @@ export class Stage {
     this.scene?.setPanel(open)
   }
 
+  setVista(on: boolean): void {
+    this.vista = on
+    this.scene?.setVista(on)
+  }
+
+  setAside(on: boolean): void {
+    this.scene?.setAside(on)
+  }
+
   lift(on: boolean): void {
     useStage.setState({ lifted: on })
     this.scene?.lift(on)
@@ -161,6 +173,14 @@ export class Stage {
     this.measure()
   }
 
+  /** The player: its upper edge is the horizon. */
+  setGround(element: Element | null): void {
+    if (this.ground) this.observer?.unobserve(this.ground)
+    this.ground = element
+    if (element) this.watch(element)
+    this.measure()
+  }
+
   /** Read where the glass and the small cover are. The scene hears of it only if something moved. */
   measure(): void {
     if (!this.scene) return
@@ -171,6 +191,7 @@ export class Stage {
     const box = this.mini?.getBoundingClientRect()
     const mini = box ? { x: box.x, y: box.y, width: box.width, height: box.height } : NO_MINI
     const chrome: Chrome = { head: this.wall?.head ?? 0, mini, glass }
+    if (this.ground) chrome.ground = window.innerHeight - this.ground.getBoundingClientRect().top
     const next = JSON.stringify(chrome)
     if (next === this.chrome) return
     this.chrome = next

@@ -189,10 +189,10 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
     <thead>
       <tr>
         {isDraggable && (
-          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-1 py-2 w-6" />
+          <th className="song-head sticky top-0 z-[25] py-2 w-4" />
         )}
         {showCheckbox && (
-          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-2 py-2 w-10 text-center">
+          <th className="song-head sticky top-0 z-[25] px-2 py-2 w-10 text-center">
             <Checkbox
               checked={isAllSelected}
               indeterminate={isIndeterminate}
@@ -208,7 +208,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} sticky top-0 z-[25] bg-[var(--panel)] group/th`}
+              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25] group/th`}
               onClick={isSortable ? () => onSort(col.sortable!) : undefined}
             >
               {isSortable ? (
@@ -604,7 +604,7 @@ export function SongTable({
     col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
-  const extraWidth = (isDraggable ? 24 : 0) + (selectMode ? 40 : 0)
+  const extraWidth = (isDraggable ? 16 : 0) + (selectMode ? 40 : 0)
   const noRoom = listWidth === null
     ? ""
     : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join()
@@ -837,7 +837,7 @@ export function SongTable({
             setSelectMode(true)
           }
         }}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+        className={`-ml-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
           selectMode
             ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
             : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
@@ -910,6 +910,17 @@ export function SongTable({
     observer.observe(sentinel)
     return () => observer.disconnect()
   }, [fetchMore, sentinel, scroller, songs.length])
+
+  // the headings get a ground under them only while they stand over rows
+  const [headEdge, setHeadEdge] = useState<HTMLDivElement | null>(null)
+  const [stuck, setStuck] = useState(false)
+  useEffect(() => {
+    const root = headEdge?.closest("[data-scroll-main]")
+    if (!root) return
+    const observer = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < e.rootBounds!.top + 1), { root })
+    observer.observe(headEdge!)
+    return () => observer.disconnect()
+  }, [headEdge])
 
   // ── Loading state ──
   if (loading && songs.length === 0) {
@@ -1047,7 +1058,9 @@ export function SongTable({
     <div ref={listRef}>
       {/* above the rows and the headings, for its menus */}
       <div className="sticky left-0 z-30 @container">{toolbar}</div>
-      <div className="w-full" style={{ minWidth: tableMinWidth }}>
+      <div ref={setHeadEdge} aria-hidden="true" />
+      {/* the handle for dragging hangs in the margin, so that every list starts at the same edge */}
+      <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable ? -16 : undefined }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
                     <DragOverlay dropAnimation={null}>
@@ -1080,7 +1093,7 @@ export function SongTable({
         >
         <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
           <colgroup>
-            {isDraggable && <col style={{ width: 24 }} />}
+            {isDraggable && <col style={{ width: 16 }} />}
             {selectMode && <col style={{ width: 40 }} />}
             {visibleColumns.map((col) => (
               <col

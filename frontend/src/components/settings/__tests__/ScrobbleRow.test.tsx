@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ScrobbleRow } from "../ScrobblingSection"
+import { ScrobbleRow } from "../ScrobbleRow"
 import type { ScrobbleProviderStatus } from "@/types/scrobble"
 
 const base: ScrobbleProviderStatus = {
