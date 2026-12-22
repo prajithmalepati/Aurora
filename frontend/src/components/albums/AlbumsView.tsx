@@ -114,12 +114,12 @@ export function AlbumsView() {
   return (
     <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1400px] mx-auto">
       <div className="flex items-center gap-3 mb-6">
-        <Disc3 className="h-5 w-5 text-[var(--aurora-accent-interactive)]" strokeWidth={1.5} />
-        <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)]">
+        <Disc3 className="h-5 w-5 text-[var(--night-lit)]" strokeWidth={1.5} />
+        <h1 className="view-title text-[var(--text)]">
           Albums
         </h1>
         {!albumsLoading && (
-          <span className="label-micro text-[var(--aurora-text-secondary)] ml-auto">
+          <span className="text-[13px] font-medium text-[var(--text-2)] ml-auto">
             {albums.length} {albums.length === 1 ? "album" : "albums"}
           </span>
         )}
@@ -137,13 +137,13 @@ export function AlbumsView() {
         </div>
       ) : albumsError ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--aurora-danger)]">{albumsError}</p>
+          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[13px] text-[var(--danger)]">{albumsError}</p>
         </div>
       ) : albums.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="font-display-italic text-[14px] text-[var(--aurora-text-tertiary)]">
+          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[14px] text-[var(--text-3)]">
             No albums yet — add some songs to get started
           </p>
         </div>
@@ -187,9 +187,9 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick() }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="group relative flex flex-col rounded-xl overflow-hidden text-left aurora-focus cursor-pointer"
+      className="group relative flex flex-col rounded-xl overflow-hidden text-left cursor-pointer"
       style={{
-        background: "var(--aurora-surface)",
+        background: "var(--fill-soft)",
         ...(album.dominant_color
           ? {
               boxShadow: hovered
@@ -204,7 +204,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
       <div
         className="pointer-events-none absolute inset-0 z-10 rounded-xl transition-opacity duration-200"
         style={{
-          boxShadow: "inset 0 0 0 1px var(--aurora-rim), inset 0 1px 4px rgba(94,234,212,0.15)",
+          boxShadow: "inset 0 0 0 1px var(--hair)",
           opacity: hovered ? 1 : 0.6,
         }}
         aria-hidden
@@ -221,11 +221,11 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
               style={{
                 background: album.dominant_color
                   ? `linear-gradient(135deg, ${album.dominant_color}40, ${album.dominant_color}20)`
-                  : "var(--aurora-surface-inset)",
+                  : "var(--fill-soft)",
               }}
             >
               <Disc3
-                className="h-12 w-12 text-[var(--aurora-text-tertiary)]"
+                className="h-12 w-12 text-[var(--text-3)]"
                 strokeWidth={1}
               />
             </div>
@@ -246,8 +246,8 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
             }}
             className="h-10 w-10 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110"
             style={{
-              background: "var(--aurora-accent-interactive)",
-              color: "var(--aurora-slate)",
+              background: "var(--night-lit)",
+              color: "var(--on-lit)",
             }}
             title="Play album"
           >
@@ -268,13 +268,13 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
 
       {/* Info */}
       <div className="px-3 py-2.5">
-        <p className="text-[13px] font-medium text-[var(--aurora-text)] truncate">
+        <p className="text-[13px] font-medium text-[var(--text)] truncate">
           {album.album_name}
         </p>
-        <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate mt-0.5">
+        <p className="text-[13px] text-[var(--text-2)] truncate mt-0.5">
           {album.album_artist}
         </p>
-        <p className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums mt-1">
+        <p className="text-[13px] text-[var(--text-3)] tabular-nums mt-1">
           {album.song_count} {album.song_count === 1 ? "song" : "songs"}
           {album.total_duration > 0 && (
             <> · {formatDuration(album.total_duration)}</>
@@ -305,17 +305,17 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
       <div className="flex items-center gap-3 mb-6">
         <button
           onClick={onBack}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-          style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+          style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
         >
           <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.5} />
           Albums
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="font-display text-[24px] leading-none tracking-tight text-[var(--aurora-text)] truncate">
+          <h1 className="sec-title text-[var(--text)] truncate">
             {album.album_name}
           </h1>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-1">
+          <p className="text-[13px] text-[var(--text-2)] mt-1">
             {album.songs.length} {album.songs.length === 1 ? "song" : "songs"}
             {totalDuration > 0 && <> · {formatDuration(totalDuration)}</>}
           </p>
@@ -324,8 +324,8 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
           <div className="flex items-center gap-2">
             <button
               onClick={() => onPlaySong(playable[0], playable)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-accent-interactive)", color: "var(--aurora-slate)" }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text)] transition-colors duration-150"
+              style={{ background: "var(--night-lit)", color: "var(--on-lit)" }}
             >
               <Play className="h-3.5 w-3.5" fill="currentColor" />
               Play
@@ -335,8 +335,8 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
                 const shuffled = [...playable].sort(() => Math.random() - 0.5)
                 onPlaySong(shuffled[0], shuffled)
               }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
             >
               <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
               Shuffle
@@ -353,8 +353,8 @@ function AlbumDetail({ album, loading, error, onBack, onPlaySong }: AlbumDetailP
         </div>
       ) : error ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--aurora-danger)]">{error}</p>
+          <Music className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[13px] text-[var(--danger)]">{error}</p>
         </div>
       ) : (
         <SongTable

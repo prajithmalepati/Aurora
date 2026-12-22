@@ -71,7 +71,7 @@ interface SongTableProps {
 }
 
 const HEADER_CLASS =
-  "px-4 py-2 text-left label-micro text-[11px] text-[var(--aurora-text-tertiary)] font-medium"
+  "px-4 py-2 text-left text-[13px] font-medium text-[var(--text-3)] font-medium"
 
 export type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format"
 
@@ -92,10 +92,10 @@ function Checkbox({ checked, indeterminate, onChange, ariaLabel }: CheckboxProps
       aria-checked={indeterminate ? "mixed" : checked}
       aria-label={ariaLabel}
       onClick={(e) => { e.stopPropagation(); onChange() }}
-      className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150 aurora-focus"
+      className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150"
       style={{
-        background: checked || indeterminate ? "var(--aurora-accent-interactive)" : "transparent",
-        border: checked || indeterminate ? "1.5px solid var(--aurora-accent-interactive)" : "1.5px solid var(--aurora-text-tertiary)",
+        background: checked || indeterminate ? "var(--night-lit)" : "transparent",
+        border: checked || indeterminate ? "1.5px solid var(--night-lit)" : "1.5px solid var(--text-3)",
       }}
     >
       {checked && !indeterminate && (
@@ -189,7 +189,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--aurora-text-secondary)] hover:bg-[var(--aurora-surface-hover)] transition-[background-color,color] duration-150" : ""} ${active ? "text-[var(--aurora-text-secondary)] border-b border-[var(--aurora-accent-interactive)]/20" : ""} ${col.headerClassName ?? ""} relative group/th`}
+              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "text-[var(--text-2)] border-b border-[var(--night-lit)]/20" : ""} ${col.headerClassName ?? ""} relative group/th`}
               onClick={isSortable ? () => onSort(col.sortable!) : undefined}
             >
               {isSortable ? (
@@ -204,7 +204,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
               {isResizable && (
                 <div
                   className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize opacity-0 pointer-events-none group-hover/th:opacity-60 group-hover/th:pointer-events-auto hover:!opacity-100 transition-opacity z-10"
-                  style={{ background: "var(--aurora-accent-interactive)" }}
+                  style={{ background: "var(--night-lit)" }}
                   onMouseDown={(e) => handleResizeStart(e, col)}
                   onDoubleClick={() => handleDoubleClick(col)}
                   onClick={(e) => e.stopPropagation()}
@@ -263,17 +263,17 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="font-display text-[22px] leading-tight">
+          <DialogTitle className="sec-title">
             Tag selected songs
           </DialogTitle>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] font-display-italic mt-0.5">
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             {songIds.length} song{songIds.length === 1 ? "" : "s"} selected
           </p>
         </DialogHeader>
 
         <div className="space-y-4 pt-2">
           <div>
-            <p className="label-micro text-[11px] mb-2.5">Add tag</p>
+            <p className="text-[13px] font-medium mb-2.5">Add tag</p>
             <Input
               ref={inputRef}
               value={inputValue}
@@ -292,8 +292,8 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
             <div
               className="max-h-[180px] overflow-y-auto rounded-md"
               style={{
-                boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
-                background: "var(--aurora-surface-inset)",
+                boxShadow: "inset 0 0 0 1px var(--hair)",
+                background: "var(--fill-soft)",
               }}
             >
               {filteredTags.map((tag) => (
@@ -301,10 +301,10 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
                   key={tag.id}
                   type="button"
                   onClick={() => handleAddTag(tag.name)}
-                  className="w-full px-3 py-2 text-[13px] text-[var(--aurora-text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between"
+                  className="w-full px-3 py-2 text-[13px] text-[var(--text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between"
                 >
                   <span>{tag.name}</span>
-                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
                     {tag.song_count}
                   </span>
                 </button>
@@ -361,10 +361,10 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="font-display text-[22px] leading-tight">
+          <DialogTitle className="sec-title">
             Add to playlist
           </DialogTitle>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] font-display-italic mt-0.5">
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             {songIds.length} song{songIds.length === 1 ? "" : "s"} selected
           </p>
         </DialogHeader>
@@ -383,8 +383,8 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
             <div
               className="max-h-[240px] overflow-y-auto rounded-md"
               style={{
-                boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
-                background: "var(--aurora-surface-inset)",
+                boxShadow: "inset 0 0 0 1px var(--hair)",
+                background: "var(--fill-soft)",
               }}
             >
               {filtered.map((playlist) => (
@@ -392,21 +392,21 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
                   key={playlist.id}
                   type="button"
                   onClick={() => handleAdd(playlist.id, playlist.name)}
-                  className="w-full px-3 py-2.5 text-[13px] text-[var(--aurora-text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center gap-2.5"
+                  className="w-full px-3 py-2.5 text-[13px] text-[var(--text)] cursor-pointer hover:bg-white/[0.03] transition-colors duration-150 flex items-center gap-2.5"
                 >
                   <span
                     className="w-[6px] h-[6px] rounded-sm flex-shrink-0"
-                    style={{ backgroundColor: "var(--aurora-accent-vivid)" }}
+                    style={{ backgroundColor: "var(--night-lit)" }}
                   />
                   <span className="flex-1 text-left truncate">{playlist.name}</span>
-                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
                     {playlist.song_count} song{playlist.song_count === 1 ? "" : "s"}
                   </span>
                 </button>
               ))}
             </div>
           ) : (
-            <p className="text-[12px] text-[var(--aurora-text-tertiary)] font-display-italic text-center py-4">
+            <p className="text-[13px] text-[var(--text-3)] text-center py-4">
               No playlists found
             </p>
           )}
@@ -468,10 +468,10 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (v: string
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
           open
-            ? "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10"
-            : "text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text-secondary)] hover:bg-white/[0.04]"
+            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
         }`}
       >
         {currentLabel}
@@ -483,8 +483,8 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (v: string
           ref={panelRef}
           className="absolute right-0 top-full mt-1 z-50 min-w-[180px] py-1.5 rounded-lg shadow-xl border"
           style={{
-            background: "var(--aurora-surface-2)",
-            borderColor: "var(--aurora-rim)",
+            background: "var(--panel)",
+            borderColor: "var(--hair)",
             boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
           }}
         >
@@ -492,10 +492,10 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (v: string
             <button
               key={opt.value}
               onClick={() => { onChange(opt.value); setOpen(false) }}
-              className={`w-full text-left px-3 py-1.5 text-[11px] rounded-sm transition-colors duration-100 ${
+              className={`w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 ${
                 value === opt.value
-                  ? "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10"
-                  : "text-[var(--aurora-text-secondary)] hover:bg-white/[0.04] hover:text-[var(--aurora-text)]"
+                  ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
+                  : "text-[var(--text-2)] hover:bg-white/[0.04] hover:text-[var(--text)]"
               }`}
             >
               {opt.label}
@@ -795,17 +795,17 @@ export function SongTable({
             setSelectMode(true)
           }
         }}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
           selectMode
-            ? "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10"
-            : "text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text-secondary)] hover:bg-white/[0.04]"
+            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
         }`}
       >
         {selectMode ? "Done" : "Select"}
       </button>
       {showSort && (
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-[var(--aurora-text-tertiary)] uppercase tracking-wide">Sort</span>
+        <span className="text-[13px] text-[var(--text-3)]">Sort</span>
         <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
         <ColumnPicker columnContext={columnContext} />
       </div>
@@ -888,7 +888,7 @@ export function SongTable({
   // ── Loading state ──
   if (loading && songs.length === 0) {
     return (
-      <div className="w-full overflow-auto aurora-fade-in @container">
+      <div className="w-full overflow-auto @container">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -943,7 +943,7 @@ export function SongTable({
   // ── Error state ──
   if (error) {
     return (
-      <div className="w-full aurora-fade-in">
+      <div className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -959,20 +959,20 @@ export function SongTable({
           />
         </table>
         <div className="py-20 flex flex-col items-center justify-center gap-3">
-          <AlertTriangle className="h-8 w-8 text-[var(--aurora-danger)] opacity-50" />
-          <p className="font-display-italic text-[20px] text-[var(--aurora-danger)]">
+          <AlertTriangle className="h-8 w-8 text-[var(--danger)] opacity-50" />
+          <p className="text-[20px] text-[var(--danger)]">
             Failed to load songs
           </p>
-          <p className="text-xs text-[var(--aurora-text-secondary)] max-w-xs text-center">
+          <p className="text-[13px] text-[var(--text-2)] max-w-xs text-center">
             {error}
           </p>
           <button
             onClick={() => useSongStore.getState().fetchSongs()}
-            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12px] font-semibold aurora-btn-press transition-colors duration-150"
+            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold transition-colors duration-150"
             style={{
-              background: "var(--aurora-surface)",
-              color: "var(--aurora-text-secondary)",
-              boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+              background: "var(--fill-soft)",
+              color: "var(--text-2)",
+              boxShadow: "inset 0 0 0 1px var(--hair)",
             }}
           >
             <RefreshCw className="h-3 w-3" />
@@ -986,7 +986,7 @@ export function SongTable({
   // ── Empty state ──
   if (songs.length === 0) {
     return (
-      <div className="w-full aurora-fade-in">
+      <div className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -1002,11 +1002,11 @@ export function SongTable({
           />
         </table>
         <div className="py-20 flex flex-col items-center justify-center gap-3">
-          <Music className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
-          <p className="font-display-italic text-[22px] text-[var(--aurora-text-tertiary)]">
+          <Music className="h-8 w-8 text-[var(--text-3)]" />
+          <p className="text-[22px] text-[var(--text-3)]">
             {emptyTitle}
           </p>
-          <p className="text-xs text-[var(--aurora-text-tertiary)]">
+          <p className="text-[13px] text-[var(--text-3)]">
             {emptyHint}
           </p>
         </div>
@@ -1021,7 +1021,7 @@ export function SongTable({
     <div className={fillHeight ? "flex flex-col min-h-0 h-full" : undefined}>
       <div
         ref={tableContainerRef}
-        className={fillHeight ? "w-full flex-1 min-h-0 overflow-auto aurora-fade-in @container" : "w-full h-[calc(100vh-15rem)] overflow-auto aurora-fade-in @container"}
+        className={fillHeight ? "w-full flex-1 min-h-0 overflow-auto @container" : "w-full h-[calc(100vh-15rem)] overflow-auto @container"}
       >
         {toolbar}
         <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
@@ -1096,9 +1096,9 @@ export function SongTable({
                         <table
                           className="rounded-xl border max-w-[480px]"
                           style={{
-                            background: "color-mix(in oklch, var(--aurora-surface) 92%, transparent)",
+                            background: "color-mix(in oklch, var(--fill-soft) 92%, transparent)",
                             backdropFilter: "blur(12px)",
-                            borderColor: "var(--aurora-rim-bright)",
+                            borderColor: "var(--hair-2)",
                             boxShadow: "0 8px 32px rgba(0, 0, 0, 0.45)",
                             transform: "scale(1.02)",
                             transformOrigin: "0 50%",
@@ -1113,14 +1113,14 @@ export function SongTable({
                                 <AlbumArt song={activeDragSong} size="sm" className="!w-12 !h-12 rounded-[6px]" />
                               </td>
                               <td className="px-2 py-1.5 pr-3">
-                                <div className="text-[13px] font-medium text-[var(--aurora-text)] truncate max-w-[280px]">
+                                <div className="text-[13px] font-medium text-[var(--text)] truncate max-w-[280px]">
                                   {activeDragSong.title}
                                 </div>
-                                <div className="text-[11px] text-[var(--aurora-text-secondary)] truncate max-w-[280px]">
+                                <div className="text-[13px] text-[var(--text-2)] truncate max-w-[280px]">
                                   {activeDragSong.artist}{activeDragSong.album ? ` · ${activeDragSong.album}` : ""}
                                 </div>
                               </td>
-                              <td className="px-3 py-1.5 text-right text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums whitespace-nowrap">
+                              <td className="px-3 py-1.5 text-right text-[13px] text-[var(--text-3)] tabular-nums whitespace-nowrap">
                                 {formatDuration(activeDragSong.duration)}
                               </td>
                             </tr>
@@ -1146,8 +1146,8 @@ export function SongTable({
             {isLoadingMore && (
               <tr>
                 <td colSpan={tableColspan} className="text-center py-4">
-                  <span className="inline-flex items-center gap-2 text-[12px] text-[var(--aurora-text-tertiary)]">
-                    <span aria-hidden="true" className="inline-block w-3.5 h-3.5 border-2 border-[var(--aurora-accent)] border-t-transparent rounded-full animate-spin" />
+                  <span className="inline-flex items-center gap-2 text-[13px] text-[var(--text-3)]">
+                    <span aria-hidden="true" className="inline-block w-3.5 h-3.5 border-2 border-[var(--night-lit)] border-t-transparent rounded-full animate-spin" />
                     Loading more songs...
                   </span>
                 </td>
@@ -1164,10 +1164,10 @@ export function SongTable({
               <button
                 type="button"
                 onClick={() => fetchMore()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11px] font-medium text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
                 style={{
-                  background: "var(--aurora-surface)",
-                  boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+                  background: "var(--fill-soft)",
+                  boxShadow: "inset 0 0 0 1px var(--hair)",
                 }}
               >
                 Load more ({songs.length} of {totalCount.toLocaleString()})
@@ -1177,7 +1177,7 @@ export function SongTable({
         )}
 
         {/* Song count footer */}
-        <div className="text-center py-2.5 text-[11px] text-[var(--aurora-text-tertiary)] border-t border-[var(--aurora-rim-bright)]">
+        <div className="text-center py-2.5 text-[13px] text-[var(--text-3)] border-t border-[var(--hair-2)]">
           Showing {songs.length} of {totalCount.toLocaleString()}
         </div>
       </div>
@@ -1209,15 +1209,15 @@ export function SongTable({
             style={{
               left: `${contextMenu.x}px`,
               top: `${contextMenu.y}px`,
-              background: "var(--aurora-surface-2)",
-              borderColor: "var(--aurora-rim)",
+              background: "var(--panel)",
+              borderColor: "var(--hair)",
               boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
             }}
           >
             {/* Header: selection count */}
             {selectedIds.size > 1 && selectedIds.has(contextMenu.song.id) && (
-              <div className="px-3.5 py-1.5 border-b border-[var(--aurora-rim)] mb-1">
-                <span className="text-[11px] font-medium text-[var(--aurora-text-secondary)] tabular-nums">
+              <div className="px-3.5 py-1.5 border-b border-[var(--hair)] mb-1">
+                <span className="text-[13px] font-medium text-[var(--text-2)] tabular-nums">
                   {selectedIds.size} songs
                 </span>
               </div>
@@ -1225,47 +1225,47 @@ export function SongTable({
 
             {/* Play Now */}
             <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
               onClick={ctxPlayNow}
             >
-              <span className="w-4 h-4 flex items-center justify-center text-[var(--aurora-accent)]">▶</span>
+              <span className="w-4 h-4 flex items-center justify-center text-[var(--night-lit)]">▶</span>
               Play Now
             </button>
 
             {/* Play Next */}
             <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
               onClick={ctxPlayNext}
             >
-              <span className="w-4 h-4 flex items-center justify-center text-[var(--aurora-text-secondary)]">↳</span>
+              <span className="w-4 h-4 flex items-center justify-center text-[var(--text-2)]">↳</span>
               Play Next
             </button>
 
             {/* Add to Queue */}
             <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
               onClick={ctxAddToQueue}
             >
-              <ListPlus className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
+              <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
               Add to Queue
             </button>
 
-            <div className="h-px my-1 bg-[var(--aurora-rim)]" />
+            <div className="h-px my-1 bg-[var(--hair)]" />
 
             {/* Add to Playlist */}
             <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
               onClick={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
             >
-              <ListPlus className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
+              <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
               Add to Playlist
             </button>
 
             {/* Add Tag — inline picker */}
             <div className="px-3.5 py-2">
               <div className="flex items-center gap-2 mb-1.5">
-                <TagIcon className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
-                <span className="text-[13px] text-[var(--aurora-text)]">Add Tag</span>
+                <TagIcon className="h-3.5 w-3.5 text-[var(--text-2)]" />
+                <span className="text-[13px] text-[var(--text)]">Add Tag</span>
               </div>
               <input
                 value={contextTagSearch}
@@ -1278,7 +1278,7 @@ export function SongTable({
                   if (e.key === "Escape") closeContextMenu()
                 }}
                 placeholder="Type and press Enter…"
-                className="w-full text-[12px] px-2.5 py-1.5 rounded-md bg-transparent border border-[var(--aurora-rim)] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] focus:outline-none focus:border-[var(--aurora-accent-interactive)]"
+                className="w-full text-[13px] px-2.5 py-1.5 rounded-md bg-transparent border border-[var(--hair)] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--night-lit)]"
                 onClick={(e) => e.stopPropagation()}
                 autoFocus
               />
@@ -1288,11 +1288,11 @@ export function SongTable({
                   {allTags.slice(0, 8).map((tag) => (
                     <button
                       key={tag.id}
-                      className="w-full text-left px-2 py-1 text-[11px] text-[var(--aurora-text-secondary)] hover:bg-[var(--aurora-surface-hover)] rounded transition-colors"
+                      className="w-full text-left px-2 py-1 text-[13px] text-[var(--text-2)] hover:bg-[var(--fill-soft)] rounded transition-colors"
                       onClick={(e) => { e.stopPropagation(); ctxAddTag(tag.name) }}
                     >
                       {tag.name}
-                      <span className="ml-1 text-[var(--aurora-text-tertiary)] tabular-nums">{tag.song_count}</span>
+                      <span className="ml-1 text-[var(--text-3)] tabular-nums">{tag.song_count}</span>
                     </button>
                   ))}
                 </div>
@@ -1302,9 +1302,9 @@ export function SongTable({
             {/* Remove from Playlist (playlist view only) */}
             {onRemoveFromPlaylist && (
               <>
-                <div className="h-px my-1 bg-[var(--aurora-rim)]" />
+                <div className="h-px my-1 bg-[var(--hair)]" />
                 <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger)]/10 transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors text-left"
                   onClick={ctxRemoveFromPlaylist}
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1316,27 +1316,27 @@ export function SongTable({
             {/* Edit Tags / Edit Song (single-song actions) */}
             {contextTargets.length === 1 && (
               <>
-                <div className="h-px my-1 bg-[var(--aurora-rim)]" />
+                <div className="h-px my-1 bg-[var(--hair)]" />
                 <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
                   onClick={() => { const song = contextTargets[0]; closeContextMenu(); setContextEditSong(song) }}
                 >
-                  <Pencil className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
+                  <Pencil className="h-3.5 w-3.5 text-[var(--text-2)]" />
                   Edit Song
                 </button>
                 <button
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
                   onClick={() => { const song = contextTargets[0]; closeContextMenu(); setContextTagSong(song) }}
                 >
-                  <TagIcon className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
+                  <TagIcon className="h-3.5 w-3.5 text-[var(--text-2)]" />
                   Edit Tags
                 </button>
                 {onTrim && (
                   <button
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-text)] hover:bg-[var(--aurora-surface-hover)] transition-colors text-left"
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
                     onClick={() => { const song = contextTargets[0]; closeContextMenu(); onTrim(song.id) }}
                   >
-                    <Scissors className="h-3.5 w-3.5 text-[var(--aurora-text-secondary)]" />
+                    <Scissors className="h-3.5 w-3.5 text-[var(--text-2)]" />
                     Trim
                   </button>
                 )}
@@ -1344,9 +1344,9 @@ export function SongTable({
             )}
 
             {/* Delete */}
-            <div className="h-px my-1 bg-[var(--aurora-rim)]" />
+            <div className="h-px my-1 bg-[var(--hair)]" />
             <button
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger)]/10 transition-colors text-left"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors text-left"
               onClick={ctxDelete}
             >
               <Trash2 className="h-3.5 w-3.5" />

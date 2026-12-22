@@ -93,11 +93,11 @@ const filterExamples: { expression: string; meaning: string }[] = [
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
     <kbd
-      className="inline-flex items-center justify-center rounded-md px-2 py-0.5 text-[11px] font-mono font-medium leading-relaxed"
+      className="inline-flex items-center justify-center rounded-md px-2 py-0.5 text-[13px] font-mono font-medium leading-relaxed"
       style={{
-        background: "var(--aurora-surface)",
-        boxShadow: "inset 0 -1px 0 var(--aurora-rim), 0 1px 0 var(--aurora-rim)",
-        color: "var(--aurora-text-secondary)",
+        background: "var(--fill-soft)",
+        boxShadow: "inset 0 -1px 0 var(--hair), 0 1px 0 var(--hair)",
+        color: "var(--text-2)",
         minWidth: "1.6em",
       }}
     >
@@ -116,16 +116,16 @@ function Section({
   return (
     <div className="mb-10">
       <h2
-        className="font-display text-[20px] leading-none tracking-tight mb-4"
-        style={{ color: "var(--aurora-text)" }}
+        className="sec-title mb-4"
+        style={{ color: "var(--text)" }}
       >
         {title}
       </h2>
       <div
         className="rounded-xl p-5"
         style={{
-          background: "var(--aurora-surface)",
-          border: "1px solid var(--aurora-rim)",
+          background: "var(--fill-soft)",
+          border: "1px solid var(--hair)",
           backdropFilter: "blur(12px)",
         }}
       >
@@ -166,11 +166,11 @@ function CopyButton({ onCopy }: { onCopy: () => Promise<void> }) {
       style={{
         background: copied
           ? "rgba(34,197,94,0.15)"
-          : "var(--aurora-surface)",
-        border: `1px solid ${copied ? "rgba(34,197,94,0.3)" : "var(--aurora-rim)"}`,
+          : "var(--fill-soft)",
+        border: `1px solid ${copied ? "rgba(34,197,94,0.3)" : "var(--hair)"}`,
         color: copied
           ? "#22c55e"
-          : "var(--aurora-text-secondary)",
+          : "var(--text-2)",
       }}
     >
       {copied ? (
@@ -252,13 +252,13 @@ export function AboutView() {
   }
 
   return (
-    <div className="aurora-view-enter p-4 sm:p-10 max-w-[680px] mx-auto">
+    <div className=" p-4 sm:p-10 max-w-[680px] mx-auto">
       {/* Header: Logo + version */}
       <div className="flex items-end gap-4 mb-2">
         <AuroraWordmark className="h-7" />
         <span
-          className="pb-1 text-[13px] font-medium tracking-wide"
-          style={{ color: "var(--aurora-text-tertiary)" }}
+          className="pb-1 text-[13px] font-medium"
+          style={{ color: "var(--text-3)" }}
         >
           v{appVersion || "..."}
         </span>
@@ -266,8 +266,8 @@ export function AboutView() {
 
       {/* Tagline */}
       <p
-        className="text-[15px] mb-10 font-display-italic"
-        style={{ color: "var(--aurora-text-secondary)" }}
+        className="text-[15px] mb-10 "
+        style={{ color: "var(--text-2)" }}
       >
         A beautiful offline music library
       </p>
@@ -279,13 +279,13 @@ export function AboutView() {
           <div className="flex items-center justify-between">
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             >
               App version
             </span>
             <span
               className="text-[13px] font-medium"
-              style={{ color: "var(--aurora-text-secondary)" }}
+              style={{ color: "var(--text-2)" }}
             >
               {appVersion || "..."}
             </span>
@@ -295,14 +295,14 @@ export function AboutView() {
           <div className="flex items-center justify-between">
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             >
               Backend
             </span>
             <span className="flex items-center gap-2 text-[13px]">
               <StatusDot status={healthStatus} />
               <span
-                style={{ color: "var(--aurora-text-secondary)" }}
+                style={{ color: "var(--text-2)" }}
               >
                 {healthStatus === "ok"
                   ? "Running"
@@ -317,13 +317,13 @@ export function AboutView() {
           <div className="flex items-center justify-between">
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             >
               Library
             </span>
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-secondary)" }}
+              style={{ color: "var(--text-2)" }}
             >
               {health
                 ? `${health.song_count.toLocaleString()} song${health.song_count !== 1 ? "s" : ""}`
@@ -336,25 +336,25 @@ export function AboutView() {
             <div className="flex items-center justify-between">
               <span
                 className="text-[13px]"
-                style={{ color: "var(--aurora-text-tertiary)" }}
+                style={{ color: "var(--text-3)" }}
               >
                 Update
               </span>
               <span className="flex items-center gap-3">
                 <span
                   className="text-[13px]"
-                  style={{ color: "var(--aurora-accent-interactive)" }}
+                  style={{ color: "var(--night-lit)" }}
                 >
                   v{availableVersion} available
                 </span>
                 {installUpdate && (
                   <button
                     onClick={() => installUpdate()}
-                    className="inline-flex items-center gap-1.5 text-[12px] font-medium rounded-md px-3 py-1 transition-colors duration-150 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-[13px] font-medium rounded-md px-3 py-1 transition-colors duration-150 cursor-pointer"
                     style={{
                       background: "rgba(94,234,212,0.12)",
                       border: "1px solid rgba(94,234,212,0.25)",
-                      color: "var(--aurora-accent-interactive)",
+                      color: "var(--night-lit)",
                     }}
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -372,7 +372,7 @@ export function AboutView() {
               disabled={checking}
               className="text-[13px] font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50"
               style={{
-                color: "var(--aurora-accent-interactive)",
+                color: "var(--night-lit)",
                 background: "none",
                 border: "none",
                 padding: 0,
@@ -401,7 +401,7 @@ export function AboutView() {
             <span
               key={tech}
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-secondary)" }}
+              style={{ color: "var(--text-2)" }}
             >
               {tech}
             </span>
@@ -415,8 +415,8 @@ export function AboutView() {
           {shortcutCategories.map((cat) => (
             <div key={cat.name}>
               <h3
-                className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2.5"
-                style={{ color: "var(--aurora-text-tertiary)" }}
+                className="text-[13px] font-semibold mb-2.5"
+                style={{ color: "var(--text-3)" }}
               >
                 {cat.name}
               </h3>
@@ -428,7 +428,7 @@ export function AboutView() {
                   >
                     <span
                       className="text-[13px]"
-                      style={{ color: "var(--aurora-text-secondary)" }}
+                      style={{ color: "var(--text-2)" }}
                     >
                       {entry.action}
                     </span>
@@ -438,8 +438,8 @@ export function AboutView() {
                           <Kbd>{part}</Kbd>
                           {i < entry.keys.split(" + ").length - 1 && (
                             <span
-                              className="text-[11px]"
-                              style={{ color: "var(--aurora-text-tertiary)" }}
+                              className="text-[13px]"
+                              style={{ color: "var(--text-3)" }}
                             >
                               +
                             </span>
@@ -454,8 +454,8 @@ export function AboutView() {
           ))}
         </div>
         <p
-          className="mt-5 text-[12px]"
-          style={{ color: "var(--aurora-text-tertiary)" }}
+          className="mt-5 text-[13px]"
+          style={{ color: "var(--text-3)" }}
         >
           Press <Kbd>?</Kbd> any time to open the shortcuts overlay
         </p>
@@ -465,7 +465,7 @@ export function AboutView() {
       <Section title="Filter Syntax">
         <p
           className="text-[13px] mb-4"
-          style={{ color: "var(--aurora-text-secondary)" }}
+          style={{ color: "var(--text-2)" }}
         >
           Aurora uses a boolean tag filter with AND, OR, NOT, and parentheses. Type
           queries directly in the Mix view.
@@ -479,15 +479,15 @@ export function AboutView() {
               <code
                 className="text-[13px] font-mono px-2 py-1 rounded-md flex-shrink-0"
                 style={{
-                  background: "var(--aurora-surface)",
-                  color: "var(--aurora-accent-interactive)",
+                  background: "var(--fill-soft)",
+                  color: "var(--night-lit)",
                 }}
               >
                 {ex.expression}
               </code>
               <span
                 className="text-[13px]"
-                style={{ color: "var(--aurora-text-secondary)" }}
+                style={{ color: "var(--text-2)" }}
               >
                 {ex.meaning}
               </span>
@@ -504,16 +504,16 @@ export function AboutView() {
             target="_blank"
             rel="noopener noreferrer"
             className="group inline-flex items-center gap-2.5 w-fit text-[13px] transition-colors duration-150"
-            style={{ color: "var(--aurora-text-secondary)" }}
+            style={{ color: "var(--text-2)" }}
           >
             <ExternalLink className="h-4 w-4" strokeWidth={1.5} />
-            <span className="group-hover:text-[var(--aurora-accent-interactive)] transition-colors">
+            <span className="group-hover:text-[var(--night-lit)] transition-colors">
               github.com/prajithmalepati/Aurora
             </span>
             <ExternalLink
               className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
               strokeWidth={1.5}
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             />
           </a>
           <a
@@ -521,16 +521,16 @@ export function AboutView() {
             target="_blank"
             rel="noopener noreferrer"
             className="group inline-flex items-center gap-2.5 w-fit text-[13px] transition-colors duration-150"
-            style={{ color: "var(--aurora-text-secondary)" }}
+            style={{ color: "var(--text-2)" }}
           >
             <Bug className="h-4 w-4" strokeWidth={1.5} />
-            <span className="group-hover:text-[var(--aurora-accent-interactive)] transition-colors">
+            <span className="group-hover:text-[var(--night-lit)] transition-colors">
               Report an Issue
             </span>
             <ExternalLink
               className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
               strokeWidth={1.5}
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             />
           </a>
           <a
@@ -538,16 +538,16 @@ export function AboutView() {
             target="_blank"
             rel="noopener noreferrer"
             className="group inline-flex items-center gap-2.5 w-fit text-[13px] transition-colors duration-150"
-            style={{ color: "var(--aurora-text-secondary)" }}
+            style={{ color: "var(--text-2)" }}
           >
             <ExternalLink className="h-4 w-4" strokeWidth={1.5} />
-            <span className="group-hover:text-[var(--aurora-accent-interactive)] transition-colors">
+            <span className="group-hover:text-[var(--night-lit)] transition-colors">
               Changelog
             </span>
             <ExternalLink
               className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
               strokeWidth={1.5}
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             />
           </a>
         </div>
@@ -559,13 +559,13 @@ export function AboutView() {
           <div className="flex items-center justify-between">
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             >
               Data directory
             </span>
             <span
               className="text-[13px] font-mono"
-              style={{ color: "var(--aurora-text-secondary)" }}
+              style={{ color: "var(--text-2)" }}
             >
               {health ? health.data_dir : dataDir}
             </span>
@@ -573,13 +573,13 @@ export function AboutView() {
           <div className="flex items-center justify-between">
             <span
               className="text-[13px]"
-              style={{ color: "var(--aurora-text-tertiary)" }}
+              style={{ color: "var(--text-3)" }}
             >
               Log file
             </span>
             <span
               className="text-[13px] font-mono"
-              style={{ color: "var(--aurora-text-secondary)" }}
+              style={{ color: "var(--text-2)" }}
             >
               {logPath}
             </span>

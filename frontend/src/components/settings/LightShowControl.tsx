@@ -16,10 +16,10 @@ export function LightShowControl() {
           key={value}
           onClick={() => setLightShow(value)}
           aria-pressed={lightShow === value}
-          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+          className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
             lightShow === value
-              ? "bg-[var(--aurora-accent-interactive)]/15 text-[var(--aurora-accent-interactive)]"
-              : "bg-white/[0.06] text-[var(--aurora-text-secondary)] hover:bg-white/[0.10] hover:text-[var(--aurora-text)]"
+              ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)]"
+              : "bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)]"
           }`}
         >
           {label}

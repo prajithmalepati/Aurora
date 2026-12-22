@@ -14,8 +14,8 @@ export function AutocompleteDropdown({ suggestions, selectedIndex, onSelect }: P
       {suggestions.map((item, i) => {
         const isActive = i === selectedIndex
         const activeBase = isActive
-          ? "bg-[var(--aurora-surface-hover)]"
-          : "hover:bg-[var(--aurora-surface-hover)]"
+          ? "bg-[var(--fill-soft)]"
+          : "hover:bg-[var(--fill-soft)]"
 
         if (item.kind === "operator") {
           return (
@@ -26,12 +26,12 @@ export function AutocompleteDropdown({ suggestions, selectedIndex, onSelect }: P
               className={`relative px-3 py-1.5 cursor-pointer flex items-center gap-2 select-none transition-colors duration-100 ${activeBase}`}
             >
               {isActive && (
-                <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--aurora-accent-interactive)] rounded-r" />
+                <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--night-lit)] rounded-r" />
               )}
               <span
-                className="text-[11px] font-mono px-1.5 py-0.5 rounded
-                           bg-[var(--aurora-surface)] border border-[var(--aurora-rim)]
-                           text-[var(--aurora-accent-interactive)] font-semibold tracking-wide"
+                className="text-[13px] font-mono px-1.5 py-0.5 rounded
+                           bg-[var(--fill-soft)] border border-[var(--hair)]
+                           text-[var(--night-lit)] font-semibold"
               >
                 {item.value}
               </span>
@@ -45,10 +45,10 @@ export function AutocompleteDropdown({ suggestions, selectedIndex, onSelect }: P
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelect(item)}
             className={`relative px-3 py-1.5 cursor-pointer text-[13px] select-none transition-colors duration-100 ${activeBase}
-              ${item.matchType === "substring" ? "text-[var(--aurora-text-secondary)]" : "text-[var(--aurora-text)]"}`}
+              ${item.matchType === "substring" ? "text-[var(--text-2)]" : "text-[var(--text)]"}`}
           >
             {isActive && (
-              <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--aurora-accent-interactive)] rounded-r" />
+              <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--night-lit)] rounded-r" />
             )}
             <span className="pl-1">{item.name}</span>
           </div>

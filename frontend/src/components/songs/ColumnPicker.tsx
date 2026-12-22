@@ -51,7 +51,7 @@ function SortableColumnItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex items-center gap-2 px-3.5 py-1.5 text-[12px] cursor-grab select-none active:cursor-grabbing transition-colors duration-150"
+      className="flex items-center gap-2 px-3.5 py-1.5 text-[13px] cursor-grab select-none active:cursor-grabbing transition-colors duration-150"
     >
       <button
         type="button"
@@ -59,7 +59,7 @@ function SortableColumnItem({
         {...attributes}
         {...listeners}
       >
-        <GripVertical className="h-3 w-3 text-[var(--aurora-text-tertiary)]" />
+        <GripVertical className="h-3 w-3 text-[var(--text-3)]" />
       </button>
       <button
         type="button"
@@ -68,10 +68,10 @@ function SortableColumnItem({
         onClick={onToggle}
         className="h-3.5 w-3.5 rounded-[2px] flex items-center justify-center transition-[color,background-color,border-color] duration-150 flex-shrink-0"
         style={{
-          background: isHidden ? "transparent" : "var(--aurora-accent-interactive)",
+          background: isHidden ? "transparent" : "var(--night-lit)",
           border: isHidden
-            ? "1.5px solid var(--aurora-text-tertiary)"
-            : "1.5px solid var(--aurora-accent-interactive)",
+            ? "1.5px solid var(--text-3)"
+            : "1.5px solid var(--night-lit)",
         }}
       >
         {!isHidden && (
@@ -80,7 +80,7 @@ function SortableColumnItem({
           </svg>
         )}
       </button>
-      <span className={isHidden ? "text-[var(--aurora-text-tertiary)]" : "text-[var(--aurora-text)]"}>
+      <span className={isHidden ? "text-[var(--text-3)]" : "text-[var(--text)]"}>
         {col.label}
       </span>
     </div>
@@ -169,10 +169,10 @@ export function ColumnPicker({ columnContext }: ColumnPickerProps) {
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
           open
-            ? "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10"
-            : "text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text-secondary)] hover:bg-white/[0.04]"
+            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
         }`}
       >
         <Columns3 className="h-3.5 w-3.5" />
@@ -184,13 +184,13 @@ export function ColumnPicker({ columnContext }: ColumnPickerProps) {
           ref={panelRef}
           className="absolute right-0 top-full mt-1 z-50 min-w-[200px] max-w-[260px] py-1.5 rounded-lg shadow-xl border"
           style={{
-            background: "var(--aurora-surface-2)",
-            borderColor: "var(--aurora-rim)",
+            background: "var(--panel)",
+            borderColor: "var(--hair)",
             boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
           }}
         >
-          <div className="px-3.5 py-1.5 border-b border-[var(--aurora-rim)] mb-1">
-            <span className="text-[11px] font-medium text-[var(--aurora-text-secondary)]">
+          <div className="px-3.5 py-1.5 border-b border-[var(--hair)] mb-1">
+            <span className="text-[13px] font-medium text-[var(--text-2)]">
               Columns
             </span>
           </div>
@@ -216,10 +216,10 @@ export function ColumnPicker({ columnContext }: ColumnPickerProps) {
           </DndContext>
 
           {/* Reset */}
-          <div className="border-t border-[var(--aurora-rim)] mt-1 pt-1">
+          <div className="border-t border-[var(--hair)] mt-1 pt-1">
             <button
               onClick={() => { reset(columnContext); setOpen(false) }}
-              className="w-full flex items-center gap-2 px-3.5 py-1.5 text-[11px] text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text-secondary)] hover:bg-white/[0.04] transition-colors"
+              className="w-full flex items-center gap-2 px-3.5 py-1.5 text-[13px] text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04] transition-colors"
             >
               <RotateCcw className="h-3 w-3" />
               Reset to default

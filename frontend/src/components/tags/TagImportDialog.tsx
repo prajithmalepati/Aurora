@@ -42,48 +42,48 @@ export function TagImportDialog({ open, preview, applying, onApply, onCancel }: 
           <div
             className="rounded-lg p-4 space-y-3 min-w-0"
             style={{
-              background: "var(--aurora-surface-inset)",
-              boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+              background: "var(--fill-soft)",
+              boxShadow: "inset 0 0 0 1px var(--hair)",
             }}
           >
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-[13px]">
                 <span
                   className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: "var(--aurora-accent-interactive-hover)", boxShadow: "0 0 6px var(--aurora-accent-interactive-hover)" }}
+                  style={{ backgroundColor: "var(--night-lit)" }}
                 />
-                <span className="text-[var(--aurora-text)] tabular-nums">{preview.adds} to add</span>
+                <span className="text-[var(--text)] tabular-nums">{preview.adds} to add</span>
               </div>
               <div className="flex items-center gap-2 text-[13px]">
-                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--aurora-text-tertiary)]" />
-                <span className="text-[var(--aurora-text-secondary)] tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--text-3)]" />
+                <span className="text-[var(--text-2)] tabular-nums">
                   {preview.already_present} already present
                 </span>
               </div>
               <div className="flex items-center gap-2 text-[13px]">
-                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--aurora-text-tertiary)]" />
-                <span className="text-[var(--aurora-text-secondary)] tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--text-3)]" />
+                <span className="text-[var(--text-2)] tabular-nums">
                   {preview.unmatched.length} not found in your library
                 </span>
               </div>
             </div>
 
             {preview.new_tags.length > 0 && (
-              <div className="pt-3" style={{ borderTop: "1px solid var(--aurora-rim)" }}>
-                <div className="label-micro text-[11px] mb-2">
+              <div className="pt-3" style={{ borderTop: "1px solid var(--hair)" }}>
+                <div className="text-[13px] font-medium mb-2">
                   New tags <span className="tabular-nums">({preview.new_tags.length})</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5 max-h-[88px] overflow-y-auto">
                   {preview.new_tags.map((t) => (
-                    <span key={t} className="aurora-chip">{t}</span>
+                    <span key={t} className="chip">{t}</span>
                   ))}
                 </div>
               </div>
             )}
 
             {preview.unmatched.length > 0 && (
-              <div className="pt-3" style={{ borderTop: "1px solid var(--aurora-rim)" }}>
-                <div className="label-micro text-[11px] mb-2">
+              <div className="pt-3" style={{ borderTop: "1px solid var(--hair)" }}>
+                <div className="text-[13px] font-medium mb-2">
                   Not found{" "}
                   <span className="tabular-nums">
                     (showing {Math.min(UNMATCHED_SHOWN, preview.unmatched.length)} of {preview.unmatched.length})
@@ -91,8 +91,8 @@ export function TagImportDialog({ open, preview, applying, onApply, onCancel }: 
                 </div>
                 <ul className="space-y-1 max-h-[120px] overflow-y-auto">
                   {preview.unmatched.slice(0, UNMATCHED_SHOWN).map((u, i) => (
-                    <li key={i} className="text-[11px] text-[var(--aurora-text-secondary)] truncate">
-                      <span className="text-[var(--aurora-text)]">{u.title || u.path}</span>
+                    <li key={i} className="text-[13px] text-[var(--text-2)] truncate">
+                      <span className="text-[var(--text)]">{u.title || u.path}</span>
                       {u.artist ? ` — ${u.artist}` : ""}
                     </li>
                   ))}

@@ -61,25 +61,25 @@ export function HistoryView() {
   return (
     <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
       <div className="flex items-center justify-between mb-6">
-        <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)]">
+        <h1 className="view-title text-[var(--text)]">
           History
         </h1>
         {entries.length > 0 && (
-          <span className="label-micro text-[var(--aurora-text-secondary)]">
+          <span className="text-[13px] font-medium text-[var(--text-2)]">
             {entries.length}{nextBefore !== null ? "+" : ""} {entries.length === 1 ? "play" : "plays"}
           </span>
         )}
       </div>
 
       {error && entries.length === 0 ? (
-        <p className="text-[13px] text-[var(--aurora-danger)]">{error}</p>
+        <p className="text-[13px] text-[var(--danger)]">{error}</p>
       ) : entries.length === 0 && !loading ? (
         <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
-          <HistoryIcon className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
+          <HistoryIcon className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[15px] text-[var(--text-3)]">
             Songs you listen to will appear here
           </p>
-          <p className="text-[11px] text-[var(--aurora-text-tertiary)] max-w-[320px]">
+          <p className="text-[13px] text-[var(--text-3)] max-w-[320px]">
             A play counts once a track of at least 30 seconds has been heard for half its length, or 4 minutes.
           </p>
         </div>
@@ -87,7 +87,7 @@ export function HistoryView() {
         <div className="max-w-[900px]">
           {groups.map((group) => (
             <section key={group.label} className="mb-5">
-              <p className="label-micro text-[var(--aurora-text-tertiary)] mb-2 px-2">{group.label}</p>
+              <p className="text-[13px] font-medium text-[var(--text-3)] mb-2 px-2">{group.label}</p>
               <div className="flex flex-col gap-0.5">
                 {group.entries.map((entry) => (
                   <HistoryRow key={entry.play_event_id} entry={entry} onPlay={playFrom} />
@@ -95,14 +95,14 @@ export function HistoryView() {
               </div>
             </section>
           ))}
-          {error && <p className="text-[12px] text-[var(--aurora-danger)] px-2">{error}</p>}
+          {error && <p className="text-[13px] text-[var(--danger)] px-2">{error}</p>}
           <div ref={sentinelRef} className="h-px" />
           {nextBefore !== null && (
             <button
               onClick={() => void load(nextBefore)}
               disabled={loading}
-              className="mx-2 mt-1 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 disabled:opacity-40"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="mx-2 mt-1 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40"
+              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
             >
               {loading ? "Loading..." : "Load more"}
             </button>
@@ -121,7 +121,7 @@ function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: Histor
     <div
       role="button"
       tabIndex={0}
-      className="group flex items-center gap-3 px-2 py-1.5 rounded-md transition-colors cursor-pointer select-none hover:bg-white/[0.03] active:bg-white/[0.03] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--aurora-accent-interactive)]"
+      className="group flex items-center gap-3 px-2 py-1.5 rounded-md transition-colors cursor-pointer select-none hover:bg-white/[0.03] active:bg-white/[0.03] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--night-lit)]"
       onClick={() => onPlay(entry)}
       onKeyDown={(e) => {
         if (e.key === "Enter") onPlay(entry)
@@ -129,14 +129,14 @@ function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: Histor
     >
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />
       <div className="flex-1 min-w-0">
-        <p className="text-[13px] text-[var(--aurora-text)] truncate leading-tight">{song.title}</p>
-        <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate">{displayArtist(song)}</p>
+        <p className="text-[13px] text-[var(--text)] truncate leading-tight">{song.title}</p>
+        <p className="text-[13px] text-[var(--text-2)] truncate">{displayArtist(song)}</p>
       </div>
       {isCurrentlyPlaying && <Equalizer playing />}
-      <span className="hidden sm:block text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
+      <span className="hidden sm:block text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
         {formatDuration(song.duration)}
       </span>
-      <span className="text-[11px] text-[var(--aurora-text-secondary)] tabular-nums flex-shrink-0 w-11 text-right">
+      <span className="text-[13px] text-[var(--text-2)] tabular-nums flex-shrink-0 w-11 text-right">
         {playTime(entry.started_at)}
       </span>
     </div>

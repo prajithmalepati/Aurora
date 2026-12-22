@@ -189,7 +189,7 @@
 }
 .night-quality,
 .night-fade {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
   color: #a4a8b4;
 }
@@ -211,7 +211,7 @@
   padding: 0 6px;
   border-radius: 8px;
   background: rgb(255 255 255 / 0.1);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--night-t2);
 }
 .night-nx {
@@ -549,7 +549,7 @@
   }
   .night-idle small {
     display: block;
-    font-size: 11px;
+    font-size: 12px;
     color: #a4a8b4;
   }
   .night-shuffle-all {

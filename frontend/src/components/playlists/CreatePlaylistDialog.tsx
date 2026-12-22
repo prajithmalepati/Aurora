@@ -108,7 +108,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label className="label-micro text-[11px]">Cover</label>
+              <label className="text-[13px] font-medium">Cover</label>
               <PlaylistImagePicker
                 name={name}
                 imageDataUrl={imageDataUrl}
@@ -117,7 +117,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2">
-              <label className="label-micro text-[11px]">Name</label>
+              <label className="text-[13px] font-medium">Name</label>
               <Input
                 type="text"
                 placeholder="My Playlist"
@@ -127,7 +127,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2.5">
-              <label className="label-micro text-[11px]">Color</label>
+              <label className="text-[13px] font-medium">Color</label>
               <div className="flex flex-wrap gap-2">
                 {PRESET_COLORS.map((preset) => {
                   const isSelected = color === preset.hex
@@ -140,7 +140,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
                       style={{
                         backgroundColor: preset.hex,
                         boxShadow: isSelected
-                          ? `0 0 0 2px var(--aurora-void), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
+                          ? `0 0 0 2px var(--ground), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
                           : `0 0 8px ${preset.hex}40`,
                       }}
                       title={preset.name}
@@ -157,7 +157,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             <div className="space-y-2">
-              <label className="label-micro text-[11px]">Emoji</label>
+              <label className="text-[13px] font-medium">Emoji</label>
               <Input
                 type="text"
                 placeholder="🎸"
@@ -167,7 +167,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
             </div>
 
             {error && (
-              <div className="text-[12px] text-[var(--aurora-danger)]">{error}</div>
+              <div className="text-[13px] text-[var(--danger)]">{error}</div>
             )}
           </div>
 

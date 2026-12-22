@@ -169,8 +169,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const heroTileGradient = useMemo(() => {
     const accent = activePlaylist?.color
     return accent
-      ? `linear-gradient(135deg, ${accent}22 0%, var(--aurora-surface-1) 100%)`
-      : "linear-gradient(135deg, var(--aurora-surface-3) 0%, var(--aurora-surface-1) 100%)"
+      ? `linear-gradient(135deg, ${accent}22 0%, var(--panel) 100%)`
+      : "linear-gradient(135deg, var(--panel) 0%, var(--panel) 100%)"
   }, [activePlaylist?.color])
 
   const totalDuration = useMemo(() => {
@@ -358,7 +358,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
   if (loading) {
     return (
-      <div className="p-10 space-y-6 aurora-fade-in">
+      <div className="p-10 space-y-6">
         <div className="flex items-end gap-6">
           <Skeleton className="h-40 w-40 rounded-lg" />
           <div className="space-y-3">
@@ -380,20 +380,20 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     if (error) {
       return (
         <div className="p-10 flex flex-col items-center justify-center gap-3">
-          <AlertTriangle className="h-8 w-8 text-[var(--aurora-danger)] opacity-50" />
-          <p className="font-display-italic text-[20px] text-[var(--aurora-danger)]">
+          <AlertTriangle className="h-8 w-8 text-[var(--danger)] opacity-50" />
+          <p className="text-[20px] text-[var(--danger)]">
             Failed to load playlist
           </p>
-          <p className="text-xs text-[var(--aurora-text-secondary)] max-w-xs text-center">
+          <p className="text-[13px] text-[var(--text-2)] max-w-xs text-center">
             {error}
           </p>
           <button
             onClick={() => setView({ kind: "all-songs" })}
-            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12px] font-semibold aurora-btn-press transition-colors duration-150"
+            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold transition-colors duration-150"
             style={{
-              background: "var(--aurora-surface)",
-              color: "var(--aurora-text-secondary)",
-              boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+              background: "var(--fill-soft)",
+              color: "var(--text-2)",
+              boxShadow: "inset 0 0 0 1px var(--hair)",
             }}
           >
             <ArrowLeft className="h-3 w-3" />
@@ -404,7 +404,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
     return (
       <div className="p-10">
-        <span className="font-display-italic text-[20px] text-[var(--aurora-text-tertiary)]">
+        <span className="text-[20px] text-[var(--text-3)]">
           Playlist not found
         </span>
       </div>
@@ -439,7 +439,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   )
 
   return (
-    <div className="aurora-view-enter flex flex-col h-full min-h-0">
+    <div className=" flex flex-col h-full min-h-0">
       {/* ── HERO HEADER ── */}
       <div className="relative px-4 pt-6 pb-6 sm:px-10 sm:pt-10 sm:pb-8 overflow-hidden shrink-0">
         {/* Background bleed: zoomed-in blurred cover image, or procedural color fallback */}
@@ -481,7 +481,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         <div className="relative flex flex-wrap items-end gap-4 sm:gap-7">
           {/* Hero art tile */}
           <div
-            className="relative w-[96px] h-[96px] sm:w-[168px] sm:h-[168px] rounded-xl flex-shrink-0 aurora-rim overflow-hidden flex items-center justify-center text-3xl sm:text-5xl"
+            className="relative w-[96px] h-[96px] sm:w-[168px] sm:h-[168px] rounded-xl flex-shrink-0 shadow-[inset_0_0_0_1px_var(--hair)] overflow-hidden flex items-center justify-center text-3xl sm:text-5xl"
             style={{
               background: heroImage || showArtGrid ? undefined : heroTileGradient,
             }}
@@ -490,8 +490,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               className="absolute inset-0 rounded-xl pointer-events-none"
               style={{
                 boxShadow: heroImage
-                  ? "inset 0 0 0 1px var(--aurora-rim), 0 20px 60px -20px rgba(0,0,0,0.6)"
-                  : `0 20px 60px -20px ${heroGlow}, inset 0 0 0 1px var(--aurora-rim)`,
+                  ? "inset 0 0 0 1px var(--hair), 0 20px 60px -20px rgba(0,0,0,0.6)"
+                  : `0 20px 60px -20px ${heroGlow}, inset 0 0 0 1px var(--hair)`,
               }}
             />
             <CoverImage
@@ -513,17 +513,17 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
           {/* Metadata */}
           <div className="flex-1 min-w-[180px] pb-2">
-            <p className="label-micro mb-3 tracking-[0.2em]">Playlist</p>
-            <h1 className="font-display text-[28px] sm:text-[44px] lg:text-[64px] leading-[0.95] tracking-tight text-[var(--aurora-text)] truncate">
+            <p className="text-[13px] font-medium mb-3">Playlist</p>
+            <h1 className="font-display text-[28px] sm:text-[44px] lg:text-[64px] leading-[0.95] text-[var(--text)] truncate">
               {activePlaylist.name}
             </h1>
-            <div className="flex items-center gap-2 mt-4 text-[12px] text-[var(--aurora-text-secondary)]">
+            <div className="flex items-center gap-2 mt-4 text-[13px] text-[var(--text-2)]">
               <span className="tabular-nums font-medium">
                 {activePlaylist.songs.length} {activePlaylist.songs.length === 1 ? "song" : "songs"}
               </span>
               {totalDuration > 0 && (
                 <>
-                  <span className="text-[var(--aurora-text-tertiary)]">·</span>
+                  <span className="text-[var(--text-3)]">·</span>
                   <span className="tabular-nums">{formatTotal(totalDuration)}</span>
                 </>
               )}
@@ -539,7 +539,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <PopoverTrigger
                 title="Export playlist"
                 aria-label="Export playlist"
-                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
               >
                 <Download className="h-4 w-4" />
               </PopoverTrigger>
@@ -551,7 +551,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 ] as const).map(({ format, label }) => (
                   <button
                     key={format}
-                    className="w-full text-left px-3 py-1.5 text-[12px] rounded-sm transition-colors duration-100 hover:bg-[var(--aurora-surface-hover)] text-[var(--aurora-text-secondary)]"
+                    className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
                     onClick={() => handleExport(format)}
                   >
                     {label}
@@ -566,31 +566,31 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <PopoverTrigger
                 title="Add song to playlist"
                 aria-label="Add song to playlist"
-                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+                className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
               >
                 <Plus className="h-4 w-4" />
               </PopoverTrigger>
               <PopoverContent align="end" className="w-72 p-0">
                 <div className="p-2">
                   <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--aurora-text-tertiary)] pointer-events-none" />
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-3)] pointer-events-none" />
                     <input
                       type="text"
                       placeholder="Search songs to add..."
                       value={addSongSearch}
                       onChange={(e) => setAddSongSearch(e.target.value)}
-                      className="w-full bg-white/[0.04] border border-[var(--aurora-rim)] rounded-md pl-8 pr-3 py-1.5 text-[12px] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] placeholder:font-display-italic outline-none focus:border-[var(--aurora-accent-interactive)]/50"
+                      className="w-full bg-white/[0.04] border border-[var(--hair)] rounded-md pl-8 pr-3 py-1.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:border-[var(--night-lit)]/50"
                       autoFocus
                     />
                   </div>
                 </div>
                 <div className="max-h-60 overflow-y-auto">
                   {addSongSearch.trim() === "" ? (
-                    <p className="px-3 py-4 text-[11px] text-[var(--aurora-text-tertiary)] text-center font-display-italic">
+                    <p className="px-3 py-4 text-[13px] text-[var(--text-3)] text-center ">
                       Type to search your library...
                     </p>
                   ) : addSongResults.length === 0 ? (
-                    <p className="px-3 py-4 text-[11px] text-[var(--aurora-text-tertiary)] text-center font-display-italic">
+                    <p className="px-3 py-4 text-[13px] text-[var(--text-3)] text-center ">
                       No matching songs found
                     </p>
                   ) : (
@@ -598,10 +598,10 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                       <button
                         key={song.id}
                         onClick={() => handleAddSongToPlaylist(song.id)}
-                        className="w-full text-left px-3 py-2 text-[12px] hover:bg-white/[0.04] transition-colors flex flex-col gap-0.5"
+                        className="w-full text-left px-3 py-2 text-[13px] hover:bg-white/[0.04] transition-colors flex flex-col gap-0.5"
                       >
-                        <span className="text-[var(--aurora-text)] font-medium truncate">{song.title}</span>
-                        <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">
+                        <span className="text-[var(--text)] font-medium truncate">{song.title}</span>
+                        <span className="text-[13px] text-[var(--text-3)] truncate">
                           {displayArtist(song)}{song.album ? ` · ${song.album}` : ""}
                         </span>
                       </button>
@@ -614,7 +614,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={handleEdit}
               title="Edit playlist"
               aria-label="Edit playlist"
-              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
             >
               <Pencil className="h-4 w-4" />
             </button>
@@ -622,7 +622,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={() => setDeleteDialogOpen(true)}
               title="Delete playlist"
               aria-label="Delete playlist"
-              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger)]/10 transition-[color,background-color] duration-150"
+              className="h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-[color,background-color] duration-150"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -644,7 +644,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               }}
             >
               <Search
-                className="absolute left-4 h-3.5 w-3.5 text-[var(--aurora-text-tertiary)] pointer-events-none"
+                className="absolute left-4 h-3.5 w-3.5 text-[var(--text-3)] pointer-events-none"
                 strokeWidth={2}
               />
               <input
@@ -652,7 +652,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 placeholder="Search in playlist..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] placeholder:font-display-italic placeholder:text-[14px] focus-visible:shadow-none"
+                className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus-visible:shadow-none"
               />
             </div>
           </div>
@@ -687,15 +687,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         <DialogContent>
           <form onSubmit={(e) => { e.preventDefault(); handleSaveEdit(); }}>
             <DialogHeader>
-              <DialogTitle className="font-display text-[24px]">Edit Playlist</DialogTitle>
-              <DialogDescription className="text-[var(--aurora-text-secondary)]">
+              <DialogTitle className="sec-title">Edit Playlist</DialogTitle>
+              <DialogDescription className="text-[var(--text-2)]">
                 Update your playlist details.
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <label className="label-micro text-[11px]">Cover</label>
+                <label className="text-[13px] font-medium">Cover</label>
                 <PlaylistImagePicker
                   name={editName}
                   imageDataUrl={editImageDataUrl}
@@ -704,7 +704,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[11px]">Name</label>
+                <label className="text-[13px] font-medium">Name</label>
                 <Input
                   type="text"
                   value={editName}
@@ -713,7 +713,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[11px]">Color (optional)</label>
+                <label className="text-[13px] font-medium">Color (optional)</label>
                 <Input
                   type="text"
                   value={editColor}
@@ -723,7 +723,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="label-micro text-[11px]">Emoji (optional)</label>
+                <label className="text-[13px] font-medium">Emoji (optional)</label>
                 <div className="relative">
                   <Input
                     type="text"
@@ -736,7 +736,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                     <button
                       type="button"
                       onClick={() => setEditEmoji("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium uppercase tracking-wider text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] px-2 py-1 rounded transition-colors duration-150"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[13px] font-medium text-[var(--text-3)] hover:text-[var(--danger)] px-2 py-1 rounded transition-colors duration-150"
                     >
                       Clear
                     </button>
@@ -745,11 +745,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               {/* Crossfade settings */}
-              <div className="space-y-3 pt-2 border-t border-[var(--aurora-rim)]">
+              <div className="space-y-3 pt-2 border-t border-[var(--hair)]">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="label-micro text-[11px]">Crossfade</p>
-                    <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+                    <p className="text-[13px] font-medium">Crossfade</p>
+                    <p className="text-[13px] text-[var(--text-2)] mt-0.5">
                       Blend songs during transitions
                     </p>
                   </div>
@@ -760,7 +760,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                     aria-checked={editCrossfadeEnabled}
                     className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
                       editCrossfadeEnabled
-                        ? "bg-[var(--aurora-accent-interactive)]"
+                        ? "bg-[var(--night-lit)]"
                         : "bg-white/[0.12]"
                     }`}
                     style={{ height: "22px", width: "40px" }}
@@ -776,8 +776,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                   style={{ opacity: editCrossfadeEnabled ? 1 : 0.35, pointerEvents: editCrossfadeEnabled ? "auto" : "none" }}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-[12px] text-[var(--aurora-text-secondary)]">Duration</span>
-                    <span className="text-[12px] tabular-nums text-[var(--aurora-text)]">{editCrossfadeDuration.toFixed(1)}s</span>
+                    <span className="text-[13px] text-[var(--text-2)]">Duration</span>
+                    <span className="text-[13px] tabular-nums text-[var(--text)]">{editCrossfadeDuration.toFixed(1)}s</span>
                   </div>
                   <input
                     type="range"
@@ -786,12 +786,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                     step={0.5}
                     value={editCrossfadeDuration}
                     onChange={(e) => setEditCrossfadeDuration(Number(e.target.value))}
-                    className="aurora-range w-full"
-                    style={{ ["--aurora-range-pct" as string]: `${(editCrossfadeDuration / 10) * 100}%` }}
+                    className="range w-full"
+                    style={{ ["--pct" as string]: `${(editCrossfadeDuration / 10) * 100}%` }}
                   />
                   <div className="flex justify-between mt-1">
-                    <span className="text-[11px] text-[var(--aurora-text-tertiary)]">0s</span>
-                    <span className="text-[11px] text-[var(--aurora-text-tertiary)]">10s</span>
+                    <span className="text-[13px] text-[var(--text-3)]">0s</span>
+                    <span className="text-[13px] text-[var(--text-3)]">10s</span>
                   </div>
                 </div>
               </div>
@@ -817,7 +817,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-display text-[22px]">
+            <AlertDialogTitle className="sec-title">
               Delete "{activePlaylist.name}"?
             </AlertDialogTitle>
             <AlertDialogDescription>
@@ -921,7 +921,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        className="flex items-center gap-1.5 h-9 px-3 rounded-md text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
+        className="flex items-center gap-1.5 h-9 px-3 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
         title="Crossfade settings"
       >
         <Sparkles className="h-3.5 w-3.5" />
@@ -930,12 +930,12 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
       <PopoverContent
         className="w-64 p-4 space-y-4"
         style={{
-          background: "var(--aurora-surface-3)",
-          border: "1px solid var(--aurora-rim)",
+          background: "var(--panel)",
+          border: "1px solid var(--hair)",
         }}
         align="end"
       >
-        <p className="label-micro text-[11px] tracking-[0.15em]">Crossfade</p>
+        <p className="text-[13px] font-medium">Crossfade</p>
 
         <div className="space-y-1">
           {(["inherit", "on", "off"] as const).map((m) => (
@@ -944,8 +944,8 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
               onClick={() => setMode(m)}
               className={`w-full text-left px-3 py-2 rounded-md text-[13px] transition-colors duration-150 ${
                 mode === m
-                  ? "bg-[var(--aurora-accent-interactive)]/15 text-[var(--aurora-accent-interactive)]"
-                  : "text-[var(--aurora-text-secondary)] hover:bg-white/[0.04] hover:text-[var(--aurora-text)]"
+                  ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)]"
+                  : "text-[var(--text-2)] hover:bg-white/[0.04] hover:text-[var(--text)]"
               }`}
             >
               {m === "inherit"
@@ -960,8 +960,8 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         {mode === "on" && (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[12px] text-[var(--aurora-text-secondary)]">Duration</span>
-              <span className="text-[12px] tabular-nums text-[var(--aurora-text)]">{duration}s</span>
+              <span className="text-[13px] text-[var(--text-2)]">Duration</span>
+              <span className="text-[13px] tabular-nums text-[var(--text)]">{duration}s</span>
             </div>
             <input
               type="range"
@@ -970,8 +970,8 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
               step={1}
               value={duration}
               onChange={(e) => setDuration(Number(e.target.value))}
-              className="aurora-range w-full"
-              style={{ ["--aurora-range-pct" as string]: `${durPct}%` }}
+              className="range w-full"
+              style={{ ["--pct" as string]: `${durPct}%` }}
             />
           </div>
         )}
@@ -979,14 +979,14 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         <div className="flex justify-end gap-2 pt-1">
           <button
             onClick={() => setOpen(false)}
-            className="text-[11px] px-3 py-1.5 rounded text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors"
+            className="text-[13px] px-3 py-1.5 rounded text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="text-[11px] px-3 py-1.5 rounded bg-[var(--aurora-accent-interactive)] text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
+            className="text-[13px] px-3 py-1.5 rounded bg-[var(--night-lit)] text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           >
             Save
           </button>

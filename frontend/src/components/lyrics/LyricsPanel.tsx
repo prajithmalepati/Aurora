@@ -36,10 +36,10 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
           ref={i === active ? activeRef : undefined}
           onClick={() => seekTo(l.t_ms / 1000)}
           aria-current={i === active ? "true" : undefined}
-          className={`text-left px-3 py-1.5 rounded-md text-[15px] leading-snug border-l-2 transition-colors duration-150 hover:bg-[var(--aurora-surface-hover)] ${
+          className={`text-left px-3 py-1.5 rounded-md text-[15px] leading-snug border-l-2 transition-colors duration-150 hover:bg-[var(--fill-soft)] ${
             i === active
-              ? "font-medium text-[var(--aurora-text)] border-[var(--aurora-accent-interactive)]"
-              : "text-[var(--aurora-text-tertiary)] border-transparent hover:text-[var(--aurora-text-secondary)]"
+              ? "font-medium text-[var(--text)] border-[var(--night-lit)]"
+              : "text-[var(--text-3)] border-transparent hover:text-[var(--text-2)]"
           }`}
         >
           {l.line || " "}
@@ -52,28 +52,28 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
 function EmptyState({ online, onOpenSettings }: { online: boolean; onOpenSettings: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center py-20 gap-3 px-5">
-      <MicVocal className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
-      <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
+      <MicVocal className="h-8 w-8 text-[var(--text-3)]" />
+      <p className="text-[15px] text-[var(--text-3)]">
         No lyrics found for this song
       </p>
-      <p className="text-[11px] text-[var(--aurora-text-tertiary)] text-center">
+      <p className="text-[13px] text-[var(--text-3)] text-center">
         Aurora reads a .lrc file beside the song, then lyrics embedded in its tags
       </p>
       {!online && (
         <div
           className="mt-3 w-full rounded-lg px-3 py-2.5"
           style={{
-            background: "var(--aurora-surface-inset)",
-            boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+            background: "var(--fill-soft)",
+            boxShadow: "inset 0 0 0 1px var(--hair)",
           }}
         >
-          <p className="text-[13px] text-[var(--aurora-text)] font-medium">Look up lyrics online</p>
-          <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-0.5">
+          <p className="text-[13px] text-[var(--text)] font-medium">Look up lyrics online</p>
+          <p className="text-[13px] text-[var(--text-3)] mt-0.5">
             Sends the title, artist, album and duration to lrclib.net
           </p>
           <button
             onClick={onOpenSettings}
-            className="mt-2 text-[12px] text-[var(--aurora-accent-interactive)] hover:underline"
+            className="mt-2 text-[13px] text-[var(--night-lit)] hover:underline"
           >
             Turn on in Settings
           </button>
@@ -146,9 +146,9 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
           <motion.div
             className="fixed right-0 top-0 bottom-0 z-50 w-[380px] max-w-[90vw] flex flex-col"
             style={{
-              background: "var(--aurora-surface-2)",
+              background: "var(--panel)",
               boxShadow: "-8px 0 30px rgba(0,0,0,0.5)",
-              borderLeft: "1px solid var(--aurora-rim)",
+              borderLeft: "1px solid var(--hair)",
             }}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -160,16 +160,16 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
           >
             <div
               className="flex items-center justify-between px-5 py-4 flex-shrink-0"
-              style={{ borderBottom: "1px solid var(--aurora-rim)" }}
+              style={{ borderBottom: "1px solid var(--hair)" }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <MicVocal className="h-4 w-4 flex-shrink-0 text-[var(--aurora-text-secondary)]" strokeWidth={1.5} />
-                <h2 className="font-display text-[16px] text-[var(--aurora-text)]">Lyrics</h2>
+                <MicVocal className="h-4 w-4 flex-shrink-0 text-[var(--text-2)]" strokeWidth={1.5} />
+                <h2 className="sec-title text-[var(--text)]">Lyrics</h2>
                 {title && (
-                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] truncate">{title}</span>
+                  <span className="text-[13px] text-[var(--text-3)] truncate">{title}</span>
                 )}
                 {lyrics?.source && (
-                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] flex-shrink-0">
+                  <span className="text-[13px] text-[var(--text-3)] flex-shrink-0">
                     · {SOURCE_LABEL[lyrics.source]}
                   </span>
                 )}
@@ -177,7 +177,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
               <button
                 ref={closeRef}
                 onClick={onClose}
-                className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-colors"
+                className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-colors"
                 aria-label="Close lyrics panel"
               >
                 <X className="h-4 w-4" />
@@ -188,17 +188,17 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
               {songId === undefined ? (
                 <EmptyState online={online} onOpenSettings={() => { setView({ kind: "settings" }); onClose() }} />
               ) : !current ? (
-                <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)] text-center py-20">
+                <p className="text-[15px] text-[var(--text-3)] text-center py-20">
                   Looking for lyrics
                 </p>
               ) : !current.lyrics ? (
-                <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)] text-center py-20">
+                <p className="text-[15px] text-[var(--text-3)] text-center py-20">
                   Could not load lyrics
                 </p>
               ) : lyrics && lyrics.synced && lyrics.synced.length > 0 ? (
                 <SyncedLyrics lines={lyrics.synced} seekTo={seekTo} />
               ) : hasContent && lyrics?.plain ? (
-                <pre className="px-5 py-5 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-[var(--aurora-text-secondary)]">
+                <pre className="px-5 py-5 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-[var(--text-2)]">
                   {lyrics.plain}
                 </pre>
               ) : (

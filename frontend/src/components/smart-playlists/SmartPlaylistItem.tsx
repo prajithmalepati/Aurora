@@ -47,14 +47,14 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
         }}
         className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left transition-colors duration-150 active:bg-white/[0.03] ${
           isActive
-            ? "text-[var(--aurora-text)] bg-white/[0.05]"
-            : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+            ? "text-[var(--text)] bg-white/[0.05]"
+            : "text-[var(--text-2)] hover:text-[var(--text)]"
         }`}
       >
         {isActive && (
           <span
             className="absolute inset-0 rounded-md pointer-events-none"
-            style={{ background: "var(--aurora-surface)" }}
+            style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />
         )}
@@ -62,7 +62,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
           className={`absolute inset-0 rounded-md transition-opacity duration-150 pointer-events-none ${
             isActive ? "opacity-0" : "opacity-0 group-hover:opacity-100"
           }`}
-          style={{ background: "var(--aurora-surface-hover)" }}
+          style={{ background: "var(--fill-soft)" }}
           aria-hidden="true"
         />
         <span className="relative z-10 flex-shrink-0">
@@ -70,17 +70,17 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
             className="h-3.5 w-3.5"
             strokeWidth={1.5}
             style={{
-              color: isActive ? "var(--aurora-accent-interactive)" : undefined,
+              color: isActive ? "var(--night-lit)" : undefined,
             }}
           />
         </span>
-        <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium tracking-tight">
+        <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium">
           {sp.emoji ? `${sp.emoji} ` : ""}{sp.name}
         </span>
         {/* Overflow menu — visible on hover */}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger
-            className="relative z-10 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150 h-5 w-5 rounded flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.06]"
+            className="relative z-10 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150 h-5 w-5 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.06]"
             onClick={(e) => { e.stopPropagation(); setMenuOpen(true) }}
             aria-label="Smart playlist actions"
           >

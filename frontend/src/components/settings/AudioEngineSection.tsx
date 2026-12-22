@@ -10,10 +10,10 @@ export function AudioEngineSection() {
   const native = audioEngine === "native"
 
   return (
-    <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between">
+    <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
       <div>
-        <p className="text-[14px] text-[var(--aurora-text)] font-medium">Native engine (beta)</p>
-        <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+        <p className="text-[14px] text-[var(--text)] font-medium">Native engine (beta)</p>
+        <p className="text-[13px] text-[var(--text-2)] mt-0.5">
           Plays FLAC and hi-res files the built-in engine cannot.
         </p>
       </div>
@@ -23,7 +23,7 @@ export function AudioEngineSection() {
         aria-label="Native engine (beta)"
         aria-checked={native}
         className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-          native ? "bg-[var(--aurora-accent-interactive)]" : "bg-white/[0.12]"
+          native ? "bg-[var(--night-lit)]" : "bg-white/[0.12]"
         }`}
         style={{ height: "22px", width: "40px" }}
       >

@@ -18,7 +18,7 @@ for (const css of sheets) {
   }
 }
 
-// "Geist Variable" and "Geist" are the same bundled font.
+// "Inter Variable" and "Inter" are the same bundled font.
 const base = (family: string) => family.replace(/ Variable$/, "")
 const bundled = new Set([...registered].map(base))
 
@@ -29,8 +29,8 @@ const stacks = sheets.flatMap((css) =>
 )
 
 describe("bundled fonts", () => {
-  it("imports the four bundled families", () => {
-    expect([...bundled].sort()).toEqual(["Fraunces", "Geist", "Inter", "JetBrains Mono"])
+  it("imports the two bundled families", () => {
+    expect([...bundled].sort()).toEqual(["Inter", "JetBrains Mono"])
   })
 
   it("asks for a registered name before any unregistered alias", () => {
@@ -45,8 +45,4 @@ describe("bundled fonts", () => {
     expect(sheets.join("")).toContain("@fontsource-variable/inter/opsz.css")
   })
 
-  it("loads Fraunces italic", () => {
-    const italic = sheets.join("").includes("@fontsource-variable/fraunces/full-italic.css")
-    expect(italic).toBe(true)
-  })
 })

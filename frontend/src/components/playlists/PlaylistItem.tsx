@@ -18,8 +18,8 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
       onClick={() => onSelect(playlist.id)}
       className={`group relative w-full flex items-center gap-2.5 px-3 py-[7px] rounded-md text-left transition-colors duration-200 active:bg-white/[0.03] ${
         isActive
-          ? "text-[var(--aurora-text)]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+          ? "text-[var(--text)]"
+          : "text-[var(--text-2)] hover:text-[var(--text)]"
       }`}
     >
       {/* Color bar — playlist color accent on left edge */}
@@ -39,8 +39,8 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           isActive ? "h-5 opacity-100" : "h-0 opacity-0"
         }`}
         style={{
-          background: "var(--aurora-accent-interactive)",
-          boxShadow: isActive ? "0 0 8px var(--aurora-accent-interactive-glow)" : "none",
+          background: "var(--night-lit)",
+          boxShadow: isActive ? "0 0 8px var(--fill)" : "none",
         }}
         aria-hidden="true"
       />
@@ -48,7 +48,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
       {isActive && (
         <span
           className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--aurora-surface)" }}
+          style={{ background: "var(--fill-soft)" }}
           aria-hidden="true"
         />
       )}
@@ -73,7 +73,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className="text-[11px] tabular-nums text-[var(--aurora-text-tertiary)]">
+        <span className="text-[13px] tabular-nums text-[var(--text-3)]">
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
         </span>
       </span>

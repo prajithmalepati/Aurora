@@ -61,7 +61,7 @@ function SortableQueueItem({
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
-    background: isDragging ? "var(--aurora-surface-hover)" : undefined,
+    background: isDragging ? "var(--fill-soft)" : undefined,
   }
 
   return (
@@ -73,7 +73,7 @@ function SortableQueueItem({
     >
       {/* Drag handle */}
       <span
-        className="flex-shrink-0 text-[var(--aurora-text-tertiary)] opacity-0 group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+        className="flex-shrink-0 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
         aria-label="Drag to reorder"
         {...attributes}
         {...listeners}
@@ -81,7 +81,7 @@ function SortableQueueItem({
         <GripVertical className="h-3.5 w-3.5" />
       </span>
 
-      <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums w-5 text-right flex-shrink-0">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
         {displayIndex}
       </span>
 
@@ -89,16 +89,16 @@ function SortableQueueItem({
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <p className="text-[13px] text-[var(--aurora-text)] truncate leading-tight">
+          <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
           {song.source.startsWith("addon:") && (
             <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
               style={{
-                background: "var(--aurora-surface-inset)",
-                color: "var(--aurora-text-secondary)",
-                border: "1px solid var(--aurora-rim)",
+                background: "var(--fill-soft)",
+                color: "var(--text-2)",
+                border: "1px solid var(--hair)",
               }}
             >
               <Cloud className="h-2.5 w-2.5" />
@@ -106,12 +106,12 @@ function SortableQueueItem({
             </span>
           )}
         </div>
-        <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate">
+        <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
         </p>
       </div>
 
-      <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
         {formatDuration(song.duration)}
       </span>
 
@@ -120,7 +120,7 @@ function SortableQueueItem({
         <button
           onClick={(e) => { e.stopPropagation(); onMoveUp() }}
           disabled={actualIndex === 0}
-          className="h-4 w-5 flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] disabled:opacity-40"
+          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
           aria-label="Move up"
         >
           <ChevronUp className="h-3 w-3" />
@@ -128,7 +128,7 @@ function SortableQueueItem({
         <button
           onClick={(e) => { e.stopPropagation(); onMoveDown() }}
           disabled={actualIndex === queueLength - 1}
-          className="h-4 w-5 flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] disabled:opacity-40"
+          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
           aria-label="Move down"
         >
           <ChevronDown className="h-3 w-3" />
@@ -138,7 +138,7 @@ function SortableQueueItem({
       {/* Remove */}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove() }}
-        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger)]/10 transition-colors opacity-0 group-hover:opacity-100"
+        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors opacity-0 group-hover:opacity-100"
         aria-label={`Remove ${song.title} from queue`}
       >
         <X className="h-3.5 w-3.5" />
@@ -158,8 +158,8 @@ function SleepChip({ label, active, onClick }: { label: string; active: boolean;
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors duration-150 ${
-        active ? chipClassName("included") : `${chipClassName("neutral")} border-[var(--aurora-rim)]`
+      className={`px-2.5 py-1 rounded-full border text-[13px] font-medium transition-colors duration-150 ${
+        active ? chipClassName("included") : `${chipClassName("neutral")} border-[var(--hair)]`
       }`}
     >
       {label}
@@ -177,11 +177,11 @@ function SleepTimerControl() {
   return (
     <div
       className="px-5 py-3 flex-shrink-0"
-      style={{ borderBottom: "1px solid var(--aurora-rim)" }}
+      style={{ borderBottom: "1px solid var(--hair)" }}
     >
       <div className="flex items-center gap-1.5 mb-2">
-        <Moon className="h-3 w-3 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-        <span className="label-micro">Sleep timer</span>
+        <Moon className="h-3 w-3 text-[var(--text-3)]" strokeWidth={1.5} />
+        <span className="text-[13px] font-medium">Sleep timer</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
         <SleepChip label="Off" active={timer === null} onClick={clearSleepTimer} />
@@ -273,9 +273,9 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
           <motion.div
             className="fixed right-0 top-0 bottom-0 z-50 w-[380px] max-w-[90vw] flex flex-col"
             style={{
-              background: "var(--aurora-surface-2)",
+              background: "var(--panel)",
               boxShadow: "-8px 0 30px rgba(0,0,0,0.5)",
-              borderLeft: "1px solid var(--aurora-rim)",
+              borderLeft: "1px solid var(--hair)",
             }}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -285,20 +285,20 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             {/* Header */}
             <div
               className="flex items-center justify-between px-5 py-4 flex-shrink-0"
-              style={{ borderBottom: "1px solid var(--aurora-rim)" }}
+              style={{ borderBottom: "1px solid var(--hair)" }}
             >
               <div className="flex items-center gap-2">
-                <ListMusic className="h-4 w-4 text-[var(--aurora-text-secondary)]" strokeWidth={1.5} />
-                <h2 className="font-display text-[16px] text-[var(--aurora-text)]">Queue</h2>
+                <ListMusic className="h-4 w-4 text-[var(--text-2)]" strokeWidth={1.5} />
+                <h2 className="sec-title text-[var(--text)]">Queue</h2>
                 {queue.length > 0 && (
-                  <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
                     {queue.length} {queue.length === 1 ? "song" : "songs"}
                   </span>
                 )}
               </div>
               <button
                 onClick={onClose}
-                className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.04] transition-colors"
+                className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-colors"
                 aria-label="Close queue panel"
               >
                 <X className="h-4 w-4" />
@@ -311,11 +311,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             <div className="flex-1 overflow-y-auto">
               {queue.length === 0 && queueHistory.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-3">
-                  <ListMusic className="h-8 w-8 text-[var(--aurora-text-tertiary)]" />
-                  <p className="font-display-italic text-[15px] text-[var(--aurora-text-tertiary)]">
+                  <ListMusic className="h-8 w-8 text-[var(--text-3)]" />
+                  <p className="text-[15px] text-[var(--text-3)]">
                     Queue is empty
                   </p>
-                  <p className="text-[11px] text-[var(--aurora-text-tertiary)]">
+                  <p className="text-[13px] text-[var(--text-3)]">
                     Play a song to start building a queue
                   </p>
                 </div>
@@ -324,7 +324,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                   {/* Now Playing */}
                   {currentSong && (
                     <div className="px-5 pt-5 pb-3">
-                      <p className="text-[11px] uppercase tracking-widest text-[var(--aurora-text-tertiary)] mb-3 font-medium">
+                      <p className="text-[13px] text-[var(--text-3)] mb-3 font-medium">
                         Now Playing
                       </p>
                       <div
@@ -334,19 +334,19 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                           border: "1px solid rgba(94,234,212,0.12)",
                         }}
                       >
-                        <AlbumArt song={currentSong} size="sm" className="aurora-rim flex-shrink-0" />
+                        <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <p className="text-[14px] font-medium text-[var(--aurora-text)] truncate">
+                            <p className="text-[14px] font-medium text-[var(--text)] truncate">
                               {currentSong.title}
                             </p>
                             {currentSong.source.startsWith("addon:") && (
                               <span
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                                 style={{
-                                  background: "var(--aurora-surface-inset)",
-                                  color: "var(--aurora-text-secondary)",
-                                  border: "1px solid var(--aurora-rim)",
+                                  background: "var(--fill-soft)",
+                                  color: "var(--text-2)",
+                                  border: "1px solid var(--hair)",
                                 }}
                               >
                                 <Cloud className="h-2.5 w-2.5" />
@@ -354,14 +354,14 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate">
+                          <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
                           </p>
                         </div>
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
+                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
                           {formatDuration(currentSong.duration)}
                         </span>
                       </div>
@@ -371,7 +371,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                   {/* Up Next */}
                   {upNext.length > 0 && (
                     <div className="px-5 pt-4 pb-3">
-                      <p className="text-[11px] uppercase tracking-widest text-[var(--aurora-text-tertiary)] mb-3 font-medium">
+                      <p className="text-[13px] text-[var(--text-3)] mb-3 font-medium">
                         Up Next · {upNext.length}
                       </p>
                       <DndContext
@@ -412,7 +412,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                     <div className="px-5 pt-4 pb-5">
                       <button
                         onClick={() => setHistoryOpen(!historyOpen)}
-                        className="flex items-center gap-1.5 text-[11px] uppercase tracking-widest text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text-secondary)] transition-colors font-medium mb-3"
+                        className="flex items-center gap-1.5 text-[13px] text-[var(--text-3)] hover:text-[var(--text-2)] transition-colors font-medium mb-3"
                       >
                         <span>History · {recentHistory.length}</span>
                         <motion.span
@@ -434,10 +434,10 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             {recentHistory.map((song, i) => (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--aurora-surface-hover)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
                                 onClick={() => playSong(song, queue)}
                               >
-                                <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums w-5 text-right flex-shrink-0">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
                                 </span>
 
@@ -445,16 +445,16 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
 
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <p className="text-[13px] text-[var(--aurora-text)] truncate leading-tight">
+                                    <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
                                     {song.source.startsWith("addon:") && (
                                       <span
-                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium tracking-wide flex-shrink-0"
+                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                                         style={{
-                                          background: "var(--aurora-surface-inset)",
-                                          color: "var(--aurora-text-secondary)",
-                                          border: "1px solid var(--aurora-rim)",
+                                          background: "var(--fill-soft)",
+                                          color: "var(--text-2)",
+                                          border: "1px solid var(--hair)",
                                         }}
                                       >
                                         <Cloud className="h-2.5 w-2.5" />
@@ -462,12 +462,12 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                       </span>
                                     )}
                                   </div>
-                                  <p className="text-[11px] text-[var(--aurora-text-secondary)] truncate">
+                                  <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}
                                   </p>
                                 </div>
 
-                                <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0 w-10 text-right">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
                                   {formatDuration(song.duration)}
                                 </span>
                               </div>
@@ -481,7 +481,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                   {/* Past songs (remaining history, not shown in collapsed view but hinted) */}
                   {queueHistory.length > 20 && (
                     <div className="px-5 pb-5">
-                      <p className="text-[11px] text-[var(--aurora-text-tertiary)] italic">
+                      <p className="text-[13px] text-[var(--text-3)] ">
                         +{queueHistory.length - 20} older songs in history
                       </p>
                     </div>
@@ -494,11 +494,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             {queue.length > 1 && (
               <div
                 className="px-5 py-3 flex-shrink-0"
-                style={{ borderTop: "1px solid var(--aurora-rim)" }}
+                style={{ borderTop: "1px solid var(--hair)" }}
               >
                 <button
                   onClick={clearQueue}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-md text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger)]/8 transition-colors"
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/8 transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Clear Queue

@@ -128,8 +128,8 @@ export function SettingsView() {
       {/* Crossfade toggle */}
       <div className="px-5 py-4 flex items-center justify-between">
         <div>
-          <p className="text-[14px] text-[var(--aurora-text)] font-medium">Crossfade</p>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+          <p className="text-[14px] text-[var(--text)] font-medium">Crossfade</p>
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             Blend songs smoothly as they transition
           </p>
         </div>
@@ -139,7 +139,7 @@ export function SettingsView() {
           aria-checked={crossfadeEnabled}
           className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
             crossfadeEnabled
-              ? "bg-[var(--aurora-accent-interactive)]"
+              ? "bg-[var(--night-lit)]"
               : "bg-white/[0.12]"
           }`}
           style={{ height: "22px", width: "40px" }}
@@ -153,12 +153,12 @@ export function SettingsView() {
 
       {/* Duration presets + slider */}
       <div
-        className="px-5 py-4 border-t border-[var(--aurora-rim)] transition-opacity duration-200"
+        className="px-5 py-4 border-t border-[var(--hair)] transition-opacity duration-200"
         style={{ opacity: crossfadeEnabled ? 1 : 0.35, pointerEvents: crossfadeEnabled ? "auto" : "none" }}
       >
         <div className="flex items-center justify-between mb-3">
-          <p className="text-[14px] text-[var(--aurora-text)]">Duration</p>
-          <span className="text-[13px] tabular-nums text-[var(--aurora-accent-interactive)] font-medium">
+          <p className="text-[14px] text-[var(--text)]">Duration</p>
+          <span className="text-[13px] tabular-nums text-[var(--night-lit)] font-medium">
             {crossfadeDuration}s
           </span>
         </div>
@@ -169,10 +169,10 @@ export function SettingsView() {
             <button
               key={preset.value}
               onClick={() => setCrossfadeDuration(preset.value)}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors duration-150 active:bg-white/[0.03] ${
+              className={`px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 active:bg-white/[0.03] ${
                 crossfadeDuration === preset.value
-                  ? "bg-[var(--aurora-accent-interactive)]/15 text-[var(--aurora-accent-interactive)]"
-                  : "bg-white/[0.06] text-[var(--aurora-text-secondary)] hover:bg-white/[0.10] hover:text-[var(--aurora-text)]"
+                  ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)]"
+                  : "bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)]"
               }`}
             >
               {preset.label}
@@ -182,7 +182,7 @@ export function SettingsView() {
 
         {/* Custom slider */}
         <div className="flex items-center gap-3">
-          <span className="text-[11px] text-[var(--aurora-text-tertiary)] w-4">1s</span>
+          <span className="text-[13px] text-[var(--text-3)] w-4">1s</span>
           <input
             type="range"
             min={1}
@@ -190,23 +190,23 @@ export function SettingsView() {
             step={1}
             value={crossfadeDuration}
             onChange={(e) => setCrossfadeDuration(Number(e.target.value))}
-            className="aurora-range flex-1"
-            style={{ ["--aurora-range-pct" as string]: `${durPct}%` }}
+            className="range flex-1"
+            style={{ ["--pct" as string]: `${durPct}%` }}
             aria-label="Crossfade duration"
           />
-          <span className="text-[11px] text-[var(--aurora-text-tertiary)] w-5">12s</span>
+          <span className="text-[13px] text-[var(--text-3)] w-5">12s</span>
         </div>
       </div>
 
       {/* Crossfade curve */}
       <div
-        className="px-5 py-4 border-t border-[var(--aurora-rim)] transition-opacity duration-200"
+        className="px-5 py-4 border-t border-[var(--hair)] transition-opacity duration-200"
         style={{ opacity: crossfadeEnabled ? 1 : 0.35, pointerEvents: crossfadeEnabled ? "auto" : "none" }}
       >
         <div className="flex items-center justify-between mb-3">
           <div>
-            <p className="text-[14px] text-[var(--aurora-text)] font-medium">Fade curve</p>
-            <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <p className="text-[14px] text-[var(--text)] font-medium">Fade curve</p>
+            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
               How the two songs blend during transition
             </p>
           </div>
@@ -241,10 +241,10 @@ export function SettingsView() {
             <button
               key={value}
               onClick={() => setCrossfadeCurve(value)}
-              className={`flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg text-[12px] font-medium transition-colors active:bg-white/[0.03] ${
+              className={`flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg text-[13px] font-medium transition-colors active:bg-white/[0.03] ${
                 crossfadeCurve === value
-                  ? "bg-[var(--aurora-accent-interactive)]/15 text-[var(--aurora-accent-interactive)] ring-1 ring-[var(--aurora-accent-interactive)]/30"
-                  : "bg-white/[0.06] text-[var(--aurora-text-secondary)] hover:bg-white/[0.10] hover:text-[var(--aurora-text)]"
+                  ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)] ring-1 ring-[var(--night-lit)]/30"
+                  : "bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)]"
               }`}
             >
               <svg viewBox="0 0 80 40" className="w-20 h-10" fill="none">
@@ -256,7 +256,7 @@ export function SettingsView() {
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-2">
+        <p className="text-[13px] text-[var(--text-3)] mt-2">
           {crossfadeCurve === "linear" && "Both tracks fade evenly — a smooth X-shaped crossfade."}
           {crossfadeCurve === "equalpower" && "Keeps combined volume steady so the mix doesn't dip in the middle."}
           {crossfadeCurve === "overlap" && "Both play at full volume, then the old track cuts out at the end."}
@@ -265,11 +265,11 @@ export function SettingsView() {
       </div>
 
       {/* ReplayGain mode */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)]">
+      <div className="px-5 py-4 border-t border-[var(--hair)]">
         <div className="flex items-center justify-between mb-3">
           <div>
-            <p className="text-[14px] text-[var(--aurora-text)] font-medium">ReplayGain</p>
-            <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <p className="text-[14px] text-[var(--text)] font-medium">ReplayGain</p>
+            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
               Normalize loudness across songs
             </p>
           </div>
@@ -281,8 +281,8 @@ export function SettingsView() {
               onClick={() => setReplaygainMode(mode)}
               className={`px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors active:bg-white/[0.03] ${
                 replaygainMode === mode
-                  ? "bg-[var(--aurora-accent-interactive)] text-white"
-                  : "bg-white/[0.08] text-[var(--aurora-text-secondary)] hover:bg-white/[0.12]"
+                  ? "bg-[var(--night-lit)] text-white"
+                  : "bg-white/[0.08] text-[var(--text-2)] hover:bg-white/[0.12]"
               }`}
             >
               {mode === "off" ? "Off" : mode === "track" ? "Track" : "Album"}
@@ -292,10 +292,10 @@ export function SettingsView() {
       </div>
 
       {/* Respect song trims */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between">
+      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
         <div>
-          <p className="text-[14px] text-[var(--aurora-text)] font-medium">Respect song trims</p>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+          <p className="text-[14px] text-[var(--text)] font-medium">Respect song trims</p>
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             Play playlist songs between their trim points and crossfade at the trim-out
           </p>
         </div>
@@ -306,7 +306,7 @@ export function SettingsView() {
           aria-checked={respectTrims}
           className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
             respectTrims
-              ? "bg-[var(--aurora-accent-interactive)]"
+              ? "bg-[var(--night-lit)]"
               : "bg-white/[0.12]"
           }`}
           style={{ height: "22px", width: "40px" }}
@@ -319,10 +319,10 @@ export function SettingsView() {
       </div>
 
       {/* Continue playback */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between">
+      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
         <div>
-          <p className="text-[14px] text-[var(--aurora-text)] font-medium">Continue playback</p>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+          <p className="text-[14px] text-[var(--text)] font-medium">Continue playback</p>
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             When an album or playlist ends, continue with songs from your library
           </p>
         </div>
@@ -333,7 +333,7 @@ export function SettingsView() {
           aria-checked={continuePlayback}
           className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
             continuePlayback
-              ? "bg-[var(--aurora-accent-interactive)]"
+              ? "bg-[var(--night-lit)]"
               : "bg-white/[0.12]"
           }`}
           style={{ height: "22px", width: "40px" }}
@@ -346,9 +346,9 @@ export function SettingsView() {
       </div>
 
       {/* Manual skip info */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between">
-        <p className="text-[13px] text-[var(--aurora-text-secondary)]">Manual skip fade</p>
-        <span className="text-[13px] tabular-nums text-[var(--aurora-text-tertiary)]">1s (fixed)</span>
+      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
+        <p className="text-[13px] text-[var(--text-2)]">Manual skip fade</p>
+        <span className="text-[13px] tabular-nums text-[var(--text-3)]">1s (fixed)</span>
       </div>
 
       <AudioEngineSection />
@@ -367,10 +367,10 @@ export function SettingsView() {
           onClick={() => setScanOpen(true)}
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group"
         >
-          <FolderSearch className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors" />
+          <FolderSearch className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
           <div>
-            <p className="text-[13px] text-[var(--aurora-text)] font-medium">Scan folder</p>
-            <p className="text-[11px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <p className="text-[13px] text-[var(--text)] font-medium">Scan folder</p>
+            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
               Index a folder of music.
             </p>
           </div>
@@ -381,10 +381,10 @@ export function SettingsView() {
           onClick={() => setAddSongOpen(true)}
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group"
         >
-          <Music className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors" />
+          <Music className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
           <div>
-            <p className="text-[13px] text-[var(--aurora-text)] font-medium">Add song</p>
-            <p className="text-[11px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <p className="text-[13px] text-[var(--text)] font-medium">Add song</p>
+            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
               Import one local file.
             </p>
           </div>
@@ -397,13 +397,13 @@ export function SettingsView() {
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group disabled:opacity-50"
         >
           {importLoading ? (
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--aurora-text-secondary)]" />
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--text-2)]" />
           ) : (
-            <Upload className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors" />
+            <Upload className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
           )}
           <div>
-            <p className="text-[13px] text-[var(--aurora-text)] font-medium">Import playlist</p>
-            <p className="text-[11px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <p className="text-[13px] text-[var(--text)] font-medium">Import playlist</p>
+            <p className="text-[13px] text-[var(--text-2)] mt-0.5">
               Create a playlist from M3U, M3U8, or JSON.
             </p>
           </div>
@@ -424,9 +424,9 @@ export function SettingsView() {
         {watchedFolders.length === 0 ? (
           <div
             className="rounded-lg px-4 py-3 text-center"
-            style={{ background: "var(--aurora-surface-inset)" }}
+            style={{ background: "var(--fill-soft)" }}
           >
-            <p className="text-[12px] text-[var(--aurora-text-tertiary)]">
+            <p className="text-[13px] text-[var(--text-3)]">
               No folders watched yet. Add one from Scan folder.
             </p>
           </div>
@@ -437,25 +437,25 @@ export function SettingsView() {
                 key={folder.id}
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5"
                 style={{
-                  background: "var(--aurora-surface-inset)",
-                  boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+                  background: "var(--fill-soft)",
+                  boxShadow: "inset 0 0 0 1px var(--hair)",
                 }}
               >
                 {/* Status dot */}
                 <span
                   className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                    folder.is_active ? "bg-green-400" : "bg-[var(--aurora-text-tertiary)]"
+                    folder.is_active ? "bg-green-400" : "bg-[var(--text-3)]"
                   }`}
                   style={folder.is_active ? { boxShadow: "0 0 6px rgba(74,222,128,0.5)" } : undefined}
                 />
 
                 {/* Path + metadata */}
                 <div className="flex-1 min-w-0">
-                  <p className="text-[13px] text-[var(--aurora-text)] truncate font-mono">
+                  <p className="text-[13px] text-[var(--text)] truncate font-mono">
                     {folder.folder_path}
                   </p>
                   {folder.last_scan_at && (
-                    <p className="text-[11px] text-[var(--aurora-text-tertiary)] mt-0.5">
+                    <p className="text-[13px] text-[var(--text-3)] mt-0.5">
                       Last scan: {new Date(folder.last_scan_at).toLocaleString()}
                     </p>
                   )}
@@ -466,13 +466,13 @@ export function SettingsView() {
                   <button
                     onClick={() => handleTriggerScan(folder.id)}
                     disabled={scanningId === folder.id}
-                    className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors bg-white/[0.06] text-[var(--aurora-text-secondary)] hover:bg-white/[0.10] hover:text-[var(--aurora-text)] disabled:opacity-50"
+                    className="px-2 py-1 rounded-md text-[13px] font-medium transition-colors bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)] disabled:opacity-50"
                   >
                     {scanningId === folder.id ? "Scanning…" : "Scan now"}
                   </button>
                   <button
                     onClick={() => handleRemoveFolder(folder.id)}
-                    className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors bg-white/[0.06] text-[var(--aurora-text-tertiary)] hover:bg-[var(--aurora-danger)]/15 hover:text-[var(--aurora-danger)]"
+                    className="px-2 py-1 rounded-md text-[13px] font-medium transition-colors bg-white/[0.06] text-[var(--text-3)] hover:bg-[var(--danger)]/15 hover:text-[var(--danger)]"
                   >
                     Remove
                   </button>
@@ -506,16 +506,16 @@ export function SettingsView() {
       {/* Zoom */}
       <div className="px-5 py-4 flex items-center justify-between">
         <div>
-          <p className="text-[14px] text-[var(--aurora-text)] font-medium">Zoom</p>
-          <p className="text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+          <p className="text-[14px] text-[var(--text)] font-medium">Zoom</p>
+          <p className="text-[13px] text-[var(--text-2)] mt-0.5">
             Scale the entire interface.
           </p>
         </div>
         <ZoomControl />
       </div>
 
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)] flex items-center justify-between gap-3">
-        <p className="text-[14px] text-[var(--aurora-text)] font-medium">Light show</p>
+      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between gap-3">
+        <p className="text-[14px] text-[var(--text)] font-medium">Light show</p>
         <LightShowControl />
       </div>
 
@@ -523,23 +523,23 @@ export function SettingsView() {
       <UpdateCard embedded />
 
       {/* Check for updates */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)]">
+      <div className="px-5 py-4 border-t border-[var(--hair)]">
         <button
           onClick={() => checkForUpdates(true)}
-          className="text-[13px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-accent-interactive)] transition-colors duration-150"
+          className="text-[13px] text-[var(--text-2)] hover:text-[var(--night-lit)] transition-colors duration-150"
         >
           Check for updates
         </button>
       </div>
 
       {/* Reset welcome screen */}
-      <div className="px-5 py-4 border-t border-[var(--aurora-rim)]">
+      <div className="px-5 py-4 border-t border-[var(--hair)]">
         <button
           onClick={() => {
             resetWelcome()
             window.location.reload()
           }}
-          className="text-[13px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-accent-interactive)] transition-colors duration-150"
+          className="text-[13px] text-[var(--text-2)] hover:text-[var(--night-lit)] transition-colors duration-150"
         >
           Reset welcome screen
         </button>
@@ -548,13 +548,13 @@ export function SettingsView() {
   )
 
   return (
-    <div className="aurora-view-enter w-full max-w-[1280px] mx-auto p-4 sm:p-8 lg:p-10 pb-28">
+    <div className=" w-full max-w-[1280px] mx-auto p-4 sm:p-8 lg:p-10 pb-28">
       {/* Header */}
       <div className="mb-6 sm:mb-8">
-        <h1 className="font-display text-[30px] sm:text-[34px] leading-none tracking-tight text-[var(--aurora-text)]">
+        <h1 className="font-display text-[30px] sm:text-[34px] leading-none text-[var(--text)]">
           Settings
         </h1>
-        <p className="text-[13px] text-[var(--aurora-text-secondary)] mt-2">
+        <p className="text-[13px] text-[var(--text-2)] mt-2">
           Tune playback, sources, library intake, and desktop behavior.
         </p>
       </div>

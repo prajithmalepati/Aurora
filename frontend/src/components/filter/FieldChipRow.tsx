@@ -78,9 +78,9 @@ export function FieldChipRow({ query, knownAtoms }: Props) {
               onKeyDown={(e) => onChipKey(e, term, i)}
               title={readable === null ? "This filter can't be read. Edit the query text, or press Delete to remove it" : "Click: include · again: exclude · again: remove"}
               aria-label={`${label}, ${excluded ? "excluded" : "included"}. Press Enter to change, Delete to remove`}
-              className={`aurora-chip flex-shrink-0 whitespace-nowrap text-[11px] font-medium px-2.5 py-[2px] rounded-full transition-[color,background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none ${
+              className={`chip ${
                 readable === null
-                  ? "text-[var(--aurora-danger)] border-[var(--aurora-danger)]/40 bg-transparent"
+                  ? "text-[var(--danger)] border-[var(--danger)]/40 bg-transparent"
                   : chipClassName(excluded ? "excluded" : "included")
               }`}
             >
@@ -90,7 +90,7 @@ export function FieldChipRow({ query, knownAtoms }: Props) {
         })}
       <FieldChipPicker ref={addRef} onApply={onApply} />
       {isCustom && (
-        <span className="text-[11px] font-medium text-[var(--aurora-text-tertiary)] italic">
+        <span className="text-[13px] font-medium text-[var(--text-3)] ">
           Hand-edited query: filters you add are appended to the text
         </span>
       )}

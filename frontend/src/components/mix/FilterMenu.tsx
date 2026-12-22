@@ -216,13 +216,13 @@ export function FilterMenu({ group, anchor, index, state, counts, onChange, onCl
       </div>
       <div className="mix-foot">
         <button
-          className="mix-sec"
+          className="btn-sec"
           disabled={!chosen}
           onClick={() => onChange((s) => values.reduce((next, v) => setPick(next, v.key, 0), s))}
         >
           Clear {label.toLowerCase()}
         </button>
-        <button className="mix-go" onClick={() => onClose(true)}>
+        <button className="btn-go" onClick={() => onClose(true)}>
           Done
         </button>
       </div>

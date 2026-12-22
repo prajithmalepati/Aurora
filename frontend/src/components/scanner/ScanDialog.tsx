@@ -201,8 +201,8 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
 
         <div className="space-y-4 pt-4">
           <div className="space-y-2">
-            <label className="label-micro text-[11px]">
-              Folder path <span className="text-[var(--aurora-danger)]">*</span>
+            <label className="text-[13px] font-medium">
+              Folder path <span className="text-[var(--danger)]">*</span>
             </label>
             <div className="flex gap-2">
               <Input
@@ -228,7 +228,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
           </div>
 
           <div className="space-y-2">
-            <label className="label-micro text-[11px]">Playlist name (optional)</label>
+            <label className="text-[13px] font-medium">Playlist name (optional)</label>
             <Input
               type="text"
               placeholder="Auto-create a playlist from this folder"
@@ -245,9 +245,9 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
               checked={state.watchFolder}
               onChange={(e) => setState((s) => ({ ...s, watchFolder: e.target.checked }))}
               disabled={state.loading}
-              className="w-3.5 h-3.5 rounded border-[var(--aurora-rim)] accent-[var(--aurora-accent-interactive)]"
+              className="w-3.5 h-3.5 rounded border-[var(--hair)] accent-[var(--night-lit)]"
             />
-            <span className="text-[12px] text-[var(--aurora-text-secondary)]">
+            <span className="text-[13px] text-[var(--text-2)]">
               Auto-watch this folder for new music
             </span>
           </label>
@@ -260,13 +260,13 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
                 checked={state.importGenreTags}
                 onChange={(e) => setState((s) => ({ ...s, importGenreTags: e.target.checked }))}
                 disabled={state.loading}
-                className="w-3.5 h-3.5 rounded border-[var(--aurora-rim)] accent-[var(--aurora-accent-interactive)]"
+                className="w-3.5 h-3.5 rounded border-[var(--hair)] accent-[var(--night-lit)]"
               />
-              <span className="text-[12px] text-[var(--aurora-text-secondary)]">
+              <span className="text-[13px] text-[var(--text-2)]">
                 Import genre as tags
               </span>
             </label>
-            <p className="pl-[22px] text-[11px] text-[var(--aurora-text-tertiary)]">
+            <p className="pl-[22px] text-[13px] text-[var(--text-3)]">
               Adds each file&apos;s genre as a plain tag. Your files are never changed.
             </p>
           </div>
@@ -274,23 +274,23 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
           {/* Progress bar */}
           {state.progress && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[var(--aurora-text-secondary)] truncate max-w-[80%]">
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="text-[var(--text-2)] truncate max-w-[80%]">
                   {state.progress.current || "Scanning…"}
                 </span>
-                <span className="text-[var(--aurora-text-tertiary)] tabular-nums flex-shrink-0">
+                <span className="text-[var(--text-3)] tabular-nums flex-shrink-0">
                   {state.progress.done}/{state.progress.total}
                 </span>
               </div>
               <div
                 className="h-1 rounded-full overflow-hidden"
-                style={{ background: "var(--aurora-surface)" }}
+                style={{ background: "var(--fill-soft)" }}
               >
                 <div
                   className="h-full rounded-full transition-[width] duration-150"
                   style={{
                     width: `${progressPct}%`,
-                    background: "linear-gradient(to right, var(--aurora-accent-interactive), var(--aurora-secondary))",
+                    background: "var(--night-lit)",
                   }}
                 />
               </div>
@@ -298,24 +298,24 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
           )}
 
           {state.error && (
-            <div className="text-[12px] text-[var(--aurora-danger)]">{state.error}</div>
+            <div className="text-[13px] text-[var(--danger)]">{state.error}</div>
           )}
 
           {state.results && (
             <div
               className="rounded-lg p-4 space-y-3"
               style={{
-                background: "var(--aurora-surface-inset)",
-                boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+                background: "var(--fill-soft)",
+                boxShadow: "inset 0 0 0 1px var(--hair)",
               }}
             >
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 text-[13px]">
                   <span
                     className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: "var(--aurora-accent-interactive-hover)", boxShadow: "0 0 6px var(--aurora-accent-interactive-hover)" }}
+                    style={{ backgroundColor: "var(--night-lit)" }}
                   />
-                  <span className="text-[var(--aurora-text)] tabular-nums">
+                  <span className="text-[var(--text)] tabular-nums">
                     {state.results.imported} imported
                   </span>
                 </div>
@@ -323,19 +323,19 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
                   <div className="flex items-center gap-2 text-[13px]">
                     <span
                       className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: "var(--aurora-secondary)", boxShadow: "0 0 6px var(--aurora-secondary-glow)" }}
+                      style={{ backgroundColor: "var(--text-2)" }}
                     />
-                    <span className="text-[var(--aurora-text)] tabular-nums">
+                    <span className="text-[var(--text)] tabular-nums">
                       {state.results.replaced} upgraded (lower-quality replaced)
                     </span>
                   </div>
                 )}
                 <div className="flex items-center gap-2 text-[13px]">
-                  <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--aurora-text-tertiary)]" />
-                  <span className="text-[var(--aurora-text-secondary)] tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--text-3)]" />
+                  <span className="text-[var(--text-2)] tabular-nums">
                     {state.results.skipped} skipped
                     {state.results.skipped_lower_quality > 0 && (
-                      <span className="text-[var(--aurora-text-tertiary)]">
+                      <span className="text-[var(--text-3)]">
                         {" "}({state.results.skipped_lower_quality} lower-quality than library)
                       </span>
                     )}
@@ -344,14 +344,14 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
               </div>
 
               {state.results.errors.length > 0 && (
-                <div className="pt-3" style={{ borderTop: "1px solid var(--aurora-rim)" }}>
-                  <div className="text-[12px] text-[var(--aurora-danger)] mb-2 font-medium">
+                <div className="pt-3" style={{ borderTop: "1px solid var(--hair)" }}>
+                  <div className="text-[13px] text-[var(--danger)] mb-2 font-medium">
                     {state.results.errors.length} error{state.results.errors.length === 1 ? "" : "s"}
                   </div>
                   <ul className="space-y-1 max-h-[120px] overflow-y-auto">
                     {state.results.errors.map((err, idx) => (
-                      <li key={idx} className="text-[11px] text-[var(--aurora-text-secondary)] font-mono">
-                        <span className="text-[var(--aurora-text)]">{err.file}:</span>{" "}
+                      <li key={idx} className="text-[13px] text-[var(--text-2)] font-mono">
+                        <span className="text-[var(--text)]">{err.file}:</span>{" "}
                         {err.error}
                       </li>
                     ))}

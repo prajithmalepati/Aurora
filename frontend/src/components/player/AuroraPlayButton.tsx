@@ -22,17 +22,17 @@ export function AuroraPlayButton({
     <button
       onClick={onClick}
       disabled={disabled}
-      className="glass-play-btn glass-play-btn--row w-9 h-9 disabled:opacity-40 disabled:pointer-events-none"
+      className="relative grid h-9 w-9 flex-none place-items-center rounded-full bg-[var(--panel)] text-[var(--text)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
       aria-label={ariaLabel ?? (isPlaying ? 'Pause' : 'Play')}
       tabIndex={-1}
     >
       {isBuffering && (
         <span className="absolute inset-0 rounded-full pointer-events-none star-buffering" />
       )}
-      <span className="glass-play-btn__icon">
+      <span>
         {isPlaying
-          ? <Pause size={14} strokeWidth={1.5} />
-          : <Play  size={14} strokeWidth={1.5} className="translate-x-[1px]" />
+          ? <Pause size={14} fill="currentColor" strokeWidth={0} />
+          : <Play  size={14} fill="currentColor" strokeWidth={0} className="translate-x-[1px]" />
         }
       </span>
     </button>

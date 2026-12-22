@@ -30,8 +30,8 @@ export function StarterSmartPlaylistsButton({ className = "" }: { className?: st
     <button
       onClick={() => void add()}
       disabled={busy}
-      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 disabled:opacity-40 ${className}`}
-      style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40 ${className}`}
+      style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
     >
       <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
       <span>Add starter smart playlists</span>

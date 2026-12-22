@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-const css = readFileSync(path.resolve(__dirname, "../../index.css"), "utf8")
+const css = readFileSync(path.resolve(__dirname, "../tokens.css"), "utf8")
+const sheet = readFileSync(path.resolve(__dirname, "../../index.css"), "utf8")
 
 function token(name: string): string {
   const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})\\b`))
@@ -24,16 +25,30 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+/** `color-mix(in oklab, key 42%, white)` for a grey key: oklab lightness is the cube root of luminance. */
+const litOfGrey = (key: number) => (0.42 * Math.cbrt(key) + 0.58) ** 3
+
+/** `top` at `alpha` over `bottom`. */
+function over(top: string, alpha: number, bottom: string): string {
+  const mix = [1, 3, 5].map((i) =>
+    Math.round(parseInt(top.slice(i, i + 2), 16) * alpha + parseInt(bottom.slice(i, i + 2), 16) * (1 - alpha)),
+  )
+  return `#${mix.map((v) => v.toString(16).padStart(2, "0")).join("")}`
+}
+
 describe("text contrast", () => {
-  it("the primary button label is at least 4.5:1 on its accent fill", () => {
-    expect(css).toMatch(/\.aurora-btn-loud-primary \{\s*background: var\(--aurora-accent-interactive\);/)
-    expect(contrast(token("aurora-slate"), token("aurora-accent-interactive"))).toBeGreaterThanOrEqual(4.5)
+  it("the main button's label is at least 4.5:1 whatever colour the cover gives the accent", () => {
+    expect(sheet).toMatch(/\.btn-go \{\s*background: var\(--night-lit\);\s*color: var\(--on-lit\);/)
+    // black is the darkest key there can be
+    const onLit = luminance(token("on-lit"))
+    expect((litOfGrey(0) + 0.05) / (onLit + 0.05)).toBeGreaterThanOrEqual(4.5)
   })
 
-  for (const text of ["aurora-text-secondary", "aurora-text-tertiary"]) {
-    for (const level of [0, 1, 2, 3]) {
-      it(`--${text} is at least 4.5:1 on surface-${level}`, () => {
-        expect(contrast(token(text), token(`aurora-surface-${level}`))).toBeGreaterThanOrEqual(4.5)
+  for (const text of ["text", "text-2", "text-3"]) {
+    for (const surface of ["ground", "panel"]) {
+      it(`--${text} is at least 4.5:1 on --${surface}, and on a filled control there`, () => {
+        expect(contrast(token(text), token(surface))).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(token(text), over("#ffffff", 0.09, token(surface)))).toBeGreaterThanOrEqual(4.5)
       })
     }
   }

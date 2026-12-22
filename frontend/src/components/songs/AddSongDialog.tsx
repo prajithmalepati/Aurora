@@ -99,8 +99,8 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="title" className="label-micro text-[11px]">
-                Title <span className="text-[var(--aurora-accent-vivid)]">*</span>
+              <label htmlFor="title" className="text-[13px] font-medium">
+                Title <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="title"
@@ -111,8 +111,8 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="artist" className="label-micro text-[11px]">
-                Artist <span className="text-[var(--aurora-accent-vivid)]">*</span>
+              <label htmlFor="artist" className="text-[13px] font-medium">
+                Artist <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="artist"
@@ -123,7 +123,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="album" className="label-micro text-[11px]">
+              <label htmlFor="album" className="text-[13px] font-medium">
                 Album
               </label>
               <Input
@@ -135,7 +135,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="duration" className="label-micro text-[11px]">
+              <label htmlFor="duration" className="text-[13px] font-medium">
                 Duration (seconds)
               </label>
               <Input
@@ -149,7 +149,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="file-path" className="label-micro text-[11px]">
+              <label htmlFor="file-path" className="text-[13px] font-medium">
                 File path (leave empty for metadata-only entry)
               </label>
               <div className="flex gap-2">
@@ -177,7 +177,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
           </div>
 
           {error && (
-            <div className="text-[var(--aurora-danger)] text-[12px] mt-3">
+            <div className="text-[var(--danger)] text-[13px] mt-3">
               {error}
             </div>
           )}

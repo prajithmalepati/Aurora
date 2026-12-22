@@ -50,7 +50,7 @@ function Nothing({ title, hint, action, onAction }: { title: string; hint: strin
     <div className="mix-nothing">
       <h2>{title}</h2>
       <p>{hint}</p>
-      <button className="mix-sec" onClick={onAction}>
+      <button className="btn-sec" onClick={onAction}>
         {action}
       </button>
     </div>

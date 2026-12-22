@@ -80,7 +80,7 @@ export const SongRow = memo(function SongRow({
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.4 : 1,
-        ...(isOver && !isDragging ? { borderTop: "2px solid var(--aurora-accent-vivid)", marginTop: -2 } : {}),
+        ...(isOver && !isDragging ? { borderTop: "2px solid var(--night-lit)", marginTop: -2 } : {}),
       }
     : {}
 
@@ -156,11 +156,11 @@ export const SongRow = memo(function SongRow({
         onContextMenu={onContextMenuProp}
         className={`group relative transition-[opacity,border-color,background-color] duration-100 ${
           canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--aurora-surface-hover)]"} ${shouldStagger ? "song-row-enter" : ""}`}
+        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--fill-soft)]"} ${shouldStagger ? "song-row-enter" : ""}`}
         style={{
           ...sortableStyle,
           ...(shouldStagger ? { animationDelay: `${animIndex! * 0.02}s` } : undefined),
-          ...(isCurrentSong ? { background: "rgba(94,234,212,0.05)" } : {}),
+          ...(isCurrentSong ? { background: "var(--fill-soft)" } : {}),
           ...(isCurrentSong && isSelected ? { boxShadow: "inset 0 0 0 1px rgba(94,234,212,0.08)" } : {}),
         }}
       >
@@ -171,7 +171,7 @@ export const SongRow = memo(function SongRow({
             {...attributes}
             {...listeners}
           >
-            <GripVertical className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
+            <GripVertical className="h-3.5 w-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
           </td>
         )}
         {/* Checkbox column (select mode only — outside registry) */}
@@ -190,12 +190,12 @@ export const SongRow = memo(function SongRow({
                   e.stopPropagation()
                   onToggleSelect(e.nativeEvent.shiftKey)
                 }}
-                className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150 aurora-focus"
+                className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150"
                 style={{
-                  background: isSelected ? "var(--aurora-accent-interactive)" : "transparent",
+                  background: isSelected ? "var(--night-lit)" : "transparent",
                   border: isSelected
-                    ? "1.5px solid var(--aurora-accent-interactive)"
-                    : "1.5px solid var(--aurora-text-tertiary)",
+                    ? "1.5px solid var(--night-lit)"
+                    : "1.5px solid var(--text-3)",
                 }}
               >
                 {isSelected && (

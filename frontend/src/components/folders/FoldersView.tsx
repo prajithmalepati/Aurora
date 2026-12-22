@@ -172,36 +172,36 @@ export function FoldersView() {
             }
             navigateToFolder(node.path)
           }}
-          className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 ${
+          className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
-              ? "text-[var(--aurora-text)] bg-white/[0.05]"
+              ? "text-[var(--text)] bg-white/[0.05]"
               : ""
           }`}
           style={{ paddingLeft: `${12 + depth * 16}px` }}
         >
           <span
             className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
-            style={{ background: "var(--aurora-surface-hover)" }}
+            style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />
           <span className="relative z-10 flex-shrink-0">
             {hasSubfolders ? (
               isExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
+                <ChevronDown className="h-3.5 w-3.5 text-[var(--text-3)]" strokeWidth={1.5} />
               ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
+                <ChevronRight className="h-3.5 w-3.5 text-[var(--text-3)]" strokeWidth={1.5} />
               )
             ) : (
               <span className="block w-3.5" />
             )}
           </span>
-          <span className="relative z-10 flex-shrink-0 text-[var(--aurora-text-tertiary)]">
+          <span className="relative z-10 flex-shrink-0 text-[var(--text-3)]">
             <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
           </span>
-          <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium tracking-tight">
+          <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium">
             {node.name}
           </span>
-          <span className="relative z-10 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
+          <span className="relative z-10 text-[13px] tabular-nums text-[var(--text-3)] group-hover:text-[var(--text-2)] transition-colors duration-150">
             {node.song_count}
           </span>
         </button>
@@ -217,9 +217,9 @@ export function FoldersView() {
   return (
     <div className="h-full flex flex-col lg:flex-row">
       {/* Folder tree sidebar */}
-      <div className="w-full lg:w-64 flex-shrink-0 max-h-[35vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-[var(--aurora-muted)]/40 flex flex-col lg:h-full">
+      <div className="w-full lg:w-64 flex-shrink-0 max-h-[35vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-[var(--hair-2)]/40 flex flex-col lg:h-full">
         <div className="px-4 pt-6 pb-3">
-          <h2 className="font-display text-[18px] leading-none tracking-tight text-[var(--aurora-text)]">
+          <h2 className="sec-title text-[var(--text)]">
             Folders
           </h2>
         </div>
@@ -233,13 +233,13 @@ export function FoldersView() {
             </div>
           ) : treeError ? (
             <div className="px-3 py-6 text-center">
-              <p className="text-[11px] text-[var(--aurora-danger)]">
+              <p className="text-[13px] text-[var(--danger)]">
                 Failed to load folders
               </p>
             </div>
           ) : tree.length === 0 ? (
             <div className="px-3 py-8 text-center">
-              <p className="font-display-italic text-[13px] text-[var(--aurora-text-tertiary)]">
+              <p className="text-[13px] text-[var(--text-3)]">
                 No songs in library
               </p>
             </div>
@@ -260,21 +260,21 @@ export function FoldersView() {
               <div className="flex items-center gap-1.5 mb-4 text-[13px] shrink-0">
                 <button
                   onClick={goToRoot}
-                  className="flex items-center gap-1 text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
+                  className="flex items-center gap-1 text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
                 >
                   <Home className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
                 {breadcrumbs.map((crumb, i) => (
                   <span key={crumb.path} className="flex items-center gap-1.5">
-                    <span className="text-[var(--aurora-text-tertiary)]">/</span>
+                    <span className="text-[var(--text-3)]">/</span>
                     {i === breadcrumbs.length - 1 ? (
-                      <span className="font-medium text-[var(--aurora-text)]">
+                      <span className="font-medium text-[var(--text)]">
                         {crumb.name}
                       </span>
                     ) : (
                       <button
                         onClick={() => navigateBreadcrumb(i)}
-                        className="text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
+                        className="text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
                       >
                         {crumb.name}
                       </button>
@@ -286,7 +286,7 @@ export function FoldersView() {
               {/* Header with Play All and Recursive toggle */}
               <div className="flex items-center justify-between mb-5 shrink-0 gap-3 min-w-0">
                 <div className="flex items-center gap-3">
-                  <h1 className="font-display text-[24px] leading-none tracking-tight text-[var(--aurora-text)] truncate">
+                  <h1 className="sec-title text-[var(--text)] truncate">
                     {breadcrumbs.length > 0
                       ? breadcrumbs[breadcrumbs.length - 1].name
                       : currentPath.split("/").filter(Boolean).pop() || "Folder"}
@@ -303,20 +303,20 @@ export function FoldersView() {
                       className="sr-only peer"
                     />
                     <span
-                      className="w-8 h-4 rounded-full relative transition-colors duration-200 peer-checked:bg-[var(--aurora-accent-interactive)]"
-                      style={{ background: recursive ? "var(--aurora-accent-interactive)" : "var(--aurora-muted)" }}
+                      className="w-8 h-4 rounded-full relative transition-colors duration-200 peer-checked:bg-[var(--night-lit)]"
+                      style={{ background: recursive ? "var(--night-lit)" : "var(--hair-2)" }}
                     >
                       <span
                         className="w-3 h-3 rounded-full bg-white absolute top-0.5 left-0.5 transition-transform duration-200 peer-checked:translate-x-4"
                       />
                     </span>
-                    <span className="text-[11px] text-[var(--aurora-text-secondary)]">Subfolders</span>
+                    <span className="text-[13px] text-[var(--text-2)]">Subfolders</span>
                   </label>
 
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 text-[12px]"
+                    className="gap-1.5 h-8 text-[13px]"
                     onClick={handleShuffleAll}
                     disabled={songs.length === 0}
                   >
@@ -326,7 +326,7 @@ export function FoldersView() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 h-8 text-[12px]"
+                    className="gap-1.5 h-8 text-[13px]"
                     onClick={handlePlayAll}
                     disabled={songs.length === 0}
                   >
@@ -353,17 +353,17 @@ export function FoldersView() {
               <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
                 <div
                   className="w-16 h-16 rounded-2xl flex items-center justify-center"
-                  style={{ background: "var(--aurora-surface)" }}
+                  style={{ background: "var(--fill-soft)" }}
                 >
                   <FolderOpen
-                    className="h-8 w-8 text-[var(--aurora-text-tertiary)]"
+                    className="h-8 w-8 text-[var(--text-3)]"
                     strokeWidth={1.5}
                   />
                 </div>
-                <p className="font-display text-[20px] text-[var(--aurora-text)]">
+                <p className="sec-title text-[var(--text)]">
                   Browse by Folder
                 </p>
-                <p className="text-[13px] text-[var(--aurora-text-secondary)] max-w-xs text-center leading-relaxed">
+                <p className="text-[13px] text-[var(--text-2)] max-w-xs text-center leading-relaxed">
                   Select a folder from the tree to view its songs. Your music is organized by file system folders.
                 </p>
               </div>

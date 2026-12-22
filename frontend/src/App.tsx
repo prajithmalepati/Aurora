@@ -16,7 +16,6 @@ import { ErrorBoundary } from "@/components/ui/ErrorBoundary"
 import { Toaster } from "sonner"
 import { ToastClickDismiss } from "@/components/ui/ToastClickDismiss"
 import { AnimatePresence, motion } from "motion/react"
-import { AuroraColorBridge } from "@/components/aurora/AuroraColorBridge"
 import { WelcomeOverlay, dismissWelcome, isWelcomeDismissed } from "@/components/welcome/WelcomeOverlay"
 import { Search, Shuffle, Cloud, HardDrive } from "lucide-react"
 import type { Song } from "@/types"
@@ -181,7 +180,7 @@ function App() {
       content = (
         <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
           <div className="flex items-center justify-between mb-6">
-            <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)]">
+            <h1 className="view-title text-[var(--text)]">
               All Songs
             </h1>
             <button
@@ -191,14 +190,14 @@ function App() {
                   usePlayerStore.getState().playSong(shuffled[0], shuffled)
                 }
               }}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
               aria-label="Shuffle all songs"
             >
               <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>Shuffle</span>
             </button>
-            <span className="label-micro text-[var(--aurora-text-secondary)]">
+            <span className="text-[13px] font-medium text-[var(--text-2)]">
               {totalCount} {totalCount === 1 ? "song" : "songs"}
             </span>
           </div>
@@ -209,7 +208,7 @@ function App() {
             }}
           >
             <Search
-              className="absolute left-4 h-3.5 w-3.5 text-[var(--aurora-text-tertiary)] pointer-events-none"
+              className="absolute left-4 h-3.5 w-3.5 text-[var(--text-3)] pointer-events-none"
               strokeWidth={2}
             />
             <input
@@ -217,7 +216,7 @@ function App() {
               placeholder="Search titles, artists, albums..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] placeholder:font-display-italic placeholder:text-[14px] focus-visible:shadow-none"
+              className="w-full bg-transparent border-0 outline-none pl-11 pr-5 py-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus-visible:shadow-none"
             />
           </div>
           {/* Source filter chips — visible when addons exist or filter is active */}
@@ -262,10 +261,10 @@ function App() {
       content = (
         <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
           <div className="flex items-center justify-between mb-6">
-            <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)]">
+            <h1 className="view-title text-[var(--text)]">
               Recently Added
             </h1>
-            <span className="label-micro text-[var(--aurora-text-secondary)]">
+            <span className="text-[13px] font-medium text-[var(--text-2)]">
               {totalCount} {totalCount === 1 ? "song" : "songs"}
             </span>
           </div>
@@ -301,7 +300,7 @@ function App() {
       <AnimatePresence mode="wait">
         <Suspense fallback={
           <div className="flex items-center justify-center h-64">
-            <div className="w-6 h-6 border-2 border-[var(--aurora-accent)] border-t-transparent rounded-full animate-spin" />
+            <div className="w-6 h-6 border-2 border-[var(--night-lit)] border-t-transparent rounded-full animate-spin" />
           </div>
         }>
           <motion.div
@@ -320,22 +319,21 @@ function App() {
 
   return (
     <>
-      <AuroraColorBridge />
       <ErrorBoundary
         fallback={
-          <div className="flex flex-col items-center justify-center h-screen gap-4 p-10 bg-[var(--aurora-obsidian)]">
-            <p className="font-display text-[24px] text-[var(--aurora-text)]">
+          <div className="flex flex-col items-center justify-center h-screen gap-4 p-10 bg-[var(--ground)]">
+            <p className="sec-title text-[var(--text)]">
               Something went wrong
             </p>
-            <p className="text-[13px] text-[var(--aurora-text-secondary)]">
+            <p className="text-[13px] text-[var(--text-2)]">
               An unexpected error occurred. Please reload the app.
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="mt-2 px-5 py-2 rounded-full text-[12px] font-semibold aurora-btn-press"
+              className="mt-2 px-5 py-2 rounded-full text-[13px] font-semibold"
               style={{
-                background: "var(--aurora-accent-interactive)",
-                color: "var(--aurora-slate)",
+                background: "var(--night-lit)",
+                color: "var(--on-lit)",
               }}
             >
               Reload App
@@ -358,8 +356,8 @@ function App() {
         toastOptions={{
           style: {
             background: "rgba(10, 12, 17, 0.95)",
-            border: "1px solid var(--aurora-muted)",
-            color: "var(--aurora-text)",
+            border: "1px solid var(--hair-2)",
+            color: "var(--text)",
           },
         }}
       />
@@ -387,16 +385,16 @@ function SourceFilterChip({ label, icon, active, onClick }: SourceFilterChipProp
   return (
     <button
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all duration-150 ${
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-medium transition-all duration-150 ${
         active
-          ? "text-[var(--aurora-text)]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+          ? "text-[var(--text)]"
+          : "text-[var(--text-2)] hover:text-[var(--text)]"
       }`}
       style={{
         background: active ? "rgba(45, 212, 191, 0.12)" : "transparent",
         border: active
           ? "1px solid rgba(45, 212, 191, 0.3)"
-          : "1px solid var(--aurora-rim)",
+          : "1px solid var(--hair)",
       }}
     >
       {icon}

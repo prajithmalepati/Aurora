@@ -65,11 +65,11 @@ const categories: Category[] = [
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
     <kbd
-      className="inline-flex items-center justify-center rounded-md px-2 py-0.5 text-[11px] font-mono font-medium leading-relaxed"
+      className="inline-flex items-center justify-center rounded-md px-2 py-0.5 text-[13px] font-mono font-medium leading-relaxed"
       style={{
-        background: "var(--aurora-surface)",
-        boxShadow: "inset 0 -1px 0 var(--aurora-rim), 0 1px 0 var(--aurora-rim)",
-        color: "var(--aurora-text-secondary)",
+        background: "var(--fill-soft)",
+        boxShadow: "inset 0 -1px 0 var(--hair), 0 1px 0 var(--hair)",
+        color: "var(--text-2)",
         minWidth: "1.6em",
       }}
     >
@@ -99,8 +99,8 @@ export function KeyboardShortcutsOverlay({
           {categories.map((cat) => (
             <div key={cat.name}>
               <h3
-                className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2.5"
-                style={{ color: "var(--aurora-text-tertiary)" }}
+                className="text-[13px] font-semibold mb-2.5"
+                style={{ color: "var(--text-3)" }}
               >
                 {cat.name}
               </h3>
@@ -113,7 +113,7 @@ export function KeyboardShortcutsOverlay({
                   >
                     <span
                       className="text-[13px]"
-                      style={{ color: "var(--aurora-text-secondary)" }}
+                      style={{ color: "var(--text-2)" }}
                     >
                       {entry.action}
                     </span>
@@ -122,7 +122,7 @@ export function KeyboardShortcutsOverlay({
                         <span key={i} className="flex items-center gap-1">
                           <Kbd>{part}</Kbd>
                           {i < entry.keys.split(" + ").length - 1 && (
-                            <span className="text-[11px] text-[var(--aurora-text-tertiary)]">
+                            <span className="text-[13px] text-[var(--text-3)]">
                               +
                             </span>
                           )}
@@ -137,10 +137,10 @@ export function KeyboardShortcutsOverlay({
         </div>
 
         <div
-          className="mt-2 pt-3 border-t text-[11px] text-center"
+          className="mt-2 pt-3 border-t text-[13px] text-center"
           style={{
-            borderColor: "var(--aurora-rim)",
-            color: "var(--aurora-text-tertiary)",
+            borderColor: "var(--hair)",
+            color: "var(--text-3)",
           }}
         >
           Press <Kbd>?</Kbd> any time to open this overlay

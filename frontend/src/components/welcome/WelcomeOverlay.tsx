@@ -121,7 +121,7 @@ export function WelcomeOverlay() {
 
           {/* Heading */}
           <motion.h1
-            className="font-display text-[32px] leading-tight tracking-tight text-[var(--aurora-text)] mb-2"
+            className="font-display text-[32px] leading-tight text-[var(--text)] mb-2"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.2 }}
@@ -131,7 +131,7 @@ export function WelcomeOverlay() {
 
           {/* Subtitle */}
           <motion.p
-            className="text-[14px] text-[var(--aurora-text-secondary)] mb-10 max-w-[360px]"
+            className="text-[14px] text-[var(--text-2)] mb-10 max-w-[360px]"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.3 }}
@@ -158,23 +158,23 @@ export function WelcomeOverlay() {
               }}
             >
               <div
-                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--aurora-accent-interactive)]/20"
+                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--night-lit)]/20"
                 style={{ background: "rgba(255, 255, 255, 0.06)" }}
               >
                 <FolderSearch
-                  className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors duration-200"
+                  className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors duration-200"
                   strokeWidth={1.5}
                 />
               </div>
               <div className="text-center">
-                <p className="text-[13px] font-medium text-[var(--aurora-text)] mb-1">
+                <p className="text-[13px] font-medium text-[var(--text)] mb-1">
                   Scan a Music Folder
                 </p>
-                <p className="text-[11px] text-[var(--aurora-text-tertiary)] leading-relaxed">
+                <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
                   Import your local music collection
                 </p>
               </div>
-              <span className="text-[11px] font-semibold text-[var(--aurora-accent-interactive)] group-hover:underline">
+              <span className="text-[13px] font-semibold text-[var(--night-lit)] group-hover:underline">
                 Scan Folder
               </span>
             </button>
@@ -191,23 +191,23 @@ export function WelcomeOverlay() {
               }}
             >
               <div
-                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--aurora-accent-interactive)]/20"
+                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--night-lit)]/20"
                 style={{ background: "rgba(255, 255, 255, 0.06)" }}
               >
                 <Music
-                  className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors duration-200"
+                  className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors duration-200"
                   strokeWidth={1.5}
                 />
               </div>
               <div className="text-center">
-                <p className="text-[13px] font-medium text-[var(--aurora-text)] mb-1">
+                <p className="text-[13px] font-medium text-[var(--text)] mb-1">
                   Add a Song Manually
                 </p>
-                <p className="text-[11px] text-[var(--aurora-text-tertiary)] leading-relaxed">
+                <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
                   Add individual tracks with custom tags
                 </p>
               </div>
-              <span className="text-[11px] font-semibold text-[var(--aurora-accent-interactive)] group-hover:underline">
+              <span className="text-[13px] font-semibold text-[var(--night-lit)] group-hover:underline">
                 Add Song
               </span>
             </button>
@@ -224,23 +224,23 @@ export function WelcomeOverlay() {
               }}
             >
               <div
-                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--aurora-accent-interactive)]/20"
+                className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors duration-200 group-hover:bg-[var(--night-lit)]/20"
                 style={{ background: "rgba(255, 255, 255, 0.06)" }}
               >
                 <Keyboard
-                  className="h-5 w-5 text-[var(--aurora-text-secondary)] group-hover:text-[var(--aurora-accent-interactive)] transition-colors duration-200"
+                  className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors duration-200"
                   strokeWidth={1.5}
                 />
               </div>
               <div className="text-center">
-                <p className="text-[13px] font-medium text-[var(--aurora-text)] mb-1">
+                <p className="text-[13px] font-medium text-[var(--text)] mb-1">
                   Learn Keyboard Shortcuts
                 </p>
-                <p className="text-[11px] text-[var(--aurora-text-tertiary)] leading-relaxed">
+                <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
                   Master Aurora with 16 shortcuts
                 </p>
               </div>
-              <span className="text-[11px] font-semibold text-[var(--aurora-accent-interactive)] group-hover:underline">
+              <span className="text-[13px] font-semibold text-[var(--night-lit)] group-hover:underline">
                 View Shortcuts
               </span>
             </button>
@@ -253,7 +253,7 @@ export function WelcomeOverlay() {
             transition={{ duration: 0.5, delay: 0.5 }}
           >
             <StarterSmartPlaylistsButton />
-            <p className="text-[11px] text-[var(--aurora-text-tertiary)]">
+            <p className="text-[13px] text-[var(--text-3)]">
               Recently added, never played, most played and forgotten favourites
             </p>
           </motion.div>

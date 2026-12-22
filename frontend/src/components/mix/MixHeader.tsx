@@ -102,15 +102,15 @@ export function MixHeader(props: MixHeaderProps) {
             ))}
         </h1>
         <div className="mix-acts">
-          <button className="mix-go" disabled={none} onClick={props.onPlay}>
+          <button className="btn-go" disabled={none} onClick={props.onPlay}>
             <Play size={18} fill="currentColor" strokeWidth={0} />
             Play
           </button>
-          <button className="mix-sec" disabled={none} onClick={props.onShuffle}>
+          <button className="btn-sec" disabled={none} onClick={props.onShuffle}>
             <Shuffle size={18} strokeWidth={1.8} />
             Shuffle
           </button>
-          <button className="mix-sec" disabled={!any || !index} onClick={props.onSave}>
+          <button className="btn-sec" disabled={!any || !index} onClick={props.onSave}>
             <Bookmark size={18} strokeWidth={1.8} />
             Save mix
           </button>

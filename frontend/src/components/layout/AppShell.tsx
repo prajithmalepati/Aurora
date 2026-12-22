@@ -44,11 +44,11 @@ export function AppShell({ children }: AppShellProps) {
       <button
         onClick={() => setSidebarOpen(true)}
         inert={lifted}
-        className="night-behind fixed top-4 left-4 z-50 md:hidden h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 aurora-focus"
+        className="night-behind fixed top-4 left-4 z-50 md:hidden h-9 w-9 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
         style={{
-          background: "var(--aurora-surface-bar)",
+          background: "var(--panel)",
           backdropFilter: "blur(12px)",
-          boxShadow: "inset 0 0 0 1px var(--aurora-rim)",
+          boxShadow: "inset 0 0 0 1px var(--hair)",
         }}
         aria-label="Open menu"
       >
@@ -73,7 +73,7 @@ export function AppShell({ children }: AppShellProps) {
       >
         <button
           onClick={() => setSidebarOpen(false)}
-          className="absolute top-4 right-3 z-10 h-7 w-7 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 aurora-focus"
+          className="absolute top-4 right-3 z-10 h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
           aria-label="Close menu"
         >
           <X className="h-4 w-4" strokeWidth={1.5} />

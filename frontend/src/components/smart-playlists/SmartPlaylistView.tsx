@@ -167,12 +167,12 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
       {/* Header */}
       <div className="flex items-center gap-3 mb-2">
-        <Sparkles className="h-5 w-5 text-[var(--aurora-accent-interactive)]" strokeWidth={1.5} />
-        <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)] truncate">
+        <Sparkles className="h-5 w-5 text-[var(--night-lit)]" strokeWidth={1.5} />
+        <h1 className="view-title text-[var(--text)] truncate">
           {definition?.emoji ? `${definition.emoji} ` : ""}{definition?.name ?? "Smart Playlist"}
         </h1>
         {!loading && !error && (
-          <span className="label-micro text-[var(--aurora-text-secondary)] ml-auto">
+          <span className="text-[13px] font-medium text-[var(--text-2)] ml-auto">
             {songs.length} {songs.length === 1 ? "match" : "matches"}
           </span>
         )}
@@ -181,7 +181,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
       {/* Query line */}
       {definition && (
         <div className="flex items-center gap-2 mb-4">
-          <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)] truncate">
+          <code className="text-[13px] font-mono text-[var(--text-3)] truncate">
             {definition.query}
           </code>
         </div>
@@ -192,16 +192,16 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         <div className="flex items-center gap-2 mb-4">
           <button
             onClick={handlePlay}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-accent-interactive)", color: "var(--aurora-slate)" }}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text)] transition-colors duration-150"
+            style={{ background: "var(--night-lit)", color: "var(--on-lit)" }}
           >
             <Play className="h-3.5 w-3.5" fill="currentColor" />
             Play
           </button>
           <button
             onClick={handleShuffle}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+            style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
           >
             <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
             Shuffle
@@ -209,8 +209,8 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           {definition && (
             <button
               onClick={handleEditInMix}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
             >
               <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
               Edit in Mix
@@ -228,27 +228,27 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         </div>
       ) : error ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <AlertCircle className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--aurora-danger)]">
+          <AlertCircle className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[13px] text-[var(--danger)]">
             Failed to load smart playlist
           </p>
         </div>
       ) : songs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Sparkles className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="font-display-italic text-[14px] text-[var(--aurora-text-tertiary)]">
+          <Sparkles className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <p className="text-[14px] text-[var(--text-3)]">
             No songs match this query
           </p>
           {definition && (
-            <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)]">
+            <code className="text-[13px] font-mono text-[var(--text-3)]">
               {definition.query}
             </code>
           )}
           {definition && (
             <button
               onClick={handleEditInMix}
-              className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
+              className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
+              style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
             >
               <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
               Edit in Mix

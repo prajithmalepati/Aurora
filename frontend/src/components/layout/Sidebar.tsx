@@ -118,7 +118,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
 
   return (
     <>
-      <aside className="w-60 h-full flex flex-col bg-[var(--aurora-obsidian)]/95">
+      <aside className="w-60 h-full flex flex-col bg-[var(--ground)]/95">
         {/* Brand lockup */}
         <div className="px-6 pt-7 pb-5">
           <button
@@ -131,7 +131,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <div
             className="mt-3 h-[1px] w-12 aurora-underline-shimmer"
             style={{
-              background: "linear-gradient(to right, var(--aurora-accent-interactive), var(--aurora-violet), var(--aurora-accent-interactive))",
+              background: "linear-gradient(to right, var(--night-lit), var(--aurora-violet), var(--night-lit))",
               opacity: 0.4,
             }}
           />
@@ -186,7 +186,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             <div className="aurora-divider-h mx-6 my-5" />
             <div className="px-3 space-y-0.5">
               <div className="px-3 mb-1.5">
-                <span className="label-micro">Online</span>
+                <span className="text-[13px] font-medium">Online</span>
               </div>
               {enabledAddons.map((addon) => (
                 <NavItem
@@ -211,16 +211,16 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
           {/* Playlists section header */}
           <div className="px-6 mb-2 flex items-center justify-between group">
-            <span className="label-micro">Playlists</span>
+            <span className="text-[13px] font-medium">Playlists</span>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setCreateDialogOpen(true)}
-                className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 h-5 w-5 rounded flex items-center justify-center text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.06]"
+                className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 h-5 w-5 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.06]"
                 aria-label="New playlist"
               >
                 <Plus className="h-3 w-3" />
               </button>
-              <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+              <span className="text-[13px] text-[var(--text-3)] tabular-nums">
                 {playlists.length}
               </span>
             </div>
@@ -235,13 +235,13 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               </div>
             ) : playlistsError ? (
               <div className="px-3 py-3 text-center">
-                <p className="text-[11px] text-[var(--aurora-danger)]">
+                <p className="text-[13px] text-[var(--danger)]">
                   Failed to load playlists
                 </p>
               </div>
             ) : playlists.length === 0 ? (
               <div className="px-3 py-6 text-center">
-                <p className="font-display-italic text-[13px] text-[var(--aurora-text-tertiary)]">
+                <p className="text-[13px] text-[var(--text-3)]">
                   No playlists yet
                 </p>
               </div>
@@ -278,7 +278,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             <>
               <div className="aurora-divider-h mx-6 my-4" />
               <div className="px-6 mb-2">
-                <span className="label-micro">Smart</span>
+                <span className="text-[13px] font-medium">Smart</span>
               </div>
               <div className="px-3 pb-1">
                 <StarterSmartPlaylistsButton />
@@ -291,8 +291,8 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             <>
               <div className="aurora-divider-h mx-6 my-4" />
               <div className="px-6 mb-2 flex items-center justify-between">
-                <span className="label-micro">Smart</span>
-                <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+                <span className="text-[13px] font-medium">Smart</span>
+                <span className="text-[13px] text-[var(--text-3)] tabular-nums">
                   {smartPlaylists.length}
                 </span>
               </div>
@@ -318,8 +318,8 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
 
           {/* Tags section header */}
           <div className="px-6 mb-2 flex items-center justify-between">
-            <span className="label-micro">Tags</span>
-            <span className="text-[11px] text-[var(--aurora-text-tertiary)] tabular-nums">
+            <span className="text-[13px] font-medium">Tags</span>
+            <span className="text-[13px] text-[var(--text-3)] tabular-nums">
               {tags.length}
             </span>
           </div>
@@ -333,13 +333,13 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               </div>
             ) : tagsError ? (
               <div className="px-3 py-3 text-center">
-                <p className="text-[11px] text-[var(--aurora-danger)]">
+                <p className="text-[13px] text-[var(--danger)]">
                   Failed to load tags
                 </p>
               </div>
             ) : tags.length === 0 ? (
               <div className="px-3 py-6 text-center">
-                <p className="font-display-italic text-[13px] text-[var(--aurora-text-tertiary)]">
+                <p className="text-[13px] text-[var(--text-3)]">
                   No tags yet
                 </p>
               </div>
@@ -372,8 +372,8 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
                 <span
                   className="aurora-update-dot w-1.5 h-1.5 rounded-full flex-shrink-0"
                   style={{
-                    background: "linear-gradient(135deg, var(--aurora-accent-interactive), var(--aurora-secondary))",
-                    boxShadow: "0 0 6px 1px var(--aurora-accent-interactive-glow)",
+                    background: "linear-gradient(135deg, var(--night-lit), var(--aurora-secondary))",
+                    boxShadow: "0 0 6px 1px var(--fill)",
                   }}
                   aria-label="Update available"
                   title="Update available"
@@ -420,10 +420,10 @@ function NavItem({ icon, label, active, onClick }: NavItemProps) {
   return (
     <button
       onClick={onClick}
-      className={`group relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors duration-200 aurora-focus active:bg-white/[0.03] ${
+      className={`group relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors duration-200 active:bg-white/[0.03] ${
         active
-          ? "text-[var(--aurora-text)] bg-white/[0.05]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+          ? "text-[var(--text)] bg-white/[0.05]"
+          : "text-[var(--text-2)] hover:text-[var(--text)]"
       }`}
     >
       {/* Active background — layoutId slides indicator between nav items */}
@@ -431,7 +431,7 @@ function NavItem({ icon, label, active, onClick }: NavItemProps) {
         <motion.span
           layoutId="nav-active"
           className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--aurora-surface)" }}
+          style={{ background: "var(--fill-soft)" }}
           transition={{ type: "spring", stiffness: 450, damping: 35 }}
           aria-hidden="true"
         />
@@ -441,12 +441,12 @@ function NavItem({ icon, label, active, onClick }: NavItemProps) {
         className={`absolute inset-0 rounded-md transition-opacity duration-200 pointer-events-none ${
           active ? "opacity-0" : "opacity-0 group-hover:opacity-100"
         }`}
-        style={{ background: "var(--aurora-surface-hover)" }}
+        style={{ background: "var(--fill-soft)" }}
         aria-hidden="true"
       />
       <span className="relative z-10 flex items-center gap-3">
-        <span className={active ? "text-[var(--aurora-accent-interactive)]" : ""}>{icon}</span>
-        <span className="font-medium tracking-tight">{label}</span>
+        <span className={active ? "text-[var(--night-lit)]" : ""}>{icon}</span>
+        <span className="font-medium">{label}</span>
       </span>
     </button>
   )
@@ -464,14 +464,14 @@ function FooterAction({ icon, label, active, onClick, suffix }: FooterActionProp
   return (
     <button
       onClick={onClick}
-      className={`group w-full flex items-center gap-2.5 px-3 py-1.5 rounded-md text-[12px] transition-colors duration-150 ${
+      className={`group w-full flex items-center gap-2.5 px-3 py-1.5 rounded-md text-[13px] transition-colors duration-150 ${
         active
-          ? "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] group-hover:bg-white/[0.05]"
+          ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
+          : "text-[var(--text-2)] hover:text-[var(--text)] group-hover:bg-white/[0.05]"
       }`}
     >
       <span className={active ? "" : "opacity-60"}>{icon}</span>
-      <span className="font-medium tracking-tight">{label}</span>
+      <span className="font-medium">{label}</span>
       {suffix && <span className="ml-auto">{suffix}</span>}
     </button>
   )
@@ -490,15 +490,15 @@ function TagSidebarItem({ name, count, active, onClick }: TagSidebarItemProps) {
       onClick={onClick}
       className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left transition-colors duration-150 active:bg-white/[0.03] ${
         active
-          ? "text-[var(--aurora-text)] bg-white/[0.05]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+          ? "text-[var(--text)] bg-white/[0.05]"
+          : "text-[var(--text-2)] hover:text-[var(--text)]"
       }`}
     >
       {/* Active indicator — matches NavItem's layoutId pattern */}
       {active && (
         <span
           className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--aurora-surface)" }}
+          style={{ background: "var(--fill-soft)" }}
           aria-hidden="true"
         />
       )}
@@ -506,20 +506,20 @@ function TagSidebarItem({ name, count, active, onClick }: TagSidebarItemProps) {
         className={`absolute inset-0 rounded-md transition-opacity duration-150 pointer-events-none ${
           active ? "opacity-0" : "opacity-0 group-hover:opacity-100"
         }`}
-        style={{ background: "var(--aurora-surface-hover)" }}
+        style={{ background: "var(--fill-soft)" }}
         aria-hidden="true"
       />
       <span
         className="relative z-10 w-[4px] h-[4px] rounded-full flex-shrink-0"
         style={{
-          background: active ? "var(--aurora-accent-interactive)" : "var(--aurora-muted)",
+          background: active ? "var(--night-lit)" : "var(--hair-2)",
         }}
         aria-hidden="true"
       />
-      <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium tracking-tight">
+      <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium">
         {name}
       </span>
-      <span className="relative z-10 text-[11px] tabular-nums text-[var(--aurora-text-tertiary)] group-hover:text-[var(--aurora-text-secondary)] transition-colors duration-150">
+      <span className="relative z-10 text-[13px] tabular-nums text-[var(--text-3)] group-hover:text-[var(--text-2)] transition-colors duration-150">
         {count}
       </span>
     </button>

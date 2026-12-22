@@ -1,14 +1,14 @@
 import type { ChipState } from "@/lib/chipState"
 
-/** Dual-coded chip state: include = accent tint, exclude = danger tint + line-through. */
+/** Dual-coded chip state: include = accent fill, exclude = struck through. */
 export function chipClassName(state: ChipState): string {
   switch (state) {
     case "included":
-      return "text-[var(--aurora-accent-interactive)] bg-[var(--aurora-accent-interactive)]/10 border-[var(--aurora-accent-interactive)]/30"
+      return "!bg-[var(--night-lit)] !text-[var(--on-lit)]"
     case "excluded":
-      return "text-[var(--aurora-danger)] line-through border-[var(--aurora-danger)]/25 bg-transparent"
+      return "line-through !text-[var(--text-2)]"
     case "neutral":
     default:
-      return "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
+      return ""
   }
 }
