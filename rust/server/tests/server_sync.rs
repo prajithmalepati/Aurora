@@ -198,3 +198,18 @@ fn one_pass_per_server_at_a_time() {
     assert!(!Claim::held(db, 1));
     assert!(Claim::take(db, 1).is_some());
 }
+
+#[tokio::test]
+async fn a_pass_ended_by_a_bad_answer_marks_nothing_missing() {
+    let f = fixture().await;
+    at(&f.server, 0, page(1..3)).await;
+    at(&f.server, 2, page(0..0)).await;
+    f.sync().await.unwrap();
+
+    f.server.reset().await;
+    at(&f.server, 0, page(3..4)).await;
+    let long = json!({"id": "x".repeat(513), "title": "t"});
+    at(&f.server, 1, ok(json!({"searchResult3": {"song": [long]}}))).await;
+    assert_eq!(f.sync().await, Err(Failure::Remote(Error::NotSubsonic("it gave an id that is too long"))));
+    assert_eq!(f.count(MISSING).await, 0);
+}

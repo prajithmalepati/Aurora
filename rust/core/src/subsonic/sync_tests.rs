@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::sync::Pager;
+use super::sync::{Bounds, Pager};
 use super::*;
 
 fn ok(mut body: Value) -> ResponseTemplate {
@@ -131,4 +131,99 @@ async fn a_failure_part_way_is_an_error() {
     server.reset().await;
     search(&server, 0, failed(40)).await;
     assert!(matches!(walk(&server).await, Err(Error::Auth(_))), "no fallback for a bad sign-in");
+}
+
+// ── A server that does not end ──
+
+use std::time::Duration;
+use wiremock::Request;
+
+const ENDLESS: Error = Error::NotSubsonic("its song list does not end");
+
+/// An album list with `per_page` ids never given before at every offset.
+async fn endless_albums(server: &MockServer, per_page: usize) {
+    search(server, 0, page(&[])).await;
+    Mock::given(path("/rest/getAlbumList2"))
+        .respond_with(move |req: &Request| {
+            let offset = req.url.query_pairs().find(|(k, _)| k == "offset").unwrap().1.into_owned();
+            let list: Value = (0..per_page).map(|i| json!({"id": format!("{offset}-{i}")})).collect();
+            ok(json!({"albumList2": {"album": list}}))
+        })
+        .mount(server)
+        .await;
+}
+
+/// The error a bounded walk ends with, and the requests it made.
+async fn walk_bounded(server: &MockServer, bounds: Bounds) -> (Option<Error>, usize) {
+    let cred = Credential::Password { username: "u".into(), password: "p".into() };
+    let client = Client::new(&server.uri(), cred).unwrap();
+    let mut pager = Pager::with_bounds(&client, bounds);
+    let walk = async {
+        loop {
+            match pager.next().await {
+                Ok(Some(_)) => {}
+                Ok(None) => break None,
+                Err(e) => break Some(e),
+            }
+        }
+    };
+    let out = tokio::time::timeout(Duration::from_secs(5), walk).await.expect("the walk did not end");
+    (out, server.received_requests().await.unwrap().len())
+}
+
+#[tokio::test]
+async fn endless_new_albums_end_in_an_error() {
+    let server = MockServer::start().await;
+    endless_albums(&server, 5).await;
+    Mock::given(path("/rest/getAlbum")).respond_with(with_songs(&["1"])).mount(&server).await;
+    let bounds = Bounds { albums: 12, ..Bounds::default() };
+    let (err, requests) = walk_bounded(&server, bounds).await;
+    assert_eq!(err, Some(ENDLESS));
+    assert!(requests <= 16, "{requests}");
+}
+
+#[tokio::test]
+async fn albums_without_songs_cannot_keep_a_walk_alive() {
+    let server = MockServer::start().await;
+    endless_albums(&server, 5).await;
+    Mock::given(path("/rest/getAlbum")).respond_with(with_songs(&[])).mount(&server).await;
+    let bounds = Bounds { requests: 30, ..Bounds::default() };
+    assert_eq!(walk_bounded(&server, bounds).await, (Some(ENDLESS), 30));
+}
+
+#[tokio::test]
+async fn endless_new_songs_end_in_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(path("/rest/search3"))
+        .respond_with(|req: &Request| {
+            let at = req.url.query_pairs().find(|(k, _)| k == "songOffset").unwrap().1.into_owned();
+            page(&[&at])
+        })
+        .mount(&server)
+        .await;
+    let bounds = Bounds { songs: 10, ..Bounds::default() };
+    let (err, requests) = walk_bounded(&server, bounds).await;
+    assert_eq!(err, Some(ENDLESS));
+    assert!(requests <= 11, "{requests}");
+}
+
+#[tokio::test]
+async fn an_over_long_id_from_the_server_is_an_error() {
+    let long = "x".repeat(513);
+    let fits = "x".repeat(512);
+    let too_long = Error::NotSubsonic("it gave an id that is too long");
+    let cred = || Credential::Password { username: "u".into(), password: "p".into() };
+    for (id, want) in [(&fits, None), (&long, Some(too_long))] {
+        let server = MockServer::start().await;
+        let song_id = json!({"searchResult3": {"song": [{"id": id, "title": "t"}]}});
+        let cover_id = json!({"searchResult3": {"song": [{"id": "1", "title": "t", "coverArt": id}]}});
+        let client = Client::new(&server.uri(), cred()).unwrap();
+        for body in [song_id, cover_id] {
+            server.reset().await;
+            search(&server, 0, ok(body)).await;
+            assert_eq!(client.search_songs(0, 500).await.err(), want);
+        }
+        albums(&server, 0, &[id]).await;
+        assert_eq!(client.album_ids(0, 500).await.err(), want);
+    }
 }

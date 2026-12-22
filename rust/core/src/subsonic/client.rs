@@ -11,6 +11,8 @@ use super::{Address, Credential, Error, RemoteSong, ServerInfo};
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 
 const MAX_REDIRECTS: usize = 3;
+/// Longest song, album or cover id taken from a server, in bytes.
+const MAX_ID_LEN: usize = 512;
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +130,15 @@ fn text(v: &Value, key: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// An id from the server. Too long is an error: a cut one would name another
+/// thing.
+fn id(v: &Value, key: &str) -> Result<Option<String>, Error> {
+    match text(v, key) {
+        Some(s) if s.len() > MAX_ID_LEN => Err(Error::NotSubsonic("it gave an id that is too long")),
+        other => Ok(other),
+    }
+}
+
 fn int(v: &Value, key: &str) -> Option<i64> {
     v.get(key).and_then(Value::as_i64).filter(|n| *n > 0)
 }
@@ -138,13 +149,14 @@ fn names(v: &Value, key: &str) -> Vec<String> {
 }
 
 /// One `Child`; `None` for folders, videos and entries without an id.
-fn song(v: &Value) -> Option<RemoteSong> {
+fn song(v: &Value) -> Result<Option<RemoteSong>, Error> {
     if v["isDir"].as_bool() == Some(true) || v["isVideo"].as_bool() == Some(true) {
-        return None;
+        return Ok(None);
     }
+    let Some(song_id) = id(v, "id")? else { return Ok(None) };
     let gain = |key: &str| v["replayGain"].get(key).and_then(Value::as_f64);
-    Some(RemoteSong {
-        id: text(v, "id")?,
+    Ok(Some(RemoteSong {
+        id: song_id,
         title: text(v, "title").unwrap_or_else(|| "Unknown Title".into()),
         artist: text(v, "displayArtist")
             .or_else(|| text(v, "artist"))
@@ -162,16 +174,17 @@ fn song(v: &Value) -> Option<RemoteSong> {
         sample_rate: int(v, "samplingRate"),
         bit_depth: int(v, "bitDepth"),
         size: int(v, "size"),
-        cover_id: text(v, "coverArt"),
+        cover_id: id(v, "coverArt")?,
         replaygain_track_gain: gain("trackGain"),
         replaygain_track_peak: gain("trackPeak"),
         replaygain_album_gain: gain("albumGain"),
         replaygain_album_peak: gain("albumPeak"),
-    })
+    }))
 }
 
-fn songs(list: &Value) -> Vec<RemoteSong> {
-    list.as_array().into_iter().flatten().filter_map(song).collect()
+fn songs(list: &Value) -> Result<Vec<RemoteSong>, Error> {
+    let list = list.as_array().into_iter().flatten();
+    list.filter_map(|v| song(v).transpose()).collect()
 }
 
 /// The first synced main entry, else the first with any text.
@@ -341,7 +354,7 @@ impl Client {
             ("songOffset", offset.as_str()),
         ];
         let r = self.call("search3", &params).await?;
-        Ok(songs(&r["searchResult3"]["song"]))
+        songs(&r["searchResult3"]["song"])
     }
 
     pub async fn album_ids(&self, offset: usize, size: usize) -> Result<Vec<String>, Error> {
@@ -349,12 +362,12 @@ impl Client {
         let params = [("type", "alphabeticalByName"), ("size", size.as_str()), ("offset", offset.as_str())];
         let r = self.call("getAlbumList2", &params).await?;
         let list = r["albumList2"]["album"].as_array();
-        Ok(list.into_iter().flatten().filter_map(|a| text(a, "id")).collect())
+        list.into_iter().flatten().filter_map(|a| id(a, "id").transpose()).collect()
     }
 
     pub async fn album_songs(&self, album_id: &str) -> Result<Vec<RemoteSong>, Error> {
         let r = self.call("getAlbum", &[("id", album_id)]).await?;
-        Ok(songs(&r["album"]["song"]))
+        songs(&r["album"]["song"])
     }
 
     pub async fn lyrics(&self, song_id: &str) -> Result<Option<ParsedLrc>, Error> {
