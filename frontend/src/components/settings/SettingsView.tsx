@@ -1,4 +1,4 @@
-/* Settings: six groups at the left, one column of rows, one search over all of them. */
+/* Settings: five groups at the left, one column of rows, one search over all of them. */
 import { Fragment, useEffect, useRef } from "react"
 import { ChevronDown, Search, X } from "lucide-react"
 import { MOD } from "@/lib/shortcuts"

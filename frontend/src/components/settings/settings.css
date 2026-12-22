@@ -17,7 +17,7 @@
 .set-search button { color: var(--text-2); cursor: pointer; }
 .set-search button:hover { color: var(--text); }
 
-/* ---------- the six groups ---------- */
+/* ---------- the groups ---------- */
 .set-groups {
   position: sticky;
   top: 24px;
