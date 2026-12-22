@@ -1,7 +1,9 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useMemo, useCallback } from "react"
-import type { PlaylistSong, PlaylistDetail as PlaylistDetailType } from "@/types"
+import type { PlaylistSong, PlaylistDetail as PlaylistDetailType, Song } from "@/types"
+import { findSongs } from "@/lib/findSongs"
+import { errorMessage } from "@/lib/errorMessage"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -42,7 +44,6 @@ import { PlaylistImagePicker } from "@/components/playlists/PlaylistImagePicker"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { api, BASE_URL, dataUrlToBlob, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
-import type { Song } from "@/types"
 import { CoverImage } from "@/components/ui/CoverImage"
 
 function playlistSongToSong(ps: PlaylistSong): Song {
@@ -126,28 +127,31 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const songsForTable = useMemo(() => sortedSongs.map(playlistSongToSong), [sortedSongs])
 
   // ── Add song to playlist search ──
-  const allSongs = useSongStore((s) => s.songs)
-  const fetchSongs = useSongStore((s) => s.fetchSongs)
-  const addSongResults = useMemo(() => {
-    const q = addSongSearch.trim().toLowerCase()
-    if (!q) return []
-    const playlistSongIds = new Set(activePlaylist?.songs.map((s) => s.id) ?? [])
-    return allSongs
-      .filter((s) => !playlistSongIds.has(s.id))
-      .filter(
-        (s) =>
-          s.title.toLowerCase().includes(q) ||
-          (s.artist ?? "").toLowerCase().includes(q) ||
-          (s.album ?? "").toLowerCase().includes(q)
-      )
-      .slice(0, 8)
-  }, [addSongSearch, allSongs, activePlaylist])
+  const [addSongResults, setAddSongResults] = useState<Song[] | null>(null)
+  const addSongQuery = addSongSearch.trim()
+  useEffect(() => {
+    if (!addSongQuery) return
+    let stale = false
+    const timer = setTimeout(async () => {
+      const inPlaylist = new Set(activePlaylist?.songs.map((s) => s.id))
+      const songs = await findSongs(addSongQuery, inPlaylist).catch((e: unknown) => {
+        if (!stale) toast.error(errorMessage(e))
+        return []
+      })
+      if (!stale) setAddSongResults(songs)
+    }, 200)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
+  }, [addSongQuery, activePlaylist])
 
   const handleAddSongToPlaylist = async (songId: number) => {
     if (!activePlaylist) return
     try {
       await addSongToPlaylist(activePlaylist.id, songId)
       setAddSongSearch("")
+      setAddSongResults(null)
     } catch {
       // toast is already in store
     }
@@ -484,10 +488,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 ))}
               </PopoverContent>
             </Popover>
-            <Popover open={addSongOpen} onOpenChange={(open) => {
-              setAddSongOpen(open)
-              if (open && allSongs.length === 0) fetchSongs()
-            }}>
+            <Popover open={addSongOpen} onOpenChange={setAddSongOpen}>
               <PopoverTrigger
                 title="Add song to playlist"
                 aria-label="Add song to playlist"
@@ -503,18 +504,21 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                       type="text"
                       placeholder="Search songs to add..."
                       value={addSongSearch}
-                      onChange={(e) => setAddSongSearch(e.target.value)}
+                      onChange={(e) => {
+                        setAddSongSearch(e.target.value)
+                        if (!e.target.value.trim()) setAddSongResults(null)
+                      }}
                       className="w-full bg-white/[0.04] border border-[var(--hair)] rounded-md pl-8 pr-3 py-1.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus:border-[var(--night-lit)]/50"
                       autoFocus
                     />
                   </div>
                 </div>
                 <div className="max-h-60 overflow-y-auto">
-                  {addSongSearch.trim() === "" ? (
+                  {addSongQuery === "" ? (
                     <p className="px-3 py-4 text-[13px] text-[var(--text-3)] text-center ">
                       Type to search your library...
                     </p>
-                  ) : addSongResults.length === 0 ? (
+                  ) : addSongResults === null ? null : addSongResults.length === 0 ? (
                     <p className="px-3 py-4 text-[13px] text-[var(--text-3)] text-center ">
                       No matching songs found
                     </p>
