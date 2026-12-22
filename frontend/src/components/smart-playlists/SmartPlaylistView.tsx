@@ -10,6 +10,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Pencil } from "lucide-react"
 import { Nothing } from "@/components/ui/Nothing"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
+import { usePlaylistStore } from "@/stores/playlistStore"
+import { useTagStore } from "@/stores/tagStore"
+import { ruleInWords } from "@/mix/words"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
 import { useMenu } from "@/components/menu/store"
@@ -152,6 +155,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   }, [revision, playlistId])
 
   const playable = buildSmartPlaylistQueue(songs)
+  const tags = useTagStore((s) => s.tags)
+  const playlists = usePlaylistStore((s) => s.playlists)
+  const words = definition && ruleInWords(definition.query, tags.map((t) => t.name), playlists.map((p) => p.name))
 
   const handlePlay = useCallback(() => {
     if (playable.length > 0) {
@@ -182,8 +188,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         menu={definition ? () => smartTarget(definition) : undefined}
         count={
           <>
-            {!loading && !error && `${songs.length} ${songs.length === 1 ? "match" : "matches"}`}
-            {definition && <code className="block truncate font-mono text-[13px] text-[var(--text-3)]">{definition.query}</code>}
+            {!loading && !error && `${songs.length} ${songs.length === 1 ? "song" : "songs"}`}
+            {definition && !loading && !error && " · "}
+            {definition && (words ?? <code className="font-mono text-[13px]">{definition.query}</code>)}
           </>
         }
         onPlay={!loading && !error && playable.length > 0 ? handlePlay : undefined}
