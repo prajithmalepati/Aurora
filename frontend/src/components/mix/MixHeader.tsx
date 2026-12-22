@@ -132,6 +132,8 @@ export function MixHeader(props: MixHeaderProps) {
             <ChevronDown size={15} strokeWidth={1.8} />
           </button>
         ))}
+        {/* count and order go to the next line together */}
+        <div className="mix-order">
         <p className="mix-count">
           {result && (result.count ? `${result.count} ${result.count === 1 ? "song" : "songs"}` : "No songs")}
           {!!result?.count && <span className="mix-time">, {duration(result.duration)}</span>}
@@ -152,6 +154,7 @@ export function MixHeader(props: MixHeaderProps) {
           </div>
         </div>
         )}
+        </div>
       </div>
     </>
   )
