@@ -36,7 +36,7 @@ fn decode_to_mono_f32(path: &Path, target_sr: u32) -> Option<Vec<f32>> {
     let track = format.default_track()?;
     let track_id = track.id;
     let codec_params = &track.codec_params;
-    if !crate::scanner::audio_guard::packet_size_ok(codec_params) {
+    if !crate::scanner::audio_guard::header_ok(codec_params) {
         return None;
     }
 
