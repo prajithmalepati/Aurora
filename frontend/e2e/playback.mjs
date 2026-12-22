@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
-  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN,
+  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
 
 const failures = []
@@ -424,7 +424,97 @@ async function mix(ctx) {
   check("mix: coming back from the typed query keeps the picks", back === sentence, back)
 }
 
+/** A list of 12 000 songs draws only the rows near the view, all the way down and back. */
+async function longList({ page }) {
+  const pl = await apiCall("POST", "/playlists", { name: "e2e long list" })
+  const id = pl.data.id
+  const songs = Array.from({ length: 12_000 }, (_, i) => ({
+    id: 1_000_000 + i, title: `long ${String(i).padStart(5, "0")}`, artist: "e2e", album: "", duration: 60,
+    file_path: `/nowhere/${i}.flac`, source: "local_scan", tags: [], position: i,
+  }))
+  const url = `**/api/playlists/${id}`
+  await page.route(url, async (route) => {
+    if (route.request().method() !== "GET") return route.continue()
+    const res = await route.fetch()
+    const body = await res.json()
+    await route.fulfill({ response: res, json: { ...body, data: { ...body.data, songs } } })
+  })
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.locator(".night-sidebar").getByText("e2e long list").click()
+  const rows = page.locator(".night-main tbody tr:not([aria-hidden])")
+  await rows.filter({ hasText: "long 00000" }).waitFor()
+  const scrollTo = async (part) => {
+    await page.evaluate((part) => {
+      const view = document.querySelector("[data-scroll-main]")
+      view.scrollTop = (view.scrollHeight - view.clientHeight) * part
+    }, part)
+    await sleep(250)
+    return rows.count()
+  }
+  let most = await rows.count()
+  for (const part of [0.1, 0.35, 0.6, 0.85]) most = Math.max(most, await scrollTo(part))
+  most = Math.max(most, await scrollTo(1))
+  check("long list: the last song is reached", await rows.filter({ hasText: "long 11999" }).count() === 1)
+  most = Math.max(most, await scrollTo(0.5), await scrollTo(0))
+  check("long list: and the first again", await rows.filter({ hasText: "long 00000" }).count() === 1)
+  check("long list: at most 60 rows in the page", most > 0 && most <= 60, `most ${most}`)
+  await page.unroute(url)
+  await apiCall("DELETE", `/playlists/${id}`)
+}
+
+/** An empty library shows the welcome screen, and the first scan ends in Mix. */
+async function firstScan({ page }) {
+  let scanned = false
+  const onRequest = (req) => { if (req.url().includes("/api/scan/stream")) scanned = true }
+  page.on("request", onRequest)
+  // the library looks empty until something has been scanned
+  const url = /\/api\/songs\?/
+  await page.route(url, (route) => (scanned ? route.continue() : route.fulfill({ json: { data: [], meta: { total: 0 } } })))
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("e2e-first-run")) localStorage.removeItem("aurora-welcome-dismissed")
+  })
+  await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByRole("button", { name: "Add a music folder" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
+  await dialog.getByRole("button", { name: "Scan", exact: true }).click()
+  await dialog.getByRole("button", { name: "Done" }).click()
+  await page.locator(".mix-hit").first().waitFor()
+  check("first scan: ends in Mix", await page.locator(".night-main .mix").count() === 1)
+  await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
+  page.off("request", onRequest)
+  await page.unroute(url)
+}
+
+/** With the queue open, the player bar works as before; Escape closes the queue. */
+async function queueBeside({ page, lib }) {
+  const songs = [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")]
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Open queue" }).click()
+  const panel = page.locator("[data-side-panel]")
+  await panel.waitFor()
+  await page.getByRole("button", { name: "Next", exact: true }).click({ timeout: 3000 })
+  await sleep(500)
+  const state = await readState(page)
+  check("queue open: Next works", state.songId === songs[1].id, `song ${state.songId}`)
+  await page.getByRole("button", { name: "Pause", exact: true }).click({ timeout: 3000 })
+  await sleep(300)
+  check("queue open: Pause works", (await readState(page)).isPlaying === false)
+  check("queue open: it stays open", await panel.count() === 1)
+  await page.keyboard.press("Escape")
+  await panel.waitFor({ state: "detached", timeout: 3000 })
+  check("queue open: Escape closes it", await panel.count() === 0)
+}
+
 const SCENARIOS = {
+  "long-list": longList,
+  "first-scan": firstScan,
+  "queue-beside": queueBeside,
   "mix": mix,
   "same-song-twice": sameSongTwice,
   "addon-bar": addonBar,
