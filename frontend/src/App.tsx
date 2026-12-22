@@ -80,17 +80,11 @@ function App() {
   }, [])
 
   // Debounced search handler
+  const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (searchQuery.trim()) {
-        fetchSongs(searchQuery)
-      } else {
-        fetchSongs()
-      }
-    }, 300)
-
+    const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
     return () => clearTimeout(timer)
-  }, [searchQuery, fetchSongs])
+  }, [activeSearch, fetchSongs])
 
   const isPlaying = usePlayerStore((state) => state.isPlaying)
 

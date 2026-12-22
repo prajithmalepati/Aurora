@@ -269,7 +269,7 @@ function BulkTagDialog({ open, onOpenChange, songIds, onComplete }: BulkTagDialo
     try {
       await Promise.all(songIds.map(id => api.post(`/songs/${id}/tags`, { tag_names: [trimmed] })))
       await fetchTags()
-      await useSongStore.getState().fetchSongs()
+      await useSongStore.getState().refetchSongs()
       setInputValue("")
       toast.success(`Tag "${trimmed}" added to ${songIds.length} song${songIds.length === 1 ? "" : "s"}`)
       onComplete()
@@ -785,7 +785,7 @@ export function SongTable({
     try {
       await Promise.all(ids.map((id) => api.post(`/songs/${id}/tags`, { tag_names: [trimmed] })))
       await useTagStore.getState().fetchTags()
-      await useSongStore.getState().fetchSongs()
+      await useSongStore.getState().refetchSongs()
       toast.success(`Tag "${trimmed}" added to ${ids.length} song${ids.length === 1 ? "" : "s"}`)
     } catch {
       toast.error("Failed to add tag")
@@ -993,7 +993,7 @@ export function SongTable({
             {error}
           </p>
           <button
-            onClick={() => useSongStore.getState().fetchSongs()}
+            onClick={() => useSongStore.getState().refetchSongs()}
             className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold transition-colors duration-150"
             style={{
               background: "var(--fill-soft)",

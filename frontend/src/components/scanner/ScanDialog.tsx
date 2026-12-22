@@ -57,7 +57,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
   const [state, setState] = useState<ScanState>(INITIAL_STATE)
   const abortRef = useRef<AbortController | null>(null)
 
-  const fetchSongs = useSongStore((s) => s.fetchSongs)
+  const refetchSongs = useSongStore((s) => s.refetchSongs)
   const fetchPlaylists = usePlaylistStore((s) => s.fetchPlaylists)
 
   const handleScan = async () => {
@@ -161,7 +161,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
         toast.error("Failed to add folder to watch list")
       }
     }
-    fetchSongs()
+    refetchSongs()
     fetchPlaylists()
     onScanComplete?.()
     onOpenChange(false)

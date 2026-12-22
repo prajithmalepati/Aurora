@@ -183,7 +183,7 @@ export function MixView() {
       <ScanDialog
         open={scanning}
         onOpenChange={setScanning}
-        onScanComplete={() => void useSongStore.getState().fetchSongs()}
+        onScanComplete={() => void useSongStore.getState().refetchSongs()}
       />
     </div>
   )

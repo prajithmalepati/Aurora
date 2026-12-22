@@ -14,7 +14,7 @@ export function TagPortabilitySection() {
   const [busy, setBusy] = useState(false)
   const [applying, setApplying] = useState(false)
   const fetchTags = useTagStore((s) => s.fetchTags)
-  const fetchSongs = useSongStore((s) => s.fetchSongs)
+  const refetchSongs = useSongStore((s) => s.refetchSongs)
 
   // Same blob + anchor download the playlist export uses.
   const handleExport = async () => {
@@ -67,7 +67,7 @@ export function TagPortabilitySection() {
       toast.success(`Added ${result.adds} tag${result.adds === 1 ? "" : "s"}`)
       close()
       void fetchTags()
-      void fetchSongs()
+      void refetchSongs()
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Import failed")
     } finally {
