@@ -1,5 +1,5 @@
-/* A panel at the side that ends above the player bar. Nothing is dimmed: the view beside it and the bar stay
-   usable, and from 1100 px on the view makes room for it. Escape closes it. */
+/* A panel at the side that ends above the player bar. It lies over the view, which does not move for it; nothing is
+   dimmed, and what it does not cover stays usable, the bar included. Escape closes it. */
 import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
@@ -22,15 +22,6 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
   useEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
-
-  // while it is out, a wide window gives it room beside the view (see .night-main)
-  useEffect(() => {
-    if (!open) return
-    document.documentElement.toggleAttribute("data-panel-open", true)
-    return () => {
-      document.documentElement.toggleAttribute("data-panel-open", false)
-    }
-  }, [open])
 
   // focus moves into the panel, and back to where it was
   useEffect(() => {

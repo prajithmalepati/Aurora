@@ -60,13 +60,6 @@
   );
 }
 
-/* beside an open panel, not under it. Set at once: a list must not be laid out on every frame of a slide */
-@media (min-width: 1100px) {
-  [data-panel-open] .night-main {
-    margin-right: 380px;
-  }
-}
-
 .night-dock {
   padding: 8px 18px 18px;
 }

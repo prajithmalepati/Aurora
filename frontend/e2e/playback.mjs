@@ -621,7 +621,7 @@ async function wholeList({ page }) {
   await page.unroute(/\/api\/songs\?limit=/)
 }
 
-/** An open panel stands beside the view from 1100 px on: nothing of the view lies under it. */
+/** The queue and lyrics panels lie over the view: opening and closing them moves nothing, on a list or on Mix. */
 async function panelRoom({ page, lib }) {
   const before = page.viewportSize()
   await setCrossfade(page, 0)
@@ -629,63 +629,33 @@ async function panelRoom({ page, lib }) {
     await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
   }
   const main = page.locator("[data-scroll-main]")
-  const measure = () => page.evaluate(() => {
+  const boxes = () => page.evaluate(() => {
     const view = document.querySelector("[data-scroll-main]")
-    const panel = document.querySelector("[data-side-panel]")?.getBoundingClientRect()
-    const limit = panel ? panel.left : innerWidth
-    const named = [...view.querySelectorAll("button")].filter((b) => /^(Play|Shuffle|Columns)/.test(b.textContent.trim()))
-    return {
-      width: view.clientWidth,
-      scroll: view.scrollTop,
-      sideways: view.scrollWidth - view.clientWidth,
-      reachable: named.length >= 3 && named.every((b) => b.getBoundingClientRect().right <= limit),
-    }
+    const what = [view, ...view.querySelectorAll("thead th, tbody tr, .mix-hit, .mix-head button")]
+    return `${view.scrollTop} ` + what.map((e) => {
+      const r = e.getBoundingClientRect()
+      return `${r.x},${r.y},${r.width}`
+    }).join(";")
   })
-  const headings = () => main.locator("thead th").allInnerTexts().then((all) => all.map((t) => t.trim()).filter(Boolean).join())
-  for (const width of [1440, 1100, 1000]) {
+  for (const width of [1440, 1000]) {
     await page.setViewportSize({ width, height: 800 })
     await page.reload()
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
     await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
-    await main.locator("tbody tr").nth(5).waitFor()
-    await main.evaluate((el) => (el.scrollTop = 300))
-    await sleep(300)
-    const shut = await measure()
-    const all = await headings()
-    check(`columns at ${width}: nothing to scroll sideways`, shut.sideways <= 0, `${shut.sideways} px, ${all}`)
-    for (const name of ["Open queue", "Open lyrics"]) {
-      await page.getByRole("button", { name }).click()
-      await sleep(500)
-      const open = await measure()
-      if (width >= 1100) {
-        check(`panel room at ${width}, ${name}: the view gives it 380 px`, shut.width - open.width === 380, `${shut.width} → ${open.width}`)
-        check(`panel room at ${width}, ${name}: Play, Shuffle and Columns stay reachable`, open.reachable, JSON.stringify(open))
-        check(`columns at ${width}, ${name}: they step back instead of scrolling`,
-          open.sideways <= 0 && /Title.*Duration/.test(await headings()), `${open.sideways} px, ${await headings()}`)
-      } else {
-        check(`panel room at ${width}, ${name}: the panel lies on top`, open.width === shut.width, `${shut.width} → ${open.width}`)
+    for (const view of ["All Songs", "Mix"]) {
+      await page.locator(".night-sidebar").getByRole("button", { name: view, exact: true }).click()
+      await main.locator(view === "Mix" ? ".mix-hit" : "tbody tr").nth(1).waitFor()
+      if (view === "All Songs") await main.evaluate((el) => (el.scrollTop = 300))
+      await sleep(800)
+      const stood = await boxes()
+      for (const name of ["Open queue", "Open lyrics"]) {
+        await page.getByRole("button", { name }).click()
+        await sleep(500)
+        check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
+        await page.keyboard.press("Escape")
+        await sleep(400)
+        check(`panel at ${width}, ${view}, ${name}: nothing moves on closing`, (await boxes()) === stood)
       }
-      check(`panel room at ${width}, ${name}: the list keeps its place`, open.scroll === shut.scroll, `${shut.scroll} → ${open.scroll}`)
-    }
-    await page.keyboard.press("Escape")
-    await sleep(500)
-    check(`panel room at ${width}: closing gives the room back`, (await measure()).width === shut.width)
-    check(`columns at ${width}: closing brings them back`, (await headings()) === all, await headings())
-    if (width === 1100) {
-      await page.getByRole("button", { name: "Open queue" }).click()
-      await sleep(500)
-      await main.getByRole("button", { name: "Columns" }).click()
-      const marked = await main.getByText("no room").count()
-      check("columns menu: a chosen column without room says so", marked >= 3, `${marked} marked`)
-      const under = await page.evaluate(() => [...document.querySelectorAll('[data-scroll-main] [role="checkbox"][aria-checked]')]
-        .filter((box) => box.parentElement.querySelector("span"))
-        .filter((box) => {
-          const r = box.getBoundingClientRect()
-          return !box.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-        }).length)
-      check("columns menu: it lies over the rows", under === 0, `${under} entries covered`)
-      await page.keyboard.press("Escape")
-      await sleep(300)
     }
   }
   await page.setViewportSize(before)
