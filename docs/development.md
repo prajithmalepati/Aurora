@@ -1,0 +1,55 @@
+# Development
+
+## How it is built
+
+| Part | What it is |
+|---|---|
+| `rust/core` | Scanner, SQLite database, query parser |
+| `rust/server` | The local HTTP server behind the window (axum) |
+| `rust/audio` | The native audio engine |
+| `frontend/` | The window: React, TypeScript, Vite, Tailwind CSS, WebGL |
+| `frontend/src-tauri` | The desktop app (Tauri 2). It starts the server on a free port on `127.0.0.1` with a random token and opens the window |
+| `backend/` | The first version in Python, kept for reference. Not used |
+
+Every `/api` request except `/api/health` must carry the token, as the `X-Aurora-Token` header or `?token=`.
+
+## Run it
+
+You need [Rust](https://rustup.rs), Node.js 22 or newer and, on Linux, the development packages of WebKitGTK 4.1 and ALSA.
+
+```bash
+# the server, with a library of its own
+mkdir -p /tmp/aurora-dev
+cd rust
+AURORA_DATA_DIR=/tmp/aurora-dev AURORA_DB_PATH=/tmp/aurora-dev/aurora.db cargo run -p aurora_server
+
+# the window, in a second terminal: http://localhost:5173
+cd frontend
+npm ci
+npm run dev
+```
+
+Always point a development server at a scratch folder as above, so that it never opens your real library.
+
+The server listens on `AURORA_PORT` (8001 if not set) and asks for a token only when `AURORA_TOKEN` is set. The window looks for it at the address the desktop app gives it, then `VITE_API_BASE_URL`, then `http://localhost:8001`.
+
+## Tests
+
+```bash
+cd rust
+cargo test --workspace
+cargo build -p aurora_core --bin filter_check   # once, the frontend tests use it
+
+cd ../frontend
+npm test
+npm run lint
+npm run test:e2e
+```
+
+`filter_check '<query>'` tells whether the real parser accepts a query; the frontend tests check every query the window can build against it.
+
+`npm run test:e2e` drives a real browser. It needs a running server and window, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
+
+## Installers
+
+A `v*` tag builds and signs the Windows and Linux installers. The workflow "Desktop Build" can also be started by hand for a test build.

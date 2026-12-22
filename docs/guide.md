@@ -1,0 +1,73 @@
+# Guide
+
+## Queries
+
+A query combines tag names, playlist names and conditions. Upper and lower case make no difference.
+
+| Write | To get |
+|---|---|
+| `chill` | songs tagged `chill`, or in a playlist of that name |
+| `"deep house"` | quotes for names with spaces |
+| `A AND B`, `A OR B`, `NOT A` | also `&`, `\|` and `~` |
+| `( … )` | grouping |
+
+Conditions are written `field:value`:
+
+| Field | Values |
+|---|---|
+| `artist`, `albumartist`, `album`, `title`, `genre` | part of the name: `artist:satie` |
+| `year` | `year:1990`, `year:>=2000`, `year:1990..1999` |
+| `duration` | seconds: `duration:>300` |
+| `format` | `format:flac` |
+| `played` | times played: `played:0`, `played:>5` |
+| `last_played` | `last_played:never`, `last_played:<30d` (within 30 days), `last_played:>1y` (longer ago) |
+| `added` | like `last_played`: `added:<2w` |
+| `track`, `tagcount` | a number: `tagcount:0` finds songs without tags |
+
+Times are written with `d`, `w`, `m` or `y`. Some examples:
+
+```
+electronic AND (chill OR ambient) AND NOT live
+genre:jazz AND (year:>=2000 OR tagcount:0)
+last_played:never AND added:<30d
+played:>5 AND NOT "gym"
+```
+
+A saved query is a smart playlist. It is worked out again every time you open it.
+
+## What counts as a play
+
+A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
+
+## Playback
+
+- **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
+- **ReplayGain:** per song or per album, from the values in your files.
+- **Native audio engine (beta):** off by default, in Settings. It plays FLAC and high-resolution files that the built-in one cannot.
+- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on.
+- **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
+
+## Keyboard
+
+| Key | |
+|---|---|
+| `Space` | Play or pause |
+| `→` `N` / `←` `P` | Next / previous song |
+| `[` `]` | Volume |
+| `M` | Mute |
+| `L` / `R` | Shuffle / repeat |
+| `F` | Now Playing |
+| `/` or `Ctrl F` | Search |
+| `Ctrl K` | Command palette |
+| `1` to `9` | Open a playlist |
+| `S` | Settings |
+| `?` | All shortcuts |
+
+## Where your data lives
+
+| System | Folder |
+|---|---|
+| Linux | `~/.local/share/Aurora` |
+| Windows | `%LOCALAPPDATA%\Aurora\Aurora` |
+
+It holds the library database, cover pictures and playlist pictures. Your music stays where it is. Before an update changes the database, Aurora saves a copy next to it.
