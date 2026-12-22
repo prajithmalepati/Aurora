@@ -75,48 +75,46 @@ export function tooYoung(packages, published, cutoff, exceptions = EXCEPTIONS) {
     .filter((p) => !(key(p) in exceptions) && !(Date.parse(p.at) < cutoff))
 }
 
-const STABLE = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9a-z.-]+)?$/i
-const parts = (version) => version.match(STABLE)?.slice(1).map(Number)
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+const ECOSYSTEM = { npm: "npm", crate: "crates.io" }
+const UNMAINTAINED = ["unmaintained", "notice"]
 
-/** Whether two versions are compatible by semver: 1.x, 0.2.x or only 0.0.3. */
-function sameLine(a, b) {
-  const fixed = a[0] > 0 ? 1 : a[1] > 0 ? 2 : 3
-  return a.slice(0, fixed).every((n, i) => n === b[i])
+/** Every advisory osv.dev has for a query, all pages of it. */
+async function advisories(query, ask) {
+  const found = []
+  let token
+  do {
+    const answer = await ask(token ? { ...query, page_token: token } : query)
+    found.push(...(answer.vulns ?? []))
+    token = answer.next_page_token
+  } while (token)
+  return found.filter((v) => !v.withdrawn)
 }
 
-/** The newest stable version, not withdrawn, that the young one could have stayed on. */
-export function olderVersion(version, releases, cutoff) {
-  const young = parts(version.split("-")[0])
-  return releases
-    .filter(([v, at, withdrawn]) => !withdrawn && parts(v) && Date.parse(at) < cutoff)
-    .filter(([v]) => sameLine(young, parts(v)) && compare(parts(v), young) < 0)
-    .map(([v]) => v)
-    .sort((a, b) => compare(parts(a), parts(b)))
-    .at(-1)
-}
+const about = (advisory, p) =>
+  (advisory.affected ?? []).filter((a) => a.package?.name === p.name && a.package.ecosystem === ECOSYSTEM[p.kind])
 
-/** Ids of the known holes: not withdrawn advisories, nor notes that a crate has no maintainer. */
-async function holes(p, version, ask) {
-  const body = { package: { name: p.name, ecosystem: p.kind === "npm" ? "npm" : "crates.io" }, version }
-  const answer = await ask(body)
-  if (answer.next_page_token) throw new Error("osv.dev answered only in part")
-  const note = (v) => ["unmaintained", "notice"].includes(v.database_specific?.informational)
-  return (answer.vulns ?? [])
-    .filter((v) => !v.withdrawn && !v.affected?.every(note))
-    .map((v) => v.id)
-}
+/** Whether an advisory about a hole, not a mere note, says this very version fixes it. */
+const namesAsFix = (advisory, p) =>
+  about(advisory, p).some(
+    (a) =>
+      ![...UNMAINTAINED, "unsound"].includes(a.database_specific?.informational) &&
+      a.ranges?.some((range) => range.events.some((event) => event.fixed === p.version)),
+  )
+
+const isHole = (advisory, p) => !about(advisory, p).every((a) => UNMAINTAINED.includes(a.database_specific?.informational))
 
 /**
- * The advisory a young version fixes: the older one it replaces has a known
- * hole and it has none. Undefined when that cannot be shown.
+ * The advisory a young version is the named fix of, if it has no hole of its
+ * own. Undefined when that cannot be shown. A later release is not a fix.
  */
-export async function securityFix(p, releases, cutoff, ask) {
-  const older = !p.origin && p.at && olderVersion(p.version, releases, cutoff)
-  if (!older) return undefined
+export async function securityFix(p, ask) {
+  if (p.origin || !p.at) return undefined
+  const query = { package: { name: p.name, ecosystem: ECOSYSTEM[p.kind] } }
   try {
-    const [before, after] = await Promise.all([holes(p, older, ask), holes(p, p.version, ask)])
-    return after.length ? undefined : before[0]
+    const fixed = (await advisories(query, ask)).find((v) => namesAsFix(v, p))
+    if (!fixed) return undefined
+    const own = await advisories({ ...query, version: p.version }, ask)
+    return own.some((v) => isHole(v, p)) ? undefined : fixed.id
   } catch (error) {
     console.error(`${key(p)}: ${error.message}`)
     return undefined
@@ -137,29 +135,22 @@ async function get(url) {
 
 async function npmTimes(name) {
   const doc = await (await get(NPM_REGISTRY + encodeURIComponent(name))).json()
-  return Object.entries(doc.time).map(([v, at]) => [v, at, !doc.versions[v] || Boolean(doc.versions[v].deprecated)])
+  return Object.entries(doc.time)
 }
 
 async function crateTimes(name) {
   const lines = (await (await get(`https://index.crates.io/${indexPath(name)}`)).text()).trim().split("\n")
-  return lines.map((line) => JSON.parse(line)).map((v) => [v.vers, v.pubtime, v.yanked])
+  return lines.map((line) => JSON.parse(line)).map((v) => [v.vers, v.pubtime])
 }
 
-/**
- * Publish time of each package, asking once per name, `width` requests at once.
- * The answers are kept in `releases`, by `kind:name`.
- */
-async function publishTimes(packages, lookup, width, releases) {
+/** Publish time of each package, asking once per name, `width` requests at once. */
+async function publishTimes(packages, lookup, width) {
   const times = new Map()
   const names = [...new Set(packages.filter((p) => !p.origin).map((p) => p.name))]
   const worker = async () => {
     for (let name = names.pop(); name !== undefined; name = names.pop()) {
-      const found = await lookup(name)
-      const byVersion = new Map(found)
-      for (const p of packages.filter((q) => !q.origin && q.name === name)) {
-        times.set(key(p), byVersion.get(p.version))
-        releases.set(`${p.kind}:${name}`, found)
-      }
+      const byVersion = new Map(await lookup(name))
+      for (const p of packages.filter((q) => !q.origin && q.name === name)) times.set(key(p), byVersion.get(p.version))
     }
   }
   await Promise.all(Array.from({ length: width }, worker))
@@ -178,16 +169,15 @@ async function main(args) {
   const root = pathToFileURL(fileURLToPath(new URL("..", import.meta.url)))
   const npm = await locked(root, NPM_LOCKS, npmPackages)
   const crates = await locked(root, CARGO_LOCKS, cratePackages)
-  const releases = new Map()
   const [npmAt, cratesAt] = await Promise.all([
-    publishTimes(npm, npmTimes, 8, releases),
+    publishTimes(npm, npmTimes, 8),
     // crates.io asks to be gone over gently: one request at a time.
-    publishTimes(crates, crateTimes, 1, releases),
+    publishTimes(crates, crateTimes, 1),
   ])
   const published = new Map([...npmAt, ...cratesAt])
   let young = 0
   for (const p of tooYoung([...npm, ...crates], published, cutoff)) {
-    const fixes = await securityFix(p, releases.get(`${p.kind}:${p.name}`), cutoff, askOsv)
+    const fixes = await securityFix(p, askOsv)
     if (fixes) console.log(`${key(p)}  security fix, ${fixes}`)
     else {
       console.log(`${key(p)}  ${p.at ?? "publish time unknown"}`)

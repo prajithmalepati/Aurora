@@ -1,7 +1,7 @@
 // node --test scripts/tests/release-age.test.mjs   (made-up data, no network)
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { cratePackages, indexPath, key, npmPackages, olderVersion, securityFix, tooYoung } from "../release-age.mjs"
+import { cratePackages, indexPath, key, npmPackages, securityFix, tooYoung } from "../release-age.mjs"
 
 const tgz = (name, version) => `https://registry.npmjs.org/${name}/-/${name.split("/").pop()}-${version}.tgz`
 const npmLock = (packages) => npmPackages(JSON.stringify({ packages: { "": { name: "app" }, ...packages } }))
@@ -77,41 +77,46 @@ test("young and undated packages are reported unless excepted", () => {
   assert.deepEqual(found.map(key), ["npm:young@1.0.0", "npm:undated@1.0.0", "npm:old@1.0.0 git+x"])
 })
 
-const cut = Date.parse("2026-01-03")
-const releases = [
-  ["1.0.0", "2025-12-01T00:00:00Z"],
-  ["1.1.0", "2025-12-02T00:00:00Z"],
-  ["1.1.5", "2025-12-03T00:00:00Z", true],
-  ["1.2.0-rc.1", "2025-12-04T00:00:00Z"],
-  ["1.2.0", "2026-01-09T00:00:00Z"],
-  ["2.0.0", "2025-12-05T00:00:00Z"],
-]
-const young = { kind: "crate", name: "a", version: "1.2.0", at: "2026-01-09T00:00:00Z" }
-/** An osv.dev that knows the advisories of each version. */
-const osv = (byVersion) => async ({ version }) => ({ vulns: byVersion[version] ?? [] })
-const hole = { id: "RUSTSEC-1" }
+const young = (version) => ({ kind: "crate", name: "a", version, at: "2026-01-09T00:00:00Z" })
+/** An advisory against one package that names the version fixing it. */
+const advisory = (fixed, { name = "a", ecosystem = "crates.io", ...rest } = {}) => ({
+  id: "RUSTSEC-1",
+  affected: [{ package: { name, ecosystem }, ranges: [{ events: [{ introduced: "0" }, { fixed }] }] }],
+  ...rest,
+})
+/** An osv.dev with these advisories for the package and these for each version. */
+const osv = (known, byVersion = {}) => async ({ version }) => ({ vulns: version ? (byVersion[version] ?? []) : known })
 
-test("the older version is the newest usable one of the same line", () => {
-  assert.equal(olderVersion("1.2.0", releases, cut), "1.1.0")
-  assert.equal(olderVersion("0.3.0", [["0.2.9", "2025-12-01T00:00:00Z"]], cut), undefined)
+test("exactly the fixed version passes, one release later does not", async () => {
+  const ask = osv([advisory("1.2.0")])
+  assert.equal(await securityFix(young("1.2.0"), ask), "RUSTSEC-1")
+  assert.equal(await securityFix(young("1.2.1"), ask), undefined)
 })
 
-test("a young version passes when it closes a hole", async () => {
-  assert.equal(await securityFix(young, releases, cut, osv({ "1.1.0": [hole] })), "RUSTSEC-1")
+test("advisories on a later page are read", async () => {
+  const ask = async ({ version, page_token }) =>
+    version ? {} : page_token ? { vulns: [advisory("1.2.0")] } : { next_page_token: "2" }
+  assert.equal(await securityFix(young("1.2.0"), ask), "RUSTSEC-1")
 })
 
-test("it fails when the hole stays, or there was none, or only a note", async () => {
-  const note = { id: "RUSTSEC-2", affected: [{ database_specific: { informational: "unmaintained" } }] }
-  for (const known of [
-    { "1.1.0": [hole], "1.2.0": [hole] },
-    {},
-    { "1.1.0": [note] },
-    { "1.1.0": [{ ...hole, withdrawn: "2025-12-30T00:00:00Z" }] },
-  ]) assert.equal(await securityFix(young, releases, cut, osv(known)), undefined)
+test("a fixed version with a hole of its own fails", async () => {
+  const ask = osv([advisory("1.2.0")], { "1.2.0": [advisory("1.3.0")] })
+  assert.equal(await securityFix(young("1.2.0"), ask), undefined)
+})
+
+test("another package or ecosystem, a withdrawn advisory or a note is no reason", async () => {
+  const note = advisory("1.2.0")
+  note.affected[0].database_specific = { informational: "unsound" }
+  for (const found of [
+    advisory("1.2.0", { name: "b" }),
+    advisory("1.2.0", { ecosystem: "npm" }),
+    advisory("1.2.0", { withdrawn: "2025-12-30T00:00:00Z" }),
+    note,
+  ]) assert.equal(await securityFix(young("1.2.0"), osv([found])), undefined)
 })
 
 test("it fails when osv.dev cannot be reached", async (t) => {
   t.mock.method(console, "error", () => {})
   const down = async () => { throw new Error("fetch failed") }
-  assert.equal(await securityFix(young, releases, cut, down), undefined)
+  assert.equal(await securityFix(young("1.2.0"), down), undefined)
 })
