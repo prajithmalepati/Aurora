@@ -12,7 +12,7 @@ function moveNowPlaying(e: KeyboardEvent): void {
   const open = nowPlayingKey(e, {
     open: useStage.getState().lifted,
     hasSong: usePlayerStore.getState().currentSong !== null,
-    covered: document.querySelector('[role="dialog"], [aria-label="Close queue panel"]') !== null,
+    covered: document.querySelector('[role="dialog"], [data-side-panel]') !== null,
   })
   if (open !== null) stage.lift(open)
 }

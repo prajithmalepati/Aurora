@@ -1,5 +1,4 @@
-import { createPortal } from "react-dom"
-import { chipClassName } from "@/components/filter/chipClass"
+import { SidePanel } from "@/components/ui/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
@@ -171,16 +170,9 @@ const SLEEP_MINUTES = [15, 30, 45, 60]
 // Remembered across panel open/close so the chosen chip stays highlighted
 let lastArmedMinutes: number | null = null
 
-// Chips borrow the SourceFilterChip look (App.tsx): accent tint + rim when active.
 function SleepChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`px-2.5 py-1 rounded-full border text-[13px] font-medium transition-colors duration-150 ${
-        active ? chipClassName("included") : `${chipClassName("neutral")} border-[var(--hair)]`
-      }`}
-    >
+    <button onClick={onClick} aria-pressed={active} className="chip">
       {label}
     </button>
   )
@@ -275,56 +267,24 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
     [reorderQueue]
   )
 
-  return createPortal(
-    <AnimatePresence>
-      {open && (
+  return (
+    <SidePanel
+      open={open}
+      onClose={onClose}
+      label="Queue"
+      closeLabel="Close queue panel"
+      head={
         <>
-          {/* Backdrop */}
-          <motion.div
-            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onClose}
-          />
-
-          {/* Panel */}
-          <motion.div
-            className="fixed right-0 top-0 bottom-0 z-50 w-[380px] max-w-[90vw] flex flex-col"
-            style={{
-              background: "var(--panel)",
-              boxShadow: "-8px 0 30px rgba(0,0,0,0.5)",
-              borderLeft: "1px solid var(--hair)",
-            }}
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", stiffness: 300, damping: 30 }}
-          >
-            {/* Header */}
-            <div
-              className="flex items-center justify-between px-5 py-4 flex-shrink-0"
-              style={{ borderBottom: "1px solid var(--hair)" }}
-            >
-              <div className="flex items-center gap-2">
-                <ListMusic className="h-4 w-4 text-[var(--text-2)]" strokeWidth={1.5} />
-                <h2 className="sec-title text-[var(--text)]">Queue</h2>
-                {queue.length > 0 && (
-                  <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-                    {queue.length} {queue.length === 1 ? "song" : "songs"}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={onClose}
-                className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-colors"
-                aria-label="Close queue panel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
+          <ListMusic className="h-4 w-4 text-[var(--text-2)]" strokeWidth={1.5} />
+          <h2 className="sec-title text-[var(--text)]">Queue</h2>
+          {queue.length > 0 && (
+            <span className="text-[13px] text-[var(--text-3)] tabular-nums">
+              {queue.length} {queue.length === 1 ? "song" : "songs"}
+            </span>
+          )}
+        </>
+      }
+    >
             <SleepTimerControl />
 
             {/* Scrollable content */}
@@ -350,10 +310,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                       </p>
                       <div
                         className="flex items-center gap-3 p-2 rounded-lg"
-                        style={{
-                          background: "linear-gradient(to right, rgba(94,234,212,0.08) 0%, transparent 60%)",
-                          border: "1px solid rgba(94,234,212,0.12)",
-                        }}
+                        style={{ background: "color-mix(in oklab, var(--night-key) 16%, transparent)" }}
                       >
                         <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
@@ -527,17 +484,13 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
               >
                 <button
                   onClick={clearQueue}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/8 transition-colors"
+                  className="btn-quiet btn-sm w-full justify-center hover:!text-[var(--danger)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Clear Queue
                 </button>
               </div>
             )}
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>,
-    document.body
+    </SidePanel>
   )
 }

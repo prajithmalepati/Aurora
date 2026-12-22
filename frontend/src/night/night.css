@@ -264,6 +264,10 @@
 .night-shuffle-all:active {
   transform: scale(0.965);
 }
+.night-ib[aria-expanded="true"] {
+  color: var(--night-lit);
+  background: rgb(255 255 255 / 0.12);
+}
 .night-ib:disabled,
 .night-pp:disabled {
   opacity: 0.4;

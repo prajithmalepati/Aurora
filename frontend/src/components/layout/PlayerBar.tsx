@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { PlayerSeek } from "@/components/player/PlayerSeek"
 import { QueuePanel } from "@/components/player/QueuePanel"
+import { usePanelStore } from "@/stores/panelStore"
 import { LyricsButton } from "@/components/lyrics/LyricsButton"
 import { useState, useEffect } from "react"
 import { registerSeek } from "@/lib/seekBridge"
@@ -255,7 +256,8 @@ export function PlayerBar() {
   const currentSong = usePlayerStore((state) => state.currentSong)
   const flat = useStage((state) => state.flat)
   const barRef = useBarGlass()
-  const [queueOpen, setQueueOpen] = useState(false)
+  const queueOpen = usePanelStore((state) => state.open === "queue")
+  const { toggle, close } = usePanelStore.getState()
 
   // Once currentSong is set it only returns to null when the queue is cleared
   const hasSong = currentSong !== null && isPlayable(currentSong)
@@ -280,7 +282,8 @@ export function PlayerBar() {
               <LyricsButton seekTo={seekTo} />
               <button
                 className="night-ib"
-                onClick={() => setQueueOpen(true)}
+                onClick={() => toggle("queue")}
+                aria-expanded={queueOpen}
                 disabled={!hasSong}
                 aria-label="Open queue"
               >
@@ -291,7 +294,7 @@ export function PlayerBar() {
           </>
         )}
       </footer>
-      <QueuePanel open={queueOpen} onClose={() => setQueueOpen(false)} />
+      <QueuePanel open={queueOpen} onClose={close} />
     </div>
   )
 }
