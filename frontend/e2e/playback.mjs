@@ -592,6 +592,7 @@ async function shortcuts({ page, lib }) {
 }
 
 const SCENARIOS = {
+  "panel-room": panelRoom,
   "shortcuts": shortcuts,
   "mix-header-still": mixHeaderStill,
   "long-list": longList,
