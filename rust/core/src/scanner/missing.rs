@@ -150,11 +150,13 @@ mod tests {
         let junk = dir.path().join("junk.wav");
         std::fs::write(&junk, b"not audio").unwrap();
         let ins = |path: &str, missing: Option<&str>| {
+            // as the scanner stores it: absolute, without the Windows verbatim prefix
             let path = std::fs::canonicalize(dir.path()).unwrap().join(path);
+            let path = crate::paths::strip_verbatim_prefix(&path.to_string_lossy());
             conn.execute(
                 "INSERT INTO songs (title, artist, file_path, created_at, updated_at, missing_since)
                  VALUES ('t', ?1, ?1, '', '', ?2)",
-                rusqlite::params![path.to_string_lossy(), missing],
+                rusqlite::params![path, missing],
             )
             .unwrap();
             conn.last_insert_rowid()

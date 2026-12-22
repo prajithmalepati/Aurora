@@ -158,7 +158,13 @@ async fn send_raw(app: &axum::Router, req: Request<Body>) -> (StatusCode, Vec<u8
     (status, body_bytes.to_vec())
 }
 
+/// An absolute path has a drive letter on Windows; the recorded answers have none.
+const DRIVE: &str = if cfg!(windows) { "C:" } else { "" };
+
 fn assert_body(name: &str, actual: &Value, golden: &Value) {
+    let actual: &Value = &serde_json::from_str(
+        &actual.to_string().replace(&format!("\"{DRIVE}/tmp/"), "\"/tmp/"),
+    ).unwrap();
     assert_eq!(actual, golden,
         "Golden mismatch for '{}':\n--- Expected ---\n{}\n--- Actual ---\n{}",
         name, serde_json::to_string_pretty(golden).unwrap(),
@@ -229,8 +235,10 @@ async fn golden_songs() {
     assert_eq!(s, 404); assert_body("songs_get_404", &b, &load_golden("songs_get_404"));
 
     // create_happy (creates song 4)
-    let (s, b) = send(&app, post_json("/api/songs",
-        r#"{"title":"Golden Test Song","artist":"Test Artist","album":"Test Album","duration":200,"file_path":"/tmp/golden_test.mp3"}"#)).await;
+    let (s, b) = send(&app, post_json("/api/songs", &serde_json::json!({
+        "title": "Golden Test Song", "artist": "Test Artist", "album": "Test Album", "duration": 200,
+        "file_path": format!("{DRIVE}/tmp/golden_test.mp3"),
+    }).to_string())).await;
     assert_eq!(s, 201);
     assert_body("songs_create_happy", &strip_ts(b), &load_golden("songs_create_happy"));
 
@@ -1264,7 +1272,7 @@ async fn golden_watcher() {
     // ── add real temp dir → ok ──
     let tmpdir = tempfile::tempdir().unwrap();
     let tmp_path = tmpdir.path().to_str().unwrap().to_string();
-    let (s, b) = send(&app, post_json("/api/watch", &format!(r#"{{"path":"{}"}}"#, tmp_path))).await;
+    let (s, b) = send(&app, post_json("/api/watch", &serde_json::json!({"path": tmp_path}).to_string())).await;
     assert_eq!(s, 200);
     assert_eq!(b["message"], "ok");
     let watch_id = b["data"]["id"].as_i64().unwrap();
@@ -1311,7 +1319,7 @@ async fn golden_scanner() {
     let wav_path = tmp.path().join("test.wav");
     std::fs::write(&wav_path, create_minimal_wav()).unwrap();
 
-    let (s, b) = send(&app, post_json("/api/scan", &format!(r#"{{"folder_path":"{}"}}"#, tmp.path().display()))).await;
+    let (s, b) = send(&app, post_json("/api/scan", &serde_json::json!({"folder_path": tmp.path()}).to_string())).await;
     assert_eq!(s, 200);
     assert!(b["data"]["imported"].as_i64().unwrap() >= 1);
     assert!(b["message"].as_str().unwrap().contains("Scan complete"));
@@ -1327,7 +1335,7 @@ async fn golden_scanner() {
     assert_eq!(test_song.unwrap()["source"], "local_scan");
 
     // ── re-scan same dir → skipped, not duplicated ──
-    let (s, b) = send(&app, post_json("/api/scan", &format!(r#"{{"folder_path":"{}"}}"#, tmp.path().display()))).await;
+    let (s, b) = send(&app, post_json("/api/scan", &serde_json::json!({"folder_path": tmp.path()}).to_string())).await;
     assert_eq!(s, 200);
     assert_eq!(b["data"]["imported"].as_i64().unwrap(), 0);
     assert!(b["data"]["skipped"].as_i64().unwrap() >= 1);
@@ -1342,7 +1350,7 @@ async fn golden_scanner() {
 
     // ── scan stream valid → 200 + text/event-stream ──
     let tmp2 = tempfile::tempdir().unwrap();
-    let (s, _) = send(&app, post_json("/api/scan/stream", &format!(r#"{{"folder_path":"{}"}}"#, tmp2.path().display()))).await;
+    let (s, _) = send(&app, post_json("/api/scan/stream", &serde_json::json!({"folder_path": tmp2.path()}).to_string())).await;
     assert_eq!(s, 200);
     // Note: SSE content-type is checked via headers, but our send() helper
     // only returns status + body. The test validates the endpoint doesn't 4xx/5xx.
@@ -1526,7 +1534,7 @@ async fn golden_watcher_auto_import() {
     let tmp_path = tmpdir.path().to_str().unwrap().to_string();
 
     // Add watched folder
-    let (s, b) = send(&app, post_json("/api/watch", &format!(r#"{{"path": "{}"}}"#, tmp_path))).await;
+    let (s, b) = send(&app, post_json("/api/watch", &serde_json::json!({"path": tmp_path}).to_string())).await;
     assert_eq!(s, 200, "add watched folder failed: {:?}", b);
     let watch_id = b["data"]["id"].as_i64().unwrap();
 

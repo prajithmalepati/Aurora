@@ -967,10 +967,12 @@ mod tests {
     }
 
     /// A db name so long that the backup is writable nowhere: the database
-    /// and its -wal fit in 255 bytes, the temporary backup name does not.
+    /// and its -wal fit, the temporary backup name does not. The limit is 255
+    /// bytes a name, and for SQLite on Windows 259 characters a path.
     fn v5_file_unbackupable(dir: &std::path::Path) -> std::path::PathBuf {
         let short = v5_file(dir);
-        let long = dir.join(format!("{}.db", "a".repeat(240)));
+        let len = if cfg!(windows) { 244 - dir.as_os_str().len() } else { 240 };
+        let long = dir.join(format!("{}.db", "a".repeat(len)));
         std::fs::rename(short, &long).unwrap();
         long
     }

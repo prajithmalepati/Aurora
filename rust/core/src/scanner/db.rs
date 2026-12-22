@@ -1368,7 +1368,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!((n, id2), (1, id));
-        assert!(path.ends_with("two/s.wav"), "{path}");
+        assert!(Path::new(&path).ends_with("two/s.wav"), "{path}");
         assert!(missing.is_none());
         let tags: i64 = conn.query_row("SELECT COUNT(*) FROM song_tags WHERE song_id=?1", [id], |r| r.get(0)).unwrap();
         assert_eq!(tags, 1);
@@ -1409,8 +1409,8 @@ mod tests {
         assert!(old_missing.is_some());
         let visible: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM songs WHERE missing_since IS NULL AND file_path LIKE '%two/s.wav'",
-                [],
+                "SELECT COUNT(*) FROM songs WHERE missing_since IS NULL AND id <> ?1 AND file_path LIKE '%s.wav'",
+                [old_id],
                 |r| r.get(0),
             )
             .unwrap();

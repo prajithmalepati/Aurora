@@ -1,36 +1,15 @@
 //! Integration tests for the `seed_test_db` binary.
 //!
-//! These tests build the binary with `cargo build` and then execute the resulting artifact directly.
+//! These tests execute the binary that cargo built for them.
 //! They validate safety checks (path validation, arg rejection) and the seeded fixture contract.
 //! A focused filter integration test verifies that `filter_songs` returns correct results
 //! against the seeded data, exercising the Q9 filter-engine edge cases.
 
 use std::process::Command;
 
-/// Helper: build the seed_test_db binary once and return the path to the artifact.
-fn cargo_bin() -> std::path::PathBuf {
-    // CARGO_MANIFEST_DIR = .../rust/server; workspace root = .../rust
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().expect("server must have parent dir (rust/)");
-
-    // Build the binary first (cached by cargo on subsequent runs)
-    let build = Command::new("cargo")
-        .args(["build", "-p", "aurora_server", "--bin", "seed_test_db"])
-        .current_dir(workspace_root)
-        .output()
-        .expect("failed to run cargo build");
-    assert!(build.status.success(), "cargo build failed: {}", String::from_utf8_lossy(&build.stderr));
-
-    // The binary is at rust/target/debug/seed_test_db
-    let bin_path = workspace_root.join("target/debug/seed_test_db");
-    assert!(bin_path.exists(), "binary not found at {}", bin_path.display());
-    bin_path
-}
-
 /// Run the seed_test_db binary with the given args and return (success, stdout, stderr).
 fn run_seed(args: &[&str]) -> (bool, String, String) {
-    let bin = cargo_bin();
-    let output = Command::new(&bin)
+    let output = Command::new(env!("CARGO_BIN_EXE_seed_test_db"))
         .args(args)
         .output()
         .expect("failed to execute seed_test_db");
