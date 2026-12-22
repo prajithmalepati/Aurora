@@ -22,6 +22,7 @@ function world(gpu = true) {
   const drawn: RoomFrame[] = []
   const seen: SceneFrame[] = []
   const heroLayers: number[] = []
+  const sharpLayers: number[] = []
   const thumbs: number[] = []
   const loaded: string[] = []
   let disposed = 0
@@ -37,6 +38,8 @@ function world(gpu = true) {
     thumbsDone: () => {},
     cover: (layer) => void heroLayers.push(layer),
     coversDone: () => {},
+    sharp: (layer) => void sharpLayers.push(layer),
+    sharpDone: () => {},
     floorPicture: (layer, from) => void floorPictures.push([layer, from]),
     floorDone: () => {},
     floorRow: (row, data) => void (floorRows[row] = Array.from(data)),
@@ -85,6 +88,7 @@ function world(gpu = true) {
     drawn,
     seen,
     heroLayers,
+    sharpLayers,
     floorPictures,
     floorRows,
     thumbs,
@@ -480,6 +484,22 @@ describe("Scene", () => {
       expect(least.s).toBeLessThan(wide.s)
     })
 
+    it("leave a wall where it is, in a low window and after the song page", async () => {
+      const w = world()
+      const view = () => (w.last().u.uView as number[]).map((v) => Math.round(v * 100) / 100 + 0)
+      await w.run(1)
+      expect(view()).toEqual([1, 0, 0])
+      w.scene.setTitleTop(300)
+      await w.run(1)
+      expect(view()).toEqual([1, 0, 0])
+      w.scene.lift(true)
+      await w.run(3)
+      expect(view()).not.toEqual([1, 0, 0])
+      w.scene.lift(false)
+      await w.run(3)
+      expect(view()).toEqual([1, 0, 0])
+    })
+
     it("walk back to where they stood", async () => {
       const w = await shelved()
       w.scene.lift(true)
@@ -608,6 +628,41 @@ describe("Scene", () => {
       w.scene.turnShelf(2)
       await w.run(0.05)
       expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+    })
+  })
+
+  describe("a wall of large covers", () => {
+    const layersOf = (f: RoomFrame) => Array.from({ length: f.count }, (_, i) => f.tiles[i * 8 + 5])
+    const wall = (w: ReturnType<typeof world>, size: number) =>
+      w.scene.setBoxes(covers.map((c, i) => ({ id: c.id, x: (i % 6) * (size + 20), y: Math.floor(i / 6) * (size + 20), size })))
+
+    it("is drawn from larger pictures once they are there", async () => {
+      const w = world()
+      wall(w, 200)
+      await w.run(3)
+      expect(w.sharpLayers.length).toBeGreaterThan(20)
+      expect(layersOf(w.last()).every((layer) => layer < 0)).toBe(true)
+      expect(new Set(layersOf(w.last())).size).toBe(w.last().count)
+    })
+
+    it("does not fetch them while it is scrolled", async () => {
+      const w = world()
+      wall(w, 200)
+      for (let y = 1; y < 60; y++) {
+        w.scene.setScroll(y)
+        await w.run(0.03)
+      }
+      expect(w.sharpLayers).toEqual([])
+      await w.run(1)
+      expect(w.sharpLayers.length).toBeGreaterThan(20)
+    })
+
+    it("keeps the small ones where they are enough", async () => {
+      const w = world()
+      wall(w, 120)
+      await w.run(2)
+      expect(w.sharpLayers).toEqual([])
+      expect(layersOf(w.last()).every((layer) => layer >= 0)).toBe(true)
     })
   })
 })

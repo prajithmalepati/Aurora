@@ -14,7 +14,7 @@ import {
   type RGB,
 } from "./palette"
 import { rgb } from "./ink"
-import { createRoom, HERO_LAYERS, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
+import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { Shelf, type ShelfSongs } from "./shelf"
 import { spring, step, type Spring } from "./spring"
@@ -216,6 +216,8 @@ const NO_ROOM: Room = {
   thumbsDone: () => {},
   cover: () => {},
   coversDone: () => {},
+  sharp: () => {},
+  sharpDone: () => {},
   floorPicture: () => {},
   floorDone: () => {},
   floorRow: () => {},
@@ -261,6 +263,8 @@ interface KeyLight {
 interface HeroLayer {
   n: number
   ok: boolean
+  /** its picture is there, its mipmaps are not */
+  fresh?: boolean
   at: number
   /** the light of the cover */
   tint: RGB
@@ -331,6 +335,11 @@ export class Scene {
   private heroes = new Map<string, HeroLayer>()
   /** a large picture came in and has no mipmaps yet */
   private heroNew = false
+  /** the larger pictures of the covers that are in sight on a wall, by their address */
+  private sharp = new Map<string, HeroLayer>()
+  private sharpNew = false
+  private sharpComing = 0
+  private scrolledAt = 0
   private waiting: Sleeve[] = []
   private loading = 0
   /** bumped when every picture has to be loaded again, so that late arrivals are dropped */
@@ -531,6 +540,7 @@ export class Scene {
         e.ty += y - this.scroll
       }
     }
+    if (y !== this.scroll) this.scrolledAt = this.host.now()
     this.scroll = y
     this.touch()
   }
@@ -789,11 +799,13 @@ export class Scene {
     this.capacity = count
     this.tiles = new Float32Array(count * 8)
     this.heroes.clear()
+    this.sharp.clear()
     const options: RoomOptions = {
       allowSoftware: this.allowSoftware,
       onRestore: () => {
         this.floor.reset()
         this.heroes.clear()
+        this.sharp.clear()
         this.loadAll()
         this.wake()
       },
@@ -866,24 +878,49 @@ export class Scene {
     return true
   }
 
+  /** The layer kept for a cover; when none is left, the one longest out of use is given to it. */
+  private layerFor(held: Map<string, HeroLayer>, most: number, key: string): HeroLayer {
+    let n = held.size
+    if (n >= most) {
+      const [old, layer] = [...held].sort((a, b) => a[1].at - b[1].at)[0]
+      held.delete(old)
+      n = layer.n
+    }
+    const layer: HeroLayer = { n, ok: false, at: this.host.now(), tint: PLACEHOLDER_PALETTE.c1 }
+    held.set(key, layer)
+    return layer
+  }
+
   /** The Now Playing layer of a cover, or -1 while its picture is on the way. */
   private hero(cover: SceneCover): number {
-    const id = cover.id
-    const held = this.heroes.get(id)
+    const held = this.heroes.get(cover.id)
     if (held) {
       held.at = this.host.now()
       return held.ok ? held.n : -1
     }
-    let n = this.heroes.size
-    if (n >= HERO_LAYERS) {
-      const [old, layer] = [...this.heroes].sort((a, b) => a[1].at - b[1].at)[0]
-      this.heroes.delete(old)
-      n = layer.n
-    }
-    const layer: HeroLayer = { n, ok: false, at: this.host.now(), tint: PLACEHOLDER_PALETTE.c1 }
-    this.heroes.set(id, layer)
-    void this.loadHero(cover, layer)
+    void this.loadHero(cover, this.layerFor(this.heroes, HERO_LAYERS, cover.id))
     return -1
+  }
+
+  /** The layer to draw a cover on the wall from: its small picture until the larger one is there. */
+  private tileLayer(e: Sleeve, fetch: boolean): number {
+    const url = e.cover.heroUrl
+    const held = url && this.sharp.get(url)
+    if (held) held.at = this.host.now()
+    else if (url && fetch) void this.loadSharp(e.cover, url)
+    return held && held.ok ? -1 - held.n : e.i
+  }
+
+  private async loadSharp(cover: SceneCover, url: string): Promise<void> {
+    const layer = this.layerFor(this.sharp, SHARP_LAYERS, url)
+    this.sharpComing++
+    const image = await this.host.loadCover(url).catch(() => null)
+    this.sharpComing--
+    if (this.sharp.get(url) === layer && image) {
+      this.room.sharp(layer.n, this.host.picture(SHARP_SIZE, image, cover))
+      layer.fresh = this.sharpNew = true
+    }
+    this.wake()
   }
 
   private async loadHero(cover: SceneCover, layer: HeroLayer): Promise<void> {
@@ -1053,6 +1090,11 @@ export class Scene {
     let moving = false
     const top = this.scroll - 80
     const bottom = this.scroll + this.height + 80
+    const large: Sleeve[] = []
+    const draw = (e: Sleeve, glow: number, seed: number) => {
+      if (e.z * Math.min(this.dpr || 1, 1.5) > 160) large.push(e)
+      this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), this.tileLayer(e, false), glow, seed], n++ * 8)
+    }
     for (const e of this.sleeves) {
       const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
       const w = e.k
@@ -1090,14 +1132,19 @@ export class Scene {
       }
       if (e.v < 0.01 || !e.ready || e === this.hover || e === current || e.i >= this.room.layers || this.flying(e.cover)) continue
       if (e.y + e.z < top || e.y > bottom) continue
-      this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, 0, ((e.i * 37) % 100) / 100], n++ * 8)
+      draw(e, 0, ((e.i * 37) % 100) / 100)
     }
     // the current cover and the one under the pointer are drawn last, on top
     for (const e of new Set([current, this.hover])) {
       if (e && e.v > 0.01 && e.ready && e.i < this.room.layers && !this.flying(e.cover)) {
         const glow = e === current ? 0.35 + 0.65 * this.power.v : 0
-        this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, glow, 0.5], n++ * 8)
+        draw(e, glow, 0.5)
       }
+    }
+    // larger pictures are fetched for what someone stops at, not for all that passes by
+    if (this.gpu && large.length <= SHARP_LAYERS && large.some((e) => e.cover.heroUrl && !this.sharp.has(e.cover.heroUrl))) {
+      if (this.host.now() - this.scrolledAt < 120) moving = true
+      else for (const e of large) this.tileLayer(e, true)
     }
     return [n, moving]
   }
@@ -1125,10 +1172,12 @@ export class Scene {
     if (this.clear === null || this.now.v < 0.02) this.clear = clear
     this.clear = Math.abs(clear - this.clear) < 0.3 ? clear : lerp(this.clear, clear, glide)
     const fit = clamp((this.clear - HEADROOM) / size, 0.2, 1)
-    const w = smooth(0, 1, this.land.v) * (1 - smooth(0, 1, this.now.v))
+    // the room for the words belongs to the song page alone: a wall of covers stays where it is
+    const open = smooth(0, 1, this.now.v)
+    const w = smooth(0, 1, this.land.v) * (1 - open)
     // scrolled past, the horizon waits just above the window, and the water below it goes on
     const foot = Math.max(-0.03 * H, stands.foot - this.rolledUp)
-    return { size, from, k: lerp(fit, stands.size / size, w), to: [lerp(from[0], stands.x, w), lerp(this.clear, foot, w)], w: place.whole ? 0 : w }
+    return { size, from, k: lerp(lerp(1, fit, open), stands.size / size, w), to: [lerp(from[0], stands.x, w), lerp(lerp(from[1], this.clear, open), foot, w)], w: place.whole ? 0 : w }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1388,6 +1437,16 @@ export class Scene {
     if (this.heroNew) {
       this.room.coversDone()
       this.heroNew = false
+    }
+    // one pass over all of them, so once for all that are on their way
+    if (this.sharpNew && !this.sharpComing) {
+      this.room.sharpDone()
+      this.sharpNew = false
+      for (const layer of this.sharp.values()) {
+        if (layer.fresh) layer.ok = true
+        layer.fresh = false
+      }
+      moving = true
     }
     // what gets its mipmaps now is drawn in the next frame
     if (this.mip()) moving = true

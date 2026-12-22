@@ -95,7 +95,7 @@ void main(){
   vec2 w=c+l; gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
   vA=aurLight(w)*uAur*.8+uAmb; vP=l;vHalf=sz*sc*.5;vW=w;vUV=l/(sz*sc)+.5;vEx=aEx;vZ=gl_Position.w; }`
 export const FS_TILE = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod,uEnd; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr,uSharp; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod,uEnd; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
 ${NOISE}${LIGHT}${CORNER}
 void main(){
@@ -103,7 +103,7 @@ void main(){
   float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; vec2 at=gl_FragCoord.xy/uDpr;
   // the ground lies down below the horizon; the wall passes out of sight under the header, and the sky stays
   a*=uFog<9e4?(1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62))*(1.-smoothstep(0.,72.,uRes.y-at.y-uEnd)):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
-  vec3 t=texture(uArr,vec3(clamp(vUV,0.,1.),vEx.y)).rgb; t*=t; vec3 L=vA+keyLight(vW);
+  vec2 uv=clamp(vUV,0.,1.),dx=dFdx(vUV),dy=dFdy(vUV); vec3 t=(vEx.y<0.?textureGrad(uSharp,vec3(uv,-vEx.y-1.),dx,dy):textureGrad(uArr,vec3(uv,vEx.y),dx,dy)).rgb; t*=t; vec3 L=vA+keyLight(vW);
   if(uRing>=0.) L+=ringAt(vW)*(uKeyC[1]*1.1+.25);
   if(uTorch>.01){ vec2 dc=vW-uCur; L+=uTorch*exp(-dot(dc,dc)/42000.)*.6; }
   L=mix(L,vec3(1.04),vEx.z); vec3 col=t*L;

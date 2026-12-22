@@ -41,7 +41,7 @@ export interface RoomFrame {
   /** advance the aurora picture this frame */
   sky: boolean
   env: Uint8Array
-  /** eight floats per tile: x, y, size, lift, visibility, layer, glow, seed */
+  /** eight floats per tile: x, y, size, lift, visibility, layer (sharp ones count down from -1), glow, seed */
   tiles: Float32Array
   count: number
   tilt: [number, number]
@@ -72,6 +72,9 @@ export interface Room {
   /** a 440×440 picture for one of the Now Playing layers */
   cover(layer: number, source: HTMLCanvasElement): void
   coversDone(): void
+  /** a 320×320 picture for a cover on the wall that is shown larger than its small one */
+  sharp(layer: number, source: HTMLCanvasElement): void
+  sharpDone(): void
   /** take the picture of a wall layer into a layer of the floor, which keeps it */
   floorPicture(floorLayer: number, wallLayer: number): void
   floorDone(): void
@@ -89,6 +92,9 @@ export interface RoomOptions {
 
 /** the song page stands up nine, a page's own shelf ten, and those may be changing */
 export const HERO_LAYERS = 24
+/** as many covers as a wall shows at once, unless it is so large that they are small in it */
+export const SHARP_LAYERS = 48
+export const SHARP_SIZE = 320
 
 const SKY_MIN = 480
 const SKY_MAX = 1280
@@ -183,6 +189,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   }
   const thumbs = arr(144, layers)
   const hi = arr(440, HERO_LAYERS)
+  const sharp = arr(SHARP_SIZE, SHARP_LAYERS)
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic")
   const sharpAslant = (t: WebGLTexture) => {
     if (!aniso) return
@@ -190,6 +197,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8)
   }
   sharpAslant(thumbs)
+  sharpAslant(sharp)
   let floor = floors.get(gl)
   if (!floor) {
     floor = arr(144, FLOOR_LAYERS)
@@ -258,7 +266,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   const free = () => {
     for (const d of made) d()
   }
-  return { HDR, programs, thumbs, hi, floor, reader, noise, env, wall, ground, empty, target, drop, free }
+  return { HDR, programs, thumbs, hi, sharp, floor, reader, noise, env, wall, ground, empty, target, drop, free }
 }
 
 export function createRoom(
@@ -371,7 +379,7 @@ export function createRoom(
 
   function draw(f: RoomFrame) {
     if (lost || !T) return
-    const { programs: p, noise, env, empty, wall, ground, thumbs, floor, hi } = res
+    const { programs: p, noise, env, empty, wall, ground, thumbs, floor, hi, sharp } = res
     const R = [canvas.width, canvas.height]
     const np = f.u.uNP
     const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3, uSkyLod: Math.log2(T.a.w / SKY_MIN) }
@@ -409,7 +417,10 @@ export function createRoom(
       gl.bindVertexArray(wall.vao)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
-      set(p.tile, { uCopy: [0, 0], uFade: f.wallFade, uFog: 1e5 })
+      gl.activeTexture(gl.TEXTURE4)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, sharp)
+      gl.activeTexture(gl.TEXTURE0)
+      set(p.tile, { uCopy: [0, 0], uFade: f.wallFade, uFog: 1e5, uSharp: 4 })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
     }
     if (f.fieldFade > 0.003) {
@@ -487,6 +498,12 @@ export function createRoom(
     },
     coversDone: () => {
       if (!lost) mip(res.hi)
+    },
+    sharp: (layer, source) => {
+      if (!lost) put(res.sharp, layer, source)
+    },
+    sharpDone: () => {
+      if (!lost) mip(res.sharp)
     },
     floorPicture: (floorLayer, wallLayer) => {
       if (lost || wallLayer >= layers) return
