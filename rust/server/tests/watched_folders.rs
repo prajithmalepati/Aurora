@@ -445,6 +445,22 @@ async fn an_old_folder_that_is_still_there_changes_nothing() {
 }
 
 #[tokio::test]
+async fn an_old_place_that_cannot_be_asked_about_does_not_hold_the_songs_back() {
+    let (app, state) = app();
+    let root = library(&["disk/Rock/a.wav"]);
+    let id = watch(&app, &root.path().join("disk").join("Rock")).await;
+    import(&app, &root.path().join("disk").join("Rock")).await;
+    rename(root.path(), "disk", "new");
+    // a file where a folder of the path was: not "gone" on every system, as with a share that no longer answers
+    std::fs::write(root.path().join("disk"), "").unwrap();
+
+    let moved = move_to(&app, id, &root.path().join("new").join("Rock")).await;
+
+    assert_eq!(moved["moved"], 1);
+    expect_paths(&rows_of(&state, "SELECT file_path FROM songs").await, &[root.path().join("new").join("Rock").join("a.wav")]);
+}
+
+#[tokio::test]
 async fn an_unknown_folder_and_a_new_place_that_is_not_there_are_not_found() {
     let (app, state) = app();
     let root = library(&["Rock/a.wav", "file.wav"]);

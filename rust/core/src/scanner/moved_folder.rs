@@ -40,8 +40,8 @@ struct Change {
 /// files are looked at first; then one transaction writes what was found.
 pub fn move_watched_folder(conn: &Connection, id: i64, new_root: &str) -> Result<Moved, MoveError> {
     let old_root = watched_path(conn, id)?.ok_or(MoveError::UnknownFolder)?;
-    // a folder that cannot be asked about is not gone
-    if !is_gone(&old_root) {
+    // an old place that cannot be asked about, like a share that was replaced, is no reason to refuse
+    if matches!(Path::new(&old_root).try_exists(), Ok(true)) {
         return Err(MoveError::StillThere);
     }
     let songs = song_changes(conn, &old_root, new_root)?;
@@ -51,11 +51,6 @@ pub fn move_watched_folder(conn: &Connection, id: i64, new_root: &str) -> Result
 
 fn watched_path(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT folder_path FROM watched_folders WHERE id = ?1", [id], |r| r.get(0)).optional()
-}
-
-fn is_gone(path: &str) -> bool {
-    let path = Path::new(path);
-    path.is_absolute() && matches!(path.try_exists(), Ok(false))
 }
 
 /// The same place below `root` as `below`, which is separated by '/'.
@@ -72,9 +67,6 @@ fn stored_below(root: &str, path: &Path) -> Option<String> {
 fn song_changes(conn: &Connection, old_root: &str, new_root: &str) -> rusqlite::Result<Vec<Change>> {
     let mut changes = Vec::new();
     for song in queries::songs_below(conn, old_root)? {
-        if !is_gone(&song.file_path) {
-            continue;
-        }
         let file = place(new_root, &song.below);
         // the scan passes links by, so a row must not point at one
         let Ok(meta) = std::fs::symlink_metadata(&file) else { continue };
