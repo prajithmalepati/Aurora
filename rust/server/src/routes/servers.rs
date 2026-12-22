@@ -11,7 +11,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post, put};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ pub fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/servers", get(list).post(add))
         .route("/api/servers/test", post(test))
-        .route("/api/servers/{id}", delete(remove))
+        .route("/api/servers/{id}", put(change).delete(remove))
         .route("/api/servers/{id}/sync", post(sync))
         .route("/api/servers/{id}/cover/{cover_id}", get(cover))
 }
@@ -70,7 +70,7 @@ pub(super) async fn client_for(state: &AppState, id: i64) -> Result<Client, Resp
         .servers
         .get(&id.to_string())
         .filter(|s| s.base_url == server.base_url)
-        .ok_or_else(|| problem(StatusCode::CONFLICT, "Its sign-in is gone: remove this server and add it again"))?;
+        .ok_or_else(|| problem(StatusCode::CONFLICT, "Enter the sign-in for this server again"))?;
     let cred = if secret.api_key {
         Credential::ApiKey(secret.secret.clone())
     } else {
@@ -99,12 +99,15 @@ fn filled(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.is_empty())
 }
 
+#[allow(clippy::result_large_err)]
+fn read_form(body: Form) -> Result<SignIn, Response> {
+    body.map(|Json(form)| form)
+        .map_err(|_| envelope::bad_request("The request body is not what this expects").into_response())
+}
+
 /// Check the form and sign in. Returns the client, the sign-in and what the
 /// server says it is.
-async fn sign_in(body: Form) -> Result<(Client, Credential, ServerInfo, Option<String>), Response> {
-    let Ok(Json(form)) = body else {
-        return Err(envelope::bad_request("The request body is not what this expects").into_response());
-    };
+async fn sign_in(form: SignIn) -> Result<(Client, Credential, ServerInfo, Option<String>), Response> {
     let cred = match (filled(form.username), filled(form.password), filled(form.api_key)) {
         (Some(username), Some(password), None) => Credential::Password { username, password },
         (None, None, Some(key)) => Credential::ApiKey(key),
@@ -127,7 +130,11 @@ async fn sign_in(body: Form) -> Result<(Client, Credential, ServerInfo, Option<S
 
 /// POST /api/servers/test — sign in without keeping anything.
 async fn test(body: Form) -> Response {
-    match sign_in(body).await {
+    let form = match read_form(body) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    match sign_in(form).await {
         Ok((client, _, info, _)) => envelope::ok(
             json!({
                 "url": client.base_url(),
@@ -166,7 +173,11 @@ fn name_for(given: Option<String>, base_url: &str) -> String {
 
 /// POST /api/servers — sign in, then keep the server and its sign-in.
 async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
-    let (client, cred, info, name) = match sign_in(body).await {
+    let form = match read_form(body) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let (client, cred, info, name) = match sign_in(form).await {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -175,10 +186,6 @@ async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
         Err(resp) => return resp,
     };
     let url = client.base_url().to_string();
-    let secret = match &cred {
-        Credential::Password { password, .. } => (false, password.clone()),
-        Credential::ApiKey(key) => (true, key.clone()),
-    };
     // Held over both writes, so nothing sees a server without its sign-in.
     let conn = state.conn.lock().await;
     match servers::exists(&conn, &url, cred.username()) {
@@ -189,16 +196,100 @@ async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
     let Ok(id) = servers::insert(&conn, &info.kind, &name_for(name, &url), &url, cred.username()) else {
         return broken();
     };
-    let saved = secrets::update(&secrets::path_for(&db_path), |s| {
-        let secret = ServerSecret { base_url: url.clone(), api_key: secret.0, secret: secret.1 };
-        s.servers.insert(id.to_string(), secret);
-    });
-    if saved.is_err() {
+    if save_sign_in(&db_path, id, &url, &cred).is_err() {
         let _ = servers::delete(&conn, id);
         return problem(StatusCode::INTERNAL_SERVER_ERROR, "The sign-in could not be saved");
     }
     match servers::get(&conn, id) {
         Ok(Some(server)) => envelope::ok(shown(&server, Some(&db_path)), "ok").into_response(),
+        _ => broken(),
+    }
+}
+
+fn save_sign_in(db_path: &std::path::Path, id: i64, url: &str, cred: &Credential) -> std::io::Result<()> {
+    let (api_key, secret) = match cred {
+        Credential::Password { password, .. } => (false, password.clone()),
+        Credential::ApiKey(key) => (true, key.clone()),
+    };
+    secrets::update(&secrets::path_for(db_path), |s| {
+        let entry = ServerSecret { base_url: url.to_string(), api_key, secret };
+        s.servers.insert(id.to_string(), entry);
+    })
+}
+
+/// PUT /api/servers/{id} — the add form again, keeping the songs and what hangs
+/// on them. With neither password nor key only the name changes.
+async fn change(State(state): State<Arc<AppState>>, Path(id): Path<i64>, body: Form) -> Response {
+    let mut form = match read_form(body) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    // Also keeps a sync from starting with half of the change.
+    let Some(_claim) = Claim::take(&db_path, id) else {
+        return envelope::conflict("This server is syncing").into_response();
+    };
+    let old = match servers::get(&*state.conn.lock().await, id) {
+        Ok(Some(s)) => s,
+        Ok(None) => return envelope::not_found("Server not found").into_response(),
+        Err(_) => return broken(),
+    };
+    form.password = filled(form.password);
+    form.api_key = filled(form.api_key);
+    if form.password.is_none() && form.api_key.is_none() {
+        return rename(&state, old, form).await;
+    }
+    let (client, cred, info, name) = match sign_in(form).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let url = client.base_url().to_string();
+    let name = filled(name.map(|n| n.trim().to_string())).unwrap_or_else(|| old.name.clone());
+
+    let conn = state.conn.lock().await;
+    let Ok(all) = servers::list(&conn) else { return broken() };
+    if all.iter().any(|s| s.id != id && s.base_url == url && s.username == cred.username()) {
+        return envelope::conflict("Another server already has this address and user name").into_response();
+    }
+    let name = name_for(Some(name), &url);
+    if servers::update(&conn, id, &info.kind, &name, &url, cred.username()).is_err() {
+        return broken();
+    }
+    if save_sign_in(&db_path, id, &url, &cred).is_err() {
+        let restored = servers::update(&conn, id, &old.kind, &old.name, &old.base_url, &old.username);
+        if restored.is_err() {
+            return broken();
+        }
+        return problem(StatusCode::INTERNAL_SERVER_ERROR, "The sign-in could not be saved");
+    }
+    let server = servers::get(&conn, id);
+    drop(conn);
+    if url != old.base_url {
+        // Cover ids mean something else on another server.
+        let _ = tokio::fs::remove_dir_all(cover_dir(&db_path, id)).await;
+    }
+    match server {
+        Ok(Some(s)) => envelope::ok(shown(&s, None), "ok").into_response(),
+        _ => broken(),
+    }
+}
+
+async fn rename(state: &AppState, old: servers::Server, form: SignIn) -> Response {
+    let same_address = Address::parse(&form.url).is_ok_and(|a| a.as_str() == old.base_url);
+    if !same_address || form.username.unwrap_or_default() != old.username {
+        let detail = "Enter the password or API key to change the address or user name";
+        return envelope::bad_request(detail).into_response();
+    }
+    let name = name_for(form.name.or(Some(old.name)), &old.base_url);
+    let conn = state.conn.lock().await;
+    if servers::update(&conn, old.id, &old.kind, &name, &old.base_url, &old.username).is_err() {
+        return broken();
+    }
+    match servers::get(&conn, old.id) {
+        Ok(Some(s)) => envelope::ok(shown(&s, None), "ok").into_response(),
         _ => broken(),
     }
 }

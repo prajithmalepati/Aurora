@@ -254,6 +254,7 @@ async fn the_write_routes_have_the_usual_guards() {
     let writes = [
         ("POST", "/api/servers"),
         ("POST", "/api/servers/test"),
+        ("PUT", "/api/servers/1"),
         ("POST", "/api/servers/1/sync"),
         ("DELETE", "/api/servers/1?confirm=true"),
     ];
@@ -268,4 +269,178 @@ async fn the_write_routes_have_the_usual_guards() {
     }
     let listed = send(&with_token, request("GET", "/api/servers", "")).await;
     assert_eq!(listed.status, StatusCode::UNAUTHORIZED);
+}
+
+// ── Changing a server ────────────────────────────────────────────────
+
+const NEW_PASSWORD: &str = "pw-CHANGED-31";
+
+/// Everything logged by this test binary.
+struct Capture(std::sync::Mutex<Vec<String>>);
+
+impl log::Log for Capture {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        // wiremock logs what it receives; only Aurora's side matters.
+        if !r.target().starts_with("wiremock") {
+            self.0.lock().unwrap().push(r.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
+static CAPTURE: Capture = Capture(std::sync::Mutex::new(Vec::new()));
+
+async fn put(app: &axum::Router, id: i64, body: Value) -> Answer {
+    send(app, request("PUT", &format!("/api/servers/{id}"), body.to_string())).await
+}
+
+/// Server 1 of the fixture with a tag and a playlist entry on its song.
+async fn tagged_fixture() -> Fixture {
+    let f = fixture().await;
+    f.state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO tags (name, created_at) VALUES ('t', 'x');
+             INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
+             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');",
+        )
+        .unwrap();
+    f
+}
+
+/// The row, what hangs on its songs, and the sign-in file.
+async fn snapshot(f: &Fixture) -> (Value, i64, String) {
+    let row = get(&f.app, "/api/servers").await.json()["data"].clone();
+    let kept = f
+        .state
+        .conn
+        .lock()
+        .await
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM songs WHERE id = 1) * 100
+                  + (SELECT COUNT(*) FROM song_tags) * 10 + (SELECT COUNT(*) FROM playlist_songs)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    (row, kept, std::fs::read_to_string(f.dir.path().join("secrets.json")).unwrap())
+}
+
+#[tokio::test]
+async fn a_new_password_and_address_keep_the_songs_and_leak_nowhere() {
+    let _ = log::set_logger(&CAPTURE);
+    log::set_max_level(log::LevelFilter::Trace);
+    let f = tagged_fixture().await;
+    let moved = MockServer::start().await;
+    answering("ping", ok(json!({})), &moved).await;
+    let cache = f.dir.path().join("cache/server-covers/1");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let body = json!({"url": moved.uri(), "username": "demo2", "password": NEW_PASSWORD, "name": "Moved"});
+    let a = put(&f.app, 1, body).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    let (row, kept, stored) = snapshot(&f).await;
+    assert_eq!(row[0]["id"], 1);
+    assert_eq!((&row[0]["name"], &row[0]["username"]), (&json!("Moved"), &json!("demo2")));
+    assert_eq!(row[0]["base_url"], moved.uri());
+    assert_eq!(kept, 111, "song, tag and playlist entry stay");
+    let store = secrets::load(&secrets::path_for(f.state.db_path.as_deref().unwrap()));
+    assert_eq!((store.servers["1"].secret.as_str(), &store.servers["1"].base_url), (NEW_PASSWORD, &moved.uri()));
+    assert!(!stored.contains(PASSWORD));
+    assert!(!cache.exists(), "covers of the old address are dropped");
+    for secret in [PASSWORD, NEW_PASSWORD] {
+        assert!(!a.text().contains(secret) && !row.to_string().contains(secret));
+        assert!(!database_bytes(f.dir.path()).contains(secret));
+    }
+    let tokens: Vec<String> = moved
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .flat_map(|r| r.url.query_pairs().filter(|(k, _)| k == "t").map(|(_, v)| v.into_owned()).collect::<Vec<_>>())
+        .collect();
+    assert!(!tokens.is_empty());
+    for line in CAPTURE.0.lock().unwrap().iter() {
+        for secret in tokens.iter().map(String::as_str).chain([NEW_PASSWORD]) {
+            assert!(!line.contains(secret), "secret in log line: {line}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_be_made_changes_nothing() {
+    let f = tagged_fixture().await;
+    let url = f.server.uri();
+    let before = snapshot(&f).await;
+    let new = |u: &str| json!({"url": u, "username": "demo", "password": NEW_PASSWORD});
+
+    // The server refuses the new sign-in.
+    answering("ping", ok(json!({"status": "failed", "error": {"code": 40}})), &f.server).await;
+    let a = put(&f.app, 1, new(&url)).await;
+    assert_eq!((a.status, &a.json()["code"]), (StatusCode::BAD_REQUEST, &json!("wrong_credentials")));
+    assert!(!a.text().contains(NEW_PASSWORD));
+    assert_eq!(snapshot(&f).await, before);
+
+    f.server.reset().await;
+    answering("ping", ok(json!({})), &f.server).await;
+    assert_eq!(put(&f.app, 9, new(&url)).await.status, StatusCode::NOT_FOUND);
+
+    // Another server already has this address and user name.
+    let other = MockServer::start().await;
+    answering("ping", ok(json!({})), &other).await;
+    let added = post(&f.app, "/api/servers", json!({"url": other.uri(), "username": "demo", "password": "x"})).await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text());
+    let before = snapshot(&f).await;
+    assert_eq!(put(&f.app, 1, new(&other.uri())).await.status, StatusCode::CONFLICT);
+    assert_eq!(snapshot(&f).await, before);
+
+    let claim = aurora_server::server_sync::Claim::take(f.state.db_path.as_deref().unwrap(), 1).unwrap();
+    assert_eq!(put(&f.app, 1, new(&url)).await.status, StatusCode::CONFLICT);
+    drop(claim);
+    assert_eq!(snapshot(&f).await, before);
+
+    let a = send(&f.app, request("PUT", "/api/servers/1", format!("\"{NEW_PASSWORD}\""))).await;
+    assert_eq!(a.status, StatusCode::BAD_REQUEST);
+    assert!(!a.text().contains(NEW_PASSWORD));
+}
+
+#[tokio::test]
+async fn the_row_goes_back_when_the_sign_in_cannot_be_saved() {
+    let f = tagged_fixture().await;
+    let moved = MockServer::start().await;
+    answering("ping", ok(json!({})), &moved).await;
+    let row = get(&f.app, "/api/servers").await.json()["data"].clone();
+    std::fs::write(f.dir.path().join("secrets.json"), "{ not json").unwrap();
+    let a = put(&f.app, 1, json!({"url": moved.uri(), "username": "u2", "password": NEW_PASSWORD, "name": "n"})).await;
+    assert_eq!(a.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", a.text());
+    assert!(!a.text().contains(NEW_PASSWORD));
+    assert_eq!(get(&f.app, "/api/servers").await.json()["data"], row);
+}
+
+#[tokio::test]
+async fn without_a_password_or_key_only_the_name_changes() {
+    let f = tagged_fixture().await;
+    let url = f.server.uri();
+    let before = snapshot(&f).await;
+    for body in [
+        json!({"url": "http://192.0.2.1", "username": "demo", "name": "n"}),
+        json!({"url": url, "username": "someone", "name": "n"}),
+        json!({"url": url, "name": "n"}),
+    ] {
+        assert_eq!(put(&f.app, 1, body.clone()).await.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(snapshot(&f).await, before);
+
+    let a = put(&f.app, 1, json!({"url": format!("{url}/"), "username": "demo", "name": "Cellar", "password": ""})).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+    assert_eq!(a.json()["data"]["name"], "Cellar");
+    let after = snapshot(&f).await;
+    assert_eq!((after.1, &after.2), (before.1, &before.2));
+    assert!(f.server.received_requests().await.unwrap().is_empty(), "no sign-in for a rename");
 }

@@ -79,6 +79,15 @@ fn server(r: &Row) -> rusqlite::Result<Server> {
     })
 }
 
+/// Change what a server is; its id and songs stay.
+pub fn update(conn: &Connection, id: i64, kind: &str, name: &str, base_url: &str, username: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE servers SET kind = ?2, name = ?3, base_url = ?4, username = ?5 WHERE id = ?1",
+        params![id, kind, name, base_url, username],
+    )?;
+    Ok(())
+}
+
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Server>> {
     Ok(conn.query_row(&format!("{SELECT} WHERE id = ?1"), [id], server).optional()?)
 }

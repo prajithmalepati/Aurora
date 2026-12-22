@@ -148,6 +148,7 @@ dependencies = [
  "dirs",
  "http-body-util",
  "image",
+ "log",
  "md-5",
  "notify",
  "notify-debouncer-mini",
