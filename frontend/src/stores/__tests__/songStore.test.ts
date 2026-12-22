@@ -358,3 +358,22 @@ describe("songStore search", () => {
     expect(asked().get("sort")).toBe("created_at")
   })
 })
+
+describe("takeInNewSongs", () => {
+  it("reloads as many songs as are shown, without a loading state", async () => {
+    const { useSongStore } = await import("@/stores/songStore")
+    const shown = Array.from({ length: 250 }, (_, i) => makeSong(i))
+    useSongStore.setState({ songs: shown, loading: false, totalCount: 250, lastSearch: "a", sortField: "title", sortOrder: "asc" })
+    const loading: boolean[] = []
+    const off = useSongStore.subscribe((s) => loading.push(s.loading))
+    vi.mocked(api.get).mockReset().mockResolvedValue({ data: [...shown, makeSong(999)], meta: { total: 400 } })
+
+    await useSongStore.getState().takeInNewSongs()
+    off()
+
+    expect(api.get).toHaveBeenCalledWith("/songs?limit=250&offset=0&sort=title&order=asc&search=a")
+    expect(loading).not.toContain(true)
+    expect(useSongStore.getState()).toMatchObject({ totalCount: 400, hasMore: true })
+    expect(useSongStore.getState().songs).toHaveLength(251)
+  })
+})

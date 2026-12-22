@@ -22,6 +22,7 @@ import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialo
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
+import { ImportStatus } from "@/components/scanner/ImportStatus"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useState } from "react"
@@ -268,6 +269,8 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           </div>
           )}
         </div>
+
+        <ImportStatus />
 
         {/* Footer actions */}
         <div className="px-3 pb-4 pt-2 space-y-0.5 shrink-0">
