@@ -69,7 +69,7 @@ function announce(result: ScanResult) {
   const parts: string[] = []
   if (result.imported) parts.push(`${result.imported} new`)
   if (result.replaced) parts.push(`${result.replaced} upgraded`)
-  if (result.playlists_created) parts.push(`${result.playlists_created} playlists`)
+  if (result.playlists_created) parts.push(result.playlists_created === 1 ? "1 playlist" : `${result.playlists_created} playlists`)
   toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
   const failed = result.errors.length
   if (failed) toast.error(`${failed} ${failed === 1 ? "file" : "files"} could not be read`)
