@@ -385,7 +385,8 @@ async function mix(ctx) {
 
   await pick("E2eRock")
   check("mix: picking a genre narrows the wall", (await count()).startsWith("3 songs"), await count())
-  await page.getByRole("button", { name: "Play", exact: true }).click()
+  // the view's Play: a queue restored from the scenario before gives the player bar a Play of its own
+  await page.locator("[data-scroll-main]").getByRole("button", { name: "Play", exact: true }).click()
   await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.title.startsWith("e2e mix"))
   let now = await playing()
   check("mix: Play queues the picked songs", now.queue.join() === "e2e mix 1,e2e mix 2,e2e mix 3" && now.isPlaying, now.queue.join())
