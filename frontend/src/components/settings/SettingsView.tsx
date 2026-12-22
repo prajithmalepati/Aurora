@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useRef } from "react"
 import { ChevronDown, Search, X } from "lucide-react"
 import { MOD } from "@/lib/shortcuts"
+import { toast } from "@/lib/toast"
 import { GROUPS, useSettingsPage, type GroupId } from "@/stores/settingsPageStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useApp } from "./groups/useApp"
@@ -10,7 +11,7 @@ import { useFolders } from "./groups/useFolders"
 import { useLook } from "./groups/useLook"
 import { useLyrics } from "./groups/useLyrics"
 import { usePlayback } from "./groups/usePlayback"
-import { findSettings } from "./setting"
+import { findSettings, resetAll } from "./setting"
 import { SettingRow } from "./SettingRow"
 import "./settings.css"
 
@@ -31,21 +32,29 @@ function Group({ id, settings }: { id: GroupId; settings: DrawnSetting[] }) {
   const { name, line } = GROUPS.find((g) => g.id === id)!
   const mine = settings.filter((s) => s.group === id)
   const rest = mine.filter((s) => s.more)
+  const changed = mine.filter((s) => s.reset).length
+
+  const reset = () => {
+    const undo = resetAll(mine)
+    toast(`${name} is as it came`, { duration: 8000, action: { label: "Undo", onClick: undo } })
+  }
   return (
     <section key={id} className="set-group" aria-labelledby="set-group-name">
-      <h2 id="set-group-name">{name}</h2>
+      {/* the group at the left says it to the eye */}
+      <h2 id="set-group-name" className="sr-only">{name}</h2>
       <p>{line}</p>
       <Rows settings={mine.filter((s) => !s.more)} />
       {rest.length > 0 && (
         <>
           <button type="button" className="set-more" aria-expanded={open} onClick={() => toggle(id)}>
-            <ChevronDown className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            <ChevronDown className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
             {open ? "Less" : "More"}
             {!open && <span>{rest.map((s) => s.name).slice(0, 3).join(", ")}{rest.length > 3 && "…"}</span>}
           </button>
           {open && <div className="set-rest"><Rows settings={rest} /></div>}
         </>
       )}
+      {changed > 1 && <button type="button" className="btn-sec btn-sm set-all" onClick={reset}>Reset all in {name}</button>}
     </section>
   )
 }
@@ -96,7 +105,7 @@ export function SettingsView() {
           }}
         />
         {query ? (
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X className="h-4 w-4" /></button>
+          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X className="h-[18px] w-[18px]" /></button>
         ) : (
           <kbd>{MOD} ,</kbd>
         )}

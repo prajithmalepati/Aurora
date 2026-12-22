@@ -189,7 +189,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
             : step ? <Action onClick={() => stops.current.get(id)?.abort()}>Stop</Action>
             : <Action onClick={() => void lookNow(id, path)}>Look now</Action>}
           <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${nameOf(path)}`} title="Remove" onClick={() => void remove(folder)}>
-            <X className="h-4 w-4" strokeWidth={1.75} />
+            <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
         </>
       ),

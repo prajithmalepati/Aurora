@@ -71,7 +71,7 @@ export function useConnections(): DrawnSetting[] {
         control: (
           <>
             <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
-              <X className="h-4 w-4" strokeWidth={1.75} />
+              <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </button>
             <Switch label={name} on={a.enabled} onChange={(on) => void toggleAddon(a.id, on)} />
           </>
