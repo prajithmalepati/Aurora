@@ -5,11 +5,13 @@
 //! `import_scanned_songs`: main import logic with dedup, format-tier replace,
 //!   playlist handling, single commit.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::{extract_metadata, format_tier, ScannedMetadata};
@@ -246,11 +248,21 @@ enum Read {
     Failed(&'static str),
 }
 
+/// How many files are read at the same time.
+fn scan_workers() -> usize {
+    #[cfg(test)]
+    if let Some(n) = std::env::var("SCAN_TEST_WORKERS").ok().and_then(|v| v.parse().ok()) {
+        return n;
+    }
+    std::thread::available_parallelism().map_or(1, usize::from).min(8)
+}
+
 fn read_file(guard: &mut ReadGuard, file_path: &Path) -> Read {
     let read = guard.read(file_path, || {
         #[cfg(test)]
         super::crash_guard::tests::die_here(file_path);
-        extract_metadata(&file_path.to_string_lossy())
+        // A panic over one broken file must not take the scan with it.
+        std::panic::catch_unwind(|| extract_metadata(&file_path.to_string_lossy())).ok().flatten()
     });
     match read {
         Some(Some(m)) => Read::Song(Box::new(m)),
@@ -319,9 +331,9 @@ const SCAN_BATCH_SIZE: usize = 50;
 /// `cancel_token`: if set, checked before each file — allows cancellation.
 /// `progress_cb`: if set, called with progress events for SSE streaming.
 ///
-/// Writes are committed in batches of `SCAN_BATCH_SIZE` files (and on cancel),
-/// so the write lock is held only briefly; metadata extraction happens outside
-/// any open transaction. If a batch fails, earlier batches stay committed, the
+/// Files are read several at a time and written in walk order, committed in
+/// batches of `SCAN_BATCH_SIZE` files (and on cancel), so the write lock is held
+/// only briefly; metadata extraction happens outside any open transaction. If a batch fails, earlier batches stay committed, the
 /// failing batch is rolled back and the error is returned.
 ///
 /// Returns a detailed summary.
@@ -360,88 +372,128 @@ pub fn import_scanned_songs_opts(
     let now = chrono_now();
     let scan_prefix = super::missing::folder_prefix(folder_path);
 
-    // Extraction (waveform, art, colours) is the slow part and happens with no
-    // write lock held; each batch of files is then written in one short
-    // transaction so other writers only ever wait for a batch, not the scan.
-    let mut done = 0usize;
+    // Reading (waveform, art, colours) is the slow part: workers do it, with no
+    // write lock held. This thread writes what they read, in walk order, in one
+    // short transaction per batch.
+    let mut done = 0usize; // files handed out
+    let mut written = 0usize;
     let mut cancelled_early = false;
-    let mut guard = ReadGuard::begin(scanning_dir());
-    for chunk in audio_files.chunks(SCAN_BATCH_SIZE) {
-        let mut extracted: Vec<Read> = Vec::with_capacity(chunk.len());
-        for file_path in chunk {
-            if cancel_token.is_some_and(|t| t.load(Ordering::Relaxed)) {
-                cancelled_early = true;
-                break;
-            }
-            let file_name = file_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-            if let Some(cb) = progress_cb {
-                cb(ScanProgress::Progress {
-                    done,
-                    total: total_files,
-                    current: file_name,
-                });
-            }
-            done += 1;
-            extracted.push(match unchanged(conn, file_path)? {
-                Some(_) => Read::Unchanged,
-                None => read_file(&mut guard, file_path),
-            });
-        }
-
-        if !extracted.is_empty() {
-            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            for (file_path, read) in chunk.iter().zip(extracted) {
-                result.scanned += 1;
-                let read = match read {
-                    Read::Unchanged => match unchanged(conn, file_path)? {
-                        Some(row) => {
-                            keep_unchanged(conn, row, &mut result, &mut playlist_song_ids)?;
-                            continue;
-                        }
-                        // Its row went to another file earlier in this scan.
-                        None => read_file(&mut guard, file_path),
-                    },
-                    read => read,
-                };
-                let metadata = match read {
-                    Read::Song(m) => m,
-                    Read::Failed(error) => {
-                        result.errors.push(ScanError {
-                            file: file_path.to_string_lossy().to_string(),
-                            error: error.to_string(),
-                        });
-                        continue;
-                    }
-                    Read::Unchanged => continue,
-                };
-                let touched_before = result.songs.len() + result.replaced_songs.len();
-                import_one(
-                    conn,
-                    &metadata,
-                    &now,
-                    &scan_prefix,
-                    &mut result,
-                    &mut playlist_song_ids,
-                )?;
-                if import_genre_as_tags
-                    && result.songs.len() + result.replaced_songs.len() > touched_before
-                {
-                    let genre = metadata.genre.as_deref().map(str::trim).unwrap_or("");
-                    if let (false, Some(&song_id)) = (genre.is_empty(), playlist_song_ids.last()) {
-                        crate::db::queries::assign_tags(conn, song_id, &[genre.to_string()])?;
+    std::thread::scope(|scope| -> Result<()> {
+        // Both channels end with this closure, which is what ends the workers.
+        let (job_tx, job_rx) = mpsc::channel::<usize>();
+        let (read_tx, read_rx) = mpsc::channel::<(usize, Read)>();
+        let job_rx = Arc::new(Mutex::new(job_rx));
+        let workers = scan_workers();
+        for _ in 0..workers {
+            let (job_rx, read_tx, files) = (job_rx.clone(), read_tx.clone(), &audio_files);
+            scope.spawn(move || {
+                let mut guard = None;
+                loop {
+                    let job = job_rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(i) = job else { break };
+                    let guard = guard.get_or_insert_with(|| ReadGuard::begin(scanning_dir()));
+                    if read_tx.send((i, read_file(guard, &files[i]))).is_err() {
+                        break;
                     }
                 }
+            });
+        }
+        drop(read_tx);
+
+        // Files `written..done`, None while a worker has them.
+        let mut pending: VecDeque<Option<Read>> = VecDeque::new();
+        let mut in_flight = 0;
+        let mut own_guard = None;
+        loop {
+            while in_flight < workers && done < total_files && pending.len() < 2 * SCAN_BATCH_SIZE {
+                if cancelled_early || cancel_token.is_some_and(|t| t.load(Ordering::Relaxed)) {
+                    cancelled_early = true;
+                    break;
+                }
+                let file_path = &audio_files[done];
+                if let Some(cb) = progress_cb {
+                    let current = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    cb(ScanProgress::Progress {
+                        done,
+                        total: total_files,
+                        current: current.to_string(),
+                    });
+                }
+                if unchanged(conn, file_path)?.is_some() {
+                    pending.push_back(Some(Read::Unchanged));
+                } else {
+                    job_tx.send(done)?;
+                    pending.push_back(None);
+                    in_flight += 1;
+                }
+                done += 1;
             }
-            tx.commit()?;
+
+            let ready = pending.iter().take_while(|r| r.is_some()).count();
+            let last = in_flight == 0 && (cancelled_early || done == total_files);
+            if ready >= SCAN_BATCH_SIZE || (last && ready > 0) {
+                let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+                for read in pending.drain(..ready.min(SCAN_BATCH_SIZE)).flatten() {
+                    let file_path = &audio_files[written];
+                    written += 1;
+                    result.scanned += 1;
+                    let read = match read {
+                        Read::Unchanged => match unchanged(conn, file_path)? {
+                            Some(row) => {
+                                keep_unchanged(conn, row, &mut result, &mut playlist_song_ids)?;
+                                continue;
+                            }
+                            // Its row went to another file earlier in this scan.
+                            None => read_file(
+                                own_guard.get_or_insert_with(|| ReadGuard::begin(scanning_dir())),
+                                file_path,
+                            ),
+                        },
+                        read => read,
+                    };
+                    let metadata = match read {
+                        Read::Song(m) => m,
+                        Read::Failed(error) => {
+                            result.errors.push(ScanError {
+                                file: file_path.to_string_lossy().to_string(),
+                                error: error.to_string(),
+                            });
+                            continue;
+                        }
+                        Read::Unchanged => continue,
+                    };
+                    let touched_before = result.songs.len() + result.replaced_songs.len();
+                    import_one(
+                        conn,
+                        &metadata,
+                        &now,
+                        &scan_prefix,
+                        &mut result,
+                        &mut playlist_song_ids,
+                    )?;
+                    if import_genre_as_tags
+                        && result.songs.len() + result.replaced_songs.len() > touched_before
+                    {
+                        let genre = metadata.genre.as_deref().map(str::trim).unwrap_or("");
+                        if let (false, Some(&song_id)) = (genre.is_empty(), playlist_song_ids.last()) {
+                            crate::db::queries::assign_tags(conn, song_id, &[genre.to_string()])?;
+                        }
+                    }
+                }
+                tx.commit()?;
+                continue;
+            }
+            if in_flight == 0 {
+                if last {
+                    return Ok(());
+                }
+                continue;
+            }
+            let (i, read) = read_rx.recv().context("a scan worker stopped")?;
+            pending[i - written] = Some(read);
+            in_flight -= 1;
         }
-        if cancelled_early {
-            break;
-        }
-    }
+    })?;
 
     // Files that vanished from this folder are flagged, not deleted.
     let cancelled = cancelled_early || cancel_token.is_some_and(|t| t.load(Ordering::Relaxed));
@@ -1655,6 +1707,82 @@ mod tests {
         assert_eq!(songs, 1, "order {order:?}");
         assert_eq!(result.replaced, 1);
         assert_eq!(ids_in_playlist(&conn, "P"), vec![id]);
+    }
+    /// `n` files of different lengths, the first read being the longest, so
+    /// that they are not finished in the order they are started.
+    fn uneven_library(n: usize) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for i in 0..n {
+            std::fs::write(root.path().join(format!("{i:03}.wav")), create_minimal_wav()).unwrap();
+        }
+        let order = walk_audio_files(root.path().to_str().unwrap()).unwrap();
+        for (i, path) in order.iter().enumerate() {
+            let mut wav = create_minimal_wav();
+            let data = if i % 7 == 0 { 40 * 88_200 } else { 2 * (i + 1) * 100 };
+            wav.truncate(44);
+            wav[4..8].copy_from_slice(&(36 + data as u32).to_le_bytes());
+            wav[40..44].copy_from_slice(&(data as u32).to_le_bytes());
+            wav.resize(44 + data, 0);
+            std::fs::write(path, wav).unwrap();
+        }
+        root
+    }
+
+    fn paths_by_id(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT file_path FROM songs ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn in_walk_order(folder: &str) -> Vec<String> {
+        walk_audio_files(folder)
+            .unwrap()
+            .iter()
+            .map(|p| crate::scanner::stored_path(p))
+            .collect()
+    }
+
+    #[test]
+    fn ids_playlist_and_progress_follow_the_walk() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = uneven_library(2 * SCAN_BATCH_SIZE + 9);
+        let folder = root.path().to_str().unwrap();
+        let done = std::cell::RefCell::new(Vec::new());
+        let progress = |event: ScanProgress| {
+            if let ScanProgress::Progress { done: n, .. } = event {
+                done.borrow_mut().push(n);
+            }
+        };
+
+        import_scanned_songs(&conn, folder, Some("P"), None, Some(&progress)).unwrap();
+
+        assert_eq!(paths_by_id(&conn), in_walk_order(folder));
+        let ids: Vec<i64> = (1..=109).collect();
+        assert_eq!(ids_in_playlist(&conn, "P"), ids);
+        assert_eq!(*done.borrow(), (0..109).collect::<Vec<usize>>());
+    }
+
+    #[test]
+    fn cancel_in_the_middle_keeps_what_was_started_and_no_more() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = uneven_library(30);
+        let folder = root.path().to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+        let progress = |event: ScanProgress| {
+            if matches!(event, ScanProgress::Progress { done: 2, .. }) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        };
+
+        let result =
+            import_scanned_songs(&conn, folder, Some("P"), Some(&cancel), Some(&progress)).unwrap();
+
+        assert_eq!((result.scanned, result.imported), (3, 3));
+        assert_eq!(paths_by_id(&conn), in_walk_order(folder)[..3]);
+        assert_eq!(ids_in_playlist(&conn, "P"), [1, 2, 3]);
     }
 }
 

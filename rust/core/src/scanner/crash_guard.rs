@@ -19,9 +19,14 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock};
 use std::time::UNIX_EPOCH;
 
 const MAX_STRIKES: u32 = 2;
+
+/// Held shared while a file is read, and alone for a file with a strike: if the
+/// process dies then, the blame cannot fall on a bystander a second time.
+static IN_FLIGHT: RwLock<()> = RwLock::new(());
 
 pub(crate) fn scanning_dir() -> PathBuf {
     crate::paths::DATA_DIR.join("cache").join("scanning")
@@ -95,6 +100,9 @@ impl ReadGuard {
         if strikes.is_some_and(|(count, of)| count >= MAX_STRIKES && of == stamp) {
             return None;
         }
+        let suspect = strikes.is_some_and(|(_, of)| of == stamp);
+        let _alone = suspect.then(|| IN_FLIGHT.write().unwrap_or_else(PoisonError::into_inner));
+        let _shared = (!suspect).then(|| IN_FLIGHT.read().unwrap_or_else(PoisonError::into_inner));
         let _ = note(marker, stamp, name);
         let value = read();
         let _ = marker.set_len(0);
