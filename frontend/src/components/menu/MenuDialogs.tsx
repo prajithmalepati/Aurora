@@ -48,7 +48,7 @@ async function answer(q: Question) {
       let deleted = 0
       for (const song of q.songs) {
         try {
-          await useSongStore.getState().deleteSong(song.id)
+          await useSongStore.getState().deleteSong(song.id, { quiet: q.songs.length > 1 })
           deleted++
         } catch {
           toast.error(`Failed to delete "${song.title}"`)

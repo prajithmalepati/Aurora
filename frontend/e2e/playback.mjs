@@ -750,11 +750,12 @@ async function rightClick({ page, lib }) {
   await page.getByRole("menuitem", { name: "Tags" }).click()
   const field = page.getByPlaceholder("Find or add a tag")
   const tags = [`e2eone${Date.now()}`, `e2etwo${Date.now()}`]
+  // typed without waiting for the first to be saved
   for (const tag of tags) {
     await field.fill(tag)
     await page.keyboard.press("Enter")
-    await page.getByRole("menuitemcheckbox", { name: tag, checked: true }).waitFor()
   }
+  for (const tag of tags) await page.getByRole("menuitemcheckbox", { name: tag, checked: true }).waitFor()
   const tagged = (await apiCall("GET", "/songs?limit=1000")).data
     .filter((s) => tags.every((t) => s.tags.includes(t))).map((s) => s.id).sort((x, y) => x - y)
   check("right-click: two tags added to two selected songs",

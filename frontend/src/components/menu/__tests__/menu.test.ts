@@ -18,7 +18,7 @@ describe("itemsFor", () => {
       ["Add to playlist", "Tags"],
       ["Go to album", "Go to artist", "Show folder"],
       ["Edit details", "Trim"],
-      ["Remove from this playlist", "Delete"],
+      ["Remove from this playlist", "Delete from library"],
     ])
   })
 
@@ -29,14 +29,14 @@ describe("itemsFor", () => {
 
   it("works on several songs and says how many", () => {
     const several: Target = { ...one, count: 3, trim: () => {} }
-    expect(labels(several)).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Delete"]])
+    expect(labels(several)).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Delete from library"]])
     expect(headingFor(several)).toBe("3 songs")
     expect(headingFor(one)).toBeNull()
   })
 
   it("takes a waiting song from the queue, and not the one playing", () => {
     const queued: Target = { kind: "queue", music, index: 2, current: false }
-    expect(labels(queued).at(-1)).toEqual(["Remove from the queue", "Delete"])
+    expect(labels(queued).at(-1)).toEqual(["Remove from the queue", "Delete from library"])
     expect(labels(queued)[0]).toEqual(["Play", "Play next"])
     expect(labels({ ...queued, current: true }).flat()).not.toContain("Remove from the queue")
   })

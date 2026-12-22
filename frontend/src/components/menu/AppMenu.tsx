@@ -2,7 +2,7 @@
    focus back when it closes. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ListEnd, ListPlus, ListStart, ListMusic, Play, Tag, type LucideIcon } from "lucide-react"
+import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Tag, type LucideIcon } from "lucide-react"
 import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
 import { headingFor, itemsFor } from "./items"
@@ -180,6 +180,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
                     {Icon && <Icon size={16} strokeWidth={1.75} />}
                   </span>
                   {item.label}
+                  {item.submenu && <ChevronRight className="app-menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />}
                 </button>
               )
             })}

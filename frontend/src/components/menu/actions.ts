@@ -228,6 +228,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
     case "delete":
+    case "deleteSongs":
       return remove(t)
   }
 }

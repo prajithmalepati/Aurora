@@ -109,16 +109,15 @@ export function TagList({ target }: { target: MusicTarget }) {
   const tags = useTagStore((s) => s.tags)
   const [songs, setSongs] = useState<Song[] | null>(null)
   const [search, setSearch] = useState("")
-  const busy = useRef(false)
+  /** The songs as the last change left them. Changes wait here for each other, and the first for the songs. */
+  const latest = useRef<Promise<Song[]>>(Promise.resolve([]))
 
   useEffect(() => {
     let stale = false
     void useTagStore.getState().fetchTags()
     // as the server has them now: a list on screen can be behind
-    target.music
-      .load()
-      .then((list) => byIds(list.map((s) => s.id)))
-      .then((list) => !stale && setSongs(list), failed)
+    latest.current = target.music.load().then((list) => byIds(list.map((s) => s.id)))
+    latest.current.then((list) => !stale && setSongs(list), failed)
     return () => {
       stale = true
     }
@@ -132,11 +131,12 @@ export function TagList({ target }: { target: MusicTarget }) {
   }
 
   const set = (name: string, on: boolean) => {
-    if (!songs || busy.current) return
-    busy.current = true
-    void setTag(songs, name, on)
-      .then(setSongs, failed)
-      .finally(() => (busy.current = false))
+    const before = latest.current
+    latest.current = before.then((list) => setTag(list, name, on))
+    latest.current.then(setSongs, (e) => {
+      failed(e)
+      latest.current = before
+    })
   }
 
   return (
@@ -146,7 +146,7 @@ export function TagList({ target }: { target: MusicTarget }) {
         onChange={setSearch}
         placeholder="Find or add a tag"
         onEnter={() => {
-          if (!wanted || !songs) return
+          if (!wanted) return
           set(wanted, true)
           setSearch("")
         }}
@@ -164,7 +164,7 @@ export function TagList({ target }: { target: MusicTarget }) {
               tabIndex={-1}
               data-item=""
               className="menu-item"
-              onClick={() => set(t.name, checked !== "true")}
+              onClick={() => songs && set(t.name, checked !== "true")}
             >
               <span className="app-menu-icon" aria-hidden="true">
                 {checked === "true" && <Check size={16} strokeWidth={1.75} />}

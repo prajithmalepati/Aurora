@@ -53,6 +53,7 @@ export type ItemId =
   | "removeFromPlaylist"
   | "removeFromQueue"
   | "delete"
+  | "deleteSongs"
   | "reset"
 
 export interface Item {

@@ -58,6 +58,10 @@
   place-items: center;
   color: var(--text-2);
 }
+.app-menu-chevron {
+  margin-left: auto;
+  color: var(--text-3);
+}
 .app-menu-name {
   flex: 1;
   min-width: 0;
