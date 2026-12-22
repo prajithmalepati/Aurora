@@ -1,5 +1,5 @@
-/* The shaders of the approved prototype, byte for byte. One scene: a small aurora picture, the ground and covers, a
-   half-size copy for blur, then the glass on top. Do not tune them here without tuning the look. */
+/* The shaders of the approved prototype; do not tune them without tuning the look. One scene: a small aurora picture, the ground and covers, a
+   half-size copy for blur, then the glass on top. */
 export const NOISE = `
 uniform sampler2D uNoise;
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return textureLod(uNoise,(i+f+.5)/256.,0.).r;}
@@ -40,7 +40,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uHaze;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l).rgb;}
 ${NOISE}${LIGHT}${CAM}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -54,7 +54,7 @@ void main(){
     if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; col+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars;}
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
     vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
-    float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uNP>.001) col=mix(col,vec3(.0060,.0075,.0135)+uHor+sky(vec2(gl_FragCoord.x/uRes.x,-up/.62+.02),3.)*uAur*.62,1.-fog);
+    float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+sky(vec2(gl_FragCoord.x/uRes.x,-up/.62+.02),3.)*uAur*.62,(1.-fog)*uHaze);
   }
   o=vec4(col,1); }`
 export const VS_FULL = `#version 300 es

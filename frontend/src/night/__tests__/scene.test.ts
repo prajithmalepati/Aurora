@@ -221,6 +221,20 @@ describe("Scene", () => {
     expect(front.x).toBeCloseTo(720, 0)
   })
 
+  it("lays no haze on the ground until the camera has tilted", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(1)
+    w.scene.lift(true)
+    await w.run(2)
+    w.scene.lift(false)
+    await w.run(3)
+    const nearlyFlat = w.drawn.filter((f) => f.u.uNP <= 0.02)
+    expect(nearlyFlat.length).toBeGreaterThan(10)
+    expect(nearlyFlat.every((f) => f.u.uHaze === 0)).toBe(true)
+    expect(w.drawn.filter((f) => f.u.uNP > 0.3).every((f) => f.u.uHaze === 1)).toBe(true)
+  })
+
   it("keeps up with four fast skips without running out of picture layers", async () => {
     const w = world()
     w.scene.setPlaying(true)

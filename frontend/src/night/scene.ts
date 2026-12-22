@@ -1024,6 +1024,8 @@ export class Scene {
         uO: O,
         uNP: np,
         uStars: 0.8,
+        // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
+        uHaze: smooth(0.02, 0.3, np),
       },
       sky: !(this.tickN++ & 1),
       env: this.envWindow,
