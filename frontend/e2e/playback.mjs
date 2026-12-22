@@ -2,7 +2,7 @@
 // Usage: node e2e/playback.mjs [scenario ...]   (no args = all)
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
-  sample, maxSeekBySong, readState, sleep, apiCall,
+  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN,
 } from "./harness.mjs"
 
 const failures = []
@@ -212,7 +212,41 @@ async function sleepEndOfTrack(ctx) {
   check("sleep end-of-track: timer cleared", await page.evaluate(() => window.__auroraTest.player.getState().sleepTimer === null))
 }
 
+/** A song from an add-on has no file, but it plays: the player bar must show it and obey. */
+async function addonBar(ctx) {
+  const { page, lib } = ctx
+  const local = lib.get("len_20s.flac")
+  const song = {
+    ...local, id: 987654321, title: "From an add-on", source: "addon:org.example.catalog", file_path: null,
+    file_format: "flac",
+  }
+  const resolve = `**/api/songs/${song.id}/resolve`
+  const url = `${API}/api/songs/${local.id}/stream${TOKEN ? `?token=${TOKEN}` : ""}`
+  await page.route(resolve, (route) => route.fulfill({
+    headers: { "Access-Control-Allow-Origin": "*" },
+    json: { data: { type: "stream", url }, meta: {}, message: "ok" },
+  }))
+  await setRepeat(page, "none")
+  await setCrossfade(page, 0)
+  await playQueue(page, [song, local])
+  await sleep(2500)
+  const playing = await readState(page)
+  check("add-on song: plays", playing.songId === song.id && playing.seek > 0.5, JSON.stringify(playing))
+  check("add-on song: its title is in the bar",
+    (await page.getByText(song.title, { exact: true }).filter({ visible: true }).count()) === 1)
+  check("add-on song: the bar does not say nothing is playing",
+    (await page.getByText("Nothing playing").filter({ visible: true }).count()) === 0)
+  for (const [role, name] of [["button", "Previous"], ["button", "Next"], ["slider", "Seek"], ["button", "Open queue"]]) {
+    check(`add-on song: ${name} works`, await page.getByRole(role, { name, exact: true }).first().isEnabled())
+  }
+  await page.getByRole("button", { name: "Pause", exact: true }).first().click({ timeout: 2000 }).catch(() => {})
+  await sleep(300)
+  check("add-on song: Pause pauses it", (await readState(page)).isPlaying === false)
+  await page.unroute(resolve)
+}
+
 const SCENARIOS = {
+  "addon-bar": addonBar,
   "sleep-end-of-track": sleepEndOfTrack,
   "eq-volume": eqVolume,
   "listen-0": (ctx) => listenCount(ctx, 0),

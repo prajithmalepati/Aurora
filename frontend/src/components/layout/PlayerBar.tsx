@@ -101,7 +101,7 @@ export function PlayerBar() {
   // isIdle = no song ever selected (initial app load only).
   // Once currentSong is set it never returns to null, so this only fires once.
   const isIdle = currentSong === null
-  const hasSong = currentSong !== null && currentSong.file_path !== null
+  const hasSong = currentSong !== null && isPlayable(currentSong)
 
   const volumePct = Math.min(100, volume * 100)
 
