@@ -423,32 +423,6 @@ input[type="text"]:focus-visible {
   pointer-events: none;
 }
 
-/* PlayerBar top edge glow fade */
-.aurora-keyline-top {
-  position: relative;
-  /* Dim the Loud-tier outer halo so the emergent AlbumArt atmosphere
-     reads as the bar's primary mood. Backlight scalars are untouched. */
-  --aurora-button-glow-rest: 14px;
-  --aurora-button-glow-hover: 18px;
-}
-.aurora-keyline-top::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(
-    to right,
-    transparent 0%,
-    rgba(94, 234, 212, 0.14) 20%,
-    rgba(134, 239, 172, 0.14) 50%,
-    rgba(167, 139, 250, 0.14) 80%,
-    transparent 100%
-  );
-  pointer-events: none;
-}
-
 /* ============================================================
    BACKGROUND ATMOSPHERE — image bleed + radial + noise overlay
    ============================================================ */
@@ -467,52 +441,6 @@ input[type="text"]:focus-visible {
   background-repeat: no-repeat;
   opacity: 0.19;
   filter: saturate(0.9) contrast(1.05);
-}
-
-/* Radial veil keeps edges OLED-black while letting the aurora
-   breathe through the centre. */
-.aurora-bg-veil {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(
-      ellipse 120% 80% at 50% 55%,
-      rgba(0, 0, 0, 0.45) 0%,
-      rgba(0, 0, 0, 0.74) 55%,
-      rgba(0, 0, 0, 0.90) 100%
-    );
-}
-
-.aurora-atmosphere {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(
-      ellipse 900px 700px at 8% -10%,
-      rgba(94, 234, 212, 0.05) 0%,
-      rgba(134, 239, 172, 0.025) 30%,
-      transparent 60%
-    ),
-    radial-gradient(
-      ellipse 700px 500px at 100% 100%,
-      rgba(167, 139, 250, 0.035) 0%,
-      transparent 55%
-    );
-}
-
-.aurora-noise {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0.035;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
-  background-size: 200px 200px;
 }
 
 /* ============================================================
@@ -627,14 +555,6 @@ input[type="text"]:focus-visible {
     0 3px 12px rgba(0, 0, 0, 0.44);
 }
 
-/* Primary variant (player bar) gets a stronger glow */
-.glass-play-btn--primary:not(:disabled):hover {
-  box-shadow:
-    inset 0 0 0 1px var(--aurora-rim-bright),
-    0 0 28px 4px color-mix(in oklch, var(--aurora-accent-interactive-glow) 70%, transparent),
-    0 3px 12px rgba(0, 0, 0, 0.44);
-}
-
 /* icon */
 .glass-play-btn__icon {
   position: relative;
@@ -643,13 +563,6 @@ input[type="text"]:focus-visible {
   place-items: center;
   color: var(--aurora-text);
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
-}
-
-/* press — scoped to primary so the row variant's translate centering is
-   never overridden (that override caused the row button to teleport). */
-.glass-play-btn--primary:active:not(:disabled) {
-  transform: scale(0.94);
-  transition-duration: 110ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -762,236 +675,6 @@ input[type="text"]:focus-visible {
 .aurora-range:disabled {
   opacity: 0.40;
   cursor: not-allowed;
-}
-
-/* ============================================================
-   AURORA SEEK BAR (S9) — split hitbox / layered visuals.
-   24px hit area via an invisible native range input on top;
-   4px visual track behind it. Fill is a song-color gradient
-   with a comet-head glow at the playhead. Hover growth is
-   transform-only (scaleY), continuous motion is a linear
-   width transition smoothing the 4Hz store ticks.
-   ============================================================ */
-
-.scrub {
-  --seek-pct: 0%;
-  position: relative;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  contain: layout style;
-}
-
-/* Invisible native range input on top — keeps a11y, keyboard arrows,
-   click/drag, and the plain-<input type=range> rule. */
-.scrub-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  opacity: 0;
-  cursor: pointer;
-  z-index: 2;
-}
-.scrub[data-dragging] .scrub-input {
-  cursor: grabbing;
-}
-.scrub[data-disabled] .scrub-input {
-  cursor: default;
-}
-
-/* Visual stack — pointer-events-none, grows on hover via transform */
-.scrub-visual {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 4px;
-  transform: translateY(-50%);
-  pointer-events: none;
-  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.scrub[data-disabled] .scrub-visual {
-  opacity: 0.35;
-}
-
-.scrub-track {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* Fill — width driven by --seek-pct; the 250ms linear transition turns
-   4Hz store ticks into continuous motion (linear: constant-rate motion). */
-.scrub-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: var(--seek-pct);
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--song-color), var(--song-color-2));
-  transition: width 250ms linear;
-}
-/* 1:1 response while dragging and on discrete keyboard/wheel seeks */
-.scrub[data-dragging] .scrub-fill,
-.scrub[data-instant] .scrub-fill {
-  transition: none;
-}
-
-/* Comet head — soft glow riding the fill's leading edge. Color-only
-   identity: no idle animation. */
-.scrub-comet {
-  position: absolute;
-  right: -8px;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  transform: translateY(-50%);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    color-mix(in oklch, var(--song-color-2) 35%, transparent) 0%,
-    transparent 70%
-  );
-  filter: blur(2px);
-}
-.scrub[data-disabled] .scrub-comet {
-  opacity: 0;
-}
-
-/* Thumb — sibling of the visual stack so hover scaleY can't distort it */
-.scrub-thumb {
-  position: absolute;
-  left: var(--seek-pct);
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--song-color-2) 70%, transparent);
-  transform: translate(-50%, -50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease-out, transform 150ms ease-out, left 250ms linear;
-}
-.scrub[data-dragging] .scrub-thumb,
-.scrub[data-instant] .scrub-thumb {
-  transition: opacity 150ms ease-out, transform 150ms ease-out;
-}
-.scrub[data-dragging] .scrub-thumb {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1.15);
-}
-.scrub[data-disabled] .scrub-thumb {
-  opacity: 0;
-}
-
-/* Trim-point notches (start/end_time_ms) */
-.scrub-notch {
-  position: absolute;
-  top: 50%;
-  width: 2px;
-  height: 8px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.25);
-  transform: translate(-50%, -50%);
-}
-
-/* Buffering shimmer — sweeps the unplayed region while the engine
-   reports buffering (PlaybackEngine `buffering` event → store). */
-.scrub-shimmer {
-  position: absolute;
-  left: var(--seek-pct);
-  right: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 200ms ease;
-}
-.scrub-shimmer::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.12),
-    transparent
-  );
-  transform: translateX(-100%);
-}
-.scrub[data-buffering] .scrub-shimmer {
-  opacity: 1;
-}
-.scrub[data-buffering] .scrub-shimmer::before {
-  animation: scrub-shimmer-sweep 1.2s linear infinite;
-}
-@keyframes scrub-shimmer-sweep {
-  to {
-    transform: translateX(100%);
-  }
-}
-
-/* Hover — gated to real pointers; growth is GPU scaleY, never height */
-@media (hover: hover) and (pointer: fine) {
-  .scrub:hover .scrub-visual,
-  .scrub:has(.scrub-input:focus-visible) .scrub-visual {
-    transform: translateY(-50%) scaleY(1.5);
-  }
-  .scrub:hover .scrub-thumb,
-  .scrub:has(.scrub-input:focus-visible) .scrub-thumb {
-    opacity: 1;
-  }
-  .scrub-row .scrub-time {
-    transition: color 150ms ease;
-  }
-  .scrub-row:hover .scrub-time:first-child {
-    color: var(--aurora-text);
-  }
-  .scrub-row:hover .scrub-time:last-child {
-    color: var(--aurora-text-secondary);
-  }
-}
-
-/* Touch — thumb always visible, slightly smaller */
-@media (hover: none), (pointer: coarse) {
-  .scrub-thumb {
-    width: 10px;
-    height: 10px;
-    opacity: 1;
-  }
-  .scrub[data-disabled] .scrub-thumb {
-    opacity: 0;
-  }
-}
-
-/* Reduced motion — keep opacity/color transitions; drop growth and the
-   width catch-up (fill steps discretely). */
-@media (prefers-reduced-motion: reduce) {
-  .scrub-visual {
-    transition: none;
-  }
-  .scrub:hover .scrub-visual,
-  .scrub:has(.scrub-input:focus-visible) .scrub-visual {
-    transform: translateY(-50%);
-  }
-  .scrub-fill {
-    transition: none;
-  }
-  .scrub-thumb {
-    transition: opacity 150ms ease-out;
-  }
-  .scrub[data-buffering] .scrub-shimmer::before {
-    animation: none;
-  }
 }
 
 /* ============================================================
@@ -1238,24 +921,6 @@ pre, code {
    PLAYERBAR — collapsed / expanded breathing transition
    ============================================================ */
 
-.player-bleed {
-  position: absolute;
-  left: -80px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 400px;
-  height: 400px;
-  background: radial-gradient(
-    circle,
-    color-mix(in oklch, var(--song-color) 35%, transparent) 0%,
-    transparent 70%
-  );
-  filter: blur(60px);
-  z-index: -1;
-  pointer-events: none;
-  transition: background-color var(--duration-normal) var(--ease-expressive);
-}
-
 /* ============================================================
    BUTTON MICRO-INTERACTIONS
    ============================================================ */
@@ -1462,41 +1127,6 @@ pre, code {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-}
-
-/* ============================================================
-   WEBGL FALLBACK — static gradient when WebGL unavailable or reduced-motion
-   ============================================================ */
-
-/* Fallback static gradient when WebGL unavailable or reduced-motion */
-.aurora-fallback {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse 80% 60% at 30% 40%,
-    oklch(0.12 0.06 185 / 0.4) 0%,
-    oklch(0.04 0.003 195) 70%
-  );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  canvas[aria-hidden] {
-    display: none;
-  }
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background: radial-gradient(
-      ellipse 80% 60% at 30% 40%,
-      oklch(0.12 0.06 185 / 0.4) 0%,
-      oklch(0.04 0.003 195) 70%
-    );
   }
 }
 

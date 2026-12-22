@@ -2,7 +2,9 @@ import type { ReactNode } from "react"
 import { useState } from "react"
 import { Menu, X } from "lucide-react"
 import { motion } from "motion/react"
-import { AuroraCanvas } from '@/components/aurora/AuroraCanvas'
+import { NowPlaying } from '@/components/player/NowPlaying'
+import { NightStage } from '@/night/NightStage'
+import { useStage } from '@/night/stage'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 
 interface AppShellProps {
@@ -15,19 +17,19 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // what is behind Now Playing cannot be reached while it is open
+  const lifted = useStage((s) => s.lifted)
 
   return (
     <>
-      {/* Fixed atmospheric layers — WebGL canvas, veil, then radial, then noise */}
-      <AuroraCanvas />
-      <div className="aurora-bg-veil" aria-hidden="true" />
-      <div className="aurora-atmosphere" aria-hidden="true" />
-      <div className="aurora-noise" aria-hidden="true" />
+      {/* The one scene behind everything */}
+      <NightStage />
 
       {/* Mobile hamburger */}
       <button
         onClick={() => setSidebarOpen(true)}
-        className="fixed top-4 left-4 z-50 md:hidden h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 aurora-focus"
+        inert={lifted}
+        className="night-behind fixed top-4 left-4 z-50 md:hidden h-9 w-9 rounded-md flex items-center justify-center text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150 aurora-focus"
         style={{
           background: "var(--aurora-surface-bar)",
           backdropFilter: "blur(12px)",
@@ -49,6 +51,7 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Mobile sidebar drawer */}
       <div
+        inert={lifted}
         className={`fixed inset-y-0 left-0 z-50 w-60 transform transition-transform duration-300 md:hidden ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
@@ -65,16 +68,17 @@ export function AppShell({ children }: AppShellProps) {
 
       <motion.div className="relative z-10 grid grid-cols-1 md:grid-cols-[240px_1fr] grid-rows-[1fr_auto] h-screen overflow-hidden">
         {/* Desktop sidebar */}
-        <motion.div layout="position" className="hidden md:block overflow-y-auto aurora-keyline-right">
+        <motion.div layout="position" inert={lifted} className="night-behind hidden md:block overflow-y-auto aurora-keyline-right">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </motion.div>
-        <div data-scroll-main="" className="overflow-y-auto relative pt-14 md:pt-0">
+        <div data-scroll-main="" inert={lifted} className="night-behind overflow-y-auto relative pt-14 md:pt-0">
           <div className="aurora-scrim-top" aria-hidden="true" />
           {children.main}
         </div>
-        <div className="md:col-span-2"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>
+        <div className="md:col-span-2 min-w-0"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>
       </motion.div>
 
+      <NowPlaying />
     </>
   )
 }

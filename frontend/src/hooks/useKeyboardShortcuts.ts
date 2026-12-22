@@ -3,6 +3,19 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSettingsStore } from "@/stores/settingsStore"
+import { stage } from "@/night/appStage"
+import { useStage } from "@/night/stage"
+import { nowPlayingKey } from "./nowPlayingKey"
+
+/** Open, close or leave Now Playing as the key press asks. */
+function moveNowPlaying(e: KeyboardEvent): void {
+  const open = nowPlayingKey(e, {
+    open: useStage.getState().lifted,
+    hasSong: usePlayerStore.getState().currentSong !== null,
+    covered: document.querySelector('[role="dialog"], [aria-label="Close queue panel"]') !== null,
+  })
+  if (open !== null) stage.lift(open)
+}
 
 export function useKeyboardShortcuts() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false)
@@ -59,6 +72,7 @@ export function useKeyboardShortcuts() {
           setIsCommandPaletteOpen(false)
           return
         }
+        moveNowPlaying(e)
         // Always blur on Escape, even when typing
         active?.blur()
         return
@@ -147,6 +161,10 @@ export function useKeyboardShortcuts() {
         case "ArrowLeft":
           e.preventDefault()
           previous()
+          break
+
+        case "KeyF":
+          moveNowPlaying(e)
           break
 
         case "KeyM":

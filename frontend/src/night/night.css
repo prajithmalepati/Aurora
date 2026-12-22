@@ -1,0 +1,565 @@
+/* The night field's own parts: the canvas, the floating player bar and Now Playing. Numbers are the prototype's. */
+:root {
+  --night-key: rgb(120 150 255);
+  --night-lit: color-mix(in oklab, var(--night-key) 42%, white);
+  --night-t2: #d2d4dc;
+}
+.night-gl {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  pointer-events: none;
+}
+.night-gl[data-flat] {
+  visibility: hidden;
+}
+/* what is behind Now Playing gives way to the scene */
+.night-behind {
+  transition: opacity 0.2s ease;
+}
+[data-night-now] .night-behind {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s ease,
+    visibility 0s 0.2s;
+}
+
+/* ---------- player bar ---------- */
+.night-dock {
+  padding: 8px 18px 18px;
+}
+.night-bar {
+  position: relative;
+  width: min(1240px, 100%);
+  min-height: 76px;
+  margin: 0 auto;
+  padding: 0 18px 0 14px;
+  border-radius: 38px;
+  display: grid;
+  grid-template-columns: minmax(170px, 250px) auto minmax(180px, 1fr) auto;
+  grid-template-areas: "who tp sk side";
+  align-items: center;
+  column-gap: 20px;
+  font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  color: #f5f5f7;
+}
+.night-bar[data-flat] {
+  background: rgb(40 43 52 / 0.72);
+  backdrop-filter: blur(26px) saturate(1.5);
+}
+.night-bar[data-idle] {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 22px 0 28px;
+}
+.night-idle {
+  color: var(--night-t2);
+}
+.night-idle small {
+  display: none;
+}
+.night-shuffle-all {
+  height: 42px;
+  padding: 0 19px;
+  border-radius: 21px;
+  background: rgb(255 255 255 / 0.09);
+  font-weight: 600;
+}
+.night-who {
+  grid-area: who;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  min-height: 56px;
+}
+.night-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 24px;
+}
+.night-mini {
+  width: 48px;
+  height: 48px;
+  margin-left: 2px;
+  flex: none;
+  overflow: hidden;
+  transition: transform 0.14s ease-out;
+}
+.night-open:active + .night-mini {
+  transform: scale(0.95);
+}
+[data-night-flying] .night-mini,
+[data-night-now] .night-mini {
+  visibility: hidden;
+}
+.night-mini img,
+.night-mini .night-sleeve,
+.night-big img,
+.night-big .night-sleeve,
+.night-queued img,
+.night-queued .night-sleeve {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+}
+.night-mini .night-sleeve {
+  font-size: 22px;
+}
+.night-tx {
+  min-width: 0;
+  transition: opacity 0.2s;
+}
+[data-night-now] .night-tx,
+[data-night-now] .night-badge {
+  opacity: 0;
+}
+.night-tx em,
+.night-tx b,
+.night-nx em,
+.night-nx b,
+.night-quality,
+.night-fade span {
+  display: block;
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.night-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.night-tx b,
+.night-nx b {
+  font-weight: 640;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  min-width: 0;
+}
+.night-tx em,
+.night-nx em {
+  color: var(--night-t2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.night-quality,
+.night-fade {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #a4a8b4;
+}
+.night-fade {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-fade svg,
+.night-fade i {
+  color: var(--night-lit);
+  font-style: normal;
+}
+.night-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+  font-size: 11px;
+  color: var(--night-t2);
+}
+.night-nx {
+  position: absolute;
+  left: 18px;
+  right: 0;
+  pointer-events: none;
+  animation: night-in 0.2s 0.2s ease backwards;
+}
+
+.night-tp {
+  grid-area: tp;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-side {
+  grid-area: side;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.night-ib,
+.night-pp {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  transition:
+    transform 0.12s ease-out,
+    background-color 0.15s ease;
+}
+.night-ib {
+  width: 36px;
+  height: 36px;
+}
+.night-pp {
+  width: 50px;
+  height: 50px;
+  margin: 0 4px;
+  background: #fff;
+  color: #0a0b10;
+}
+.night-ib:active,
+.night-pp:active,
+.night-back:active,
+.night-shuffle-all:active {
+  transform: scale(0.965);
+}
+.night-ib:disabled,
+.night-pp:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.night-toggle {
+  color: #b9bcc6;
+}
+.night-toggle[data-on] {
+  color: var(--night-lit);
+}
+/* a dot under shuffle and repeat when on, so that colour is not the only sign */
+.night-toggle[data-on]::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.night-sk {
+  grid-area: sk;
+}
+.night-sleep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--night-lit);
+}
+.night-vol {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-vol input {
+  appearance: none;
+  width: 92px;
+  height: 40px;
+  --p: 0%;
+  background: linear-gradient(90deg, #fff var(--p), rgb(255 255 255 / 0.28) var(--p)) center / 100% 4px no-repeat;
+  cursor: pointer;
+}
+.night-vol input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+  transform: scale(0.72);
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.night-vol input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+  transform: scale(0.72);
+}
+.night-percent {
+  display: none;
+  width: 40px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--night-t2);
+}
+
+/* ---------- Now Playing ---------- */
+.night-now {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  visibility: hidden;
+  font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  color: #f5f5f7;
+}
+[data-night-now] .night-now {
+  visibility: visible;
+}
+.night-now button {
+  pointer-events: auto;
+}
+.night-back {
+  position: absolute;
+  left: 24px;
+  top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px 0 13px;
+  border-radius: 21px;
+  font-weight: 600;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    transform 0.12s ease-out;
+}
+[data-night-now] .night-back {
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+.night-title {
+  position: absolute;
+  left: 32px;
+  right: 32px;
+  bottom: 114px;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 0.15s ease,
+    transform 0.25s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-night-now] .night-title {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.3s ease 0.22s,
+    transform 0.45s cubic-bezier(0.23, 1, 0.32, 1) 0.22s;
+  animation: night-in 0.32s 0.06s cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+.night-title h2 {
+  font-size: clamp(34px, 6.2vh, 58px);
+  line-height: 1.12;
+  font-weight: 680;
+  letter-spacing: -0.034em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.night-title h2[data-size="l"] {
+  font-size: clamp(30px, 5vh, 46px);
+}
+.night-title h2[data-size="xl"] {
+  font-size: clamp(26px, 3.8vh, 34px);
+}
+.night-title p {
+  margin-top: 4px;
+  font-size: 16px;
+  color: var(--night-t2);
+}
+.night-queued {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 12px;
+}
+.night-queued[hidden] {
+  display: none;
+}
+.night-queued > span:last-child {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 220px;
+  font-size: 13px;
+  color: #b9bcc6;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.night-queued b {
+  display: block;
+  color: #f5f5f7;
+  font-weight: 640;
+}
+.night-queued:focus-visible > span:last-child {
+  opacity: 1;
+}
+.night-queued img,
+.night-queued > .night-sleeve {
+  border-radius: 12px;
+}
+/* no 3D graphics: plain covers on a plain ground */
+.night-now[data-flat] {
+  background: transparent;
+}
+[data-night-now] .night-now[data-flat] {
+  background: #050609;
+}
+.night-now[data-flat] .night-back {
+  background: rgb(40 43 52 / 0.72);
+}
+.night-big {
+  position: absolute;
+  left: 50%;
+  bottom: 226px;
+  translate: -50% 0;
+  width: min(46vh, 60vw);
+  aspect-ratio: 1;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.night-big .night-sleeve {
+  font-size: 90px;
+}
+
+/* the app's focus ring is a shadow; here it is an outline in the colour of the light, as the prototype's is */
+.night-bar button:focus-visible,
+.night-bar input[aria-label="Volume"]:focus-visible,
+.night-now button:focus-visible {
+  outline: 2px solid var(--night-lit);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
+@keyframes night-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (hover: hover) {
+  .night-ib:hover {
+    background: rgb(255 255 255 / 0.12);
+  }
+  .night-shuffle-all:hover {
+    background: rgb(255 255 255 / 0.15);
+  }
+  .night-vol input:hover::-webkit-slider-thumb {
+    transform: none;
+  }
+  .night-vol input:hover::-moz-range-thumb {
+    transform: none;
+  }
+  .night-queued:hover > span:last-child {
+    opacity: 1;
+  }
+}
+@media (min-width: 1500px) {
+  .night-percent {
+    display: inline;
+  }
+}
+/* the quality line shows only where there is room for it */
+@media (max-width: 1179px) {
+  .night-quality {
+    display: none;
+  }
+  .night-bar {
+    grid-template-columns: minmax(150px, 200px) auto minmax(160px, 1fr) auto;
+    column-gap: 14px;
+  }
+}
+@media (max-width: 1023px) {
+  .night-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "who tp side"
+      "sk sk sk";
+    padding: 8px 20px 4px;
+    border-radius: 30px;
+  }
+}
+@media (max-width: 639px) {
+  .night-dock {
+    padding: 6px 8px 8px;
+  }
+  .night-bar {
+    grid-template-columns: auto auto;
+    grid-template-areas:
+      "who who"
+      "sk sk"
+      "tp side";
+    justify-content: space-between;
+    row-gap: 2px;
+    padding: 8px 12px;
+    border-radius: 24px;
+  }
+  .night-vol {
+    display: none;
+  }
+  .night-tp {
+    gap: 0;
+  }
+  .night-pp {
+    width: 44px;
+    height: 44px;
+    margin: 0 2px;
+  }
+  .night-bar[data-idle] {
+    padding: 8px 18px;
+    min-height: 56px;
+  }
+  .night-idle small {
+    display: block;
+    font-size: 11px;
+    color: #a4a8b4;
+  }
+  .night-shuffle-all {
+    display: none;
+  }
+  .night-title {
+    bottom: 200px;
+    left: 16px;
+    right: 16px;
+  }
+  .night-big {
+    bottom: 330px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .night-behind,
+  .night-back,
+  .night-title,
+  .night-tx,
+  .night-ib,
+  .night-pp {
+    transition: none !important;
+    animation: none !important;
+  }
+  .night-nx {
+    animation: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .night-bar {
+    background: #14161c;
+  }
+}

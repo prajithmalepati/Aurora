@@ -49,6 +49,7 @@ const categories: Category[] = [
       { keys: "1 — 9", action: "Quick switch to playlist" },
       { keys: "/", action: "Focus Mix query bar" },
       { keys: "S", action: "Toggle settings panel" },
+      { keys: "F", action: "Now Playing" },
     ],
   },
   {
