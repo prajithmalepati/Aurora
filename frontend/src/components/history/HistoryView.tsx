@@ -107,13 +107,13 @@ export function HistoryView() {
           </p>
         </div>
       ) : (
-        <div className="max-w-[900px]">
+        <div>
           <div ref={start}>
             <div style={{ height: before }} aria-hidden="true" />
             {items.map(({ index, key }) => {
               const line = lines[index]
               return "day" in line ? (
-                <h2 key={key} className="sec-title flex items-end px-2 pb-1.5" style={{ height: DAY_HEIGHT }}>
+                <h2 key={key} className="shelf-line sec-title flex items-end px-2 pb-1.5" style={{ height: DAY_HEIGHT }}>
                   {line.day}
                 </h2>
               ) : (
@@ -150,7 +150,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
       role="button"
       tabIndex={0}
       data-at={at}
-      className="group flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
+      className="shelf-line group flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={() => onPlay(entry)}
       onKeyDown={(e) => {
         if (e.key === "Enter") onPlay(entry)

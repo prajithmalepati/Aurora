@@ -51,6 +51,23 @@
   mask-image: linear-gradient(90deg, transparent, #000 32px);
   opacity: var(--over);
 }
+.shelf-back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -6px;
+  border-radius: 50%;
+  background: var(--fill-2);
+  transition: background-color 0.15s, scale 0.12s ease-out;
+}
+.shelf-back:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+.shelf-back:active {
+  scale: 0.94;
+}
 .shelf-small {
   position: absolute;
   left: 0;
@@ -96,6 +113,7 @@
 }
 .shelf-controls {
   min-width: 0;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -116,7 +134,32 @@
   top: 68px;
 }
 [data-shelf] .night-dusk {
-  height: 131px;
+  height: 250px;
+}
+[data-shelf] .night-dusk::before {
+  background: linear-gradient(rgb(11 13 18) 46%, rgb(11 13 18 / 0.74) 60%, rgb(11 13 18 / 0.3) 80%, transparent);
+}
+/* Where the browser can tie a row to the scroll, rows fade away before they reach the head. Then nothing has to hide
+   them, and the sky goes on behind it. */
+@supports (animation-timeline: view()) {
+  [data-shelf] :is(.song-row, .song-tools, .shelf-line) {
+    animation: under-head linear both;
+    animation-timeline: view(var(--head, 110px) 0px);
+    animation-range: exit 0% exit 55%;
+  }
+  [data-shelf] :is(.song-tools, .shelf-line) {
+    --head: 72px;
+  }
+  .shelf-head::before,
+  [data-shelf] .song-head:first-child::before,
+  [data-shelf] .night-dusk {
+    display: none;
+  }
+}
+@keyframes under-head {
+  to {
+    opacity: 0;
+  }
 }
 @media (max-width: 767px) {
   .shelf-room {

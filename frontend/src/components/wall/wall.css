@@ -5,7 +5,7 @@
   overflow: hidden;
   pointer-events: none;
   /* after the covers have come up from the ground */
-  animation: album-words 0.3s 0.4s ease-out backwards;
+  animation: album-words 0.25s 0.72s ease-out backwards;
 }
 .wall-names > div {
   position: absolute;

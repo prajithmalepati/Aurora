@@ -379,8 +379,7 @@
   padding: 0 18px 0 13px;
   border-radius: 21px;
   font-weight: 600;
-  /* stands on the brightest part of the sky */
-  background: rgb(14 17 26 / 0.5);
+  /* its glass stands on the brightest part of the sky */
   text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
   opacity: 0;
   transition:
@@ -688,14 +687,14 @@
 .night-dusk {
   position: absolute;
   inset: 0 0 auto;
-  height: 63px;
+  height: 150px;
   pointer-events: none;
 }
 .night-dusk::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(rgb(11 13 18) 70%, transparent);
+  background: linear-gradient(rgb(11 13 18) 30%, rgb(11 13 18 / 0.74) 48%, rgb(11 13 18 / 0.3) 72%, transparent);
   opacity: 0;
   transition: opacity 0.2s;
 }

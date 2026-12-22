@@ -1061,7 +1061,7 @@ export function SongTable({
   return (
     <div ref={listRef}>
       {/* above the rows and the headings, for its menus */}
-      <div className="sticky left-0 z-30 @container">{toolbar}</div>
+      <div className="song-tools sticky left-0 z-30 @container">{toolbar}</div>
       <div ref={setHeadEdge} aria-hidden="true" />
       {/* the handle for dragging hangs in the margin, so that every list starts at the same edge */}
       <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable ? -16 : undefined }}>

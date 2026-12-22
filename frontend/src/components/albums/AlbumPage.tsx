@@ -44,9 +44,8 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
     <div className="album-page pb-4">
       <ViewHeader
         above={
-          <button onClick={onBack} className="btn-quiet btn-sm -ml-3">
-            <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-            Albums
+          <button onClick={onBack} aria-label="Back to Albums" title="Back to Albums" className="shelf-back">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
           </button>
         }
         title={album.album_name}

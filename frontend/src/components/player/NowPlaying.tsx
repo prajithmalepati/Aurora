@@ -128,6 +128,11 @@ export function NowPlaying() {
   const view = useSongStore((s) => s.view)
   const back = useFocusInAndBack(lifted)
 
+  useEffect(() => {
+    stage.setGlass("back", back.current, { r: 21, frost: 3.4 })
+    return () => stage.setGlass("back", null)
+  }, [back])
+
   // going anywhere else closes it
   useEffect(() => stage.lift(false), [view])
 
