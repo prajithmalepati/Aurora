@@ -1,5 +1,6 @@
 /* The WebGL2 renderer. It draws one frame description and keeps nothing about the music or the songs. */
 import type { RGB } from "./palette"
+import { COLS, DEPTH, FLOOR_LAYERS, ROWS, STRIDE } from "./floor"
 import * as S from "./shaders"
 
 /** A cover standing on the ground in Now Playing. */
@@ -45,7 +46,8 @@ export interface RoomFrame {
   beat: number
   wallFade: number
   fieldFade: number
-  copies: [number, number][]
+  /** the floor's place under the camera, and how far it has rolled */
+  floor: { at: [number, number]; roll: number }
   sprites: Sprite[]
   glass: GlassPane[]
   hor: number
@@ -65,8 +67,12 @@ export interface Room {
   thumbsDone(): void
   /** a 440×440 picture for one of the 12 Now Playing layers */
   cover(layer: number, source: HTMLCanvasElement): void
-  setField(data: Float32Array, n: number): void
-  dispose(): void
+  /** take the picture of a wall layer into a layer of the floor, which keeps it */
+  floorPicture(floorLayer: number, wallLayer: number): void
+  floorDone(): void
+  floorRow(row: number, data: Float32Array): void
+  /** `keepFloor`: another renderer for this canvas takes over the floor's pictures */
+  dispose(keepFloor?: boolean): void
 }
 
 export interface RoomOptions {
@@ -104,6 +110,10 @@ interface Instances {
   b: WebGLBuffer
 }
 type Targets = Record<"s" | "h" | "b" | "a" | "a2", Target>
+
+/** The floor's pictures outlive a renderer that is rebuilt for more covers: what lies on the ground must not change
+ *  while it is looked at. */
+const floors = new WeakMap<WebGL2RenderingContext, WebGLTexture>()
 
 /** Make every GL object. Called again after a lost context comes back. */
 function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
@@ -168,10 +178,21 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   const thumbs = arr(144, layers)
   const hi = arr(440, HERO_LAYERS)
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic")
-  if (aniso) {
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
+  const sharpAslant = (t: WebGLTexture) => {
+    if (!aniso) return
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t)
     gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8)
   }
+  sharpAslant(thumbs)
+  let floor = floors.get(gl)
+  if (!floor) {
+    floor = arr(144, FLOOR_LAYERS)
+    made.pop() // not freed with the rest
+    floors.set(gl, floor)
+    sharpAslant(floor)
+  }
+  const reader = gl.createFramebuffer()
+  made.push(() => gl.deleteFramebuffer(reader))
 
   const small = (w: number, h: number, d: Uint8Array | null, wrap: number) => {
     const t = texture()
@@ -207,6 +228,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     return { vao, b }
   }
   const wall = buffer(new Float32Array(tileCount * 8))
+  const ground = buffer(new Float32Array(ROWS * COLS * STRIDE))
   const empty = vertexArray()
 
   const target = (w: number, h: number, fmt: number, mips: boolean): Target => {
@@ -230,7 +252,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   const free = () => {
     for (const d of made) d()
   }
-  return { HDR, programs, thumbs, hi, noise, env, buffer, wall, empty, target, drop, free }
+  return { HDR, programs, thumbs, hi, floor, reader, noise, env, wall, ground, empty, target, drop, free }
 }
 
 export function createRoom(
@@ -255,9 +277,6 @@ export function createRoom(
   const layers = Math.max(1, Math.min(wantedLayers, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number))
   const tiles = Math.max(1, tileCount)
   let res = build(gl, tiles, layers)
-  let field: Instances | null = null
-  let fieldData: Float32Array | null = null
-  let fieldN = 0
   let W = 0
   let H = 0
   let D = 0
@@ -266,28 +285,18 @@ export function createRoom(
   let tick = 0
   let lost = false
 
-  const uploadField = () => {
-    if (!fieldData) return
-    if (field) {
-      gl.deleteVertexArray(field.vao)
-      gl.deleteBuffer(field.b)
-    }
-    field = res.buffer(fieldData)
-  }
-
   const onLost = (event: Event) => {
     event.preventDefault() // ask for the context back
     lost = true
   }
   const onRestored = () => {
     // everything made before is gone with the old context
+    floors.delete(gl)
     res = build(gl, tiles, layers)
     T = null
-    field = null
     W = H = D = 0
     skyOK = false
     lost = false
-    uploadField()
     options.onRestore?.()
   }
   canvas.addEventListener("webglcontextlost", onLost)
@@ -358,7 +367,7 @@ export function createRoom(
 
   function draw(f: RoomFrame) {
     if (lost || !T) return
-    const { programs: p, noise, env, empty, wall, thumbs, hi } = res
+    const { programs: p, noise, env, empty, wall, ground, thumbs, floor, hi } = res
     const R = [canvas.width, canvas.height]
     const np = f.u.uNP
     const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3, uSkyLod: Math.log2(T.a.w / SKY_MIN) }
@@ -391,7 +400,7 @@ export function createRoom(
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
     gl.useProgram(p.tile.p)
-    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0 })
+    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0, uRoll: [0, 0] })
     if (f.wallFade > 0.003) {
       gl.bindVertexArray(wall.vao)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
@@ -399,13 +408,11 @@ export function createRoom(
       set(p.tile, { uCopy: [0, 0], uFade: f.wallFade, uFog: 1e5 })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
     }
-    if (f.fieldFade > 0.003 && field) {
-      gl.bindVertexArray(field.vao)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uDpr: D })
-      for (const c of f.copies) {
-        set(p.tile, { uCopy: c })
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fieldN)
-      }
+    if (f.fieldFade > 0.003) {
+      gl.bindVertexArray(ground.vao)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
     }
     if (f.sprites.length) {
       gl.bindVertexArray(empty)
@@ -466,16 +473,31 @@ export function createRoom(
       put(res.hi, layer, source)
       mip(res.hi)
     },
-    setField: (data, n) => {
-      fieldData = data
-      fieldN = n
-      if (!lost) uploadField()
+    floorPicture: (floorLayer, wallLayer) => {
+      if (lost || wallLayer >= layers) return
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, res.reader)
+      gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, res.thumbs, 0, wallLayer)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, res.floor)
+      gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, floorLayer, 0, 0, 144, 144)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
     },
-    dispose: () => {
+    floorDone: () => {
+      if (!lost) mip(res.floor)
+    },
+    floorRow: (row, data) => {
+      if (lost) return
+      gl.bindBuffer(gl.ARRAY_BUFFER, res.ground.b)
+      gl.bufferSubData(gl.ARRAY_BUFFER, row * COLS * STRIDE * 4, data)
+    },
+    dispose: (keepFloor) => {
       canvas.removeEventListener("webglcontextlost", onLost)
       canvas.removeEventListener("webglcontextrestored", onRestored)
       if (lost) return
-      // field's objects are among those `build` made
+      if (!keepFloor) {
+        gl.deleteTexture(res.floor)
+        floors.delete(gl)
+      }
       res.drop(T)
       T = null
       res.free()

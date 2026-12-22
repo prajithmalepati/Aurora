@@ -57,10 +57,12 @@ function followWindow(scene: Scene): () => void {
 /** The stores: what is queued, whether it plays, and the light show setting. */
 function followStores(scene: Scene): () => void {
   const player = usePlayerStore.getState()
-  stage.setQueue(player.queue, player.queueIndex)
+  stage.setQueue(player.queue, player.queueIndex, player.repeatMode === "all")
   stage.setPlaying(player.isPlaying)
   const offPlayer = usePlayerStore.subscribe((s, was) => {
-    if (s.queue !== was.queue || s.queueIndex !== was.queueIndex) stage.setQueue(s.queue, s.queueIndex)
+    if (s.queue !== was.queue || s.queueIndex !== was.queueIndex || s.repeatMode !== was.repeatMode) {
+      stage.setQueue(s.queue, s.queueIndex, s.repeatMode === "all")
+    }
     if (s.isPlaying !== was.isPlaying) stage.setPlaying(s.isPlaying)
     if (!s.currentSong && was.currentSong) stage.lift(false)
   })

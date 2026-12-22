@@ -70,9 +70,10 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-
 export const VS_TILE = `#version 300 es
 precision highp float; layout(location=0) in vec4 aBox; layout(location=1) in vec4 aEx; // x,y,size,lift | vis,layer,glow,seed
 ${NOISE}${LIGHT}${CAM}
-uniform vec2 uCopy,uTilt; uniform float uBeat; out vec2 vP,vW,vUV; out vec3 vA; out float vHalf,vZ; flat out vec4 vEx;
+uniform vec2 uCopy,uTilt,uRoll; uniform float uBeat; /* uRoll: how far the floor has rolled and how deep it is, or 0 for the wall */ out vec2 vP,vW,vUV; out vec3 vA; out float vHalf,vZ; flat out vec4 vEx;
 void main(){
   vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1)-.5; float sz=aBox.z; vec2 c=aBox.xy+sz*.5+uCopy;
+  if(uRoll.y>0.) c.y=uCopy.y-mod(aBox.y-uRoll.x,uRoll.y);
   float near=exp(-dot(c-uKeyP[1],c-uKeyP[1])/(uR*uR*2.));
   float z=aBox.w*46.+ringAt(c)*70.+near*uBeat*14.*(.4+.6*aEx.w);
   float sc=mix(.7,1.,aEx.x); vec2 l=k*(sz*sc+3.); z+=dot(k,uTilt)*max(aBox.w,0.)*44.;

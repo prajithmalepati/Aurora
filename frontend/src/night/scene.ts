@@ -1,5 +1,6 @@
 /* The scene: where every cover, light and pane of glass is this frame. It takes plain inputs, keeps the motion, and
    hands the renderer one description per frame. It knows nothing about React, the stores or the page. */
+import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 import {
@@ -70,6 +71,8 @@ export interface Chrome {
 /** A cover of the queue that can be pressed in Now Playing. */
 export interface QueueSpot {
   index: number
+  /** places from the current song */
+  away: number
   x: number
   y: number
   size: number
@@ -151,7 +154,9 @@ const NO_ROOM: Room = {
   thumb: () => {},
   thumbsDone: () => {},
   cover: () => {},
-  setField: () => {},
+  floorPicture: () => {},
+  floorDone: () => {},
+  floorRow: () => {},
   dispose: () => {},
 }
 
@@ -203,10 +208,13 @@ const MIP_EVERY = 100
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
 
+/** pictures the floor waits for while others are still loading */
+const FLOOR_AT_LEAST = 64
+/** places around the current song that are drawn standing */
+const BEHIND = 3
+const AHEAD = 5
 const DARK: RGB = [0, 0, 0]
 const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
-const FIELD_COLS = 24
-const FIELD_CELL = 128
 
 export interface SceneOptions {
   covers: SceneCover[]
@@ -229,8 +237,9 @@ export class Scene {
   private byId = new Map<string, Sleeve>()
   private placed = false
   private tiles = new Float32Array(8)
-  private period: [number, number] = [1, 1]
-  private fieldN = 0
+  private floor = new Floor()
+  /** the floor was drawn in the last frame */
+  private floorSeen = false
   private heroes = new Map<string, HeroLayer>()
   private waiting: Sleeve[] = []
   private loading = 0
@@ -251,6 +260,8 @@ export class Scene {
   private scroll = 0
   private queue: SceneSong[] = []
   private index = 0
+  /** repeat-all: the standing covers go round at both ends */
+  private loop = false
   private playing = false
   private position: () => number = () => 0
   private levels = new Map<number, Levels | null>()
@@ -351,7 +362,7 @@ export class Scene {
       this.uploaded = this.uploaded.filter((e) => this.byId.get(e.cover.id) === e)
       this.loadMore()
     }
-    this.makeField()
+    this.stockFloor()
     this.wake()
   }
 
@@ -400,9 +411,17 @@ export class Scene {
     this.touch()
   }
 
-  /** The queue and the song in it that is current. */
-  setSong(queue: SceneSong[], index: number): void {
+  /** The queue and the song in it that is current. With `loop` the queue has no ends. */
+  setSong(queue: SceneSong[], index: number, loop = false): void {
     const changed = queue[index]?.id !== this.queue[this.index]?.id
+    const n = queue.length
+    // the same queue going past an end: carry the carousel on, not back through the whole queue
+    if (loop && this.cueId !== null && n > 1 && n === this.queue.length && queue.every((s, i) => s.id === this.queue[i].id)) {
+      const on = (((index - this.index) % n) + n) % n
+      const step = on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
+      this.slide.v += index - this.index - step
+    }
+    this.loop = loop
     this.queue = queue
     this.index = index
     this.slide.t = index
@@ -511,13 +530,14 @@ export class Scene {
   }
 
   private makeRoom(count: number): void {
-    this.room.dispose()
+    this.room.dispose(true)
     this.capacity = count
     this.tiles = new Float32Array(count * 8)
     this.heroes.clear()
     const options: RoomOptions = {
       allowSoftware: this.allowSoftware,
       onRestore: () => {
+        this.floor.reset()
         this.heroes.clear()
         this.loadAll()
         this.wake()
@@ -529,6 +549,8 @@ export class Scene {
       console.warn("night: no 3D scene", error)
       this.room = NO_ROOM
     }
+    // the new renderer starts with an empty floor
+    for (let row = 0; row < ROWS; row++) this.room.floorRow(row, this.floor.row(row))
   }
 
   // ---------- pictures ----------
@@ -585,7 +607,7 @@ export class Scene {
     this.room.thumbsDone()
     for (const e of this.uploaded) e.ready = true
     this.uploaded = []
-    this.makeField()
+    this.stockFloor()
     return true
   }
 
@@ -620,26 +642,18 @@ export class Scene {
     this.wake()
   }
 
-  /** The covers lying on the ground in Now Playing. */
-  private makeField(): void {
-    const layers = this.sleeves.flatMap((e) => (e.ready && e.i < this.room.layers ? [e.i] : []))
-    const count = layers.length
-    if (!count) {
-      this.fieldN = 0
-      return
-    }
-    const n = Math.ceil(count / FIELD_COLS) * FIELD_COLS
-    const data = new Float32Array(n * 8)
-    const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => ((a * 7919) % 313) - ((b * 7919) % 313))
-    for (let i = 0; i < n; i++) {
-      data.set(
-        [(i % FIELD_COLS) * FIELD_CELL, Math.floor(i / FIELD_COLS) * FIELD_CELL, FIELD_CELL - 11, 0, 1, layers[order[i % count]], 0, ((i * 37) % 100) / 100],
-        i * 8,
-      )
-    }
-    this.fieldN = n
-    this.period = [FIELD_COLS * FIELD_CELL, (n / FIELD_COLS) * FIELD_CELL]
-    this.room.setField(data, n)
+  /** Hand the floor the covers there are to lie on the ground. */
+  private stockFloor(): void {
+    if (!this.gpu) return
+    const held = new Map<string, Sleeve>()
+    for (const e of this.sleeves) if (e.ready && e.i < this.room.layers) held.set(`${e.cover.id} ${e.cover.thumbUrl}`, e)
+    // while pictures are still arriving, wait for a fair mix: a row dealt from the first one or two keeps them for as
+    // long as it is in sight. With none at all (every picture is loading again) what lies there stays
+    const coming = this.loading > 0 || this.waiting.length > 0
+    if (!held.size || (coming && held.size < Math.min(FLOOR_AT_LEAST, this.sleeves.length))) return
+    const copies = this.floor.offer([...held.keys()], this.floorSeen)
+    for (const { picture, layer } of copies) this.room.floorPicture(layer, held.get(picture)!.i)
+    if (copies.length) this.room.floorDone()
   }
 
   // ---------- the light ----------
@@ -844,10 +858,13 @@ export class Scene {
       const zc = qy * s - qz * c
       return [W / 2 + (x * F) / zc, H / 2 - ((qy * c + qz * s) * F) / zc, zc]
     }
-    for (let d = 5; d >= -3; d--) {
-      const i = this.index + d
-      if (i < 0 || i >= this.queue.length) continue
-      const q = i - this.slide.v
+    const n = this.queue.length
+    const loop = this.loop && n > 1
+    for (let d = AHEAD; d >= -BEHIND; d--) {
+      const at = this.index + d
+      if (!loop && (at < 0 || at >= n)) continue
+      const i = ((at % n) + n) % n
+      const q = at - this.slide.v
       if (q < -2.6 || q > 5.4) continue
       const e = this.sleeveAt(i)
       const a = Math.abs(q)
@@ -887,7 +904,7 @@ export class Scene {
         tint: e.palette.c1,
         z: a,
       })
-      queue.push({ index: i, x, y, size, alpha })
+      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha })
     }
     sprites.sort((a, b) => b.z - a.z)
     return { sprites, queue: np > 0.9 ? queue : [] }
@@ -968,14 +985,9 @@ export class Scene {
         p[1] = lerp(p[1], O[1] - foot + 60, g)
       }
     }
-    const copies: [number, number][] = []
-    if (np > 0.1 && this.fieldN) {
-      const [px, py] = this.period
-      const drift = this.fly % py
-      for (let y = -1; y < 7; y++) {
-        for (let x = -1; x < 2; x++) copies.push([O[0] - px / 2 + x * px, O[1] - (y + 1) * py + drift])
-      }
-    }
+    const fieldFade = smooth(0.2, 0.72, np)
+    for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
+    this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
     const { sprites, queue } = this.standing(np, still)
     if (np > 0.01) {
@@ -1034,8 +1046,8 @@ export class Scene {
       tilt: this.tilt,
       beat: still ? 0 : this.bass,
       wallFade: 1 - smooth(0.12, 0.62, np),
-      fieldFade: smooth(0.2, 0.72, np),
-      copies,
+      fieldFade,
+      floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
       sprites,
       glass: this.glass(np),
       hor: H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602),

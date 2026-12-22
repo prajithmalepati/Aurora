@@ -25,6 +25,8 @@ function world(gpu = true) {
   const thumbs: number[] = []
   const loaded: string[] = []
   let disposed = 0
+  const floorPictures: [number, number][] = []
+  const floorRows: number[][] = []
   const capacities: number[] = []
   const scales: number[] = []
   const room: Room = {
@@ -34,7 +36,9 @@ function world(gpu = true) {
     thumb: (layer) => void thumbs.push(layer),
     thumbsDone: () => {},
     cover: (layer) => void heroLayers.push(layer),
-    setField: () => {},
+    floorPicture: (layer, from) => void floorPictures.push([layer, from]),
+    floorDone: () => {},
+    floorRow: (row, data) => void (floorRows[row] = Array.from(data)),
     dispose: () => void disposed++,
   }
   const host: SceneHost = {
@@ -80,6 +84,8 @@ function world(gpu = true) {
     drawn,
     seen,
     heroLayers,
+    floorPictures,
+    floorRows,
     thumbs,
     loaded,
     scales,
@@ -233,6 +239,60 @@ describe("Scene", () => {
     expect(nearlyFlat.length).toBeGreaterThan(10)
     expect(nearlyFlat.every((f) => f.u.uHaze === 0)).toBe(true)
     expect(w.drawn.filter((f) => f.u.uNP > 0.3).every((f) => f.u.uHaze === 1)).toBe(true)
+  })
+
+  it("does not deal the floor from the first few pictures while the rest are on the way", async () => {
+    const w = world()
+    w.host.loadCover = () => new Promise(() => {})
+    await w.run(1)
+    expect(w.thumbs.length).toBeGreaterThan(0)
+    expect(w.floorRows.every((row) => row[4] === 0)).toBe(true)
+  })
+
+  it("never changes the covers of a floor row in sight, whatever the covers become", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(1)
+    w.scene.lift(true)
+    await w.run(3)
+    const before = w.floorRows.map((r) => r.join())
+    const picturesBefore = w.floorPictures.length
+    w.scene.setCovers(covers.slice(0, 3).concat({ ...covers[0], id: "new", thumbUrl: "new" }))
+    await w.run(0.5)
+    w.scene.setViewport(900, 700, 1)
+    await w.run(0.5)
+    // at most the rows that have gone round since are new
+    const changed = w.floorRows.filter((r, i) => r.join() !== before[i]).length
+    expect(changed).toBeLessThanOrEqual(2)
+    // and only layers that no row uses take a new picture
+    const used = new Set(before.flatMap((r) => r.split(",").map(Number).filter((_, i) => i % 8 === 5)))
+    for (const [layer] of w.floorPictures.slice(picturesBefore)) expect(used.has(layer)).toBe(false)
+  })
+
+  it("carries the standing covers round both ends of the queue on repeat", async () => {
+    const w = world()
+    w.scene.setSong(queue, 0, true)
+    w.scene.lift(true)
+    await w.run(3)
+    const at = () => w.seen[w.seen.length - 1].queue.map((q) => [q.index, q.away])
+    // the two before the first song are the last two of the queue
+    expect(at()).toContainEqual([29, 1])
+    expect(at()).toContainEqual([28, 2])
+    w.scene.setSong(queue, 29, true)
+    const from = w.seen.length
+    await w.run(3)
+    // one step back, not twenty-nine forward: the last song comes in from the left, never from the right
+    const came = w.seen.slice(from).map((f) => f.queue.find((q) => q.index === 29 && q.away === 0))
+    expect(came[0]!.x).toBeLessThan(500)
+    expect(came.every((q) => q!.x <= 721)).toBe(true)
+    expect(at()).toContainEqual([0, 1])
+  })
+
+  it("has no standing cover past an end without repeat", async () => {
+    const w = world()
+    w.scene.lift(true)
+    await w.run(3)
+    expect(Math.max(...w.seen[w.seen.length - 1].queue.map((q) => q.index))).toBeLessThanOrEqual(5)
   })
 
   it("keeps up with four fast skips without running out of picture layers", async () => {

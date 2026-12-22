@@ -55,11 +55,14 @@ const BEHIND = 3
 const AHEAD = 6
 
 /** The songs of the queue that Now Playing can stand up, nearest first. */
-export function nearSongs<T>(queue: T[], index: number): T[] {
+export function nearSongs<T>(queue: T[], index: number, loop = false): T[] {
   const near: T[] = []
+  const at = (i: number) => (loop && queue.length ? queue[((i % queue.length) + queue.length) % queue.length] : queue[i])
   for (let d = 0; d <= AHEAD; d++) {
-    if (queue[index + d]) near.push(queue[index + d])
-    if (d && d <= BEHIND && queue[index - d]) near.push(queue[index - d])
+    const next = at(index + d)
+    const last = d && d <= BEHIND ? at(index - d) : undefined
+    if (next) near.push(next)
+    if (last) near.push(last)
   }
   return near
 }
@@ -79,14 +82,15 @@ export function distinct(queue: CoverSong[], start: number, limit: number): Scen
 
 /** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
  *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[]): SceneCover[] {
+export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false): SceneCover[] {
   const all = distinct(queue, 0, Infinity)
   if (all.length <= MAX_COVERS) return all
   const byId = new Map(all.map((c) => [c.id, c]))
-  const near = queue.slice(Math.max(0, index - BEHIND), index + AHEAD + 1).map(coverId)
+  const near = nearSongs(queue, index, loop).map(coverId)
   const had = new Set(previous.map((c) => c.id))
   if (previous.length === MAX_COVERS && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
     return previous.map((c) => byId.get(c.id)!)
   }
-  return distinct(queue, Math.max(0, index - BEHIND), MAX_COVERS)
+  const start = loop ? (index - BEHIND + queue.length) % queue.length : Math.max(0, index - BEHIND)
+  return distinct(queue, start, MAX_COVERS)
 }

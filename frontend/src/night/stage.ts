@@ -52,6 +52,7 @@ export class Stage {
   private wall: Wall | null = null
   private queue: Song[] = []
   private index = 0
+  private loop = false
   private picked: SceneCover[] = []
   /** which pictures the scene holds */
   private held = ""
@@ -87,9 +88,10 @@ export class Stage {
     this.last = null
   }
 
-  setQueue(queue: Song[], index: number): void {
+  setQueue(queue: Song[], index: number, loop = false): void {
     this.queue = queue
     this.index = index
+    this.loop = loop
     this.feed()
   }
 
@@ -195,14 +197,14 @@ export class Stage {
   private feed(): void {
     this.pushCovers()
     const songs: SceneSong[] = this.queue.map((s) => ({ id: s.id, coverId: coverId(s), duration: s.duration ?? 0 }))
-    this.scene?.setSong(songs, this.index)
+    this.scene?.setSong(songs, this.index, this.loop)
     this.askLevels()
   }
 
   /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than 600. */
   private coversToHold(): SceneCover[] {
-    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked))
-    const near = distinct(nearSongs(this.queue, this.index), 0, MAX_COVERS)
+    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop))
+    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, MAX_COVERS)
     const wall = this.wall.covers
     const onWall = new Set(wall.map((c) => c.id))
     return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, MAX_COVERS)

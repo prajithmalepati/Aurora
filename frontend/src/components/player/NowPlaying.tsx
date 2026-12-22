@@ -19,11 +19,12 @@ const AHEAD = 5
  *  has its button only where it has to be shown as a plain picture. */
 function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, current: number, flat: boolean) {
   for (const [index, button] of buttons) {
-    const spot = frame.queue.find((q) => q.index === index)
+    // a short queue on repeat stands a song more than once: the button goes on the nearest
+    const spot = frame.queue.filter((q) => q.index === index).sort((a, b) => a.away - b.away)[0]
     const hidden = !spot || spot.alpha < 0.5 || (index === current && !flat)
     if (button.hidden !== hidden) button.hidden = hidden
     if (hidden || !spot) continue
-    button.style.zIndex = String(10 - Math.abs(index - current))
+    button.style.zIndex = String(10 - Math.round(spot.away))
     const at = `translate(${(spot.x - spot.size / 2).toFixed(1)}px, ${(spot.y - spot.size / 2).toFixed(1)}px)`
     if (button.style.transform === at) continue
     button.style.transform = at
@@ -35,6 +36,8 @@ function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, curre
 function QueueCovers({ flat }: { flat: boolean }) {
   const queue = usePlayerStore((s) => s.queue)
   const index = usePlayerStore((s) => s.queueIndex)
+  // repeat-all: the queue has no ends, so neither do the standing covers
+  const loop = usePlayerStore((s) => s.repeatMode === "all" && s.queue.length > 1)
   const jumpTo = usePlayerStore((s) => s.jumpTo)
   const buttons = useRef(new Map<number, HTMLButtonElement>())
   const frame = useRef<SceneFrame | null>(null)
@@ -50,11 +53,18 @@ function QueueCovers({ flat }: { flat: boolean }) {
   // new buttons take their places without waiting for the scene to move
   useEffect(() => {
     if (frame.current) place(buttons.current, frame.current, index, flat)
-  }, [queue, index, flat])
+  }, [queue, index, flat, loop])
 
-  const first = Math.max(0, index - BEHIND)
-  return queue.slice(first, index + AHEAD + 1).map((song, i) => {
-    const at = first + i
+  // one button for each place in the queue, however often a short queue goes round
+  const places = new Set<number>()
+  for (let d = 0; d <= AHEAD; d++) {
+    for (const at of d && d <= BEHIND ? [index + d, index - d] : [index + d]) {
+      if (loop) places.add(((at % queue.length) + queue.length) % queue.length)
+      else if (at >= 0 && at < queue.length) places.add(at)
+    }
+  }
+  return [...places].sort((a, b) => a - b).map((at) => {
+    const song = queue[at]
     return (
       <button
         key={at}
