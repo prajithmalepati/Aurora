@@ -82,6 +82,12 @@ describe("Stage", () => {
     expect(w.calls.lifts.at(-1)).toBe(true)
   })
 
+  it("says from the start whether there are 3D graphics, before anything is queued", () => {
+    const w = world()
+    w.stage.attach({ ...w.scene, gpu: false })
+    expect(useStage.getState().flat).toBe(true)
+  })
+
   it("asks for the levels of the current song and the next, once each", async () => {
     const w = world()
     w.stage.attach(w.scene)

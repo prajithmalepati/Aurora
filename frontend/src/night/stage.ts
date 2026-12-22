@@ -73,6 +73,7 @@ export class Stage {
     this.scene = scene
     this.held = this.chrome = ""
     this.asked.clear()
+    useStage.setState({ flat: !scene.gpu })
     scene.setPosition(this.options.position)
     this.feed()
     this.measure()
@@ -202,6 +203,7 @@ export class Stage {
     this.held = held
     this.scene.setCovers(covers)
     if (this.wall) this.scene.setBoxes(this.wall.boxes)
+    // a bigger renderer is a new one, and it may not be granted
     useStage.setState({ flat: !this.scene.gpu })
   }
 

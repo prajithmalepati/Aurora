@@ -15,13 +15,15 @@ import type { Song } from "@/types"
 const BEHIND = 2
 const AHEAD = 5
 
-/** Move each button to where the scene drew its cover. Styles only: this runs with every frame. */
-function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, current: number) {
+/** Move each button to where the scene drew its cover. Styles only: this runs with every frame. The current cover
+ *  has its button only where it has to be shown as a plain picture. */
+function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, current: number, flat: boolean) {
   for (const [index, button] of buttons) {
     const spot = frame.queue.find((q) => q.index === index)
-    const hidden = !spot || spot.alpha < 0.5 || index === current
+    const hidden = !spot || spot.alpha < 0.5 || (index === current && !flat)
     if (button.hidden !== hidden) button.hidden = hidden
     if (hidden || !spot) continue
+    button.style.zIndex = String(10 - Math.abs(index - current))
     const at = `translate(${(spot.x - spot.size / 2).toFixed(1)}px, ${(spot.y - spot.size / 2).toFixed(1)}px)`
     if (button.style.transform === at) continue
     button.style.transform = at
@@ -41,14 +43,14 @@ function QueueCovers({ flat }: { flat: boolean }) {
     () =>
       stage.onFrame((next) => {
         frame.current = next
-        place(buttons.current, next, usePlayerStore.getState().queueIndex)
+        place(buttons.current, next, usePlayerStore.getState().queueIndex, useStage.getState().flat)
       }),
     [],
   )
   // new buttons take their places without waiting for the scene to move
   useEffect(() => {
-    if (frame.current) place(buttons.current, frame.current, index)
-  }, [queue, index])
+    if (frame.current) place(buttons.current, frame.current, index, flat)
+  }, [queue, index, flat])
 
   const first = Math.max(0, index - BEHIND)
   return queue.slice(first, index + AHEAD + 1).map((song, i) => {
@@ -62,14 +64,19 @@ function QueueCovers({ flat }: { flat: boolean }) {
         }}
         className="night-queued"
         hidden
+        data-current={at === index || undefined}
+        aria-hidden={at === index || undefined}
+        tabIndex={at === index ? -1 : undefined}
         onClick={() => jumpTo(at)}
         aria-label={`Play ${song.title} by ${displayArtist(song)}`}
       >
         {flat && <Cover song={song} large />}
-        <span>
-          <b>{song.title}</b>
-          {displayArtist(song)}
-        </span>
+        {at !== index && (
+          <span className="night-caption">
+            <b>{song.title}</b>
+            {displayArtist(song)}
+          </span>
+        )}
       </button>
     )
   })
@@ -119,11 +126,6 @@ export function NowPlaying() {
         <ChevronDown size={18} strokeWidth={2} />
         Back
       </button>
-      {song && flat && (
-        <div className="night-big">
-          <Cover song={song} large />
-        </div>
-      )}
       <QueueCovers flat={flat} />
       {song && <Title song={song} />}
     </section>
