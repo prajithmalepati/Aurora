@@ -162,21 +162,13 @@ async fn handle_events(
     let folders_to_scan = folders_to_scan(batch, watched_paths);
 
     // Import each affected folder on a blocking thread
-    for (folder_id, folder_path) in folders_to_scan {
+    for (_, folder_path) in folders_to_scan {
         let db_path = db_path.to_path_buf();
         let folder_path_clone = folder_path.clone();
 
         let result = tokio::task::spawn_blocking(move || {
             let conn = aurora_core::db::open_and_migrate(&db_path)?;
-            let result = aurora_core::scanner::db::import_scanned_songs(
-                &conn,
-                &folder_path_clone,
-                None,
-                None,
-                None,
-            )?;
-            queries::update_watched_folder_last_scan(&conn, folder_id)?;
-            Ok::<_, anyhow::Error>(result)
+            aurora_core::scanner::db::import_scanned_songs(&conn, &folder_path_clone, None, None, None)
         })
         .await;
 

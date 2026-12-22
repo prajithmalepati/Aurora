@@ -1712,10 +1712,11 @@ fn tree_path(path: &str) -> String {
 /// How many songs have their file in `folder` or below it.
 fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
     let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
-    // not LIKE: it ignores case, and `/music/Rock` is not `/music/rock`
+    // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
+    let case = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
     let sql = format!(
         "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
-         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1"
+         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {case}"
     );
     conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
 }
@@ -2247,12 +2248,11 @@ pub fn get_watched_folder_path(conn: &Connection, folder_id: i64) -> Result<Opti
     .map_err(Into::into)
 }
 
-/// Update last_scan_at for a watched folder to now.
-pub fn update_watched_folder_last_scan(conn: &Connection, folder_id: i64) -> Result<()> {
-    let now = chrono_now();
+/// A watched folder was read to its end just now.
+pub fn watched_folder_was_read(conn: &Connection, folder_path: &str) -> Result<()> {
     conn.execute(
-        "UPDATE watched_folders SET last_scan_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, folder_id],
+        "UPDATE watched_folders SET last_scan_at = ?1 WHERE folder_path = ?2",
+        [chrono_now().as_str(), folder_path],
     )?;
     Ok(())
 }

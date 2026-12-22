@@ -93,7 +93,7 @@ async fn the_time_of_the_last_import_is_given() {
     let (app, _) = app();
     let root = library(&["a.wav"]);
     let id = watch(&app, root.path()).await;
-    send(&app, "POST", &format!("/api/watch/{id}/scan"), json!({})).await;
+    import(&app, root.path()).await;
 
     let scanned = folder(&app, id).await;
 
@@ -128,13 +128,21 @@ async fn a_missing_folder_does_not_exist_but_keeps_its_songs() {
 }
 
 #[tokio::test]
-async fn percent_underscore_and_case_are_taken_literally() {
+async fn percent_and_underscore_are_taken_literally() {
     let (app, _) = app();
-    let root = library(&["50%_off/a.wav", "50 per_off/b.wav", "50%xoff/c.wav", "50%_OFF/d.wav"]);
+    let root = library(&["50%_off/a.wav", "50 per_off/b.wav", "50%xoff/c.wav"]);
     import(&app, root.path()).await;
     let id = watch(&app, &root.path().join("50%_off")).await;
 
     assert_eq!(folder(&app, id).await["song_count"], 1);
+}
+
+#[tokio::test]
+async fn case_tells_folders_apart_except_on_windows() {
+    let (app, state) = app();
+    let id = stored(&state, "/nowhere/Rock", &["/nowhere/Rock/a.mp3", "/nowhere/rock/b.mp3"]).await;
+
+    assert_eq!(folder(&app, id).await["song_count"], if cfg!(windows) { 2 } else { 1 });
 }
 
 #[tokio::test]
