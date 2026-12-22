@@ -658,21 +658,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setEditCrossfadeEnabled(!editCrossfadeEnabled)}
                     role="switch"
                     aria-checked={editCrossfadeEnabled}
-                    className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-                      editCrossfadeEnabled
-                        ? "bg-[var(--night-lit)]"
-                        : "bg-white/[0.12]"
-                    }`}
-                    style={{ height: "22px", width: "40px" }}
-                  >
-                    <span
-                      className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-                      style={{ transform: editCrossfadeEnabled ? "translateX(18px)" : "translateX(0)" }}
-                    />
-                  </button>
+                    onClick={() => setEditCrossfadeEnabled(!editCrossfadeEnabled)}
+                    className="switch"
+                  />
                 </div>
                 <div
                   className="transition-opacity duration-200"

@@ -121,10 +121,8 @@ export function SettingsView() {
 
   const playbackCard = (
     <SettingsCard
-      label="PLAYBACK"
       title="Transitions & loudness"
       description="Shape how Aurora moves between tracks."
-      style={{ gridRow: "span 2" }}
     >
       {/* Crossfade toggle */}
       <div className="px-5 py-4 flex items-center justify-between">
@@ -135,21 +133,11 @@ export function SettingsView() {
           </p>
         </div>
         <button
-          onClick={() => setCrossfadeEnabled(!crossfadeEnabled)}
           role="switch"
           aria-checked={crossfadeEnabled}
-          className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-            crossfadeEnabled
-              ? "bg-[var(--night-lit)]"
-              : "bg-white/[0.12]"
-          }`}
-          style={{ height: "22px", width: "40px" }}
-        >
-          <span
-            className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-            style={{ transform: crossfadeEnabled ? "translateX(18px)" : "translateX(0)" }}
-          />
-        </button>
+          onClick={() => setCrossfadeEnabled(!crossfadeEnabled)}
+          className="switch"
+        />
       </div>
 
       {/* Duration presets + slider */}
@@ -242,16 +230,13 @@ export function SettingsView() {
             <button
               key={value}
               onClick={() => setCrossfadeCurve(value)}
-              className={`flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg text-[13px] font-medium transition-colors active:bg-white/[0.03] ${
-                crossfadeCurve === value
-                  ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)] ring-1 ring-[var(--night-lit)]/30"
-                  : "bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)]"
-              }`}
+              aria-pressed={crossfadeCurve === value}
+              className="flex cursor-pointer flex-col items-center gap-1.5 rounded-[16px] bg-[var(--fill-soft)] px-3 py-3 text-[13px] font-medium text-[var(--text-2)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--text)] aria-pressed:bg-[var(--fill)] aria-pressed:text-[var(--night-lit)] aria-pressed:shadow-[inset_0_0_0_1px_var(--night-lit)]"
             >
               <svg viewBox="0 0 80 40" className="w-20 h-10" fill="none">
                 <line x1="0" y1="20" x2="80" y2="20" stroke="currentColor" strokeOpacity={0.15} strokeWidth="0.75" strokeDasharray="2 2" />
-                <path d={outgoing} stroke="#f97316" strokeOpacity={0.7} strokeWidth="1.5" />
-                <path d={incoming} stroke="#5eead4" strokeOpacity={0.7} strokeWidth="1.5" strokeDasharray="3 2" />
+                <path d={outgoing} stroke="var(--text-3)" strokeWidth="1.5" />
+                <path d={incoming} stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
               </svg>
               <span>{label}</span>
             </button>
@@ -280,11 +265,8 @@ export function SettingsView() {
             <button
               key={mode}
               onClick={() => setReplaygainMode(mode)}
-              className={`px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors active:bg-white/[0.03] ${
-                replaygainMode === mode
-                  ? "bg-[var(--night-lit)] text-white"
-                  : "bg-white/[0.08] text-[var(--text-2)] hover:bg-white/[0.12]"
-              }`}
+              aria-pressed={replaygainMode === mode}
+              className="chip"
             >
               {mode === "off" ? "Off" : mode === "track" ? "Track" : "Album"}
             </button>
@@ -301,22 +283,12 @@ export function SettingsView() {
           </p>
         </div>
         <button
-          onClick={() => setRespectTrims(!respectTrims)}
           role="switch"
-          aria-label="Respect song trims"
           aria-checked={respectTrims}
-          className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-            respectTrims
-              ? "bg-[var(--night-lit)]"
-              : "bg-white/[0.12]"
-          }`}
-          style={{ height: "22px", width: "40px" }}
-        >
-          <span
-            className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-            style={{ transform: respectTrims ? "translateX(18px)" : "translateX(0)" }}
-          />
-        </button>
+          aria-label="Respect song trims"
+          onClick={() => setRespectTrims(!respectTrims)}
+          className="switch"
+        />
       </div>
 
       {/* Continue playback */}
@@ -328,22 +300,12 @@ export function SettingsView() {
           </p>
         </div>
         <button
-          onClick={() => setContinuePlayback(!continuePlayback)}
           role="switch"
-          aria-label="Continue playback"
           aria-checked={continuePlayback}
-          className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-            continuePlayback
-              ? "bg-[var(--night-lit)]"
-              : "bg-white/[0.12]"
-          }`}
-          style={{ height: "22px", width: "40px" }}
-        >
-          <span
-            className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-            style={{ transform: continuePlayback ? "translateX(18px)" : "translateX(0)" }}
-          />
-        </button>
+          aria-label="Continue playback"
+          onClick={() => setContinuePlayback(!continuePlayback)}
+          className="switch"
+        />
       </div>
 
       {/* Manual skip info */}
@@ -358,7 +320,6 @@ export function SettingsView() {
 
   const libraryCard = (
     <SettingsCard
-      label="LIBRARY"
       title="Import & intake"
       description="Add music to your library from files and folders."
     >
@@ -398,7 +359,7 @@ export function SettingsView() {
           className="flex flex-col items-start gap-2 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] transition-colors text-left group disabled:opacity-50"
         >
           {importLoading ? (
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--text-2)]" />
+            <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent text-[var(--text-2)]" />
           ) : (
             <Upload className="h-5 w-5 text-[var(--text-2)] group-hover:text-[var(--night-lit)] transition-colors" />
           )}
@@ -417,7 +378,6 @@ export function SettingsView() {
 
   const watchCard = (
     <SettingsCard
-      label="WATCH FOLDERS"
       title="Auto-watch"
       description="Aurora checks these folders for new or changed files."
     >
@@ -447,7 +407,6 @@ export function SettingsView() {
                   className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
                     folder.is_active ? "bg-green-400" : "bg-[var(--text-3)]"
                   }`}
-                  style={folder.is_active ? { boxShadow: "0 0 6px rgba(74,222,128,0.5)" } : undefined}
                 />
 
                 {/* Path + metadata */}
@@ -467,13 +426,13 @@ export function SettingsView() {
                   <button
                     onClick={() => handleTriggerScan(folder.id)}
                     disabled={scanningId === folder.id}
-                    className="px-2 py-1 rounded-md text-[13px] font-medium transition-colors bg-white/[0.06] text-[var(--text-2)] hover:bg-white/[0.10] hover:text-[var(--text)] disabled:opacity-50"
+                    className="btn-sec btn-xs"
                   >
                     {scanningId === folder.id ? "Scanning…" : "Scan now"}
                   </button>
                   <button
                     onClick={() => handleRemoveFolder(folder.id)}
-                    className="px-2 py-1 rounded-md text-[13px] font-medium transition-colors bg-white/[0.06] text-[var(--text-3)] hover:bg-[var(--danger)]/15 hover:text-[var(--danger)]"
+                    className="btn-quiet btn-xs hover:!text-[var(--danger)]"
                   >
                     Remove
                   </button>
@@ -489,7 +448,7 @@ export function SettingsView() {
   const addonsCard = (
     <SettingsCard
       id="sources"
-      label="ADDONS"
+      className="max-lg:order-1"
       title="Online sources"
       description="Add streaming/search providers when an addon is available."
     >
@@ -501,7 +460,7 @@ export function SettingsView() {
 
   const appearanceCard = (
     <SettingsCard
-      label="APPEARANCE & ABOUT"
+      className="max-lg:order-2"
       title="Desktop behavior"
       description="Interface scale, updates, and first-run help."
     >
@@ -528,7 +487,7 @@ export function SettingsView() {
       <div className="px-5 py-4 border-t border-[var(--hair)]">
         <button
           onClick={() => checkForUpdates(true)}
-          className="text-[13px] text-[var(--text-2)] hover:text-[var(--night-lit)] transition-colors duration-150"
+          className="btn-sec btn-sm"
         >
           Check for updates
         </button>
@@ -541,7 +500,7 @@ export function SettingsView() {
             resetWelcome()
             window.location.reload()
           }}
-          className="text-[13px] text-[var(--text-2)] hover:text-[var(--night-lit)] transition-colors duration-150"
+          className="btn-sec btn-sm"
         >
           Reset welcome screen
         </button>
@@ -553,13 +512,16 @@ export function SettingsView() {
     <div className="w-full max-w-[1280px] pb-4">
       <ViewHeader title="Settings" />
 
-      {/* 2-column card grid — all sections visible simultaneously */}
-      <div className="px-4 md:px-8 grid gap-4 lg:gap-5 xl:gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] items-start">
-        {playbackCard}
-        {libraryCard}
-        {watchCard}
-        {addonsCard}
-        {appearanceCard}
+      <div className="flex flex-col gap-4 px-4 md:px-8 lg:flex-row lg:items-start xl:gap-6">
+        <div className="flex min-w-0 flex-[1.05] flex-col gap-4 max-lg:contents xl:gap-6">
+          {playbackCard}
+          {addonsCard}
+        </div>
+        <div className="flex min-w-0 flex-[0.95] flex-col gap-4 max-lg:contents xl:gap-6">
+          {libraryCard}
+          {watchCard}
+          {appearanceCard}
+        </div>
       </div>
 
       {/* Hidden file input for import */}

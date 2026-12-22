@@ -84,7 +84,7 @@ export function SourcesSection({ className, embedded }: SourcesSectionProps) {
               }}
             >
               {adding ? (
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent" />
               ) : (
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
               )}
@@ -189,7 +189,7 @@ export function SourcesSection({ className, embedded }: SourcesSectionProps) {
             }}
           >
             {adding ? (
-              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent" />
             ) : (
               <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             )}
@@ -299,22 +299,12 @@ function AddonRow({
 
       {/* Enable toggle */}
       <button
-        onClick={() => onToggle(!addon.enabled)}
         role="switch"
         aria-checked={addon.enabled}
         aria-label={`${addon.enabled ? "Disable" : "Enable"} ${addon.name ?? addon.id}`}
-        className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-          addon.enabled
-            ? "bg-[var(--night-lit)]"
-            : "bg-white/[0.12]"
-        }`}
-        style={{ height: "22px", width: "40px" }}
-      >
-        <span
-          className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-          style={{ transform: addon.enabled ? "translateX(18px)" : "translateX(0)" }}
-        />
-      </button>
+        onClick={() => onToggle(!addon.enabled)}
+        className="switch"
+      />
 
       {/* Remove button */}
       <button

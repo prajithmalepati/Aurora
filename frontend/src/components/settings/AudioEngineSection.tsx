@@ -18,20 +18,12 @@ export function AudioEngineSection() {
         </p>
       </div>
       <button
-        onClick={() => setAudioEngine(native ? "web" : "native")}
         role="switch"
-        aria-label="Native engine (beta)"
         aria-checked={native}
-        className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-          native ? "bg-[var(--night-lit)]" : "bg-white/[0.12]"
-        }`}
-        style={{ height: "22px", width: "40px" }}
-      >
-        <span
-          className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-          style={{ transform: native ? "translateX(18px)" : "translateX(0)" }}
-        />
-      </button>
+        aria-label="Native engine (beta)"
+        onClick={() => setAudioEngine(native ? "web" : "native")}
+        className="switch"
+      />
     </div>
   )
 }

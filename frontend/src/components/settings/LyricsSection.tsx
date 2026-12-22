@@ -14,20 +14,12 @@ export function LyricsSection() {
         </p>
       </div>
       <button
-        onClick={() => setOn(!on)}
         role="switch"
-        aria-label="Look up lyrics online"
         aria-checked={on}
-        className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-          on ? "bg-[var(--night-lit)]" : "bg-white/[0.12]"
-        }`}
-        style={{ height: "22px", width: "40px" }}
-      >
-        <span
-          className="absolute top-0.5 left-0.5 w-[18px] h-[18px] rounded-full bg-white shadow-sm transition-transform duration-200"
-          style={{ transform: on ? "translateX(18px)" : "translateX(0)" }}
-        />
-      </button>
+        aria-label="Look up lyrics online"
+        onClick={() => setOn(!on)}
+        className="switch"
+      />
     </div>
   )
 }
