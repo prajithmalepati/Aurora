@@ -166,7 +166,7 @@
   margin-left: 2px;
   flex: none;
   overflow: hidden;
-  transition: transform 0.14s ease-out;
+  transition: transform 0.14s ease-out, opacity 0.12s;
   /* Chromium on a GPU paints a path()-clipped box a second time, a few pixels off, into the bar:
      a layer of its own stops it */
   will-change: transform;
@@ -174,9 +174,8 @@
 .night-open:active + .night-mini {
   transform: scale(0.95);
 }
-[data-night-flying] .night-mini,
-[data-night-now] .night-mini {
-  visibility: hidden;
+[data-night-flying] .night-mini {
+  opacity: 0;
 }
 .night-mini img,
 .night-mini .night-sleeve,
@@ -414,6 +413,8 @@
   padding: 0 18px 0 13px;
   border-radius: 21px;
   font-weight: 600;
+  /* stands on the brightest part of the sky */
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
   opacity: 0;
   transition:
     opacity 0.2s,
@@ -712,7 +713,7 @@
 .sky-lines button, .sky-words p {
   display: block; width: 100%; padding: 9px 0; text-align: left; white-space: pre-line; cursor: pointer;
   font-size: clamp(24px, 3.9vh, 38px); line-height: 1.22; font-weight: 660; letter-spacing: -0.022em; text-wrap: balance;
-  color: rgb(245 245 247 / 0.5); transition: color 0.35s ease;
+  color: rgb(245 245 247 / 0.56); transition: color 0.35s ease;
 }
 .sky-words { height: 100%; display: grid; align-items: center; }
 .sky-words[data-words] { overflow-y: auto; display: block; padding: 24vh 0; overscroll-behavior: contain; scrollbar-width: none; outline: 0; }

@@ -101,7 +101,7 @@ interface Instances {
   vao: WebGLVertexArrayObject
   b: WebGLBuffer
 }
-type Targets = Record<"s" | "h" | "b" | "a" | "a2", Target>
+type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target> & { h?: Target }
 
 /** Make every GL object. Called again after a lost context comes back. */
 function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
@@ -140,6 +140,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     tile: prog(S.VS_TILE, S.FS_TILE),
     spr: prog(S.VS_SPR, S.FS_SPR),
     half: prog(S.VS_FULL, S.FS_HALF),
+    quarter: prog(S.VS_FULL, S.FS_QUARTER),
     blm: prog(S.VS_FULL, S.FS_BLOOM),
     comp: prog(S.VS_FULL, S.FS_COMP),
     gls: prog(S.VS_GL, S.FS_GL),
@@ -327,8 +328,6 @@ export function createRoom(
     // at least 8 px, so that the eighth-size bloom target exists even in a window of no size
     const w2 = (canvas.width = Math.max(8, Math.round(w * d)))
     const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
-    const hw = w2 >> 1
-    const hh = h2 >> 1
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
     const { target, HDR } = res
@@ -337,7 +336,7 @@ export function createRoom(
     const sh = Math.round(sw * 0.45)
     T = {
       s: target(w2, h2, HDR, false),
-      h: target(hw, hh, HDR, true),
+      q: target(w2 >> 2, h2 >> 2, HDR, true),
       b: target(w2 >> 3, h2 >> 3, HDR, false),
       a: target(sw, sh, HDR, true),
       a2: target(sw, sh, HDR, true),
@@ -426,24 +425,35 @@ export function createRoom(
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
     bind(0, T.s.t)
-    into(T.h)
-    gl.useProgram(p.half.p)
-    set(p.half, { uS: 0, uSize: [T.h.w, T.h.h] })
-    full()
-    bind(1, T.h.t)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    into(T.b)
-    gl.useProgram(p.blm.p)
-    set(p.blm, { uH: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
-    full()
-    bind(3, T.b.t)
+    // the sky alone is darker than what glows: a plain page needs neither the small copy nor the glow
+    const glow = f.bloom > 0.003 && (f.sprites.length > 0 || f.fieldFade > 0.003 || (f.wallFade > 0.003 && f.count > 0))
+    const glass = f.glass.length > 0
+    if (glow || glass) {
+      const small = glass ? (T.h ??= res.target(canvas.width >> 1, canvas.height >> 1, res.HDR, true)) : T.q
+      const pass = glass ? p.half : p.quarter
+      into(small)
+      gl.useProgram(pass.p)
+      bind(0, T.s.t)
+      set(pass, { uS: 0, uSize: [small.w, small.h] })
+      full()
+      bind(1, small.t)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+    if (glow) {
+      into(T.b)
+      gl.useProgram(p.blm.p)
+      set(p.blm, { uH: 1, uStart: glass ? 0 : 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
+      full()
+      bind(3, T.b.t)
+    }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: f.bloom, uK: D })
+    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: glow ? f.bloom : 0, uK: D })
     full()
+    if (!glass) return
     gl.enable(gl.BLEND)
     gl.useProgram(p.gls.p)
-    set(p.gls, { uH: 1, uRes: R, uK: D, uTint: f.tint })
+    set(p.gls, { uH: 1, uStart: 0, uRes: R, uK: D, uTint: f.tint })
     for (const b of f.glass) {
       set(p.gls, { uG: [b.x * D, b.y * D, b.w * D, b.h * D], uGp: [b.rx * D, b.frost, b.a, b.n], uRy: b.ry * D })
       quad()

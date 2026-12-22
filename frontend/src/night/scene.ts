@@ -1117,7 +1117,8 @@ export class Scene {
 
     this.onFrame({
       lifted: clamp(this.now.v, 0, 1.02),
-      flying: this.now.v > 0.02,
+      // under the player's edge the cover is behind the ground: the small one stands there until it has risen over it
+      flying: this.now.v > (this.ground ? 0.1 : 0.02),
       idle,
       key: rgb(tint),
       sky: this.sky,

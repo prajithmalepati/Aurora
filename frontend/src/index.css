@@ -302,7 +302,7 @@
 .field-box {
   min-height: 40px;
   border-radius: 20px;
-  background: var(--fill);
+  background: var(--field);
   color: var(--text);
 }
 .field {

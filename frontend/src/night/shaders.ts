@@ -52,7 +52,7 @@ void main(){
   float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf), hl=(gl_FragCoord.y-uLine.x)/uRes.y;
   vec3 S=vf>0.?sky(vec2(x,vf+.02*(1.-h0)),mix(1.2,3.*(1.-h0),uOpen))*mix(uPage,uAur*mix(.62,1.,h0),uOpen):vec3(0.);
   float heard=smoothstep(uLine.y+.09,uLine.y-.14,x);
-  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(hl,0.)*7.)*.8*mix(.45,1.,heard); float cap=uCap*mix(1.75,1.,smoothstep(.07,.20,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
+  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(hl,0.)*7.)*.8*mix(.45,1.,heard); float cap=uCap*mix(1.75,1.,smoothstep(.03,.09,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
   if(uNP>.001&&d.z>0.){ float v=up/.62;
     col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5)+S;
     vec2 g=vec2(px.x/uRes.x*2.,v)*vec2(150.,66.); vec2 id=floor(g); float k=h2(id+3.1);
@@ -64,7 +64,7 @@ void main(){
   }
   // light rises from the horizon, which is the upper edge of the player. The song raises it at the playhead, and what
   // was raised travels back over the part that has been heard
-  if(hl>0.&&uLine.z>.001){
+  if(hl>0.&&hl<.45&&uLine.z*(1.-uOpen)>.001){
     float back=(uLine.y-x)*uRes.x/uStep+uPhase, hi=0.; if(back>=0.&&back<46.){ int k=int(back); hi=mix(uHeard[k],uHeard[k+1],smoothstep(0.,1.,fract(back)))*(1.-smoothstep(14.,46.,back)); }
     else if(back<0.) hi=uHeard[0]*exp(back*.55);
     vec3 R=pal(x*.85+.35*ns(vec2(x*2.6+uT*.010,uT*.014+7.)))*(.35+.9*ns(vec2(x*5.+uT*.030,uT*.022)))*mix(.30,1.,heard);
@@ -116,8 +116,12 @@ void main(){ float s=uBox.z,r=s*.092; vec2 q=abs(vL)-s*.5+r; float d=corner(q,r)
   o=vec4(mix(halo,t,a),mix(sh,1.,a))*uA; } `
 export const FS_HALF = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){o=vec4(min(textureLod(uS,gl_FragCoord.xy/uSize,0.).rgb,vec3(6.)),1);}`
+/* A quarter of the size straight from the picture: enough for the glow, when no glass needs the finer steps. */
+export const FS_QUARTER = `#version 300 es
+precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){ vec2 p=gl_FragCoord.xy/uSize,d=.25/uSize; vec3 c=vec3(0);
+  for(int i=0;i<4;i++) c+=min(textureLod(uS,p+d*vec2(i&1,i>>1)*2.-d,0.).rgb,vec3(6.)); o=vec4(c*.25,1);}`
 export const SOFT = `
-uniform sampler2D uH; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l).rgb;}
+uniform sampler2D uH; uniform float uStart; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l-uStart).rgb;}
 vec3 soft(vec2 p,float l){float e=exp2(l+1.)*.62;vec3 s=S(p,l)*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708+.4;vec2 d=vec2(cos(a),sin(a))*e;s+=S(p+d,l)*2.+S(p+d.yx*vec2(1.5,-1.5),l);}return s/16.;}
 `
 export const FS_BLOOM = `#version 300 es

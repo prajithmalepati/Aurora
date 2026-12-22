@@ -101,7 +101,7 @@
   height: 40px;
   padding: 0 16px;
   border-radius: 20px;
-  background: var(--fill);
+  background: var(--field);
   color: #b9bcc6;
 }
 .mix-search input,
@@ -116,7 +116,7 @@
 }
 .mix-search input::placeholder,
 .mix-find input::placeholder {
-  color: #b9bcc6;
+  color: var(--text-2);
 }
 .mix-search:focus-within,
 .mix-find:focus-within {
@@ -130,7 +130,7 @@
   height: 36px;
   padding: 0 13px;
   border-radius: 18px;
-  color: #b9bcc6;
+  color: var(--text);
   white-space: nowrap;
 }
 .mix-mid {
@@ -209,7 +209,7 @@
   min-height: 36px;
 }
 .mix-by {
-  color: #8d919d;
+  color: var(--text-2);
   margin-right: 4px;
   white-space: nowrap;
 }
@@ -276,13 +276,13 @@
   gap: 2px;
   padding: 3px;
   border-radius: 18px;
-  background: rgb(255 255 255 / 0.07);
+  background: var(--field);
 }
 .mix-seg button {
   height: 30px;
   padding: 0 13px;
   border-radius: 15px;
-  color: #b9bcc6;
+  color: var(--text-2);
   white-space: nowrap;
   transition:
     color 0.15s,
