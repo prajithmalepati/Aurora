@@ -7,7 +7,7 @@ const MAX_HISTORY = 100
 const QUEUE_SAVE_KEY = "aurora-queue-v1"
 
 /** Server limit for POST /songs/by-ids. */
-const MAX_RESTORE_IDS = 5000
+const RESTORE_BATCH = 5000
 
 interface QueuePersistShape {
   queueIds: number[]
@@ -60,6 +60,15 @@ export function loopsCurrentSong(s: { repeatMode: "none" | "all" | "one"; queue:
 function nearestCopy(queue: Song[], id: number, from: number): number {
   for (let i = Math.min(from, queue.length) - 1; i >= 0; i--) if (queue[i].id === id) return i
   return queue.findIndex((s, i) => i >= from && s.id === id)
+}
+
+/** The current song's place in the restored `queue`. The saved data is untrusted: its
+ *  `currentIndex` counts only when it is a place that holds that song. */
+function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>, id: number): number {
+  const saved = Number.isInteger(data.currentIndex) && data.currentIndex >= 0 ? data.currentIndex : 0
+  // its place once the songs that no longer exist are left out
+  const at = data.queueIds.slice(0, saved).filter((i) => known.has(i)).length
+  return data.queueIds[saved] === id ? at : Math.max(nearestCopy(queue, id, at), 0)
 }
 
 const removeOneById = (list: Song[], id: number) => {
@@ -557,14 +566,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
     const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
       .filter((id): id is number => typeof id === "number")
-      .slice(0, MAX_RESTORE_IDS)
     if (ids.length === 0) return
     try {
-      const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids })
-      // Something started (or the saved data changed) while the request was in flight.
-      if (get().currentSong !== null) return
-      if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
-      get().restoreQueue(res.data, data as QueuePersistShape)
+      const songs: Song[] = []
+      for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
+        const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
+        // Something started (or the saved data changed) while the request was in flight.
+        if (get().currentSong !== null) return
+        if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
+        for (const song of res.data) songs.push(song)
+      }
+      get().restoreQueue(songs, data as QueuePersistShape)
     } catch (e: unknown) {
       console.error("Queue restore failed:", e)
     }
@@ -604,10 +616,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // Find current song — may have been deleted
     const currentSong = songMap.get(data.currentSongId) ?? queue[0]
-    const currentIndex = currentSong
-      ? queue.findIndex((s) => s.id === currentSong.id)
-      : 0
-    const queueIndex = currentIndex >= 0 ? currentIndex : 0
+    const queueIndex = restoredIndex(data, queue, songMap, currentSong.id)
 
     // Validate scalars: repeatMode, seek, currentSongId
     const validRepeatModes = new Set(["none", "all", "one"])

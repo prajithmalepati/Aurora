@@ -63,11 +63,16 @@ async function bringIn(ids: number[], start: number, end: number, stale: () => b
   }
 }
 
-async function playFrom(ids: number[], from: number, load: ReturnType<typeof newLoad>): Promise<void> {
+async function playFrom(
+  ids: number[],
+  from: number,
+  load: ReturnType<typeof newLoad>,
+  nothing = "No playable songs in this mix",
+): Promise<void> {
   const first = await firstSongs(ids, from)
   if (load.stale()) return
   if (!first) {
-    toast.error("No playable songs in this mix")
+    toast.error(nothing)
     return
   }
   load.play(first.songs[0], first.songs)
@@ -116,7 +121,7 @@ export async function playAllSongs(
   try {
     const ids = await listIds(params)
     if (load.stale()) return
-    if (!pressed) return await playFrom(shuffle ? shuffleArray(ids) : ids, 0, load)
+    if (!pressed) return await playFrom(shuffle ? shuffleArray(ids) : ids, 0, load, "No playable songs here")
     if (shuffle) return await bringIn(shuffleArray(ids.filter((id) => id !== pressed.id)), 0, 0, load.stale)
     const at = ids.indexOf(pressed.id)
     // a song that has left the list leads it

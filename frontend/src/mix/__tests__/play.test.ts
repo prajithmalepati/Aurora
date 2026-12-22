@@ -211,4 +211,12 @@ describe("playAllSongs", () => {
     expect(queue()).toEqual([5])
     expect(error).toHaveBeenCalledWith("no server")
   })
+
+  it("says there is nothing to play without calling the list a mix", async () => {
+    const { playAllSongs } = await load()
+    serve((id) => song(id, { file_path: undefined }))
+    list(range(5))
+    await playAllSongs(params)
+    expect(error).toHaveBeenCalledWith("No playable songs here")
+  })
 })
