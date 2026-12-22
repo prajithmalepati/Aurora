@@ -15,6 +15,7 @@ import { ZoomControl } from "@/components/settings/ZoomControl"
 import { LookSection } from "@/components/settings/LookSection"
 import { SourcesSection } from "@/components/settings/SourcesSection"
 import { SettingsCard } from "@/components/settings/SettingsCard"
+import { Setting } from "@/components/settings/Setting"
 import { AudioEngineSection } from "@/components/settings/AudioEngineSection"
 import { ScrobblingSection } from "@/components/settings/ScrobblingSection"
 import { LyricsSection } from "@/components/settings/LyricsSection"
@@ -124,7 +125,7 @@ export function SettingsView() {
       description="Shape how Aurora moves between tracks."
     >
       {/* Crossfade toggle */}
-      <div className="px-5 py-4 flex items-center justify-between">
+      <Setting name="crossfade" title="Crossfade" className="px-5 py-4 flex items-center justify-between">
         <div>
           <p className="text-[14px] text-[var(--text)] font-medium">Crossfade</p>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
@@ -137,10 +138,10 @@ export function SettingsView() {
           onClick={() => setCrossfadeEnabled(!crossfadeEnabled)}
           className="switch"
         />
-      </div>
+      </Setting>
 
       {/* Duration presets + slider */}
-      <div
+      <Setting name="duration" title="Duration"
         className="px-5 py-4 border-t border-[var(--hair)] transition-opacity duration-200"
         style={{ opacity: crossfadeEnabled ? 1 : 0.35, pointerEvents: crossfadeEnabled ? "auto" : "none" }}
       >
@@ -184,10 +185,10 @@ export function SettingsView() {
           />
           <span className="text-[13px] text-[var(--text-3)] w-5">12s</span>
         </div>
-      </div>
+      </Setting>
 
       {/* Crossfade curve */}
-      <div
+      <Setting name="curve" title="Fade curve"
         className="px-5 py-4 border-t border-[var(--hair)] transition-opacity duration-200"
         style={{ opacity: crossfadeEnabled ? 1 : 0.35, pointerEvents: crossfadeEnabled ? "auto" : "none" }}
       >
@@ -247,10 +248,10 @@ export function SettingsView() {
           {crossfadeCurve === "overlap" && "Both play at full volume, then the old track cuts out at the end."}
           {crossfadeCurve === "lagged" && "Outgoing starts fading first; incoming joins halfway through."}
         </p>
-      </div>
+      </Setting>
 
       {/* ReplayGain mode */}
-      <div className="px-5 py-4 border-t border-[var(--hair)]">
+      <Setting name="replaygain" title="ReplayGain" className="px-5 py-4 border-t border-[var(--hair)]">
         <div className="flex items-center justify-between mb-3">
           <div>
             <p className="text-[14px] text-[var(--text)] font-medium">ReplayGain</p>
@@ -271,10 +272,10 @@ export function SettingsView() {
             </button>
           ))}
         </div>
-      </div>
+      </Setting>
 
       {/* Respect song trims */}
-      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
+      <Setting name="trims" title="Respect song trims" className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
         <div>
           <p className="text-[14px] text-[var(--text)] font-medium">Respect song trims</p>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
@@ -288,10 +289,10 @@ export function SettingsView() {
           onClick={() => setRespectTrims(!respectTrims)}
           className="switch"
         />
-      </div>
+      </Setting>
 
       {/* Continue playback */}
-      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
+      <Setting name="continue" title="Continue playback" className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
         <div>
           <p className="text-[14px] text-[var(--text)] font-medium">Continue playback</p>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
@@ -305,7 +306,7 @@ export function SettingsView() {
           onClick={() => setContinuePlayback(!continuePlayback)}
           className="switch"
         />
-      </div>
+      </Setting>
 
       {/* Manual skip info */}
       <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between">
@@ -464,7 +465,7 @@ export function SettingsView() {
       description="Interface scale, updates, and first-run help."
     >
       {/* Zoom */}
-      <div className="px-5 py-4 flex items-center justify-between">
+      <Setting name="zoom" title="Zoom" className="px-5 py-4 flex items-center justify-between">
         <div>
           <p className="text-[14px] text-[var(--text)] font-medium">Zoom</p>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
@@ -472,7 +473,7 @@ export function SettingsView() {
           </p>
         </div>
         <ZoomControl />
-      </div>
+      </Setting>
 
       {/* Update card (embedded) */}
       <UpdateCard embedded />
