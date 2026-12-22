@@ -1,6 +1,7 @@
 /* The covers of a page's songs, standing above its list as in the song page, and what turns them: pointing at a row, the
    arrow keys, the song that plays. */
 import { useCallback, useEffect, useRef, useState } from "react"
+import { songsTarget } from "@/components/menu/targets"
 import { displayArtist } from "@/lib/displayArtist"
 import { stage } from "@/night/appStage"
 import { shelfOf } from "@/night/covers"
@@ -73,6 +74,7 @@ export function CoverShelf({ songs, onPlay, onFront }: ShelfOf & { onFront: (son
       front={front}
       last={songs.length - 1}
       nameOf={nameOf}
+      menu={(index) => (songs[index] ? songsTarget([songs[index]], { play: () => onPlay(songs[index], index) }) : null)}
       onOpen={() => {
         if (!song) return
         if (usePlayerStore.getState().currentSong?.id !== song.id) onPlay(song, front)

@@ -4,7 +4,7 @@ import { useSongStore } from "@/stores/songStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
-  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Cloud,
+  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic,
   Moon,
 } from "lucide-react"
 import { PlayerSeek } from "@/components/player/PlayerSeek"
@@ -19,16 +19,16 @@ import { displayArtist } from "@/lib/displayArtist"
 import { addonName } from "@/lib/addonName"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { queueTarget } from "@/components/menu/targets"
 import { useStage } from "@/night/stage"
 import { squircle } from "@/night/shape"
 
-function AudioMetadataLine({ song }: { song: Song }) {
+function AudioMetadataLine({ song, from }: { song: Song; from: string | null }) {
   const fmt = song.file_format
-  const quality = qualityLabel(song)
-  const size = formatFileSize(song.file_size)
-  if (!fmt && !quality && !size) return null
-  const parts = [fmt && formatLabel(fmt), quality, size].filter(Boolean)
-  return <small className="night-quality">{parts.join(" · ")}</small>
+  const parts = [from, fmt && formatLabel(fmt), qualityLabel(song), formatFileSize(song.file_size)].filter(Boolean)
+  return parts.length ? <small className="night-quality">{parts.join(" · ")}</small> : null
 }
 
 /** Small armed-sleep-timer marker: moon + minutes left (or "End of track"). */
@@ -83,9 +83,10 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
   const crossfadeFromTitle = usePlayerStore((s) => s.crossfadeFromTitle)
   const addons = useAddonStore((s) => s.addons)
+  const target = () => queueTarget(song, usePlayerStore.getState().queueIndex, true)
 
   return (
-    <div className="night-who">
+    <div className="night-who has-more" {...menuProps(target)}>
       <button
         className="night-open"
         onClick={() => stage.lift(!lifted)}
@@ -96,15 +97,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
       </span>
       {hasSong ? (
         <span className="night-tx" key={song.id}>
-          <span className="night-name">
-            <b title={song.title}>{song.title || "Untitled"}</b>
-            {song.source.startsWith("addon:") && (
-              <span className="night-badge">
-                <Cloud size={10} />
-                {addonName(song.source, addons)}
-              </span>
-            )}
-          </span>
+          <b title={song.title}>{song.title || "Untitled"}</b>
           <em>{displayArtist(song)}</em>
           {isCrossfading && crossfadeFromTitle ? (
             <small className="night-fade">
@@ -113,7 +106,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
               </span>
             </small>
           ) : (
-            <AudioMetadataLine song={song} />
+            <AudioMetadataLine song={song} from={song.source.startsWith("addon:") ? addonName(song.source, addons) : null} />
           )}
         </span>
       ) : (
@@ -121,6 +114,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
           <em>Nothing playing</em>
         </span>
       )}
+      {hasSong && !lifted && <MoreButton target={target} label={`More for ${song.title}`} className="relative z-10" />}
       {lifted && (
         <span className="night-nx">
           <em>Up next</em>

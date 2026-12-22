@@ -64,7 +64,8 @@ interface SongState {
     album?: string
     duration?: number
   }) => Promise<void>
-  deleteSong: (id: number) => Promise<void>
+  /** `quiet`: one of several; the caller reads the lists again and says what happened. */
+  deleteSong: (id: number, options?: { quiet?: boolean }) => Promise<void>
   assignTags: (songId: number, tagNames: string[], options?: { skipRefetch?: boolean }) => Promise<void>
   removeTag: (songId: number, tagId: number) => Promise<void>
   removeTagByName: (songId: number, tagName: string) => Promise<void>
@@ -206,7 +207,7 @@ export const useSongStore = create<SongState>((set, get) => ({
     }
   },
 
-  deleteSong: async (id) => {
+  deleteSong: async (id, { quiet = false } = {}) => {
     try {
       await api.delete(`/songs/${id}`)
       const playerState = usePlayerStore.getState()
@@ -218,13 +219,14 @@ export const useSongStore = create<SongState>((set, get) => ({
           playerState.stop()
         }
       }
+      if (quiet) return
       // Reset and refetch — total count changed
       set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().refetchSongs()
       toast.success("Song deleted")
     } catch (e: unknown) {
       set({ error: errorMessage(e) })
-      toast.error(errorMessage(e) ?? "Failed to delete song")
+      if (!quiet) toast.error(errorMessage(e) ?? "Failed to delete song")
       throw e
     }
   },

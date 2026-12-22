@@ -3,6 +3,7 @@ import { useEffect } from "react"
 import { stage } from "@/night/appStage"
 import { toSceneCover } from "@/night/covers"
 import { albumSong } from "@/components/albums/albumSong"
+import { albumTarget } from "@/components/menu/targets"
 import type { AlbumInfo } from "@/types"
 import { ShelfRoom } from "./ShelfRoom"
 
@@ -33,6 +34,7 @@ export function AlbumShelf({ albums, at, onAlbum, onOpen }: AlbumsOf) {
       front={at}
       last={albums.length - 1}
       nameOf={nameOf}
+      menu={(i) => (albums[i] ? albumTarget({ name: albums[i].album_name, artist: albums[i].album_artist, onAlbumPage: i === at }) : null)}
       onOpen={onOpen}
       onCover={onAlbum}
       onStep={onAlbum}

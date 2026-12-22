@@ -392,7 +392,7 @@ async function mix(ctx) {
   check("mix: Play queues the picked songs", now.queue.join() === "e2e mix 1,e2e mix 2,e2e mix 3" && now.isPlaying, now.queue.join())
 
   await pick("E2ePop")
-  await page.getByRole("button", { name: /E2e Two/ }).click()
+  await page.getByRole("button", { name: /^Play E2e Two/ }).click()
   await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.album === "E2e Two")
   now = await playing()
   check("mix: pressing a cover starts that album within the mix", now.queue.length === 5 && now.isPlaying, `${now.title}, ${now.queue.length} queued`)
@@ -690,9 +690,9 @@ async function menuTargets({ page }) {
     await open()
     if (at.selected) await select()
     await row(at.click).click({ button: "right" })
-    await page.getByRole("button", { name: "Add to Playlist" }).click()
-    await page.getByRole("dialog").getByRole("button", { name }).click()
-    await page.getByRole("dialog").waitFor({ state: "hidden" })
+    await page.getByRole("menuitem", { name: "Add to playlist" }).click()
+    await page.getByRole("menu", { name: "Add to playlist" }).getByRole("menuitem", { name }).click()
+    await sleep(800)
     const ids = (await apiCall("GET", `/playlists/${list.id}`)).data.songs.map((s) => s.id).sort((x, y) => x - y)
     return { ids: ids.join(), still: await main.getByRole("checkbox", { checked: true }).count() }
   }
@@ -711,24 +711,133 @@ async function menuTargets({ page }) {
   await open()
   await select()
   await row(2).click({ button: "right" })
-  await page.getByPlaceholder("Type and press Enter…").fill(tag)
+  await page.getByRole("menuitem", { name: "Tags" }).click()
+  await page.getByPlaceholder("Find or add a tag").fill(tag)
   await page.keyboard.press("Enter")
   await sleep(800)
-  check("song menu: Add Tag outside the selection tags that song only", (await tagged()) === `${c}`, `[${await tagged()}]`)
-
-  await open()
-  await row(0).click({ button: "right" })
-  await page.getByRole("button", { name: "Edit Tags" }).click()
-  const editor = page.getByRole("dialog")
-  await editor.getByPlaceholder("Type and press Enter...").fill(tag)
-  await page.keyboard.press("Enter")
-  const shown = await editor.locator("span.chip").filter({ hasText: tag }).waitFor({ timeout: 4000 }).then(() => true, () => false)
-  check("song menu: Edit Tags shows the tag just added", shown)
+  check("song menu: a tag given outside the selection is on that song only", (await tagged()) === `${c}`, `[${await tagged()}]`)
+  const entry = page.getByRole("menuitemcheckbox", { name: tag })
+  check("song menu: and is shown as checked", (await entry.getAttribute("aria-checked")) === "true")
+  await entry.click()
+  await sleep(800)
+  check("song menu: pressing it again takes it off", (await tagged()) === "", `[${await tagged()}]`)
   await page.keyboard.press("Escape")
+}
+
+/** The app's own menu: on rows, on a cover in Mix and in the queue, by mouse and by keyboard. */
+async function rightClick({ page, lib }) {
+  const main = page.locator("[data-scroll-main]")
+  const sidebar = page.locator(".night-sidebar")
+  const menu = page.getByRole("menu", { name: "Actions" }).or(page.getByRole("menu", { name: /^\d+ songs$/ }))
+  const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 2)
+  const row = (i) => main.locator("tbody tr").filter({ hasText: songs[i].title }).first()
+  const labels = () => menu.getByRole("menuitem").allInnerTexts().then((l) => l.map((t) => t.trim()).join(", "))
+
+  await page.reload()
+  await sidebar.getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByPlaceholder(/^Search titles/).fill("Tone ")
+  await row(1).waitFor()
+  await sleep(600)
+
+  await row(0).click({ button: "right" })
+  await menu.waitFor()
+  check("right-click: a row offers its menu", (await labels()).startsWith("Play, Play next, Add to queue, Add to playlist, Tags"), await labels())
+  const inside = await menu.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+  })
+  check("right-click: the menu is inside the window", inside)
+  await page.keyboard.press("Escape")
+  check("right-click: Escape closes it", (await menu.count()) === 0)
+
+  // two tags, one after the other, on two songs
+  for (const i of [0, 1]) await row(i).click({ modifiers: ["Control"] })
+  await row(1).click({ button: "right" })
+  check("right-click: on a selection it says how many", (await page.getByRole("menu", { name: "2 songs" }).count()) === 1)
+  await page.getByRole("menuitem", { name: "Tags" }).click()
+  const field = page.getByPlaceholder("Find or add a tag")
+  const tags = [`e2eone${Date.now()}`, `e2etwo${Date.now()}`]
+  // typed without waiting for the first to be saved
+  for (const tag of tags) {
+    await field.fill(tag)
+    await page.keyboard.press("Enter")
+  }
+  for (const tag of tags) await page.getByRole("menuitemcheckbox", { name: tag, checked: true }).waitFor()
+  const tagged = (await apiCall("GET", "/songs?limit=1000")).data
+    .filter((s) => tags.every((t) => s.tags.includes(t))).map((s) => s.id).sort((x, y) => x - y)
+  check("right-click: two tags added to two selected songs",
+    tagged.join() === songs.map((s) => s.id).sort((x, y) => x - y).join(), `[${tagged}]`)
+  check("right-click: the menu stays open for several", (await field.count()) === 1)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Escape")
+  check("right-click: Escape closes the list, then the menu", (await page.getByRole("menu").count()) === 0)
+  await page.keyboard.press("Escape")
+
+  // the keyboard: Shift+F10 on the focused row, arrows, and back to where the focus was
+  const dots = row(0).getByRole("button", { name: /^More for/ })
+  await dots.focus()
+  await page.keyboard.press("Shift+F10")
+  await menu.waitFor()
+  const chosen = () => page.evaluate(() => document.activeElement.textContent.trim())
+  check("right-click: Shift+F10 opens it with the first entry chosen", (await chosen()) === "Play", await chosen())
+  await page.keyboard.press("ArrowDown")
+  check("right-click: arrows move", (await chosen()) === "Play next", await chosen())
+  await page.keyboard.press("Escape")
+  check("right-click: the focus goes back", await dots.evaluate((el) => el === document.activeElement))
+
+  // a cover of the wall
+  await sidebar.getByRole("button", { name: "Mix", exact: true }).click()
+  const cover = main.locator(".mix-hit").first()
+  await cover.waitFor()
+  await sleep(800)
+  await cover.click({ button: "right" })
+  await menu.waitFor()
+  check("right-click: a cover in Mix offers its menu", (await labels()).startsWith("Play, Play next, Add to queue"), await labels())
+  await menu.getByRole("menuitem", { name: "Play", exact: true }).click()
+  await sleep(1200)
+  check("right-click: Play on a cover plays it", (await readState(page)).isPlaying)
+
+  // an album on its wall, and its page through the menu
+  await sidebar.getByRole("button", { name: "Albums", exact: true }).click()
+  const album = main.locator(".mix-hit").first()
+  await album.waitFor()
+  await sleep(800)
+  const name = await album.evaluate((el) => el.getAttribute("aria-label").match(/^Open (.*) by /)[1])
+  await album.click({ button: "right" })
+  await menu.waitFor()
+  check("right-click: an album offers its menu", (await labels()).startsWith("Play, Play next, Add to queue"), await labels())
+  await menu.getByRole("menuitem", { name: "Go to album" }).click()
+  await main.locator(".shelf-title h1").waitFor()
+  check("right-click: Go to album opens it", (await main.locator(".shelf-title h1").innerText()) === name, name)
+
+  // the cover in front of a list
+  await sidebar.getByRole("button", { name: "All Songs", exact: true }).click()
+  const front = main.locator(".shelf-cover:not([hidden])").first()
+  await front.waitFor()
+  await sleep(1200)
+  await front.click({ button: "right" })
+  await menu.waitFor()
+  check("right-click: a cover above a list offers its song's menu", (await labels()).startsWith("Play, Play next, Add to queue, Add to playlist, Tags"), await labels())
+  await page.keyboard.press("Escape")
+
+  // a song taken out of the queue
+  await setCrossfade(page, 0)
+  await playQueue(page, [lib.get("len_300s.flac"), lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+  await page.getByRole("button", { name: "Open queue" }).click()
+  const panel = page.locator("[data-side-panel]")
+  await panel.waitFor()
+  await sleep(500)
+  const out = lib.get("len_20s.flac")
+  await panel.getByText(out.title, { exact: true }).click({ button: "right" })
+  await menu.getByRole("menuitem", { name: "Remove from the queue" }).click()
+  const queue = await page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.id))
+  check("right-click: a queue item is removed", queue.length === 2 && !queue.includes(out.id), `[${queue}]`)
+  await page.getByRole("button", { name: "Close queue panel" }).click()
 }
 
 const SCENARIOS = {
   "song-menu": menuTargets,
+  "right-click": rightClick,
   "panel-room": panelRoom,
   "whole-list": wholeList,
   "shortcuts": shortcuts,

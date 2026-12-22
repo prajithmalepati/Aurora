@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react"
+import { menuProps } from "@/components/menu/menuProps"
 import type { Setting } from "./setting"
 
 const INNER = "button, a, input, label, select, textarea, [role=switch], .set-below"
@@ -11,6 +12,7 @@ export function SettingRow({ setting }: { setting: Setting }) {
       data-setting={id}
       data-press={press && !idle ? "" : undefined}
       data-idle={idle ? "" : undefined}
+      {...menuProps(() => (reset ? { kind: "setting", changed: true, reset } : null))}
       onClick={idle || !press ? undefined : (e) => !(e.target as Element).closest(INNER) && press()}
     >
       <div className="set-text">

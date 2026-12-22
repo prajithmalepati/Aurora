@@ -1,0 +1,99 @@
+/* Where each target's songs come from. */
+import { api } from "@/lib/api"
+import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { loadIndex } from "@/mix/index"
+import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
+import type { About, Music, Target } from "./types"
+
+const BATCH = 5000
+
+/** The songs with these ids as the server has them now, in this order. */
+export async function byIds(ids: number[]): Promise<Song[]> {
+  const found = new Map<number, Song>()
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(i, i + BATCH) })
+    for (const song of res.data) found.set(song.id, song)
+  }
+  return ids.flatMap((id) => found.get(id) ?? [])
+}
+
+const known = (songs: Song[], playlistId?: number): Music => ({
+  known: songs,
+  load: () => Promise.resolve(songs),
+  playlistId,
+})
+
+const lazy = (load: () => Promise<Song[]>, playlistId?: number): Music => ({ load, playlistId })
+
+const about = (song: Song): About => ({
+  album: song.album,
+  artist: song.artist,
+  local: !!song.file_path && !song.source.startsWith("addon:"),
+})
+
+type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>
+
+export function songsTarget(songs: Song[], extra: SongsExtra = {}): Target {
+  return { kind: "songs", music: known(songs), count: songs.length, ...(songs.length === 1 ? about(songs[0]) : {}), ...extra }
+}
+
+export function queueTarget(song: Song, index: number, current: boolean): Target {
+  return { kind: "queue", music: known([song]), index, current, ...about(song) }
+}
+
+interface AlbumOf {
+  name: string
+  artist?: string | null
+  onAlbumPage?: boolean
+  play?: () => void
+  load?: () => Promise<Song[]>
+}
+
+export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
+  return {
+    kind: "album",
+    name,
+    album: name,
+    artist: artist === "Various Artists" ? null : artist,
+    music: lazy(
+      load ?? (async () => (await api.get<ApiResponse<AlbumDetail>>(`/albums/${encodeURIComponent(name)}`)).data.songs),
+    ),
+    ...rest,
+  }
+}
+
+export function folderTarget(path: string): Target {
+  const params = new URLSearchParams({ path, recursive: "true", limit: "100000" })
+  return { kind: "folder", path, music: lazy(async () => (await api.get<{ data: Song[] }>(`/folders/songs?${params}`)).data) }
+}
+
+export function playlistTarget({ id, name, song_count }: { id: number; name: string; song_count: number }): Target {
+  const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
+  return { kind: "playlist", id, name, count: song_count, music: lazy(load, id) }
+}
+
+export function smartTarget(sp: SmartPlaylistDefinition): Target {
+  const load = async () => (await api.get<ApiResponse<Song[]>>(`/smart-playlists/${sp.id}/songs`)).data
+  return { kind: "smart", sp, music: lazy(load, sp.id) }
+}
+
+/** The songs that have one value of the library index. */
+async function withValue(group: "tag" | "artist", matches: (value: { value: string; label: string }) => boolean) {
+  const index = await loadIndex()
+  const { values, offsets, codes } = index.facets[group]
+  const code = values.findIndex(matches)
+  const ids: number[] = []
+  for (let song = 0; code >= 0 && song < index.size; song++) {
+    for (let at = offsets[song]; at < offsets[song + 1]; at++) if (codes[at] === code) ids.push(index.id[song])
+  }
+  return byIds(ids)
+}
+
+export function tagTarget(name: string): Target {
+  return { kind: "tag", name, music: lazy(() => withValue("tag", (v) => v.label === name)) }
+}
+
+export function artistTarget(name: string): Target | null {
+  if (!name || name === "Various Artists") return null
+  return { kind: "artist", name, music: lazy(() => withValue("artist", (v) => v.value === name.toLowerCase())) }
+}

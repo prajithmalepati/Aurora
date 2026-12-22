@@ -160,8 +160,7 @@
   min-width: 0;
   transition: opacity 0.2s;
 }
-[data-night-now] .night-tx,
-[data-night-now] .night-badge {
+[data-night-now] .night-tx {
   opacity: 0;
 }
 .night-tx em,
@@ -175,12 +174,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.night-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
 }
 .night-tx b,
 .night-nx b {
@@ -210,17 +203,6 @@
 .night-fade i {
   color: var(--night-lit);
   font-style: normal;
-}
-.night-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-  padding: 0 6px;
-  border-radius: 8px;
-  background: rgb(255 255 255 / 0.1);
-  font-size: 12px;
-  color: var(--night-t2);
 }
 .night-nx {
   position: absolute;

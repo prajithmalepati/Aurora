@@ -1,0 +1,65 @@
+import type { SmartPlaylistDefinition, Song } from "@/types"
+
+/** The songs a menu is about. `known` are those already at hand. */
+export interface Music {
+  known?: Song[]
+  load(): Promise<Song[]>
+  /** the playlist that playing them belongs to */
+  playlistId?: number
+}
+
+/** What one song or album tells the menu about where it can go. */
+export interface About {
+  album?: string | null
+  artist?: string | null
+  /** has a file, so there is a folder to show */
+  local?: boolean
+}
+
+export type Target =
+  | ({
+      kind: "songs"
+      music: Music
+      count: number
+      onAlbumPage?: boolean
+      play?: () => void
+      removeFromPlaylist?: (songs: Song[]) => void
+      trim?: () => void
+      /** after the songs were added to a playlist, removed or deleted */
+      done?: () => void
+    } & About)
+  | ({ kind: "queue"; music: Music; index: number; current: boolean } & About)
+  | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About)
+  | { kind: "folder"; music: Music; path: string }
+  | { kind: "playlist"; music: Music; id: number; name: string; count: number }
+  | { kind: "smart"; music: Music; sp: SmartPlaylistDefinition }
+  | { kind: "tag"; music: Music; name: string }
+  | { kind: "artist"; music: Music; name: string }
+  | { kind: "setting"; changed: boolean; reset: () => void }
+
+export type ItemId =
+  | "play"
+  | "next"
+  | "queue"
+  | "playlists"
+  | "tags"
+  | "album"
+  | "artist"
+  | "folder"
+  | "edit"
+  | "editInMix"
+  | "rename"
+  | "trim"
+  | "removeFromPlaylist"
+  | "removeFromQueue"
+  | "delete"
+  | "deleteSongs"
+  | "reset"
+
+export interface Item {
+  id: ItemId
+  label: string
+  /** opens a list beside the menu */
+  submenu?: boolean
+  danger?: boolean
+}

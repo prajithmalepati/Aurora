@@ -4,6 +4,8 @@ import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
+import { MoreButton } from "@/components/menu/MoreButton"
+import type { Target } from "@/components/menu/types"
 import { TagList } from "@/components/tags/TagList"
 import { Cloud } from "lucide-react"
 import type { SortField } from "./SongTable"
@@ -34,6 +36,7 @@ export interface CellCtx {
   onPlayNext?: () => void
   onTrim?: () => void
   onRemoveFromPlaylist?: () => void
+  menuTarget?: () => Target
 }
 
 // ── Column definition ──
@@ -122,6 +125,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
               {displayArtist(song)}
             </span>
           </div>
+          {ctx.menuTarget && <MoreButton target={ctx.menuTarget} label={`More for ${song.title}`} className="ml-auto" />}
         </div>
       </>
     ),

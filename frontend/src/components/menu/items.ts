@@ -1,0 +1,87 @@
+import type { About, Item, ItemId, Target } from "./types"
+
+const LABELS: Record<ItemId, string> = {
+  play: "Play",
+  next: "Play next",
+  queue: "Add to queue",
+  playlists: "Add to playlist",
+  tags: "Tags",
+  album: "Go to album",
+  artist: "Go to artist",
+  folder: "Show folder",
+  edit: "Edit details",
+  editInMix: "Edit in Mix",
+  rename: "Rename",
+  trim: "Trim",
+  removeFromPlaylist: "Remove from this playlist",
+  removeFromQueue: "Remove from the queue",
+  delete: "Delete",
+  deleteSongs: "Delete from library",
+  reset: "Reset",
+}
+
+const item = (id: ItemId): Item => ({
+  id,
+  label: LABELS[id],
+  submenu: id === "playlists" || id === "tags" || undefined,
+  danger: id === "delete" || id === "deleteSongs" || undefined,
+})
+
+type Wanted = ItemId | false | null | undefined | ""
+
+const places = (about: About, onAlbumPage?: boolean): Wanted[] => [
+  about.album && !onAlbumPage && "album",
+  about.artist && "artist",
+  about.local && "folder",
+]
+
+const PLAY: Wanted[] = ["play", "next", "queue"]
+const COLLECT: Wanted[] = ["playlists", "tags"]
+
+function groups(t: Target): Wanted[][] {
+  switch (t.kind) {
+    case "songs": {
+      const one = t.count === 1
+      return [
+        PLAY,
+        COLLECT,
+        one ? places(t, t.onAlbumPage) : [],
+        one ? ["edit", t.trim && "trim"] : [],
+        [t.removeFromPlaylist && "removeFromPlaylist", "deleteSongs"],
+      ]
+    }
+    case "queue":
+      return [
+        ["play", !t.current && "next"],
+        COLLECT,
+        places(t),
+        ["edit"],
+        t.current ? ["deleteSongs"] : ["removeFromQueue", "deleteSongs"],
+      ]
+    case "album":
+      return [PLAY, COLLECT, places(t, t.onAlbumPage)]
+    case "folder":
+      return [PLAY, COLLECT, ["folder"]]
+    case "playlist":
+      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit"], ["delete"]]
+    case "smart":
+      return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
+    case "tag":
+      return [PLAY, ["playlists"], ["delete"]]
+    case "artist":
+      return [PLAY, COLLECT, ["artist"]]
+    case "setting":
+      return [[t.changed && "reset"]]
+  }
+}
+
+/** What the menu offers for `target`, in groups; empty ones are left out. */
+export function itemsFor(target: Target): Item[][] {
+  return groups(target)
+    .map((group) => group.filter((id): id is ItemId => !!id).map(item))
+    .filter((group) => group.length > 0)
+}
+
+/** "3 songs" above the menu, where it works on several at once. */
+export const headingFor = (target: Target) =>
+  target.kind === "songs" && target.count > 1 ? `${target.count} songs` : null

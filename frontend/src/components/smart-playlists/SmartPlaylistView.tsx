@@ -11,6 +11,8 @@ import { ListFilter, AlertCircle, Pencil } from "lucide-react"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
+import { useMenu } from "@/components/menu/store"
+import { smartTarget } from "@/components/menu/targets"
 
 // ── Pure reconciliation helper (exported for testing) ───────────────────
 
@@ -141,6 +143,13 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     return () => { cancelled = true }
   }, [playlistId])
 
+  // after the menu changed songs, read the matches again
+  const revision = useMenu((s) => s.revision)
+  useEffect(() => {
+    if (!revision) return
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
+  }, [revision, playlistId])
+
   const playable = buildSmartPlaylistQueue(songs)
 
   const handlePlay = useCallback(() => {
@@ -169,6 +178,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
       <ViewHeader
         shelf={{ songs, onPlay: handlePlaySong }}
         title={`${definition?.emoji ? `${definition.emoji} ` : ""}${definition?.name ?? "Smart Playlist"}`}
+        menu={definition ? () => smartTarget(definition) : undefined}
         count={
           <>
             {!loading && !error && `${songs.length} ${songs.length === 1 ? "match" : "matches"}`}

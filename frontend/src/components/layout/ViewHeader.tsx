@@ -10,6 +10,9 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { albumSong } from "@/components/albums/albumSong"
 import type { CoverSong } from "@/night/covers"
 import "@/components/shelf/shelf.css"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import type { Target } from "@/components/menu/types"
 
 interface ViewHeaderProps {
   title: ReactNode
@@ -25,6 +28,8 @@ interface ViewHeaderProps {
   shuffleLabel?: string
   disabled?: boolean
   actions?: ReactNode
+  /** What the page is about, for its menu. */
+  menu?: () => Target
   search?: { value: string; onChange: (value: string) => void; placeholder: string }
   /** What stands above the list: the covers of its songs, or an album among others. */
   shelf?: ShelfOf | AlbumsOf
@@ -35,7 +40,7 @@ export function ViewHeader({ shelf, ...rest }: ViewHeaderProps) {
   return shown && shelf ? <ShelfHeader shelf={shelf} {...rest} /> : <PlainHeader {...rest} />
 }
 
-function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, search, className }: ViewHeaderProps & { className: string }) {
+function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, menu, search, className }: ViewHeaderProps & { className: string }) {
   return (
     <div className={className}>
       {search && (
@@ -62,6 +67,7 @@ function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, action
         </button>
       )}
       {actions}
+      {menu && <MoreButton target={menu} label="More" className="!h-9 !w-9 !opacity-100" />}
     </div>
   )
 }
@@ -72,7 +78,7 @@ function PlainHeader({ title, count, above, lead, ...controls }: ViewHeaderProps
       {above}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         {lead}
-        <div className="min-w-0 flex-1 basis-[220px]">
+        <div className="min-w-0 flex-1 basis-[220px]" {...(controls.menu && menuProps(controls.menu))}>
           <h1 className="view-title truncate text-[var(--text)]">{title}</h1>
           {count != null && <p className="mt-0.5 text-[13px] tabular-nums text-[var(--text-2)]">{count}</p>}
         </div>
@@ -121,7 +127,7 @@ function ShelfHeader({ title, count, above, shelf, ...controls }: ViewHeaderProp
       {"songs" in shelf ? <CoverShelf {...shelf} onFront={setFront} /> : <AlbumShelf {...shelf} />}
       <header ref={head} className="shelf-head">
         {above}
-        <div className="shelf-name">
+        <div className="shelf-name" {...(controls.menu && menuProps(controls.menu))}>
           <span className="shelf-small">{small && <AlbumArt song={small} size="fill" />}</span>
           <div className="shelf-title">
             <h1>{title}</h1>

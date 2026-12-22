@@ -18,7 +18,8 @@ export const useTagStore = create<TagState>((set, get) => ({
   error: null,
 
   fetchTags: async () => {
-    set({ loading: true, error: null })
+    // placeholders only while there is nothing to show
+    set((s) => ({ loading: s.tags.length === 0, error: null }))
     try {
       const res = await api.get<ApiResponse<Tag[]>>("/tags")
       set({ tags: res.data, loading: false })

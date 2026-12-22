@@ -137,8 +137,8 @@ interface PlayerState {
   stop: () => void
   cycleRepeat: () => void
   toggleShuffle: () => void
-  playNext: (song: Song) => void
-  addToQueue: (song: Song) => void
+  playNext: (songs: Song | Song[]) => void
+  addToQueue: (songs: Song | Song[]) => void
   reorderQueue: (fromIndex: number, toIndex: number) => void
   removeFromQueue: (index: number) => void
   clearQueue: () => void
@@ -461,16 +461,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     saveQueueToStorage(get)
   },
 
-  playNext: (song) => {
-    if (!isPlayable(song)) return
+  playNext: (songs) => {
+    const added = [songs].flat().filter(isPlayable)
+    if (added.length === 0) return
     const { queue, queueIndex, isShuffled, originalQueue } = get()
     // Insert after current song
     const newQueue = [...queue]
-    newQueue.splice(queueIndex + 1, 0, song)
+    newQueue.splice(queueIndex + 1, 0, ...added)
     // If shuffled, also update originalQueue so toggling off preserves the insert
     if (isShuffled && originalQueue.length > 0) {
       const newOrig = [...originalQueue]
-      newOrig.splice(queueIndex + 1, 0, song)
+      newOrig.splice(queueIndex + 1, 0, ...added)
       set({ queue: newQueue, originalQueue: newOrig })
     } else {
       set({ queue: newQueue })
@@ -478,12 +479,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     saveQueueToStorage(get)
   },
 
-  addToQueue: (song) => {
-    if (!isPlayable(song)) return
+  addToQueue: (songs) => {
+    const added = [songs].flat().filter(isPlayable)
+    if (added.length === 0) return
     const { isShuffled, originalQueue } = get()
-    set({ queue: [...get().queue, song] })
+    set({ queue: get().queue.concat(added) })
     if (isShuffled && originalQueue.length > 0) {
-      set({ originalQueue: [...originalQueue, song] })
+      set({ originalQueue: originalQueue.concat(added) })
     }
     saveQueueToStorage(get)
   },

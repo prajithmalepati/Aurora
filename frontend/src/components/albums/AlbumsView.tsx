@@ -1,6 +1,8 @@
 /* Albums: a wall of their covers, lit by the sky as in Mix. The cover of the one that is opened goes to stand above its
    songs, and back to its place on the wall. */
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMenu } from "@/components/menu/store"
+import { albumTarget } from "@/components/menu/targets"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"
 import { api } from "@/lib/api"
@@ -28,15 +30,26 @@ async function playAlbum(name: string) {
 export function AlbumsView() {
   const [albums, setAlbums] = useState<AlbumInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState<number | null>(null)
+  /** the album whose page is shown, by its name: places change when songs do */
+  const [open, setOpen] = useState<string | null>(null)
   const flat = useStage((s) => s.flat)
 
+  // read again after the menu has changed songs
+  const revision = useMenu((s) => s.revision)
   useEffect(() => {
     api.get<ApiResponse<AlbumInfo[]>>("/albums").then(
       (res) => setAlbums(res.data),
       (reason: Error) => setError(reason.message),
     )
-  }, [])
+  }, [revision])
+
+  const visit = useMenu((s) => s.visit)
+  useEffect(() => {
+    if (!visit || !("album" in visit)) return
+    useMenu.setState({ visit: null })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this album
+    setOpen(visit.album)
+  }, [visit])
 
   // "Albums" in the side bar leads back to the wall
   useEffect(() => useSongStore.subscribe((s, was) => void (s.scrollToTop !== was.scrollToTop && setOpen(null))), [])
@@ -61,8 +74,11 @@ export function AlbumsView() {
     [albums],
   )
   const song = useCallback((at: number) => albumSong(albums![at]), [albums])
+  const menu = useCallback((at: number) => albumTarget({ name: albums![at].album_name, artist: albums![at].album_artist }), [albums])
+  const show = (at: number) => setOpen(albums![at].album_name)
 
-  if (albums && open !== null) return <AlbumPage albums={albums} at={open} onAlbum={setOpen} onBack={() => setOpen(null)} />
+  const openAt = open === null ? -1 : (albums?.findIndex((album) => album.album_name === open) ?? -1)
+  if (albums && openAt >= 0) return <AlbumPage albums={albums} at={openAt} onAlbum={show} onBack={() => setOpen(null)} />
 
   return (
     <div className="mix" data-flat={flat || undefined}>
@@ -79,7 +95,8 @@ export function AlbumsView() {
         }
         label={label}
         song={song}
-        onPress={setOpen}
+        menu={menu}
+        onPress={show}
         onPlay={(at) => void playAlbum(albums![at].album_name).catch(() => {})}
       />
       {(error || albums?.length === 0) && (

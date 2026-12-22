@@ -1,6 +1,8 @@
 /* The room that covers take above a page's list. The scene draws them; here they can be pressed, and the scene hears where
    the room is, how far the page has been scrolled over it, and which row is pointed at. */
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react"
+import { menuProps } from "@/components/menu/menuProps"
+import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
 import type { SceneFrame } from "@/night/scene"
 
@@ -17,6 +19,7 @@ interface RoomProps {
   /** another one was pressed */
   onCover: (index: number) => void
   nameOf: (index: number) => string
+  menu: (index: number) => Target | null
   /** the index in front */
   front: number
   last: number
@@ -27,7 +30,7 @@ interface RoomProps {
 }
 
 export function ShelfRoom(props: RoomProps) {
-  const { label, onOpen, front, last, onStep } = props
+  const { label, onOpen, front, last, onStep, menu } = props
   const room = useRef<HTMLDivElement>(null)
   const live = useRef(props)
   useLayoutEffect(() => {
@@ -106,7 +109,11 @@ export function ShelfRoom(props: RoomProps) {
   }
 
   return (
-    <div className="shelf-room" ref={room}>
+    <div
+      className="shelf-room"
+      ref={room}
+      {...menuProps((on) => (on.matches("button") ? menu(Number(on.getAttribute("data-song") ?? front)) : null))}
+    >
       <button className="shelf-front" onClick={onOpen} onKeyDown={keys} aria-label={label} />
       {Array.from({ length: PRESSABLE }, (_, i) => (
         <button

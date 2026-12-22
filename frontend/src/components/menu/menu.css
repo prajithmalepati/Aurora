@@ -1,0 +1,152 @@
+.app-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.app-menu {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 61;
+  width: 240px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  outline: none;
+  visibility: hidden;
+}
+.app-menu[data-placed] {
+  visibility: visible;
+  animation: app-menu-in 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@keyframes app-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-menu[data-placed] {
+    animation: none;
+  }
+}
+
+.app-menu .menu-item {
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  outline: none;
+}
+.app-menu .menu-item:hover {
+  background: none;
+}
+.app-menu .menu-item:focus,
+.app-menu .menu-item[aria-expanded="true"] {
+  background: var(--fill);
+}
+.app-menu .menu-item[data-danger] {
+  color: var(--danger);
+}
+.app-menu .menu-item[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.app-menu-icon {
+  display: grid;
+  flex: none;
+  width: 16px;
+  place-items: center;
+  color: var(--text-2);
+}
+.app-menu-chevron {
+  margin-left: auto;
+  color: var(--text-3);
+}
+.app-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-menu-count {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.app-menu-heading {
+  padding: 6px 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.app-menu-line {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--hair);
+}
+.app-menu-list {
+  max-height: 238px;
+  overflow-y: auto;
+}
+.app-menu-field {
+  width: 100%;
+  min-height: 34px;
+  margin-bottom: 4px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 13px;
+}
+.app-menu-field::placeholder {
+  color: var(--text-3);
+}
+
+/* the three dots, there on hover and focus */
+.more {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.more:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+.has-more:hover .more,
+.has-more:focus-within .more,
+.has-more[data-menu-open] .more,
+.mix-hit:hover + .more,
+.mix-hit:focus-visible + .more,
+.more:hover,
+.more:focus-visible,
+.more[data-menu-open] {
+  opacity: 1;
+}
+/* what stands where the dots come */
+.has-more:hover .more-under,
+.has-more:focus-within .more-under,
+.has-more[data-menu-open] .more-under {
+  opacity: 0;
+}
+/* on a picture */
+.more-over {
+  position: absolute;
+  z-index: 11;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+tr[data-menu-open] {
+  background: var(--fill-soft);
+}
+/* the song page lets the pointer through to the covers, but its title has a menu */
+[data-night-now] .night-title.has-more > * {
+  width: fit-content;
+  margin-inline: auto;
+  pointer-events: auto;
+}

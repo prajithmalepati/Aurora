@@ -45,6 +45,8 @@ import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { api, BASE_URL, dataUrlToBlob, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { useMenu } from "@/components/menu/store"
+import { playlistTarget } from "@/components/menu/targets"
 
 function playlistSongToSong(ps: PlaylistSong): Song {
   return {
@@ -281,6 +283,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
+  const visit = useMenu((s) => s.visit)
+  useEffect(() => {
+    if (!visit || !("editPlaylist" in visit) || loading || activePlaylist?.id !== visit.editPlaylist) return
+    useMenu.setState({ visit: null })
+    handleEdit()
+  })
+
   const handleDelete = async () => {
     if (!activePlaylist) return
     try {
@@ -453,6 +462,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           },
         }}
         title={activePlaylist.name}
+        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length })}
         count={
           `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
           (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")

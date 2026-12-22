@@ -1,6 +1,9 @@
 /* The scrolling wall. The stage draws the covers; over them stand the buttons that can be pressed. */
 import { Play } from "lucide-react"
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { Fragment, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { CoverSong } from "@/night/covers"
@@ -90,21 +93,34 @@ interface PartProps {
   label: (at: number) => Label
 }
 
-const Buttons = memo(function Buttons({ wall, boxes, held, label, tabStop, song }: PartProps & { tabStop: number; song?: (at: number) => CoverSong }) {
+const Buttons = memo(function Buttons({ wall, boxes, held, label, menu, tabStop, song }: PartProps & {
+  menu: (at: number) => Target
+  tabStop: number
+  song?: (at: number) => CoverSong
+}) {
   return held.map((at) => {
     if (at >= wall.ids.length || at >= boxes.length) return null
     const box = boxes[at]
+    const { action, name } = label(at)
     return (
-      <button
-        key={wall.ids[at]}
-        className="mix-hit"
-        data-n={at}
-        tabIndex={at === tabStop ? 0 : -1}
-        aria-label={label(at).action}
-        style={{ left: box.x, top: box.y, width: box.size, height: box.size }}
-      >
-        {song && <Cover song={song(at)} large />}
-      </button>
+      <Fragment key={wall.ids[at]}>
+        <button
+          className="mix-hit"
+          data-n={at}
+          tabIndex={at === tabStop ? 0 : -1}
+          aria-label={action}
+          style={{ left: box.x, top: box.y, width: box.size, height: box.size }}
+        >
+          {song && <Cover song={song(at)} large />}
+        </button>
+        <MoreButton
+          className="more-over"
+          style={{ left: box.x + box.size - 34, top: box.y + 6 }}
+          target={() => menu(at)}
+          label={`More for ${name}`}
+          tabIndex={at === tabStop ? 0 : -1}
+        />
+      </Fragment>
     )
   })
 })
@@ -133,7 +149,9 @@ const STEPS: Record<string, (columns: number) => number> = {
 }
 
 const placeOf = (target: EventTarget) => {
-  const hit = (target as Element).closest<HTMLElement>("[data-n]")
+  // a cover's dots stand right after it, and count as it
+  const on = (target as Element).closest(".more")?.previousElementSibling ?? (target as Element)
+  const hit = on.closest<HTMLElement>("[data-n]")
   return hit ? { element: hit, at: Number(hit.dataset.n) } : null
 }
 
@@ -152,12 +170,13 @@ interface WallProps {
   label: (at: number) => Label
   /** the picture where there is no 3D graphics */
   song: (at: number) => CoverSong
+  menu: (at: number) => Target
   onPress: (at: number) => void
   /** for a wall where pressing a cover does something else: a Play button on the cover under the pointer */
   onPlay?: (at: number) => void
 }
 
-export function CoverWall({ wall, layOut, memory, quiet = false, named = false, header, onHead, label, song, onPress, onPlay }: WallProps) {
+export function CoverWall({ wall, layOut, memory, quiet = false, named = false, header, onHead, label, song, menu, onPress, onPlay }: WallProps) {
   const tip = useRef<TipHandle>(null)
   const names = useRef<HTMLDivElement>(null)
   const play = useRef<PlayHandle>(null)
@@ -250,6 +269,11 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
     if (hit && wall && event.target.matches(":focus-visible")) stage.setPointer({ ...NO_HOVER, hover: wall.ids[hit.at] })
   }
 
+  const own = menuProps((on) => {
+    const hit = placeOf(on)
+    return hit && wall && hit.at < wall.ids.length ? menu(hit.at) : null
+  })
+
   const tabStop = held.includes(focused) ? focused : (held[0] ?? 0)
   return (
     <>
@@ -273,17 +297,30 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
             : undefined
         }
         onClick={onClick}
-        onKeyDown={onKeyDown}
-        onPointerMove={onPointerMove}
+        onContextMenu={(e) => {
+          leave()
+          own.onContextMenu(e)
+        }}
+        onKeyDown={(e) => {
+          own.onKeyDown(e)
+          onKeyDown(e)
+        }}
+        onPointerMove={(e) => {
+          own.onPointerMove(e)
+          onPointerMove(e)
+        }}
+        onPointerUp={own.onPointerUp}
+        onPointerCancel={own.onPointerCancel}
         onPointerLeave={leave}
         onPointerDown={(e) => {
+          own.onPointerDown(e)
           const hit = placeOf(e.target)
           if (hit && wall) stage.setPress(wall.ids[hit.at])
         }}
         onFocus={onFocus}
         onBlur={leave}
       >
-        {wall && layout && <Buttons wall={wall} boxes={layout.boxes} held={held} tabStop={tabStop} label={label} song={flat ? song : undefined} />}
+        {wall && layout && <Buttons wall={wall} boxes={layout.boxes} held={held} tabStop={tabStop} label={label} menu={menu} song={flat ? song : undefined} />}
         {onPlay && <PlayHere ref={play} label={label} onPlay={onPlay} />}
       </div>
       <Tip ref={tip} />

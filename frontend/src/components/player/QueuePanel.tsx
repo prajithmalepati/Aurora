@@ -11,6 +11,9 @@ import { useState, useCallback } from "react"
 import { useAddonStore } from "@/stores/addonStore"
 import { addonName } from "@/lib/addonName"
 import { useListWindow } from "@/lib/listWindow"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { queueTarget, songsTarget } from "@/components/menu/targets"
 import {
   DndContext,
   closestCenter,
@@ -55,6 +58,8 @@ function SortableQueueItem({
     isDragging,
   } = useSortable({ id: `queue-${actualIndex}` })
 
+  const target = () => queueTarget(song, actualIndex, false)
+
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -66,7 +71,8 @@ function SortableQueueItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="group relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
+      {...menuProps(target)}
+      className="group has-more relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={onSongClick}
     >
       {/* Drag handle */}
@@ -105,12 +111,12 @@ function SortableQueueItem({
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
         {formatDuration(song.duration)}
       </span>
 
       {/* what can be done with a row takes the place of its length */}
-      <div className="absolute right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+      <div className="absolute right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
       <div className="flex flex-col flex-shrink-0">
         <button
           onClick={(e) => { e.stopPropagation(); onMoveUp() }}
@@ -138,6 +144,7 @@ function SortableQueueItem({
       >
         <X className="h-3.5 w-3.5" />
       </button>
+      <MoreButton target={target} label={`More for ${song.title}`} className="!h-6 !w-6" />
       </div>
     </div>
   )
@@ -303,7 +310,9 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         Now Playing
                       </p>
                       <div
-                        className="flex items-center gap-3 p-2"
+                        {...menuProps(() => queueTarget(currentSong, queueIndex, true))}
+                        tabIndex={0}
+                        className="has-more flex items-center gap-3 p-2 rounded-[12px]"
                       >
                         <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
@@ -335,6 +344,10 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
                           {formatDuration(currentSong.duration)}
                         </span>
+                        <MoreButton
+                          target={() => queueTarget(currentSong, queueIndex, true)}
+                          label={`More for ${currentSong.title}`}
+                        />
                       </div>
                     </div>
                   )}
@@ -411,8 +424,9 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             {recentHistory.map((song, i) => (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
                                 onClick={() => playSong(song, queue)}
+                                {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
                               >
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
@@ -447,6 +461,10 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
                                   {formatDuration(song.duration)}
                                 </span>
+                                <MoreButton
+                                  target={() => songsTarget([song], { play: () => playSong(song, queue) })}
+                                  label={`More for ${song.title}`}
+                                />
                               </div>
                             ))}
                           </motion.div>

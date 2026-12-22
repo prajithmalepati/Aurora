@@ -9,6 +9,9 @@ import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
 import { useTop } from "@/night/useTop"
 import { useStage } from "@/night/stage"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { artistTarget, queueTarget } from "@/components/menu/targets"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
@@ -80,6 +83,7 @@ function QueueCovers({ flat }: { flat: boolean }) {
         aria-hidden={at === index || undefined}
         tabIndex={at === index ? -1 : undefined}
         onClick={() => jumpTo(at)}
+        {...menuProps(() => queueTarget(song, at, at === index))}
         aria-label={`Play ${song.title} by ${displayArtist(song)}`}
       >
         {flat && <Cover song={song} large />}
@@ -101,10 +105,15 @@ function Title({ song }: { song: Song }) {
   useTop(words, standAbove)
   const album = song.album && song.album !== song.title ? song.album : null
   const size = song.title.length > 34 ? "xl" : song.title.length > 20 ? "l" : undefined
+  const target = () => queueTarget(song, usePlayerStore.getState().queueIndex, true)
   return (
-    <div className="night-title" ref={words}>
+    <div className="night-title has-more" ref={words} {...menuProps(target)}>
       <h2 data-size={size}>{song.title || "Untitled"}</h2>
-      <p>{[displayArtist(song), album, song.year].filter(Boolean).join(", ")}</p>
+      <p className="relative">
+        <span {...menuProps(() => artistTarget(song.artist))}>{displayArtist(song)}</span>
+        {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        <MoreButton target={target} label={`More for ${song.title}`} className="!absolute -top-0.5 left-full ml-1" />
+      </p>
     </div>
   )
 }

@@ -2,6 +2,7 @@
 import { useCallback, useMemo, type ReactNode } from "react"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"
+import { coverTarget } from "@/components/menu/coverTarget"
 import type { LibraryIndex } from "@/mix/index"
 import type { Wall as MixWall } from "@/mix/model"
 import { useMix } from "@/mix/store"
@@ -42,11 +43,12 @@ export function Wall({ index, wall, menuOpen, header, onHead, onPlay }: WallProp
   )
   const label = useCallback((at: number) => labelOf(index!, wall!, at), [index, wall])
   const song = useCallback((at: number) => coverSongOf(index!, wall!.covers[at]), [index, wall])
+  const menu = useCallback((at: number) => coverTarget(index!, wall!, at), [index, wall])
   const press = (at: number) => {
     const from = wall!.starts[at]
     const player = usePlayerStore.getState()
     if (player.currentSong?.id === index!.columns.id[wall!.songs[from]]) player.togglePlay()
     else onPlay(from)
   }
-  return <CoverWall wall={covers} layOut={wallLayout} memory={memory} quiet={menuOpen} header={header} onHead={onHead} label={label} song={song} onPress={press} />
+  return <CoverWall wall={covers} layOut={wallLayout} memory={memory} quiet={menuOpen} header={header} onHead={onHead} label={label} song={song} menu={menu} onPress={press} />
 }
