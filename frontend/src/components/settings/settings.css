@@ -193,8 +193,15 @@
 
 /* ---------- the fade: two songs ---------- */
 .fade {
-  --a: oklch(from var(--from) 0.76 max(c, 0.09) h);
-  --b: oklch(from var(--to) 0.8 max(c, 0.09) h);
+  --a: var(--from);
+  --b: var(--to);
+}
+/* lifts dull cover colours where the engine can; where it cannot, they are shown as they are */
+@supports (color: oklch(from red l c h)) {
+  .fade {
+    --a: oklch(from var(--from) 0.76 max(c, 0.09) h);
+    --b: oklch(from var(--to) 0.8 max(c, 0.09) h);
+  }
 }
 .fade-field { display: grid; grid-template-columns: 112px minmax(0, 1fr) 112px; height: 112px; }
 .fade-time { position: relative; }
