@@ -1,4 +1,4 @@
-/* The seek bar: a string the song plucks, drawn on a canvas, over a real range input. React renders it when its props
+/* The seek bar: a wave the song lets go of, drawn on a canvas, over a real range input. React renders it when its props
    change; every frame in between is drawn without React. */
 import { useEffect, useRef, useState } from "react"
 import { formatDuration } from "@/lib/utils"
@@ -8,8 +8,8 @@ import { clamp } from "./math"
 import { PLACEHOLDER_PALETTE, type Palette } from "./palette"
 import { keySeek, wheelSeek } from "./seek"
 import { spring, step } from "./spring"
-import { HEIGHT, PluckedString } from "./string"
 import { useReducedMotion } from "./useReducedMotion"
+import { HEIGHT, Wave } from "./wave"
 import type { Mode } from "./scene"
 import "./seekString.css"
 
@@ -29,8 +29,8 @@ export interface SeekStringProps {
   trimStart?: number
   trimEnd?: number
   disabled?: boolean
-  /** a straight line across the window instead of a string */
-  horizon?: boolean
+  /** the wave swings wider */
+  large?: boolean
   className?: string
 }
 
@@ -40,7 +40,13 @@ type Live = SeekStringProps & { reduced: boolean }
 /** One seek bar's drawing: the loop, and everything that changes between renders. */
 class Painter {
   drag: number | null = null
-  private string = new PluckedString()
+  /** where a pointer rests on the bar, 0..1, or null */
+  over: number | null = null
+  private wave = new Wave()
+  private light = spring(0, 0.22)
+  private grown = spring(0, 0.6)
+  private lightAt = 0
+  private shaped: Levels | null | undefined
   private flow = spring(0, 0.45)
   private grab = spring(0, 0.2)
   private levels: Levels4 = [0, 0, 0, 0]
@@ -88,6 +94,7 @@ class Painter {
     this.canvas.height = HEIGHT * d
     ctx.setTransform(d, 0, 0, d, 0, 0)
     this.inks = stringInks(ctx, w, this.live().palette ?? PLACEHOLDER_PALETTE)
+    this.shaped = undefined
     this.drawn = ""
     this.wake()
   }
@@ -107,19 +114,25 @@ class Painter {
 
   private frame = (now: number) => {
     this.raf = 0
-    const { playing, mode = "full", reduced, levels = null, duration, horizon } = this.live()
+    const { playing, mode = "full", reduced, levels = null, duration } = this.live()
     const dt = Math.min(0.05, Math.max(0, now - this.last) / 1000 || 0.016)
     this.last = now
     const held = this.drag !== null
-    const alive = (playing || held) && mode !== "off" && !reduced && !horizon
+    const alive = (playing || held) && mode !== "off" && !reduced
     this.flow.t = alive ? 1 : 0
-    this.grab.t = held ? 1 : 0
+    this.grab.t = held ? 1 : this.over !== null ? 0.6 : 0
+    this.light.t = held || this.over !== null ? 1 : 0
+    this.grown.t = this.live().large ? 1 : 0
+    if (this.shaped !== levels) {
+      this.shaped = levels
+      this.wave.fit(levels, duration, this.width)
+    }
     if (reduced) this.flow.v = this.flow.s = 0
     let moving = false
-    for (const p of [this.flow, this.grab]) for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    for (const p of [this.flow, this.grab, this.light, this.grown]) for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
 
     const position = this.position()
-    this.string.hear(now, levelsAt(levels, position, this.levels), playing || held, mode === "calm")
+    this.wave.hear(now, levelsAt(levels, position, this.levels), playing || held, mode === "calm")
     this.paint(position, duration)
     // nothing moves in a flat bar that is paused: ask for no more frames. Flat and playing, only the thumb creeps on
     if (alive || moving) this.raf = requestAnimationFrame(this.frame)
@@ -133,6 +146,7 @@ class Painter {
 
   private paint(position: number, duration: number): void {
     const progress = duration > 0 ? clamp(position / duration) : 0
+    const held = this.drag !== null ? progress : this.over
     const second = Math.floor(position)
     if (second !== this.second) {
       this.second = second
@@ -146,22 +160,21 @@ class Painter {
     const ctx = this.canvas.getContext("2d")
     if (!ctx || !this.inks || !this.width) return
     const flow = this.flow.v
-    const key = `${(progress * this.width).toFixed(1)} ${flow < 0.01 ? 0 : this.string.phase} ${flow.toFixed(2)} ${this.grab.v.toFixed(2)}`
+    // the light follows the pointer, and stays where it was while it goes out
+    if (held !== null) this.lightAt = held * this.width
+    const light = this.light.v
+    const key = `${(progress * this.width).toFixed(1)} ${flow < 0.01 ? 0 : this.wave.phase} ${flow.toFixed(2)} ${this.grab.v.toFixed(2)} ${light < 0.01 ? 0 : this.lightAt.toFixed(0)} ${light.toFixed(2)} ${this.grown.v.toFixed(2)}`
     if (key === this.drawn) return
     this.drawn = key
     this.bar.style.setProperty("--p", `${progress * 100}%`)
-    if (this.live().horizon) this.line(ctx, progress * this.width)
-    else this.string.draw(ctx, { width: this.width, progress, flow, grab: this.grab.v, inks: this.inks })
-  }
-
-  /** The horizon: straight and thin. The song moves the light above it, which the scene draws. */
-  private line(ctx: CanvasRenderingContext2D, x: number): void {
-    const thick = 2 + 2 * this.grab.v
-    ctx.clearRect(0, 0, this.width, HEIGHT)
-    ctx.fillStyle = "rgb(255 255 255/.2)"
-    ctx.fillRect(x, HEIGHT / 2 - 1, this.width - x, 1)
-    ctx.fillStyle = this.inks![0]
-    ctx.fillRect(0, HEIGHT / 2 - thick / 2, x, thick)
+    this.wave.draw(ctx, {
+      width: this.width,
+      progress,
+      flow: flow * (1 + 0.3 * this.grown.v),
+      grab: this.grab.v,
+      pointer: [this.lightAt, light],
+      inks: this.inks,
+    })
   }
 
   /** The props changed: labels and drawing are out of date. */
@@ -172,7 +185,7 @@ class Painter {
 }
 
 export function SeekString(props: SeekStringProps) {
-  const { duration, palette, buffering, trimStart, trimEnd, disabled, horizon, className } = props
+  const { duration, palette, buffering, trimStart, trimEnd, disabled, className } = props
   const reduced = useReducedMotion()
   const live = useRef<Live>({ ...props, reduced })
   const painter = useRef<Painter | null>(null)
@@ -230,10 +243,15 @@ export function SeekString(props: SeekStringProps) {
     bar.current!.style.setProperty("--h", `${x * 100}%`)
     bubble.current!.textContent = formatDuration(x * duration)
     const p = painter.current
-    if (p && p.drag !== null) {
-      p.drag = x * duration
-      p.wake()
-    }
+    if (!p) return
+    p.over = x
+    if (p.drag !== null) p.drag = x * duration
+    p.wake()
+  }
+  const leave = () => {
+    if (!painter.current) return
+    painter.current.over = null
+    painter.current.wake()
   }
   /** seek to where the string was last held */
   const release = () => {
@@ -252,7 +270,7 @@ export function SeekString(props: SeekStringProps) {
     ) : null
 
   return (
-    <div className={`night-seek${className ? ` ${className}` : ""}`} data-horizon={horizon || undefined}>
+    <div className={`night-seek${className ? ` ${className}` : ""}`}>
       <span className="night-seek-time" ref={passed} />
       <div
         ref={bar}
@@ -271,7 +289,8 @@ export function SeekString(props: SeekStringProps) {
           setDragging(true)
           point(event.clientX)
         }}
-        onPointerMove={(event) => point(event.clientX)}
+        onPointerMove={(event) => !disabled && point(event.clientX)}
+        onPointerLeave={leave}
         onPointerUp={(event) => {
           point(event.clientX)
           release()

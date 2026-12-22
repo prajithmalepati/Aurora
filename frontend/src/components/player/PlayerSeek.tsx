@@ -5,6 +5,7 @@ import { coverUrls } from "@/night/covers"
 import { loadLevels, type Levels } from "@/night/levels"
 import { paletteFor, PLACEHOLDER_PALETTE, type Palette } from "@/night/palette"
 import { playerPosition } from "@/night/playerClock"
+import { useStage } from "@/night/stage"
 import { SeekString } from "@/night/SeekString"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -41,6 +42,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const isBuffering = usePlayerStore((s) => s.isBuffering)
   const mode = useSettingsStore((s) => s.lightShow)
+  const large = useStage((s) => s.lifted)
   const levels = useLevels(song.id)
   const palette = useCoverPalette(coverUrls(song).thumbUrl)
   const seconds = (ms: number | undefined) => (ms && ms > 0 ? ms / 1000 : undefined)
@@ -48,7 +50,6 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
   return (
     <SeekString
       className="night-sk"
-      horizon
       position={position}
       getPosition={playerPosition}
       duration={duration}
@@ -57,6 +58,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
       levels={levels}
       palette={palette}
       mode={mode}
+      large={large}
       buffering={hasSong && isBuffering}
       trimStart={seconds(song.start_time_ms)}
       trimEnd={seconds(song.end_time_ms)}

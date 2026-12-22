@@ -48,13 +48,8 @@ export interface RoomFrame {
   fieldFade: number
   /** the floor's place under the camera, and how far it has rolled */
   floor: { at: [number, number]; roll: number }
-  /** the horizon of the pages: height above the bottom in px, how far the song is, how strong its light */
-  line: [number, number, number]
   /** the horizon as it is now: height above the bottom in px, and the height of the sky above it in windows */
   rim: [number, number]
-  /** how high the song has raised that light: at the playhead first, then what was before, and how far to the next */
-  heard: number[]
-  phase: number
   sprites: Sprite[]
   glass: GlassPane[]
   hor: number
@@ -116,7 +111,7 @@ interface Instances {
   vao: WebGLVertexArrayObject
   b: WebGLBuffer
 }
-type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target> & { h?: Target }
+type Targets = Record<"s" | "q" | "b" | "a" | "a2", Target>
 
 /** The floor's pictures outlive a renderer that is rebuilt for more covers: what lies on the ground must not change
  *  while it is looked at. */
@@ -158,7 +153,6 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     aur: prog(S.VS_FULL, S.FS_AUR),
     tile: prog(S.VS_TILE, S.FS_TILE),
     spr: prog(S.VS_SPR, S.FS_SPR),
-    half: prog(S.VS_FULL, S.FS_HALF),
     quarter: prog(S.VS_FULL, S.FS_QUARTER),
     blm: prog(S.VS_FULL, S.FS_BLOOM),
     comp: prog(S.VS_FULL, S.FS_COMP),
@@ -397,7 +391,7 @@ export function createRoom(
     bind(1, T.a.t)
     into(T.s)
     gl.useProgram(p.back.p)
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D, uLine: [f.line[0] * D, f.line[1], f.line[2]], uHor2: [f.rim[0] * D, f.rim[1]], uHeard: f.heard, uPhase: f.phase, uStep: 14 * D })
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D, uHor2: [f.rim[0] * D, f.rim[1]] })
     full()
 
     gl.enable(gl.BLEND)
@@ -443,20 +437,18 @@ export function createRoom(
     const glow = f.bloom > 0.003 && (f.sprites.length > 0 || f.fieldFade > 0.003 || (f.wallFade > 0.003 && f.count > 0))
     const glass = f.glass.length > 0
     if (glow || glass) {
-      const small = glass ? (T.h ??= res.target(canvas.width >> 1, canvas.height >> 1, res.HDR, true)) : T.q
-      const pass = glass ? p.half : p.quarter
-      into(small)
-      gl.useProgram(pass.p)
+      into(T.q)
+      gl.useProgram(p.quarter.p)
       bind(0, T.s.t)
-      set(pass, { uS: 0, uSize: [small.w, small.h] })
+      set(p.quarter, { uS: 0, uSize: [T.q.w, T.q.h] })
       full()
-      bind(1, small.t)
+      bind(1, T.q.t)
       gl.generateMipmap(gl.TEXTURE_2D)
     }
     if (glow) {
       into(T.b)
       gl.useProgram(p.blm.p)
-      set(p.blm, { uH: 1, uStart: glass ? 0 : 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
+      set(p.blm, { uH: 1, uStart: 1, uSize: [T.b.w, T.b.h], uRes: R, uThr: f.thr })
       full()
       bind(3, T.b.t)
     }
@@ -467,7 +459,7 @@ export function createRoom(
     if (!glass) return
     gl.enable(gl.BLEND)
     gl.useProgram(p.gls.p)
-    set(p.gls, { uH: 1, uStart: 0, uRes: R, uK: D, uTint: f.tint })
+    set(p.gls, { uH: 1, uStart: 1, uRes: R, uK: D, uTint: f.tint })
     for (const b of f.glass) {
       set(p.gls, { uG: [b.x * D, b.y * D, b.w * D, b.h * D], uGp: [b.rx * D, b.frost, b.a, b.n], uRy: b.ry * D })
       quad()

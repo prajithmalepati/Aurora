@@ -82,8 +82,6 @@ export interface Chrome {
   head: number
   /** the small cover in the player bar, from which Now Playing lifts */
   mini: Rect
-  /** height of the player, the ground: its upper edge is the horizon */
-  ground?: number
   glass: GlassBox[]
 }
 
@@ -228,9 +226,6 @@ interface HeroLayer {
 /** while pictures arrive one by one, their mipmaps are made at most this often */
 const MIP_EVERY = 100
 
-/** seconds between two values of the light on the horizon */
-const HEARD_EVERY = 0.085
-
 /** A library that grows an album at a time must not rebuild the renderer each time. */
 const roomFor = (covers: number) => Math.max(1, Math.ceil(covers / 64)) * 64
 
@@ -289,7 +284,6 @@ export class Scene {
   private head = 0
   private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
   private glassBoxes: GlassBox[] = []
-  private ground = 0
   private scroll = 0
   private queue: SceneSong[] = []
   private index = 0
@@ -351,9 +345,6 @@ export class Scene {
   private raf = 0
   private slow = 0
   private lv: Levels4 = [0, 0, 0, 0]
-  /** the light on the horizon behind the playhead, newest first */
-  private heard: number[] = Array.from({ length: 48 }, () => 0)
-  private heardFor = 0
 
   constructor(canvas: HTMLCanvasElement, options: SceneOptions) {
     this.canvas = canvas
@@ -447,7 +438,6 @@ export class Scene {
     this.head = chrome.head
     this.mini = chrome.mini
     this.glassBoxes = chrome.glass
-    this.ground = chrome.ground ?? 0
     this.wake()
   }
 
@@ -835,13 +825,6 @@ export class Scene {
     this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
     this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
     this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.35, 0.9)
-    const now = clamp(still ? 0.35 * on : this.bass * 0.75 + this.mid * 0.45)
-    this.heard[0] += (now - this.heard[0]) * (1 - Math.exp(-dt / 0.09))
-    if (!this.playing && this.heard[0] < 0.004) return
-    for (this.heardFor += dt; this.heardFor >= HEARD_EVERY; this.heardFor -= HEARD_EVERY) {
-      this.heard.pop()
-      this.heard.unshift(this.heard[0])
-    }
   }
 
   /** Move every spring. Returns whether any is still moving. */
@@ -1152,10 +1135,7 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      heard: this.heard,
-      phase: this.heardFor / HEARD_EVERY,
-      rim: [lerp(this.ground, hor, open), lerp((H - this.ground) / H, 0.62, open)],
-      line: [this.ground, song && song.duration > 0 ? clamp(pos / song.duration) : 1, this.ground ? this.show.v * lerp(0.6, 1, this.power.v) * lerp(0.85, 1.15, this.loud) : 0],
+      rim: [lerp(0, hor, open), lerp(1, 0.62, open)],
       sprites,
       glass: this.glass(np),
       hor,
@@ -1167,8 +1147,7 @@ export class Scene {
 
     this.onFrame({
       lifted: clamp(this.now.v, 0, 1.02),
-      // under the player's edge the cover is behind the ground: the small one stands there until it has risen over it
-      flying: this.now.v > (this.ground ? 0.1 : 0.02),
+      flying: this.now.v > 0.02,
       idle,
       key: rgb(tint),
       sky: this.sky,

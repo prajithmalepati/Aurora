@@ -54,8 +54,22 @@ function SleepTimerIndicator() {
 }
 
 const MINI_CLIP = squircle(48, 48, 12)
-/** the player is the ground of every page: the scene lets the light rise from its upper edge */
-const groundRef = (element: HTMLElement | null) => stage.setGround(element)
+/** The bar is drawn as glass by the stage; a phone-sized one has squarer corners. */
+function useBarGlass() {
+  const [bar, setBar] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!bar) return
+    const query = window.matchMedia("(max-width: 639px)")
+    const draw = () => stage.setGlass("bar", bar, { r: query.matches ? 24 : 40, frost: 3.5 })
+    draw()
+    query.addEventListener("change", draw)
+    return () => {
+      query.removeEventListener("change", draw)
+      stage.setGlass("bar", null)
+    }
+  }, [bar])
+  return setBar
+}
 
 /** stable, so that React does not take the cover away and give it back on every render */
 const miniRef = (element: HTMLElement | null) => stage.setMini(element)
@@ -240,15 +254,18 @@ export function PlayerBar() {
   const currentSong = usePlayerStore((state) => state.currentSong)
   const queueOpen = usePanelStore((state) => state.open === "queue")
   const { toggle, close } = usePanelStore.getState()
+  const bar = useBarGlass()
+  const flat = useStage((s) => s.flat)
 
   // Once currentSong is set it only returns to null when the queue is cleared
   const hasSong = currentSong !== null && isPlayable(currentSong)
 
   return (
-    <div>
+    <div className="night-dock">
       <footer
-        ref={groundRef}
+        ref={bar}
         className="night-bar"
+        data-flat={flat || undefined}
         data-idle={currentSong === null || undefined}
       >
         {currentSong === null ? (

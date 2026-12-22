@@ -1,5 +1,5 @@
 /* The shaders of the approved prototype; do not tune them without tuning the look. One scene: a small aurora picture, the ground and covers, a
-   half-size copy for blur, then the glass on top. */
+   quarter-size copy for blur, then the glass on top. */
 import { SUPER } from "./shape"
 
 /* a cover's corner: the nominal radius times the reach is where its curve begins */
@@ -48,7 +48,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uHorY,uSkyLod; uniform vec3 uLine; uniform vec2 uHor2; uniform float uHeard[48],uPhase,uStep;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uHorY,uSkyLod; uniform vec2 uHor2;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -63,12 +63,11 @@ float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fr
 void main(){
   vec2 px=gl_FragCoord.xy-uRes*.5; float s=sin(uTh),c=cos(uTh);
   vec3 d=vec3(px.x, px.y*c+uF*s, px.y*s-uF*c); float up=(px.y-uF*c/s)/uRes.y; vec3 col;
-  // over a page the sky stands on the player's edge (uLine.x); opening the song page lifts the horizon from there to
-  // where the ground of covers ends. uHor2 is the horizon now, uHor2.y the height of the sky above it.
-  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf), hl=(gl_FragCoord.y-uLine.x)/uRes.y;
+  // over a page the sky fills the window; opening the song page lifts the horizon to where the ground of covers ends.
+  // uHor2 is the horizon's height in px and the height of the sky above it in windows.
+  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf);
   vec3 S=vf>0.?skyAbove(vec2(x,vf+.02*(1.-h0)),mix(1.2,3.*(1.-h0),uOpen))*mix(uPage,uAur*mix(.62,1.,h0),uOpen):vec3(0.);
-  float heard=smoothstep(uLine.y+.09,uLine.y-.14,x);
-  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(hl,0.)*7.)*.8*mix(.45,1.,heard); float cap=uCap*mix(1.75,1.,smoothstep(.03,.09,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
+  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(vf,0.)*7.)*.62; float cap=uCap*mix(1.75,1.,smoothstep(.03,.09,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
   if(uNP>.001&&d.z>0.){ float v=up/.62;
     col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5)+S;
     vec2 g=vec2(px.x/uRes.x*2.,v)*vec2(150.,66.); vec2 id=floor(g); float k=h2(id+3.1);
@@ -78,14 +77,6 @@ void main(){
     float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uHaze);
     col+=S;
   }
-  // light rises from the horizon, which is the upper edge of the player. The song raises it at the playhead, and what
-  // was raised travels back over the part that has been heard
-  if(hl>0.&&hl<.45&&uLine.z*(1.-uOpen)>.001){
-    float back=(uLine.y-x)*uRes.x/uStep+uPhase, hi=0.; if(back>=0.&&back<46.){ int k=int(back); hi=mix(uHeard[k],uHeard[k+1],smoothstep(0.,1.,fract(back)))*(1.-smoothstep(14.,46.,back)); }
-    else if(back<0.) hi=uHeard[0]*exp(back*.55);
-    vec3 R=pal(x*.85+.35*ns(vec2(x*2.6+uT*.010,uT*.014+7.)))*(.35+.9*ns(vec2(x*5.+uT*.030,uT*.022)))*mix(.30,1.,heard);
-    R=R*(exp(-hl*42.)*.17+exp(-hl*9.)*.065)+mix(R*1.2,uKeyC[1]*.75,.42)*hi*exp(-hl/(.010+.050*hi))*.95;
-    float room=mix(.27,.048,smoothstep(.002,.046,hl)); R*=uLine.z*(1.-uOpen); float rl=dot(R,vec3(.2126,.7152,.0722)); col+=R*(room/(room+rl)); }
   o=vec4(col,1); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
@@ -131,9 +122,7 @@ void main(){ float s=uBox.z,r=s*.065*${SUPER.reach}; vec2 q=abs(vL)-s*.5+r; floa
   t+=smoothstep(-1.6,-.2,d)*max(-vL.y/s+.1,0.)*.10*uL;
   float h=max(d,0.),en=pow(max(1.-h/(uM-2.),0.),2.); vec3 halo=uTint*uGlow*(exp(-h/46.)*.055+exp(-h/12.)*.022)*en; float sh=exp(-h/26.)*.5*en;
   o=vec4(mix(halo,t,a),mix(sh,1.,a))*uA; } `
-export const FS_HALF = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){o=vec4(min(textureLod(uS,gl_FragCoord.xy/uSize,0.).rgb,vec3(6.)),1);}`
-/* A quarter of the size straight from the picture: enough for the glow, when no glass needs the finer steps. */
+/* A quarter of the size straight from the picture: enough for the glow and for what is seen through glass. */
 export const FS_QUARTER = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){ vec2 p=gl_FragCoord.xy/uSize,d=.25/uSize; vec3 c=vec3(0);
   for(int i=0;i<4;i++) c+=min(textureLod(uS,p+d*vec2(i&1,i>>1)*2.-d,0.).rgb,vec3(6.)); o=vec4(c*.25,1);}`
@@ -162,8 +151,8 @@ void main(){ float d=sd(vP),A=uGp.z; if(d>1.){ float ds=max(sd(vP-vec2(0.,7.*uK)
   vec2 e=vec2(.8,0); vec2 n=normalize(vec2(sd(vP+e)-sd(vP-e),sd(vP+e.yx)-sd(vP-e.yx))+1e-5);
   float bz=min(20.*uK,min(uG.z,uG.w)*.40),k=clamp(1.+d/bz,0.,1.); float bend=(1.-sqrt(max(1.-k*k*k*k,0.)))*bz*1.7;
   float lod=mix(uGp.y,1.2,k*k*k); vec2 q=vP-n*bend; vec3 g=soft(q,lod); g.r=mix(g.r,S(q-n*k*2.*uK,lod).r,.6*k);
-  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.35),0.); g=g/(1.+g*2.4)*mix(.46,1.,k*k*k)+vec3(.012,.0125,.015);
-  float lit=dot(n,normalize(vec2(-.9,-1.))); float hot=pow(max(lit,0.),6.)*.60+pow(max(-lit,0.),6.)*.36+.022;
+  float l=dot(g,vec3(.3,.6,.1)); g=max(mix(vec3(l),g,1.35),0.); g=g/(1.+g*2.4)*mix(.36,1.,k*k*k)+vec3(.0062,.0068,.0092);
+  float lit=dot(n,normalize(vec2(-.9,-1.))); float hot=pow(max(lit,0.),6.)*.60+pow(max(-lit,0.),6.)*.36+.014;
   g+=(smoothstep(1.7*uK,.1,abs(d+.9*uK))*hot+smoothstep(-9.*uK,0.,d)*hot*.10)*mix(vec3(1),uTint,.25);
   g=g/(1.+max(g-.72,0.)*.85); g=pow(g,vec3(1./2.2)); float a=clamp(.5-d,0.,1.)*A; float sh=.42*A; o=vec4(g*a,a+(1.-a)*sh*step(0.,d+.5)); } `
 

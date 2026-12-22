@@ -1,4 +1,4 @@
-/* The seek string. Set --night-lit to the light of the current song. */
+/* The seek bar. Set --night-lit to the light of the current song. */
 .night-seek {
   display: flex;
   align-items: center;
@@ -47,8 +47,9 @@
   left: 0;
   top: 50%;
   width: 100%;
-  height: 48px;
-  margin-top: -24px;
+  height: 84px;
+  margin-top: -42px;
+  pointer-events: none;
 }
 .night-seek-thumb {
   position: absolute;
