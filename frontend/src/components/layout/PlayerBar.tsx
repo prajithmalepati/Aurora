@@ -174,7 +174,7 @@ function IdleBar() {
   return (
     <>
       <span className="night-idle">
-        Nothing playing<small>Pick a song or hit Jam</small>
+        Nothing playing<small>Pick a song or press Play</small>
       </span>
       <button className="night-shuffle-all" onClick={shuffleLibrary}>
         Shuffle library

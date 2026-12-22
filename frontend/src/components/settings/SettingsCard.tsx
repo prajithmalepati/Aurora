@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react"
 
 interface SettingsCardProps {
+  id?: string
   label: string
   title: string
   description?: string
@@ -9,9 +10,10 @@ interface SettingsCardProps {
   style?: CSSProperties
 }
 
-export function SettingsCard({ label, title, description, children, className, style }: SettingsCardProps) {
+export function SettingsCard({ id, label, title, description, children, className, style }: SettingsCardProps) {
   return (
     <div
+      id={id}
       className={`rounded-2xl overflow-hidden ${className ?? ""}`}
       style={{
         background: "var(--fill-soft)",

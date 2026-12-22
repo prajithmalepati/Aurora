@@ -488,6 +488,7 @@ export function SettingsView() {
 
   const addonsCard = (
     <SettingsCard
+      id="sources"
       label="ADDONS"
       title="Online sources"
       description="Add streaming/search providers when an addon is available."
