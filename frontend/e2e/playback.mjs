@@ -1,5 +1,9 @@
 // Real-browser playback checks for the audio orchestrator.
-// Usage: node e2e/playback.mjs [scenario ...]   (no args = all)
+// Usage: node e2e/playback.mjs [scenario ...]   (no args = all). "mix" needs ffmpeg.
+import { execFileSync } from "node:child_process"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
   sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN,
@@ -347,7 +351,81 @@ async function sameSongTwice(ctx) {
   await sameSongAddon(ctx)
 }
 
+/** Six songs with genres of their own, so that the Mix screen has something to pick. */
+async function genreLibrary() {
+  const folder = mkdtempSync(join(tmpdir(), "aurora-e2e-mix-"))
+  const made = [["E2eRock", "One"], ["E2eRock", "One"], ["E2eRock", "One"], ["E2ePop", "Two"], ["E2ePop", "Two"], ["E2eJazz", "Three"]]
+  made.forEach(([genre, album], i) => {
+    execFileSync("ffmpeg", [
+      "-loglevel", "error", "-f", "lavfi", "-i", `sine=frequency=${300 + i * 50}:duration=30`,
+      "-metadata", `title=e2e mix ${i + 1}`, "-metadata", "artist=e2e mix", "-metadata", `album=E2e ${album}`,
+      "-metadata", `track=${i + 1}`, "-metadata", `genre=${genre}`, join(folder, `mix${i + 1}.flac`),
+    ])
+  })
+  await apiCall("POST", "/scan", { folder_path: folder })
+}
+
+/** The Mix screen: filters, both ways of pressing play, saving, and the typed query. */
+async function mix(ctx) {
+  const { page } = ctx
+  await genreLibrary()
+  await page.reload()
+  await page.waitForSelector(".mix-hit")
+  const playing = () => page.evaluate(() => {
+    const p = window.__auroraTest.player.getState()
+    return { title: p.currentSong?.title, album: p.currentSong?.album, queue: p.queue.map((s) => s.title).sort(), isPlaying: p.isPlaying }
+  })
+  const pick = async (value, how = ".mix-value") => {
+    await page.locator('[data-filter="genre"]').click()
+    const row = page.locator(".mix-panel li").filter({ hasText: value })
+    await row.locator(how).click()
+    await page.keyboard.press("Escape")
+  }
+  const count = () => page.locator(".mix-count").textContent()
+
+  await pick("E2eRock")
+  check("mix: picking a genre narrows the wall", (await count()).startsWith("3 songs"), await count())
+  await page.getByRole("button", { name: "Play", exact: true }).click()
+  await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.title.startsWith("e2e mix"))
+  let now = await playing()
+  check("mix: Play queues the picked songs", now.queue.join() === "e2e mix 1,e2e mix 2,e2e mix 3" && now.isPlaying, now.queue.join())
+
+  await pick("E2ePop")
+  await page.getByRole("button", { name: /E2e Two/ }).click()
+  await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.album === "E2e Two")
+  now = await playing()
+  check("mix: pressing a cover starts that album within the mix", now.queue.length === 5 && now.isPlaying, `${now.title}, ${now.queue.length} queued`)
+
+  await page.locator(".mix-clear").click()
+  const all = parseInt((await count()).replace(/\D/g, " "), 10)
+  await pick("E2eJazz", ".mix-not")
+  check("mix: leaving a value out removes its song", parseInt((await count()).replace(/\D/g, " "), 10) === all - 1, await count())
+
+  await page.locator(".mix-clear").click()
+  await pick("E2eRock")
+  const sentence = await page.locator("h1").textContent()
+  await page.getByRole("button", { name: "Save mix" }).click()
+  await page.getByPlaceholder("My smart playlist").fill("e2e saved mix")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await page.getByRole("dialog").waitFor({ state: "hidden" })
+  await page.locator(".night-sidebar").getByText("e2e saved mix").click()
+  await page.getByRole("button", { name: "Edit in Mix" }).waitFor()
+  await page.locator(".night-main tbody tr").filter({ hasText: "e2e mix 3" }).waitFor()
+  const rows = await page.locator(".night-main tbody tr").filter({ hasText: "e2e mix" }).count()
+  check("mix: the saved mix opens from the sidebar with its songs", rows === 3, `${rows} rows`)
+
+  await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+  await page.locator(".mix-write").click()
+  const query = await page.locator('.mix-query-bar input[type="text"]').inputValue()
+  check("mix: the typed query holds the picks", query === 'genre:"E2eRock"', query)
+  await page.getByRole("button", { name: "Back to covers" }).click()
+  await page.waitForSelector(".mix-hit")
+  const back = await page.locator("h1").textContent()
+  check("mix: coming back from the typed query keeps the picks", back === sentence, back)
+}
+
 const SCENARIOS = {
+  "mix": mix,
   "same-song-twice": sameSongTwice,
   "addon-bar": addonBar,
   "sleep-end-of-track": sleepEndOfTrack,
