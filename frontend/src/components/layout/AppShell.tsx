@@ -68,7 +68,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <motion.div className="relative z-10 grid grid-cols-1 md:grid-cols-[240px_1fr] grid-rows-[1fr_auto] h-screen overflow-hidden">
         {/* Desktop sidebar */}
-        <motion.div layout="position" inert={lifted} className="night-behind hidden md:block overflow-y-auto aurora-keyline-right">
+        <motion.div layout="position" inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto aurora-keyline-right">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </motion.div>
         <div data-scroll-main="" inert={lifted} className="night-behind overflow-y-auto relative pt-14 md:pt-0">
