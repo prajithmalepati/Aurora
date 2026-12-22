@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Sparkles } from "lucide-react"
+import { ListFilter } from "lucide-react"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
@@ -35,7 +35,7 @@ export function StarterSmartPlaylistsButton({ className = "", compact = false }:
       title="Add starter smart playlists"
       className={compact ? "btn-quiet btn-icon !h-7 !w-7" : `btn-sec btn-sm ${className}`}
     >
-      <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+      {compact && <ListFilter className="h-4 w-4" strokeWidth={1.5} />}
       {!compact && <span>Add starter smart playlists</span>}
     </button>
   )

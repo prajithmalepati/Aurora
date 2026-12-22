@@ -7,7 +7,7 @@ import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Sparkles, AlertCircle, Pencil } from "lucide-react"
+import { ListFilter, AlertCircle, Pencil } from "lucide-react"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
@@ -204,7 +204,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         </div>
       ) : songs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Sparkles className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
+          <ListFilter className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
           <p className="text-[14px] text-[var(--text-3)]">
             No songs match this query
           </p>

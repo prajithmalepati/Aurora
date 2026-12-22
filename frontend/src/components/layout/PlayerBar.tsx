@@ -4,7 +4,7 @@ import { useSongStore } from "@/stores/songStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
-  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Sparkles, Cloud,
+  SkipBack, SkipForward, Play, Pause, Volume2, Volume1, VolumeX, Shuffle, Repeat, Repeat1, ListMusic, Cloud,
   Moon,
 } from "lucide-react"
 import { PlayerSeek } from "@/components/player/PlayerSeek"
@@ -108,7 +108,6 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
           <em>{displayArtist(song)}</em>
           {isCrossfading && crossfadeFromTitle ? (
             <small className="night-fade">
-              <Sparkles size={11} />
               <span>
                 from <i>{crossfadeFromTitle}</i>
               </span>

@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/lib/toast"
-import { Pencil, Trash2, Search, Sparkles, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
+import { Pencil, Trash2, Search, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -802,7 +802,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
 
   function label() {
     if (mode === "off") return "Gapless"
-    return `${resolvedDuration}s`
+    return `Crossfade ${resolvedDuration}s`
   }
 
   async function handleSave() {
@@ -828,7 +828,6 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         className="flex items-center gap-1.5 h-9 px-3 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
         title="Crossfade settings"
       >
-        <Sparkles className="h-3.5 w-3.5" />
         <span>{label()}</span>
       </PopoverTrigger>
       <PopoverContent

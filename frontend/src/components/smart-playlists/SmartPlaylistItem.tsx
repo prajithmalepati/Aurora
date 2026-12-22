@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Sparkles, MoreHorizontal, Pencil, Edit3, Trash2 } from "lucide-react"
+import { ListFilter, MoreHorizontal, Pencil, Edit3, Trash2 } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   AlertDialog,
@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { CoverStack } from "@/components/playlists/CoverStack"
 import type { SmartPlaylistDefinition } from "@/types"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { toast } from "@/lib/toast"
@@ -44,7 +45,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
           e.preventDefault()
           setMenuOpen(true)
         }}
-        className={`group w-full flex items-center gap-2.5 h-9 pr-3 rounded-[10px] transition-colors duration-150 ${
+        className={`group w-full flex items-center gap-2.5 h-11 pr-3 rounded-[10px] transition-colors duration-150 ${
           isActive ? "font-[620] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
         }`}
       >
@@ -52,12 +53,9 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
           onClick={onSelect}
           className="flex-1 min-w-0 self-stretch flex items-center gap-2.5 pl-3 rounded-[10px] text-left cursor-pointer"
         >
-          <span className="flex-shrink-0">
-            <Sparkles
-              className="h-3.5 w-3.5"
-              strokeWidth={1.5}
-            />
-          </span>
+          <CoverStack kind="smart-playlists" id={sp.id} state={sp.query}>
+            <ListFilter className="h-3.5 w-3.5 mx-auto" strokeWidth={1.5} />
+          </CoverStack>
           <span className="flex-1 min-w-0 truncate">
             {sp.emoji ? `${sp.emoji} ` : ""}{sp.name}
           </span>

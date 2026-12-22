@@ -2,6 +2,7 @@ import type { Playlist } from "@/types"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { CoverStack } from "./CoverStack"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -25,12 +26,11 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
         <CoverImage
           src={storedImage}
           alt=""
-          className="w-8 h-8 rounded-[7px] object-cover"
+          className="w-8 h-8 mr-3.5 rounded-[7px] object-cover"
           fallback={
-            <span
-              className="block w-8 h-8 rounded-[7px]"
-              style={{ background: tile }}
-            />
+            <CoverStack kind="playlists" id={playlist.id} state={`${playlist.updated_at} ${playlist.song_count}`}>
+              <span className="block" style={{ background: tile }} />
+            </CoverStack>
           }
         />
       </span>

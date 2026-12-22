@@ -32,7 +32,7 @@ vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: () => null,
 }))
 vi.mock("lucide-react", () => ({
-  Sparkles: () => null,
+  ListFilter: () => null,
   Play: () => null,
   Shuffle: () => null,
   AlertCircle: () => null,
