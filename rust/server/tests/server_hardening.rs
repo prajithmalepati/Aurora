@@ -72,7 +72,10 @@ async fn stream_refuses_mp3_symlink_to_non_audio_target() {
     let target = d.path().join("id_ed25519");
     std::fs::write(&target, b"private key").unwrap();
     let link = d.path().join("evil.mp3");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&target, &link).unwrap();
     insert_song(&state, 1, link.to_str().unwrap()).await;
     let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -113,13 +116,15 @@ async fn stream_serves_audio_with_range() {
 #[tokio::test]
 async fn create_song_rejects_bad_file_paths() {
     let (app, _) = app_with(None);
-    for path in ["/etc/passwd", "relative/a.mp3", "/home/x/.ssh/id_ed25519", ""] {
+    let root = if cfg!(windows) { "C:" } else { "" };
+    let (passwd, key) = (format!("{root}/etc/passwd"), format!("{root}/home/x/.ssh/id_ed25519"));
+    for path in [passwd.as_str(), "relative/a.mp3", &key, ""] {
         let body = serde_json::json!({"title": "t", "artist": "a", "file_path": path}).to_string();
         let (s, _, _) = send(&app, post_json("/api/songs", &body)).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "path {path:?}");
     }
-    let body = r#"{"title":"t","artist":"a","file_path":"/nonexistent/ok.MP3"}"#;
-    let (s, _, _) = send(&app, post_json("/api/songs", body)).await;
+    let body = serde_json::json!({"title": "t", "artist": "a", "file_path": format!("{root}/nonexistent/ok.MP3")}).to_string();
+    let (s, _, _) = send(&app, post_json("/api/songs", &body)).await;
     assert_eq!(s, StatusCode::CREATED);
     let body = r#"{"title":"t2","artist":"a"}"#;
     let (s, _, _) = send(&app, post_json("/api/songs", body)).await;

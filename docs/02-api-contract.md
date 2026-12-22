@@ -538,7 +538,7 @@ The `song_ids` array contains all song IDs in the playlist in their new order. P
 **Request body:**
 ```json
 {
-    "folder_path": "C:\\Users\\rockz\\Music\\Rock",
+    "folder_path": "C:\\Users\\you\\Music\\Rock",
     "playlist_name": "Rock"
 }
 ```
@@ -566,7 +566,7 @@ The `song_ids` array contains all song IDs in the playlist in their new order. P
         "skipped": 5,
         "errors": [
             {
-                "file": "C:\\Users\\rockz\\Music\\Rock\\corrupted.mp3",
+                "file": "C:\\Users\\you\\Music\\Rock\\corrupted.mp3",
                 "error": "Could not read metadata"
             }
         ],
@@ -577,7 +577,7 @@ The `song_ids` array contains all song IDs in the playlist in their new order. P
                 "artist": "Deep Purple",
                 "album": "Machine Head",
                 "duration": 367,
-                "file_path": "C:\\Users\\rockz\\Music\\Rock\\Deep Purple - Highway Star.mp3"
+                "file_path": "C:\\Users\\you\\Music\\Rock\\Deep Purple - Highway Star.mp3"
             }
         ]
     },

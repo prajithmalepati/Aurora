@@ -212,7 +212,7 @@ const res = await api.post<ApiResponse<FilterResult[]>>("/filter", {
 
 // Scan a folder
 const res = await api.post<ApiResponse<ScanResult>>("/scan", {
-  folder_path: "C:\\Users\\rockz\\Music\\Rock",
+  folder_path: "C:\\Users\\you\\Music\\Rock",
   playlist_name: "Rock",
 })
 ```

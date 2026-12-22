@@ -279,7 +279,7 @@ progress bar completed.
 The user is on Windows. File paths will look like:
 
 ```
-C:\Users\rockz\Music\Rock\Deep Purple - Highway Star.mp3
+C:\Users\you\Music\Rock\Deep Purple - Highway Star.mp3
 ```
 
 Python's `pathlib.Path` handles this correctly on Windows. Store the path as-is (with backslashes) in the database. `Path.resolve()` gives the absolute path.

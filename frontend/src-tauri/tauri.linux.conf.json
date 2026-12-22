@@ -1,0 +1,9 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "mainBinaryName": "aurora",
+  "bundle": {
+    "category": "Music",
+    "shortDescription": "Music player for the music you own",
+    "longDescription": "Aurora plays the music on your own computer. It works offline, builds mixes from your library, crossfades between songs and shows lyrics."
+  }
+}
