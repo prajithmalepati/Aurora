@@ -172,7 +172,7 @@ enum Gate {
 
 fn gen_token() -> String {
     let mut buf = [0u8; 32];
-    getrandom::getrandom(&mut buf).expect("getrandom failed");
+    getrandom::fill(&mut buf).expect("getrandom failed");
     buf.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
