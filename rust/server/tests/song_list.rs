@@ -1,4 +1,4 @@
-//! GET /api/songs: the ids-only form of the list.
+//! GET /api/songs: what search looks at, and the ids-only form of the list.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -44,6 +44,14 @@ async fn get(query: &str) -> Value {
 
 fn ids(body: &Value) -> Vec<i64> {
     body["data"].as_array().unwrap().iter().map(|s| s["id"].as_i64().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn search_looks_at_the_album() {
+    let body = get("search=harbour").await;
+    assert_eq!(ids(&body), [4, 1]);
+    assert_eq!(body["meta"]["total"], 2);
+    assert_eq!(ids(&get("search=100%25").await), [3], "a percent sign is only itself");
 }
 
 #[tokio::test]
