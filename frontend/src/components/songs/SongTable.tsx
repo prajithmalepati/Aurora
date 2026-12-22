@@ -54,6 +54,8 @@ interface SongTableProps {
   /** What the list says when it holds no song, and what its button does. */
   nothing?: Place
   onNothing?: () => void
+  /** Reads the songs again after they could not be read; the library's list when not given. */
+  onRetry?: () => void
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
   onReorder?: (fromId: number, toId: number) => void
@@ -320,7 +322,7 @@ const OVERSCAN = 10
 export function SongTable({
   songs, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
   onRemoveFromPlaylist, onTrim,
-  nothing = { kind: "library" }, onNothing,
+  nothing = { kind: "library" }, onNothing, onRetry,
   isDraggable, onReorder,
   sortField: externalSortField, sortOrder: externalSortOrder, onSortChange,
 }: SongTableProps) {
@@ -686,7 +688,7 @@ export function SongTable({
       <div ref={listRef}>
         {tools && <div className="flex flex-wrap items-center gap-4 px-4 pb-2">{tools}</div>}
         {error ? (
-          <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={() => void useSongStore.getState().refetchSongs()} />
+          <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={onRetry ?? (() => void useSongStore.getState().refetchSongs())} />
         ) : (
           <Nothing place={nothing} onAction={onNothing} />
         )}

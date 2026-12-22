@@ -31,6 +31,7 @@ export function FoldersView() {
   const [songsLoading, setSongsLoading] = useState(false)
   const [songsError, setSongsError] = useState<string | null>(null)
   const [recursive, setRecursive] = useState(true)
+  const [songsAttempt, setSongsAttempt] = useState(0)
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -82,7 +83,7 @@ export function FoldersView() {
         setSongsError(err.message)
         setSongsLoading(false)
       })
-  }, [currentPath, recursive])
+  }, [currentPath, recursive, songsAttempt])
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -285,6 +286,7 @@ export function FoldersView() {
               error={songsError}
               onPlay={handlePlaySong}
               disableInfiniteScroll
+              onRetry={() => setSongsAttempt((n) => n + 1)}
               nothing={{ kind: "folder", inside: !recursive && !!trail.at(-1)?.subfolders?.length }}
               onNothing={() => setRecursive(true)}
               tools={
