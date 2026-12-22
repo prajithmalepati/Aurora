@@ -5,10 +5,12 @@
 //! request address are secrets. Nothing here logs them, and [`Error`] carries
 //! only fixed text, so no server answer or transport error can leak one.
 
+pub mod address;
 pub mod client;
 #[cfg(test)]
 mod tests;
 
+pub use address::Address;
 pub use client::{Client, Limits};
 
 /// How to sign in. `Debug` never prints the value.

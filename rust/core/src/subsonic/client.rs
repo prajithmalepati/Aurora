@@ -7,8 +7,10 @@ use md5::{Digest, Md5};
 use reqwest::Url;
 use serde_json::Value;
 
-use super::{Credential, Error, RemoteSong, ServerInfo};
+use super::{Address, Credential, Error, RemoteSong, ServerInfo};
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
+
+const MAX_REDIRECTS: usize = 3;
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
@@ -37,7 +39,7 @@ impl Default for Limits {
 }
 
 pub struct Client {
-    base: Url,
+    base: Address,
     cred: Credential,
     api: reqwest::Client,
     audio: reqwest::Client,
@@ -46,7 +48,7 @@ pub struct Client {
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Client").field("base", &self.base.as_str()).finish_non_exhaustive()
+        f.debug_struct("Client").field("base", &self.base_url()).finish_non_exhaustive()
     }
 }
 
@@ -209,9 +211,9 @@ impl Client {
     }
 
     pub fn with_limits(base_url: &str, cred: Credential, limits: Limits) -> Result<Self, Error> {
-        let base = Url::parse(base_url).map_err(|_| Error::BadAddress("That is not a web address"))?;
-        // No redirects, proxies or Referer: each could hand the address,
-        // token included, to another host.
+        let base = Address::parse(base_url)?;
+        // Redirects are followed by hand, and there is no proxy or Referer:
+        // each could hand the address, token included, to another host.
         let builder = || {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -232,16 +234,12 @@ impl Client {
 
     /// The server address, without anything secret.
     pub fn base_url(&self) -> &str {
-        self.base.as_str().trim_end_matches('/')
+        self.base.as_str()
     }
 
     /// The address of one call. Holds the token or key: never keep or print it.
     fn url(&self, endpoint: &str, params: &[(&str, &str)], signed: bool) -> Result<Url, Error> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| Error::BadAddress("That is not a web address"))?
-            .pop_if_empty()
-            .extend(["rest", endpoint]);
+        let mut url = self.base.endpoint(endpoint);
         let mut q = url.query_pairs_mut();
         q.clear().append_pair("v", "1.16.1").append_pair("c", "Aurora").append_pair("f", "json");
         match &self.cred {
@@ -263,12 +261,25 @@ impl Client {
         Ok(url)
     }
 
-    async fn send(&self, http: &reqwest::Client, url: Url, range: Option<&str>) -> Result<reqwest::Response, Error> {
-        let mut req = http.get(url);
-        if let Some(r) = range {
-            req = req.header(reqwest::header::RANGE, r);
+    /// GET, following redirects that stay on the typed origin.
+    async fn send(&self, http: &reqwest::Client, mut url: Url, range: Option<&str>) -> Result<reqwest::Response, Error> {
+        for _ in 0..=MAX_REDIRECTS {
+            let mut req = http.get(url.clone());
+            if let Some(r) = range {
+                req = req.header(reqwest::header::RANGE, r);
+            }
+            let resp = req.send().await.map_err(|e| transport(&e))?;
+            if !resp.status().is_redirection() {
+                return Ok(resp);
+            }
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or(Error::NotSubsonic("it sent an unreadable redirect"))?;
+            url = self.base.follow(&url, location)?;
         }
-        req.send().await.map_err(|e| transport(&e))
+        Err(Error::Unreachable("it redirects too many times"))
     }
 
     async fn read_envelope(&self, resp: reqwest::Response) -> Result<Value, Error> {

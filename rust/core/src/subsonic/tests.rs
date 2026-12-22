@@ -302,3 +302,85 @@ async fn nothing_secret_reaches_the_log() {
         }
     }
 }
+
+#[test]
+fn an_address_carrying_a_secret_is_refused_and_never_shown() {
+    for url in [
+        "http://demo:sesame-Secret-Pw@127.0.0.1:4533",
+        "http://sesame-Secret-Pw@127.0.0.1:4533",
+        "http://127.0.0.1:4533/?apiKey=sesame-Secret-Pw",
+        "http://127.0.0.1:4533/music#sesame-Secret-Pw",
+    ] {
+        let shown = match Client::new(url, password()) {
+            Ok(c) => format!("{c:?} {}", c.base_url()),
+            Err(e) => format!("{e} {e:?}"),
+        };
+        assert!(!shown.contains(PASSWORD), "{url} -> {shown}");
+        assert!(matches!(Client::new(url, password()), Err(Error::BadAddress(_))), "{url}");
+    }
+}
+
+#[test]
+fn only_plain_http_and_https_addresses_are_taken() {
+    for url in ["", "127.0.0.1:4533", "localhost:4533", "ftp://host/", "file:///etc/passwd", "http://", "http://host:0/"] {
+        assert!(matches!(Client::new(url, password()), Err(Error::BadAddress(_))), "{url}");
+    }
+    for (typed, kept) in [
+        ("  http://192.168.1.5:4533/  ", "http://192.168.1.5:4533"),
+        ("https://Music.Example.org/navidrome//", "https://music.example.org/navidrome"),
+        ("http://[::1]:4533", "http://[::1]:4533"),
+    ] {
+        assert_eq!(client(typed).base_url(), kept);
+    }
+}
+
+fn redirect(to: &str) -> ResponseTemplate {
+    ResponseTemplate::new(302).insert_header("location", to)
+}
+
+#[tokio::test]
+async fn a_redirect_inside_the_typed_origin_is_followed_with_our_own_query() {
+    let server = MockServer::start().await;
+    let target = format!("{}/moved/rest/stream?u=someone-else", server.uri());
+    on(&server, "stream", redirect(&target)).await;
+    Mock::given(path("/moved/rest/stream"))
+        .respond_with(ResponseTemplate::new(206).set_body_raw("x", "audio/mpeg"))
+        .mount(&server)
+        .await;
+    let resp = client(&server.uri()).stream("1", Some("bytes=0-0")).await.unwrap();
+    assert_eq!(resp.status().as_u16(), 206);
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(query(&reqs[1])["u"], "demo");
+    assert_eq!(query(&reqs[1])["id"], "1");
+    assert_eq!(reqs[1].headers.get("range").unwrap(), "bytes=0-0");
+}
+
+#[tokio::test]
+async fn a_redirect_to_another_origin_is_refused_and_nothing_is_sent_there() {
+    let other = MockServer::start().await;
+    on(&other, "ping", ok(json!({}))).await;
+    let server = MockServer::start().await;
+    let port = server.address().port();
+    for target in [
+        format!("{}/rest/ping", other.uri()),
+        format!("http://localhost:{port}/rest/ping"),
+        format!("https://127.0.0.1:{port}/rest/ping"),
+        format!("//localhost:{port}/rest/ping"),
+    ] {
+        server.reset().await;
+        on(&server, "ping", redirect(&target)).await;
+        let got = client(&server.uri()).ping().await;
+        assert!(matches!(got, Err(Error::Unreachable("it redirects to a different address"))), "{target}: {got:?}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 1, "{target}");
+    }
+    assert!(other.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn at_most_three_redirects_are_followed() {
+    let server = MockServer::start().await;
+    on(&server, "ping", redirect("/rest/ping")).await;
+    let got = client(&server.uri()).ping().await;
+    assert!(matches!(got, Err(Error::Unreachable("it redirects too many times"))), "{got:?}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 4);
+}
