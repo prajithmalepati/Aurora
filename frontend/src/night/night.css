@@ -469,6 +469,15 @@
 .night-queued > .night-sleeve {
   border-radius: 12px;
 }
+/* the covers' corners are continuous where the browser can draw it (shape.ts names the curve) */
+@supports (corner-shape: squircle) {
+  .night-queued,
+  .night-queued img,
+  .night-queued > .night-sleeve {
+    corner-shape: var(--corner-shape, round);
+    border-radius: calc(12px * var(--corner-reach, 1));
+  }
+}
 /* no 3D graphics: plain covers. The ground is the canvas's, so that the player bar is not covered */
 .night-now[data-flat] .night-back {
   background: rgb(40 43 52 / 0.72);

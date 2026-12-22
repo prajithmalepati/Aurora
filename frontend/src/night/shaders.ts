@@ -1,5 +1,9 @@
 /* The shaders of the approved prototype; do not tune them without tuning the look. One scene: a small aurora picture, the ground and covers, a
    half-size copy for blur, then the glass on top. */
+import { SUPER } from "./shape"
+
+/* a cover's corner: the nominal radius times the reach is where its curve begins */
+const CORNER = `float corner(vec2 q,float r){ if(q.x<=0.||q.y<=0.) return max(q.x,q.y)-r; vec2 c=pow(q,vec2(${SUPER.power})); return pow(c.x+c.y,1./${SUPER.power})-r; }`
 export const NOISE = `
 uniform sampler2D uNoise;
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return textureLod(uNoise,(i+f+.5)/256.,0.).r;}
@@ -82,9 +86,9 @@ void main(){
 export const FS_TILE = `#version 300 es
 precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uDpr,uSkyLod; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
-${NOISE}${LIGHT}float corner(vec2 q,float r){ if(q.x<=0.||q.y<=0.) return max(q.x,q.y)-r; vec2 c=q*q*q; return pow(c.x+c.y,1./3.)-r; }
+${NOISE}${LIGHT}${CORNER}
 void main(){
-  float r=min(19.,vHalf*.29); vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
+  float r=min(13.4,vHalf*.204)*${SUPER.reach}; vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
   float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; if(a<.004) discard;
   vec3 t=texture(uArr,vec3(clamp(vUV,0.,1.),vEx.y)).rgb; t*=t; vec3 L=vA+keyLight(vW);
   if(uRing>=0.) L+=ringAt(vW)*(uKeyC[1]*1.1+.25);
@@ -100,8 +104,8 @@ void main(){vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1)-.5; vL=k*(uBox.z+uM*2.); v
  gl_Position=vec4(p.x/uRes.x*2.-1.,1.-p.y/uRes.y*2.,0,1);}`
 export const FS_SPR = `#version 300 es
 precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uHi; uniform float uLayer,uA,uL,uRefl,uGlow,uM; uniform vec4 uBox; uniform vec3 uTint; in vec2 vL;
-float corner(vec2 q,float r){ if(q.x<=0.||q.y<=0.) return max(q.x,q.y)-r; vec2 c=q*q*q; return pow(c.x+c.y,1./3.)-r; }
-void main(){ float s=uBox.z,r=s*.092; vec2 q=abs(vL)-s*.5+r; float d=corner(q,r); vec2 uv=clamp(vL/s+.5,0.,1.);
+${CORNER}
+void main(){ float s=uBox.z,r=s*.065*${SUPER.reach}; vec2 q=abs(vL)-s*.5+r; float d=corner(q,r); vec2 uv=clamp(vL/s+.5,0.,1.);
   float a=clamp(.5-d,0.,1.); vec3 t=textureLod(uHi,vec3(uv,uLayer),uRefl>0.?3.:max(log2(440./s),0.)).rgb; t*=t*uL;
   if(uRefl>0.){ a*=uRefl*pow(clamp(uv.y*1.05-.35,0.,1.),2.6)*smoothstep(0.,.18,min(uv.x,1.-uv.x)); o=vec4(t,1)*a*uA; return; }
   t+=smoothstep(-1.6,-.2,d)*max(-vL.y/s+.1,0.)*.10*uL;

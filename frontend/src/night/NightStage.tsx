@@ -5,6 +5,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "./appStage"
 import { Scene, type SceneFrame } from "./scene"
+import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
 
@@ -87,6 +88,7 @@ export function NightStage() {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
+    for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
     const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)

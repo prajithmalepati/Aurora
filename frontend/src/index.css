@@ -173,13 +173,6 @@
 .btn-go:hover:not(:disabled) {
   background: color-mix(in oklab, var(--night-lit), white 35%);
 }
-@supports (corner-shape: squircle) {
-  .btn-go,
-  .btn-sec {
-    corner-shape: superellipse(1.23);
-    border-radius: 28px / 21px;
-  }
-}
 .btn-sec {
   background: var(--fill);
   color: var(--text);

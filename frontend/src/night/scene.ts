@@ -930,7 +930,7 @@ export class Scene {
               ? v * (1 - smooth(0, 0.3, np))
               : 1
       if (a > 0.01) {
-        out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { height: g.h }), frost: g.frost, a })
+        out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { width: g.w, height: g.h }), frost: g.frost, a })
       }
     }
     return out
