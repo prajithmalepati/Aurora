@@ -23,28 +23,19 @@ const HEADERS = { "User-Agent": "release-age-check" }
 /** The registry's address for one version: what npm downloads for it. */
 const tarball = (name, version) => `${NPM_REGISTRY}${name}/-/${name.split("/").pop()}-${version}.tgz`
 
-/** Shipped inside the tarball of an ancestor, so it has no address of its own. */
-function isBundled(packages, path) {
-  if (!packages[path].inBundle || packages[path].resolved) return false
-  const parts = path.split("node_modules/")
-  const name = parts.at(-1)
-  return parts.slice(1, -1).some((_, i) => {
-    const ancestor = parts.slice(0, i + 2).join("node_modules/").replace(/\/$/, "")
-    return packages[ancestor]?.bundleDependencies?.includes(name)
-  })
-}
-
 /**
  * Packages of a package-lock.json. One whose download address is not the
  * registry's for the name and version it states has an `origin` and no date.
+ * A bundled one has no address: it is dated by what it states, like the rest.
  */
 export function npmPackages(text) {
   const { packages } = JSON.parse(text)
   return Object.entries(packages).flatMap(([path, entry]) => {
-    if (!path || entry.link || isBundled(packages, path)) return []
+    if (!path || entry.link) return []
     const name = entry.name ?? path.split("node_modules/").pop()
     const found = { kind: "npm", name, version: entry.version }
-    if (entry.resolved === tarball(name, entry.version)) return [found]
+    const bundled = entry.inBundle && !entry.resolved
+    if (bundled || entry.resolved === tarball(name, entry.version)) return [found]
     return [{ ...found, origin: entry.resolved ?? "without a download address" }]
   })
 }

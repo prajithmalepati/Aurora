@@ -23,18 +23,15 @@ test("npm lock: an address for another package or version is not trusted", () =>
   assert.deepEqual(found.map((p) => p.origin), [tgz("evil", "1.0.0"), tgz("pinned", "9.0.0")])
 })
 
-test("npm lock: no address means no date, unless an ancestor bundles it", () => {
-  const found = npmLock({
-    "node_modules/bare": { version: "1.0.0" },
-    "node_modules/claims": { version: "1.0.0", inBundle: true },
-    "node_modules/host": { version: "1.0.0", resolved: tgz("host", "1.0.0"), bundleDependencies: ["inside"] },
-    "node_modules/host/node_modules/inside": { version: "1.0.0", inBundle: true },
-  })
-  assert.deepEqual(found.map(key), [
-    "npm:bare@1.0.0 without a download address",
-    "npm:claims@1.0.0 without a download address",
-    "npm:host@1.0.0",
-  ])
+test("npm lock: no address means no date", () => {
+  const found = npmLock({ "node_modules/bare": { version: "1.0.0" } })
+  assert.deepEqual(found.map(key), ["npm:bare@1.0.0 without a download address"])
+})
+
+test("npm lock: a young package falsely marked as bundled is still dated and reported", () => {
+  const found = npmLock({ "node_modules/sneaky": { version: "1.0.0", inBundle: true } })
+  const published = new Map([["npm:sneaky@1.0.0", "2026-01-09T00:00:00Z"]])
+  assert.deepEqual(tooYoung(found, published, Date.parse("2026-01-03"), {}).map(key), ["npm:sneaky@1.0.0"])
 })
 
 test("Cargo.lock: workspace members are skipped, a git copy does not hide behind the registry one", () => {
