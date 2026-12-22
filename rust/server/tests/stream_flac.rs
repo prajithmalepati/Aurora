@@ -65,7 +65,7 @@ async fn get(app: &axum::Router, range: Option<&str>) -> (Response<()>, Vec<u8>)
     (Response::from_parts(parts, ()), bytes)
 }
 
-fn value<'a>(response: &'a Response<()>, name: header::HeaderName) -> &'a str {
+fn value(response: &Response<()>, name: header::HeaderName) -> &str {
     response.headers()[name].to_str().unwrap()
 }
 
