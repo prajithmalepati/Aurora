@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { displayArtist } from "@/lib/displayArtist"
 import { stage } from "@/night/appStage"
+import { shelfOf } from "@/night/covers"
 import type { SceneFrame } from "@/night/scene"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
@@ -63,7 +64,7 @@ export function CoverShelf({ songs, onPlay, onFront }: ShelfOf & { onFront: (son
     const playing = indexOfPlaying(songs)
     at.current = same >= 0 && Date.now() - pointed.current < HOLD ? same : Math.max(0, playing)
     setFront(at.current)
-    stage.setShelf(songs, at.current)
+    stage.setShelf(shelfOf(songs), at.current)
   }, [songs])
   useEffect(() => () => stage.setShelf(null), [])
 

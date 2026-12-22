@@ -397,7 +397,8 @@
   bottom: 124px;
   text-align: center;
   translate: calc(var(--aside, 0) * -20vw) 0;
-  padding-inline: calc(var(--aside, 0) * 20vw);
+  /* ends before the lyrics begin, at 53vw */
+  padding-inline: calc(var(--aside, 0) * 27vw);
   opacity: 0;
   transform: translateY(10px);
   transition:
@@ -701,11 +702,43 @@ body:has([data-stuck]) .night-dusk::before { opacity: 1; }
 
 [data-first-start] .night-sidebar, [data-first-start] .night-float { display: none; }
 [data-first-start] .night-main { grid-column: 1 / -1; height: 100vh; padding: 0; }
-.first-start { position: fixed; inset: 0; display: grid; place-items: center; padding: 0 24px 12vh; text-align: center; }
-.first-start h1 { font-size: clamp(64px, 12vh, 116px); line-height: 1; font-weight: 680; letter-spacing: -0.05em; }
-.first-start p { margin-top: 14px; font-size: 19px; color: var(--text-2); }
-.first-go { height: 54px; padding: 0 30px; margin-top: 36px; font-size: 17px; }
-.first-more { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+/* the sleeve in the middle stands where the current cover of the song page does */
+.first-start { position: fixed; inset: 0; --s: min(43vh, 32vw); --foot: min(50vh + 14.4vw, 100vh - 216px); }
+.first-under { position: absolute; left: 24px; right: 24px; top: var(--foot); text-align: center; }
+.first-name { position: absolute; left: 24px; top: 24px; font-size: 20px; line-height: 1.4; font-weight: 680; letter-spacing: -0.02em; }
+.first-sleeve {
+  position: absolute; left: calc(50vw - var(--s) / 2); top: calc(var(--foot) - var(--s)); width: var(--s); height: var(--s);
+  border-radius: calc(var(--s) * 0.08); display: grid; justify-items: center; align-content: end; padding-bottom: calc(var(--s) * 0.135);
+  font-size: 15px; color: #d2d4dc; text-align: center;
+}
+.first-sleeve b { font-size: clamp(16px, 2.3vh, 21px); line-height: 1.4; font-weight: 660; letter-spacing: -0.015em; color: #fff; }
+/* the round window of the sleeve: the light goes on in it */
+.first-window {
+  position: absolute; left: 32%; top: 32%; width: 36%; height: 36%; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: radial-gradient(circle at 50% 120%, color-mix(in oklab, var(--sky-0) 46%, transparent), transparent 72%);
+  transition: background-color 0.2s, scale 0.35s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.first-window svg { width: 34%; height: 34%; transition: scale 0.35s cubic-bezier(0.23, 1, 0.32, 1); }
+.first-sleeve:hover .first-window, [data-over] .first-window { background-color: color-mix(in oklab, var(--sky-0) 26%, transparent); }
+.first-sleeve:hover .first-window svg, [data-over] .first-window svg { scale: 1.14; }
+.first-sleeve:active .first-window { scale: 0.96; }
+.first-sleeve:focus-visible { outline-offset: 6px; }
+[data-over] .first-sleeve { outline: 2px solid var(--sky-0); outline-offset: 6px; }
+.first-note { margin-top: 26px; font-size: 15px; }
+.first-more { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 28px; }
+.first-more button { padding: 6px 2px; font-size: 13px; color: var(--text-2); }
+.first-more button:hover { color: #fff; }
+.first-found { margin-top: 18px; animation: night-in 0.3s cubic-bezier(0.23, 1, 0.32, 1); }
+.first-found h2 { font-size: clamp(26px, 4.6vh, 42px); line-height: 1.15; font-weight: 680; letter-spacing: -0.034em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.first-found p { margin-top: 2px; font-size: 16px; color: var(--night-t2); }
+.first-work { position: absolute; left: 50%; translate: -50% 0; bottom: 26px; width: min(420px, 100vw - 48px); display: grid; justify-items: center; gap: 9px; font-size: 14px; color: var(--night-t2); font-variant-numeric: tabular-nums; }
+.first-work > div { display: flex; gap: 6px; min-height: 34px; }
+.first-line { width: 100%; height: 3px; border-radius: 2px; overflow: hidden; background: rgb(255 255 255 / 0.16); }
+.first-line i { display: block; height: 100%; border-radius: 2px; background: var(--sky-line); transform-origin: 0 0; transition: transform 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .first-window, .first-window svg, .first-line i { transition: none; }
+  .first-found { animation: none; }
+}
 
 .sky-lyrics {
   position: absolute; left: 53vw; right: 5vw; top: 72px; bottom: 112px; overflow: hidden;

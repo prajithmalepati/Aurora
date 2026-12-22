@@ -18,6 +18,9 @@ const FURTHEST = 3
 /** seconds a cover takes to change into another */
 const CHANGE = 0.2
 
+/** What stands where a cover is not there yet. */
+export const SLEEVE: SceneCover = { id: "sleeve", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }
+
 interface Slot {
   song: number
   /** null where the list has ended */
@@ -39,7 +42,7 @@ export interface ShelfCover {
 export class Shelf {
   /** the place in the middle */
   readonly slide = spring(0, 0.52)
-  private songs: ShelfSongs = { length: 0, id: () => -1, cover: () => ({ id: "", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }) }
+  private songs: ShelfSongs = { length: 0, id: () => -1, cover: () => SLEEVE }
   private slots = new Map<number, Slot>()
   private middle = 0
 
@@ -135,7 +138,7 @@ export class Shelf {
       const cover = song >= 0 ? this.songs.cover(song) : null
       const slot = this.slots.get(place)
       if (!slot) {
-        if (cover) this.slots.set(place, { song, cover, was: null, mix: 0 })
+        if (cover) this.slots.set(place, { song, cover, was: SLEEVE, mix: 0 })
         continue
       }
       slot.song = song

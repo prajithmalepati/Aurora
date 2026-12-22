@@ -2,15 +2,16 @@
    whether the canvas exists yet, and it never puts a frame into React state. */
 import { create } from "zustand"
 import type { Song } from "@/types"
-import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers, toSceneCover } from "./covers"
+import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
+import type { ShelfSongs } from "./shelf"
 import type { Chrome, GlassBox, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
 
 export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
-  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setVista" | "setAside" | "setPanel" | "setPointer" | "setPress"
-  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setShelfScroll" | "turnShelf"
+  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
+  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "setShelfScroll" | "turnShelf"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -63,8 +64,8 @@ export class Stage {
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
   private chrome = ""
-  private vista = false
-  private shelf: { songs: Song[]; at: number } | null = null
+  private shelf: { songs: ShelfSongs; at: number } | null = null
+  private titleTop = Infinity
   private shelfPlace: ShelfPlace | null = null
   private shelfLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
@@ -88,9 +89,9 @@ export class Stage {
     this.feed()
     this.measure()
     scene.lift(useStage.getState().lifted)
-    if (this.vista) scene.setVista(true, true)
     if (this.shelfPlace) scene.setShelfPlace(this.shelfPlace)
-    if (this.shelf) this.standShelf()
+    scene.setTitleTop(this.titleTop)
+    if (this.shelf) scene.setShelf(this.shelf.songs, this.shelf.at)
   }
 
   detach(): void {
@@ -145,11 +146,6 @@ export class Stage {
     this.scene?.setPanel(open)
   }
 
-  setVista(on: boolean): void {
-    this.vista = on
-    this.scene?.setVista(on)
-  }
-
   setAside(on: boolean): void {
     this.scene?.setAside(on)
   }
@@ -160,28 +156,11 @@ export class Stage {
   }
 
   /** The songs of a page, whose covers stand above its list; null when the page goes. */
-  setShelf(songs: Song[] | null, at = 0): void {
+  setShelf(songs: ShelfSongs | null, at = 0): void {
     clearTimeout(this.shelfLeaves)
     this.shelf = songs && { songs, at }
-    if (songs) this.standShelf()
+    if (songs) this.scene?.setShelf(songs, at)
     else this.shelfLeaves = setTimeout(() => this.scene?.setShelf(null), SHELF_GRACE)
-  }
-
-  private standShelf(): void {
-    const { songs, at } = this.shelf!
-    const covers = new Map<number, SceneCover>()
-    this.scene?.setShelf(
-      {
-        length: songs.length,
-        id: (i) => songs[i].id,
-        cover: (i) => {
-          let cover = covers.get(i)
-          if (!cover) covers.set(i, (cover = toSceneCover(songs[i])))
-          return cover
-        },
-      },
-      at,
-    )
   }
 
   turnShelf(index: number): void {
@@ -192,6 +171,12 @@ export class Stage {
   setShelfPlace(place: ShelfPlace): void {
     this.shelfPlace = place
     this.scene?.setShelfPlace(place)
+  }
+
+  /** Where the words under the song page's cover begin; Infinity without words. */
+  setTitleTop(y: number): void {
+    this.titleTop = y
+    this.scene?.setTitleTop(y)
   }
 
   setShelfScroll(y: number): void {

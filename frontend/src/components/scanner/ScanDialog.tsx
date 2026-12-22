@@ -67,6 +67,15 @@ export function ScanDialog() {
   const fetchPlaylists = usePlaylistStore((s) => s.fetchPlaylists)
 
   const folderPath = state.folderPath.trim()
+  // a folder was chosen or dropped before the dialog opened
+  const chosen = useImportStore((s) => s.chosen)
+  const [taken, setTaken] = useState("")
+  if (open && chosen && chosen !== taken) {
+    setTaken(chosen)
+    setState((s) => ({ ...s, folderPath: chosen, folders: null, error: null }))
+  }
+  if (!open && taken) setTaken("")
+
   // How many folders hold songs, asked once the path stops changing
   useEffect(() => {
     if (!folderPath) return

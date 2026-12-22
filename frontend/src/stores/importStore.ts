@@ -26,9 +26,15 @@ interface ImportState {
   clear: () => void
   /** The one import dialog. It belongs to no page: the page that opened it may go once songs arrive. */
   dialogOpen: boolean
+  /** a folder already chosen when the dialog opens */
+  chosen: string
+  /** the first start is on screen: it shows how the import goes, so the dialog leaves when it begins, and it stays until
+   *  the import is done */
+  welcoming: boolean
   /** Called when the person leaves the dialog with Done. */
   onDone: (() => void) | null
-  openDialog: (onDone?: () => void) => void
+  openDialog: (onDone?: () => void, chosen?: string) => void
+  welcome: (on: boolean) => void
   closeDialog: () => void
 }
 
@@ -88,9 +94,12 @@ export const useImportStore = create<ImportState>((set, get) => ({
   result: null,
   error: null,
   dialogOpen: false,
+  chosen: "",
+  welcoming: false,
   onDone: null,
 
-  openDialog: (onDone) => set({ dialogOpen: true, onDone: onDone ?? null }),
+  openDialog: (onDone, chosen = "") => set({ dialogOpen: true, onDone: onDone ?? null, chosen }),
+  welcome: (welcoming) => set({ welcoming }),
   closeDialog: () => set({ dialogOpen: false, onDone: null }),
 
   start: async (request, watch) => {
@@ -98,6 +107,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
     const controller = new AbortController()
     abort = controller
     set({ running: true, folderPath: request.folder_path, progress: null, result: null, error: null })
+    if (get().welcoming) get().closeDialog()
     let refreshed = Date.now()
     try {
       const token = getAuroraToken()

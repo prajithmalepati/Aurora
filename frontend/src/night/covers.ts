@@ -3,6 +3,7 @@ import { getBaseUrl, withToken } from "@/lib/api"
 import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
+import type { ShelfSongs } from "./shelf"
 
 export type CoverSong = Pick<
   Song,
@@ -48,6 +49,20 @@ export function toSceneCover(song: CoverSong): SceneCover {
   const urls = coverUrls(song)
   const letter = [...(song.album || song.title || "?")][0].toUpperCase()
   return { ...urls, letter, hue: hueOf(urls.id) }
+}
+
+/** The songs of a page for the covers above its list. A long list names only the covers that are looked at. */
+export function shelfOf(songs: CoverSong[]): ShelfSongs {
+  const covers = new Map<number, SceneCover>()
+  return {
+    length: songs.length,
+    id: (i) => songs[i].id,
+    cover: (i) => {
+      let cover = covers.get(i)
+      if (!cover) covers.set(i, (cover = toSceneCover(songs[i])))
+      return cover
+    },
+  }
 }
 
 /** songs before and after the current one that stand in Now Playing */

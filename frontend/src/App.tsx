@@ -2,6 +2,7 @@ import { playAllSongs } from "@/mix/play"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { isPlayable } from "@/stores/playerStore"
 import { useEffect, useState, useRef, lazy, Suspense, type ComponentType, type ReactNode } from "react"
+import { useImportStore } from "@/stores/importStore"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -184,9 +185,12 @@ function App() {
     onShuffle: () => playAll({ shuffle: true }),
   }
 
+  const importing = useImportStore((s) => s.welcoming && (s.running || s.result !== null || s.error !== null) && s.folderPath !== "")
+
   const renderMainContent = () => {
     // Show welcome overlay when library is empty and not yet dismissed
-    if (songs.length === 0 && !songsLoading && !isWelcomeDismissed()) {
+    // it stays while the import it began brings in the first songs
+    if (importing || (songs.length === 0 && !songsLoading && !isWelcomeDismissed())) {
       return <WelcomeOverlay />
     }
 

@@ -102,6 +102,8 @@ export interface ShelfPlace {
   x: number
   foot: number
   size: number
+  /** as large as in the song page, on the same ground, but not lower than foot: x and size do not count */
+  whole?: boolean
 }
 
 /** What the page may want to know about a frame, to move its own elements. Write it to the DOM; never to React state. */
@@ -146,6 +148,30 @@ export interface SceneHost {
   palette(image: CanvasImageSource): Palette
 }
 
+/** A sleeve that waits for its cover: dark card, lit from the sky, with the ring a record has pressed into it. */
+function emptySleeve(g: CanvasRenderingContext2D, size: number): void {
+  const c = size / 2
+  const card = g.createLinearGradient(0, 0, size * 0.4, size)
+  card.addColorStop(0, "rgb(70 84 100)")
+  card.addColorStop(0.4, "rgb(46 53 68)")
+  card.addColorStop(1, "rgb(28 32 44)")
+  g.fillStyle = card
+  g.fillRect(0, 0, size, size)
+  const ring = (r: number, width: number, strength: number) => {
+    // the far side of a groove catches the light, the near side lies in shadow
+    for (const [shift, colour] of [[0.8, "196 214 232"], [-0.8, "4 6 12"]] as const) {
+      g.strokeStyle = `rgb(${colour} / ${strength})`
+      g.lineWidth = (width * size) / 440
+      g.beginPath()
+      g.arc(c, c + (shift * size) / 440, r * size, 0, Math.PI * 2)
+      g.stroke()
+    }
+  }
+  ring(0.455, 2.4, 0.16)
+  ring(0.44, 1.2, 0.08)
+  ring(0.18, 2, 0.2)
+}
+
 function picture(size: number, image: CanvasImageSource | null, cover: SceneCover): HTMLCanvasElement {
   const canvas = document.createElement("canvas")
   canvas.width = canvas.height = size
@@ -153,6 +179,10 @@ function picture(size: number, image: CanvasImageSource | null, cover: SceneCove
   const g = canvas.getContext("2d", { willReadFrequently: true })!
   if (image) {
     g.drawImage(image, 0, 0, size, size)
+    return canvas
+  }
+  if (!cover.letter) {
+    emptySleeve(g, size)
     return canvas
   }
   g.fillStyle = `oklch(.32 .07 ${cover.hue})`
@@ -253,6 +283,9 @@ const FLOOR_AT_LEAST = 64
 /** places around the current song that are drawn standing */
 const BEHIND = 3
 const AHEAD = 5
+/** px between the current cover and the words under it, and above it */
+const TITLE_GAP = 6
+const HEADROOM = 24
 /** the song page's camera: how far it is tilted, how high it stands, and how far away the current cover is */
 const TILT = 1.602
 const EYE = 262
@@ -342,8 +375,6 @@ export class Scene {
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
   private pop = spring(0, 0.22)
-  /** the sky alone, on the first start */
-  private vista = spring(0, 1.1)
   private aside = spring(0, 0.62)
   /** 1 on a page whose songs stand on the ground above their list */
   private land = spring(0, 0.72)
@@ -352,6 +383,9 @@ export class Scene {
   /** the place as it is now: it follows sideways moves softly, and scrolling at once */
   private stands: ShelfPlace | null = null
   private rolledUp = 0
+  /** where the words under the current cover begin, and the lowest line it may stand on, on its way there */
+  private titleAt = Infinity
+  private clear: number | null = null
   /** the song page was opened from the shelf: its covers are the ones that walk */
   private walks = false
   private keys: [KeyLight, KeyLight] = [
@@ -586,6 +620,13 @@ export class Scene {
     this.wake()
   }
 
+  /** Where the words under the current cover begin, in px from the top: the cover stands above them. */
+  setTitleTop(y: number): void {
+    if (y === this.titleAt) return
+    this.titleAt = y
+    this.wake()
+  }
+
   /** How far the page has been scrolled over its covers, in px. */
   setShelfScroll(y: number): void {
     if (y === this.rolledUp) return
@@ -611,13 +652,6 @@ export class Scene {
       if (queued && this.shelf.idAt(at + d) !== queued.id) return false
     }
     return true
-  }
-
-  /** Show the whole sky and the empty ground, with nothing standing on it. */
-  setVista(on: boolean, at_once = false): void {
-    this.vista.t = on ? 1 : 0
-    if (at_once) this.vista.v = this.vista.t
-    this.wake()
   }
 
   /** The current cover makes room at its right, or takes the middle again. */
@@ -936,10 +970,10 @@ export class Scene {
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.vista, this.aside, this.land]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.aside, this.land]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.vista || p === this.land)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.land)) {
         p.v = p.t
         p.s = 0
         continue
@@ -1013,16 +1047,22 @@ export class Scene {
     const F = W * 0.97
     const from: [number, number] = [W / 2, H / 2 + ((Math.sin(TILT) * EYE - Math.cos(TILT) * FOOT) * F) / (FOOT * Math.sin(TILT) + EYE * Math.cos(TILT))]
     const size = Math.min(H * 0.43, W * 0.32)
-    if (!this.stands || this.land.v < 0.02) this.stands = { ...this.place }
-    const { stands, place } = this
+    const place = this.place.whole ? { x: from[0], foot: Math.min(from[1], this.place.foot), size, whole: true } : this.place
+    if (!this.stands || this.land.v < 0.02) this.stands = { ...place }
+    const { stands } = this
     const glide = this.reduced ? 1 : 1 - Math.exp(-dt / 0.14)
     stands.x = lerp(stands.x, place.x, glide)
     stands.size = lerp(stands.size, place.size, glide)
     stands.foot = lerp(stands.foot, place.foot, glide)
+    // in a low window the words need the room: the song page's world moves up, and is made smaller only if it must be
+    const clear = Math.min(from[1], this.titleAt - TITLE_GAP)
+    if (this.clear === null || this.now.v < 0.02) this.clear = clear
+    this.clear = Math.abs(clear - this.clear) < 0.3 ? clear : lerp(this.clear, clear, glide)
+    const fit = clamp((this.clear - HEADROOM) / size, 0.2, 1)
     const w = smooth(0, 1, this.land.v) * (1 - smooth(0, 1, this.now.v))
     // scrolled past, the horizon waits just above the window, and the water below it goes on
     const foot = Math.max(-0.03 * H, stands.foot - this.rolledUp)
-    return { size, from, k: lerp(1, stands.size / size, w), to: [lerp(from[0], stands.x, w), lerp(from[1], foot, w)], w }
+    return { size, from, k: lerp(fit, stands.size / size, w), to: [lerp(from[0], stands.x, w), lerp(this.clear, foot, w)], w: place.whole ? 0 : w }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1106,7 +1146,7 @@ export class Scene {
     const sprites: Sprite[] = []
     const shelf: QueueSpot[] = []
     const there = smooth(0.4, 0.95, this.land.v) * (this.walks ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
-    if (there < 0.01 || view.to[1] < 0) return { sprites, shelf }
+    if (there < 0.01 || view.to[1] <= 0) return { sprites, shelf }
     for (const { song, cover, place, alpha } of this.shelf.covers()) {
       const layer = this.hero(cover)
       if (layer < 0) continue
@@ -1161,7 +1201,7 @@ export class Scene {
   ): boolean {
     const W = this.width
     const H = this.height
-    const np = clamp(Math.max(this.now.v, this.vista.v, this.land.v), 0, 1.02)
+    const np = clamp(Math.max(this.now.v, this.land.v), 0, 1.02)
     const own = clamp(this.now.v, 0, 1.02)
     const view = this.look3d(dt)
     const [k0, k1] = this.keys
