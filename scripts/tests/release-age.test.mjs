@@ -3,32 +3,51 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { cratePackages, indexPath, key, npmPackages, tooYoung } from "../release-age.mjs"
 
-test("npm lock: nested and aliased packages are named, foreign sources are not datable", () => {
-  const lock = JSON.stringify({ packages: {
-    "": { name: "app", version: "1.0.0" },
-    "node_modules/a": { version: "1.0.0", resolved: "https://registry.npmjs.org/a/-/a-1.0.0.tgz" },
-    "node_modules/a/node_modules/@s/b": { version: "2.0.0" },
-    "node_modules/alias": { name: "real", version: "3.0.0" },
-    "node_modules/git": { version: "1.0.0", resolved: "git+ssh://example.invalid/x.git" },
-  } })
-  assert.deepEqual(npmPackages(lock).map((p) => [key(p), p.dated]), [
-    ["npm:a@1.0.0", true], ["npm:@s/b@2.0.0", true], ["npm:real@3.0.0", true], ["npm:git@1.0.0", false],
+const tgz = (name, version) => `https://registry.npmjs.org/${name}/-/${name.split("/").pop()}-${version}.tgz`
+const npmLock = (packages) => npmPackages(JSON.stringify({ packages: { "": { name: "app" }, ...packages } }))
+
+test("npm lock: nested and aliased packages are named from a matching address", () => {
+  const found = npmLock({
+    "node_modules/a": { version: "1.0.0", resolved: tgz("a", "1.0.0") },
+    "node_modules/a/node_modules/@s/b": { version: "2.0.0", resolved: tgz("@s/b", "2.0.0") },
+    "node_modules/alias": { name: "real", version: "3.0.0", resolved: tgz("real", "3.0.0") },
+  })
+  assert.deepEqual(found.map(key), ["npm:a@1.0.0", "npm:@s/b@2.0.0", "npm:real@3.0.0"])
+})
+
+test("npm lock: an address for another package or version is not trusted", () => {
+  const found = npmLock({
+    "node_modules/old": { version: "1.0.0", resolved: tgz("evil", "1.0.0") },
+    "node_modules/pinned": { version: "1.0.0", resolved: tgz("pinned", "9.0.0") },
+  })
+  assert.deepEqual(found.map((p) => p.origin), [tgz("evil", "1.0.0"), tgz("pinned", "9.0.0")])
+})
+
+test("npm lock: no address means no date, unless an ancestor bundles it", () => {
+  const found = npmLock({
+    "node_modules/bare": { version: "1.0.0" },
+    "node_modules/claims": { version: "1.0.0", inBundle: true },
+    "node_modules/host": { version: "1.0.0", resolved: tgz("host", "1.0.0"), bundleDependencies: ["inside"] },
+    "node_modules/host/node_modules/inside": { version: "1.0.0", inBundle: true },
+  })
+  assert.deepEqual(found.map(key), [
+    "npm:bare@1.0.0 without a download address",
+    "npm:claims@1.0.0 without a download address",
+    "npm:host@1.0.0",
   ])
 })
 
-test("Cargo.lock: workspace members are skipped", () => {
-  const lock = `version = 4
-
-[[package]]
-name = "mine"
-version = "0.1.0"
-
-[[package]]
-name = "serde"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-`
-  assert.deepEqual(cratePackages(lock).map(key), ["crate:serde@1.0.0"])
+test("Cargo.lock: workspace members are skipped, a git copy does not hide behind the registry one", () => {
+  const entry = (source) => `[[package]]\nname = "serde"\nversion = "1.0.0"\n${source}`
+  const lock = [
+    `version = 4\n\n[[package]]\nname = "mine"\nversion = "0.1.0"\n`,
+    entry(`source = "registry+https://github.com/rust-lang/crates.io-index"\n`),
+    entry(`source = "git+https://example.invalid/serde#abc"\n`),
+  ].join("\n")
+  assert.deepEqual(cratePackages(lock).map(key), [
+    "crate:serde@1.0.0",
+    "crate:serde@1.0.0 git+https://example.invalid/serde#abc",
+  ])
 })
 
 test("the index path follows the length of the name", () => {
@@ -42,8 +61,8 @@ test("young and undated packages are reported unless excepted", () => {
     ["npm:young@1.0.0", "2026-01-09T00:00:00Z"],
     ["npm:fix@1.0.0", "2026-01-09T00:00:00Z"],
   ])
-  const found = tooYoung(["old", "young", "fix", "undated"].map(p), published, Date.parse("2026-01-03"), {
+  const found = tooYoung([...["old", "young", "fix", "undated"].map(p), { ...p("old"), origin: "git+x" }], published, Date.parse("2026-01-03"), {
     "npm:fix@1.0.0": "security fix",
   })
-  assert.deepEqual(found.map((f) => f.name), ["young", "undated"])
+  assert.deepEqual(found.map(key), ["npm:young@1.0.0", "npm:undated@1.0.0", "npm:old@1.0.0 git+x"])
 })

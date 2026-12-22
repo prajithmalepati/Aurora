@@ -8,7 +8,10 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 export const DAYS = 7
-/** "npm:name@version" or "crate:name@version" -> why it may be younger. */
+/**
+ * "npm:name@version" or "crate:name@version" -> why it may be younger. One from
+ * outside the registry is named with its origin, as this script prints it.
+ */
 export const EXCEPTIONS = {}
 
 const NPM_LOCKS = ["frontend/package-lock.json"]
@@ -17,16 +20,33 @@ const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 const NPM_REGISTRY = "https://registry.npmjs.org/"
 const HEADERS = { "User-Agent": "release-age-check" }
 
-/** Registry packages of a package-lock.json; anything else cannot be dated. */
+/** The registry's address for one version: what npm downloads for it. */
+const tarball = (name, version) => `${NPM_REGISTRY}${name}/-/${name.split("/").pop()}-${version}.tgz`
+
+/** Shipped inside the tarball of an ancestor, so it has no address of its own. */
+function isBundled(packages, path) {
+  if (!packages[path].inBundle || packages[path].resolved) return false
+  const parts = path.split("node_modules/")
+  const name = parts.at(-1)
+  return parts.slice(1, -1).some((_, i) => {
+    const ancestor = parts.slice(0, i + 2).join("node_modules/").replace(/\/$/, "")
+    return packages[ancestor]?.bundleDependencies?.includes(name)
+  })
+}
+
+/**
+ * Packages of a package-lock.json. One whose download address is not the
+ * registry's for the name and version it states has an `origin` and no date.
+ */
 export function npmPackages(text) {
-  const found = []
-  for (const [path, entry] of Object.entries(JSON.parse(text).packages)) {
-    if (!path || entry.link || entry.inBundle) continue
+  const { packages } = JSON.parse(text)
+  return Object.entries(packages).flatMap(([path, entry]) => {
+    if (!path || entry.link || isBundled(packages, path)) return []
     const name = entry.name ?? path.split("node_modules/").pop()
-    const dated = !entry.resolved || entry.resolved.startsWith(NPM_REGISTRY)
-    found.push({ kind: "npm", name, version: entry.version, dated })
-  }
-  return found
+    const found = { kind: "npm", name, version: entry.version }
+    if (entry.resolved === tarball(name, entry.version)) return [found]
+    return [{ ...found, origin: entry.resolved ?? "without a download address" }]
+  })
 }
 
 /** Packages of a Cargo.lock that come from outside the workspace. */
@@ -35,11 +55,13 @@ export function cratePackages(text) {
     const field = (key) => block.match(new RegExp(`^${key} = "([^"]+)"`, "m"))?.[1]
     const source = field("source")
     if (!source) return []
-    return [{ kind: "crate", name: field("name"), version: field("version"), dated: source === CRATES_IO }]
+    const found = { kind: "crate", name: field("name"), version: field("version") }
+    return [source === CRATES_IO ? found : { ...found, origin: source }]
   })
 }
 
-export const key = (p) => `${p.kind}:${p.name}@${p.version}`
+/** Names a package and, when it is not the registry's, where it comes from. */
+export const key = (p) => `${p.kind}:${p.name}@${p.version}${p.origin ? ` ${p.origin}` : ""}`
 
 /** Where the sparse index keeps a crate. */
 export function indexPath(name) {
@@ -75,11 +97,11 @@ async function crateTimes(name) {
 /** Publish time of each package, asking once per name, `width` requests at once. */
 async function publishTimes(packages, lookup, width) {
   const times = new Map()
-  const names = [...new Set(packages.filter((p) => p.dated).map((p) => p.name))]
+  const names = [...new Set(packages.filter((p) => !p.origin).map((p) => p.name))]
   const worker = async () => {
     for (let name = names.pop(); name !== undefined; name = names.pop()) {
       const byVersion = new Map(await lookup(name))
-      for (const p of packages.filter((q) => q.dated && q.name === name)) times.set(key(p), byVersion.get(p.version))
+      for (const p of packages.filter((q) => !q.origin && q.name === name)) times.set(key(p), byVersion.get(p.version))
     }
   }
   await Promise.all(Array.from({ length: width }, worker))
