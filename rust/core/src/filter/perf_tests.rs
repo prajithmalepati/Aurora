@@ -35,7 +35,7 @@ fn build(dir: &std::path::Path, n: i64) -> Connection {
         state
     };
     let genres = ["Rock", "Electronic", "Jazz", "Hip Hop", "Classical", "Ambient"];
-    for i in 1..=n {
+    for i in 1..=n as i64 {
         let r = next();
         tx.execute(
             "INSERT INTO songs (id, title, artist, genre, year, duration, file_format, file_path, source,
@@ -63,14 +63,14 @@ fn build(dir: &std::path::Path, n: i64) -> Connection {
         )
         .unwrap();
         for _ in 0..3 {
-            let t = (next() % 40) + 1;
+            let t = (next() % 40) as i64 + 1;
             let _ = tx.execute(
                 "INSERT OR IGNORE INTO song_tags (song_id, tag_id) VALUES (?1, ?2)",
                 params![i, t],
             );
         }
         if next() % 5 == 0 {
-            let p = (next() % 10) + 1;
+            let p = (next() % 10) as i64 + 1;
             let _ = tx.execute(
                 "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at)
                  VALUES (?1, ?2, 0, 'x')",
