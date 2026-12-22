@@ -13,6 +13,7 @@ import { useImportStore } from "@/stores/importStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
+import { Nothing } from "@/components/ui/Nothing"
 import { FilterMenu } from "./FilterMenu"
 import { MixHeader } from "./MixHeader"
 import { Wall } from "./Wall"
@@ -43,18 +44,6 @@ function writeQuery(query: string) {
   filter.setIsQuickTagView(false)
   filter.setQuery(query)
   filter.setTyping(true)
-}
-
-function Nothing({ title, hint, action, onAction }: { title: string; hint: string; action: string; onAction: () => void }) {
-  return (
-    <div className="mix-nothing">
-      <h2>{title}</h2>
-      <p>{hint}</p>
-      <button className="btn-sec" onClick={onAction}>
-        {action}
-      </button>
-    </div>
-  )
 }
 
 export function MixView() {
@@ -147,9 +136,9 @@ export function MixView() {
       )}
       {!index && failed && (
         <Nothing
-          title="Your library could not be read."
-          hint="Check that Aurora is still running."
-          action="Try again"
+          className="mix-nothing"
+          style={{ top: headHeight }}
+          place={{ kind: "unreadable", what: "library" }}
           onAction={() => {
             useMix.setState({ version: -1 })
             void useMix.getState().load()
@@ -158,19 +147,14 @@ export function MixView() {
       )}
       {index && index.size === 0 && (
         <Nothing
-          title="No music yet."
-          hint="Add a folder and it appears here."
-          action="Add a folder"
+          className="mix-nothing"
+          style={{ top: headHeight }}
+          place={{ kind: "library" }}
           onAction={() => useImportStore.getState().openDialog(() => void useSongStore.getState().refetchSongs())}
         />
       )}
       {index && index.size > 0 && result?.count === 0 && (
-        <Nothing
-          title="No songs match."
-          hint="Remove a filter, or start again."
-          action="Show everything"
-          onAction={clearAll}
-        />
+        <Nothing className="mix-nothing" style={{ top: headHeight }} place={{ kind: "mix" }} onAction={clearAll} />
       )}
 
       <SaveSmartPlaylistDialog

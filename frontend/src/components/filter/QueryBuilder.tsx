@@ -15,6 +15,7 @@ import { FieldChipRow } from "./FieldChipRow"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { showCovers } from "@/mix/showCovers"
+import { Nothing } from "@/components/ui/Nothing"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 
 const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
@@ -366,27 +367,8 @@ export function QueryBuilder() {
   )
 }
 
-/* ── Empty state for Mix (0 results after search) ──────────────────────── */
 function MixEmptyState() {
-  const setQuery      = useFilterStore(s => s.setQuery)
-  const executeFilter = useFilterStore(s => s.executeFilter)
-
-  return (
-    <div className="py-16 flex flex-col items-center gap-4">
-      <div className="text-center">
-        <p className="text-[22px] text-[var(--text-2)]">
-          No songs match this query
-        </p>
-        <p className="text-[13px] text-[var(--text-3)] mt-2">
-          Try relaxing a filter, or loosening a tag or field condition
-        </p>
-        <button
-          onClick={() => { setQuery(''); executeFilter() }}
-          className="mt-3 text-[13px] text-[var(--text-2)] hover:text-[var(--text)] underline underline-offset-2 transition-colors"
-        >
-          clear filter
-        </button>
-      </div>
-    </div>
-  )
+  const setQuery = useFilterStore((s) => s.setQuery)
+  const executeFilter = useFilterStore((s) => s.executeFilter)
+  return <Nothing place={{ kind: "query" }} onAction={() => { setQuery(""); executeFilter() }} />
 }

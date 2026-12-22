@@ -11,6 +11,8 @@ import { useMenu } from "@/components/menu/store"
 import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Nothing } from "@/components/ui/Nothing"
+import { useImportStore } from "@/stores/importStore"
 import { ChevronRight, ChevronDown, FolderOpen } from "lucide-react"
 
 export function FoldersView() {
@@ -40,10 +42,12 @@ export function FoldersView() {
       api.get<{ data: { folder_path: string }[] }>("/watch").catch(() => ({ data: [] })),
     ]).then(([folders, watched]) => folderTops(folders.data.folders, watched.data.map((w) => w.folder_path)))
 
-  // Fetch the tree on mount and show the first of its tops
+  // Fetch the tree on mount, and again when asked to, and show the first of its tops
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     readTree()
       .then((tops) => {
+        setTreeError(null)
         setTree(tops)
         setTreeLoading(false)
         if (!tops.length) return
@@ -55,7 +59,7 @@ export function FoldersView() {
         setTreeError(err.message)
         setTreeLoading(false)
       })
-  }, [])
+  }, [attempt])
 
   // Fetch songs when currentPath changes
   useEffect(() => {
@@ -209,17 +213,31 @@ export function FoldersView() {
     )
   }
 
+  if (!treeLoading && !tree.length) {
+    return (
+      <div className="pb-4">
+        <ViewHeader title="Folders" />
+        <div className="px-4">
+          {treeError ? (
+            <Nothing place={{ kind: "unreadable", what: "folders" }} onAction={() => setAttempt((n) => n + 1)} />
+          ) : (
+            <Nothing place={{ kind: "no-folders" }} onAction={() => useImportStore.getState().openDialog(() => setAttempt((n) => n + 1))} />
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
         count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
-        onPlay={currentPath ? handlePlayAll : undefined}
-        onShuffle={currentPath ? handleShuffleAll : undefined}
+        onPlay={songs.length ? handlePlayAll : undefined}
+        onShuffle={songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"
         menu={currentPath ? () => folderTarget(currentPath) : undefined}
-        disabled={songs.length === 0}
       />
 
     <div className="flex flex-col md:flex-row md:items-start">
@@ -248,18 +266,6 @@ export function FoldersView() {
                 <Skeleton key={i} className="h-8 w-full rounded-md" />
               ))}
             </div>
-          ) : treeError ? (
-            <div className="px-3 py-6 text-center">
-              <p className="text-[13px] text-[var(--danger)]">
-                Failed to load folders
-              </p>
-            </div>
-          ) : tree.length === 0 ? (
-            <div className="px-3 py-8 text-center">
-              <p className="text-[13px] text-[var(--text-3)]">
-                No songs in library
-              </p>
-            </div>
           ) : (
             <div className="space-y-0.5">
               {tree.map((node) => renderFolderNode(node))}
@@ -271,57 +277,35 @@ export function FoldersView() {
       {/* Main content area */}
       <div className="flex-1 min-w-0">
         <div className="px-4">
-          {currentPath ? (
-            <>
-              {/* Song table */}
-              <SongTable
+          {currentPath && (
+            <SongTable
               columnContext="folder"
-                songs={songs}
-                loading={songsLoading}
-                error={songsError}
-                onPlay={handlePlaySong}
-                disableInfiniteScroll
-                tools={
-                  <>
-                    <span className="flex items-center gap-2 text-[13px] text-[var(--text-2)]">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={recursive}
-                        aria-label="Subfolders"
-                        onClick={() => setRecursive(!recursive)}
-                        className="switch"
-                      />
-                      Subfolders
-                    </span>
-                    <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec btn-sm">
-                      Make playlists
-                    </button>
-                  </>
-                }
-              />
-            </>
-          ) : (
-            <>
-              {/* Empty state - no folder selected */}
-              <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-                <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center"
-                  style={{ background: "var(--fill-soft)" }}
-                >
-                  <FolderOpen
-                    className="h-8 w-8 text-[var(--text-3)]"
-                    strokeWidth={1.5}
-                  />
-                </div>
-                <p className="sec-title text-[var(--text)]">
-                  Browse by Folder
-                </p>
-                <p className="text-[13px] text-[var(--text-2)] max-w-xs text-center leading-relaxed">
-                  Select a folder from the tree to view its songs. Your music is organized by file system folders.
-                </p>
-              </div>
-            </>
+              songs={songs}
+              loading={songsLoading}
+              error={songsError}
+              onPlay={handlePlaySong}
+              disableInfiniteScroll
+              nothing={{ kind: "folder", inside: !recursive && !!trail.at(-1)?.subfolders?.length }}
+              onNothing={() => setRecursive(true)}
+              tools={
+                <>
+                  <span className="flex items-center gap-2 text-[13px] text-[var(--text-2)]">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={recursive}
+                      aria-label="Subfolders"
+                      onClick={() => setRecursive(!recursive)}
+                      className="switch"
+                    />
+                    Subfolders
+                  </span>
+                  <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec btn-sm">
+                    Make playlists
+                  </button>
+                </>
+              }
+            />
           )}
         </div>
       </div>

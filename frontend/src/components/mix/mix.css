@@ -508,23 +508,6 @@
 .mix-nothing {
   position: absolute;
   left: 16px;
-  right: 16px;
-  top: 44%;
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  text-align: center;
-}
-.mix-nothing h2 {
-  font-size: 24px;
-  font-weight: 640;
-  letter-spacing: -0.02em;
-}
-.mix-nothing p {
-  color: #b9bcc6;
-}
-.mix-nothing button {
-  margin-top: 10px;
 }
 .mix-skeleton {
   position: absolute;

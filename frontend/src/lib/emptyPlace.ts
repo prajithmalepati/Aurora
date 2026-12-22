@@ -1,0 +1,49 @@
+/* What an empty place says: what it is, what to do next, and at most one thing to press. */
+export type Place =
+  | { kind: "search"; query: string }
+  | { kind: "folder"; /** songs lie in folders inside it */ inside: boolean }
+  | { kind: "unreadable"; what: string }
+  | { kind: "source" | "library" | "recent" | "playlist" | "smart" | "no-folders" | "history" | "albums" | "queue" | "mix" | "query" }
+
+interface Words {
+  title: string
+  hint: string
+  action?: string
+}
+
+const addFolder = "Add a folder"
+
+export function emptyPlace(place: Place): Words {
+  switch (place.kind) {
+    case "search":
+      return { title: `Nothing matches “${place.query.trim()}”.`, hint: "Try fewer letters, or an artist or album.", action: "Clear search" }
+    case "source":
+      return { title: "No songs from this source.", hint: "Choose another source.", action: "Show all sources" }
+    case "library":
+      return { title: "No music yet.", hint: "Add a folder and its songs appear here.", action: addFolder }
+    case "recent":
+      return { title: "Nothing added yet.", hint: "Add a folder and the newest songs appear here.", action: addFolder }
+    case "playlist":
+      return { title: "This playlist is empty.", hint: "Add a song here, or from the menu of any song.", action: "Add songs" }
+    case "smart":
+      return { title: "No songs match this rule.", hint: "Change the rule, or add music that fits it.", action: "Edit in Mix" }
+    case "folder":
+      return place.inside
+        ? { title: "No songs directly in this folder.", hint: "They are in the folders inside it.", action: "Show subfolders" }
+        : { title: "No songs in this folder.", hint: "Put music in it and it appears here." }
+    case "no-folders":
+      return { title: "No folders yet.", hint: "Add a music folder and it appears here.", action: addFolder }
+    case "history":
+      return { title: "Nothing played yet.", hint: "Listen to half of a song, or 4 minutes, and it appears here." }
+    case "albums":
+      return { title: "No albums yet.", hint: "Add a folder and its albums appear here.", action: addFolder }
+    case "queue":
+      return { title: "The queue is empty.", hint: "Play a song, or add one from its menu." }
+    case "mix":
+      return { title: "No songs match.", hint: "Remove a filter, or start again.", action: "Show everything" }
+    case "query":
+      return { title: "No songs match this query.", hint: "Loosen a tag or a condition, or start again.", action: "Clear query" }
+    case "unreadable":
+      return { title: `Your ${place.what} could not be read.`, hint: "Check that Aurora is still running.", action: "Try again" }
+  }
+}

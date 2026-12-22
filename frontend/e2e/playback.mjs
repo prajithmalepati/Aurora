@@ -835,7 +835,44 @@ async function rightClick({ page, lib }) {
   await page.getByRole("button", { name: "Close queue panel" }).click()
 }
 
+/** Typing until nothing is found, and back, keeps the field's focus and every letter. */
+async function nothingFound({ page }) {
+  const main = page.locator("[data-scroll-main]")
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await main.locator("tbody tr").first().waitFor()
+  await page.getByPlaceholder(/^Search titles/).click()
+  const state = async () => {
+    await sleep(900)
+    return page.evaluate(() => {
+      const main = document.querySelector("[data-scroll-main]")
+      const buttons = [...main.querySelectorAll("button")].map((b) => b.textContent.trim())
+      return {
+        focused: document.activeElement.type === "search" ? document.activeElement.value : null,
+        head: main.querySelectorAll("thead").length,
+        rows: main.querySelectorAll("tbody tr").length,
+        play: buttons.includes("Play"),
+        text: main.textContent,
+      }
+    })
+  }
+  await page.keyboard.type("Tone", { delay: 80 })
+  await page.keyboard.type("qqqq", { delay: 400 })
+  const none = await state()
+  check("nothing found: the field keeps focus and text", none.focused === "Toneqqqq", `${none.focused}`)
+  check("nothing found: it says so", none.text.includes("Nothing matches “Toneqqqq”."))
+  check("nothing found: no table head and no Play", none.head === 0 && !none.play, JSON.stringify([none.head, none.play]))
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("Backspace")
+    await sleep(400)
+  }
+  const back = await state()
+  check("nothing found: back again with focus and text", back.focused === "Tone", `${back.focused}`)
+  check("nothing found: and the songs are there", back.rows > 0 && back.play, JSON.stringify([back.rows, back.play]))
+  await page.getByPlaceholder(/^Search titles/).fill("")
+}
+
 const SCENARIOS = {
+  "nothing-found": nothingFound,
   "song-menu": menuTargets,
   "right-click": rightClick,
   "panel-room": panelRoom,

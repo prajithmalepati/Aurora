@@ -1,3 +1,4 @@
+import { Nothing } from "@/components/ui/Nothing"
 import { SidePanel } from "@/components/ui/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
@@ -292,15 +293,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             <div data-scroll-box="" className="flex-1 overflow-y-auto">
               <div>
               {queue.length === 0 && queueHistory.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 gap-3">
-                  <ListMusic className="h-8 w-8 text-[var(--text-3)]" />
-                  <p className="text-[15px] text-[var(--text-3)]">
-                    Queue is empty
-                  </p>
-                  <p className="text-[13px] text-[var(--text-3)]">
-                    Play a song to start building a queue
-                  </p>
-                </div>
+                <Nothing place={{ kind: "queue" }} className="!px-5" />
               ) : (
                 <>
                   {/* Now Playing */}

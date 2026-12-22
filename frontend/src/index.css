@@ -530,3 +530,24 @@
     transform: translateY(10px);
   }
 }
+
+/* an empty place, at the left edge of the rows it stands for */
+.nothing {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 20px 16px;
+}
+.nothing h2 {
+  font-size: 20px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.nothing p {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.nothing button {
+  margin-top: 8px;
+}

@@ -13,7 +13,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/lib/utils"
 import { ColumnPicker } from "./ColumnPicker"
 import { AlbumArt } from "./AlbumArt"
-import { Music, ChevronUp, ChevronDown, AlertTriangle, RefreshCw } from "lucide-react"
+import { ChevronUp, ChevronDown } from "lucide-react"
+import { Nothing } from "@/components/ui/Nothing"
+import type { Place } from "@/lib/emptyPlace"
 import {
   DndContext,
   type DndContextProps,
@@ -49,9 +51,9 @@ interface SongTableProps {
   // Playlist-mode optional props (passed through to SongRow)
   onRemoveFromPlaylist?: (song: Song) => void
   onTrim?: (songId: number) => void
-  /** Optional empty-state override (e.g. search-aware message). Falls back to default. */
-  emptyTitle?: string
-  emptyHint?: string
+  /** What the list says when it holds no song, and what its button does. */
+  nothing?: Place
+  onNothing?: () => void
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
   onReorder?: (fromId: number, toId: number) => void
@@ -318,8 +320,7 @@ const OVERSCAN = 10
 export function SongTable({
   songs, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
   onRemoveFromPlaylist, onTrim,
-  emptyTitle = "Nothing here yet",
-  emptyHint = "Scan a folder or add a song to begin.",
+  nothing = { kind: "library" }, onNothing,
   isDraggable, onReorder,
   sortField: externalSortField, sortOrder: externalSortOrder, onSortChange,
 }: SongTableProps) {
@@ -679,76 +680,16 @@ export function SongTable({
     )
   }
 
-  // ── Error state ──
-  if (error) {
+  // with nothing to show, the headings and the tools go
+  if (error || songs.length === 0) {
     return (
-      <div ref={listRef} className="w-full">
-        {toolbar}
-        <table className="w-full border-separate border-spacing-0">
-          <TableHeader
-            visibleColumns={visibleColumns}
-            sortField={sortField}
-            sortOrder={sortOrder}
-            onSort={handleColumnSort}
-            showCheckbox={false}
-            isAllSelected={false}
-            isIndeterminate={false}
-            onSelectAll={toggleSelectAll}
-            isDraggable={isDraggable}
-          />
-        </table>
-        <div className="py-20 flex flex-col items-center justify-center gap-3">
-          <AlertTriangle className="h-8 w-8 text-[var(--danger)] opacity-50" />
-          <p className="text-[20px] text-[var(--danger)]">
-            Failed to load songs
-          </p>
-          <p className="text-[13px] text-[var(--text-2)] max-w-xs text-center">
-            {error}
-          </p>
-          <button
-            onClick={() => useSongStore.getState().refetchSongs()}
-            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold transition-colors duration-150"
-            style={{
-              background: "var(--fill-soft)",
-              color: "var(--text-2)",
-              boxShadow: "inset 0 0 0 1px var(--hair)",
-            }}
-          >
-            <RefreshCw className="h-3 w-3" />
-            Retry
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  // ── Empty state ──
-  if (songs.length === 0) {
-    return (
-      <div ref={listRef} className="w-full">
-        {toolbar}
-        <table className="w-full border-separate border-spacing-0">
-          <TableHeader
-            visibleColumns={visibleColumns}
-            sortField={sortField}
-            sortOrder={sortOrder}
-            onSort={handleColumnSort}
-            showCheckbox={false}
-            isAllSelected={false}
-            isIndeterminate={false}
-            onSelectAll={toggleSelectAll}
-            isDraggable={isDraggable}
-          />
-        </table>
-        <div className="py-20 flex flex-col items-center justify-center gap-3">
-          <Music className="h-8 w-8 text-[var(--text-3)]" />
-          <p className="text-[22px] text-[var(--text-3)]">
-            {emptyTitle}
-          </p>
-          <p className="text-[13px] text-[var(--text-3)]">
-            {emptyHint}
-          </p>
-        </div>
+      <div ref={listRef}>
+        {tools && <div className="flex flex-wrap items-center gap-4 px-4 pb-2">{tools}</div>}
+        {error ? (
+          <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={() => void useSongStore.getState().refetchSongs()} />
+        ) : (
+          <Nothing place={nothing} onAction={onNothing} />
+        )}
       </div>
     )
   }

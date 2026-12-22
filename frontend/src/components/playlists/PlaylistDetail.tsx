@@ -589,6 +589,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           error={null}
           disableInfiniteScroll
           showSort
+          {...(activePlaylist.songs.length
+            ? { nothing: { kind: "search", query: searchQuery } as const, onNothing: () => setSearchQuery("") }
+            : { nothing: { kind: "playlist" } as const, onNothing: () => setAddSongOpen(true) })}
           sortField={sortField}
           sortOrder={sortOrder}
           onSortChange={handlePlaylistSort}

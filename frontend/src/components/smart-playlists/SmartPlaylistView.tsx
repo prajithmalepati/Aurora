@@ -7,7 +7,8 @@ import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ListFilter, AlertCircle, Pencil } from "lucide-react"
+import { Pencil } from "lucide-react"
+import { Nothing } from "@/components/ui/Nothing"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
@@ -206,33 +207,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           ))}
         </div>
       ) : error ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <AlertCircle className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--danger)]">
-            Failed to load smart playlist
-          </p>
-        </div>
+        <Nothing place={{ kind: "unreadable", what: "smart playlist" }} />
       ) : songs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <ListFilter className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[14px] text-[var(--text-3)]">
-            No songs match this query
-          </p>
-          {definition && (
-            <code className="text-[13px] font-mono text-[var(--text-3)]">
-              {definition.query}
-            </code>
-          )}
-          {definition && (
-            <button
-              onClick={handleEditInMix}
-              className="btn-sec mt-2"
-            >
-              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Edit in Mix
-            </button>
-          )}
-        </div>
+        <Nothing place={{ kind: "smart" }} onAction={definition ? handleEditInMix : undefined} />
       ) : (
         <SongTable
           songs={songs}

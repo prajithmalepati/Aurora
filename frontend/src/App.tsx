@@ -25,6 +25,7 @@ import { AnimatePresence, motion } from "motion/react-sync"
 import { WelcomeOverlay, dismissWelcome, isWelcomeDismissed } from "@/components/welcome/WelcomeOverlay"
 import { Cloud, HardDrive } from "lucide-react"
 import type { Song } from "@/types"
+import type { Place } from "@/lib/emptyPlace"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
 
 // Lazy-loaded views — only one renders at a time
@@ -61,6 +62,7 @@ function App() {
   const songs = useSongStore((state) => state.songs)
   const songsLoading = useSongStore((state) => state.loading)
   const songsError = useSongStore((state) => state.error)
+  const lastSearch = useSongStore((state) => state.lastSearch)
   const totalCount = useSongStore((state) => state.totalCount)
   const view = useSongStore((state) => state.view)
   const setView = useSongStore((state) => state.setView)
@@ -181,10 +183,21 @@ function App() {
   const songCount = `${totalCount} ${totalCount === 1 ? "song" : "songs"}`
   const listHeader = {
     count: songCount,
-    disabled: songs.length === 0,
-    onPlay: () => playAll({}),
-    onShuffle: () => playAll({ shuffle: true }),
+    onPlay: songs.length ? () => playAll({}) : undefined,
+    onShuffle: songs.length ? () => playAll({ shuffle: true }) : undefined,
   }
+
+  const addFolder = () => useImportStore.getState().openDialog(() => void useSongStore.getState().refetchSongs())
+  const clearSearch = () => {
+    setSearchQuery("")
+    document.querySelector<HTMLInputElement>(".view-search input")?.focus()
+  }
+  // what All Songs says when it has no song to show
+  const none: { nothing?: Place; onNothing: () => void } = lastSearch?.trim()
+    ? { nothing: { kind: "search", query: lastSearch }, onNothing: clearSearch }
+    : sourceFilter
+      ? { nothing: { kind: "source" }, onNothing: () => setSourceFilter(null) }
+      : { onNothing: addFolder }
 
   const importing = useImportStore((s) => s.welcoming && (s.running || s.result !== null || s.error !== null) && s.folderPath !== "")
 
@@ -236,12 +249,12 @@ function App() {
           <OnlineResults searchQuery={searchQuery} />
           <SongTable
             songs={songs}
-            loading={songsLoading}
+            // typing on from nothing found: what it says stays until the answer is there
+            loading={songsLoading && !lastSearch}
             error={songsError}
             onPlay={handlePlaySong}
             columnContext="all-songs"
-            emptyTitle={searchQuery.trim() ? "No results" : undefined}
-            emptyHint={searchQuery.trim() ? `Nothing matches "${searchQuery.trim()}"` : undefined}
+            {...none}
           />
           </div>
         </div>
@@ -257,6 +270,8 @@ function App() {
               error={songsError}
               onPlay={handlePlaySong}
               columnContext="all-songs"
+              nothing={{ kind: "recent" }}
+              onNothing={addFolder}
             />
           </div>
         </div>
