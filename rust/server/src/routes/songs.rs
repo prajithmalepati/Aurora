@@ -1,17 +1,27 @@
 //! Songs router — ported from backend/app/routers/songs.py.
 
+use aurora_core::scanner::levels::{extract_levels, HZ};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use chrono::{DateTime, Utc};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{ImageFormat, ImageReader};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::SeekFrom;
+use std::collections::HashMap;
+use std::io::{Cursor, SeekFrom};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
 
 use crate::AppState;
@@ -314,6 +324,42 @@ fn etag_and_lm(metadata: &std::fs::Metadata) -> (String, String) {
     (etag, last_modified)
 }
 
+fn internal_error(e: impl ToString) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({"detail": e.to_string()})),
+    )
+        .into_response()
+}
+
+/// The song's local audio file and its metadata, or the 404 to send back.
+#[allow(clippy::result_large_err)]
+async fn song_audio_file(
+    state: &AppState,
+    song_id: i64,
+) -> Result<(PathBuf, std::fs::Metadata), Response> {
+    let conn = state.conn.lock().await;
+    let file_path = match aurora_core::db::queries::get_song_file_path(&conn, song_id) {
+        Ok(Some(Some(path))) => path,
+        Ok(Some(None)) => return Err(envelope::not_found("No audio file available").into_response()),
+        Ok(None) => return Err(envelope::not_found("Song not found").into_response()),
+        Err(e) => return Err(internal_error(e)),
+    };
+    drop(conn);
+
+    // Serve only a canonical regular file with an audio extension; this keeps a
+    // stored path (or a symlink) from exposing arbitrary files.
+    let canon = match tokio::fs::canonicalize(&file_path).await {
+        Ok(c) if has_audio_extension(&c) => c,
+        _ => return Err(envelope::not_found("Audio file not found on disk").into_response()),
+    };
+    let metadata = match tokio::fs::metadata(&canon).await {
+        Ok(m) if m.is_file() => m,
+        _ => return Err(envelope::not_found("Audio file not found on disk").into_response()),
+    };
+    Ok((canon, metadata))
+}
+
 /// GET /api/songs/{song_id}/stream — stream audio file with HTTP-range support.
 ///
 /// - No Range header → 200 full body with Content-Type, Content-Length, Accept-Ranges
@@ -326,32 +372,11 @@ pub async fn stream_song(
     Path(song_id): Path<i64>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    let file_path = match aurora_core::db::queries::get_song_file_path(&conn, song_id) {
-        Ok(Some(Some(path))) => path,
-        Ok(Some(None)) => return envelope::not_found("No audio file available").into_response(),
-        Ok(None) => return envelope::not_found("Song not found").into_response(),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"detail": e.to_string()})),
-            )
-                .into_response()
-        }
-    };
-    drop(conn);
-
-    // Serve only a canonical regular file with an audio extension; this keeps a
-    // stored path (or a symlink) from exposing arbitrary files.
-    let canon = match tokio::fs::canonicalize(&file_path).await {
-        Ok(c) if has_audio_extension(&c) => c,
-        _ => return envelope::not_found("Audio file not found on disk").into_response(),
+    let (canon, metadata) = match song_audio_file(&state, song_id).await {
+        Ok(found) => found,
+        Err(resp) => return resp,
     };
     let path = canon.as_path();
-    let metadata = match tokio::fs::metadata(path).await {
-        Ok(m) if m.is_file() => m,
-        _ => return envelope::not_found("Audio file not found on disk").into_response(),
-    };
 
     let file_size = metadata.len();
     let ext = path
@@ -436,6 +461,125 @@ pub async fn stream_song(
     base_headers(StatusCode::OK, file_size, true)
         .body(Body::from_stream(stream))
         .unwrap()
+}
+
+/// Newest cache files kept in `cache/levels`.
+const LEVELS_CACHE_KEEP: usize = 500;
+
+/// One extraction at a time: decoding a whole song is the heaviest request.
+static LEVELS_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/levels — bass/mid/treble bytes at 25 frames a second.
+pub async fn song_levels(
+    State(state): State<Arc<AppState>>,
+    Path(song_id): Path<i64>,
+) -> Response {
+    let (path, metadata) = match song_audio_file(&state, song_id).await {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let dir = aurora_core::paths::DATA_DIR.join("cache").join("levels");
+    let cache = dir.join(format!("{song_id}-{}.bin", source_key(&metadata)));
+    match cached_or_extract(path, cache).await {
+        Some(levels) => envelope::ok(
+            serde_json::json!({
+                "hz": HZ,
+                "frames": levels.len() / 3,
+                "levels": STANDARD.encode(&levels),
+            }),
+            "ok",
+        )
+        .into_response(),
+        None => envelope::not_found("No levels available").into_response(),
+    }
+}
+
+/// Run `work` off the async threads while holding one permit of `gate`. The
+/// permit goes with the work, so it is released when the work returns or panics,
+/// and is held until then even if the client goes away. None if it panicked.
+async fn gated_blocking<T: Send + 'static>(
+    gate: &'static Semaphore,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let permit = gate.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The cached levels, else decode the file and cache the result.
+async fn cached_or_extract(path: PathBuf, cache: PathBuf) -> Option<Vec<u8>> {
+    if let Some(levels) = tokio::fs::read(&cache).await.ok().filter(|b| is_levels(b)) {
+        return Some(levels);
+    }
+    gated_blocking(&LEVELS_GATE, move || {
+        // Another request may have written it while this one waited.
+        if let Some(levels) = std::fs::read(&cache).ok().filter(|b| is_levels(b)) {
+            return Some(levels);
+        }
+        let levels = extract_levels(&path)?;
+        // A failed write only costs a recompute next time.
+        if write_atomic(&cache, &levels).is_ok()
+            && let Some(dir) = cache.parent()
+        {
+            prune_levels(dir, LEVELS_CACHE_KEEP);
+        }
+        Some(levels)
+    })
+    .await
+}
+
+fn is_levels(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len().is_multiple_of(3)
+}
+
+/// `{mtime_secs}-{file_size}`: changes whenever the source file does.
+fn source_key(metadata: &std::fs::Metadata) -> String {
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    format!("{mtime}-{}", metadata.len())
+}
+
+/// Write through a uniquely named temp file, so readers never see half a file.
+fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let dir = target.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Delete all but the `keep` most recently written `.bin` files in `dir`.
+fn prune_levels(dir: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "bin"))
+        // `file_type` does not follow symlinks.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    for (_, path) in files.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[derive(Deserialize)]
@@ -538,9 +682,11 @@ pub async fn bleed_thumb(
 }
 
 /// GET /api/album-art/{filename} — serve album art from disk.
+/// `?size=160|480` serves a smaller cached copy instead.
 /// Traversal guard: strips to file name (matches Python's Path(filename).name).
 pub async fn album_art(
     Path(filename): Path<String>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     // Traversal guard — only use the bare filename
     let safe_name = std::path::Path::new(&filename)
@@ -556,7 +702,25 @@ pub async fn album_art(
     let art_dir = aurora_core::paths::ALBUM_ART_DIR.clone();
 
     let art_path = art_dir.join(safe_name);
-    match tokio::fs::read(&art_path).await {
+    match params.get("size").map(String::as_str) {
+        None => original_art(&art_path).await,
+        Some("160") => small_art(art_path, safe_name, 160).await,
+        Some("480") => small_art(art_path, safe_name, 480).await,
+        Some(_) => envelope::bad_request("size must be 160 or 480").into_response(),
+    }
+}
+
+fn art_response(content_type: &str, bytes: Vec<u8>) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", content_type)
+        .header("cache-control", "public, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
+}
+
+async fn original_art(art_path: &std::path::Path) -> Response {
+    match tokio::fs::read(art_path).await {
         Ok(bytes) => {
             // Detect content-type from extension
             let content_type = match art_path.extension().and_then(|e| e.to_str()) {
@@ -565,15 +729,80 @@ pub async fn album_art(
                 Some("webp") => "image/webp",
                 _ => "application/octet-stream",
             };
-            Response::builder()
-                .status(StatusCode::OK)
-                .header("content-type", content_type)
-                .header("cache-control", "public, max-age=31536000, immutable")
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
+            art_response(content_type, bytes)
         }
         Err(_) => envelope::not_found("Album art not found").into_response(),
     }
+}
+
+/// The cover fitted inside `size`×`size`; the original if it cannot be resized.
+async fn small_art(art_path: PathBuf, safe_name: &str, size: u32) -> Response {
+    let metadata = match tokio::fs::metadata(&art_path).await {
+        Ok(m) if m.is_file() => m,
+        _ => return envelope::not_found("Album art not found").into_response(),
+    };
+    let cache = aurora_core::paths::DATA_DIR
+        .join("cache")
+        .join("art")
+        .join(size.to_string())
+        .join(format!("{safe_name}.{}", source_key(&metadata)));
+    let bytes = match tokio::fs::read(&cache).await {
+        Ok(bytes) if !bytes.is_empty() => Some(bytes),
+        _ => resize_and_cache(art_path.clone(), cache, size).await,
+    };
+    match bytes {
+        Some(bytes) => {
+            let png = bytes.starts_with(b"\x89PNG");
+            art_response(if png { "image/png" } else { "image/jpeg" }, bytes)
+        }
+        None => original_art(&art_path).await,
+    }
+}
+
+async fn resize_and_cache(source: PathBuf, cache: PathBuf, size: u32) -> Option<Vec<u8>> {
+    static GATE: Semaphore = Semaphore::const_new(2);
+    gated_blocking(&GATE, move || {
+        let bytes = shrink(&std::fs::read(source).ok()?, size)?;
+        // A failed write only costs a resize next time.
+        let _ = write_atomic(&cache, &bytes);
+        Some(bytes)
+    })
+    .await
+}
+
+/// Covers above this are served as they are rather than decoded.
+const MAX_COVER_PIXELS: u64 = 64_000_000;
+
+/// Fit inside `size`×`size` without enlarging. PNG if anything is see-through,
+/// else JPEG at quality 85.
+fn shrink(source: &[u8], size: u32) -> Option<Vec<u8>> {
+    shrink_within(source, size, MAX_COVER_PIXELS)
+}
+
+fn shrink_within(source: &[u8], size: u32, max_pixels: u64) -> Option<Vec<u8>> {
+    let reader = || ImageReader::new(Cursor::new(source)).with_guessed_format().ok();
+    // Dimensions come from the header, before any pixel buffer is allocated.
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let mut decoder = reader()?;
+    decoder.limits(limits);
+    let mut image = decoder.decode().ok()?;
+    if image.width() > size || image.height() > size {
+        image = image.resize(size, size, FilterType::CatmullRom);
+    }
+    let mut out = Cursor::new(Vec::new());
+    if image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p[3] < u8::MAX) {
+        image.write_to(&mut out, ImageFormat::Png).ok()?;
+    } else {
+        JpegEncoder::new_with_quality(&mut out, 85)
+            .encode_image(&image.to_rgb8())
+            .ok()?;
+    }
+    Some(out.into_inner())
 }
 
 #[cfg(test)]
@@ -619,5 +848,50 @@ mod tests {
             mtime_str.push_str(".0");
         }
         assert!(mtime_str.contains('.'), "fractional mtime must contain '.': {}", mtime_str);
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_bin_files_and_nothing_else_is_touched() {
+        use std::time::{Duration, SystemTime};
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("levels");
+        std::fs::create_dir_all(dir.join("sub.bin")).unwrap();
+        let outside = root.path().join("outside.bin");
+        let note = dir.join("keep.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        std::fs::write(&note, b"x").unwrap();
+        for age in 0..5u64 {
+            let path = dir.join(format!("{age}.bin"));
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(60 * age)).unwrap();
+        }
+        prune_levels(&dir, 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["0.bin", "1.bin", "keep.txt", "sub.bin"]);
+        assert!(outside.exists());
+    }
+
+    #[tokio::test]
+    async fn a_panic_in_gated_work_releases_the_permit() {
+        static GATE: Semaphore = Semaphore::const_new(1);
+        assert_eq!(gated_blocking::<u8>(&GATE, || panic!("decoder bug")).await, None);
+        let next = gated_blocking(&GATE, || Some(1u8));
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), next).await;
+        assert_eq!(next.expect("permit was not released"), Some(1));
+    }
+
+    #[test]
+    fn a_cover_above_the_pixel_limit_is_not_decoded() {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::from(image::RgbImage::new(200, 100))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        assert!(shrink_within(png.get_ref(), 160, 19_999).is_none());
+        assert!(shrink_within(png.get_ref(), 160, 20_000).is_some());
     }
 }

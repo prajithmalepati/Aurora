@@ -139,6 +139,7 @@ dependencies = [
  "async-stream",
  "aurora_core",
  "axum",
+ "base64",
  "chrono",
  "dirs",
  "http-body-util",

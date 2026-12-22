@@ -6,8 +6,10 @@
 
 pub mod backfill;
 pub mod analysis;
+mod audio_guard;
 pub mod color_utils;
 pub mod db;
+pub mod levels;
 pub mod missing;
 pub mod peaks;
 
