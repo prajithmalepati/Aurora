@@ -381,7 +381,7 @@ function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItem
     <button onClick={onClick} className={`h-8 ${entry(active)}`}>
       <span className="h-1 w-1 flex-shrink-0 rounded-full bg-[var(--text-3)]" aria-hidden="true" />
       <span className="flex-1 min-w-0 truncate">{name}</span>
-      <span className="text-[13px] tabular-nums text-[var(--text-3)]">{count}</span>
+      <span className={`text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
     </button>
   )
 }
