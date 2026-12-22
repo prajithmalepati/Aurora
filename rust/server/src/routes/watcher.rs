@@ -247,10 +247,6 @@ pub async fn trigger_scan(
                 None,
                 None,
             );
-            if result.is_ok() {
-                let _ =
-                    aurora_core::db::queries::update_watched_folder_last_scan(&conn, folder_id);
-            }
             return match result {
                 Ok(scan_result) => {
                     envelope::ok(build_scan_response(scan_result), "ok").into_response()
@@ -270,12 +266,6 @@ pub async fn trigger_scan(
         aurora_core::scanner::db::import_scanned_songs(&conn, &folder_path, None, None, None)
     })
     .await;
-
-    // Phase 3: Update last_scan_at (re-acquire lock briefly)
-    if matches!(scan_result, Ok(Ok(_))) {
-        let conn = state.conn.lock().await;
-        let _ = aurora_core::db::queries::update_watched_folder_last_scan(&conn, folder_id);
-    }
 
     match scan_result {
         Ok(Ok(result)) => envelope::ok(build_scan_response(result), "ok").into_response(),

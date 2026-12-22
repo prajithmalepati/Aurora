@@ -93,7 +93,7 @@ async fn the_time_of_the_last_import_is_given() {
     let (app, _) = app();
     let root = library(&["a.wav"]);
     let id = watch(&app, root.path()).await;
-    send(&app, "POST", &format!("/api/watch/{id}/scan"), json!({})).await;
+    import(&app, root.path()).await;
 
     let scanned = folder(&app, id).await;
 

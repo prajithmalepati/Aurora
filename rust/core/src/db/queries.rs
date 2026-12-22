@@ -2247,12 +2247,11 @@ pub fn get_watched_folder_path(conn: &Connection, folder_id: i64) -> Result<Opti
     .map_err(Into::into)
 }
 
-/// Update last_scan_at for a watched folder to now.
-pub fn update_watched_folder_last_scan(conn: &Connection, folder_id: i64) -> Result<()> {
-    let now = chrono_now();
+/// A watched folder was read to its end just now.
+pub fn watched_folder_was_read(conn: &Connection, folder_path: &str) -> Result<()> {
     conn.execute(
-        "UPDATE watched_folders SET last_scan_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, folder_id],
+        "UPDATE watched_folders SET last_scan_at = ?1 WHERE folder_path = ?2",
+        [chrono_now().as_str(), folder_path],
     )?;
     Ok(())
 }
