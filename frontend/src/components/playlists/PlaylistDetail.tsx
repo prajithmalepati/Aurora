@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/lib/toast"
-import { Pencil, Trash2, Search, Sparkles, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
+import { Pencil, Trash2, Search, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -45,6 +45,8 @@ import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { api, BASE_URL, dataUrlToBlob, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { useMenu } from "@/components/menu/store"
+import { playlistTarget } from "@/components/menu/targets"
 
 function playlistSongToSong(ps: PlaylistSong): Song {
   return {
@@ -281,6 +283,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
+  const visit = useMenu((s) => s.visit)
+  useEffect(() => {
+    if (!visit || !("editPlaylist" in visit) || loading || activePlaylist?.id !== visit.editPlaylist) return
+    useMenu.setState({ visit: null })
+    handleEdit()
+  })
+
   const handleDelete = async () => {
     if (!activePlaylist) return
     try {
@@ -446,6 +455,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         }
         title={activePlaylist.name}
+        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length })}
         count={
           `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
           (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")
@@ -795,7 +805,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
 
   function label() {
     if (mode === "off") return "Gapless"
-    return `${resolvedDuration}s`
+    return `Crossfade ${resolvedDuration}s`
   }
 
   async function handleSave() {
@@ -821,7 +831,6 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         className="flex items-center gap-1.5 h-9 px-3 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
         title="Crossfade settings"
       >
-        <Sparkles className="h-3.5 w-3.5" />
         <span>{label()}</span>
       </PopoverTrigger>
       <PopoverContent

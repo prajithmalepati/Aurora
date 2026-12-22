@@ -2,6 +2,9 @@
    the search field below. */
 import type { ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import type { Target } from "@/components/menu/types"
 
 interface ViewHeaderProps {
   title: ReactNode
@@ -17,16 +20,18 @@ interface ViewHeaderProps {
   shuffleLabel?: string
   disabled?: boolean
   actions?: ReactNode
+  /** What the page is about, for its menu. */
+  menu?: () => Target
   search?: { value: string; onChange: (value: string) => void; placeholder: string }
 }
 
-export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, search }: ViewHeaderProps) {
+export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, menu, search }: ViewHeaderProps) {
   return (
     <header className="sticky left-0 px-4 pt-2 pb-4 md:px-8 md:pt-8">
       {above}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         {lead}
-        <div className="min-w-0 flex-1 basis-[220px]">
+        <div className="min-w-0 flex-1 basis-[220px]" {...(menu && menuProps(menu))}>
           <h1 className="view-title truncate text-[var(--text)]">{title}</h1>
           {count != null && <p className="mt-0.5 text-[13px] tabular-nums text-[var(--text-2)]">{count}</p>}
         </div>
@@ -44,6 +49,7 @@ export function ViewHeader({ title, count, above, lead, onPlay, onShuffle, playL
             </button>
           )}
           {actions}
+          {menu && <MoreButton target={menu} label="More" className="!h-9 !w-9 !opacity-100" />}
         </div>
       </div>
       {search && (

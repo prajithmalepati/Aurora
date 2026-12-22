@@ -2,6 +2,9 @@ import type { Playlist } from "@/types"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { playlistTarget } from "@/components/menu/targets"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -13,10 +16,13 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
   const storedImage = playlist.image_url ? withToken(`${getBaseUrl()}${playlist.image_url}`) : null
   const tile = playlistThumbnail(playlist.name)
 
+  const target = () => playlistTarget(playlist)
+
   return (
+    <div className="has-more relative" {...menuProps(target)}>
     <button
       onClick={() => onSelect(playlist.id)}
-      className={`relative w-full flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
+      className={`relative w-full flex items-center gap-2.5 pl-3 pr-9 py-1.5 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
         isActive ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
       }`}
     >
@@ -50,5 +56,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
         </span>
       </span>
     </button>
+    <MoreButton target={target} label={`More for ${playlist.name}`} className="absolute right-1.5 top-1/2 -translate-y-1/2" />
+    </div>
   )
 }

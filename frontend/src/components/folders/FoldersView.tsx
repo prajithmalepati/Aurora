@@ -1,9 +1,13 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { useEffect, useState, useCallback, useMemo } from "react"
+import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { api } from "@/lib/api"
 import { makeFolderPlaylists } from "./makePlaylists"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { useMenu } from "@/components/menu/store"
+import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChevronRight, ChevronDown, FolderOpen, Home } from "lucide-react"
@@ -46,7 +50,8 @@ export function FoldersView() {
         }
         const firstLeaf = findFirstLeaf(folders)
         if (firstLeaf) {
-          setCurrentPath(firstLeaf.path)
+          // unless the menu has sent the page somewhere already
+          setCurrentPath((path) => path ?? firstLeaf.path)
           // Also expand parents so the selected node is visible
           const expandParents = (nodes: FolderNode[], target: string, chain: string[]): boolean => {
             for (const node of nodes) {
@@ -94,6 +99,34 @@ export function FoldersView() {
         setSongsLoading(false)
       })
   }, [currentPath, recursive])
+
+  const visit = useMenu((s) => s.visit)
+  useEffect(() => {
+    if (!visit || !("folder" in visit)) return
+    useMenu.setState({ visit: null })
+    const parts = visit.folder.split("/").filter(Boolean)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this folder
+    setCurrentPath(visit.folder)
+    setExpandedPaths((prev) => new Set([...prev, ...parts.map((_, i) => `/${parts.slice(0, i + 1).join("/")}`)]))
+  }, [visit])
+
+  // after the menu changed songs, read again what is shown, where it stands
+  const revision = useMenu((s) => s.revision)
+  const shown = useRef({ currentPath, recursive })
+  useEffect(() => {
+    shown.current = { currentPath, recursive }
+  }, [currentPath, recursive])
+  useEffect(() => {
+    if (!revision) return
+    api.get<FolderTreeResponse>("/folders").then((res) => setTree(res.data.folders), () => {})
+    const { currentPath: path, recursive } = shown.current
+    if (!path) return
+    const params = new URLSearchParams({ path, limit: "500" })
+    if (recursive) params.set("recursive", "true")
+    api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
+      if (shown.current.currentPath === path) setSongs(res.data)
+    }, () => {})
+  }, [revision])
 
   // Build breadcrumbs from current path
   const breadcrumbs = useMemo(() => {
@@ -166,6 +199,7 @@ export function FoldersView() {
 
     return (
       <div key={node.path}>
+        <div className="has-more relative" {...menuProps(() => folderTarget(node.path))}>
         <button
           onClick={() => {
             if (hasSubfolders) {
@@ -202,10 +236,16 @@ export function FoldersView() {
           <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium">
             {node.name}
           </span>
-          <span className="relative z-10 text-[13px] tabular-nums text-[var(--text-3)] group-hover:text-[var(--text-2)] transition-colors duration-150">
+          <span className="more-under relative z-10 text-[13px] tabular-nums text-[var(--text-3)] group-hover:text-[var(--text-2)] transition-colors duration-150">
             {node.song_count}
           </span>
         </button>
+        <MoreButton
+          target={() => folderTarget(node.path)}
+          label={`More for ${node.name}`}
+          className="absolute right-1 top-0.5 z-20"
+        />
+        </div>
         {isExpanded && hasSubfolders && (
           <div>
             {node.subfolders!.map((sub) => renderFolderNode(sub, depth + 1))}
@@ -258,6 +298,7 @@ export function FoldersView() {
         onPlay={currentPath ? handlePlayAll : undefined}
         onShuffle={currentPath ? handleShuffleAll : undefined}
         playLabel="Play Folder"
+        menu={currentPath ? () => folderTarget(currentPath) : undefined}
         disabled={songs.length === 0}
         actions={
           currentPath ? (
