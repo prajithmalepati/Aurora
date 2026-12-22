@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "./appStage"
-import { Scene, type SceneFrame } from "./scene"
+import { Scene, type Look, type SceneFrame } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
@@ -55,7 +55,15 @@ function followWindow(scene: Scene): () => void {
   }
 }
 
-/** The stores: what is queued, whether it plays, and the light show setting. */
+const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
+  pulse: s.pulse,
+  bass: s.coverBass,
+  floor: s.floorCovers,
+  brightness: s.auroraBrightness / 100,
+  dim: s.dimWhenIdle,
+})
+
+/** The stores: what is queued, whether it plays, and the settings of the look. */
 function followStores(scene: Scene): () => void {
   const player = usePlayerStore.getState()
   stage.setQueue(player.queue, player.queueIndex, player.repeatMode === "all")
@@ -68,8 +76,11 @@ function followStores(scene: Scene): () => void {
     if (!s.currentSong && was.currentSong) stage.lift(false)
   })
   scene.setMode(useSettingsStore.getState().lightShow)
+  scene.setLook(lookOf(useSettingsStore.getState()))
   const offSettings = useSettingsStore.subscribe((s, was) => {
     if (s.lightShow !== was.lightShow) scene.setMode(s.lightShow)
+    const [look, before] = [lookOf(s), lookOf(was)]
+    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) scene.setLook(look)
   })
   return () => {
     offPlayer()

@@ -19,6 +19,21 @@ import type { Box } from "./layout"
 
 export type Mode = "full" | "calm" | "off"
 
+/** what people may turn down or off in the look */
+export interface Look {
+  pulse: "off" | "soft" | "strong"
+  /** the standing and the wall's covers move with the bass */
+  bass: boolean
+  /** covers lying on the ground in Now Playing */
+  floor: boolean
+  /** the aurora's brightness, 1 as designed */
+  brightness: number
+  /** the room dims when nobody has moved for a while */
+  dim: boolean
+}
+
+export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true }
+
 export interface SceneCover {
   /** stable: the same album keeps the same id */
   id: string
@@ -273,6 +288,7 @@ export class Scene {
   private levels = new Map<number, Levels | null>()
   private calms = new Map<number, Float32Array>()
   private mode: Mode = "full"
+  private look: Look = DEFAULT_LOOK
   private reduced = false
   private cursor: [number, number] = [-999, -999]
   private hover: Sleeve | null = null
@@ -468,6 +484,12 @@ export class Scene {
 
   setMode(mode: Mode): void {
     this.mode = mode
+    this.wake()
+  }
+
+  setLook(look: Look): void {
+    this.look = look
+    if (look.pulse === "off") this.ring = -1
     this.wake()
   }
 
@@ -689,7 +711,7 @@ export class Scene {
       this.cueId = song.id
     }
     this.slide.t = this.index
-    if (this.mode !== "off" && this.mode !== "calm" && !this.reduced && this.now.t < 0.5) {
+    if (this.mode !== "off" && this.mode !== "calm" && !this.reduced && this.look.pulse !== "off" && this.now.t < 0.5) {
       this.ring = 0
       this.ringP = this.spot(e)
     }
@@ -736,7 +758,7 @@ export class Scene {
       this.fly += dt * (still ? 0 : 26 + this.loud * 30) * this.now.v
     }
     this.listen(dt, pos, still)
-    const idle = this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
+    const idle = this.look.dim && this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
     let moving = this.advance(dt, idle)
     const current = this.sleeveAt(this.index)
     const [count, coversMoving] = this.moveCovers(dt, current)
@@ -897,7 +919,7 @@ export class Scene {
         y += (1 - rise) * s * 0.35
       }
       const f = 1 - Math.min(1, a)
-      size *= 1 + f * this.bass * 0.012 * (still ? 0 : 1)
+      size *= 1 + f * this.bass * 0.012 * (still || !this.look.bass ? 0 : 1)
       sprites.push({
         x,
         y,
@@ -962,7 +984,7 @@ export class Scene {
     const tint = mix3(k0.i ? k0.c : k1.c, k1.c, clamp(this.fade.v))
 
     let moving = false
-    const pulse = PULSES.soft
+    const pulse = PULSES[this.look.pulse === "strong" ? "strong" : "soft"]
     const ease = 1 - Math.exp(-dt / 0.45)
     this.pal = this.pal.map((c, i) => mix3(c, current.palette.pal[i], ease))
     const far = (c: RGB, i: number) => {
@@ -992,7 +1014,7 @@ export class Scene {
         p[1] = lerp(p[1], O[1] - foot + 60, g)
       }
     }
-    const fieldFade = smooth(0.2, 0.72, np)
+    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
@@ -1006,13 +1028,14 @@ export class Scene {
     }
     const dk = this.dark.v
     const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, np)
-    const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v)
+    const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v) * this.look.brightness
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
           (0.075 + 0.045 * this.loud) *
           lum *
+          this.look.brightness *
           smooth(0.3, 0.9, np) +
         0.006,
     )
@@ -1052,7 +1075,7 @@ export class Scene {
       tiles: this.tiles,
       count,
       tilt: this.tilt,
-      beat: still ? 0 : this.bass,
+      beat: still || !this.look.bass ? 0 : this.bass,
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },

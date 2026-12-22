@@ -12,7 +12,7 @@ import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { UpdateCard } from "@/components/settings/UpdateCard"
 import { ZoomControl } from "@/components/settings/ZoomControl"
-import { LightShowControl } from "@/components/settings/LightShowControl"
+import { LookSection } from "@/components/settings/LookSection"
 import { SourcesSection } from "@/components/settings/SourcesSection"
 import { SettingsCard } from "@/components/settings/SettingsCard"
 import { AudioEngineSection } from "@/components/settings/AudioEngineSection"
@@ -475,11 +475,6 @@ export function SettingsView() {
         <ZoomControl />
       </div>
 
-      <div className="px-5 py-4 border-t border-[var(--hair)] flex items-center justify-between gap-3">
-        <p className="text-[14px] text-[var(--text)] font-medium">Light show</p>
-        <LightShowControl />
-      </div>
-
       {/* Update card (embedded) */}
       <UpdateCard embedded />
 
@@ -515,6 +510,7 @@ export function SettingsView() {
       <div className="flex flex-col gap-4 px-4 md:px-8 lg:flex-row lg:items-start xl:gap-6">
         <div className="flex min-w-0 flex-[1.05] flex-col gap-4 max-lg:contents xl:gap-6">
           {playbackCard}
+          <LookSection />
           {addonsCard}
         </div>
         <div className="flex min-w-0 flex-[0.95] flex-col gap-4 max-lg:contents xl:gap-6">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
-import { Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
+import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
 import { chooseWindow, type CoverWindow } from "../window"
 
@@ -252,6 +252,38 @@ describe("Scene", () => {
     expect(ringing[0].u.uPulse).toEqual([0.4, 0.6, 4.5])
     expect(Math.max(...ringing.map((f) => f.u.uRing as number))).toBeLessThanOrEqual(0.9)
     expect(w.last().u.uRing).toBe(-1)
+  })
+
+  it("applies each setting of the look at once", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(8)
+    const usual = w.last()
+    expect(usual.u.uAmb).toBeLessThan(0.3) // dimmed: nobody is there
+    w.scene.setLook({ ...DEFAULT_LOOK, brightness: 0.5, dim: false, bass: false })
+    await w.run(8)
+    expect(w.last().u.uAmb).toBeGreaterThan(0.45)
+    expect(w.last().beat).toBe(0)
+    const bright = w.last().u.uAur as number
+    w.scene.setLook({ ...DEFAULT_LOOK, dim: false })
+    await w.run(0.5)
+    expect(w.last().u.uAur as number).toBeCloseTo(bright * 2)
+
+    w.scene.setLook({ ...DEFAULT_LOOK, pulse: "off" })
+    w.scene.setSong(queue, 1)
+    await w.run(0.2)
+    expect(w.last().u.uRing).toBe(-1)
+    w.scene.setLook({ ...DEFAULT_LOOK, pulse: "strong" })
+    w.scene.setSong(queue, 2)
+    await w.run(0.2)
+    expect(w.last().u.uPulse).toEqual([1, 1, 2.6])
+
+    w.scene.lift(true)
+    await w.run(3)
+    expect(w.last().fieldFade).toBe(1)
+    w.scene.setLook({ ...DEFAULT_LOOK, floor: false })
+    await w.run(0.5)
+    expect(w.last().fieldFade).toBe(0)
   })
 
   it("does not deal the floor from the first few pictures while the rest are on the way", async () => {
