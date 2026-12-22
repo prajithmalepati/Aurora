@@ -9,10 +9,14 @@ use axum::Json;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use chrono::{DateTime, Utc};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::ImageFormat;
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::SeekFrom;
+use std::collections::HashMap;
+use std::io::{Cursor, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -561,7 +565,7 @@ fn prune_levels(dir: &std::path::Path, keep: usize) {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, path) in files.into_iter().skip(keep) {
         let _ = std::fs::remove_file(path);
     }
@@ -667,9 +671,11 @@ pub async fn bleed_thumb(
 }
 
 /// GET /api/album-art/{filename} — serve album art from disk.
+/// `?size=160|480` serves a smaller cached copy instead.
 /// Traversal guard: strips to file name (matches Python's Path(filename).name).
 pub async fn album_art(
     Path(filename): Path<String>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     // Traversal guard — only use the bare filename
     let safe_name = std::path::Path::new(&filename)
@@ -685,7 +691,25 @@ pub async fn album_art(
     let art_dir = aurora_core::paths::ALBUM_ART_DIR.clone();
 
     let art_path = art_dir.join(safe_name);
-    match tokio::fs::read(&art_path).await {
+    match params.get("size").map(String::as_str) {
+        None => original_art(&art_path).await,
+        Some("160") => small_art(art_path, safe_name, 160).await,
+        Some("480") => small_art(art_path, safe_name, 480).await,
+        Some(_) => envelope::bad_request("size must be 160 or 480").into_response(),
+    }
+}
+
+fn art_response(content_type: &str, bytes: Vec<u8>) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", content_type)
+        .header("cache-control", "public, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
+}
+
+async fn original_art(art_path: &std::path::Path) -> Response {
+    match tokio::fs::read(art_path).await {
         Ok(bytes) => {
             // Detect content-type from extension
             let content_type = match art_path.extension().and_then(|e| e.to_str()) {
@@ -694,15 +718,67 @@ pub async fn album_art(
                 Some("webp") => "image/webp",
                 _ => "application/octet-stream",
             };
-            Response::builder()
-                .status(StatusCode::OK)
-                .header("content-type", content_type)
-                .header("cache-control", "public, max-age=31536000, immutable")
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
+            art_response(content_type, bytes)
         }
         Err(_) => envelope::not_found("Album art not found").into_response(),
     }
+}
+
+/// The cover fitted inside `size`×`size`; the original if it cannot be resized.
+async fn small_art(art_path: PathBuf, safe_name: &str, size: u32) -> Response {
+    let metadata = match tokio::fs::metadata(&art_path).await {
+        Ok(m) if m.is_file() => m,
+        _ => return envelope::not_found("Album art not found").into_response(),
+    };
+    let cache = aurora_core::paths::DATA_DIR
+        .join("cache")
+        .join("art")
+        .join(size.to_string())
+        .join(format!("{safe_name}.{}", source_key(&metadata)));
+    let bytes = match tokio::fs::read(&cache).await {
+        Ok(bytes) if !bytes.is_empty() => Some(bytes),
+        _ => resize_and_cache(art_path.clone(), cache, size).await,
+    };
+    match bytes {
+        Some(bytes) => {
+            let png = bytes.starts_with(b"\x89PNG");
+            art_response(if png { "image/png" } else { "image/jpeg" }, bytes)
+        }
+        None => original_art(&art_path).await,
+    }
+}
+
+async fn resize_and_cache(source: PathBuf, cache: PathBuf, size: u32) -> Option<Vec<u8>> {
+    static GATE: Semaphore = Semaphore::const_new(2);
+    let permit = GATE.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let bytes = shrink(&std::fs::read(source).ok()?, size)?;
+        // A failed write only costs a resize next time.
+        let _ = write_atomic(&cache, &bytes);
+        Some(bytes)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Fit inside `size`×`size` without enlarging. PNG if anything is see-through,
+/// else JPEG at quality 85.
+fn shrink(source: &[u8], size: u32) -> Option<Vec<u8>> {
+    let mut image = image::load_from_memory(source).ok()?;
+    if image.width() > size || image.height() > size {
+        image = image.resize(size, size, FilterType::CatmullRom);
+    }
+    let mut out = Cursor::new(Vec::new());
+    if image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p[3] < u8::MAX) {
+        image.write_to(&mut out, ImageFormat::Png).ok()?;
+    } else {
+        JpegEncoder::new_with_quality(&mut out, 85)
+            .encode_image(&image.to_rgb8())
+            .ok()?;
+    }
+    Some(out.into_inner())
 }
 
 #[cfg(test)]
