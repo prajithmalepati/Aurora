@@ -33,6 +33,10 @@ impl Address {
         self.0.as_str().trim_end_matches('/')
     }
 
+    pub fn host(&self) -> Option<String> {
+        self.0.host_str().map(str::to_string)
+    }
+
     /// `<address>/rest/<name>`, without a query.
     pub(super) fn endpoint(&self, name: &str) -> Url {
         let mut url = self.0.clone();
