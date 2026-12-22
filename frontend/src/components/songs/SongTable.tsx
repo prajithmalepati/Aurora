@@ -44,6 +44,8 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
+import { columnsWithoutRoom } from "./columnFit"
+import { useListWidth } from "./useListWidth"
 
 interface SongTableProps {
   songs: Song[]
@@ -582,10 +584,6 @@ export function SongTable({
   const columnConfig = useColumnStore((s) => s.getConfig(columnContext))
   const setColumnWidth = useColumnStore((s) => s.setWidth)
 
-  const handleResize = useCallback((id: ColumnId, width: number) => {
-    setColumnWidth(columnContext, id, width)
-  }, [columnContext, setColumnWidth])
-
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     setActiveDragId(null)
     const { active, over } = event
@@ -593,8 +591,8 @@ export function SongTable({
     onReorder(active.id as number, over.id as number)
   }, [onReorder])
 
-  // Compute visible columns from store config
-  const visibleColumns = useMemo(() => {
+  // The columns the user chose, and of those the ones there is room for
+  const chosenColumns = useMemo(() => {
     const order = columnConfig.order.length > 0 ? columnConfig.order : DEFAULT_ORDER
     const hidden = new Set(columnConfig.hidden)
     return order
@@ -602,14 +600,31 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
-  // Columns the user turned on are never hidden by container width; below this width the container scrolls instead.
-  const tableMinWidth = visibleColumns.reduce(
-    (sum, col) => sum + (col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)),
-    (isDraggable ? 24 : 0) + (selectMode ? 40 : 0),
-  )
+  const widthOf = (col: ColumnDef) =>
+    col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+  const [listRef, listWidth] = useListWidth()
+  // the drag handle and the checkbox, which are no columns of the user's
+  const extraWidth = (isDraggable ? 24 : 0) + (selectMode ? 40 : 0)
+  const noRoom = listWidth === null
+    ? ""
+    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join()
+  // the same array until the set changes, so that the rows are left alone
+  const visibleColumns = useMemo(() => {
+    const out = new Set(noRoom.split(","))
+    return chosenColumns.filter((col) => !out.has(col.id))
+  }, [chosenColumns, noRoom])
+
+  // below this width the container scrolls
+  const tableMinWidth = visibleColumns.reduce((sum, col) => sum + widthOf(col), extraWidth)
 
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
+
+  // a column is dragged no wider than the list has room for, or it would step back under the pointer
+  const handleResize = (id: ColumnId, width: number) => {
+    const free = listWidth === null ? Infinity : Math.max(0, listWidth - tableMinWidth)
+    setColumnWidth(columnContext, id, Math.min(width, widthOf(getColumn(id)) + free))
+  }
 
   // Context menu state (lifted from SongRow — selection-aware)
   const [contextMenu, setContextMenu] = useState<{
@@ -834,7 +849,7 @@ export function SongTable({
       <div className="flex items-center gap-2">
         <span className="text-[13px] text-[var(--text-3)]">Sort</span>
         <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
-        <ColumnPicker columnContext={columnContext} />
+        <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
       </div>
       )}
     </div>
@@ -899,7 +914,7 @@ export function SongTable({
   // ── Loading state ──
   if (loading && songs.length === 0) {
     return (
-      <div className="w-full overflow-auto @container">
+      <div ref={listRef} className="w-full overflow-auto @container">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -954,7 +969,7 @@ export function SongTable({
   // ── Error state ──
   if (error) {
     return (
-      <div className="w-full">
+      <div ref={listRef} className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -997,7 +1012,7 @@ export function SongTable({
   // ── Empty state ──
   if (songs.length === 0) {
     return (
-      <div className="w-full">
+      <div ref={listRef} className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -1029,7 +1044,7 @@ export function SongTable({
   const isLoadingMore = loading && songs.length > 0
 
   return (
-    <div>
+    <div ref={listRef}>
       <div className="sticky left-0 @container">{toolbar}</div>
       <div className="w-full" style={{ minWidth: tableMinWidth }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
