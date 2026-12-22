@@ -2,7 +2,7 @@
 
 type Press = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">
 
-const WITH_CTRL: Record<string, Shortcut> = { k: "palette", "=": "zoom-in", "+": "zoom-in", "-": "zoom-out" }
+const WITH_CTRL: Record<string, Shortcut> = { "=": "zoom-in", "+": "zoom-in", "-": "zoom-out" }
 
 const CHARACTERS: Record<string, Shortcut> = { "/": "find", "[": "volume-down", "]": "volume-up" }
 
@@ -22,7 +22,6 @@ const BY_PLACE: Record<string, Shortcut> = {
 export type Shortcut =
   | "help"
   | "find"
-  | "palette"
   | "fullscreen"
   | "zoom-in"
   | "zoom-out"
@@ -45,7 +44,6 @@ function withCtrl(press: Press): Shortcut | null {
   const key = press.key.toLowerCase()
   if (key === "f") return press.shiftKey ? "fullscreen" : "find"
   if (press.code === "Digit0") return "zoom-reset"
-  if (key === "k" && press.shiftKey) return null
   return WITH_CTRL[key] ?? null
 }
 

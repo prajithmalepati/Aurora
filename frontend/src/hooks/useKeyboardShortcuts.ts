@@ -40,8 +40,6 @@ function focusSearch(triesLeft = 10): void {
 
 export function useKeyboardShortcuts() {
   const [isOverlayOpen, setIsOverlayOpen] = useState(false)
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
-  const isCommandPaletteOpenRef = useRef(false)
 
   // Player actions
   const togglePlay = usePlayerStore((s) => s.togglePlay)
@@ -65,16 +63,13 @@ export function useKeyboardShortcuts() {
 
   // Keep refs in sync so the keydown handler doesn't need to re-attach
   useEffect(() => {
-    isCommandPaletteOpenRef.current = isCommandPaletteOpen
     volumeRef.current = volume
     viewRef.current = view
     playlistsRef.current = playlists
-  }, [isCommandPaletteOpen, volume, view, playlists])
+  }, [volume, view, playlists])
 
   const openOverlay = useCallback(() => setIsOverlayOpen(true), [])
   const closeOverlay = useCallback(() => setIsOverlayOpen(false), [])
-  const openCommandPalette = useCallback(() => setIsCommandPaletteOpen(true), [])
-  const closeCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), [])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -85,12 +80,8 @@ export function useKeyboardShortcuts() {
         tag === "TEXTAREA" ||
         active?.isContentEditable === true
 
-      // Escape — close command palette, blur, allow dialog to handle rest
+      // Escape — blur, allow dialog to handle rest
       if (e.key === "Escape") {
-        if (isCommandPaletteOpenRef.current) {
-          setIsCommandPaletteOpen(false)
-          return
-        }
         moveNowPlaying(e)
         // Always blur on Escape, even when typing
         active?.blur()
@@ -133,10 +124,6 @@ export function useKeyboardShortcuts() {
 
     const actions: Record<Exclude<Shortcut, object | "help">, (e: KeyboardEvent) => void> = {
       find,
-      palette: (e) => {
-        e.preventDefault()
-        setIsCommandPaletteOpen(true)
-      },
       fullscreen: (e) => {
         e.preventDefault()
         if (!document.fullscreenElement) {
@@ -189,10 +176,7 @@ export function useKeyboardShortcuts() {
 
   return {
     isOverlayOpen,
-    isCommandPaletteOpen,
     openOverlay,
     closeOverlay,
-    openCommandPalette,
-    closeCommandPalette,
   }
 }

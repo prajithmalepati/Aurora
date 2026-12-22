@@ -44,7 +44,6 @@ describe("shortcutFor", () => {
   })
   it("keeps the rest", () => {
     expect(shortcutFor(press(" ", "Space"))).toBe("play")
-    expect(shortcutFor(press("k", "KeyK", { ctrlKey: true }))).toBe("palette")
     expect(shortcutFor(press("+", "BracketRight", { ctrlKey: true }))).toBe("zoom-in")
     expect(shortcutFor(press("-", "Slash", { ctrlKey: true }))).toBe("zoom-out")
     expect(shortcutFor(press("0", "Digit0", { ctrlKey: true }))).toBe("zoom-reset")

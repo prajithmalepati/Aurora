@@ -40,7 +40,6 @@ export function shortcutCategories(mod: string = MOD): ShortcutCategory[] {
       shortcuts: [
         { keys: "/", action: "Search in Mix" },
         { keys: `${mod} + F`, action: "Search in Mix" },
-        { keys: `${mod} + K`, action: "Command palette" },
         { keys: "1 — 9", action: "Quick switch to playlist" },
         { keys: "S", action: "Toggle settings" },
         { keys: "F", action: "Now Playing" },
