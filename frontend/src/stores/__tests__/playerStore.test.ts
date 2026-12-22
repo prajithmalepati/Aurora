@@ -684,3 +684,57 @@ describe("playerStore", () => {
     })
   })
 })
+
+describe("playerStore — the same song twice in a row", () => {
+  const a = song({ id: 1 })
+  const b = song({ id: 2 })
+  const starts = () => usePlayerStore.getState().songStarts
+  const at = () => usePlayerStore.getState().queueIndex
+  const load = (queue: Song[], queueIndex = 0, repeatMode: "none" | "all" | "one" = "none") =>
+    usePlayerStore.setState({
+      queue, queueIndex, currentSong: queue[queueIndex], repeatMode,
+      queueHistory: [], seek: 0, songStarts: 0, sleepTimer: null,
+    })
+
+  it("next() from A to A counts a new start and advances", () => {
+    load([a, a, b])
+    usePlayerStore.getState().next()
+    expect([at(), starts()]).toEqual([1, 1])
+  })
+
+  it("next() to a different song leaves the count alone", () => {
+    load([a, b])
+    usePlayerStore.getState().next()
+    expect([at(), starts()]).toEqual([1, 0])
+  })
+
+  it("the repeat-all wrap from A to A counts", () => {
+    load([a, b, a], 2, "all")
+    usePlayerStore.getState().next()
+    expect([at(), starts()]).toEqual([0, 1])
+  })
+
+  it("previous() counts it, from history and from the queue", () => {
+    load([a, a])
+    usePlayerStore.getState().next()
+    usePlayerStore.getState().previous()
+    expect([at(), starts()]).toEqual([0, 2])
+    load([a, a], 1)
+    usePlayerStore.getState().previous()
+    expect([at(), starts()]).toEqual([0, 1])
+  })
+
+  it("a one-song queue never counts: the loop is the hook's job", () => {
+    load([a], 0, "all")
+    usePlayerStore.getState().next()
+    usePlayerStore.getState().previous()
+    expect(starts()).toBe(0)
+  })
+
+  it("an armed end-of-track timer stops instead", () => {
+    load([a, a])
+    usePlayerStore.getState().setSleepTimer({ mode: "end-of-track" })
+    usePlayerStore.getState().next()
+    expect([at(), starts()]).toEqual([0, 0])
+  })
+})

@@ -106,6 +106,7 @@ export async function readState(page) {
     const howls = window.Howler?._howls ?? []
     return {
       songId: p.currentSong?.id ?? null,
+      queueIndex: p.queueIndex,
       seek: p.seek,
       isPlaying: p.isPlaying,
       playingHowls: howls.filter((h) => h.playing()).length,
