@@ -1,9 +1,10 @@
-/* Playing a long list: a mix, or All Songs. It can hold 20 000 songs, so it starts with a few and the rest
+/* Playing a long list: a mix, All Songs or the history. It can hold 20 000 songs, so it starts with a few and the rest
    join the queue behind its back. */
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
+import type { HistoryPage } from "@/types/history"
 
 /** enough to start with, and quick to come */
 export const FIRST_BATCH = 200
@@ -126,6 +127,43 @@ export async function playAllSongs(
     const at = ids.indexOf(pressed.id)
     // a song that has left the list leads it
     await bringIn(ids, Math.max(at, 0), at + 1, load.stale)
+  } catch (error) {
+    if (!load.stale()) report(error)
+  }
+}
+
+/** the server's limit for one page of GET /history */
+const HISTORY_PAGE = 200
+
+/** The songs of the plays older than `before`, every page of them. */
+async function olderPlays(before: number | null, stale: () => boolean): Promise<Song[]> {
+  const songs: Song[] = []
+  while (before !== null && !stale()) {
+    const page = await api.get<HistoryPage>(`/history?limit=${HISTORY_PAGE}&before=${before}`)
+    songs.push(...page.data.map((e) => e.song))
+    before = page.data.length < HISTORY_PAGE ? null : page.meta.next_before
+  }
+  return songs
+}
+
+/** Play the history: the `loaded` plays from the one at `at`, with the older ones behind them.
+    Shuffled, it is every song ever played, each once. */
+export async function playHistory(
+  loaded: Song[],
+  before: number | null,
+  { at = 0, shuffle = false }: { at?: number; shuffle?: boolean } = {},
+): Promise<void> {
+  const load = newLoad()
+  // what is on screen need not wait for the rest
+  if (!shuffle) load.play(loaded[at], loaded)
+  try {
+    const older = await olderPlays(before, load.stale)
+    if (load.stale()) return
+    if (!shuffle) return player().extendQueue([], older.filter(isPlayable))
+    // a song heard five times is still one song
+    const songs = shuffleArray([...new Map([...loaded, ...older].map((s) => [s.id, s])).values()].filter(isPlayable))
+    if (songs.length) load.play(songs[0], songs)
+    else toast.error("No playable songs here")
   } catch (error) {
     if (!load.stale()) report(error)
   }

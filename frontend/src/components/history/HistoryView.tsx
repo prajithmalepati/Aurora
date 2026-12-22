@@ -1,5 +1,5 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { shuffled } from "@/lib/shuffled"
+import { playHistory } from "@/mix/play"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { History as HistoryIcon } from "lucide-react"
 import { api } from "@/lib/api"
@@ -75,23 +75,18 @@ export function HistoryView() {
     return () => obs.disconnect()
   }, [sentinel, scroller, nextBefore, load])
 
-  const playFrom = (entry: HistoryEntry) => {
-    usePlayerStore.getState().playSong(entry.song, entries.map((e) => e.song))
-  }
-
-  const shufflePlays = () => {
-    // a song heard five times is still one song
-    const songs = shuffled([...new Map(entries.map((e) => [e.song.id, e.song])).values()])
-    usePlayerStore.getState().playSong(songs[0], songs)
-  }
+  // every play, also the ones on pages not loaded yet
+  const play = (how: { at?: number; shuffle?: boolean }) =>
+    void playHistory(entries.map((e) => e.song), nextBefore, how)
+  const playFrom = (entry: HistoryEntry) => play({ at: entries.indexOf(entry) })
 
   return (
     <div className="pb-4">
       <ViewHeader
         title="History"
         count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : undefined}
-        onPlay={entries.length > 0 ? () => playFrom(entries[0]) : undefined}
-        onShuffle={entries.length > 0 ? shufflePlays : undefined}
+        onPlay={entries.length > 0 ? () => play({}) : undefined}
+        onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
       />
 
       <div className="px-4 md:px-6">

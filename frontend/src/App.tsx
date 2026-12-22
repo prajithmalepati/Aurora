@@ -1,5 +1,5 @@
+import { playAllSongs } from "@/mix/play"
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { shuffled } from "@/lib/shuffled"
 import { isPlayable } from "@/stores/playerStore"
 import { useEffect, useState, useRef, lazy, Suspense, type ReactNode } from "react"
 import { useSongStore } from "@/stores/songStore"
@@ -153,20 +153,24 @@ function App() {
   const { isOverlayOpen, closeOverlay } = useKeyboardShortcuts()
   useMediaSession()
 
-  const handlePlaySong = (song: Song) => {
-    playSong(song, songs)
+  // All Songs and Recently Added play the whole list, of which `songs` is only the loaded part
+  const playAll = (how: { from?: Song; shuffle?: boolean }) => {
+    const { lastSearch, lastSourceFilter, sortField, sortOrder } = useSongStore.getState()
+    void playAllSongs({ search: lastSearch, source: lastSourceFilter, sort: sortField, order: sortOrder }, how)
   }
 
-  const playList = (list: Song[]) => {
-    const first = list.find(isPlayable)
-    if (first) playSong(first, list)
+  const handlePlaySong = (song: Song) => {
+    // a song that cannot play goes to the player, which says why
+    if (isPlayable(song)) playAll({ from: song })
+    else playSong(song, songs)
   }
+
   const songCount = `${totalCount} ${totalCount === 1 ? "song" : "songs"}`
   const listHeader = {
     count: songCount,
     disabled: songs.length === 0,
-    onPlay: () => playList(songs),
-    onShuffle: () => playList(shuffled(songs)),
+    onPlay: () => playAll({}),
+    onShuffle: () => playAll({ shuffle: true }),
   }
 
   const renderMainContent = () => {

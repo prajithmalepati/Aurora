@@ -591,8 +591,95 @@ async function shortcuts({ page, lib }) {
   if (full) await page.evaluate(() => document.exitFullscreen())
 }
 
+/** Play, Shuffle and a pressed row take the whole list, not only the page on screen. */
+async function wholeList({ page }) {
+  // the first page holds two songs, and the next one never comes
+  await page.route(/\/api\/songs\?limit=/, async (route) => {
+    if (!route.request().url().includes("offset=0")) return
+    const response = await route.fetch()
+    const body = await response.json()
+    await route.fulfill({ response, json: { ...body, data: body.data.slice(0, 2) } })
+  })
+  const playable = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.file_path).length
+  await setCrossfade(page, 0)
+  const queued = () => page.evaluate(() => new Set(window.__auroraTest.player.getState().queue.map((s) => s.id)).size)
+  const main = page.locator("[data-scroll-main]")
+  for (const view of ["All Songs", "Recently Added"]) {
+    for (const press of ["Play", "Shuffle", "a row"]) {
+      await page.reload()
+      await page.locator(".night-sidebar").getByRole("button", { name: view, exact: true }).click()
+      await main.locator("tbody tr").nth(1).waitFor()
+      await sleep(600)
+      if (press === "a row") await main.locator("tbody tr").nth(1).click()
+      else await main.getByRole("button", { name: press === "Play" ? /^Play/ : /^Shuffle/ }).first().click()
+      await sleep(1500)
+      const n = await queued()
+      check(`whole list: ${view}, ${press}`, n === playable, `${n} of ${playable} queued`)
+    }
+  }
+  await page.unroute(/\/api\/songs\?limit=/)
+}
+
+/** An open panel stands beside the view from 1100 px on: nothing of the view lies under it. */
+async function panelRoom({ page, lib }) {
+  const before = page.viewportSize()
+  await setCrossfade(page, 0)
+  for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+    await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+  }
+  const main = page.locator("[data-scroll-main]")
+  const measure = () => page.evaluate(() => {
+    const view = document.querySelector("[data-scroll-main]")
+    const panel = document.querySelector("[data-side-panel]")?.getBoundingClientRect()
+    const limit = panel ? panel.left : innerWidth
+    const named = [...view.querySelectorAll("button")].filter((b) => /^(Play|Shuffle|Columns)/.test(b.textContent.trim()))
+    return {
+      width: view.clientWidth,
+      scroll: view.scrollTop,
+      sideways: view.scrollWidth - view.clientWidth,
+      reachable: named.length >= 3 && named.every((b) => b.getBoundingClientRect().right <= limit),
+    }
+  })
+  // a table wider than the view scrolls: its last column must come out from under
+  const lastColumn = () => page.evaluate(() => {
+    const view = document.querySelector("[data-scroll-main]")
+    view.scrollLeft = view.scrollWidth
+    const right = [...view.querySelectorAll("th")].pop().getBoundingClientRect().right
+    view.scrollLeft = 0
+    return right <= document.querySelector("[data-side-panel]").getBoundingClientRect().left + 1
+  })
+  for (const width of [1440, 1100, 1000]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await main.locator("tbody tr").nth(5).waitFor()
+    await main.evaluate((el) => (el.scrollTop = 300))
+    await sleep(300)
+    const shut = await measure()
+    for (const name of ["Open queue", "Open lyrics"]) {
+      await page.getByRole("button", { name }).click()
+      await sleep(500)
+      const open = await measure()
+      if (width >= 1100) {
+        check(`panel room at ${width}, ${name}: the view gives it 380 px`, shut.width - open.width === 380, `${shut.width} → ${open.width}`)
+        check(`panel room at ${width}, ${name}: Play, Shuffle and Columns stay reachable`, open.reachable, JSON.stringify(open))
+        check(`panel room at ${width}, ${name}: the last column can be scrolled into view`, await lastColumn())
+      } else {
+        check(`panel room at ${width}, ${name}: the panel lies on top`, open.width === shut.width, `${shut.width} → ${open.width}`)
+      }
+      check(`panel room at ${width}, ${name}: the list keeps its place`, open.scroll === shut.scroll, `${shut.scroll} → ${open.scroll}`)
+    }
+    await page.keyboard.press("Escape")
+    await sleep(500)
+    check(`panel room at ${width}: closing gives the room back`, (await measure()).width === shut.width)
+  }
+  await page.setViewportSize(before)
+}
+
 const SCENARIOS = {
   "panel-room": panelRoom,
+  "whole-list": wholeList,
   "shortcuts": shortcuts,
   "mix-header-still": mixHeaderStill,
   "long-list": longList,

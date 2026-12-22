@@ -24,10 +24,10 @@ const serve = (make: (id: number) => Song = song) =>
   post.mockImplementation(async (_path: string, { ids }: { ids: number[] }) => ({ data: [...ids].reverse().map(make) }))
 
 async function load() {
-  const { playMix, playAllSongs, BATCH, FIRST_BATCH } = await import("../play")
+  const { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH } = await import("../play")
   const { usePlayerStore } = await import("@/stores/playerStore")
   const queue = () => usePlayerStore.getState().queue.map((s) => s.id)
-  return { playMix, playAllSongs, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
+  return { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
 }
 
 describe("playMix", () => {
@@ -218,5 +218,38 @@ describe("playAllSongs", () => {
     list(range(5))
     await playAllSongs(params)
     expect(error).toHaveBeenCalledWith("No playable songs here")
+  })
+})
+
+describe("playHistory", () => {
+  const plays = (ids: number[]) => ids.map((id) => ({ play_event_id: id, started_at: id, listened_ms: 1, song: song(id) }))
+  /** two more pages behind the loaded one, the last of them short */
+  const servePages = () =>
+    get.mockImplementation(async (path: string) =>
+      path.includes("before=100")
+        ? { data: plays(range(200).map((i) => i + 2)), meta: { next_before: 50 } }
+        : { data: plays([1, 900]), meta: { next_before: 7 } })
+
+  it("plays from the pressed play and takes the older ones too", async () => {
+    const { playHistory, store, queue } = await load()
+    servePages()
+    await playHistory([song(1), song(2)], 100, { at: 1 })
+    expect(store.getState().currentSong?.id).toBe(2)
+    expect(queue()).toEqual([1, 2, ...range(200).map((i) => i + 2), 1, 900])
+    expect(get.mock.calls.map((c) => c[0])).toEqual(["/history?limit=200&before=100", "/history?limit=200&before=50"])
+  })
+
+  it("shuffles every song ever played, each once", async () => {
+    const { playHistory, queue } = await load()
+    servePages()
+    await playHistory([song(1), song(2)], 100, { shuffle: true })
+    expect(queue().sort((a, b) => a - b)).toEqual([...range(202), 900])
+  })
+
+  it("asks for nothing more when all plays are loaded", async () => {
+    const { playHistory, queue } = await load()
+    await playHistory([song(4), song(5)], null)
+    expect(queue()).toEqual([4, 5])
+    expect(get).not.toHaveBeenCalled()
   })
 })
