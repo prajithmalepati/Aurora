@@ -7,6 +7,9 @@
 
 pub mod address;
 pub mod client;
+pub mod sync;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 

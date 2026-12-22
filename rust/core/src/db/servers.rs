@@ -6,7 +6,9 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 
 use super::queries::chrono_now;
 use crate::subsonic::RemoteSong;
@@ -147,9 +149,15 @@ fn cover_path(server_id: i64, cover_id: &str) -> Option<String> {
     Some(out)
 }
 
+/// A write lock from the start: a deferred transaction that reads first fails
+/// when another connection (the scanner) writes in between.
+fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+}
+
 /// Add or update one batch in a single short transaction.
 pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> Result<Counts> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = write_tx(conn)?;
     let source = source_of(server_id);
     let now = chrono_now();
     let n = COLUMNS.split(',').count();
@@ -193,7 +201,7 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
 
 /// Mark the songs not in `seen`. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<usize> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = write_tx(conn)?;
     let gone: Vec<i64> = {
         let mut stmt = tx.prepare(
             "SELECT id, external_id FROM songs WHERE source = ?1 AND missing_since IS NULL",
@@ -241,7 +249,7 @@ pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
 
 /// Remove the server and its songs; tags and playlist entries go with them.
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = write_tx(conn)?;
     tx.execute("DELETE FROM songs WHERE source = ?1", [source_of(id)])?;
     let removed = tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
     tx.commit()?;

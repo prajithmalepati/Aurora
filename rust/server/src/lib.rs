@@ -6,6 +6,7 @@ use tower_http::cors::CorsLayer;
 
 pub mod background_watcher;
 pub mod routes;
+pub mod server_sync;
 
 /// Shared application state — holds a single rusqlite Connection
 /// plus the DB file path (for opening scan-dedicated connections).
