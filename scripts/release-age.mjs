@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Lists every locked package published less than 7 days ago, in all three lock
 // files, and exits 1 if there is one. A hacked release is usually caught within
-// days, so only a security fix may be younger: name it in EXCEPTIONS.
+// days, so only a security fix may be younger. That is found out at osv.dev;
+// anything else is named in EXCEPTIONS.
 //
 //   node scripts/release-age.mjs [--before 2026-01-31T00:00:00Z]
 import { readFile } from "node:fs/promises"
@@ -74,6 +75,60 @@ export function tooYoung(packages, published, cutoff, exceptions = EXCEPTIONS) {
     .filter((p) => !(key(p) in exceptions) && !(Date.parse(p.at) < cutoff))
 }
 
+const STABLE = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9a-z.-]+)?$/i
+const parts = (version) => version.match(STABLE)?.slice(1).map(Number)
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+
+/** Whether two versions are compatible by semver: 1.x, 0.2.x or only 0.0.3. */
+function sameLine(a, b) {
+  const fixed = a[0] > 0 ? 1 : a[1] > 0 ? 2 : 3
+  return a.slice(0, fixed).every((n, i) => n === b[i])
+}
+
+/** The newest stable version, not withdrawn, that the young one could have stayed on. */
+export function olderVersion(version, releases, cutoff) {
+  const young = parts(version.split("-")[0])
+  return releases
+    .filter(([v, at, withdrawn]) => !withdrawn && parts(v) && Date.parse(at) < cutoff)
+    .filter(([v]) => sameLine(young, parts(v)) && compare(parts(v), young) < 0)
+    .map(([v]) => v)
+    .sort((a, b) => compare(parts(a), parts(b)))
+    .at(-1)
+}
+
+/** Ids of the known holes: not withdrawn advisories, nor notes that a crate has no maintainer. */
+async function holes(p, version, ask) {
+  const body = { package: { name: p.name, ecosystem: p.kind === "npm" ? "npm" : "crates.io" }, version }
+  const answer = await ask(body)
+  if (answer.next_page_token) throw new Error("osv.dev answered only in part")
+  const note = (v) => ["unmaintained", "notice"].includes(v.database_specific?.informational)
+  return (answer.vulns ?? [])
+    .filter((v) => !v.withdrawn && !v.affected?.every(note))
+    .map((v) => v.id)
+}
+
+/**
+ * The advisory a young version fixes: the older one it replaces has a known
+ * hole and it has none. Undefined when that cannot be shown.
+ */
+export async function securityFix(p, releases, cutoff, ask) {
+  const older = !p.origin && p.at && olderVersion(p.version, releases, cutoff)
+  if (!older) return undefined
+  try {
+    const [before, after] = await Promise.all([holes(p, older, ask), holes(p, p.version, ask)])
+    return after.length ? undefined : before[0]
+  } catch (error) {
+    console.error(`${key(p)}: ${error.message}`)
+    return undefined
+  }
+}
+
+async function askOsv(body) {
+  const res = await fetch("https://api.osv.dev/v1/query", { method: "POST", headers: HEADERS, body: JSON.stringify(body) })
+  if (!res.ok) throw new Error(`${res.status} from osv.dev`)
+  return res.json()
+}
+
 async function get(url) {
   const res = await fetch(url, { headers: HEADERS })
   if (!res.ok) throw new Error(`${res.status} from ${url}`)
@@ -82,22 +137,29 @@ async function get(url) {
 
 async function npmTimes(name) {
   const doc = await (await get(NPM_REGISTRY + encodeURIComponent(name))).json()
-  return Object.entries(doc.time)
+  return Object.entries(doc.time).map(([v, at]) => [v, at, !doc.versions[v] || Boolean(doc.versions[v].deprecated)])
 }
 
 async function crateTimes(name) {
   const lines = (await (await get(`https://index.crates.io/${indexPath(name)}`)).text()).trim().split("\n")
-  return lines.map((line) => JSON.parse(line)).map((v) => [v.vers, v.pubtime])
+  return lines.map((line) => JSON.parse(line)).map((v) => [v.vers, v.pubtime, v.yanked])
 }
 
-/** Publish time of each package, asking once per name, `width` requests at once. */
-async function publishTimes(packages, lookup, width) {
+/**
+ * Publish time of each package, asking once per name, `width` requests at once.
+ * The answers are kept in `releases`, by `kind:name`.
+ */
+async function publishTimes(packages, lookup, width, releases) {
   const times = new Map()
   const names = [...new Set(packages.filter((p) => !p.origin).map((p) => p.name))]
   const worker = async () => {
     for (let name = names.pop(); name !== undefined; name = names.pop()) {
-      const byVersion = new Map(await lookup(name))
-      for (const p of packages.filter((q) => !q.origin && q.name === name)) times.set(key(p), byVersion.get(p.version))
+      const found = await lookup(name)
+      const byVersion = new Map(found)
+      for (const p of packages.filter((q) => !q.origin && q.name === name)) {
+        times.set(key(p), byVersion.get(p.version))
+        releases.set(`${p.kind}:${name}`, found)
+      }
     }
   }
   await Promise.all(Array.from({ length: width }, worker))
@@ -116,16 +178,24 @@ async function main(args) {
   const root = pathToFileURL(fileURLToPath(new URL("..", import.meta.url)))
   const npm = await locked(root, NPM_LOCKS, npmPackages)
   const crates = await locked(root, CARGO_LOCKS, cratePackages)
+  const releases = new Map()
   const [npmAt, cratesAt] = await Promise.all([
-    publishTimes(npm, npmTimes, 8),
+    publishTimes(npm, npmTimes, 8, releases),
     // crates.io asks to be gone over gently: one request at a time.
-    publishTimes(crates, crateTimes, 1),
+    publishTimes(crates, crateTimes, 1, releases),
   ])
   const published = new Map([...npmAt, ...cratesAt])
-  const young = tooYoung([...npm, ...crates], published, cutoff)
-  for (const p of young) console.log(`${key(p)}  ${p.at ?? "publish time unknown"}`)
-  console.log(`${npm.length} npm and ${crates.length} crate versions checked, ${young.length} published after ${new Date(cutoff).toISOString()}`)
-  return young.length ? 1 : 0
+  let young = 0
+  for (const p of tooYoung([...npm, ...crates], published, cutoff)) {
+    const fixes = await securityFix(p, releases.get(`${p.kind}:${p.name}`), cutoff, askOsv)
+    if (fixes) console.log(`${key(p)}  security fix, ${fixes}`)
+    else {
+      console.log(`${key(p)}  ${p.at ?? "publish time unknown"}`)
+      young += 1
+    }
+  }
+  console.log(`${npm.length} npm and ${crates.length} crate versions checked, ${young} published after ${new Date(cutoff).toISOString()} without reason`)
+  return young ? 1 : 0
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2))
