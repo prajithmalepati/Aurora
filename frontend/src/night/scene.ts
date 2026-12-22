@@ -1,0 +1,1003 @@
+/* The scene: where every cover, light and pane of glass is this frame. It takes plain inputs, keeps the motion, and
+   hands the renderer one description per frame. It knows nothing about React, the stores or the page. */
+import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
+import { clamp, lerp, smooth } from "./math"
+import {
+  loadCover,
+  paletteOfImage,
+  PLACEHOLDER_PALETTE,
+  rememberPalette,
+  type Palette,
+  type RGB,
+} from "./palette"
+import { rgb } from "./ink"
+import { createRoom, HERO_LAYERS, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
+import { bend } from "./shape"
+import { spring, step, type Spring } from "./spring"
+import type { Box } from "./layout"
+
+export type Mode = "full" | "calm" | "off"
+
+export interface SceneCover {
+  /** stable: the same album keeps the same id */
+  id: string
+  /** the 160 px cover, or null for a lettered sleeve */
+  thumbUrl: string | null
+  /** the 480 px cover */
+  heroUrl: string | null
+  letter: string
+  /** hue of the lettered sleeve */
+  hue: number
+}
+
+export interface SceneSong {
+  id: number
+  coverId: string
+  duration: number
+}
+
+/** Where a cover should stand, in the coordinates of the scrolling wall. */
+export interface TargetBox extends Box {
+  id: string
+}
+
+/** A box of the page that is drawn as glass. */
+export interface GlassBox {
+  key: "top" | "back" | "panel" | "bar"
+  x: number
+  y: number
+  w: number
+  h: number
+  r: number
+  frost: number
+}
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface Chrome {
+  /** height of the header: the wall scrolls under it */
+  head: number
+  /** the small cover in the player bar, from which Now Playing lifts */
+  mini: Rect
+  glass: GlassBox[]
+}
+
+/** A cover of the queue that can be pressed in Now Playing. */
+export interface QueueSpot {
+  index: number
+  x: number
+  y: number
+  size: number
+  alpha: number
+}
+
+/** What the page may want to know about a frame, to move its own elements. Write it to the DOM; never to React state. */
+export interface SceneFrame {
+  /** 0 on the wall, 1 in Now Playing */
+  lifted: number
+  flying: boolean
+  idle: boolean
+  /** the light of the current song as a CSS colour */
+  key: string
+  queue: QueueSpot[]
+  /** 0..1, how far the filter panel is open */
+  pop: number
+}
+
+export interface Pointer {
+  x: number
+  y: number
+  /** a mouse is over the wall (not over the header or a panel) */
+  overWall: boolean
+  hover: string | null
+  tilt: [number, number]
+}
+
+/** Everything the scene needs from the browser, so that tests can stand in for it. */
+export interface SceneHost {
+  now(): number
+  frame(callback: (now: number) => void): number
+  cancelFrame(id: number): void
+  later(callback: () => void, ms: number): number
+  cancelLater(id: number): void
+  createRoom(canvas: HTMLCanvasElement, tiles: number, layers: number, options: RoomOptions): Room | null
+  loadCover(url: string): Promise<CanvasImageSource>
+  /** a square canvas holding the picture, or the lettered sleeve when there is none */
+  picture(size: number, image: CanvasImageSource | null, cover: SceneCover): HTMLCanvasElement
+  palette(image: CanvasImageSource): Palette
+}
+
+function picture(size: number, image: CanvasImageSource | null, cover: SceneCover): HTMLCanvasElement {
+  const canvas = document.createElement("canvas")
+  canvas.width = canvas.height = size
+  const g = canvas.getContext("2d")!
+  if (image) {
+    g.drawImage(image, 0, 0, size, size)
+    return canvas
+  }
+  g.fillStyle = `oklch(.32 .07 ${cover.hue})`
+  g.fillRect(0, 0, size, size)
+  g.fillStyle = `oklch(.8 .1 ${cover.hue})`
+  g.font = `600 ${size * 0.46}px "Inter Variable", Inter, sans-serif`
+  g.textAlign = "center"
+  g.textBaseline = "middle"
+  g.fillText(cover.letter || "?", size / 2, size * 0.53)
+  return canvas
+}
+
+const browserHost = (): SceneHost => ({
+  now: () => performance.now(),
+  frame: (callback) => requestAnimationFrame(callback),
+  cancelFrame: (id) => cancelAnimationFrame(id),
+  later: (callback, ms) => window.setTimeout(callback, ms),
+  cancelLater: (id) => window.clearTimeout(id),
+  createRoom,
+  loadCover,
+  picture,
+  palette: paletteOfImage,
+})
+
+/** Used where there is no 3D graphics: the motion still runs, and the page shows plain covers. */
+const NO_ROOM: Room = {
+  layers: 0,
+  size: () => {},
+  draw: () => {},
+  thumb: () => {},
+  thumbsDone: () => {},
+  cover: () => {},
+  setField: () => {},
+  dispose: () => {},
+}
+
+interface Sleeve {
+  cover: SceneCover
+  /** wall layer */
+  i: number
+  /** position, size, visibility and lift, with their speeds and targets */
+  x: number
+  y: number
+  z: number
+  v: number
+  l: number
+  vx: number
+  vy: number
+  vz: number
+  vv: number
+  vl: number
+  tx: number
+  ty: number
+  tz: number
+  tv: number
+  k: number
+  palette: Palette
+}
+
+const sleeve = (cover: SceneCover, i: number): Sleeve => ({
+  cover, i, x: 0, y: 0, z: 100, v: 0, l: 0, vx: 0, vy: 0, vz: 0, vv: 0, vl: 0,
+  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE,
+})
+
+interface KeyLight {
+  p: [number, number]
+  c: RGB
+  i: number
+}
+
+interface HeroLayer {
+  n: number
+  ok: boolean
+  at: number
+}
+
+const DARK: RGB = [0, 0, 0]
+const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
+const FIELD_COLS = 24
+const FIELD_CELL = 128
+
+export interface SceneOptions {
+  covers: SceneCover[]
+  onFrame?: (frame: SceneFrame) => void
+  allowSoftware?: boolean
+  host?: SceneHost
+}
+
+export class Scene {
+  private canvas: HTMLCanvasElement
+  private host: SceneHost
+  private onFrame: (frame: SceneFrame) => void
+  private allowSoftware: boolean
+  private room: Room = NO_ROOM
+  private capacity = 0
+  private disposed = false
+
+  // covers
+  private sleeves: Sleeve[] = []
+  private byId = new Map<string, Sleeve>()
+  private placed = false
+  private tiles = new Float32Array(8)
+  private period: [number, number] = [1, 1]
+  private fieldN = 0
+  private heroes = new Map<string, HeroLayer>()
+  private waiting: Sleeve[] = []
+  private loading = 0
+  /** bumped when every picture has to be loaded again, so that late arrivals are dropped */
+  private generation = 0
+  private thumbsDirty = false
+  private nobody = sleeve({ id: "", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }, 0)
+
+  // inputs
+  private width = 1
+  private height = 1
+  private dpr = 1
+  private head = 0
+  private mini: Rect = { x: 0, y: 0, width: 48, height: 48 }
+  private glassBoxes: GlassBox[] = []
+  private scroll = 0
+  private queue: SceneSong[] = []
+  private index = 0
+  private playing = false
+  private position: () => number = () => 0
+  private levels = new Map<number, Levels | null>()
+  private calms = new Map<number, Float32Array>()
+  private mode: Mode = "full"
+  private reduced = false
+  private cursor: [number, number] = [-999, -999]
+  private hover: Sleeve | null = null
+  private hoverIn = false
+  private press: Sleeve | null = null
+  private tilt: [number, number] = [0, 0]
+
+  // motion
+  private now = spring(0, 0.78)
+  private house = spring(0.6, 0.5)
+  private torch = spring(0, 0.3)
+  private dark = spring(0, 1.1)
+  private slide = spring(0, 0.55)
+  private show = spring(1, 0.6)
+  private power = spring(0, 0.5)
+  private fade = spring(1, 0.7)
+  private pop = spring(0, 0.22)
+  private keys: [KeyLight, KeyLight] = [
+    { p: [0, 0], c: DARK, i: 0 },
+    { p: [0, 0], c: DARK, i: 0 },
+  ]
+  private cueId: number | null = null
+  private ring = -1
+  private ringP: [number, number] = [0, 0]
+  private bass = 0
+  private mid = 0
+  private treb = 0
+  private loud = 0
+  private pal: RGB[] = PLACEHOLDER_PALETTE.pal
+  private q = 1
+  private slowN = 0
+  private tickN = 0
+  private envWindow = new Uint8Array(64)
+  private t = 0
+  private fly = 0
+  private last = 0
+  private idleAt = 0
+  private awake = 0
+  private still = false
+  private odd = false
+  private raf = 0
+  private slow = 0
+  private lv: Levels4 = [0, 0, 0, 0]
+
+  constructor(canvas: HTMLCanvasElement, options: SceneOptions) {
+    this.canvas = canvas
+    this.host = options.host ?? browserHost()
+    this.onFrame = options.onFrame ?? (() => {})
+    this.allowSoftware = options.allowSoftware ?? false
+    this.idleAt = this.host.now() // whoever opened the page is here
+    this.setCovers(options.covers)
+  }
+
+  /** false where the covers have to be shown as plain pictures */
+  get gpu(): boolean {
+    return this.room !== NO_ROOM
+  }
+
+  // ---------- inputs ----------
+
+  setCovers(covers: SceneCover[]): void {
+    const old = this.byId
+    this.sleeves = covers.map((cover, i) => {
+      const was = old.get(cover.id)
+      return was ? Object.assign(was, { cover, i }) : sleeve(cover, i)
+    })
+    this.byId = new Map(this.sleeves.map((e) => [e.cover.id, e]))
+    if (this.hover && !this.byId.has(this.hover.cover.id)) this.hover = null
+    this.press = null
+    if (covers.length > this.capacity) this.makeRoom(covers.length)
+    this.makeField()
+    this.loadAll()
+    this.wake()
+  }
+
+  /** Where each cover of the mix goes. A cover without a box leaves the wall. */
+  setBoxes(boxes: TargetBox[]): void {
+    for (const e of this.sleeves) e.tv = 0
+    for (const box of boxes) {
+      const e = this.byId.get(box.id)
+      if (!e) continue
+      e.tx = box.x
+      e.ty = box.y
+      e.tz = box.size
+      if (e.v < 0.02) {
+        e.x = e.tx
+        e.y = e.ty
+        e.z = e.tz
+      }
+      e.tv = 1
+      const d = Math.hypot(e.tx - this.width / 2, e.ty - this.scroll - this.height / 2) / this.height
+      e.k = (2 * Math.PI) / (0.42 + Math.min(d, 1.4) * 0.22)
+    }
+    // the first wall is simply there; later ones move
+    if (!this.placed && boxes.length) {
+      this.placed = true
+      for (const e of this.sleeves) e.v = e.tv
+    }
+    this.wake()
+  }
+
+  setViewport(width: number, height: number, dpr: number): void {
+    this.width = width
+    this.height = height
+    this.dpr = dpr
+    this.wake()
+  }
+
+  setChrome(chrome: Chrome): void {
+    this.head = chrome.head
+    this.mini = chrome.mini
+    this.glassBoxes = chrome.glass
+    this.wake()
+  }
+
+  setScroll(y: number): void {
+    this.scroll = y
+    this.touch()
+  }
+
+  /** The queue and the song in it that is current. */
+  setSong(queue: SceneSong[], index: number): void {
+    const changed = queue[index]?.id !== this.queue[this.index]?.id
+    this.queue = queue
+    this.index = index
+    this.slide.t = index
+    if (changed) {
+      // the first song is already in its place, and lights up without a ripple
+      const first = this.cueId === null
+      if (first) this.slide.v = index
+      this.ignite()
+      if (first) this.ring = -1
+    }
+    this.wake()
+  }
+
+  setPlaying(playing: boolean): void {
+    if (playing === this.playing) return
+    this.playing = playing
+    if (playing) this.ignite()
+    this.wake()
+  }
+
+  /** How far into the current song we are, in seconds. Asked every frame. */
+  setPosition(position: () => number): void {
+    this.position = position
+    this.wake()
+  }
+
+  setLevels(songId: number, levels: Levels | null): void {
+    this.levels.delete(songId)
+    this.levels.set(songId, levels)
+    this.calms.delete(songId)
+    if (this.levels.size > 12) {
+      const oldest = this.levels.keys().next().value as number
+      this.levels.delete(oldest)
+      this.calms.delete(oldest)
+    }
+    this.wake()
+  }
+
+  setMode(mode: Mode): void {
+    this.mode = mode
+    this.wake()
+  }
+
+  setReducedMotion(reduced: boolean): void {
+    this.reduced = reduced
+    this.wake()
+  }
+
+  /** Open or close Now Playing. */
+  lift(on: boolean): void {
+    this.now.t = on ? 1 : 0
+    this.hover = null
+    this.touch()
+  }
+
+  setPanel(open: boolean): void {
+    if (open && (!this.pop.t || this.pop.v < 0.5)) this.pop.v = Math.min(this.pop.v, 0.4)
+    this.pop.t = open ? 1 : 0
+    this.touch()
+  }
+
+  setPointer({ x, y, overWall, hover, tilt }: Pointer): void {
+    this.cursor = [x, y]
+    this.hoverIn = overWall
+    this.hover = (hover !== null && this.byId.get(hover)) || null
+    if (this.hover) this.tilt = tilt
+    this.touch()
+  }
+
+  setPress(id: string | null): void {
+    this.press = (id !== null && this.byId.get(id)) || null
+    this.wake()
+  }
+
+  // ---------- life ----------
+
+  /** Something may have changed: draw again. */
+  wake(): void {
+    if (this.disposed) return
+    this.awake = this.host.now()
+    if (!this.raf) {
+      this.last = this.host.now()
+      this.schedule()
+    }
+  }
+
+  /** Someone is here: put the idle clock back. */
+  touch(): void {
+    this.idleAt = this.host.now()
+    this.wake()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.generation++
+    if (this.raf) this.host.cancelFrame(this.raf)
+    this.host.cancelLater(this.slow)
+    this.raf = 0
+    this.room.dispose()
+    this.room = NO_ROOM
+    this.waiting = []
+  }
+
+  private schedule(): void {
+    this.raf = this.host.frame((now) => this.frame(now))
+  }
+
+  private makeRoom(count: number): void {
+    this.room.dispose()
+    this.capacity = count
+    this.tiles = new Float32Array(count * 8)
+    this.heroes.clear()
+    const options: RoomOptions = {
+      allowSoftware: this.allowSoftware,
+      onRestore: () => {
+        this.heroes.clear()
+        this.loadAll()
+        this.wake()
+      },
+    }
+    try {
+      this.room = this.host.createRoom(this.canvas, count, count, options) ?? NO_ROOM
+    } catch (error) {
+      console.warn("night: no 3D scene", error)
+      this.room = NO_ROOM
+    }
+  }
+
+  // ---------- pictures ----------
+
+  private loadAll(): void {
+    this.generation++
+    this.loading = 0
+    this.waiting = [...this.sleeves]
+    this.loadMore()
+  }
+
+  private loadMore(): void {
+    while (this.loading < 8 && this.waiting.length) void this.load(this.waiting.shift()!)
+  }
+
+  private async load(e: Sleeve): Promise<void> {
+    const generation = this.generation
+    this.loading++
+    const url = e.cover.thumbUrl
+    let thumb: HTMLCanvasElement | null = null
+    let palette: Palette | null = null
+    if (url) {
+      try {
+        const image = await this.host.loadCover(url)
+        thumb = this.host.picture(144, image, e.cover)
+        palette = this.host.palette(thumb)
+        rememberPalette(url, Promise.resolve(palette))
+      } catch {
+        thumb = null // unreadable: a lettered sleeve
+      }
+    }
+    if (generation !== this.generation) return
+    thumb ??= this.host.picture(144, null, e.cover)
+    e.palette = palette ?? this.host.palette(thumb)
+    if (this.gpu) {
+      this.room.thumb(e.i, thumb)
+      this.thumbsDirty = true
+    }
+    this.loading--
+    this.loadMore()
+    this.wake()
+  }
+
+  /** The Now Playing layer of a cover, or -1 while its picture is on the way. */
+  private hero(e: Sleeve): number {
+    const id = e.cover.id
+    const held = this.heroes.get(id)
+    if (held) {
+      held.at = this.host.now()
+      return held.ok ? held.n : -1
+    }
+    let n = this.heroes.size
+    if (n >= HERO_LAYERS) {
+      const [old, layer] = [...this.heroes].sort((a, b) => a[1].at - b[1].at)[0]
+      this.heroes.delete(old)
+      n = layer.n
+    }
+    const layer: HeroLayer = { n, ok: false, at: this.host.now() }
+    this.heroes.set(id, layer)
+    void this.loadHero(e, layer)
+    return -1
+  }
+
+  private async loadHero(e: Sleeve, layer: HeroLayer): Promise<void> {
+    let image: CanvasImageSource | null = null
+    if (e.cover.heroUrl) image = await this.host.loadCover(e.cover.heroUrl).catch(() => null)
+    // the layer may have gone to another cover in the meantime
+    if (this.heroes.get(e.cover.id) !== layer) return
+    this.room.cover(layer.n, this.host.picture(440, image, e.cover))
+    layer.ok = true
+    this.wake()
+  }
+
+  /** The covers lying on the ground in Now Playing. */
+  private makeField(): void {
+    const count = Math.min(this.sleeves.length, this.room.layers)
+    if (!count) {
+      this.fieldN = 0
+      return
+    }
+    const n = Math.ceil(count / FIELD_COLS) * FIELD_COLS
+    const data = new Float32Array(n * 8)
+    const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => ((a * 7919) % 313) - ((b * 7919) % 313))
+    for (let i = 0; i < n; i++) {
+      data.set(
+        [(i % FIELD_COLS) * FIELD_CELL, Math.floor(i / FIELD_COLS) * FIELD_CELL, FIELD_CELL - 11, 0, 1, order[i % count], 0, ((i * 37) % 100) / 100],
+        i * 8,
+      )
+    }
+    this.fieldN = n
+    this.period = [FIELD_COLS * FIELD_CELL, (n / FIELD_COLS) * FIELD_CELL]
+    this.room.setField(data, n)
+  }
+
+  // ---------- the light ----------
+
+  private sleeveAt(i: number): Sleeve {
+    const song = this.queue[i]
+    return (song && this.byId.get(song.coverId)) || this.nobody
+  }
+
+  /** where a song's light stands: on its cover, or by the player when the cover is off the wall */
+  private spot(e: Sleeve): [number, number] {
+    const on =
+      e.tv > 0.5 && e.ty + e.tz > this.scroll + this.head - 30 && e.ty < this.scroll + this.height - 40
+    return on ? [e.tx + e.tz / 2, e.ty + e.tz / 2] : [this.mini.x + 24, this.scroll + this.height - 52]
+  }
+
+  private ignite(): void {
+    const song = this.queue[this.index]
+    if (!song) return
+    const e = this.sleeveAt(this.index)
+    const a = this.keys[1]
+    if (this.cueId !== song.id) {
+      this.keys = [{ ...a }, { p: this.spot(e), c: e.palette.c1, i: 0 }]
+      this.fade.v = 0
+      this.fade.t = 1
+      this.fade.s = 0
+      this.cueId = song.id
+    }
+    this.slide.t = this.index
+    if (this.mode !== "off" && this.mode !== "calm" && !this.reduced && this.now.t < 0.5) {
+      this.ring = 0
+      this.ringP = this.spot(e)
+    }
+    this.wake()
+  }
+
+  private calmOf(song: SceneSong): Float32Array {
+    let c = this.calms.get(song.id)
+    if (!c) {
+      c = calm(this.levels.get(song.id) ?? null, song.duration)
+      this.calms.set(song.id, c)
+    }
+    return c
+  }
+
+  // ---------- one frame ----------
+
+  private frame(now: number): void {
+    this.raf = 0
+    if (this.disposed) return
+    // nothing is moving but the light: half the frames look the same and cost half as much
+    const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
+    if (quiet && (this.odd = !this.odd)) {
+      this.schedule()
+      return
+    }
+    const gap = (now - this.last) / 1000 || 0.016
+    const dt = Math.min(0.05, gap)
+    this.last = now
+    // a slow machine gets a smaller picture, not a slower one
+    if (!quiet && gap < 0.2) {
+      this.slowN = clamp(this.slowN + (gap > 0.0225 ? 1 : -1), 0, 45)
+      if (this.slowN === 45 && this.q > 0.6) {
+        this.q -= 0.2
+        this.slowN = 0
+      }
+    }
+    const off = this.mode === "off"
+    const still = this.mode === "calm" || off || this.reduced
+    const calmed = this.mode === "calm" || this.reduced
+    const pos = this.position()
+    if (this.playing) {
+      this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
+      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * this.now.v
+    }
+    this.listen(dt, pos, still)
+    const idle = this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
+    let moving = this.advance(dt, idle)
+    const current = this.sleeveAt(this.index)
+    const [count, coversMoving] = this.moveCovers(dt, current)
+    moving = coversMoving || moving
+    moving = this.draw(dt, pos, current, count, still, idle) || moving
+    this.still = !moving
+
+    if ((this.playing && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
+    else if (this.playing) {
+      this.host.cancelLater(this.slow)
+      this.slow = this.host.later(() => {
+        if (this.raf || this.disposed) return
+        this.last = this.host.now() - 16
+        this.schedule()
+      }, 250)
+    }
+  }
+
+  private listen(dt: number, pos: number, still: boolean): void {
+    const song = this.queue[this.index]
+    const e = levelsAt((song && this.levels.get(song.id)) || null, pos, this.lv)
+    const on = this.playing ? 1 : 0
+    const at = (v: number, t: number, up: number, down: number) =>
+      v + (t - v) * (1 - Math.exp(-dt / (t > v ? up : down)))
+    this.bass = at(this.bass, still ? 0 : e[0] * e[0] * on, 0.03, 0.26)
+    this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
+    this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
+    this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.35, 0.9)
+  }
+
+  /** Move every spring. Returns whether any is still moving. */
+  private advance(dt: number, idle: boolean): boolean {
+    const off = this.mode === "off"
+    this.dark.t = idle ? 0.7 : 0
+    this.power.t = this.playing ? 1 : 0
+    this.house.t = this.playing ? 0.5 : 0.62
+    this.show.t = off ? 0 : 1
+    this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop]
+    let moving = false
+    for (const p of springs) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop)) {
+        p.v = p.t
+        p.s = 0
+        continue
+      }
+      for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    }
+    return moving
+  }
+
+  /** Move the covers and write the tiles to draw. */
+  private moveCovers(dt: number, current: Sleeve): [count: number, moving: boolean] {
+    const snap = this.mode === "off" || this.reduced
+    let n = 0
+    let moving = false
+    const top = this.scroll - 80
+    const bottom = this.scroll + this.height + 80
+    for (const e of this.sleeves) {
+      const w = e.k
+      const c = 2 * w
+      if (snap) {
+        e.x = e.tx
+        e.y = e.ty
+        e.z = e.tz
+        e.v = e.tv
+        e.vx = e.vy = e.vz = e.vv = 0
+      } else {
+        for (let i = 0; i < 2; i++) {
+          const h = dt / 2
+          if (e.tv) {
+            e.vx += (w * w * (e.tx - e.x) - c * e.vx) * h
+            e.x += e.vx * h
+            e.vy += (w * w * (e.ty - e.y) - c * e.vy) * h
+            e.y += e.vy * h
+            e.vz += (w * w * (e.tz - e.z) - c * e.vz) * h
+            e.z += e.vz * h
+          }
+          e.vv += (190 * (e.tv - e.v) - 27.6 * e.vv) * h
+          e.v += e.vv * h
+          const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
+          e.vl += (420 * (lift - e.l) - 30 * e.vl) * h
+          e.l += e.vl * h
+        }
+      }
+      if (
+        (Math.abs(e.x - e.tx) + Math.abs(e.y - e.ty) + Math.abs(e.z - e.tz) > 0.2 && e.tv) ||
+        Math.abs(e.v - e.tv) > 0.003 ||
+        Math.abs(e.l) > 0.003
+      ) {
+        moving = true
+      }
+      if (e.v < 0.01 || e === this.hover || e === current || e.i >= this.room.layers) continue
+      if (e.y + e.z < top || e.y > bottom) continue
+      this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, 0, ((e.i * 37) % 100) / 100], n++ * 8)
+    }
+    // the current cover and the one under the pointer are drawn last, on top
+    for (const e of new Set([current, this.hover])) {
+      if (e && e.v > 0.01 && e.i < this.room.layers) {
+        const glow = e === current ? 0.35 + 0.65 * this.power.v : 0
+        this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), e.i, glow, 0.5], n++ * 8)
+      }
+    }
+    return [n, moving]
+  }
+
+  /** the covers that stand on the ground: this song, what came before, what comes next */
+  private standing(np: number, still: boolean): { sprites: Sprite[]; queue: QueueSpot[] } {
+    const sprites: Sprite[] = []
+    const queue: QueueSpot[] = []
+    if (np <= 0.015) return { sprites, queue }
+    const W = this.width
+    const H = this.height
+    const F = W * 0.97
+    const foot = 2250
+    const big = Math.min(H * 0.43, W * 0.32)
+    const S0 = (big * foot) / F
+    const bar = this.mini
+    const project = (x: number, y: number, z: number) => {
+      const qy = y + 60
+      const qz = z - 262
+      const s = Math.sin(1.602)
+      const c = Math.cos(1.602)
+      const zc = qy * s - qz * c
+      return [W / 2 + (x * F) / zc, H / 2 - ((qy * c + qz * s) * F) / zc, zc]
+    }
+    for (let d = 5; d >= -3; d--) {
+      const i = this.index + d
+      if (i < 0 || i >= this.queue.length) continue
+      const q = i - this.slide.v
+      if (q < -2.6 || q > 5.4) continue
+      const e = this.sleeveAt(i)
+      const a = Math.abs(q)
+      const z = foot * (1 + 0.42 * Math.pow(a, 0.9))
+      const X = (Math.sign(q) * W * 0.285 * Math.pow(a, a < 1 ? 1 : 0.55) * z) / F
+      const g = project(X, z - 60, 0)
+      const s = ((S0 * F) / g[2]) * (1 - 0.16 * Math.min(1, a))
+      if (e === this.nobody) continue
+      const layer = this.hero(e)
+      if (layer < 0) continue
+      const rise =
+        d === 0 ? 1 : smooth(0.45 + Math.min(4, Math.abs(d)) * 0.07, 0.85 + Math.min(4, Math.abs(d)) * 0.035, np)
+      let x = g[0]
+      let y = g[1] - s / 2
+      let size = s
+      let alpha = rise * (1 - smooth(4.2, 5.2, q)) * (1 - smooth(1.8, 2.6, -q))
+      if (d === 0) {
+        const t = smooth(0, 0.82, np)
+        x = lerp(bar.x + bar.width / 2, x, t)
+        y = lerp(bar.y + bar.height / 2, y, t) - Math.sin(t * Math.PI) * 40
+        size = lerp(bar.width, size, t)
+        alpha = 1
+      } else {
+        y += (1 - rise) * s * 0.35
+      }
+      const f = 1 - Math.min(1, a)
+      size *= 1 + f * this.bass * 0.012 * (still ? 0 : 1)
+      sprites.push({
+        x,
+        y,
+        s: size,
+        a: alpha,
+        l: lerp(0.2 + this.loud * 0.16, 0.96, f),
+        layer,
+        refl: smooth(0.7, 1, np) * lerp(0.08, 0.2, f),
+        glow: f * (0.75 + this.loud * 0.5 + this.bass * 0.5) * this.show.v * smooth(0.3, 1, np),
+        tint: e.palette.c1,
+        z: a,
+      })
+      queue.push({ index: i, x, y, size, alpha })
+    }
+    sprites.sort((a, b) => b.z - a.z)
+    return { sprites, queue: np > 0.9 ? queue : [] }
+  }
+
+  private glass(np: number): GlassPane[] {
+    const v = clamp(this.pop.v)
+    const out: GlassPane[] = []
+    for (const g of this.glassBoxes) {
+      if (!g.w) continue
+      const a =
+        g.key === "top"
+          ? 1 - smooth(0, 0.3, np)
+          : g.key === "back"
+            ? smooth(0.45, 0.9, np)
+            : g.key === "panel"
+              ? v * (1 - smooth(0, 0.3, np))
+              : 1
+      if (a > 0.01) {
+        out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { height: g.h }), frost: g.frost, a })
+      }
+    }
+    return out
+  }
+
+  /** Light and camera, then one call to the renderer. Returns whether the light is still changing. */
+  private draw(
+    dt: number,
+    pos: number,
+    current: Sleeve,
+    count: number,
+    still: boolean,
+    idle: boolean,
+  ): boolean {
+    const W = this.width
+    const H = this.height
+    const np = clamp(this.now.v, 0, 1.02)
+    const [k0, k1] = this.keys
+    const song = this.queue[this.index]
+    const onWall = current.tv && current.v > 0.3
+    const want = this.spot(current)
+    const glide = 1 - Math.exp(-dt / 0.12)
+    if (onWall && want[0] !== this.mini.x + 24) k1.p = [current.x + current.z / 2, current.y + current.z / 2]
+    else k1.p = [lerp(k1.p[0], want[0], glide), lerp(k1.p[1], want[1], glide)]
+    // the cover may have been read after its light was lit
+    if (song) k1.c = current.palette.c1
+    k1.i = song ? this.fade.v : 0
+    k0.i = Math.max(0, 1 - this.fade.v) * (k0.c[0] + k0.c[1] + k0.c[2] ? 1 : 0)
+    const tint = mix3(k0.i ? k0.c : k1.c, k1.c, clamp(this.fade.v))
+
+    let moving = false
+    const ease = 1 - Math.exp(-dt / 0.45)
+    this.pal = this.pal.map((c, i) => mix3(c, current.palette.pal[i], ease))
+    const far = (c: RGB, i: number) => {
+      const to = current.palette.pal[i]
+      return Math.abs(c[0] - to[0]) + Math.abs(c[1] - to[1]) + Math.abs(c[2] - to[2]) > 0.01
+    }
+    if (this.pal.some(far)) moving = true
+    if (this.ring >= 0) {
+      this.ring += dt
+      if (this.ring > 1.5) this.ring = -1
+      moving = true
+    }
+    const amp = (0.3 + this.loud * 0.34 + this.bass * 0.95) * lerp(0.35, 1, this.power.v) * this.show.v
+
+    // camera
+    const F = W * 0.97
+    const th = np * 1.602
+    const height = lerp(F, 262, smooth(0, 1, np))
+    const C = [0, -np * 60, height]
+    const O: [number, number] = [W / 2, this.scroll + H / 2]
+    const keyP = [k0.p, k1.p].map((p) => [p[0], p[1]])
+    const foot = 2250
+    if (np > 0.02) {
+      const g = smooth(0.1, 0.8, np)
+      for (const p of keyP) {
+        p[0] = lerp(p[0], O[0], g)
+        p[1] = lerp(p[1], O[1] - foot + 60, g)
+      }
+    }
+    const copies: [number, number][] = []
+    if (np > 0.1 && this.fieldN) {
+      const [px, py] = this.period
+      const drift = this.fly % py
+      for (let y = -1; y < 7; y++) {
+        for (let x = -1; x < 2; x++) copies.push([O[0] - px / 2 + x * px, O[1] - (y + 1) * py + drift])
+      }
+    }
+
+    const { sprites, queue } = this.standing(np, still)
+    if (np > 0.01) {
+      const c = song ? this.calmOf(song) : null
+      for (let i = 0; i < 64; i++) {
+        const heard = still || !c ? 0.55 : calmAt(c, pos + (i / 63 - 0.5) * 16)
+        this.envWindow[i] = 255 * lerp(0.35, heard, this.power.v)
+      }
+    }
+    const dk = this.dark.v
+    const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, np)
+    const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v)
+    const lum = lerp(0.35, 1, this.power.v) * this.show.v
+    const hz = this.pal[0].map(
+      (v, i) =>
+        (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
+          (0.075 + 0.045 * this.loud) *
+          lum *
+          smooth(0.3, 0.9, np) +
+        0.006,
+    )
+
+    this.room.size(W, H, Math.round(Math.min(this.dpr || 1, 1.5) * this.q * 20) / 20)
+    if (this.thumbsDirty) {
+      this.room.thumbsDone()
+      this.thumbsDirty = false
+    }
+    this.room.draw({
+      u: {
+        uT: this.t,
+        uAmb: amb,
+        uAur: Math.max(0, aur * lerp(0, 1, this.show.v)),
+        uTorch: this.torch.v * (1 - np),
+        uBass: this.bass,
+        uLoud: this.loud,
+        uRing: this.ring,
+        uR: lerp(lerp(215, 330, dk), 760, np),
+        uCur: [this.cursor[0], this.cursor[1] + this.scroll],
+        uRingP: this.ringP,
+        uKeyP: [...keyP[0], ...keyP[1]],
+        uKeyC: [...k0.c, ...k1.c],
+        uPal: this.pal.flat(),
+        uHor: hz,
+        uKeyI: [k0.i * amp * lerp(0.95, 0.72, np), k1.i * amp * lerp(0.95, 0.72, np)],
+        uC: C,
+        uTh: th,
+        uF: F,
+        uO: O,
+        uNP: np,
+        uStars: 0.8,
+      },
+      sky: !(this.tickN++ & 1),
+      env: this.envWindow,
+      tiles: this.tiles,
+      count,
+      tilt: this.tilt,
+      beat: still ? 0 : this.bass,
+      wallFade: 1 - smooth(0.12, 0.62, np),
+      fieldFade: smooth(0.2, 0.72, np),
+      copies,
+      sprites,
+      glass: this.glass(np),
+      hor: H / 2 + (F * Math.cos(1.602)) / Math.sin(1.602),
+      head: this.head,
+      bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, np)) * this.show.v,
+      thr: lerp(0.4, 0.24, Math.max(np, dk * 0.55)),
+      tint,
+    })
+
+    this.onFrame({
+      lifted: np,
+      flying: np > 0.02,
+      idle,
+      key: rgb(tint),
+      queue,
+      pop: clamp(this.pop.v),
+    })
+    return moving
+  }
+}
