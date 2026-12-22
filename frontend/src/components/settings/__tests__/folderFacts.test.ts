@@ -18,7 +18,7 @@ describe("what a watched folder says about itself", () => {
   })
 
   it("claims nothing about songs or being gone with an older server", () => {
-    const { exists: _e, song_count: _c, ...old } = folder
+    const old = { ...folder, exists: undefined, song_count: undefined }
     expect(folderFacts(old, now)).toEqual({ gone: false, songs: undefined, looked: "3 hours ago" })
   })
 
