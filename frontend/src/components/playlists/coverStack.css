@@ -9,6 +9,7 @@
 /* standing one behind the other, as on the playlist's page */
 .cover-stack > span {
   grid-area: 1 / 1;
+  position: relative;
   overflow: hidden;
   width: 32px;
   height: 32px;
@@ -23,13 +24,20 @@
   margin-left: 14px;
   width: 25px;
   height: 25px;
-  filter: brightness(0.62);
+  --shade: 0.4;
 }
 .cover-stack > span:nth-child(3) {
   margin-left: 26px;
   width: 20px;
   height: 20px;
-  filter: brightness(0.42);
+  --shade: 0.6;
+}
+/* shade is a layer, not a filter: Firefox works a filter out again for every picture of the sky behind it */
+.cover-stack > span:nth-child(n + 2)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(6 8 14 / var(--shade));
 }
 .cover-stack img,
 .cover-stack .night-sleeve {
