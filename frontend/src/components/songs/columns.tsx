@@ -32,7 +32,6 @@ export interface CellCtx {
   onEditTags: () => void
   onEditSong: () => void
   onPlayNext?: () => void
-  onAddToPlaylist?: () => void
   onTrim?: () => void
   onRemoveFromPlaylist?: () => void
 }

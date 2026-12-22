@@ -678,7 +678,64 @@ async function panelRoom({ page, lib }) {
   await page.setViewportSize(before)
 }
 
+/** The song menu acts on what was right-clicked: the selection only when the click was on it. */
+async function menuTargets({ page }) {
+  const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.file_path).slice(0, 3)
+  const [a, b, c] = songs.map((s) => s.id)
+  const main = page.locator("[data-scroll-main]")
+  const row = (i) => main.locator("tbody tr").filter({ hasText: songs[i].title }).first()
+  const open = async () => {
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await row(2).waitFor()
+  }
+  const select = async () => {
+    for (const i of [0, 1]) await row(i).click({ modifiers: ["Control"] })
+  }
+  const added = async (name, at) => {
+    const { data: list } = await apiCall("POST", "/playlists", { name })
+    await open()
+    if (at.selected) await select()
+    await row(at.click).click({ button: "right" })
+    await page.getByRole("button", { name: "Add to Playlist" }).click()
+    await page.getByRole("dialog").getByRole("button", { name }).click()
+    await page.getByRole("dialog").waitFor({ state: "hidden" })
+    const ids = (await apiCall("GET", `/playlists/${list.id}`)).data.songs.map((s) => s.id).sort((x, y) => x - y)
+    return { ids: ids.join(), still: await main.getByRole("checkbox", { checked: true }).count() }
+  }
+  const run = Date.now()
+  const lone = await added(`e2e menu lone ${run}`, { click: 2 })
+  check("song menu: Add to Playlist takes the right-clicked song", lone.ids === `${c}`, `[${lone.ids}]`)
+  const inside = await added(`e2e menu inside ${run}`, { selected: true, click: 1 })
+  check("song menu: on the selection it takes the selection", inside.ids === [a, b].sort((x, y) => x - y).join(), `[${inside.ids}]`)
+  const outside = await added(`e2e menu outside ${run}`, { selected: true, click: 2 })
+  check("song menu: outside the selection it takes that song only", outside.ids === `${c}`, `[${outside.ids}]`)
+  check("song menu: and the selection stays", outside.still === 2, `${outside.still} still selected`)
+
+  const tag = `e2emenu${run}`
+  const tagged = async () => (await apiCall("GET", "/songs?limit=1000")).data
+    .filter((s) => s.tags.includes(tag)).map((s) => s.id).sort((x, y) => x - y).join()
+  await open()
+  await select()
+  await row(2).click({ button: "right" })
+  await page.getByPlaceholder("Type and press Enter…").fill(tag)
+  await page.keyboard.press("Enter")
+  await sleep(800)
+  check("song menu: Add Tag outside the selection tags that song only", (await tagged()) === `${c}`, `[${await tagged()}]`)
+
+  await open()
+  await row(0).click({ button: "right" })
+  await page.getByRole("button", { name: "Edit Tags" }).click()
+  const editor = page.getByRole("dialog")
+  await editor.getByPlaceholder("Type and press Enter...").fill(tag)
+  await page.keyboard.press("Enter")
+  const shown = await editor.locator("span.chip").filter({ hasText: tag }).waitFor({ timeout: 4000 }).then(() => true, () => false)
+  check("song menu: Edit Tags shows the tag just added", shown)
+  await page.keyboard.press("Escape")
+}
+
 const SCENARIOS = {
+  "song-menu": menuTargets,
   "panel-room": panelRoom,
   "whole-list": wholeList,
   "shortcuts": shortcuts,

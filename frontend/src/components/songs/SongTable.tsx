@@ -382,7 +382,7 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
             Add to playlist
           </DialogTitle>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            {songIds.length} song{songIds.length === 1 ? "" : "s"} selected
+            {songIds.length} song{songIds.length === 1 ? "" : "s"}
           </p>
         </DialogHeader>
 
@@ -620,6 +620,8 @@ export function SongTable({
   // Bulk dialog state
   const [bulkTagDialogOpen, setBulkTagDialogOpen] = useState(false)
   const [addToPlaylistDialogOpen, setAddToPlaylistDialogOpen] = useState(false)
+  // what was right-clicked, kept for the dialog after the menu has closed
+  const [playlistTargets, setPlaylistTargets] = useState<number[]>([])
   // Single-song edit dialog state (for right-click Edit Song / Edit Tags)
   const [contextEditSong, setContextEditSong] = useState<Song | null>(null)
   const [contextTagSong, setContextTagSong] = useState<Song | null>(null)
@@ -717,6 +719,15 @@ export function SongTable({
     setContextTagSearch("")
   }, [])
 
+  /** After an action on `ids`: a selection it was about is done with, any other stays. */
+  const releaseSelection = useCallback((ids: number[]) => {
+    setSelectedIds((prev) => {
+      if (!ids.some((id) => prev.has(id))) return prev
+      lastSelectedIndexRef.current = null
+      return new Set()
+    })
+  }, [])
+
   // Context menu actions (operate on contextTargets)
   const ctxPlayNow = useCallback(() => {
     const targets = contextTargets.filter(isPlayable)
@@ -749,9 +760,8 @@ export function SongTable({
       try { await deleteSong(s.id) } catch { toast.error(`Failed to delete "${s.title}"`) }
     }
     if (targets.length > 0) toast.success(`${targets.length} song${targets.length === 1 ? "" : "s"} deleted`)
-    setSelectedIds(new Set())
-    lastSelectedIndexRef.current = null
-  }, [contextTargets, closeContextMenu, deleteSong])
+    releaseSelection(targets.map((s) => s.id))
+  }, [contextTargets, closeContextMenu, deleteSong, releaseSelection])
 
   const ctxAddTag = useCallback(async (tagName: string) => {
     const trimmed = tagName.trim().toLowerCase()
@@ -1103,7 +1113,6 @@ export function SongTable({
                     onContextMenu={(e) => handleContextMenuEvent(e, song, virtualRow.index)}
                     selectMode={selectMode}
                     onPlayNext={() => usePlayerStore.getState().playNext(song)}
-                    onAddToPlaylist={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
                     onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
                     onTrim={onTrim ? () => onTrim(song.id) : undefined}
                     isDraggable={isDraggable}
@@ -1175,8 +1184,8 @@ export function SongTable({
       <AddToPlaylistDialog
         open={addToPlaylistDialogOpen}
         onOpenChange={setAddToPlaylistDialogOpen}
-        songIds={selectedIdsArray}
-        onComplete={() => { setSelectedIds(new Set()); lastSelectedIndexRef.current = null }}
+        songIds={playlistTargets}
+        onComplete={() => releaseSelection(playlistTargets)}
       />
 
       {/* ── Selection-aware context menu (lifted from SongRow) ── */}
@@ -1233,7 +1242,11 @@ export function SongTable({
             {/* Add to Playlist */}
             <button
               className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
+              onClick={() => {
+                setPlaylistTargets(contextTargets.map((s) => s.id))
+                closeContextMenu()
+                setAddToPlaylistDialogOpen(true)
+              }}
             >
               <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
               Add to Playlist
@@ -1349,7 +1362,8 @@ export function SongTable({
         <TagEditor
           songId={contextTagSong.id}
           songTitle={contextTagSong.title}
-          currentTags={contextTagSong.tags}
+          // the list's own copy, which gets the new tags
+          currentTags={songs.find((s) => s.id === contextTagSong.id)?.tags ?? contextTagSong.tags}
           open={true}
           onOpenChange={(open) => { if (!open) setContextTagSong(null) }}
         />
