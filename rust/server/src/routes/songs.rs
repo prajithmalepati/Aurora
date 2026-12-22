@@ -1,17 +1,23 @@
 //! Songs router — ported from backend/app/routers/songs.py.
 
+use aurora_core::scanner::levels::{extract_levels, HZ};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use chrono::{DateTime, Utc};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::Value;
 use std::io::SeekFrom;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
 
 use crate::AppState;
@@ -314,6 +320,42 @@ fn etag_and_lm(metadata: &std::fs::Metadata) -> (String, String) {
     (etag, last_modified)
 }
 
+fn internal_error(e: impl ToString) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({"detail": e.to_string()})),
+    )
+        .into_response()
+}
+
+/// The song's local audio file and its metadata, or the 404 to send back.
+#[allow(clippy::result_large_err)]
+async fn song_audio_file(
+    state: &AppState,
+    song_id: i64,
+) -> Result<(PathBuf, std::fs::Metadata), Response> {
+    let conn = state.conn.lock().await;
+    let file_path = match aurora_core::db::queries::get_song_file_path(&conn, song_id) {
+        Ok(Some(Some(path))) => path,
+        Ok(Some(None)) => return Err(envelope::not_found("No audio file available").into_response()),
+        Ok(None) => return Err(envelope::not_found("Song not found").into_response()),
+        Err(e) => return Err(internal_error(e)),
+    };
+    drop(conn);
+
+    // Serve only a canonical regular file with an audio extension; this keeps a
+    // stored path (or a symlink) from exposing arbitrary files.
+    let canon = match tokio::fs::canonicalize(&file_path).await {
+        Ok(c) if has_audio_extension(&c) => c,
+        _ => return Err(envelope::not_found("Audio file not found on disk").into_response()),
+    };
+    let metadata = match tokio::fs::metadata(&canon).await {
+        Ok(m) if m.is_file() => m,
+        _ => return Err(envelope::not_found("Audio file not found on disk").into_response()),
+    };
+    Ok((canon, metadata))
+}
+
 /// GET /api/songs/{song_id}/stream — stream audio file with HTTP-range support.
 ///
 /// - No Range header → 200 full body with Content-Type, Content-Length, Accept-Ranges
@@ -326,32 +368,11 @@ pub async fn stream_song(
     Path(song_id): Path<i64>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    let file_path = match aurora_core::db::queries::get_song_file_path(&conn, song_id) {
-        Ok(Some(Some(path))) => path,
-        Ok(Some(None)) => return envelope::not_found("No audio file available").into_response(),
-        Ok(None) => return envelope::not_found("Song not found").into_response(),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"detail": e.to_string()})),
-            )
-                .into_response()
-        }
-    };
-    drop(conn);
-
-    // Serve only a canonical regular file with an audio extension; this keeps a
-    // stored path (or a symlink) from exposing arbitrary files.
-    let canon = match tokio::fs::canonicalize(&file_path).await {
-        Ok(c) if has_audio_extension(&c) => c,
-        _ => return envelope::not_found("Audio file not found on disk").into_response(),
+    let (canon, metadata) = match song_audio_file(&state, song_id).await {
+        Ok(found) => found,
+        Err(resp) => return resp,
     };
     let path = canon.as_path();
-    let metadata = match tokio::fs::metadata(path).await {
-        Ok(m) if m.is_file() => m,
-        _ => return envelope::not_found("Audio file not found on disk").into_response(),
-    };
 
     let file_size = metadata.len();
     let ext = path
@@ -436,6 +457,114 @@ pub async fn stream_song(
     base_headers(StatusCode::OK, file_size, true)
         .body(Body::from_stream(stream))
         .unwrap()
+}
+
+/// Newest cache files kept in `cache/levels`.
+const LEVELS_CACHE_KEEP: usize = 500;
+
+/// One extraction at a time: decoding a whole song is the heaviest request.
+static LEVELS_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/levels — bass/mid/treble bytes at 25 frames a second.
+pub async fn song_levels(
+    State(state): State<Arc<AppState>>,
+    Path(song_id): Path<i64>,
+) -> Response {
+    let (path, metadata) = match song_audio_file(&state, song_id).await {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let dir = aurora_core::paths::DATA_DIR.join("cache").join("levels");
+    let cache = dir.join(format!("{song_id}-{}.bin", source_key(&metadata)));
+    match cached_or_extract(path, cache).await {
+        Some(levels) => envelope::ok(
+            serde_json::json!({
+                "hz": HZ,
+                "frames": levels.len() / 3,
+                "levels": STANDARD.encode(&levels),
+            }),
+            "ok",
+        )
+        .into_response(),
+        None => envelope::not_found("No levels available").into_response(),
+    }
+}
+
+/// The cached levels, else decode the file and cache the result.
+async fn cached_or_extract(path: PathBuf, cache: PathBuf) -> Option<Vec<u8>> {
+    if let Some(levels) = read_levels(&cache).await {
+        return Some(levels);
+    }
+    let permit = LEVELS_GATE.acquire().await.ok()?;
+    // Another request may have written it while this one waited.
+    if let Some(levels) = read_levels(&cache).await {
+        return Some(levels);
+    }
+    tokio::task::spawn_blocking(move || {
+        // Held until the work ends, even if the client goes away.
+        let _permit = permit;
+        let levels = extract_levels(&path)?;
+        // A failed write only costs a recompute next time.
+        if write_atomic(&cache, &levels).is_ok()
+            && let Some(dir) = cache.parent()
+        {
+            prune_levels(dir, LEVELS_CACHE_KEEP);
+        }
+        Some(levels)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn read_levels(cache: &std::path::Path) -> Option<Vec<u8>> {
+    let bytes = tokio::fs::read(cache).await.ok()?;
+    (!bytes.is_empty() && bytes.len() % 3 == 0).then_some(bytes)
+}
+
+/// `{mtime_secs}-{file_size}`: changes whenever the source file does.
+fn source_key(metadata: &std::fs::Metadata) -> String {
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    format!("{mtime}-{}", metadata.len())
+}
+
+/// Write through a uniquely named temp file, so readers never see half a file.
+fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let dir = target.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Delete all but the `keep` most recently written `.bin` files in `dir`.
+fn prune_levels(dir: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "bin"))
+        // `file_type` does not follow symlinks.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in files.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[derive(Deserialize)]
@@ -619,5 +748,31 @@ mod tests {
             mtime_str.push_str(".0");
         }
         assert!(mtime_str.contains('.'), "fractional mtime must contain '.': {}", mtime_str);
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_bin_files_and_nothing_else_is_touched() {
+        use std::time::{Duration, SystemTime};
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("levels");
+        std::fs::create_dir_all(dir.join("sub.bin")).unwrap();
+        let outside = root.path().join("outside.bin");
+        let note = dir.join("keep.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        std::fs::write(&note, b"x").unwrap();
+        for age in 0..5u64 {
+            let path = dir.join(format!("{age}.bin"));
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(60 * age)).unwrap();
+        }
+        prune_levels(&dir, 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["0.bin", "1.bin", "keep.txt", "sub.bin"]);
+        assert!(outside.exists());
     }
 }
