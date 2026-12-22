@@ -742,5 +742,3 @@ body:has([data-stuck]) .night-dusk::before { opacity: 1; }
 .sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.74); }
 .sky-lines button[aria-current] { color: #fff; }
 .sky-lines button:hover { color: rgb(245 245 247 / 0.88); }
-.album-cover { border-radius: 14px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 28px rgb(0 0 0 / 0.35); }
-@supports (corner-shape: squircle) { .album-cover { border-radius: 22px; corner-shape: squircle; } }
