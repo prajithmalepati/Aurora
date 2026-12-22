@@ -7,6 +7,7 @@
 //! the way back.
 
 pub mod history;
+pub mod library_index;
 pub mod lyrics;
 mod migrations;
 pub mod queries;
