@@ -314,7 +314,7 @@ export class Scene {
     this.byId = new Map(this.sleeves.map((e) => [e.cover.id, e]))
     if (this.hover && !this.byId.has(this.hover.cover.id)) this.hover = null
     this.press = null
-    if (covers.length > this.capacity) this.makeRoom(covers.length)
+    if (!this.capacity || covers.length > this.capacity) this.makeRoom(Math.max(1, covers.length))
     this.makeField()
     this.loadAll()
     this.wake()
@@ -558,8 +558,9 @@ export class Scene {
   }
 
   private async loadHero(e: Sleeve, layer: HeroLayer): Promise<void> {
-    let image: CanvasImageSource | null = null
-    if (e.cover.heroUrl) image = await this.host.loadCover(e.cover.heroUrl).catch(() => null)
+    const url = e.cover.heroUrl
+    // always a turn later, even with nothing to load: this is asked for in the middle of a frame
+    const image = await (url ? this.host.loadCover(url).catch(() => null) : null)
     // the layer may have gone to another cover in the meantime
     if (this.heroes.get(e.cover.id) !== layer) return
     this.room.cover(layer.n, this.host.picture(440, image, e.cover))
@@ -722,6 +723,7 @@ export class Scene {
     const top = this.scroll - 80
     const bottom = this.scroll + this.height + 80
     for (const e of this.sleeves) {
+      const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
       const w = e.k
       const c = 2 * w
       if (snap) {
@@ -743,7 +745,6 @@ export class Scene {
           }
           e.vv += (190 * (e.tv - e.v) - 27.6 * e.vv) * h
           e.v += e.vv * h
-          const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
           e.vl += (420 * (lift - e.l) - 30 * e.vl) * h
           e.l += e.vl * h
         }
@@ -751,7 +752,8 @@ export class Scene {
       if (
         (Math.abs(e.x - e.tx) + Math.abs(e.y - e.ty) + Math.abs(e.z - e.tz) > 0.2 && e.tv) ||
         Math.abs(e.v - e.tv) > 0.003 ||
-        Math.abs(e.l) > 0.003
+        // a cover held up under a resting pointer is not moving
+        (!snap && Math.abs(e.l - lift) + Math.abs(e.vl) > 0.003)
       ) {
         moving = true
       }

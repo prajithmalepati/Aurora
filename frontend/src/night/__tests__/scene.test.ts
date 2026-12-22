@@ -23,9 +23,10 @@ function world(gpu = true) {
   const heroLayers: number[] = []
   const thumbs: number[] = []
   let disposed = 0
+  const scales: number[] = []
   const room: Room = {
     layers: 30,
-    size: () => {},
+    size: (_w, _h, d) => void scales.push(d),
     draw: (f) => void drawn.push({ ...f, sprites: [...f.sprites] }),
     thumb: (layer) => void thumbs.push(layer),
     thumbsDone: () => {},
@@ -46,9 +47,9 @@ function world(gpu = true) {
   }
   const flush = () => new Promise((resolve) => setTimeout(resolve))
   /** run the browser for `seconds` at 60 Hz */
-  const run = async (seconds: number) => {
-    for (let i = 0; i < seconds * 60; i++) {
-      clock += 1000 / 60
+  const run = async (seconds: number, gap = 1000 / 60) => {
+    for (let i = 0; i < (seconds * 1000) / gap; i++) {
+      clock += gap
       const due = timers.filter((t) => t.at <= clock)
       timers = timers.filter((t) => t.at > clock)
       due.forEach((t) => t.run())
@@ -71,6 +72,8 @@ function world(gpu = true) {
     seen,
     heroLayers,
     thumbs,
+    scales,
+    host,
     pending: () => frames.length + timers.length,
     disposals: () => disposed,
     last: () => drawn[drawn.length - 1],
@@ -93,6 +96,13 @@ describe("Scene", () => {
     const before = w.drawn.length
     await w.run(2)
     expect(w.drawn.length).toBe(before)
+  })
+
+  it("comes to rest with the pointer resting on a cover", async () => {
+    const w = world()
+    w.scene.setPointer({ x: 100, y: 300, overWall: true, hover: "c2", tilt: [0.1, 0.1] })
+    await w.run(6)
+    expect(w.pending()).toBe(0)
   })
 
   it("draws again when something happens", async () => {
@@ -154,6 +164,39 @@ describe("Scene", () => {
     expect(indices).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
     expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
     for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
+  })
+
+  it("keeps one frame loop when a lettered cover lifts", async () => {
+    const w = world()
+    w.scene.setCovers(covers.map((c, i) => (i === 3 ? { ...c, thumbUrl: null, heroUrl: null } : c)))
+    w.scene.setSong(queue, 3)
+    w.scene.lift(true)
+    for (let i = 0; i < 120; i++) {
+      await w.run(1 / 60)
+      expect(w.pending()).toBeLessThanOrEqual(1)
+    }
+    await w.run(4)
+    expect(w.pending()).toBe(0)
+  })
+
+  it("renders a smaller picture on a slow machine, down to a floor", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.setScroll(1)
+    await w.run(0.5)
+    expect(w.scales[w.scales.length - 1]).toBe(1)
+    w.scene.lift(true) // every frame is drawn in Now Playing
+    await w.run(3, 30)
+    expect(w.scales[w.scales.length - 1]).toBeLessThan(1)
+    await w.run(8, 30)
+    // as in the prototype: 1 - .2 - .2 is a hair above .6, so it takes one more step
+    expect(w.scales[w.scales.length - 1]).toBeCloseTo(0.4)
+  })
+
+  it("has its renderer even before the library has loaded", async () => {
+    const w = world()
+    const early = new Scene({} as HTMLCanvasElement, { covers: [], host: w.host })
+    expect(early.gpu).toBe(true)
   })
 
   it("still runs without WebGL", async () => {

@@ -317,8 +317,9 @@ export function createRoom(
     W = w
     H = h
     D = d
-    const w2 = (canvas.width = Math.round(w * d))
-    const h2 = (canvas.height = Math.round(h * d))
+    // at least 8 px, so that the eighth-size bloom target exists even in a window of no size
+    const w2 = (canvas.width = Math.max(8, Math.round(w * d)))
+    const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
     const hw = w2 >> 1
     const hh = h2 >> 1
     gl.activeTexture(gl.TEXTURE0)
