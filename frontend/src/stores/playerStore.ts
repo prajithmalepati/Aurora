@@ -56,6 +56,12 @@ export function loopsCurrentSong(s: { repeatMode: "none" | "all" | "one"; queue:
   return s.repeatMode === "one" || (s.repeatMode === "all" && s.queue.length === 1)
 }
 
+/** Where the song last played stands: the nearest copy before `from`, else the nearest after it, else -1. */
+function nearestCopy(queue: Song[], id: number, from: number): number {
+  for (let i = Math.min(from, queue.length) - 1; i >= 0; i--) if (queue[i].id === id) return i
+  return queue.findIndex((s, i) => i >= from && s.id === id)
+}
+
 const removeOneById = (list: Song[], id: number) => {
   const i = list.findIndex((s) => s.id === id)
   return i === -1 ? list : [...list.slice(0, i), ...list.slice(i + 1)]
@@ -103,7 +109,8 @@ interface PlayerState {
   setIsBuffering: (v: boolean) => void
   setCrossfading: (crossfading: boolean, fromTitle?: string) => void
 
-  playSong: (song: Song, queue?: Song[], playlistId?: number | null) => void
+  /** `at` says which copy of `song` was pressed, as a place in `queue`. */
+  playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number) => void
   togglePlay: () => void
   next: () => void
   /** Manual Next: advances even while the end-of-track sleep timer is armed. */
@@ -167,10 +174,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isCrossfading: false,
   crossfadeFromTitle: null,
 
-  playSong: (song, queue, playlistId = null) => {
+  playSong: (song, queue, playlistId = null, at) => {
     if (!isPlayable(song)) return
     const newQueue = queue?.filter(isPlayable) ?? [song]
-    const index = newQueue.findIndex((s) => s.id === song.id)
+    const pressed = at !== undefined && queue?.[at]?.id === song.id ? at : undefined
+    const index = pressed === undefined
+      ? newQueue.findIndex((s) => s.id === song.id)
+      // its place once the songs that cannot play are left out
+      : (queue as Song[]).slice(0, pressed).filter(isPlayable).length
     const prev = get().currentSong
     const prevHistory = get().queueHistory
     const history = prev && prev.id !== song.id
@@ -179,6 +190,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queueSeq: get().queueSeq + 1,
       currentSong: song,
+      songStarts: pressed === undefined ? get().songStarts : songStartsAfter({ ...get(), queue: newQueue }, song),
       queue: newQueue,
       queueIndex: index >= 0 ? index : 0,
       queueHistory: history,
@@ -302,7 +314,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Try history first — pop the last played song
     if (queueHistory.length > 0) {
       const historySong = queueHistory[queueHistory.length - 1]
-      const idx = queue.findIndex((s) => s.id === historySong.id)
+      const idx = nearestCopy(queue, historySong.id, queueIndex)
       set({
         currentSong: historySong,
         songStarts: songStartsAfter(get(), historySong),
@@ -505,6 +517,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         queue: newQueue,
         queueIndex: newIndex,
         currentSong: nextSong,
+        songStarts: songStartsAfter(get(), nextSong),
         isPlaying: true,
         seek: 0,
         duration: nextSong.duration ?? 0,
