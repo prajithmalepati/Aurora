@@ -8,6 +8,7 @@ pub mod backfill;
 pub mod analysis;
 pub mod color_utils;
 pub mod db;
+pub mod levels;
 pub mod missing;
 pub mod peaks;
 
