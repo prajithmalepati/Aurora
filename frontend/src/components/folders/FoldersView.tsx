@@ -1,5 +1,6 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
+import { folderTops, folderTrail } from "@/lib/folderTops"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { api } from "@/lib/api"
@@ -10,7 +11,7 @@ import { useMenu } from "@/components/menu/store"
 import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ChevronRight, ChevronDown, FolderOpen, Home } from "lucide-react"
+import { ChevronRight, ChevronDown, FolderOpen } from "lucide-react"
 
 export function FoldersView() {
   const playSong = usePlayerStore((state) => state.playSong)
@@ -32,44 +33,23 @@ export function FoldersView() {
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
 
-  // Fetch folder tree on mount, auto-select first leaf folder
+  const readTree = () =>
+    Promise.all([
+      api.get<FolderTreeResponse>("/folders"),
+      // without the watched folders the tree still starts where the songs are
+      api.get<{ data: { folder_path: string }[] }>("/watch").catch(() => ({ data: [] })),
+    ]).then(([folders, watched]) => folderTops(folders.data.folders, watched.data.map((w) => w.folder_path)))
+
+  // Fetch the tree on mount and show the first of its tops
   useEffect(() => {
-    api.get<FolderTreeResponse>("/folders")
-      .then((res) => {
-        const folders = res.data.folders
-        setTree(folders)
+    readTree()
+      .then((tops) => {
+        setTree(tops)
         setTreeLoading(false)
-        // Auto-select first leaf folder so the page isn't blank
-        const findFirstLeaf = (nodes: FolderNode[]): FolderNode | null => {
-          for (const node of nodes) {
-            if (!node.subfolders || node.subfolders.length === 0) return node
-            const child = findFirstLeaf(node.subfolders)
-            if (child) return child
-          }
-          return null
-        }
-        const firstLeaf = findFirstLeaf(folders)
-        if (firstLeaf) {
-          // unless the menu has sent the page somewhere already
-          setCurrentPath((path) => path ?? firstLeaf.path)
-          // Also expand parents so the selected node is visible
-          const expandParents = (nodes: FolderNode[], target: string, chain: string[]): boolean => {
-            for (const node of nodes) {
-              if (node.path === target) return true
-              if (node.subfolders && expandParents(node.subfolders, target, [...chain, node.path])) {
-                setExpandedPaths(prev => {
-                  const next = new Set(prev)
-                  for (const p of chain) next.add(p)
-                  next.add(node.path)
-                  return next
-                })
-                return true
-              }
-            }
-            return false
-          }
-          expandParents(folders, firstLeaf.path, [])
-        }
+        if (!tops.length) return
+        // unless the menu has sent the page somewhere already
+        setCurrentPath((path) => path ?? tops[0].path)
+        setExpandedPaths((prev) => new Set([...prev, tops[0].path]))
       })
       .catch((err) => {
         setTreeError(err.message)
@@ -104,11 +84,18 @@ export function FoldersView() {
   useEffect(() => {
     if (!visit || !("folder" in visit)) return
     useMenu.setState({ visit: null })
-    const parts = visit.folder.split("/").filter(Boolean)
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this folder
     setCurrentPath(visit.folder)
-    setExpandedPaths((prev) => new Set([...prev, ...parts.map((_, i) => `/${parts.slice(0, i + 1).join("/")}`)]))
   }, [visit])
+
+  const trail = useMemo(() => (currentPath ? folderTrail(tree, currentPath) : []), [tree, currentPath])
+  // the way down to the folder shown is open, however it was reached
+  const [openedFor, setOpenedFor] = useState("")
+  const way = trail.slice(0, -1).map((node) => node.path).join("\n")
+  if (way !== openedFor) {
+    setOpenedFor(way)
+    setExpandedPaths((prev) => new Set([...prev, ...(way ? way.split("\n") : [])]))
+  }
 
   // after the menu changed songs, read again what is shown, where it stands
   const revision = useMenu((s) => s.revision)
@@ -118,7 +105,7 @@ export function FoldersView() {
   }, [currentPath, recursive])
   useEffect(() => {
     if (!revision) return
-    api.get<FolderTreeResponse>("/folders").then((res) => setTree(res.data.folders), () => {})
+    readTree().then(setTree, () => {})
     const { currentPath: path, recursive } = shown.current
     if (!path) return
     const params = new URLSearchParams({ path, limit: "500" })
@@ -127,19 +114,6 @@ export function FoldersView() {
       if (shown.current.currentPath === path) setSongs(res.data)
     }, () => {})
   }, [revision])
-
-  // Build breadcrumbs from current path
-  const breadcrumbs = useMemo(() => {
-    if (!currentPath) return []
-    const parts = currentPath.split("/").filter(Boolean)
-    const crumbs: { name: string; path: string }[] = []
-    let accumulated = ""
-    for (const part of parts) {
-      accumulated += "/" + part
-      crumbs.push({ name: part, path: accumulated })
-    }
-    return crumbs
-  }, [currentPath])
 
   const handlePlaySong = useCallback(
     (song: Song) => {
@@ -158,27 +132,6 @@ export function FoldersView() {
     const shuffled = [...songs].sort(() => Math.random() - 0.5)
     playSong(shuffled[0], shuffled)
   }, [songs, playSong])
-
-  // Navigate to a folder
-  const navigateToFolder = (path: string) => {
-    setCurrentPath(path)
-  }
-
-  // Navigate via breadcrumb
-  const navigateBreadcrumb = (index: number) => {
-    const crumbs = currentPath
-      ? currentPath.split("/").filter(Boolean)
-      : []
-    if (index < crumbs.length) {
-      const newPath = "/" + crumbs.slice(0, index + 1).join("/")
-      setCurrentPath(newPath)
-    }
-  }
-
-  // Go back to tree root
-  const goToRoot = () => {
-    setCurrentPath(null)
-  }
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
@@ -205,14 +158,15 @@ export function FoldersView() {
             if (hasSubfolders) {
               toggleExpand(node.path)
             }
-            navigateToFolder(node.path)
+            setCurrentPath(node.path)
           }}
-          className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
+          title={node.path.replace(/^\/(?=[a-z]:)/i, "")}
+          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
               ? "text-[var(--text)] bg-white/[0.05]"
               : ""
           }`}
-          style={{ paddingLeft: `${12 + depth * 16}px` }}
+          style={{ paddingLeft: `${4 + depth * 10}px` }}
         >
           <span
             className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
@@ -258,74 +212,36 @@ export function FoldersView() {
   return (
     <div className="pb-4">
       <ViewHeader
-        above={
-          currentPath ? (
-            <div className="flex items-center gap-1.5 mb-2 text-[13px] flex-wrap">
-                <button
-                  onClick={goToRoot}
-                  className="flex items-center gap-1 text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-                >
-                  <Home className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </button>
-                {breadcrumbs.map((crumb, i) => (
-                  <span key={crumb.path} className="flex items-center gap-1.5">
-                    <span className="text-[var(--text-3)]">/</span>
-                    {i === breadcrumbs.length - 1 ? (
-                      <span className="font-medium text-[var(--text)]">
-                        {crumb.name}
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => navigateBreadcrumb(i)}
-                        className="text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-                      >
-                        {crumb.name}
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-          ) : undefined
-        }
-        title={
-          currentPath
-            ? breadcrumbs.length > 0
-              ? breadcrumbs[breadcrumbs.length - 1].name
-              : currentPath.split("/").filter(Boolean).pop() || "Folder"
-            : "Folders"
-        }
+        title={trail.at(-1)?.name ?? "Folders"}
         count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
+        shelf={{ songs, onPlay: handlePlaySong }}
         onPlay={currentPath ? handlePlayAll : undefined}
         onShuffle={currentPath ? handleShuffleAll : undefined}
         playLabel="Play Folder"
         menu={currentPath ? () => folderTarget(currentPath) : undefined}
         disabled={songs.length === 0}
-        actions={
-          currentPath ? (
-            <>
-            <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec">
-              Make playlists
-            </button>
-            <span className="flex items-center gap-2 px-2 text-[13px] text-[var(--text-2)]">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={recursive}
-                aria-label="Subfolders"
-                onClick={() => setRecursive(!recursive)}
-                className="switch"
-              />
-              Subfolders
-            </span>
-            </>
-          ) : undefined
-        }
       />
 
-    <div className="flex flex-col lg:flex-row lg:items-start">
+    <div className="flex flex-col md:flex-row md:items-start">
       {/* Folder tree sidebar */}
-      <div className="w-full lg:w-64 flex-shrink-0 max-h-[35vh] flex flex-col lg:sticky lg:top-0 lg:max-h-none lg:h-[calc(100vh-var(--night-dock,102px))]">
-        <div className="flex-1 overflow-y-auto min-h-0 px-1 md:px-5 pb-4">
+      <div className="folder-tree w-full flex-shrink-0 max-h-[35vh] flex flex-col md:w-52 lg:w-60 min-[1100px]:!w-72 md:sticky md:top-0 md:max-h-none md:h-[calc(100vh-var(--night-dock,102px)-var(--head-h,0px)-24px)]">
+        {currentPath && (
+          <nav aria-label="Folder path" className="shelf-line flex flex-wrap items-center gap-1.5 px-4 pb-2 text-[13px] md:pl-8 md:pr-1">
+            {trail.map((node, i) => (
+              <span key={node.path} className="flex items-center gap-1.5">
+                {i > 0 && <span className="text-[var(--text-3)]">/</span>}
+                {i === trail.length - 1 ? (
+                  <span className="font-medium text-[var(--text)]">{node.name}</span>
+                ) : (
+                  <button onClick={() => setCurrentPath(node.path)} className="text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150">
+                    {node.name}
+                  </button>
+                )}
+              </span>
+            ))}
+          </nav>
+        )}
+        <div className="flex-1 overflow-y-auto min-h-0 px-1 md:pl-5 md:pr-1 pb-4">
           {treeLoading ? (
             <div className="space-y-1 px-2">
               {[...Array(8)].map((_, i) => (
@@ -365,6 +281,24 @@ export function FoldersView() {
                 error={songsError}
                 onPlay={handlePlaySong}
                 disableInfiniteScroll
+                tools={
+                  <>
+                    <span className="flex items-center gap-2 text-[13px] text-[var(--text-2)]">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={recursive}
+                        aria-label="Subfolders"
+                        onClick={() => setRecursive(!recursive)}
+                        className="switch"
+                      />
+                      Subfolders
+                    </span>
+                    <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec btn-sm">
+                      Make playlists
+                    </button>
+                  </>
+                }
               />
             </>
           ) : (

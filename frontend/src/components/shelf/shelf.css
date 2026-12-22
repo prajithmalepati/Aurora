@@ -193,3 +193,8 @@
   background: linear-gradient(90deg, rgb(8 10 16 / 0.5) 45%, rgb(8 10 16 / 0.32) 70%, transparent);
   pointer-events: none;
 }
+/* what stays beside a list stays below the head */
+[data-shelf] .folder-tree {
+  --head-h: 68px;
+  top: 68px;
+}

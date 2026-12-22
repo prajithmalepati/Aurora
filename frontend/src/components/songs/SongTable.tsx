@@ -40,6 +40,8 @@ interface SongTableProps {
   error?: string | null
   onPlay?: (song: Song, index: number) => void
   animKey?: number
+  /** The page's own controls, on the line with Select and Sort. */
+  tools?: React.ReactNode
   showSort?: boolean
   columnContext?: ColumnContext
   /** When true, songs are the complete set (no pagination). Disables "Load more" and shows songs.length as total. */
@@ -314,7 +316,7 @@ const ROW_HEIGHT = 56
 const OVERSCAN = 10
 
 export function SongTable({
-  songs, loading = false, error = null, onPlay, animKey, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
+  songs, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
   onRemoveFromPlaylist, onTrim,
   emptyTitle = "Nothing here yet",
   emptyHint = "Scan a folder or add a song to begin.",
@@ -520,7 +522,7 @@ export function SongTable({
 
   const toolbar = (
     (showSort || selectMode) ? (
-    <div className="flex items-center justify-between px-4 pb-2 shrink-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pb-2 shrink-0">
       {/* Select mode toggle */}
       <button
         onClick={() => {
@@ -540,8 +542,9 @@ export function SongTable({
       >
         {selectMode ? "Done" : "Select"}
       </button>
+      {tools && <div className="mr-auto flex items-center gap-4">{tools}</div>}
       {showSort && (
-      <div className="flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-2">
         <span className="text-[13px] text-[var(--text-3)]">Sort</span>
         <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
         <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
