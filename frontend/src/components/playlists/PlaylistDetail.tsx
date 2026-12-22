@@ -476,7 +476,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             : undefined
         }
         actions={
-          <div className="flex items-center gap-1">
+          <div className="head-crowd flex items-center gap-1">
             {activePlaylist && (
               <CrossfadeChip playlist={activePlaylist} />
             )}
@@ -567,7 +567,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={() => setDeleteDialogOpen(true)}
               title="Delete playlist"
               aria-label="Delete playlist"
-              className="btn-quiet btn-icon"
+              className="btn-quiet btn-icon head-spare"
             >
               <Trash2 className="h-4 w-4" />
             </button>

@@ -125,6 +125,32 @@
 .shelf-controls > :not(.view-search) {
   flex: none;
 }
+/* a playlist's many buttons in a narrow window: the title gives way, Play and Shuffle are their signs, and Delete is
+   left to the menu beside them */
+@container page (max-width: 900px) {
+  .shelf-head:has(.head-crowd) .shelf-name {
+    flex-shrink: 1;
+    min-width: 140px;
+  }
+  .shelf-head:has(.head-crowd) .head-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .shelf-head:has(.head-crowd) :is(.btn-go, .btn-sec) {
+    width: 42px;
+    padding: 0;
+  }
+  .shelf-head:has(.head-crowd) .view-search {
+    flex-basis: 100px;
+    min-width: 100px;
+  }
+  .shelf-head .head-spare {
+    display: none;
+  }
+}
 @container page (max-width: 1080px) {
   .shelf-title p {
     display: none;

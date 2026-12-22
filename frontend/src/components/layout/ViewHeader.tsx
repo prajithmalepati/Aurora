@@ -107,13 +107,13 @@ function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, action
       {onPlay && (
         <button onClick={onPlay} disabled={disabled} aria-label={playLabel} className="btn-go">
           <Play className="h-4 w-4" fill="currentColor" aria-hidden="true" />
-          Play
+          <span className="head-word">Play</span>
         </button>
       )}
       {onShuffle && (
         <button onClick={onShuffle} disabled={disabled} aria-label={shuffleLabel} className="btn-sec">
           <Shuffle className="h-4 w-4" aria-hidden="true" />
-          Shuffle
+          <span className="head-word">Shuffle</span>
         </button>
       )}
       {actions}
