@@ -75,7 +75,7 @@ export function AppShell({ children }: AppShellProps) {
         <ErrorBoundary>{children.sidebar}</ErrorBoundary>
       </div>
 
-      <div className="relative z-10 grid grid-cols-1 md:grid-cols-[252px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
+      <div className="grid grid-cols-1 md:grid-cols-[252px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
         {/* Desktop sidebar */}
         <div inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>

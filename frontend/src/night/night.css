@@ -45,6 +45,12 @@
   z-index: 20;
   min-width: 0;
 }
+/* the pages keep their layers to themselves: queue over page, ground over queue */
+.night-main,
+.night-sidebar {
+  position: relative;
+  z-index: 10;
+}
 .night-main {
   padding-bottom: 20px;
   scroll-padding-bottom: 20px;
