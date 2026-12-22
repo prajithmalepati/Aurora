@@ -1,7 +1,8 @@
 /* The covers above a list, and the head that stays when they have been scrolled away. */
 .shelf-room {
   position: relative;
-  height: clamp(180px, 31vh, 380px);
+  /* a low window keeps five rows: heads, rows and the player take 517 px */
+  height: min(31vh, 380px, 100vh - 517px);
   pointer-events: none;
 }
 .shelf-room button {
@@ -29,6 +30,7 @@
 }
 .shelf-head {
   --fold: 0;
+  --over: 0;
   position: sticky;
   left: 0;
   top: 0;
@@ -47,7 +49,7 @@
   z-index: -1;
   background: rgb(11 13 18);
   mask-image: linear-gradient(90deg, transparent, #000 32px);
-  opacity: var(--fold);
+  opacity: var(--over);
 }
 .shelf-small {
   position: absolute;
@@ -115,7 +117,7 @@
 }
 @media (max-width: 767px) {
   .shelf-room {
-    height: clamp(150px, 24vh, 260px);
+    height: min(24vh, 260px, 100vh - 517px);
   }
   .shelf-head {
     height: auto;
@@ -129,7 +131,7 @@
   }
 }
 /* too low for covers and a list */
-@media (max-height: 559px) {
+@media (max-height: 659px) {
   .shelf-room {
     height: 0;
     overflow: hidden;

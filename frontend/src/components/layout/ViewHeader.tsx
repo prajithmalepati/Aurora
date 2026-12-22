@@ -89,19 +89,24 @@ function ShelfHeader({ title, count, above, shelf, ...controls }: ViewHeaderProp
     const element = head.current!
     const scroller = element.closest<HTMLElement>("[data-scroll-main]")!
     const root = document.documentElement
-    let was = -1
+    let was = ""
     const fold = () => {
       const from = element.parentElement!.querySelector<HTMLElement>(".shelf-room")!.offsetHeight
       const now = Math.max(0, Math.min(1, (scroller.scrollTop - from + 70) / 70))
-      if (now === was) return
-      was = now
+      // in a low window it is slim from the start, but no row has passed under it yet
+      const over = Math.min(now, scroller.scrollTop / 24)
+      if (`${now} ${over}` === was) return
+      was = `${now} ${over}`
       element.style.setProperty("--fold", now.toFixed(3))
+      element.style.setProperty("--over", over.toFixed(3))
       root.toggleAttribute("data-folded", now === 1)
     }
     fold()
     root.setAttribute("data-shelf", "")
     scroller.addEventListener("scroll", fold, { passive: true })
+    window.addEventListener("resize", fold)
     return () => {
+      window.removeEventListener("resize", fold)
       scroller.removeEventListener("scroll", fold)
       root.removeAttribute("data-shelf")
       root.removeAttribute("data-folded")

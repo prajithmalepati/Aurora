@@ -7,6 +7,7 @@ import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
+import { useTop } from "@/night/useTop"
 import { useStage } from "@/night/stage"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
@@ -93,11 +94,15 @@ function QueueCovers({ flat }: { flat: boolean }) {
   })
 }
 
+const standAbove = (top: number) => stage.setTitleTop(top)
+
 function Title({ song }: { song: Song }) {
+  const words = useRef<HTMLDivElement>(null)
+  useTop(words, standAbove)
   const album = song.album && song.album !== song.title ? song.album : null
   const size = song.title.length > 34 ? "xl" : song.title.length > 20 ? "l" : undefined
   return (
-    <div className="night-title" key={song.id}>
+    <div className="night-title" ref={words}>
       <h2 data-size={size}>{song.title || "Untitled"}</h2>
       <p>{[displayArtist(song), album, song.year].filter(Boolean).join(", ")}</p>
     </div>
@@ -133,7 +138,7 @@ export function NowPlaying() {
         Back
       </button>
       <QueueCovers flat={flat} />
-      {song && <Title song={song} />}
+      {song && <Title key={song.id} song={song} />}
       {song && <SkyLyrics songId={song.id} />}
     </section>
   )

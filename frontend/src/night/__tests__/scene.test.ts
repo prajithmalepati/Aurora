@@ -457,6 +457,29 @@ describe("Scene", () => {
       expect(fronts.at(-1)!.s).toBeGreaterThan(380)
     })
 
+    it("stand above the title in the song page, however much room it takes", async () => {
+      const w = await shelved()
+      w.scene.lift(true)
+      await w.run(3)
+      const wide = front(w)
+      const foot = wide.y + wide.s / 2
+      w.scene.setTitleTop(foot + 50)
+      await w.run(2)
+      expect(front(w).y).toBeCloseTo(wide.y, 0)
+      w.scene.setTitleTop(foot - 60)
+      await w.run(2)
+      const low = front(w)
+      expect(low.y + low.s / 2).toBeLessThan(foot - 60)
+      expect(low.s).toBeCloseTo(wide.s, 0)
+      // no room left to move up: smaller, but whole
+      w.scene.setTitleTop(300)
+      await w.run(2)
+      const least = front(w)
+      expect(least.y + least.s / 2).toBeLessThan(300)
+      expect(least.y - least.s / 2).toBeGreaterThan(0)
+      expect(least.s).toBeLessThan(wide.s)
+    })
+
     it("walk back to where they stood", async () => {
       const w = await shelved()
       w.scene.lift(true)
