@@ -315,7 +315,7 @@
 }
 @media (max-width: 767px) {
   .mix-head {
-    position: static;
+    position: relative;
     padding: 0 16px;
   }
   .mix-mid h1 {
