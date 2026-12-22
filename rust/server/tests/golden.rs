@@ -249,8 +249,9 @@ async fn golden_songs() {
     }
 
     // create_409_duplicate
-    let (s, b) = send(&app, post_json("/api/songs",
-        r#"{"title":"Dup","artist":"Dup","file_path":"/music/rock/Deep Purple - Highway Star.mp3"}"#)).await;
+    let (s, b) = send(&app, post_json("/api/songs", &serde_json::json!({
+        "title": "Dup", "artist": "Dup", "file_path": format!("{DRIVE}/tmp/golden_test.mp3"),
+    }).to_string())).await;
     assert_eq!(s, 409); assert_body("songs_create_409_duplicate", &b, &load_golden("songs_create_409_duplicate"));
 
     // create_422 (status only)
