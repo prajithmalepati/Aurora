@@ -319,6 +319,18 @@ pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>
 // Main extraction
 // ---------------------------------------------------------------------------
 
+/// The form a file's path takes in the library.
+fn stored_path(path: &Path) -> String {
+    let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::paths::strip_verbatim_prefix(&absolute.to_string_lossy())
+}
+
+/// Seconds since the epoch.
+fn file_mtime(path: &Path) -> Option<f64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+}
+
 /// Extract metadata from an audio file. Returns None on failure (no panic).
 pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
     use lofty::file::{AudioFile, TaggedFileExt};
@@ -327,7 +339,6 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
     use std::fs;
 
     let path = Path::new(file_path);
-    let path_abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
 
     let tagged = match Probe::open(path).and_then(|p| p.read()) {
         Ok(t) => t,
@@ -355,15 +366,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
     // File size
     let file_size = fs::metadata(path).ok().map(|m| m.len() as i64);
 
-    // File mtime
-    let file_mtime = fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| {
-            t.duration_since(std::time::UNIX_EPOCH)
-                .ok()
-                .map(|d| d.as_secs_f64())
-        });
+    let file_mtime = file_mtime(path);
 
     // Tags
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
@@ -449,7 +452,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
         artists: all_artists,
         featured_artists,
         duration,
-        file_path: crate::paths::strip_verbatim_prefix(&path_abs.to_string_lossy()),
+        file_path: stored_path(path),
         file_format,
         file_mtime,
         bitrate,

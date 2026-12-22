@@ -112,6 +112,12 @@ impl Library {
         self.data_dir().join("cache").join("scanning")
     }
 
+    fn forget_library(&self) {
+        for name in ["test.db", "test.db-wal", "test.db-shm"] {
+            let _ = fs::remove_file(self.root.path().join(name));
+        }
+    }
+
     fn command(&self, die: Option<&str>) -> Command {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args([CHILD, "--exact", "--ignored", "--test-threads=1", "--nocapture"])
@@ -225,6 +231,7 @@ fn a_clean_read_clears_a_strike() {
     let lib = Library::new();
     lib.abort();
     lib.assert_all_imported(&lib.scan());
+    lib.forget_library(); // or the unchanged file is not read again
     lib.abort();
     // One strike again, not two: the file is still read.
     lib.assert_all_imported(&lib.scan());
