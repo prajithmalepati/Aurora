@@ -19,10 +19,10 @@ float ringAt(vec2 w){ if(uRing<0.) return 0.; float d=length(w-uRingP),r=uRing*1
 vec3 aurLight(vec2 w){ float a=smoothstep(.40,.85,ns(w*vec2(.0013,.0026)+vec2(uT*.03,-uT*.02))); return pal(.1+.9*ns(w*vec2(.0009,.0016)+vec2(9.+uT*.012,3.)))*a*(.30+uLoud*.9); }
 `
 export const CAM = `
-uniform vec2 uRes; uniform vec3 uC; uniform float uTh,uF; uniform vec2 uO;
+uniform vec2 uRes; uniform vec3 uC,uView; uniform float uTh,uF; uniform vec2 uO; // uView: this world made smaller and moved, in px
 vec4 project(vec3 P){ vec3 q=P-uC; float s=sin(uTh),c=cos(uTh);
   float yc=q.y*c+q.z*s, zc=q.y*s-q.z*c; const float n=30.,f=16000.;
-  return vec4(q.x*uF*2./uRes.x, yc*uF*2./uRes.y, (zc*(f+n)-2.*f*n)/(f-n), zc); }
+  return vec4((q.x*uF*uView.x+uView.y*zc)*2./uRes.x, (yc*uF*uView.x+uView.z*zc)*2./uRes.y, (zc*(f+n)-2.*f*n)/(f-n), zc); }
 `
 /* Curtains of light seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
 export const FS_AUR = `#version 300 es
@@ -48,7 +48,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uHorY,uSkyLod; uniform vec2 uHor2;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod; uniform vec2 uHor2;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -61,7 +61,7 @@ vec3 skyAbove(vec2 p,float l){vec2 uv=vec2(p.x,sqrt(clamp(p.y,0.,1.)));float m=l
 ${NOISE}${LIGHT}${CAM}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 void main(){
-  vec2 px=gl_FragCoord.xy-uRes*.5; float s=sin(uTh),c=cos(uTh);
+  vec2 px=(gl_FragCoord.xy-uRes*.5-uView.yz)/uView.x; float s=sin(uTh),c=cos(uTh);
   vec3 d=vec3(px.x, px.y*c+uF*s, px.y*s-uF*c); float up=(px.y-uF*c/s)/uRes.y; vec3 col;
   // over a page the sky fills the window; opening the song page lifts the horizon to where the ground of covers ends.
   // uHor2 is the horizon's height in px and the height of the sky above it in windows.
@@ -75,6 +75,8 @@ void main(){
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
     vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004*vec3(.55,.80,1.7)+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
     float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uHaze);
+    // under a list the ground is still water: the sky again, upside down, soft and dim enough to read on
+    if(uPageGround>.001&&vf<0.){ vec3 M=skyAbove(vec2(x,-vf*uHor2.y/1.15),2.2)*uPage; float ml=dot(M,vec3(.2126,.7152,.0722)); M*=uCap/(uCap+ml)*(.62+.9*exp(vf*uHor2.y*4.)); col=mix(col,vec3(.0050,.0062,.0110)+M,uPageGround*smoothstep(0.,.10,-vf*uHor2.y)); }
     col+=S;
   }
   o=vec4(col,1); }`
@@ -93,14 +95,14 @@ void main(){
   vec2 w=c+l; gl_Position=project(vec3(w.x-uO.x,uO.y-w.y,z));
   vA=aurLight(w)*uAur*.8+uAmb; vP=l;vHalf=sz*sc*.5;vW=w;vUV=l/(sz*sc)+.5;vEx=aEx;vZ=gl_Position.w; }`
 export const FS_TILE = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uArr; uniform sampler2D uSky; uniform float uFade,uFog,uMir,uRim,uDpr,uHead,uSkyLod,uEnd; uniform vec2 uRes; vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 in vec2 vP,vW,vUV; in vec3 vA; in float vHalf,vZ; flat in vec4 vEx;
 ${NOISE}${LIGHT}${CORNER}
 void main(){
   float r=min(13.4,vHalf*.204)*${SUPER.reach}; vec2 q=abs(vP)-vHalf+r; float d=corner(q,r);
   float a=clamp(.5-d/max(fwidth(d),.001),0.,1.)*vEx.x*uFade; vec2 at=gl_FragCoord.xy/uDpr;
   // the ground lies down below the horizon; the wall passes out of sight under the header, and the sky stays
-  a*=uFog<9e4?1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
+  a*=uFog<9e4?(1.-smoothstep(-.02,.20,(at.y-uRim)/uRes.y/.62))*(1.-smoothstep(0.,72.,uRes.y-at.y-uEnd)):smoothstep(uHead-18.,uHead+16.,uRes.y-at.y); if(a<.004) discard;
   vec3 t=texture(uArr,vec3(clamp(vUV,0.,1.),vEx.y)).rgb; t*=t; vec3 L=vA+keyLight(vW);
   if(uRing>=0.) L+=ringAt(vW)*(uKeyC[1]*1.1+.25);
   if(uTorch>.01){ vec2 dc=vW-uCur; L+=uTorch*exp(-dot(dc,dc)/42000.)*.6; }
@@ -114,13 +116,13 @@ precision highp float; uniform vec2 uRes; uniform vec4 uBox; uniform float uM; o
 void main(){vec2 k=vec2(gl_VertexID&1,gl_VertexID>>1)-.5; vL=k*(uBox.z+uM*2.); vec2 p=uBox.xy+vL*vec2(1.,uBox.w);
  gl_Position=vec4(p.x/uRes.x*2.-1.,1.-p.y/uRes.y*2.,0,1);}`
 export const FS_SPR = `#version 300 es
-precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uHi; uniform float uLayer,uA,uL,uRefl,uGlow,uM; uniform vec4 uBox; uniform vec3 uTint; in vec2 vL;
+precision highp float; precision highp sampler2DArray; out vec4 o; uniform sampler2DArray uHi; uniform float uLayer,uA,uL,uRefl,uGlow,uM,uWide; uniform vec4 uBox; uniform vec3 uTint; in vec2 vL;
 ${CORNER}
 void main(){ float s=uBox.z,r=s*.065*${SUPER.reach}; vec2 q=abs(vL)-s*.5+r; float d=corner(q,r); vec2 uv=clamp(vL/s+.5,0.,1.);
   float a=clamp(.5-d,0.,1.); vec3 t=textureLod(uHi,vec3(uv,uLayer),uRefl>0.?3.:max(log2(440./s),0.)).rgb; t*=t*uL;
   if(uRefl>0.){ a*=uRefl*pow(clamp(uv.y*1.05-.35,0.,1.),2.6)*smoothstep(0.,.18,min(uv.x,1.-uv.x)); o=vec4(t,1)*a*uA; return; }
   t+=smoothstep(-1.6,-.2,d)*max(-vL.y/s+.1,0.)*.10*uL;
-  float h=max(d,0.),en=pow(max(1.-h/(uM-2.),0.),2.); vec3 halo=uTint*uGlow*(exp(-h/46.)*.055+exp(-h/12.)*.022)*en; float sh=exp(-h/26.)*.5*en;
+  float h=max(d,0.),en=pow(max(1.-h/(uM-2.),0.),2.); vec3 halo=uTint*uGlow*(exp(-h/(46.*uWide))*.055+exp(-h/(12.*uWide))*.022)*en; float sh=exp(-h/(26.*uWide))*.5*en;
   o=vec4(mix(halo,t,a),mix(sh,1.,a))*uA; } `
 /* A quarter of the size straight from the picture: enough for the glow and for what is seen through glass. */
 export const FS_QUARTER = `#version 300 es

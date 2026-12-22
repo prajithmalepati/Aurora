@@ -16,6 +16,8 @@ export interface Sprite {
   tint: RGB
   /** distance from the front, for drawing order */
   z: number
+  /** how far its light reaches, against the song page */
+  wide?: number
 }
 
 /** A pane of glass to draw over the scene, in CSS pixels. */
@@ -67,8 +69,9 @@ export interface Room {
   /** a 144×144 picture for a wall layer */
   thumb(layer: number, source: HTMLCanvasElement): void
   thumbsDone(): void
-  /** a 440×440 picture for one of the 12 Now Playing layers */
+  /** a 440×440 picture for one of the Now Playing layers */
   cover(layer: number, source: HTMLCanvasElement): void
+  coversDone(): void
   /** take the picture of a wall layer into a layer of the floor, which keeps it */
   floorPicture(floorLayer: number, wallLayer: number): void
   floorDone(): void
@@ -84,7 +87,8 @@ export interface RoomOptions {
   onRestore?: () => void
 }
 
-export const HERO_LAYERS = 12
+/** the song page stands up nine, a page's own shelf ten, and those may be changing */
+export const HERO_LAYERS = 24
 
 const SKY_MIN = 480
 const SKY_MAX = 1280
@@ -391,7 +395,8 @@ export function createRoom(
     bind(1, T.a.t)
     into(T.s)
     gl.useProgram(p.back.p)
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uHorY: f.hor * D, uHor2: [f.rim[0] * D, f.rim[1]] })
+    const [k, ox, oy] = f.u.uView as number[]
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]] })
     full()
 
     gl.enable(gl.BLEND)
@@ -420,12 +425,12 @@ export function createRoom(
       set(p.spr, { uRes: [W, H], uHi: 0 })
       for (const s of f.sprites) {
         if (s.refl > 0.01) {
-          set(p.spr, { uBox: [s.x, s.y + s.s, s.s, -1], uM: 2, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: s.refl, uGlow: 0, uTint: s.tint })
+          set(p.spr, { uBox: [s.x, s.y + s.s, s.s, -1], uM: 2, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: s.refl, uGlow: 0, uWide: 1, uTint: s.tint })
           quad()
         }
       }
       for (const s of f.sprites) {
-        set(p.spr, { uBox: [s.x, s.y, s.s, 1], uM: s.glow > 0.02 ? 220 : 60, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: 0, uGlow: s.glow, uTint: s.tint })
+        set(p.spr, { uBox: [s.x, s.y, s.s, 1], uM: s.glow > 0.02 ? 220 : 60, uWide: s.wide ?? 1, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: 0, uGlow: s.glow, uTint: s.tint })
         quad()
       }
     }
@@ -479,7 +484,9 @@ export function createRoom(
     cover: (layer, source) => {
       if (lost) return
       put(res.hi, layer, source)
-      mip(res.hi)
+    },
+    coversDone: () => {
+      if (!lost) mip(res.hi)
     },
     floorPicture: (floorLayer, wallLayer) => {
       if (lost || wallLayer >= layers) return

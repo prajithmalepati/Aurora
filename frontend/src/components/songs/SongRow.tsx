@@ -151,6 +151,7 @@ export const SongRow = memo(function SongRow({
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
         onContextMenu={onContextMenuProp}
+        data-at={index}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}
         className={`song-row group relative transition-opacity duration-100 ${

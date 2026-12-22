@@ -198,6 +198,7 @@ function App() {
           <ViewHeader
             title="All Songs"
             {...listHeader}
+            shelf={{ songs, onPlay: handlePlaySong }}
             shuffleLabel="Shuffle all songs"
             search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
           />
@@ -243,7 +244,7 @@ function App() {
     } else if (view.kind === "recently-added") {
       content = (
         <div className="pb-4">
-          <ViewHeader title="Recently Added" {...listHeader} />
+          <ViewHeader title="Recently Added" {...listHeader} shelf={{ songs, onPlay: handlePlaySong }} />
           <div className="px-4">
             <SongTable
               songs={songs}

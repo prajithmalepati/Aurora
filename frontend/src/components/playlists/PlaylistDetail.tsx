@@ -445,6 +445,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             />
           </div>
         }
+        shelf={{
+          songs: songsForTable,
+          onPlay: (_song, index) => {
+            const ps = sortedSongs[index]
+            if (ps) handlePlaySong(ps)
+          },
+        }}
         title={activePlaylist.name}
         count={
           `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +

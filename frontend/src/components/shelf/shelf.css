@@ -1,0 +1,137 @@
+/* The covers above a list, and the head that stays when they have been scrolled away. */
+.shelf-room {
+  position: relative;
+  height: clamp(180px, 31vh, 380px);
+  pointer-events: none;
+}
+.shelf-room button {
+  pointer-events: auto;
+}
+.shelf-cover,
+.shelf-front {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 12px;
+}
+/* the one the keyboard reaches; a pointer presses the covers themselves */
+.shelf-front {
+  left: 50%;
+  bottom: 14px;
+  top: auto;
+  height: 65%;
+  aspect-ratio: 1;
+  translate: -50% 0;
+  z-index: 20;
+}
+.shelf-front:focus-visible {
+  outline-offset: 5px;
+}
+.shelf-head {
+  --fold: 0;
+  position: sticky;
+  left: 0;
+  top: 0;
+  z-index: 31;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 32px;
+}
+/* rows pass under it */
+.shelf-head::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(11 13 18);
+  mask-image: linear-gradient(90deg, transparent, #000 32px);
+  opacity: var(--fold);
+}
+.shelf-small {
+  position: absolute;
+  left: 32px;
+  top: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  opacity: var(--fold);
+}
+/* the title keeps its room; the search field gives way first, then the count */
+.shelf-title {
+  flex: 1 0 auto;
+  max-width: 62%;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  transform-origin: 0 55%;
+  transform: translateX(calc(var(--fold) * 54px)) scale(calc(1 - var(--fold) * 0.46));
+}
+.shelf-title h1 {
+  font-size: clamp(30px, 5vh, 52px);
+  line-height: 1.15;
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-title p {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  opacity: calc(1 - var(--fold));
+}
+.shelf-controls {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shelf-controls .view-search {
+  flex: 0 1 300px;
+  min-width: 120px;
+}
+.shelf-controls > :not(.view-search) {
+  flex: none;
+}
+@container page (max-width: 1080px) {
+  .shelf-title p {
+    display: none;
+  }
+}
+[data-shelf] .song-head {
+  top: 68px;
+}
+[data-shelf] .night-dusk {
+  height: 131px;
+}
+@media (max-width: 767px) {
+  .shelf-room {
+    height: clamp(150px, 24vh, 260px);
+  }
+  .shelf-head {
+    height: auto;
+    min-height: 68px;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 8px 16px;
+  }
+  .shelf-title {
+    flex-basis: 100%;
+  }
+}
+/* too low for covers and a list */
+@media (max-height: 559px) {
+  .shelf-room {
+    height: 0;
+    overflow: hidden;
+  }
+}

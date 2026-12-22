@@ -14,7 +14,7 @@ const store = async () => (await import("../settingsStore")).useSettingsStore
 beforeEach(() => vi.resetModules())
 afterEach(() => vi.unstubAllGlobals())
 
-const DEFAULTS = { pulse: "soft", coverBass: true, floorCovers: true, auroraBrightness: 100, dimWhenIdle: true }
+const DEFAULTS = { pulse: "soft", coverBass: true, floorCovers: true, coversAbove: true, auroraBrightness: 100, dimWhenIdle: true }
 
 describe("look and motion settings", () => {
   it("have the designed look by default, also on garbage", async () => {
@@ -28,6 +28,7 @@ describe("look and motion settings", () => {
     s.setPulse("off")
     s.setCoverBass(false)
     s.setFloorCovers(false)
+    s.setCoversAbove(false)
     s.setAuroraBrightness(500)
     s.setDimWhenIdle(false)
     vi.resetModules()
@@ -35,6 +36,7 @@ describe("look and motion settings", () => {
       pulse: "off",
       coverBass: false,
       floorCovers: false,
+      coversAbove: false,
       auroraBrightness: 150,
       dimWhenIdle: false,
     })

@@ -22,6 +22,9 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/smartPlaylistQueue", () => ({
   buildSmartPlaylistQueue: vi.fn(() => []),
 }))
+vi.mock("@/components/layout/ViewHeader", () => ({
+  ViewHeader: () => null,
+}))
 vi.mock("@/components/songs/SongTable", () => ({
   SongTable: () => null,
 }))

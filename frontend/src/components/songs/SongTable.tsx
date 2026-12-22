@@ -917,7 +917,11 @@ export function SongTable({
   useEffect(() => {
     const root = headEdge?.closest("[data-scroll-main]")
     if (!root) return
-    const observer = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < e.rootBounds!.top + 1), { root })
+    const observer = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < e.rootBounds!.top + 1), {
+      root,
+      // under a head that stays, and a little early: the ground has to be there before the first row is
+      rootMargin: root.querySelector(".shelf-head") ? "-86px 0px 0px" : "0px",
+    })
     observer.observe(headEdge!)
     return () => observer.disconnect()
   }, [headEdge])

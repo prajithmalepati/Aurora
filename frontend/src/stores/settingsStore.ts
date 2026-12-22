@@ -25,6 +25,8 @@ interface SettingsState {
   pulse: Pulse
   coverBass: boolean
   floorCovers: boolean
+  /** the covers of a list stand above it */
+  coversAbove: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
 
@@ -39,6 +41,7 @@ interface SettingsState {
   setLightShow: (lightShow: LightShow) => void
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
+  setCoversAbove: (on: boolean) => void
   setFloorCovers: (on: boolean) => void
   setAuroraBrightness: (percent: number) => void
   setDimWhenIdle: (on: boolean) => void
@@ -98,6 +101,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   })(),
   coverBass: load<boolean>("aurora-cover-bass", true) !== false,
   floorCovers: load<boolean>("aurora-floor-covers", true) !== false,
+  coversAbove: load<boolean>("aurora-covers-above", true) !== false,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
@@ -108,6 +112,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCoverBass: (coverBass) => {
     localStorage.setItem("aurora-cover-bass", JSON.stringify(coverBass))
     set({ coverBass })
+  },
+  setCoversAbove: (coversAbove) => {
+    localStorage.setItem("aurora-covers-above", JSON.stringify(coversAbove))
+    set({ coversAbove })
   },
   setFloorCovers: (floorCovers) => {
     localStorage.setItem("aurora-floor-covers", JSON.stringify(floorCovers))

@@ -36,6 +36,7 @@ function world(gpu = true) {
     thumb: (layer) => void thumbs.push(layer),
     thumbsDone: () => {},
     cover: (layer) => void heroLayers.push(layer),
+    coversDone: () => {},
     floorPicture: (layer, from) => void floorPictures.push([layer, from]),
     floorDone: () => {},
     floorRow: (row, data) => void (floorRows[row] = Array.from(data)),
@@ -418,5 +419,79 @@ describe("Scene", () => {
     w.scene.wake()
     expect(w.pending()).toBe(0)
     expect(w.disposals()).toBe(1)
+  })
+
+  describe("the covers above a list", () => {
+    const PLACE = { x: 900, foot: 260, size: 180 }
+    /** the page's list is the queue, unless another is given */
+    const shelved = async (songs = queue, at = 0) => {
+      const w = world()
+      w.scene.setBoxes([])
+      w.scene.setShelfPlace(PLACE)
+      w.scene.setShelf({ length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! }, at)
+      await w.run(3)
+      return w
+    }
+    const front = (w: ReturnType<typeof world>) => w.last().sprites.reduce((a, b) => (b.z < a.z ? b : a))
+
+    it("stand on the ground at the page's own place", async () => {
+      const w = await shelved()
+      const s = front(w)
+      expect(s.x).toBeCloseTo(PLACE.x, 0)
+      expect(s.y + s.s / 2).toBeCloseTo(PLACE.foot, 0)
+      expect(s.s).toBeCloseTo(PLACE.size, -1)
+      expect(w.seen.at(-1)!.shelf.length).toBeGreaterThan(2)
+    })
+
+    it("walk into the song page without a jump", async () => {
+      const w = await shelved()
+      w.drawn.length = 0
+      w.scene.lift(true)
+      await w.run(3)
+      const fronts = w.drawn.map((f) => f.sprites.reduce((a, b) => (b.z < a.z ? b : a)))
+      const steps = fronts.slice(1).map((s, i) => Math.hypot(s.x - fronts[i].x, s.y - fronts[i].y) + Math.abs(s.s - fronts[i].s))
+      expect(Math.max(...steps)).toBeLessThan(40)
+      // never fewer covers than there were, and none that fade in
+      expect(Math.min(...w.drawn.map((f) => f.sprites.length))).toBeGreaterThanOrEqual(w.drawn[0].sprites.length)
+      expect(fronts.every((s) => s.a > 0.99)).toBe(true)
+      expect(fronts.at(-1)!.s).toBeGreaterThan(380)
+    })
+
+    it("walk back to where they stood", async () => {
+      const w = await shelved()
+      w.scene.lift(true)
+      await w.run(3)
+      w.scene.lift(false)
+      await w.run(3)
+      expect(front(w).s).toBeCloseTo(PLACE.size, -1)
+      expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+    })
+
+    it("give way to the song that plays when it is not in the list", async () => {
+      const other = queue.slice(5).map((s) => ({ ...s, id: s.id + 1000 }))
+      const w = await shelved(other)
+      w.scene.lift(true)
+      await w.run(0.05)
+      // the current cover rises from the player, as from any other page
+      expect(w.last().sprites.some((s) => s.x < 200 && s.s < 80)).toBe(true)
+      await w.run(3)
+      expect(front(w).s).toBeGreaterThan(380)
+    })
+
+    it("cost nothing once they have been scrolled away", async () => {
+      const w = await shelved()
+      w.scene.setShelfScroll(600)
+      await w.run(0.5)
+      expect(w.last().sprites).toEqual([])
+      expect(w.last().fieldFade).toBe(0)
+    })
+
+    it("stand still with the light show off", async () => {
+      const w = await shelved()
+      w.scene.setMode("off")
+      w.scene.turnShelf(2)
+      await w.run(0.05)
+      expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+    })
   })
 })
