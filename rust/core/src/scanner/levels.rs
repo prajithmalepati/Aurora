@@ -8,6 +8,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::scanner::audio_guard::packet_size_ok;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
@@ -23,6 +24,9 @@ const BASS_TOP_HZ: f64 = 160.0;
 const TREBLE_BOTTOM_HZ: f64 = 2500.0;
 /// A band whose 98th percentile is below this is treated as silent.
 const SILENCE: f32 = 1e-4;
+/// No band is measured against less than this share of the loudest band, so a
+/// band with next to nothing in it stays low instead of filling the scale.
+const FLOOR: f32 = 0.02;
 const RATES: RangeInclusive<u32> = 4000..=768_000;
 const CHANNELS: RangeInclusive<usize> = 1..=32;
 
@@ -110,7 +114,7 @@ fn open(path: &Path) -> Option<Opened> {
         .format;
     let track = format.default_track()?;
     let params = &track.codec_params;
-    if !plausible(params.sample_rate, params.channels.map(|c| c.count())) {
+    if !plausible(params.sample_rate, params.channels.map(|c| c.count())) || !packet_size_ok(params) {
         return None;
     }
     let decoder = symphonia::default::get_codecs()
@@ -220,13 +224,15 @@ impl Meter {
     }
 }
 
-/// Scale each band by its own 98th percentile, lift with ^0.8, store as bytes.
+/// Scale each band by its own 98th percentile (but see [`FLOOR`]), lift with
+/// ^0.8, store as bytes.
 fn quantise(frames: &[[f32; 3]]) -> Vec<u8> {
     let tops: [f32; 3] = std::array::from_fn(|band| {
         let mut values: Vec<f32> = frames.iter().map(|f| f[band]).collect();
         let at = ((values.len() - 1) as f64 * 0.98).round() as usize;
         *values.select_nth_unstable_by(at, f32::total_cmp).1
     });
+    let floor = tops.iter().fold(0.0, |a: f32, &b| a.max(b)) * FLOOR;
     frames
         .iter()
         .flat_map(|f| {
@@ -234,7 +240,7 @@ fn quantise(frames: &[[f32; 3]]) -> Vec<u8> {
                 if tops[band] < SILENCE {
                     return 0;
                 }
-                ((f[band] / tops[band]).min(1.0).powf(0.8) * 255.0).round() as u8
+                ((f[band] / tops[band].max(floor)).min(1.0).powf(0.8) * 255.0).round() as u8
             })
         })
         .collect()
@@ -298,6 +304,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_band_with_almost_nothing_in_it_stays_low() {
+        // Strong bass with a treble tone 60 dB below it: inaudible, so not a full bar.
+        let mut samples = tone(44100, 60.0, 2.0);
+        for (s, t) in samples.iter_mut().zip(tone(44100, 8000.0, 2.0)) {
+            *s += t * 1e-3;
+        }
+        let levels = levels_of(44100, &samples);
+        let frame = &levels[25 * 3..][..3];
+        assert!(frame[0] > 230 && frame[2] < 60, "{frame:?}");
     }
 
     #[test]
