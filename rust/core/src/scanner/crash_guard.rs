@@ -7,6 +7,11 @@
 //! the process dies, so an unlocked entry that still names a file is one strike,
 //! kept in `<hash>.strikes`. A clean read removes it.
 //!
+//! Closing the app kills the backend too, and looks the same from here. So the
+//! desktop shell says how the last backend ended, and the server calls
+//! [`settle_last_exit`] at startup: after a close, leftovers are dropped without
+//! a strike; after a crash, or with no shell to say, they count.
+//!
 //! Nothing is fsynced, and any failure here only means the scan goes on unguarded.
 
 use std::collections::HashMap;
@@ -17,6 +22,35 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 const MAX_STRIKES: u32 = 2;
+
+pub(crate) fn scanning_dir() -> PathBuf {
+    crate::paths::DATA_DIR.join("cache").join("scanning")
+}
+
+/// Deal with what dead scans left behind, knowing whether the last backend
+/// crashed or was closed. Entries of running scans are left alone. Best effort:
+/// creates no directory and reports no error.
+pub fn settle_last_exit(crashed: bool) {
+    settle(&scanning_dir(), crashed);
+}
+
+fn settle(dir: &Path, crashed: bool) {
+    let Ok(_gate) = lock_gate(dir) else { return };
+    sweep_leftovers(dir, crashed);
+}
+
+/// Held by whoever is looking through the entries: one at a time counts them,
+/// and none can mistake a new, not yet locked entry for a dead one.
+fn lock_gate(dir: &Path) -> io::Result<File> {
+    let gate = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("lock"))?;
+    gate.lock()?;
+    Ok(gate)
+}
 
 /// Size and mtime (nanoseconds): a change to either means a different file.
 #[derive(Clone, Copy, PartialEq)]
@@ -82,16 +116,8 @@ impl Drop for ReadGuard {
 fn open_marker(dir: &Path) -> io::Result<(File, PathBuf)> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(dir)?;
-    // Held until this returns: one scan at a time counts leftovers, and no
-    // other can mistake a new, not yet locked entry for a dead one.
-    let gate = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join("lock"))?;
-    gate.lock()?;
-    count_leftovers(dir);
+    let _gate = lock_gate(dir)?; // held until this returns
+    sweep_leftovers(dir, true);
     let path = dir.join(format!(
         "{}-{}-{}.reading",
         std::process::id(),
@@ -106,9 +132,10 @@ fn open_marker(dir: &Path) -> io::Result<(File, PathBuf)> {
     Ok((marker, path))
 }
 
-/// One strike for every file named by the entry of a scan that is no longer
-/// running. One death is one strike, however many of its scans named the file.
-fn count_leftovers(dir: &Path) {
+/// Remove the entries of scans that are no longer running and, if `strike`, give
+/// one to every file they name. One death is one strike, however many of its
+/// scans named the file.
+fn sweep_leftovers(dir: &Path, strike: bool) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut died_on = HashMap::new();
     for path in entries.flatten().map(|e| e.path()) {
@@ -126,7 +153,7 @@ fn count_leftovers(dir: &Path) {
         if entry.read_to_end(&mut bytes).is_err() || fs::remove_file(&path).is_err() {
             continue;
         }
-        if let Some((stamp, name)) = parse_note(&bytes) {
+        if let Some((stamp, name)) = parse_note(&bytes).filter(|_| strike) {
             died_on.insert(name.to_vec(), stamp);
         }
     }

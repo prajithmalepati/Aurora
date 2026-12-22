@@ -233,7 +233,7 @@ fn a_clean_read_clears_a_strike() {
 }
 
 #[test]
-fn closing_the_app_mid_file_costs_one_strike() {
+fn an_exit_nobody_vouches_for_costs_one_strike() {
     let lib = Library::new();
     assert!(lib.run(lib.command(Some("exit"))).is_none());
     // Scans that do not get as far as reading it add no strike.
@@ -245,7 +245,7 @@ fn closing_the_app_mid_file_costs_one_strike() {
 }
 
 #[test]
-fn killing_the_app_mid_file_costs_one_strike() {
+fn a_kill_nobody_vouches_for_costs_one_strike() {
     let lib = Library::new();
     let mut child = lib.hang();
     child.kill().unwrap();
@@ -281,6 +281,67 @@ fn an_unwritable_cache_dir_does_not_stop_the_scan() {
     fs::create_dir(lib.data_dir()).unwrap();
     fs::write(lib.data_dir().join("cache"), "a file where the directory should be").unwrap();
     lib.assert_all_imported(&lib.scan());
+}
+
+fn kill(mut child: Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[test]
+fn closing_the_app_never_adds_up_to_a_skip() {
+    let lib = Library::new();
+    for _ in 0..3 {
+        // Getting stuck in it shows the file is still being read.
+        kill(lib.hang());
+        settle(&lib.scanning(), false);
+        assert!(names(&lib.scanning(), "reading").is_empty());
+        assert!(names(&lib.scanning(), "strikes").is_empty());
+    }
+    lib.assert_all_imported(&lib.scan());
+}
+
+#[test]
+fn two_crashes_the_app_saw_skip_the_file() {
+    let lib = Library::new();
+    for _ in 0..2 {
+        lib.abort();
+        settle(&lib.scanning(), true);
+    }
+    lib.assert_bad_skipped(&lib.scan_armed().expect("skipped, so no abort"));
+}
+
+#[test]
+fn closing_the_app_keeps_an_earlier_crash_strike() {
+    let lib = Library::new();
+    lib.abort();
+    settle(&lib.scanning(), true);
+    kill(lib.hang());
+    settle(&lib.scanning(), false);
+    let records = names(&lib.scanning(), "strikes");
+    assert_eq!(records.len(), 1);
+    assert_eq!(strikes(&records[0]).unwrap().0, 1);
+}
+
+#[test]
+fn settling_leaves_a_live_scan_alone() {
+    let lib = Library::new();
+    let child = lib.hang();
+    for crashed in [false, true] {
+        settle(&lib.scanning(), crashed);
+        assert_eq!(names(&lib.scanning(), "reading").len(), 1);
+        assert!(names(&lib.scanning(), "strikes").is_empty());
+    }
+    kill(child);
+}
+
+#[test]
+fn settling_without_a_directory_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("cache").join("scanning");
+    settle(&dir, false);
+    settle(&dir, true);
+    assert!(!tmp.path().join("cache").exists());
 }
 
 // The guard itself, without child processes.

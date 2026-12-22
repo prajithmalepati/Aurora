@@ -9,6 +9,7 @@ pub mod analysis;
 mod audio_guard;
 pub mod color_utils;
 mod crash_guard;
+pub use crash_guard::settle_last_exit;
 pub mod db;
 pub mod missing;
 pub mod peaks;

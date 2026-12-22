@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::crash_guard::ReadGuard;
+use super::crash_guard::{scanning_dir, ReadGuard};
 use super::{extract_metadata, format_tier, ScannedMetadata};
 use crate::db::queries::chrono_now;
 use crate::paths;
@@ -296,7 +296,7 @@ pub fn import_scanned_songs_opts(
     // transaction so other writers only ever wait for a batch, not the scan.
     let mut done = 0usize;
     let mut cancelled_early = false;
-    let mut guard = ReadGuard::begin(paths::DATA_DIR.join("cache").join("scanning"));
+    let mut guard = ReadGuard::begin(scanning_dir());
     for chunk in audio_files.chunks(SCAN_BATCH_SIZE) {
         let mut extracted: Vec<ScannedMetadata> = Vec::with_capacity(chunk.len());
         for file_path in chunk {
