@@ -42,6 +42,9 @@ pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
         .default_track()
         .ok_or_else(|| AudioError::Decode("no audio track".into()))?;
     let (id, params) = (track.id, track.codec_params.clone());
+    if !crate::guard::packet_size_ok(&params) {
+        return Err(AudioError::Unsupported("implausible packet size".into()));
+    }
     let codec = symphonia::default::get_codecs()
         .get_codec(params.codec)
         .ok_or_else(|| AudioError::Unsupported("no decoder for this codec".into()))?

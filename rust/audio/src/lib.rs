@@ -3,6 +3,7 @@
 
 mod engine;
 mod error;
+mod guard;
 mod output;
 mod path;
 mod probe;
