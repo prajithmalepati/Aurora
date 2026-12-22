@@ -1,4 +1,5 @@
-//! Lyrics routes: local sources first, LRCLIB only when the request opts in.
+//! Lyrics routes: local sources first, then the song's own server, then LRCLIB
+//! only when the request opts in.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,22 @@ enum Online {
     Failed,
 }
 
+/// The lyrics of a song of the user's server: `Ok(None)` for other songs and
+/// songs without any, `Err` when the server could not say.
+async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Found>, ()> {
+    let server = song.source.as_deref().and_then(aurora_core::db::servers::id_of);
+    let (Some(server), Some(external_id)) = (server, song.external_id.as_deref()) else {
+        return Ok(None);
+    };
+    let client = super::servers::client_for(state, server).await.map_err(|_| ())?;
+    let parsed = client.lyrics(external_id).await.map_err(|_| ())?;
+    Ok(parsed.map(|p| Found {
+        source: "server".into(),
+        synced: (!p.synced.is_empty()).then_some(p.synced),
+        plain: p.plain,
+    }))
+}
+
 async fn lrclib_lookup(song: &SongLookup) -> Online {
     let base = std::env::var("AURORA_LRCLIB_URL").unwrap_or_else(|_| DEFAULT_LRCLIB_URL.into());
     let url = format!("{}/api/get", base.trim_end_matches('/'));
@@ -193,7 +210,7 @@ async fn get_lyrics(
     });
     if let Some(c) = &cached {
         match c.source.as_str() {
-            "lrc_file" | "embedded" => {
+            "lrc_file" | "embedded" | "server" => {
                 if let Some(f) = from_cache(c) {
                     return envelope::ok(to_json(&f), "ok").into_response();
                 }
@@ -228,6 +245,13 @@ async fn get_lyrics(
         return envelope::ok(to_json(&found), "ok").into_response();
     }
 
+    let server = server_lookup(&state, &song).await;
+    if let Ok(Some(found)) = &server {
+        let conn = state.conn.lock().await;
+        let _ = store::put_cached(&conn, song_id, &to_cache(Some(found)));
+        return envelope::ok(to_json(found), "ok").into_response();
+    }
+
     if !online {
         return envelope::ok(empty_json(), "ok").into_response();
     }
@@ -239,8 +263,11 @@ async fn get_lyrics(
             envelope::ok(to_json(&f), "ok").into_response()
         }
         Online::NotFound => {
-            let conn = state.conn.lock().await;
-            let _ = store::put_cached(&conn, song_id, &to_cache(None));
+            // Not remembered while the song's server is still unheard.
+            if server.is_ok() {
+                let conn = state.conn.lock().await;
+                let _ = store::put_cached(&conn, song_id, &to_cache(None));
+            }
             envelope::ok(empty_json(), "ok").into_response()
         }
         Online::Failed => envelope::ok(empty_json(), "ok").into_response(),

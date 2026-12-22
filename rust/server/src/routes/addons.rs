@@ -939,6 +939,15 @@ pub async fn resolve_stream(
 
     let (file_path, stream_url, stream_url_expires_at, source, external_id) = info;
 
+    // A song of the user's server is always playable through the sidecar.
+    if aurora_core::db::servers::id_of(&source).is_some() {
+        let expires = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+        return Json(serde_json::json!({
+            "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
+            "message": "ok",
+        })).into_response();
+    }
+
     // 1. Local file
     if let Some(ref path) = file_path {
         return Json(serde_json::json!({
@@ -1073,7 +1082,12 @@ pub async fn song_remote_stream(
         Ok(None) => return envelope::not_found("Song not found").into_response(),
         Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let (file_path, stream_url, _, source, _) = info;
+    let (file_path, stream_url, _, source, external_id) = info;
+    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    if let (Some(server_id), Some(external_id)) = (aurora_core::db::servers::id_of(&source), &external_id) {
+        drop(conn);
+        return super::servers::stream(&state, server_id, external_id, range).await;
+    }
     // Only the song's own addon can vouch for a loopback stream.
     let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));
     drop(conn);
@@ -1082,7 +1096,6 @@ pub async fn song_remote_stream(
         _ => return envelope::not_found("No remote stream for this song").into_response(),
     };
 
-    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range).await {
         Ok(r) => r,
         Err((s, m)) => return detail(s, m),
