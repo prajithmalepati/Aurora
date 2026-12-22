@@ -118,16 +118,17 @@ pub async fn create_playlist(
         &conn, name, body.color.as_deref(), body.emoji.as_deref(),
     ) {
         Ok(playlist_id) => {
-            // Fetch back for response
-            let now = "2025-06-01T13:00:00Z"; // placeholder — golden tests strip ts
+            let created_at = conn
+                .query_row("SELECT created_at FROM playlists WHERE id = ?1", [playlist_id], |r| r.get::<_, String>(0))
+                .ok();
             let data = serde_json::json!({
                 "id": playlist_id,
                 "name": name,
                 "color": body.color,
                 "emoji": body.emoji,
                 "song_count": 0,
-                "created_at": now,
-                "updated_at": now,
+                "created_at": created_at,
+                "updated_at": created_at,
             });
             (StatusCode::CREATED, envelope::ok(data, "Playlist created successfully")).into_response()
         }
