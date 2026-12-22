@@ -1,4 +1,6 @@
-/* What a song is doing over time: bass, middle and treble, precomputed by the server (GET /songs/{id}/levels). */
+/* What a song is doing over time: bass, middle and treble, precomputed by the server (GET /songs/{id}/levels).
+ * No live analyser: createMediaElementSource takes the sound away from the <audio> element for good, and cost
+ * silence on first play and skip. */
 import { BASE_URL, getAuroraToken } from "@/lib/api"
 import { clamp, lerp } from "./math"
 
