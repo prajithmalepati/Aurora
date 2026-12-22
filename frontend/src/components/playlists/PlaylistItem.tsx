@@ -28,7 +28,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           alt=""
           className="w-8 h-8 mr-3.5 rounded-[7px] object-cover"
           fallback={
-            <CoverStack kind="playlists" id={playlist.id} state={`${playlist.updated_at} ${playlist.song_count}`}>
+            <CoverStack kind="playlists" id={playlist.id}>
               <span className="block" style={{ background: tile }} />
             </CoverStack>
           }

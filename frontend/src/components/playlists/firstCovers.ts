@@ -19,23 +19,23 @@ export function firstCovers(songs: CoverSong[]): CoverSong[] {
   return [...out.values()]
 }
 
-const known = new Map<string, Promise<CoverSong[]>>()
+const known = new Map<string, { state: string; covers: Promise<CoverSong[]> }>()
 let turn: Promise<unknown> = Promise.resolve()
 
-/** `state` changes when the playlist does; then it is read again. */
-export function coversOf(kind: "playlists" | "smart-playlists", id: number, state: string): Promise<CoverSong[]> {
-  const key = `${kind} ${id} ${state}`
-  let covers = known.get(key)
-  if (!covers) {
-    covers = turn.then(async () => {
-      const songs =
-        kind === "playlists"
-          ? (await api.get<ApiResponse<{ songs: Song[] }>>(`/playlists/${id}`)).data.songs
-          : (await api.get<ApiResponse<Song[]>>(`/smart-playlists/${id}/songs`)).data
-      return firstCovers(songs)
-    })
-    turn = covers.catch(() => known.delete(key))
-    known.set(key, covers)
-  }
+/** Read again when the library or the rule of a smart playlist is another one. */
+export function coversOf(kind: "playlists" | "smart-playlists", id: number, rule = "", version = 0): Promise<CoverSong[]> {
+  const key = `${kind} ${id}`
+  const state = `${version} ${rule}`
+  const last = known.get(key)
+  if (last?.state === state) return last.covers
+  const covers = turn.then(async () => {
+    const songs =
+      kind === "playlists"
+        ? (await api.get<ApiResponse<{ songs: Song[] }>>(`/playlists/${id}`)).data.songs
+        : (await api.get<ApiResponse<Song[]>>(`/smart-playlists/${id}/songs`)).data
+    return firstCovers(songs)
+  })
+  turn = covers.catch(() => known.delete(key))
+  known.set(key, { state, covers })
   return covers
 }
