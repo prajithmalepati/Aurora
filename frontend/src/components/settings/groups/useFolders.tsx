@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
@@ -19,8 +19,21 @@ interface Look {
   total: number
 }
 
+/** What a look did with the files. */
+interface Looked {
+  imported: number
+  /** songs the library did not have */
+  newSongs: number
+  /** songs found again at another path */
+  moved: number
+  /** second copies of songs the library has */
+  copies: number
+  /** files it already had */
+  known: number
+}
+
 /** Reads a folder and tells how far it is. The same call the scan dialog makes. */
-async function look(path: string, signal: AbortSignal, onStep: (step: Look) => void): Promise<number> {
+export async function look(path: string, signal: AbortSignal, onStep: (step: Look) => void): Promise<Looked> {
   const token = getAuroraToken()
   const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
     method: "POST",
@@ -31,18 +44,27 @@ async function look(path: string, signal: AbortSignal, onStep: (step: Look) => v
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ""
-  let added = 0
+  let result: Looked = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0 }
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return added
+    if (done) return result
     const lines = (rest + value).split("\n")
     rest = lines.pop() ?? ""
     for (const line of lines) {
       if (!line.startsWith("data: ")) continue
-      const step = JSON.parse(line.slice(6)) as { type: string; done?: number; total?: number; imported?: number; message?: string }
+      const step = JSON.parse(line.slice(6)) as {
+        type: string; done?: number; total?: number; message?: string
+        imported?: number; new_songs?: number; moved?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
+      }
       if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
       if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
-      if (step.type === "done") added = step.imported ?? 0
+      if (step.type === "done") result = {
+        imported: step.imported ?? 0,
+        newSongs: step.new_songs ?? 0,
+        moved: step.moved ?? 0,
+        copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
+        known: step.skipped_exact ?? 0,
+      }
       if (step.type === "error") throw new Error(step.message)
     }
   }
@@ -50,6 +72,19 @@ async function look(path: string, signal: AbortSignal, onStep: (step: Look) => v
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
+
+export function lookedMessage({ imported, copies, known }: Looked, name: string): string {
+  if (imported) return `${songs(imported)} added from ${name}`
+  if (!copies || known) return `Nothing new in ${name}`
+  return copies === 1 ? `The song in ${name} is already in your library` : `The ${songs(copies)} in ${name} are already in your library`
+}
+
+/** After a folder was chosen again; `before` songs came along with it before the look. */
+export function foundMessage(before: number, looked: Looked, name: string): string {
+  const found = before + looked.moved
+  if (!found) return lookedMessage(looked, name)
+  return `${songs(found)} found again in ${name}${looked.newSongs ? `, ${looked.newSongs.toLocaleString()} added` : ""}`
+}
 
 export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } {
   const [folders, setFolders] = useState<Watched[] | null>(null)
@@ -81,23 +116,27 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
 
   const forget = (id: number) => setLooks((all) => Object.fromEntries(Object.entries(all).filter(([k]) => Number(k) !== id)))
 
-  const lookNow = async (id: number, path: string) => {
+  const lookNow = async (id: number, path: string, say = lookedMessage) => {
+    stops.current.get(id)?.abort()
     const stop = new AbortController()
     stops.current.set(id, stop)
     setLooks((l) => ({ ...l, [id]: { done: 0, total: 0 } }))
     try {
-      const added = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
+      const result = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
       void refresh()
-      if (added) {
+      if (result.imported) {
         libraryChanged()
         void useSongStore.getState().refetchSongs()
       }
-      toast.success(added ? `${songs(added)} added from ${nameOf(path)}` : `Nothing new in ${nameOf(path)}`)
+      toast.success(say(result, nameOf(path)))
     } catch (e) {
       if (!stop.signal.aborted) toast.error(e instanceof Error ? e.message : "The folder could not be read")
     } finally {
-      stops.current.delete(id)
-      forget(id)
+      // a later look into the same folder has its own
+      if (stops.current.get(id) === stop) {
+        stops.current.delete(id)
+        forget(id)
+      }
     }
   }
 
@@ -135,11 +174,28 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       const { open } = await import("@tauri-apps/plugin-dialog")
       path = ((await open({ directory: true })) as string | null) ?? undefined
     }
-    if (!path?.trim() || !(await watch(path.trim()))) return
+    if (!path?.trim()) return
+    let now: { id: number; folder_path: string; moved: number }
+    try {
+      now = (await api.put<ApiResponse<typeof now>>(`/watch/${old.id}`, { path: path.trim() })).data
+    } catch (e) {
+      // 409: the old folder is there after all
+      const status = e instanceof ApiError ? e.status : 0
+      toast.error(
+        status === 409 ? `${nameOf(old.folder_path)} is still where it was`
+          : status === 404 ? `There is no folder “${path.trim()}”`
+          : "The folder could not be moved",
+      )
+      void refresh()
+      return
+    }
     setChoosing(null)
-    await api.delete(`/watch/${old.id}`).catch(() => {})
-    const now = (await refresh()).find((f) => f.folder_path.replace(/[\\/]$/, "") === path.trim().replace(/[\\/]$/, ""))
-    if (now) void lookNow(now.id, now.folder_path)
+    if (now.moved) {
+      libraryChanged()
+      void useSongStore.getState().refetchSongs()
+    }
+    await refresh()
+    void lookNow(now.id, now.folder_path, (looked, name) => foundMessage(now.moved, looked, name))
   }
 
   const importList = async (e: React.ChangeEvent<HTMLInputElement>) => {
