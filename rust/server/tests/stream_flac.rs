@@ -1,5 +1,6 @@
-//! A FLAC file with an ID3v2 tag in front is streamed as if the tag were not
-//! there: web engines refuse it otherwise.
+//! What web engines refuse in a FLAC is left out of the stream, not out of the
+//! file: an ID3v2 tag in front, and PICTURE blocks (an empty mime type in one
+//! makes Chromium call the whole file unsupported).
 
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode, header};
@@ -108,6 +109,85 @@ async fn other_files_with_a_tag_are_sent_whole() {
     let not_flac = [id3(50, false), b"junk".to_vec()].concat();
     let cut_off = id3(50, false)[..8].to_vec();
     for (name, bytes) in [("a.mp3", mp3), ("b.flac", not_flac), ("c.flac", cut_off)] {
+        let app = app_with(dir.path(), name, &bytes).await;
+        assert_eq!(get(&app, None).await.1, bytes, "{name}");
+    }
+}
+
+/// `fLaC`, then blocks of (type, body length), the last flagged, then "audio".
+fn with_blocks(blocks: &[(u8, usize)]) -> Vec<u8> {
+    let mut bytes = b"fLaC".to_vec();
+    for (i, &(kind, len)) in blocks.iter().enumerate() {
+        let last = if i + 1 == blocks.len() { 0x80 } else { 0 };
+        bytes.push(last | kind);
+        bytes.extend(&(len as u32).to_be_bytes()[1..]);
+        bytes.extend(std::iter::repeat_n(kind, len));
+    }
+    bytes.extend((0..200u32).map(|i| i as u8));
+    bytes
+}
+
+/// STREAMINFO, a picture, a comment and, last, another picture.
+const PICTURED: [(u8, usize); 4] = [(0, 34), (6, 100_000), (4, 40), (6, 8)];
+
+/// What should be sent: the pictures' headers say padding, all else unchanged.
+fn padded() -> Vec<u8> {
+    let mut bytes = with_blocks(&PICTURED);
+    // the headers of the second and the fourth block
+    for (at, header) in [(42, 0x01), (42 + 4 + 100_000 + 44, 0x81)] {
+        bytes[at] = header;
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn picture_blocks_are_sent_as_padding() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = with_blocks(&PICTURED);
+    let app = app_with(dir.path(), "a.flac", &file).await;
+    let (second, last) = (42, 42 + 4 + 100_000 + 44);
+    assert_eq!((file[second], file[last]), (0x06, 0x86));
+
+    let (response, body) = get(&app, None).await;
+    assert_eq!(value(&response, header::CONTENT_LENGTH), file.len().to_string());
+    assert_eq!((body[second], body[last]), (0x01, 0x81));
+    assert_eq!(body, padded());
+
+    // ranges that hold only part of the headers, or start in a later chunk
+    for (from, to) in [(0, 41), (42, 42), (40, 44), (second + 1, last), (last - 2, last + 1)] {
+        let (response, body) = get(&app, Some(&format!("bytes={from}-{to}"))).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body, &padded()[from..=to], "{from}-{to}");
+    }
+
+    // a cached copy of the file as it is must not be taken for this one
+    let whole = app_with(dir.path(), "b.flac", &padded()).await;
+    let (as_on_disk, _) = get(&whole, None).await;
+    assert_ne!(value(&response, header::ETAG), value(&as_on_disk, header::ETAG));
+    assert_eq!(std::fs::read(dir.path().join("a.flac")).unwrap(), file, "the file is never written");
+}
+
+#[tokio::test]
+async fn pictures_behind_a_tag_are_found_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = [id3(500, false), with_blocks(&PICTURED)].concat();
+    let app = app_with(dir.path(), "a.flac", &bytes).await;
+    assert_eq!(get(&app, None).await.1, padded());
+    let (_, body) = get(&app, Some("bytes=42-43")).await;
+    assert_eq!(body, &padded()[42..=43]);
+}
+
+#[tokio::test]
+async fn damaged_block_lengths_end_the_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    // a picture said to be longer than the file, one cut off in its header,
+    // and a run of empty blocks with no last one
+    let mut overlong = with_blocks(&[(0, 34), (6, 10)]);
+    overlong[43..46].copy_from_slice(&[0xff, 0xff, 0xff]);
+    let cut_off = with_blocks(&[(0, 34)])[..6].to_vec();
+    let mut endless = b"fLaC".to_vec();
+    endless.resize(4 + 4 * 100_000, 0);
+    for (name, bytes) in [("a.flac", overlong), ("b.flac", cut_off), ("c.flac", endless)] {
         let app = app_with(dir.path(), name, &bytes).await;
         assert_eq!(get(&app, None).await.1, bytes, "{name}");
     }
