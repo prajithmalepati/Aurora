@@ -518,10 +518,10 @@ pub fn run() {
                             _ => None,
                         }
                     };
-                    if let Some(code) = exited {
-                        if !restart_sidecar(&handle, code) {
-                            return;
-                        }
+                    if let Some(code) = exited
+                        && !restart_sidecar(&handle, code)
+                    {
+                        return;
                     }
                 }
             });
