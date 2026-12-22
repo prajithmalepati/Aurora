@@ -9,7 +9,6 @@ type View =
   | { kind: "folders" }
   | { kind: "settings" }
   | { kind: "about" }
-import { motion } from "motion/react"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"
@@ -19,7 +18,6 @@ import { useAddonStore } from "@/stores/addonStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
-import { BorderGlow } from "@/components/ui/BorderGlow"
 import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialog"
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
@@ -28,30 +26,6 @@ import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartP
 import { Skeleton } from "@/components/ui/skeleton"
 import { useState } from "react"
 import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Info, Disc3, Clock, Cloud, History } from "lucide-react"
-import { AuroraWordmark } from "@/components/aurora/AuroraWordmark"
-
-function hexToGlowHSL(hex: string | null | undefined): string {
-  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return '185 60 60'
-  const r = parseInt(hex.slice(1, 3), 16) / 255
-  const g = parseInt(hex.slice(3, 5), 16) / 255
-  const b = parseInt(hex.slice(5, 7), 16) / 255
-  const max = Math.max(r, g, b), min = Math.min(r, g, b)
-  let h = 0, s = 0
-  const l = (max + min) / 2
-  if (max !== min) {
-    const d = max - min
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6
-    else if (max === g) h = ((b - r) / d + 2) / 6
-    else h = ((r - g) / d + 4) / 6
-  }
-  return `${Math.round(h * 360)} ${Math.round(s * 100)} ${Math.round(l * 100)}`
-}
-
-function playlistGlowColors(color: string | null | undefined): [string, string, string] {
-  const base = color || '#38bdf8'
-  return [base, base, base]
-}
 
 interface SidebarProps {
   currentView: View
@@ -118,23 +92,14 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
 
   return (
     <>
-      <aside className="w-60 h-full flex flex-col bg-[var(--ground)]/95">
-        {/* Brand lockup */}
-        <div className="px-6 pt-7 pb-5">
+      <aside className="w-60 h-full flex flex-col">
+        <div className="px-6 pt-6 pb-5">
           <button
             onClick={() => onViewChange({ kind: "all-songs" })}
-            className="select-none hover:opacity-80 transition-opacity duration-150 aurora-wordmark-reveal"
+            className="cursor-pointer text-[20px] font-[680] tracking-[-0.03em] text-[var(--text)]"
           >
-            <AuroraWordmark />
+            Aurora
           </button>
-          {/* Thin aurora gradient line beneath logo — animated shimmer */}
-          <div
-            className="mt-3 h-[1px] w-12 aurora-underline-shimmer"
-            style={{
-              background: "linear-gradient(to right, var(--night-lit), var(--aurora-violet), var(--night-lit))",
-              opacity: 0.4,
-            }}
-          />
         </div>
 
         {/* Primary nav */}
@@ -183,11 +148,8 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         {/* Online section — visible only when ≥1 addon is enabled */}
         {enabledAddons.length > 0 && (
           <>
-            <div className="aurora-divider-h mx-6 my-5" />
-            <div className="px-3 space-y-0.5">
-              <div className="px-3 mb-1.5">
-                <span className="text-[13px] font-medium">Online</span>
-              </div>
+            <div className="px-3 pt-5 space-y-0.5">
+              <SectionHead label="Online" className="px-3" />
               {enabledAddons.map((addon) => (
                 <NavItem
                   key={addon.id}
@@ -204,27 +166,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           </>
         )}
 
-        {/* Divider */}
-        <div className="aurora-divider-h mx-6 my-5" />
-
         {/* Scrollable middle: Playlists + Tags */}
-        <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
-          {/* Playlists section header */}
-          <div className="px-6 mb-2 flex items-center justify-between group">
-            <span className="text-[13px] font-medium">Playlists</span>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setCreateDialogOpen(true)}
-                className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 h-5 w-5 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] hover:bg-white/[0.06]"
-                aria-label="New playlist"
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-              <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-                {playlists.length}
-              </span>
-            </div>
-          </div>
+        <div className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
+          <div>
+          <SectionHead label="Playlists" count={playlists.length} className="px-6">
+            <button
+              onClick={() => setCreateDialogOpen(true)}
+              className="btn-quiet btn-icon !h-7 !w-7"
+              aria-label="New playlist"
+              title="New playlist"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </SectionHead>
 
           <div className="px-3 pb-1">
             {playlistsLoading ? (
@@ -239,63 +193,30 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
                   Failed to load playlists
                 </p>
               </div>
-            ) : playlists.length === 0 ? (
-              <div className="px-3 py-6 text-center">
-                <p className="text-[13px] text-[var(--text-3)]">
-                  No playlists yet
-                </p>
-              </div>
             ) : (
               <div className="space-y-0.5">
                 {playlists.map((playlist) => (
-                  <BorderGlow
+                  <PlaylistItem
                     key={playlist.id}
-                    className="border-glow-pl"
-                    glowColor={hexToGlowHSL(playlist.color)}
-                    colors={playlistGlowColors(playlist.color)}
-                    borderRadius={6}
-                    glowRadius={6}
-                    glowIntensity={0.7}
-                    edgeSensitivity={30}
-                    coneSpread={18}
-                    backgroundColor="transparent"
-                    disableShadow
-                    animated={false}
-                  >
-                    <PlaylistItem
-                      playlist={playlist}
-                      isActive={isActive({ kind: "playlist", playlistId: playlist.id })}
-                      onSelect={(playlistId) => onViewChange({ kind: "playlist", playlistId })}
-                    />
-                  </BorderGlow>
+                    playlist={playlist}
+                    isActive={isActive({ kind: "playlist", playlistId: playlist.id })}
+                    onSelect={(playlistId) => onViewChange({ kind: "playlist", playlistId })}
+                  />
                 ))}
               </div>
             )}
           </div>
+          </div>
 
-          {/* Smart Playlists empty state — one-click starter set */}
           {smartListReady && smartPlaylists.length === 0 && (
-            <>
-              <div className="aurora-divider-h mx-6 my-4" />
-              <div className="px-6 mb-2">
-                <span className="text-[13px] font-medium">Smart</span>
-              </div>
-              <div className="px-3 pb-1">
-                <StarterSmartPlaylistsButton />
-              </div>
-            </>
+            <SectionHead label="Smart playlists" count={0} className="px-6">
+              <StarterSmartPlaylistsButton compact />
+            </SectionHead>
           )}
 
-          {/* Smart Playlists — conditional, between manual Playlists and Tags */}
           {smartPlaylists.length > 0 && (
-            <>
-              <div className="aurora-divider-h mx-6 my-4" />
-              <div className="px-6 mb-2 flex items-center justify-between">
-                <span className="text-[13px] font-medium">Smart</span>
-                <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-                  {smartPlaylists.length}
-                </span>
-              </div>
+            <div>
+              <SectionHead label="Smart playlists" count={smartPlaylists.length} className="px-6" />
               <div className="px-3 pb-1">
                 <div className="space-y-0.5">
                   {smartPlaylists.map((sp) => (
@@ -310,19 +231,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
                   ))}
                 </div>
               </div>
-            </>
+            </div>
           )}
 
-          {/* Divider between sections */}
-          <div className="aurora-divider-h mx-6 my-4" />
-
-          {/* Tags section header */}
-          <div className="px-6 mb-2 flex items-center justify-between">
-            <span className="text-[13px] font-medium">Tags</span>
-            <span className="text-[13px] text-[var(--text-3)] tabular-nums">
-              {tags.length}
-            </span>
-          </div>
+          {(tags.length > 0 || tagsError) && (
+          <div>
+          <SectionHead label="Tags" count={tags.length} className="px-6" />
 
           <div className="px-3 pb-2">
             {tagsLoading ? (
@@ -335,12 +249,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               <div className="px-3 py-3 text-center">
                 <p className="text-[13px] text-[var(--danger)]">
                   Failed to load tags
-                </p>
-              </div>
-            ) : tags.length === 0 ? (
-              <div className="px-3 py-6 text-center">
-                <p className="text-[13px] text-[var(--text-3)]">
-                  No tags yet
                 </p>
               </div>
             ) : (
@@ -357,24 +265,21 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               </div>
             )}
           </div>
+          </div>
+          )}
         </div>
 
         {/* Footer actions */}
         <div className="px-3 pb-4 pt-2 space-y-0.5 shrink-0">
-          <div className="aurora-divider-h mx-3 mb-3" />
           <FooterAction
-            icon={<Settings className="h-3.5 w-3.5" strokeWidth={1.5} />}
+            icon={<Settings className="h-4 w-4" strokeWidth={1.5} />}
             label="Settings"
             active={currentView.kind === "settings"}
             onClick={() => onViewChange({ kind: "settings" })}
             suffix={
               showUpdateDot ? (
                 <span
-                  className="aurora-update-dot w-1.5 h-1.5 rounded-full flex-shrink-0"
-                  style={{
-                    background: "linear-gradient(135deg, var(--night-lit), var(--aurora-secondary))",
-                    boxShadow: "0 0 6px 1px var(--fill)",
-                  }}
+                  className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[var(--night-lit)]"
                   aria-label="Update available"
                   title="Update available"
                 />
@@ -382,7 +287,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             }
           />
           <FooterAction
-            icon={<Info className="h-3.5 w-3.5" strokeWidth={1.5} />}
+            icon={<Info className="h-4 w-4" strokeWidth={1.5} />}
             label="About"
             active={currentView.kind === "about"}
             onClick={() => onViewChange({ kind: "about" })}
@@ -409,6 +314,27 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   )
 }
 
+function SectionHead({ label, count, className, children }: {
+  label: string
+  count?: number
+  className?: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className={`flex h-8 flex-none items-center gap-2 ${className ?? ""}`}>
+      <span className="text-[13px] font-semibold text-[var(--text-2)]">{label}</span>
+      {count !== undefined && <span className="text-[13px] tabular-nums text-[var(--text-3)]">{count}</span>}
+      {children && <span className="-mr-3 ml-auto flex">{children}</span>}
+    </div>
+  )
+}
+
+/** An entry of the sidebar: the chosen one is filled and white. */
+const entry = (active: boolean) =>
+  `w-full flex items-center gap-3 px-3 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
+    active ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
+  }`
+
 interface NavItemProps {
   icon: React.ReactNode
   label: string
@@ -418,36 +344,9 @@ interface NavItemProps {
 
 function NavItem({ icon, label, active, onClick }: NavItemProps) {
   return (
-    <button
-      onClick={onClick}
-      className={`group relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors duration-200 active:bg-white/[0.03] ${
-        active
-          ? "text-[var(--text)] bg-white/[0.05]"
-          : "text-[var(--text-2)] hover:text-[var(--text)]"
-      }`}
-    >
-      {/* Active background — layoutId slides indicator between nav items */}
-      {active && (
-        <motion.span
-          layoutId="nav-active"
-          className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--fill-soft)" }}
-          transition={{ type: "spring", stiffness: 450, damping: 35 }}
-          aria-hidden="true"
-        />
-      )}
-      {/* Hover background */}
-      <span
-        className={`absolute inset-0 rounded-md transition-opacity duration-200 pointer-events-none ${
-          active ? "opacity-0" : "opacity-0 group-hover:opacity-100"
-        }`}
-        style={{ background: "var(--fill-soft)" }}
-        aria-hidden="true"
-      />
-      <span className="relative z-10 flex items-center gap-3">
-        <span className={active ? "text-[var(--night-lit)]" : ""}>{icon}</span>
-        <span className="font-medium">{label}</span>
-      </span>
+    <button onClick={onClick} className={`h-9 ${entry(active)}`}>
+      {icon}
+      <span className="truncate">{label}</span>
     </button>
   )
 }
@@ -460,18 +359,11 @@ interface FooterActionProps {
   suffix?: React.ReactNode
 }
 
-function FooterAction({ icon, label, active, onClick, suffix }: FooterActionProps) {
+function FooterAction({ icon, label, active = false, onClick, suffix }: FooterActionProps) {
   return (
-    <button
-      onClick={onClick}
-      className={`group w-full flex items-center gap-2.5 px-3 py-1.5 rounded-md text-[13px] transition-colors duration-150 ${
-        active
-          ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-          : "text-[var(--text-2)] hover:text-[var(--text)] group-hover:bg-white/[0.05]"
-      }`}
-    >
-      <span className={active ? "" : "opacity-60"}>{icon}</span>
-      <span className="font-medium">{label}</span>
+    <button onClick={onClick} className={`h-9 ${entry(active)}`}>
+      {icon}
+      <span>{label}</span>
       {suffix && <span className="ml-auto">{suffix}</span>}
     </button>
   )
@@ -484,44 +376,12 @@ interface TagSidebarItemProps {
   onClick: () => void
 }
 
-function TagSidebarItem({ name, count, active, onClick }: TagSidebarItemProps) {
+function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItemProps) {
   return (
-    <button
-      onClick={onClick}
-      className={`group relative w-full flex items-center gap-2 px-3 py-[6px] rounded-md text-left transition-colors duration-150 active:bg-white/[0.03] ${
-        active
-          ? "text-[var(--text)] bg-white/[0.05]"
-          : "text-[var(--text-2)] hover:text-[var(--text)]"
-      }`}
-    >
-      {/* Active indicator — matches NavItem's layoutId pattern */}
-      {active && (
-        <span
-          className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--fill-soft)" }}
-          aria-hidden="true"
-        />
-      )}
-      <span
-        className={`absolute inset-0 rounded-md transition-opacity duration-150 pointer-events-none ${
-          active ? "opacity-0" : "opacity-0 group-hover:opacity-100"
-        }`}
-        style={{ background: "var(--fill-soft)" }}
-        aria-hidden="true"
-      />
-      <span
-        className="relative z-10 w-[4px] h-[4px] rounded-full flex-shrink-0"
-        style={{
-          background: active ? "var(--night-lit)" : "var(--hair-2)",
-        }}
-        aria-hidden="true"
-      />
-      <span className="relative z-10 flex-1 min-w-0 truncate text-[13px] font-medium">
-        {name}
-      </span>
-      <span className="relative z-10 text-[13px] tabular-nums text-[var(--text-3)] group-hover:text-[var(--text-2)] transition-colors duration-150">
-        {count}
-      </span>
+    <button onClick={onClick} className={`h-8 ${entry(active)}`}>
+      <span className="h-1 w-1 flex-shrink-0 rounded-full bg-[var(--text-3)]" aria-hidden="true" />
+      <span className="flex-1 min-w-0 truncate">{name}</span>
+      <span className="text-[13px] tabular-nums text-[var(--text-3)]">{count}</span>
     </button>
   )
 }

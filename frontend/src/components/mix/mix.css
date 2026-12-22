@@ -23,9 +23,6 @@
 .night-main:has(.mix) {
   overflow: hidden;
 }
-.night-main:has(.mix) .aurora-scrim-top {
-  display: none;
-}
 .mix svg {
   display: block;
   flex: none;

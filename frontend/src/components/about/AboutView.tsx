@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react"
-import { AuroraWordmark } from "@/components/aurora/AuroraWordmark"
 import { ExternalLink, Bug, ClipboardCheck, Download } from "lucide-react"
 import { getBaseUrl } from "@/lib/api"
 import { checkForUpdates } from "@/lib/updater"
@@ -253,9 +252,9 @@ export function AboutView() {
 
   return (
     <div className=" p-4 sm:p-10 max-w-[680px] mx-auto">
-      {/* Header: Logo + version */}
+      {/* Header: name + version */}
       <div className="flex items-end gap-4 mb-2">
-        <AuroraWordmark className="h-7" />
+        <span className="text-[20px] font-[680] leading-none tracking-[-0.03em]">Aurora</span>
         <span
           className="pb-1 text-[13px] font-medium"
           style={{ color: "var(--text-3)" }}

@@ -5,7 +5,8 @@ import { toast } from "@/lib/toast"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 
 /** One-click creation of the four starter smart playlists (idempotent server side). */
-export function StarterSmartPlaylistsButton({ className = "" }: { className?: string }) {
+/** `compact` is the sidebar's: a button in the section head, so that an empty section takes no room. */
+export function StarterSmartPlaylistsButton({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   const [busy, setBusy] = useState(false)
   const fetchSmartPlaylists = useSmartPlaylistStore((s) => s.fetchSmartPlaylists)
 
@@ -30,11 +31,12 @@ export function StarterSmartPlaylistsButton({ className = "" }: { className?: st
     <button
       onClick={() => void add()}
       disabled={busy}
-      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40 ${className}`}
-      style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
+      aria-label="Add starter smart playlists"
+      title="Add starter smart playlists"
+      className={compact ? "btn-quiet btn-icon !h-7 !w-7" : `btn-sec btn-sm ${className}`}
     >
-      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
-      <span>Add starter smart playlists</span>
+      <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+      {!compact && <span>Add starter smart playlists</span>}
     </button>
   )
 }
