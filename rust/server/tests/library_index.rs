@@ -11,9 +11,9 @@ use tower::ServiceExt;
 use aurora_core::rusqlite::Connection;
 use aurora_server::AppState;
 
-const COLUMNS: [&str; 14] = [
+const COLUMNS: [&str; 16] = [
     "id", "title", "artist", "album", "album_artist", "year", "genre", "duration", "art",
-    "artwork_url", "source", "color", "tags", "playlists",
+    "artwork_url", "source", "color", "disc", "track", "tags", "playlists",
 ];
 
 async fn index(conn: Connection) -> Value {
@@ -46,6 +46,8 @@ fn library() -> Connection {
             'oklch(0.5000 0.2000 30.0)', 'n', 'n'),
            (3, 'Bare', '', '', '', 0, '', NULL, '', 'http://art', 'addon', '', 'n', 'n'),
            (5, 'Gone', 'A', 'Alb', NULL, 2001, 'Rock', 100, NULL, NULL, 'local_scan', NULL, 'n', 'n');
+         UPDATE songs SET disc_number = 2, track_number = 5 WHERE id = 7;
+         UPDATE songs SET disc_number = 0, track_number = 0 WHERE id = 3;
          UPDATE songs SET missing_since = '2026' WHERE id = 5;
          INSERT INTO tags (id, name, created_at) VALUES (2, 'gym', 'n'), (1, 'late night', 'n');
          INSERT INTO song_tags (song_id, tag_id) VALUES (7, 2), (7, 1), (5, 1), (3, 2);
@@ -76,7 +78,7 @@ async fn columns_are_ordered_by_id_without_missing_songs() {
 async fn unknown_values_are_null_and_known_ones_pass_through() {
     let body = index(library()).await;
     let songs = &body["data"]["songs"];
-    for name in ["artist", "album", "album_artist", "year", "genre", "duration", "art", "color"] {
+    for name in ["artist", "album", "album_artist", "year", "genre", "duration", "art", "color", "disc", "track"] {
         assert_eq!(songs[name][0], Value::Null, "column {name}");
     }
     assert_eq!(songs["artwork_url"], json!(["http://art", null]));
@@ -85,6 +87,8 @@ async fn unknown_values_are_null_and_known_ones_pass_through() {
     assert_eq!(songs["year"][1], 1999);
     assert_eq!(songs["genre"][1], "Rock; Pop");
     assert_eq!(songs["duration"][1], 200);
+    assert_eq!(songs["disc"][1], 2);
+    assert_eq!(songs["track"][1], 5);
     assert_eq!(songs["art"][1], "x.jpg");
     assert_eq!(songs["color"][1], "oklch(0.5000 0.2000 30.0)");
 }

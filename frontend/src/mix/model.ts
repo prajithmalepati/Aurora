@@ -183,8 +183,7 @@ export function wall(index: LibraryIndex, matched: Uint8Array, arrange: Arrange)
   sizes.forEach((n, i) => (starts[i + 1] = starts[i] + n))
   const next = starts.slice(0, covers.length)
   const songs = new Int32Array(starts[covers.length])
-  for (let i = 0; i < order.length; i++) {
-    const song = order[i]
+  for (const song of index.trackOrder) {
     if (matched[song]) songs[next[place[index.coverOf[song]]]++] = song
   }
   return { covers: Int32Array.from(covers), starts, songs }
