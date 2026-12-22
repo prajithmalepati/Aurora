@@ -1,5 +1,5 @@
 import type { Song } from "@/types"
-import { formatDuration } from "@/lib/utils"
+import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
@@ -147,7 +147,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
                 border: "1px solid var(--aurora-rim)",
               }}
             >
-              {song.file_format}
+              {formatLabel(song.file_format)}
             </span>
           ) : (
             <span className="text-[var(--aurora-text-tertiary)]">—</span>

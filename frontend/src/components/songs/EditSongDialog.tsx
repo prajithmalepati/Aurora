@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import type { Song } from "@/types"
+import { formatLabel } from "@/lib/utils"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 
@@ -181,7 +182,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
                 <label className="label-micro text-[11px]">File info</label>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--aurora-text-secondary)]">
                   {song.file_format && (
-                    <span>Format: <span className="text-[var(--aurora-text)]">{song.file_format.toUpperCase()}</span></span>
+                    <span>Format: <span className="text-[var(--aurora-text)]">{formatLabel(song.file_format)}</span></span>
                   )}
                   {song.bitrate && (
                     <span>Bitrate: <span className="text-[var(--aurora-text)]">{song.bitrate} kbps</span></span>

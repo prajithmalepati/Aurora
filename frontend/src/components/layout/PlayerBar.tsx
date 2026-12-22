@@ -12,7 +12,7 @@ import { QueuePanel } from "@/components/player/QueuePanel"
 import { LyricsButton } from "@/components/lyrics/LyricsButton"
 import { useState, useEffect } from "react"
 import { registerSeek } from "@/lib/seekBridge"
-import { formatFileSize, qualityLabel } from "@/lib/utils"
+import { formatFileSize, formatLabel, qualityLabel } from "@/lib/utils"
 import type { Song } from "@/types"
 import { displayArtist } from "@/lib/displayArtist"
 import { addonName } from "@/lib/addonName"
@@ -26,7 +26,7 @@ function AudioMetadataLine({ song }: { song: Song }) {
   const quality = qualityLabel(song)
   const size = formatFileSize(song.file_size)
   if (!fmt && !quality && !size) return null
-  const parts = [fmt?.toUpperCase(), quality, size].filter(Boolean)
+  const parts = [fmt && formatLabel(fmt), quality, size].filter(Boolean)
   return <small className="night-quality">{parts.join(" · ")}</small>
 }
 

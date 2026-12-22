@@ -41,6 +41,14 @@ export function formatColor(format: string | null | undefined): string {
   return "default"
 }
 
+/** The name of a file format as people know it. */
+export function formatLabel(format: string): string {
+  const fmt = format.toLowerCase()
+  if (fmt === "m4a_aac") return "AAC"
+  if (fmt === "m4a_alac") return "ALAC"
+  return format.toUpperCase()
+}
+
 /** Return a quality description string for display */
 export function qualityLabel(song: {
   file_format?: string | null
