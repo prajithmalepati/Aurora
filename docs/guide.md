@@ -49,18 +49,20 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 
 ## Keyboard
 
-| Key | |
+| Key | What it does |
 |---|---|
 | `Space` | Play or pause |
-| `→` `N` / `←` `P` | Next / previous song |
+| `←` `→` | 5 seconds back / forward |
+| `N` / `P` | Next / previous song |
 | `[` `]` | Volume |
 | `M` | Mute |
 | `L` / `R` | Shuffle / repeat |
 | `F` | Now Playing |
 | `/` or `Ctrl F` | Search |
-| `Ctrl K` | Command palette |
 | `1` to `9` | Open a playlist |
 | `S` | Settings |
+| `Ctrl Shift F` | Fullscreen |
+| `Esc` | Close what is open |
 | `?` | All shortcuts |
 
 ## Where your data lives
