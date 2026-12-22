@@ -1045,7 +1045,8 @@ export function SongTable({
 
   return (
     <div ref={listRef}>
-      <div className="sticky left-0 @container">{toolbar}</div>
+      {/* above the rows and the headings, for its menus */}
+      <div className="sticky left-0 z-30 @container">{toolbar}</div>
       <div className="w-full" style={{ minWidth: tableMinWidth }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
