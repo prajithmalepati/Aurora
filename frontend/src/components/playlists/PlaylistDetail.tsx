@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -614,15 +613,23 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         <DialogContent>
           <form onSubmit={(e) => { e.preventDefault(); handleSaveEdit(); }}>
             <DialogHeader>
-              <DialogTitle className="sec-title">Edit Playlist</DialogTitle>
-              <DialogDescription className="text-[var(--text-2)]">
-                Update your playlist details.
-              </DialogDescription>
+              <DialogTitle>Edit playlist</DialogTitle>
             </DialogHeader>
 
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Cover</label>
+                <label htmlFor="playlist-name" className="text-[13px] font-medium">Name</label>
+                <Input
+                  id="playlist-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-[13px] font-medium">Cover</span>
                 <PlaylistImagePicker
                   name={editName}
                   imageDataUrl={editImageDataUrl}
@@ -631,17 +638,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Name</label>
+                <label htmlFor="playlist-color" className="text-[13px] font-medium">Color (optional)</label>
                 <Input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-[13px] font-medium">Color (optional)</label>
-                <Input
+                  id="playlist-color"
                   type="text"
                   value={editColor}
                   onChange={(e) => setEditColor(e.target.value)}
@@ -650,9 +649,10 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Emoji (optional)</label>
+                <label htmlFor="playlist-emoji" className="text-[13px] font-medium">Emoji (optional)</label>
                 <div className="relative">
                   <Input
+                    id="playlist-emoji"
                     type="text"
                     value={editEmoji}
                     onChange={(e) => setEditEmoji(e.target.value)}
@@ -738,7 +738,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               Delete "{activePlaylist.name}"?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This will remove the playlist and all its songs. This cannot be undone.
+              Its songs stay in your library. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

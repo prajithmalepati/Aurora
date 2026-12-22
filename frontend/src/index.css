@@ -553,3 +553,17 @@
 .nothing button {
   margin-top: 8px;
 }
+/* one of a few, always in sight: also while its form is busy */
+.choice:has(:focus-visible) {
+  outline: 2px solid var(--night-lit);
+  outline-offset: 2px;
+}
+fieldset:disabled .choice {
+  cursor: default;
+}
+fieldset:disabled .choice:not([data-on]) {
+  opacity: 0.4;
+}
+.choice[data-on]:hover {
+  background: var(--night-lit);
+}

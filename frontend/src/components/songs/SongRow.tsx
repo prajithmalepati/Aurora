@@ -222,8 +222,7 @@ export const SongRow = memo(function SongRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete "{song.title}"?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will remove the song from all playlists and delete all its tags.
-              This cannot be undone.
+              The song leaves your library, playlists and tags. Files on disk are not touched. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

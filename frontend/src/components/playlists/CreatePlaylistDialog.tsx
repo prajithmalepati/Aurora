@@ -4,7 +4,6 @@ import { Input } from "@/components/ui/input"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -14,18 +13,6 @@ import { PlaylistImagePicker } from "@/components/playlists/PlaylistImagePicker"
 import { api, dataUrlToBlob } from "@/lib/api"
 import { toast } from "@/lib/toast"
 
-// Preset color swatches — retuned to the aurora palette
-const PRESET_COLORS = [
-  { hex: "#5eead4", name: "teal" },
-  { hex: "#86efac", name: "mint" },
-  { hex: "#a78bfa", name: "violet" },
-  { hex: "#7dd3fc", name: "sky" },
-  { hex: "#fbbf24", name: "amber" },
-  { hex: "#f87171", name: "coral" },
-  { hex: "#f472b6", name: "rose" },
-  { hex: "#c084fc", name: "orchid" },
-]
-
 interface CreatePlaylistDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -33,8 +20,6 @@ interface CreatePlaylistDialogProps {
 
 export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialogProps) {
   const [name, setName] = useState("")
-  const [color, setColor] = useState("")
-  const [emoji, setEmoji] = useState("")
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -50,11 +35,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
     }
 
     try {
-      const newId = await createPlaylist({
-        name: name.trim(),
-        color: color.trim() || undefined,
-        emoji: emoji.trim() || undefined,
-      })
+      const newId = await createPlaylist({ name: name.trim() })
       if (imageDataUrl?.startsWith("data:")) {
         const blob = dataUrlToBlob(imageDataUrl)
         const ext =
@@ -68,8 +49,6 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
         await usePlaylistStore.getState().fetchPlaylists()
       }
       setName("")
-      setColor("")
-      setEmoji("")
       setImageDataUrl(null)
       onOpenChange(false)
     } catch (err: unknown) {
@@ -79,10 +58,6 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
     }
   }
 
-  const handlePresetClick = (hex: string) => {
-    setColor(hex)
-  }
-
   return (
     <Dialog
       open={open}
@@ -90,8 +65,6 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
         onOpenChange(open)
         if (!open) {
           setName("")
-          setColor("")
-          setEmoji("")
           setImageDataUrl(null)
           setError(null)
         }
@@ -100,69 +73,28 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Create a playlist</DialogTitle>
-            <DialogDescription>
-              Create a new playlist to organize your songs.
-            </DialogDescription>
+            <DialogTitle>New playlist</DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label className="text-[13px] font-medium">Cover</label>
+              <label htmlFor="new-playlist-name" className="text-[13px] font-medium">Name</label>
+              <Input
+                id="new-playlist-name"
+                type="text"
+                placeholder="My playlist"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoFocus
+              />
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-[13px] font-medium">Cover (optional)</span>
               <PlaylistImagePicker
                 name={name}
                 imageDataUrl={imageDataUrl}
                 onImageChange={setImageDataUrl}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-[13px] font-medium">Name</label>
-              <Input
-                type="text"
-                placeholder="My Playlist"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-2.5">
-              <label className="text-[13px] font-medium">Color</label>
-              <div className="flex flex-wrap gap-2">
-                {PRESET_COLORS.map((preset) => {
-                  const isSelected = color === preset.hex
-                  return (
-                    <button
-                      key={preset.hex}
-                      type="button"
-                      onClick={() => handlePresetClick(preset.hex)}
-                      className="relative w-6 h-6 rounded-full transition-transform duration-150 hover:scale-110"
-                      style={{
-                        backgroundColor: preset.hex,
-                        boxShadow: isSelected
-                          ? `0 0 0 2px var(--ground), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
-                          : `0 0 8px ${preset.hex}40`,
-                      }}
-                      title={preset.name}
-                    />
-                  )
-                })}
-              </div>
-              <Input
-                type="text"
-                placeholder="Custom hex (e.g. #5eead4)"
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-[13px] font-medium">Emoji</label>
-              <Input
-                type="text"
-                placeholder="🎸"
-                value={emoji}
-                onChange={(e) => setEmoji(e.target.value)}
               />
             </div>
 

@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from "react"
 import { X } from "lucide-react"
 import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -92,6 +94,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
                 >
                   {tag}
                   <button
+                    aria-label={`Remove ${tag}`}
                     onClick={() => handleRemoveTag(tag)}
                     className="text-[var(--text-3)] hover:text-[var(--danger)] transition-colors duration-150"
                   >
@@ -105,8 +108,9 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
           <div className="aurora-divider-h" />
 
           <div>
-            <p className="text-[13px] font-medium mb-2.5">Add tag</p>
+            <label htmlFor="add-tag" className="block text-[13px] font-medium mb-2.5">Add tag</label>
             <Input
+              id="add-tag"
               ref={inputRef}
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
@@ -116,7 +120,7 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
                   handleAddTag(inputValue)
                 }
               }}
-              placeholder="Type and press Enter..."
+              placeholder="Type a tag and press Enter"
             />
           </div>
 
@@ -150,6 +154,12 @@ export function TagEditor({ songId, songTitle, currentTags, open, onOpenChange }
             </p>
           )}
         </div>
+
+        <DialogFooter>
+          <Button variant="primary" onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

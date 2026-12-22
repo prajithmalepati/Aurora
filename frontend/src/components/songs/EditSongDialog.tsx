@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -94,7 +93,6 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit song</DialogTitle>
-            <DialogDescription>Update the song details.</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 pt-4">
@@ -104,6 +102,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
               </label>
               <Input
                 id="edit-title"
+                autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -184,16 +183,16 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
                   {song.file_format && (
                     <span>Format: <span className="text-[var(--text)]">{formatLabel(song.file_format)}</span></span>
                   )}
-                  {song.bitrate && (
+                  {!!song.bitrate && (
                     <span>Bitrate: <span className="text-[var(--text)]">{song.bitrate} kbps</span></span>
                   )}
-                  {song.sample_rate && (
+                  {!!song.sample_rate && (
                     <span>Sample rate: <span className="text-[var(--text)]">{(song.sample_rate / 1000).toFixed(1)} kHz</span></span>
                   )}
-                  {song.bit_depth && (
+                  {!!song.bit_depth && (
                     <span>Bit depth: <span className="text-[var(--text)]">{song.bit_depth} bit</span></span>
                   )}
-                  {song.file_size && (
+                  {!!song.file_size && (
                     <span>Size: <span className="text-[var(--text)]">{(song.file_size / (1024 * 1024)).toFixed(1)} MB</span></span>
                   )}
                 </div>
@@ -212,7 +211,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Save Changes
+              Save changes
             </Button>
           </DialogFooter>
         </form>

@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -92,9 +91,6 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Add a song</DialogTitle>
-            <DialogDescription>
-              Manually add a song to your library.
-            </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 pt-4">
@@ -104,6 +100,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
               </label>
               <Input
                 id="title"
+                autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -191,7 +188,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Add Song
+              Add song
             </Button>
           </DialogFooter>
         </form>
