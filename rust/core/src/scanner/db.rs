@@ -521,7 +521,7 @@ fn import_one(
     let title_artist_match = conn
         .query_row(
             "SELECT id, file_path, file_format, source, missing_since, duration
-             FROM songs WHERE title = ?1 AND artist = ?2
+             FROM songs WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
              ORDER BY missing_since IS NULL, id",
             rusqlite::params![metadata.title, metadata.artist],
             |row| {
@@ -1139,6 +1139,34 @@ mod tests {
         assert_eq!(result2.imported, 1, "mtime-changed update should count as imported");
         assert_eq!(result2.songs.len(), 1);
         assert_eq!(result2.songs[0]["id"].as_i64().unwrap(), original_id, "Should keep same id");
+    }
+
+    /// A song of the user's server has no file: a local file of the same title
+    /// and artist is imported beside it and never takes over or removes its row.
+    #[test]
+    fn test_scan_leaves_server_songs_alone() {
+        for server_format in [None, Some("flac")] {
+            let conn = crate::db::open_memory().unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("song.wav");
+            std::fs::write(&path, create_minimal_wav()).unwrap();
+            let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, source, external_id, file_format, created_at, updated_at)
+                 VALUES (50, ?1, ?2, 'server:1', 'r1', ?3, 'x', 'x')",
+                rusqlite::params![meta.title, meta.artist, server_format],
+            )
+            .unwrap();
+
+            let result =
+                import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+
+            assert_eq!((result.imported, result.replaced, result.skipped), (1, 0, 0), "{server_format:?}");
+            let server_row: i64 = conn
+                .query_row("SELECT COUNT(*) FROM songs WHERE id = 50 AND file_path IS NULL", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(server_row, 1, "{server_format:?}");
+        }
     }
 
     /// D15: a format-tier replacement keeps the song's listening history.
