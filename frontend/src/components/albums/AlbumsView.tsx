@@ -261,7 +261,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
               className="h-full w-full flex items-center justify-center"
               style={{
                 background: album.dominant_color
-                  ? `linear-gradient(135deg, ${album.dominant_color}40, ${album.dominant_color}20)`
+                  ? `color-mix(in oklab, ${album.dominant_color} 25%, var(--panel))`
                   : "var(--fill-soft)",
               }}
             >
@@ -285,11 +285,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
               e.stopPropagation()
               onPlay()
             }}
-            className="h-10 w-10 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110"
-            style={{
-              background: "var(--night-lit)",
-              color: "var(--on-lit)",
-            }}
+            className="btn-go btn-icon !h-10 !w-10"
             title="Play album"
           >
             <Play className="h-4 w-4 ml-0.5" fill="currentColor" />
@@ -299,7 +295,7 @@ function AlbumCard({ album, onClick, onPlay, onShuffle }: AlbumCardProps) {
               e.stopPropagation()
               onShuffle()
             }}
-            className="h-10 w-10 rounded-full flex items-center justify-center bg-white/20 backdrop-blur-sm text-white transition-transform duration-150 hover:scale-110 hover:bg-white/30"
+            className="btn-sec btn-icon !h-10 !w-10 !bg-[var(--panel)]"
             title="Shuffle album"
           >
             <Shuffle className="h-4 w-4" />

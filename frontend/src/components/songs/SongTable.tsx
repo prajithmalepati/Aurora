@@ -1027,18 +1027,7 @@ export function SongTable({
                     <DragOverlay dropAnimation={null}>
                       {activeDragSong ? (
                         <table
-                          className="rounded-xl border max-w-[480px]"
-                          style={{
-                            background: "color-mix(in oklch, var(--fill-soft) 92%, transparent)",
-                            backdropFilter: "blur(12px)",
-                            borderColor: "var(--hair-2)",
-                            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.45)",
-                            transform: "scale(1.02)",
-                            transformOrigin: "0 50%",
-                            cursor: "grabbing",
-                            borderCollapse: "separate",
-                            borderSpacing: 0,
-                          }}
+                          className="menu max-w-[480px] cursor-grabbing border-separate border-spacing-0"
                         >
                           <tbody>
                             <tr>

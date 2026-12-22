@@ -122,12 +122,7 @@ function Section({
         {title}
       </h2>
       <div
-        className="rounded-xl p-5"
-        style={{
-          background: "var(--fill-soft)",
-          border: "1px solid var(--hair)",
-          backdropFilter: "blur(12px)",
-        }}
+        className="card p-5"
       >
         {children}
       </div>
@@ -334,12 +329,7 @@ export function AboutView() {
                 {installUpdate && (
                   <button
                     onClick={() => installUpdate()}
-                    className="inline-flex items-center gap-1.5 text-[13px] font-medium rounded-md px-3 py-1 transition-colors duration-150 cursor-pointer"
-                    style={{
-                      background: "rgba(94,234,212,0.12)",
-                      border: "1px solid rgba(94,234,212,0.25)",
-                      color: "var(--night-lit)",
-                    }}
+                    className="btn-go btn-xs"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Install
