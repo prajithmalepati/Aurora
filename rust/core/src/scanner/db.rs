@@ -11,6 +11,7 @@ use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::crash_guard::ReadGuard;
 use super::{extract_metadata, format_tier, ScannedMetadata};
 use crate::db::queries::chrono_now;
 use crate::paths;
@@ -295,6 +296,7 @@ pub fn import_scanned_songs_opts(
     // transaction so other writers only ever wait for a batch, not the scan.
     let mut done = 0usize;
     let mut cancelled_early = false;
+    let mut guard = ReadGuard::begin(paths::DATA_DIR.join("cache").join("scanning"));
     for chunk in audio_files.chunks(SCAN_BATCH_SIZE) {
         let mut extracted: Vec<ScannedMetadata> = Vec::with_capacity(chunk.len());
         for file_path in chunk {
@@ -316,13 +318,23 @@ pub fn import_scanned_songs_opts(
             }
             done += 1;
             result.scanned += 1;
-            match extract_metadata(&file_path.to_string_lossy()) {
-                Some(m) => extracted.push(m),
-                None => result.errors.push(ScanError {
-                    file: file_path.to_string_lossy().to_string(),
-                    error: "Could not read metadata".to_string(),
-                }),
-            }
+            let read = guard.read(file_path, || {
+                #[cfg(test)]
+                super::crash_guard::tests::die_here(file_path);
+                extract_metadata(&file_path.to_string_lossy())
+            });
+            let error = match read {
+                Some(Some(m)) => {
+                    extracted.push(m);
+                    continue;
+                }
+                Some(None) => "Could not read metadata",
+                None => "Skipped: Aurora closed unexpectedly twice while reading this file. It will be tried again once the file changes.",
+            };
+            result.errors.push(ScanError {
+                file: file_path.to_string_lossy().to_string(),
+                error: error.to_string(),
+            });
         }
 
         if !extracted.is_empty() {
