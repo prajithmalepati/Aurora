@@ -39,25 +39,29 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
 
   return (
     <>
-      <button
-        onClick={onSelect}
+      <div
         onContextMenu={(e) => {
           e.preventDefault()
           setMenuOpen(true)
         }}
-        className={`group w-full flex items-center gap-2.5 h-9 px-3 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
+        className={`group w-full flex items-center gap-2.5 h-9 pr-3 rounded-[10px] transition-colors duration-150 ${
           isActive ? "bg-[var(--fill)] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
         }`}
       >
-        <span className="flex-shrink-0">
-          <Sparkles
-            className="h-3.5 w-3.5"
-            strokeWidth={1.5}
-          />
-        </span>
-        <span className="flex-1 min-w-0 truncate">
-          {sp.emoji ? `${sp.emoji} ` : ""}{sp.name}
-        </span>
+        <button
+          onClick={onSelect}
+          className="flex-1 min-w-0 self-stretch flex items-center gap-2.5 pl-3 rounded-[10px] text-left cursor-pointer"
+        >
+          <span className="flex-shrink-0">
+            <Sparkles
+              className="h-3.5 w-3.5"
+              strokeWidth={1.5}
+            />
+          </span>
+          <span className="flex-1 min-w-0 truncate">
+            {sp.emoji ? `${sp.emoji} ` : ""}{sp.name}
+          </span>
+        </button>
         {/* Overflow menu — visible on hover */}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger
@@ -89,7 +93,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect, onEditInMix, onRenam
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </button>
+      </div>
 
       {/* Delete confirmation dialog */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
