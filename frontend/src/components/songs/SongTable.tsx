@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
+import { createPortal } from "react-dom"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -1176,7 +1177,7 @@ export function SongTable({
         )}
 
         {/* Song count footer */}
-        <div className="sticky bottom-0 text-center py-2.5 text-[11px] text-[var(--aurora-text-tertiary)] bg-[var(--aurora-obsidian)] border-t border-[var(--aurora-rim-bright)] shadow-[0_-8px_16px_-8px_rgba(0,0,0,0.5)]">
+        <div className="text-center py-2.5 text-[11px] text-[var(--aurora-text-tertiary)] border-t border-[var(--aurora-rim-bright)]">
           Showing {songs.length} of {totalCount.toLocaleString()}
         </div>
       </div>
@@ -1196,7 +1197,7 @@ export function SongTable({
       />
 
       {/* ── Selection-aware context menu (lifted from SongRow) ── */}
-      {contextMenu && (
+      {contextMenu && createPortal(
         <>
           <div
             className="fixed inset-0 z-40"
@@ -1352,7 +1353,8 @@ export function SongTable({
               Delete
             </button>
           </div>
-        </>
+        </>,
+        document.body,
       )}
 
       {/* Edit Song dialog (from right-click context menu) */}

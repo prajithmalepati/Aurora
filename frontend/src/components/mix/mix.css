@@ -388,7 +388,7 @@
   overflow-y: auto;
   flex: 1;
   min-height: 0;
-  max-height: 372px;
+  max-height: min(372px, max(120px, 100vh - var(--night-dock, 102px) - 300px));
   scrollbar-width: thin;
   scrollbar-color: rgb(255 255 255 / 0.3) transparent;
   overscroll-behavior: contain;

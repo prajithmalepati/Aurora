@@ -48,8 +48,16 @@
 .night-dock > * {
   pointer-events: auto;
 }
+/* lists pass under the player bar and fade out; the padding lets the last row scroll clear of it */
 .night-main {
   padding-bottom: var(--night-dock, 102px);
+  scroll-padding-bottom: var(--night-dock, 102px);
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - var(--night-dock, 102px) - 20px),
+    rgb(0 0 0 / 0.2) calc(100% - var(--night-dock, 102px) + 24px),
+    transparent calc(100% - var(--night-dock, 102px) + 60px)
+  );
 }
 
 .night-dock {
