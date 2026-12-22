@@ -1695,6 +1695,31 @@ pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i6
     ))
 }
 
+/// `songs.file_path` in the form the folder tree gives paths: forward slashes,
+/// no Windows verbatim prefix (char(92) is the backslash), a leading '/'.
+const TREE_PATH_COLUMN: &str = "('/' || LTRIM( \
+    CASE WHEN REPLACE(s.file_path, char(92), '/') LIKE '//?/%' \
+        THEN SUBSTR(REPLACE(s.file_path, char(92), '/'), 5) \
+        ELSE REPLACE(s.file_path, char(92), '/') \
+    END, '/'))";
+
+/// A folder path in the form of [`TREE_PATH_COLUMN`], without a trailing '/'.
+fn tree_path(path: &str) -> String {
+    let path = crate::paths::normalize_path(path);
+    format!("/{}", path.trim_matches('/'))
+}
+
+/// How many songs have their file in `folder` or below it.
+fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    // not LIKE: it ignores case, and `/music/Rock` is not `/music/rock`
+    let sql = format!(
+        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
+         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1"
+    );
+    conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
+}
+
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
 /// LIKE hygiene: escapes `%`/`_` in path, uses `ESCAPE`, normalizes column
@@ -1706,30 +1731,13 @@ pub fn list_folder_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    // Normalize the incoming path the same way the folder tree does:
-    // strip verbatim prefix, backslashes → forward slashes, trailing slash.
-    let norm_input = crate::paths::normalize_path(path);
-    let norm_input = norm_input.trim_end_matches('/').to_string();
-    // Ensure leading '/' to match norm_col output
-    let normalized_path = if norm_input.starts_with('/') {
-        norm_input
-    } else {
-        format!("/{}", norm_input)
-    };
+    let normalized_path = tree_path(path);
 
     // Escape % and _ in the path for LIKE patterns (backslash escape)
     let escaped_path = normalized_path.replace('%', "\\%").replace('_', "\\_");
     let like_pattern = format!("{}/%", escaped_path);
 
-    // Normalize column: convert backslash to '/', strip Windows verbatim
-    // prefix (\\?\ → //?/ after slash conversion), ensure leading '/'.
-    // char(92) = backslash in SQLite.  Reuses the same normalization
-    // semantics as aurora_core::paths::normalize_path.
-    let norm_col = "('/' || LTRIM( \
-        CASE WHEN REPLACE(s.file_path, char(92), '/') LIKE '//?/%' \
-            THEN SUBSTR(REPLACE(s.file_path, char(92), '/'), 5) \
-            ELSE REPLACE(s.file_path, char(92), '/') \
-        END, '/'))";
+    let norm_col = TREE_PATH_COLUMN;
 
     // Count
     let total: i64 = if recursive {
@@ -2167,7 +2175,10 @@ pub fn list_watched_folders(conn: &Connection) -> Result<Vec<serde_json::Value>>
     })?;
     let mut data = Vec::new();
     for r in rows {
-        data.push(r?);
+        let mut folder = r?;
+        let path = folder["folder_path"].as_str().unwrap_or_default();
+        folder["song_count"] = count_songs_under(conn, path)?.into();
+        data.push(folder);
     }
     Ok(data)
 }
