@@ -702,18 +702,21 @@
 }
 [data-stuck] .song-head:first-child::before { opacity: 1; }
 /* the same dusk over the whole top edge, or the heading's would stand beside the side bar as a box */
-.night-sidebar::before {
-  content: "";
-  position: fixed;
+.night-dusk {
+  position: absolute;
   inset: 0 0 auto;
   height: 53px;
-  z-index: -1;
+  pointer-events: none;
+}
+.night-dusk::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(rgb(11 13 18) 70%, transparent);
   opacity: 0;
   transition: opacity 0.2s;
-  pointer-events: none;
 }
-body:has([data-stuck]) .night-sidebar::before { opacity: 1; }
+body:has([data-stuck]) .night-dusk::before { opacity: 1; }
 
 [data-first-start] .night-sidebar, [data-first-start] .night-float { display: none; }
 [data-first-start] .night-main { grid-column: 1 / -1; height: 100vh; padding: 0; }
