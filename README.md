@@ -1,163 +1,89 @@
-# Aurora
+<h1 align="center">Aurora</h1>
 
-Aurora is a local-first music player for people with large libraries. It scans folders on your disk, keeps everything in a local SQLite database, and lets you organise music with your own tags and a boolean query language instead of fixed folders or genres. Nothing is uploaded; the app talks only to a server it starts on your own machine.
+<p align="center">
+  <b>Every album has its own northern lights.</b><br>
+  A free, open source music player for the music you own. Works offline, needs no account.
+</p>
 
-![All Songs view](screenshots/01-all-songs.png)
+<p align="center">
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" height="46" alt="Download for Windows"></picture></a>
+  &nbsp;
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/linux-dark.png"><img src="docs/images/linux-light.png" height="46" alt="Download for Linux"></picture></a>
+</p>
 
-## Screenshots
+<p align="center">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/skies-still.webp"><img src="docs/images/skies.webp" width="1200" alt="Aurora playing four albums in turn. Northern lights hang over a floor made of album covers, and with each album they take on the colours of its cover: blue for water lilies, ember for a volcano, green for a spring landscape."></picture>
+</p>
 
-| | |
-|---|---|
-| ![All Songs](screenshots/01-all-songs.png) | ![Mix Filter](screenshots/02-mix-filter.png) |
-| ![Folders](screenshots/03-folders.png) | ![Settings](screenshots/06-settings.png) |
+The light comes from the cover and moves with the music. The floor is your own collection.
+
+## Say what you want to hear
+
+Your library is a wall of covers. Finish the sentence, and the wall moves until only that is left. Keep a mix you like, and new songs that fit join it by themselves.
+
+**This works right here. Press a line:**
+
+<details open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/piano-1890s-dark.png"><img src="docs/images/piano-1890s-light.png" height="44" alt="Play Piano from the 1890s"></picture></summary>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/mix-still.webp"><img src="docs/images/mix.webp" width="1200" alt="Choosing Piano, then the 1890s. The wall of covers shrinks to four, and playing it turns the light to the colour of the first cover."></picture></p>
+</details>
+
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/all-1900s-dark.png"><img src="docs/images/all-1900s-light.png" height="44" alt="Play everything from the 1900s"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-1900s.webp" width="1200" alt="The wall moves until 17 covers are left: 40 songs"></picture></p>
+</details>
+
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/debussy-ravel-dark.png"><img src="docs/images/debussy-ravel-light.png" height="44" alt="Play everything by Claude Debussy or Maurice Ravel"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-artists.webp" width="1200" alt="The wall moves until only albums by Debussy and Ravel are left: 20 songs"></picture></p>
+</details>
+
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/baroque-dark.png"><img src="docs/images/baroque-light.png" height="44" alt="Play Baroque or Choral"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-baroque.webp" width="1200" alt="The wall moves until Baroque and Choral albums are left: 39 songs"></picture></p>
+</details>
+
+Rather type? There is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
+
+## Also in there
+
+<table>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, trim points for the start and end of a song, sleep timer, media keys</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, albums, folders, M3U import and export, a folder watcher for new files</td></tr>
+<tr><td><b>Listening</b></td><td>Play counts and history, lyrics that follow the song, ListenBrainz</td></tr>
+<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
+<tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
+</table>
 
 ## Install
 
-Download the installer from the [Releases](https://github.com/prajithmalepati/Aurora/releases) page.
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), then choose **Add a music folder**. That is the whole setup.
 
-- **Linux (Debian/Ubuntu):** `Aurora_<version>_amd64.deb`, then `sudo dpkg -i Aurora_<version>_amd64.deb`. Run `app` or pick Aurora from your launcher.
-- **Windows:** `Aurora_<version>_x64-setup.exe`.
-- **AppImage:** from the next release.
-- **Arch Linux (AUR):** planned. The package files are in [`packaging/aur/`](packaging/aur/README.md) but are not published yet.
+| System | File | Good to know |
+|---|---|---|
+| Windows | `Aurora_…_x64-setup.exe` | Windows warns about an unknown publisher, because the installer has no paid certificate. Choose **More info**, then **Run anyway**. |
+| Debian, Ubuntu | `Aurora_…_amd64.deb` | `sudo apt install ./Aurora_…_amd64.deb` |
+| Other Linux | `Aurora_…_amd64.AppImage` | Make it executable and start it. |
 
-### Windows SmartScreen
+## What goes online
 
-The Windows installer is not signed with a code-signing certificate, so Windows SmartScreen shows "Windows protected your PC" and lists the publisher as unknown. To continue, click **More info**, then **Run anyway**.
+Playing music never needs a connection. This is everything that uses one:
 
-## Using Aurora
+| What | When | What is sent |
+|---|---|---|
+| Update check | At start | A request to GitHub for the newest version |
+| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
+| ListenBrainz | Only after you connect it | The songs you listened to, and when |
+| Add-ons | Only those you add | Your searches in them and the songs you play from them |
 
-1. Open Settings and add the folder that holds your music, then run a scan. Optionally enable auto-watch so new files are picked up automatically.
-2. Tag songs (select several for bulk tagging), build playlists, and query your library from the Mix view.
-3. Save any query as a smart playlist; it is re-evaluated every time you open it.
-4. Build a query without typing: in the Mix view, `+ Filter` adds field conditions (play count, last played, date added, genre, year, and more) as chips you can include, exclude or remove. "Add starter smart playlists" creates Recently added, Never played, Most played and Forgotten favourites.
+## More
 
-Other features: a History view of everything you have listened to, a sleep timer (in the queue panel), OS media keys and lock-screen controls, album view, folder browser, per-song trim points with a waveform editor, drag-to-reorder queue and playlists, `.m3u`/`.m3u8` playlist export and import, gapless playback, ReplayGain (track or album), and keyboard shortcuts (press `?` in the app for the full list).
-
-## Query language
-
-A query combines tag names and playlist names with operators. Matching is case-insensitive.
-
-| Syntax | Meaning |
-|---|---|
-| `chill` | songs tagged `chill` (or in a playlist named `chill`) |
-| `"deep house"` | quotes for names with spaces |
-| `A AND B`, `A OR B`, `NOT A` | boolean operators; `&`, `\|`, `~` are shorthand |
-| `( ... )` | grouping |
-
-Field predicates take the form `field:value` and mix freely with tags:
-
-| Field | Values |
-|---|---|
-| `played` | play count, with `>`, `>=`, `<`, `<=` or exact: `played:>5`, `played:0` |
-| `last_played` | `never`, or relative age: `last_played:<30d` (within 30 days), `last_played:>1y` (longer ago). Units: `d`, `w`, `m`, `y` |
-| `added` | relative age, same as `last_played`: `added:<2w` |
-| `duration` | seconds: `duration:>300` |
-| `format` | file format substring: `format:flac` |
-| `artist`, `albumartist`, `album`, `title`, `genre` | case-insensitive substring: `artist:radiohead` |
-| `year` | exact, comparison or inclusive range: `year:1990..1999` |
-| `track`, `tagcount` | number; `tagcount:0` finds untagged songs |
-
-Examples:
-
-```
-electronic AND (chill OR ambient) AND NOT live
-"deep house" AND NOT "gym"
-chill | ambient
-played:>5 AND NOT "gym"
-last_played:never AND added:<30d
-last_played:>1y
-duration:>300 AND format:flac
-artist:radiohead AND year:1990..1999
-genre:jazz AND (year:>=2000 OR tagcount:0)
-tagcount:0
-```
-
-The Mix view can also build field queries with chips.
-
-### What counts as a play
-
-A listen is recorded as a play when the track is at least 30 seconds long and you have listened to at least half of it or 4 minutes, whichever is less. For a playlist entry with trim points, half is measured against the trimmed span. Play count and last-played time feed the `played` and `last_played` predicates.
-
-## Playback
-
-**Crossfade** (Settings): off or on, 1 to 12 seconds, with one of four curves: `linear`, `equalpower` (default), `overlap`, `lagged`. Crossfade settings are stored in the app's local storage.
-
-**Native audio engine (beta):** off by default. Turn it on in Settings, under Transitions & loudness. It plays FLAC and hi-res files that the built-in web engine cannot. It is available in the desktop app only.
-
-**Lyrics:** the lyrics button in the player bar shows synced or plain lyrics from a `.lrc` file next to the audio file or from lyrics embedded in its tags. Online lookup through lrclib.net is off by default; when you turn it on (Settings → Online sources) Aurora sends the title, artist, album and duration of the song being looked up.
-
-**Scrobbling:** connect ListenBrainz with your user token in Settings → Online sources. Aurora submits the title, artist, album and time of each song you finish listening to (see "What counts as a play"), queues them while offline, and retries later. Disconnecting deletes the token and anything still queued. Last.fm is supported in builds made with Last.fm API credentials.
-
-## Architecture
-
-- `rust/core` (`aurora_core`): scanner, SQLite database, filter parser and SQL generation, tag/metadata handling.
-- `rust/server` (`aurora_server`): axum HTTP server exposing the `/api` routes.
-- `frontend/`: React 19 + TypeScript + Vite UI (Tailwind CSS 4, Zustand).
-- `frontend/src-tauri`: Tauri 2 desktop shell. It starts `aurora_server` as a sidecar on a free port bound to `127.0.0.1`, with a random token, and injects the address and token into the window. All `/api` requests except `/api/health` must carry the token (`X-Aurora-Token` header or `?token=`).
-
-Data lives in the Aurora data directory: `~/.local/share/Aurora` on Linux, `%LOCALAPPDATA%\Aurora\Aurora` on Windows. It holds `aurora.db`, album art and playlist images. Set `AURORA_DATA_DIR` to relocate it and `AURORA_DB_PATH` to point at a specific database file.
-
-`backend/` is the retired Python implementation, kept as a reference only. It is not used by the app.
-
-## Development
-
-Requirements: a recent stable Rust toolchain, Node.js and npm. On Linux, the Tauri shell also needs the WebKitGTK 4.1 development packages.
-
-Run the server and the UI in two terminals. Point the data directory at a scratch location so development does not touch your real library:
-
-```bash
-# terminal 1: Rust server on http://127.0.0.1:8001
-mkdir -p /tmp/aurora-dev
-cd rust
-AURORA_DATA_DIR=/tmp/aurora-dev AURORA_DB_PATH=/tmp/aurora-dev/aurora.db \
-  cargo run -p aurora_server
-
-# terminal 2: UI on http://localhost:5173
-cd frontend
-npm ci
-npm run dev
-```
-
-On Windows, `dev.ps1` opens both in separate PowerShell windows (set the same environment variables first).
-
-The server listens on `AURORA_PORT` (default `8001`) and requires a token only if `AURORA_TOKEN` is set. The frontend picks its server address in this order: the address injected by the Tauri shell, `VITE_API_BASE_URL`, then `http://localhost:8001`.
-
-To run the desktop shell instead: `cd frontend && npx tauri dev`.
-
-### Tests
-
-```bash
-cd rust && cargo test --workspace
-cd rust && cargo build -p aurora_core --bin filter_check   # needed once before the frontend tests
-cd frontend && npx vitest run
-cd frontend && npm run lint
-cd frontend && npm run test:e2e
-```
-
-`filter_check '<query>'` exits 0 if the query parses and 1 if it does not. The frontend tests use it to confirm that queries built in the UI are accepted by the real parser.
-
-`npm run test:e2e` drives a real browser against a running server and the dev UI. It reads `AURORA_E2E_API` (default `http://127.0.0.1:8011`), `AURORA_E2E_APP` (default `http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO` (a folder of audio files); start the server with a scratch data directory as above.
-
-## Keyboard shortcuts
-
-| Key | Action |
-|-----|--------|
-| `Space` | Play / Pause |
-| `→` / `N` | Next track |
-| `←` / `P` | Previous track |
-| `M` | Mute / Unmute |
-| `L` | Toggle shuffle |
-| `R` | Cycle repeat mode (off → all → one) |
-| `S` | Toggle settings panel |
-| `[` / `]` | Volume down / up 5% |
-| `/`, `Ctrl+F` / `⌘F` | Focus filter search input |
-| `1`–`9` | Switch to playlist 1–9 |
-| `?` | Show keyboard shortcuts overlay |
-| `Esc` | Close dialog / command palette, blur input |
-| `Ctrl+K` / `⌘K` | Open command palette |
-
-Shortcuts are disabled while typing in an input field (except `Esc`).
+- [Guide](docs/guide.md): queries, what counts as a play, playback settings, keyboard shortcuts, where your data lives
+- [Development](docs/development.md): how it is built, running it from source, tests
+- [Report a problem](https://github.com/prajithmalepati/Aurora/issues/new)
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Aurora is free software under the [GNU GPL, version 3 or later](LICENSE). Use it, change it and share it. If you pass on a version of your own, keep the credit and keep it open under the same license.
+
+The covers in these pictures are public-domain works from the [Art Institute of Chicago](https://www.artic.edu/open-access).
