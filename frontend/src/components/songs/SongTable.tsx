@@ -44,6 +44,8 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
+import { columnsWithoutRoom } from "./columnFit"
+import { useListWidth } from "./useListWidth"
 
 interface SongTableProps {
   songs: Song[]
@@ -382,7 +384,7 @@ function AddToPlaylistDialog({ open, onOpenChange, songIds, onComplete }: AddToP
             Add to playlist
           </DialogTitle>
           <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-            {songIds.length} song{songIds.length === 1 ? "" : "s"} selected
+            {songIds.length} song{songIds.length === 1 ? "" : "s"}
           </p>
         </DialogHeader>
 
@@ -582,10 +584,6 @@ export function SongTable({
   const columnConfig = useColumnStore((s) => s.getConfig(columnContext))
   const setColumnWidth = useColumnStore((s) => s.setWidth)
 
-  const handleResize = useCallback((id: ColumnId, width: number) => {
-    setColumnWidth(columnContext, id, width)
-  }, [columnContext, setColumnWidth])
-
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     setActiveDragId(null)
     const { active, over } = event
@@ -593,8 +591,8 @@ export function SongTable({
     onReorder(active.id as number, over.id as number)
   }, [onReorder])
 
-  // Compute visible columns from store config
-  const visibleColumns = useMemo(() => {
+  // The columns the user chose, and of those the ones there is room for
+  const chosenColumns = useMemo(() => {
     const order = columnConfig.order.length > 0 ? columnConfig.order : DEFAULT_ORDER
     const hidden = new Set(columnConfig.hidden)
     return order
@@ -602,14 +600,31 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
-  // Columns the user turned on are never hidden by container width; below this width the container scrolls instead.
-  const tableMinWidth = visibleColumns.reduce(
-    (sum, col) => sum + (col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)),
-    (isDraggable ? 24 : 0) + (selectMode ? 40 : 0),
-  )
+  const widthOf = (col: ColumnDef) =>
+    col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+  const [listRef, listWidth] = useListWidth()
+  // the drag handle and the checkbox, which are no columns of the user's
+  const extraWidth = (isDraggable ? 24 : 0) + (selectMode ? 40 : 0)
+  const noRoom = listWidth === null
+    ? ""
+    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join()
+  // the same array until the set changes, so that the rows are left alone
+  const visibleColumns = useMemo(() => {
+    const out = new Set(noRoom.split(","))
+    return chosenColumns.filter((col) => !out.has(col.id))
+  }, [chosenColumns, noRoom])
+
+  // below this width the container scrolls
+  const tableMinWidth = visibleColumns.reduce((sum, col) => sum + widthOf(col), extraWidth)
 
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
+
+  // a column is dragged no wider than the list has room for, or it would step back under the pointer
+  const handleResize = (id: ColumnId, width: number) => {
+    const free = listWidth === null ? Infinity : Math.max(0, listWidth - tableMinWidth)
+    setColumnWidth(columnContext, id, Math.min(width, widthOf(getColumn(id)) + free))
+  }
 
   // Context menu state (lifted from SongRow — selection-aware)
   const [contextMenu, setContextMenu] = useState<{
@@ -620,6 +635,8 @@ export function SongTable({
   // Bulk dialog state
   const [bulkTagDialogOpen, setBulkTagDialogOpen] = useState(false)
   const [addToPlaylistDialogOpen, setAddToPlaylistDialogOpen] = useState(false)
+  // what was right-clicked, kept for the dialog after the menu has closed
+  const [playlistTargets, setPlaylistTargets] = useState<number[]>([])
   // Single-song edit dialog state (for right-click Edit Song / Edit Tags)
   const [contextEditSong, setContextEditSong] = useState<Song | null>(null)
   const [contextTagSong, setContextTagSong] = useState<Song | null>(null)
@@ -717,6 +734,15 @@ export function SongTable({
     setContextTagSearch("")
   }, [])
 
+  /** After an action on `ids`: a selection it was about is done with, any other stays. */
+  const releaseSelection = useCallback((ids: number[]) => {
+    setSelectedIds((prev) => {
+      if (!ids.some((id) => prev.has(id))) return prev
+      lastSelectedIndexRef.current = null
+      return new Set()
+    })
+  }, [])
+
   // Context menu actions (operate on contextTargets)
   const ctxPlayNow = useCallback(() => {
     const targets = contextTargets.filter(isPlayable)
@@ -749,9 +775,8 @@ export function SongTable({
       try { await deleteSong(s.id) } catch { toast.error(`Failed to delete "${s.title}"`) }
     }
     if (targets.length > 0) toast.success(`${targets.length} song${targets.length === 1 ? "" : "s"} deleted`)
-    setSelectedIds(new Set())
-    lastSelectedIndexRef.current = null
-  }, [contextTargets, closeContextMenu, deleteSong])
+    releaseSelection(targets.map((s) => s.id))
+  }, [contextTargets, closeContextMenu, deleteSong, releaseSelection])
 
   const ctxAddTag = useCallback(async (tagName: string) => {
     const trimmed = tagName.trim().toLowerCase()
@@ -824,7 +849,7 @@ export function SongTable({
       <div className="flex items-center gap-2">
         <span className="text-[13px] text-[var(--text-3)]">Sort</span>
         <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
-        <ColumnPicker columnContext={columnContext} />
+        <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
       </div>
       )}
     </div>
@@ -889,7 +914,7 @@ export function SongTable({
   // ── Loading state ──
   if (loading && songs.length === 0) {
     return (
-      <div className="w-full overflow-auto @container">
+      <div ref={listRef} className="w-full overflow-auto @container">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -944,7 +969,7 @@ export function SongTable({
   // ── Error state ──
   if (error) {
     return (
-      <div className="w-full">
+      <div ref={listRef} className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -987,7 +1012,7 @@ export function SongTable({
   // ── Empty state ──
   if (songs.length === 0) {
     return (
-      <div className="w-full">
+      <div ref={listRef} className="w-full">
         {toolbar}
         <table className="w-full border-separate border-spacing-0">
           <TableHeader
@@ -1019,8 +1044,9 @@ export function SongTable({
   const isLoadingMore = loading && songs.length > 0
 
   return (
-    <div>
-      <div className="sticky left-0 @container">{toolbar}</div>
+    <div ref={listRef}>
+      {/* above the rows and the headings, for its menus */}
+      <div className="sticky left-0 z-30 @container">{toolbar}</div>
       <div className="w-full" style={{ minWidth: tableMinWidth }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
@@ -1103,7 +1129,6 @@ export function SongTable({
                     onContextMenu={(e) => handleContextMenuEvent(e, song, virtualRow.index)}
                     selectMode={selectMode}
                     onPlayNext={() => usePlayerStore.getState().playNext(song)}
-                    onAddToPlaylist={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
                     onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
                     onTrim={onTrim ? () => onTrim(song.id) : undefined}
                     isDraggable={isDraggable}
@@ -1175,8 +1200,8 @@ export function SongTable({
       <AddToPlaylistDialog
         open={addToPlaylistDialogOpen}
         onOpenChange={setAddToPlaylistDialogOpen}
-        songIds={selectedIdsArray}
-        onComplete={() => { setSelectedIds(new Set()); lastSelectedIndexRef.current = null }}
+        songIds={playlistTargets}
+        onComplete={() => releaseSelection(playlistTargets)}
       />
 
       {/* ── Selection-aware context menu (lifted from SongRow) ── */}
@@ -1233,7 +1258,11 @@ export function SongTable({
             {/* Add to Playlist */}
             <button
               className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[13px] text-[var(--text)] hover:bg-[var(--fill-soft)] transition-colors text-left"
-              onClick={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
+              onClick={() => {
+                setPlaylistTargets(contextTargets.map((s) => s.id))
+                closeContextMenu()
+                setAddToPlaylistDialogOpen(true)
+              }}
             >
               <ListPlus className="h-3.5 w-3.5 text-[var(--text-2)]" />
               Add to Playlist
@@ -1349,7 +1378,8 @@ export function SongTable({
         <TagEditor
           songId={contextTagSong.id}
           songTitle={contextTagSong.title}
-          currentTags={contextTagSong.tags}
+          // the list's own copy, which gets the new tags
+          currentTags={songs.find((s) => s.id === contextTagSong.id)?.tags ?? contextTagSong.tags}
           open={true}
           onOpenChange={(open) => { if (!open) setContextTagSong(null) }}
         />

@@ -33,7 +33,6 @@ interface SongRowProps {
   selectMode?: boolean
   // Actions from parent (context-menu parity)
   onPlayNext?: () => void
-  onAddToPlaylist?: () => void
   // Playlist-mode optional props
   onRemoveFromPlaylist?: () => void
   onTrim?: () => void
@@ -43,7 +42,7 @@ interface SongRowProps {
 
 export const SongRow = memo(function SongRow({
   song, index, visibleColumns, onPlay, isSelected, onToggleSelect, onContextMenu: onContextMenuProp, selectMode,
-  onPlayNext, onAddToPlaylist,
+  onPlayNext,
   onRemoveFromPlaylist, onTrim,
   isDraggable,
 }: SongRowProps) {
@@ -136,7 +135,6 @@ export const SongRow = memo(function SongRow({
     onEditTags: () => setTagEditorOpen(true),
     onEditSong: () => setEditDialogOpen(true),
     onPlayNext,
-    onAddToPlaylist,
     onTrim,
     onRemoveFromPlaylist,
   }

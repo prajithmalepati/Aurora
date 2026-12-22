@@ -24,10 +24,13 @@ import { TOGGLEABLE_COLUMN_IDS, DEFAULT_ORDER, FIXED_COLUMN_IDS, getColumn, type
 function SortableColumnItem({
   id,
   isHidden,
+  noRoom,
   onToggle,
 }: {
   id: ColumnId
   isHidden: boolean
+  /** chosen, but the list is too narrow to show it */
+  noRoom: boolean
   onToggle: () => void
 }) {
   const {
@@ -83,6 +86,7 @@ function SortableColumnItem({
       <span className={isHidden ? "text-[var(--text-3)]" : "text-[var(--text)]"}>
         {col.label}
       </span>
+      {noRoom && <span className="ml-auto text-[12px] text-[var(--text-3)]">no room</span>}
     </div>
   )
 }
@@ -90,9 +94,10 @@ function SortableColumnItem({
 // ── Main picker ────────────────────────────────────────────────────
 interface ColumnPickerProps {
   columnContext: ColumnContext
+  noRoom: string[]
 }
 
-export function ColumnPicker({ columnContext }: ColumnPickerProps) {
+export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -208,6 +213,7 @@ export function ColumnPicker({ columnContext }: ColumnPickerProps) {
                     key={id}
                     id={id}
                     isHidden={hiddenSet.has(id)}
+                    noRoom={noRoom.includes(id)}
                     onToggle={() => toggleVisible(columnContext, id)}
                   />
                 ))}

@@ -641,14 +641,7 @@ async function panelRoom({ page, lib }) {
       reachable: named.length >= 3 && named.every((b) => b.getBoundingClientRect().right <= limit),
     }
   })
-  // a table wider than the view scrolls: its last column must come out from under
-  const lastColumn = () => page.evaluate(() => {
-    const view = document.querySelector("[data-scroll-main]")
-    view.scrollLeft = view.scrollWidth
-    const right = [...view.querySelectorAll("th")].pop().getBoundingClientRect().right
-    view.scrollLeft = 0
-    return right <= document.querySelector("[data-side-panel]").getBoundingClientRect().left + 1
-  })
+  const headings = () => main.locator("thead th").allInnerTexts().then((all) => all.map((t) => t.trim()).filter(Boolean).join())
   for (const width of [1440, 1100, 1000]) {
     await page.setViewportSize({ width, height: 800 })
     await page.reload()
@@ -658,6 +651,8 @@ async function panelRoom({ page, lib }) {
     await main.evaluate((el) => (el.scrollTop = 300))
     await sleep(300)
     const shut = await measure()
+    const all = await headings()
+    check(`columns at ${width}: nothing to scroll sideways`, shut.sideways <= 0, `${shut.sideways} px, ${all}`)
     for (const name of ["Open queue", "Open lyrics"]) {
       await page.getByRole("button", { name }).click()
       await sleep(500)
@@ -665,7 +660,8 @@ async function panelRoom({ page, lib }) {
       if (width >= 1100) {
         check(`panel room at ${width}, ${name}: the view gives it 380 px`, shut.width - open.width === 380, `${shut.width} → ${open.width}`)
         check(`panel room at ${width}, ${name}: Play, Shuffle and Columns stay reachable`, open.reachable, JSON.stringify(open))
-        check(`panel room at ${width}, ${name}: the last column can be scrolled into view`, await lastColumn())
+        check(`columns at ${width}, ${name}: they step back instead of scrolling`,
+          open.sideways <= 0 && /Title.*Duration/.test(await headings()), `${open.sideways} px, ${await headings()}`)
       } else {
         check(`panel room at ${width}, ${name}: the panel lies on top`, open.width === shut.width, `${shut.width} → ${open.width}`)
       }
@@ -674,11 +670,88 @@ async function panelRoom({ page, lib }) {
     await page.keyboard.press("Escape")
     await sleep(500)
     check(`panel room at ${width}: closing gives the room back`, (await measure()).width === shut.width)
+    check(`columns at ${width}: closing brings them back`, (await headings()) === all, await headings())
+    if (width === 1100) {
+      await page.getByRole("button", { name: "Open queue" }).click()
+      await sleep(500)
+      await main.getByRole("button", { name: "Columns" }).click()
+      const marked = await main.getByText("no room").count()
+      check("columns menu: a chosen column without room says so", marked >= 3, `${marked} marked`)
+      const under = await page.evaluate(() => [...document.querySelectorAll('[data-scroll-main] [role="checkbox"][aria-checked]')]
+        .filter((box) => box.parentElement.querySelector("span"))
+        .filter((box) => {
+          const r = box.getBoundingClientRect()
+          return !box.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }).length)
+      check("columns menu: it lies over the rows", under === 0, `${under} entries covered`)
+      await page.keyboard.press("Escape")
+      await sleep(300)
+    }
   }
   await page.setViewportSize(before)
 }
 
+/** The song menu acts on what was right-clicked: the selection only when the click was on it. */
+async function menuTargets({ page }) {
+  const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 3)
+  const [a, b, c] = songs.map((s) => s.id)
+  const main = page.locator("[data-scroll-main]")
+  const row = (i) => main.locator("tbody tr").filter({ hasText: songs[i].title }).first()
+  const open = async () => {
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    // the songs other scenarios add would push these out of the rows that are drawn
+    await page.getByPlaceholder(/^Search titles/).fill("Tone ")
+    await main.locator("tbody tr").first().filter({ hasText: "Tone " }).waitFor()
+    await row(2).waitFor()
+  }
+  const select = async () => {
+    for (const i of [0, 1]) await row(i).click({ modifiers: ["Control"] })
+  }
+  const added = async (name, at) => {
+    const { data: list } = await apiCall("POST", "/playlists", { name })
+    await open()
+    if (at.selected) await select()
+    await row(at.click).click({ button: "right" })
+    await page.getByRole("button", { name: "Add to Playlist" }).click()
+    await page.getByRole("dialog").getByRole("button", { name }).click()
+    await page.getByRole("dialog").waitFor({ state: "hidden" })
+    const ids = (await apiCall("GET", `/playlists/${list.id}`)).data.songs.map((s) => s.id).sort((x, y) => x - y)
+    return { ids: ids.join(), still: await main.getByRole("checkbox", { checked: true }).count() }
+  }
+  const run = Date.now()
+  const lone = await added(`e2e menu lone ${run}`, { click: 2 })
+  check("song menu: Add to Playlist takes the right-clicked song", lone.ids === `${c}`, `[${lone.ids}]`)
+  const inside = await added(`e2e menu inside ${run}`, { selected: true, click: 1 })
+  check("song menu: on the selection it takes the selection", inside.ids === [a, b].sort((x, y) => x - y).join(), `[${inside.ids}]`)
+  const outside = await added(`e2e menu outside ${run}`, { selected: true, click: 2 })
+  check("song menu: outside the selection it takes that song only", outside.ids === `${c}`, `[${outside.ids}]`)
+  check("song menu: and the selection stays", outside.still === 2, `${outside.still} still selected`)
+
+  const tag = `e2emenu${run}`
+  const tagged = async () => (await apiCall("GET", "/songs?limit=1000")).data
+    .filter((s) => s.tags.includes(tag)).map((s) => s.id).sort((x, y) => x - y).join()
+  await open()
+  await select()
+  await row(2).click({ button: "right" })
+  await page.getByPlaceholder("Type and press Enter…").fill(tag)
+  await page.keyboard.press("Enter")
+  await sleep(800)
+  check("song menu: Add Tag outside the selection tags that song only", (await tagged()) === `${c}`, `[${await tagged()}]`)
+
+  await open()
+  await row(0).click({ button: "right" })
+  await page.getByRole("button", { name: "Edit Tags" }).click()
+  const editor = page.getByRole("dialog")
+  await editor.getByPlaceholder("Type and press Enter...").fill(tag)
+  await page.keyboard.press("Enter")
+  const shown = await editor.locator("span.chip").filter({ hasText: tag }).waitFor({ timeout: 4000 }).then(() => true, () => false)
+  check("song menu: Edit Tags shows the tag just added", shown)
+  await page.keyboard.press("Escape")
+}
+
 const SCENARIOS = {
+  "song-menu": menuTargets,
   "panel-room": panelRoom,
   "whole-list": wholeList,
   "shortcuts": shortcuts,
