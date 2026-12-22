@@ -91,8 +91,8 @@ fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {
 #[test]
 #[ignore]
 fn bench_and_plans() {
-    let dir = std::env::var("AURORA_BENCH_DIR").expect("set AURORA_BENCH_DIR");
-    let c = build(std::path::Path::new(&dir), 50_000);
+    let dir = crate::paths::env_path("AURORA_BENCH_DIR").expect("set AURORA_BENCH_DIR under the temporary directory");
+    let c = build(&dir, 50_000);
     println!("(debug build; relative numbers only)");
     for q in ["tag3", "tag3 AND NOT tag7", "\"Playlist 2\" OR tag11"] {
         let (old, t_old) = time(|| filter_songs_in_memory(&c, q).unwrap());
