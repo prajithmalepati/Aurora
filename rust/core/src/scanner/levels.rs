@@ -4,11 +4,10 @@
 //! current frame and three floats per finished frame are kept.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::scanner::audio_guard::packet_size_ok;
+use crate::scanner::audio_guard::{header_ok, CHANNELS, RATES};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
@@ -27,8 +26,6 @@ const SILENCE: f32 = 1e-4;
 /// No band is measured against less than this share of the loudest band, so a
 /// band with next to nothing in it stays low instead of filling the scale.
 const FLOOR: f32 = 0.02;
-const RATES: RangeInclusive<u32> = 4000..=768_000;
-const CHANNELS: RangeInclusive<usize> = 1..=32;
 
 /// How much work one file may cost.
 struct Limits {
@@ -69,7 +66,8 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
             Err(_) => break,
         };
         let spec = *decoded.spec();
-        if !plausible(Some(spec.rate), Some(spec.channels.count())) {
+        // what the decoder reports can differ from the header
+        if !RATES.contains(&spec.rate) || !CHANNELS.contains(&spec.channels.count()) {
             return None;
         }
         let needed = decoded.capacity() * spec.channels.count();
@@ -93,11 +91,6 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
     (!frames.is_empty() && frames.len() <= limits.max_frames).then(|| quantise(&frames))
 }
 
-/// False when a reported value is out of range; unreported values pass here.
-fn plausible(rate: Option<u32>, channels: Option<usize>) -> bool {
-    rate.is_none_or(|r| RATES.contains(&r)) && channels.is_none_or(|c| CHANNELS.contains(&c))
-}
-
 /// The container, the decoder for its default track, and that track's id.
 type Opened = (Box<dyn FormatReader>, Box<dyn Decoder>, u32);
 
@@ -114,7 +107,7 @@ fn open(path: &Path) -> Option<Opened> {
         .format;
     let track = format.default_track()?;
     let params = &track.codec_params;
-    if !plausible(params.sample_rate, params.channels.map(|c| c.count())) || !packet_size_ok(params) {
+    if !header_ok(params) {
         return None;
     }
     let decoder = symphonia::default::get_codecs()

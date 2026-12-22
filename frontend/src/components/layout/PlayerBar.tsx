@@ -258,7 +258,7 @@ export function PlayerBar() {
   const [queueOpen, setQueueOpen] = useState(false)
 
   // Once currentSong is set it only returns to null when the queue is cleared
-  const hasSong = currentSong !== null && currentSong.file_path !== null
+  const hasSong = currentSong !== null && isPlayable(currentSong)
 
   return (
     <div className="night-dock">

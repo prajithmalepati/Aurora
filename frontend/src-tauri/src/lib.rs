@@ -52,15 +52,36 @@ fn backend_log_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     Some(dir.join("backend.log"))
 }
 
+/// How the last backend ended, passed on to the next one: a scan that was cut
+/// off by a close must not count against the file it was reading.
+#[derive(Clone, Copy)]
+enum LastExit {
+    /// The app was closed, or this is its first start.
+    Closed,
+    /// The backend died without being asked to.
+    Crash,
+}
+
+impl LastExit {
+    fn as_env(self) -> &'static str {
+        match self {
+            LastExit::Closed => "closed",
+            LastExit::Crash => "crash",
+        }
+    }
+}
+
 fn spawn_backend(
     bin: &std::path::Path,
     port: u16,
     token: &str,
     log_path: Option<&std::path::Path>,
+    last_exit: LastExit,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(bin);
     cmd.env("AURORA_PORT", port.to_string())
         .env("AURORA_TOKEN", token)
+        .env("AURORA_LAST_EXIT", last_exit.as_env())
         // The server polls this pid and exits when the shell is gone.
         .env("AURORA_PARENT_PID", std::process::id().to_string());
     parent_death::configure_parent_death(&mut cmd);
@@ -160,10 +181,11 @@ fn gate_once(
     bin: &std::path::Path,
     log_path: Option<&std::path::Path>,
     token: &str,
+    last_exit: LastExit,
 ) -> std::io::Result<Gate> {
     let port = find_free_port();
     log::info!("sidecar: spawning {} on port {}", bin.display(), port);
-    let mut child = spawn_backend(bin, port, token, log_path)?;
+    let mut child = spawn_backend(bin, port, token, log_path, last_exit)?;
     let url = format!("http://127.0.0.1:{}/api/health", port);
     let start = Instant::now();
     while start.elapsed() < HEALTH_TIMEOUT {
@@ -208,7 +230,7 @@ fn first_start(
 ) -> std::io::Result<FirstStart> {
     let mut failed = 0u32;
     loop {
-        match gate_once(bin, log_path, token)? {
+        match gate_once(bin, log_path, token, LastExit::Closed)? {
             Gate::Healthy(child, port) => return Ok(FirstStart::Up { child, port, healthy: true }),
             Gate::Unhealthy(child, port) => return Ok(FirstStart::Up { child, port, healthy: false }),
             Gate::Exited(code) => {
@@ -300,6 +322,15 @@ fn sidecar_endpoint(state: tauri::State<'_, SidecarState>) -> u16 {
     *state.port.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// One start to replace a backend that died.
+fn gate_restart(
+    bin: &std::path::Path,
+    log_path: Option<&std::path::Path>,
+    token: &str,
+) -> std::io::Result<Gate> {
+    gate_once(bin, log_path, token, LastExit::Crash)
+}
+
 /// Restart after the sidecar died with `code`. Each attempt goes through the
 /// health gate on a fresh port. Returns true when the monitor should keep running.
 fn restart_sidecar(handle: &tauri::AppHandle, mut code: Option<i32>) -> bool {
@@ -318,7 +349,7 @@ fn restart_sidecar(handle: &tauri::AppHandle, mut code: Option<i32>) -> bool {
             return false;
         }
         log::info!("sidecar: restart attempt {}/{}", attempt, supervisor::MAX_ATTEMPTS);
-        match gate_once(&bin, log_path.as_deref(), &token) {
+        match gate_restart(&bin, log_path.as_deref(), &token) {
             Ok(Gate::Healthy(mut child, port)) => {
                 let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
                 if state.shutting_down.load(Ordering::Acquire) {

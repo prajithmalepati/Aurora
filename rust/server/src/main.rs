@@ -60,6 +60,11 @@ async fn main() -> anyhow::Result<()> {
     let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     println!("  user_version: {user_version}");
 
+    // Before anything can scan. Only the desktop shell's "closed" clears the
+    // last run's scan entries; with no word they count, as for a crash.
+    let closed = std::env::var("AURORA_LAST_EXIT").is_ok_and(|v| v == "closed");
+    aurora_core::scanner::settle_last_exit(!closed);
+
     // Start background file watcher (native FS events, debounced)
     let (watcher_handle, _shutdown) =
         aurora_server::background_watcher::start_background_watcher(db_path.clone());

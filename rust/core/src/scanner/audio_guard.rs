@@ -5,11 +5,21 @@ use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_ALAC};
 /// Largest packet, in samples per channel, worth decoding. FLAC allows 65 535;
 /// ALAC files use 4096.
 const MAX_PACKET_FRAMES: u64 = 65_536;
+/// Sample rates and channel counts worth believing. Code that resamples sizes
+/// its output by the stated rate, so a rate of 1 Hz asks for gigabytes.
+pub(crate) const RATES: std::ops::RangeInclusive<u32> = 4000..=768_000;
+pub(crate) const CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 
-/// False when a decoder for `params` would allocate for absurdly long packets.
+/// False when the header states an unbelievable rate, channel count or packet
+/// length; values it leaves out pass.
 /// ALAC sizes its buffers from the first field of its header, unchecked, so a
 /// damaged file could ask for tens of gigabytes and abort the process.
-pub(crate) fn packet_size_ok(params: &CodecParameters) -> bool {
+pub(crate) fn header_ok(params: &CodecParameters) -> bool {
+    if params.sample_rate.is_some_and(|r| !RATES.contains(&r))
+        || params.channels.is_some_and(|c| !CHANNELS.contains(&c.count()))
+    {
+        return false;
+    }
     if params.max_frames_per_packet.is_some_and(|n| n > MAX_PACKET_FRAMES) {
         return false;
     }
@@ -36,21 +46,31 @@ mod tests {
 
     #[test]
     fn alac_with_a_huge_or_missing_frame_length_is_refused() {
-        assert!(packet_size_ok(&alac(4096)));
-        assert!(!packet_size_ok(&alac(u32::MAX)));
+        assert!(header_ok(&alac(4096)));
+        assert!(!header_ok(&alac(u32::MAX)));
         let mut bare = CodecParameters::new();
         bare.for_codec(CODEC_TYPE_ALAC);
-        assert!(!packet_size_ok(&bare));
+        assert!(!header_ok(&bare));
+    }
+
+    #[test]
+    fn unbelievable_sample_rates_are_refused() {
+        let mut flac = CodecParameters::new();
+        flac.for_codec(CODEC_TYPE_FLAC);
+        for (rate, ok) in [(0, false), (1, false), (8000, true), (44_100, true), (384_000, true), (u32::MAX, false)] {
+            flac.with_sample_rate(rate);
+            assert_eq!(header_ok(&flac), ok, "{rate} Hz");
+        }
     }
 
     #[test]
     fn other_codecs_are_judged_by_their_declared_packet_size() {
         let mut flac = CodecParameters::new();
         flac.for_codec(CODEC_TYPE_FLAC);
-        assert!(packet_size_ok(&flac));
+        assert!(header_ok(&flac));
         flac.with_max_frames_per_packet(65_535);
-        assert!(packet_size_ok(&flac));
+        assert!(header_ok(&flac));
         flac.with_max_frames_per_packet(1 << 32);
-        assert!(!packet_size_ok(&flac));
+        assert!(!header_ok(&flac));
     }
 }

@@ -138,3 +138,30 @@ fn server_dies_with_parent_via_pdeathsig_only() {
     assert!(gone, "server survived its parent (pdeathsig)");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A stand-in backend that notes `AURORA_LAST_EXIT` and reports a fatal error,
+/// so that one start is one line.
+#[test]
+#[cfg(unix)]
+fn the_first_start_says_closed_and_a_restart_says_crash() {
+    let dir = scratch("last-exit");
+    let bin = dir.join("backend");
+    let seen = dir.join("seen");
+    // Written by a child: a file this process still holds open cannot be run.
+    let script = format!(
+        "#!/bin/sh\necho \"$AURORA_LAST_EXIT\" >> '{}'\nexit {}\n",
+        seen.display(),
+        crate::supervisor::EXIT_FATAL_STARTUP
+    );
+    let written = Command::new("sh")
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod +x \"$2\"", "sh", &script])
+        .arg(&bin)
+        .status()
+        .unwrap();
+    assert!(written.success());
+
+    assert!(matches!(super::first_start(&bin, None, "t"), Ok(super::FirstStart::Fatal)));
+    assert!(matches!(super::gate_restart(&bin, None, "t"), Ok(super::Gate::Exited(Some(_)))));
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "closed\ncrash\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -8,6 +8,8 @@ pub mod backfill;
 pub mod analysis;
 mod audio_guard;
 pub mod color_utils;
+mod crash_guard;
+pub use crash_guard::settle_last_exit;
 pub mod db;
 pub mod levels;
 pub mod missing;
