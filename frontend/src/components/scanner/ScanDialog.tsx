@@ -14,6 +14,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
 import { api, getBaseUrl, getAuroraToken } from "@/lib/api"
+import { libraryChanged } from "@/mix/stale"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 
@@ -121,6 +122,7 @@ export function ScanDialog({ open, onOpenChange, onScanComplete }: ScanDialogPro
             }))
           } else if (data.type === "done") {
             const result = data as unknown as ScanResult & { type: string }
+            libraryChanged()
             setState((s) => ({ ...s, loading: false, results: result, progress: null }))
             const parts: string[] = []
             if (result.imported) parts.push(`${result.imported} new`)

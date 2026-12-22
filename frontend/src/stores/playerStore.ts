@@ -81,6 +81,10 @@ interface PlayerState {
   currentSong: Song | null
   /** Raised when the queue moves from a song to the same song. */
   songStarts: number
+  /** Raised when the queue is replaced or emptied: songs still on their way belong to the old one. */
+  queueSeq: number
+  /** Add songs around the queue without disturbing what plays. */
+  extendQueue: (before: Song[], after: Song[]) => void
   queue: Song[]
   queueIndex: number
   queueHistory: Song[]
@@ -145,6 +149,7 @@ function shuffleArray<T>(arr: T[]): T[] {
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
   songStarts: 0,
+  queueSeq: 0,
   sleepTimer: null,
   queue: [],
   queueIndex: 0,
@@ -172,6 +177,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       ? [...prevHistory, prev].slice(-MAX_HISTORY)
       : prevHistory
     set({
+      queueSeq: get().queueSeq + 1,
       currentSong: song,
       queue: newQueue,
       queueIndex: index >= 0 ? index : 0,
@@ -359,8 +365,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
+  extendQueue: (before, after) => {
+    if (!before.length && !after.length) return
+    const { queue, queueIndex, isShuffled, originalQueue } = get()
+    if (isShuffled) {
+      set({
+        queue: queue.concat(shuffleArray(before.concat(after))),
+        originalQueue: before.concat(originalQueue, after),
+      })
+    } else {
+      set({ queue: before.concat(queue, after), queueIndex: queueIndex + before.length })
+    }
+    saveQueueToStorage(get)
+  },
+
   stop: () => {
     set({
+      queueSeq: get().queueSeq + 1,
       currentSong: null,
       isPlaying: false,
       seek: 0,
@@ -501,6 +522,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   clearQueue: () => {
+    set({ queueSeq: get().queueSeq + 1 })
     const current = get().currentSong
     if (current) {
       set({ queue: [current], queueIndex: 0 })
@@ -588,6 +610,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : 0
 
     set({
+      queueSeq: get().queueSeq + 1,
       queue,
       queueIndex,
       currentSong,

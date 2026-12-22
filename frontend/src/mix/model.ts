@@ -40,6 +40,25 @@ export function setJoin(state: MixState, group: GroupId, all: boolean): MixState
   return { ...state, all: next }
 }
 
+/** The row of song `id`: the index is ordered by id. */
+export function rowOf(index: LibraryIndex, id: number): number {
+  let low = 0
+  let high = index.size - 1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    if (index.id[mid] === id) return mid
+    if (index.id[mid] < id) low = mid + 1
+    else high = mid - 1
+  }
+  return -1
+}
+
+/** Picks of things that are gone would match nothing and could not be taken back in a menu. */
+export function prune(state: MixState, index: LibraryIndex): MixState {
+  const picks = [...state.picks].filter(([key]) => index.facets[groupOf(key)].values.some((v) => v.key === key))
+  return picks.length === state.picks.size ? state : { ...state, picks: new Map(picks) }
+}
+
 /** One group of the state, ready to be tested against songs. */
 interface Test {
   offsets: Int32Array

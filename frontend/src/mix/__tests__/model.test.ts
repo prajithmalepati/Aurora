@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { buildIndex, type GroupId, type LibraryIndex } from "../index"
-import { emptyState, runMix, sentence, setJoin, setPick, shuffled, GROUPS, type MixState, type Part, type PickMode } from "../model"
+import { emptyState, prune, rowOf, runMix, sentence, setJoin, setPick, shuffled, GROUPS, type MixState, type Part, type PickMode } from "../model"
 import { generated, library, random, type Song } from "./library"
 
 const state = (picks: [string, PickMode][] = [], extra: Partial<MixState> = {}): MixState => ({
@@ -261,5 +261,19 @@ describe("shuffled", () => {
     const started = performance.now()
     expect(shuffled(one, runMix(one, emptyState()).wall.songs, 9).length).toBe(20000)
     expect(performance.now() - started).toBeLessThan(500)
+  })
+})
+
+describe("rowOf and prune", () => {
+  it("finds a song's row by its id", () => {
+    const gaps = buildIndex(library([{ id: 2 }, { id: 5 }, { id: 9 }]))
+    expect([2, 5, 9, 1, 6, 10].map((id) => rowOf(gaps, id))).toEqual([0, 1, 2, -1, -1, -1])
+  })
+
+  it("drops picks of values the library no longer has, and keeps the state otherwise", () => {
+    const kept = state([["genre:rock", 1]])
+    expect(prune(kept, index)).toBe(kept)
+    const gone = prune(state([["genre:rock", 1], ["tag:99", -1], ["artist:nobody", 1]]), index)
+    expect([...gone.picks]).toEqual([["genre:rock", 1]])
   })
 })
