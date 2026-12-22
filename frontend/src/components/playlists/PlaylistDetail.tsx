@@ -439,7 +439,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   )
 
   return (
-    <div className=" flex flex-col h-full min-h-0">
+    <div>
       {/* ── HERO HEADER ── */}
       <div className="relative px-4 pt-6 pb-6 sm:px-10 sm:pt-10 sm:pb-8 overflow-hidden shrink-0">
         {/* Background bleed: zoomed-in blurred cover image, or procedural color fallback */}
@@ -662,7 +662,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           songs={songsForTable}
           loading={false}
           error={null}
-          fillHeight
           disableInfiniteScroll
           showSort
           sortField={sortField}

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import { createPortal } from "react-dom"
-import { useVirtualizer } from "@tanstack/react-virtual"
+import { useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
@@ -29,6 +29,7 @@ import { AlbumArt } from "./AlbumArt"
 import { Music, ChevronUp, ChevronDown, AlertTriangle, RefreshCw, ListPlus, Tag as TagIcon, X, Trash2, Pencil, Scissors } from "lucide-react"
 import {
   DndContext,
+  type DndContextProps,
   closestCenter,
   KeyboardSensor,
   PointerSensor,
@@ -57,7 +58,6 @@ interface SongTableProps {
   // Playlist-mode optional props (passed through to SongRow)
   onRemoveFromPlaylist?: (song: Song) => void
   onTrim?: (songId: number) => void
-  fillHeight?: boolean
   /** Optional empty-state override (e.g. search-aware message). Falls back to default. */
   emptyTitle?: string
   emptyHint?: string
@@ -71,7 +71,7 @@ interface SongTableProps {
 }
 
 const HEADER_CLASS =
-  "px-4 py-2 text-left text-[13px] font-medium text-[var(--text-3)] font-medium"
+  "px-4 py-2 text-left text-[13px] font-medium text-[var(--text-3)] whitespace-nowrap"
 
 export type SortField = "title" | "artist" | "album" | "duration" | "created_at" | "file_format"
 
@@ -128,6 +128,16 @@ interface TableHeaderProps {
   columnWidths?: Partial<Record<ColumnId, number>>
 }
 
+function Draggable({ when, overlay, children, ...handlers }: DndContextProps & { when?: boolean; overlay: React.ReactNode }) {
+  if (!when) return children
+  return (
+    <DndContext collisionDetection={closestCenter} {...handlers}>
+      {children}
+      {overlay}
+    </DndContext>
+  )
+}
+
 function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, onResize, columnWidths }: TableHeaderProps) {
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
 
@@ -170,10 +180,10 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
     <thead>
       <tr>
         {isDraggable && (
-          <th className="px-1 py-2 w-6" />
+          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-1 py-2 w-6" />
         )}
         {showCheckbox && (
-          <th className="px-2 py-2 w-10 text-center">
+          <th className="sticky top-0 z-[25] bg-[var(--panel)] px-2 py-2 w-10 text-center">
             <Checkbox
               checked={isAllSelected}
               indeterminate={isIndeterminate}
@@ -189,7 +199,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "text-[var(--text-2)] border-b border-[var(--night-lit)]/20" : ""} ${col.headerClassName ?? ""} relative group/th`}
+              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} sticky top-0 z-[25] bg-[var(--panel)] group/th`}
               onClick={isSortable ? () => onSort(col.sortable!) : undefined}
             >
               {isSortable ? (
@@ -509,12 +519,12 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (v: string
 
 // ── SongTable ──
 
-const ROW_HEIGHT = 52
+const ROW_HEIGHT = 56
 const OVERSCAN = 10
 
 export function SongTable({
   songs, loading = false, error = null, onPlay, animKey, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
-  onRemoveFromPlaylist, onTrim, fillHeight = false,
+  onRemoveFromPlaylist, onTrim,
   emptyTitle = "Nothing here yet",
   emptyHint = "Scan a folder or add a song to begin.",
   isDraggable, onReorder,
@@ -608,16 +618,16 @@ export function SongTable({
   const [contextTagSong, setContextTagSong] = useState<Song | null>(null)
 
   // Only clear selection when songs are replaced (first ID changes), not when appended
-  const firstIdRef = useRef<number | null>(songs[0]?.id ?? null)
+  const firstId = songs[0]?.id ?? null
+  const [seenFirstId, setSeenFirstId] = useState(firstId)
+  if (firstId !== seenFirstId) {
+    setSeenFirstId(firstId)
+    setSelectedIds(new Set())
+    setSelectMode(false)
+  }
   useEffect(() => {
-    const newFirstId = songs[0]?.id ?? null
-    if (newFirstId !== firstIdRef.current) {
-      setSelectedIds(new Set())
-      lastSelectedIndexRef.current = null
-      setSelectMode(false)
-    }
-    firstIdRef.current = newFirstId
-  }, [songs])
+    lastSelectedIndexRef.current = null
+  }, [seenFirstId])
 
   // Esc exits select mode
   useEffect(() => {
@@ -814,18 +824,15 @@ export function SongTable({
     ) : null
   )
 
-  // ── Virtualizer ──
-  const tableContainerRef = useRef<HTMLDivElement>(null)
-
-  const virtualCount = songs.length
-
-  const rowVirtualizer = useVirtualizer({
-    count: virtualCount,
-    getScrollElement: () => tableContainerRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: OVERSCAN,
-    getItemKey: (index) => songs[index]?.id ?? `idx-${index}`,
-  })
+  // ── Only the rows near the view are drawn ──
+  const { start: rowsStart, scroller, virtualizer: rowVirtualizer, items: virtualItems, before: topSpacerHeight, after: bottomSpacerHeight } =
+    useListWindow({
+      count: songs.length,
+      estimateSize: () => ROW_HEIGHT,
+      getItemKey: (index) => songs[index]?.id ?? `idx-${index}`,
+      overscan: OVERSCAN,
+      keep: activeDragId == null ? -1 : songs.findIndex((s) => s.id === activeDragId),
+    })
 
   // ── Auto-scroll to current song when it changes (G9) ──
   const currentSongId = usePlayerStore((s) => s.currentSong?.id)
@@ -839,15 +846,12 @@ export function SongTable({
     const index = songs.findIndex((s) => s.id === currentSongId)
     if (index === -1) return // current song not in this list — no-op
 
-    // Check if row is offscreen
-    const virtualItems = rowVirtualizer.getVirtualItems()
-    const isOnscreen = virtualItems.some((v) => v.index === index)
-    if (isOnscreen) return
-
     // Respect reduced motion
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    // Small delay to let the view settle
+    // Small delay to let the view settle; only then is it known what is on screen
     const timer = setTimeout(() => {
+      const shown = rowVirtualizer.range
+      if (shown && index >= shown.startIndex && index <= shown.endIndex) return
       rowVirtualizer.scrollToIndex(index, {
         align: "center",
         behavior: prefersReduced ? "auto" : "smooth",
@@ -856,16 +860,12 @@ export function SongTable({
     return () => clearTimeout(timer)
   }, [currentSongId, songs, rowVirtualizer])
 
-  // ── Infinite scroll via IntersectionObserver (viewport-relative) ──
-  // Using root:null so the observer works regardless of which ancestor is the
-  // actual scroll container. The onScroll approach failed on Windows WebView2
-  // because the AppShell's outer overflow-y-auto div was the real scroller,
-  // not the SongTable's inner container.
-  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
+  // ── Infinite scroll: the next page when the end comes near ──
+  const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
+  // observed again after each page, so that a view still at the end asks for the next one
   useEffect(() => {
-    const sentinel = loadMoreSentinelRef.current
-    if (!sentinel) return
+    if (!sentinel || !scroller) return
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -873,17 +873,11 @@ export function SongTable({
           fetchMore()
         }
       },
-      { rootMargin: "0px 0px 600px 0px" }, // trigger 600px before sentinel is visible
+      { root: scroller, rootMargin: "0px 0px 600px 0px" },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [fetchMore])
-
-  const virtualItems = rowVirtualizer.getVirtualItems()
-  const topSpacerHeight = virtualItems.length > 0 ? virtualItems[0].start : 0
-  const bottomSpacerHeight = virtualItems.length > 0
-    ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end
-    : 0
+  }, [fetchMore, sentinel, scroller, songs.length])
 
   // ── Loading state ──
   if (loading && songs.length === 0) {
@@ -1018,79 +1012,11 @@ export function SongTable({
   const isLoadingMore = loading && songs.length > 0
 
   return (
-    <div className={fillHeight ? "flex flex-col min-h-0 h-full" : undefined}>
-      <div
-        ref={tableContainerRef}
-        className={fillHeight ? "w-full flex-1 min-h-0 overflow-auto @container" : "w-full h-[calc(100vh-15rem)] overflow-auto @container"}
-      >
+    <div>
+      <div className="w-full @container" style={{ minWidth: tableMinWidth }}>
         {toolbar}
-        <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
-          <colgroup>
-            {isDraggable && <col style={{ width: 24 }} />}
-            {selectMode && <col style={{ width: 40 }} />}
-            {visibleColumns.map((col) => (
-              <col
-                key={col.id}
-                style={{ width: col.id === "title" ? undefined : (columnConfig.widths[col.id] ?? col.defaultWidth) }}
-              />
-            ))}
-          </colgroup>
-          <TableHeader
-            visibleColumns={visibleColumns}
-            sortField={sortField}
-            sortOrder={sortOrder}
-            onSort={handleColumnSort}
-            showCheckbox={selectMode}
-            isAllSelected={isAllSelected}
-            isIndeterminate={!isAllSelected && selectedIds.size > 0}
-            onSelectAll={toggleSelectAll}
-            isDraggable={isDraggable}
-            onResize={handleResize}
-            columnWidths={columnConfig.widths}
-          />
-          <tbody key={animKey}>
-            {/* Top spacer */}
-            {topSpacerHeight > 0 && (
-              <tr aria-hidden="true">
-                <td
-                  colSpan={tableColspan}
-                  style={{ height: topSpacerHeight, padding: 0, border: 0, lineHeight: 0 }}
-                />
-              </tr>
-            )}
-            {/* Visible rows — wrapped in dnd-kit context when draggable */}
-            {(() => {
-              const rowContent = virtualItems.map((virtualRow) => {
-                const song = songs[virtualRow.index]
-                if (!song) return null
-                return (
-                  <SongRow
-                    key={song.id}
-                    song={song}
-                    index={virtualRow.index}
-                    visibleColumns={visibleColumns}
-                    onPlay={onPlay}
-                    animIndex={virtualRow.index < 16 ? virtualRow.index : undefined}
-                    isSelected={selectedIds.has(song.id) || contextMenu?.song.id === song.id}
-                    onToggleSelect={(shiftKey, metaKey) => toggleSelectOne(song.id, shiftKey, metaKey)}
-                    onContextMenu={(e) => handleContextMenuEvent(e, song, virtualRow.index)}
-                    selectMode={selectMode}
-                    onPlayNext={() => usePlayerStore.getState().playNext(song)}
-                    onAddToPlaylist={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
-                    onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
-                    onTrim={onTrim ? () => onTrim(song.id) : undefined}
-                    isDraggable={isDraggable}
-                  />
-                )
-              })
-
-              if (isDraggable) {
-                const songIds = songs.map(s => s.id)
-                return (
-                  <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
-                    <SortableContext items={songIds} strategy={verticalListSortingStrategy}>
-                      {rowContent}
-                    </SortableContext>
+        <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
+          overlay={
                     <DragOverlay dropAnimation={null}>
                       {activeDragSong ? (
                         <table
@@ -1128,7 +1054,72 @@ export function SongTable({
                         </table>
                       ) : null}
                     </DragOverlay>
-                  </DndContext>
+          }
+        >
+        <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
+          <colgroup>
+            {isDraggable && <col style={{ width: 24 }} />}
+            {selectMode && <col style={{ width: 40 }} />}
+            {visibleColumns.map((col) => (
+              <col
+                key={col.id}
+                style={{ width: col.id === "title" ? undefined : (columnConfig.widths[col.id] ?? col.defaultWidth) }}
+              />
+            ))}
+          </colgroup>
+          <TableHeader
+            visibleColumns={visibleColumns}
+            sortField={sortField}
+            sortOrder={sortOrder}
+            onSort={handleColumnSort}
+            showCheckbox={selectMode}
+            isAllSelected={isAllSelected}
+            isIndeterminate={!isAllSelected && selectedIds.size > 0}
+            onSelectAll={toggleSelectAll}
+            isDraggable={isDraggable}
+            onResize={handleResize}
+            columnWidths={columnConfig.widths}
+          />
+          <tbody key={animKey} ref={rowsStart}>
+            {/* Top spacer */}
+            {topSpacerHeight > 0 && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={tableColspan}
+                  style={{ height: topSpacerHeight, padding: 0, border: 0, lineHeight: 0 }}
+                />
+              </tr>
+            )}
+            {/* Visible rows — wrapped in dnd-kit context when draggable */}
+            {(() => {
+              const rowContent = virtualItems.map((virtualRow) => {
+                const song = songs[virtualRow.index]
+                if (!song) return null
+                return (
+                  <SongRow
+                    key={song.id}
+                    song={song}
+                    index={virtualRow.index}
+                    visibleColumns={visibleColumns}
+                    onPlay={onPlay}
+                    isSelected={selectedIds.has(song.id) || contextMenu?.song.id === song.id}
+                    onToggleSelect={(shiftKey, metaKey) => toggleSelectOne(song.id, shiftKey, metaKey)}
+                    onContextMenu={(e) => handleContextMenuEvent(e, song, virtualRow.index)}
+                    selectMode={selectMode}
+                    onPlayNext={() => usePlayerStore.getState().playNext(song)}
+                    onAddToPlaylist={() => { closeContextMenu(); setAddToPlaylistDialogOpen(true) }}
+                    onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
+                    onTrim={onTrim ? () => onTrim(song.id) : undefined}
+                    isDraggable={isDraggable}
+                  />
+                )
+              })
+
+              if (isDraggable) {
+                return (
+                  <SortableContext items={songs.map(s => s.id)} strategy={verticalListSortingStrategy}>
+                    {rowContent}
+                  </SortableContext>
                 )
               }
               return rowContent
@@ -1147,7 +1138,6 @@ export function SongTable({
               <tr>
                 <td colSpan={tableColspan} className="text-center py-4">
                   <span className="inline-flex items-center gap-2 text-[13px] text-[var(--text-3)]">
-                    <span aria-hidden="true" className="inline-block w-3.5 h-3.5 border-2 border-[var(--night-lit)] border-t-transparent rounded-full animate-spin" />
                     Loading more songs...
                   </span>
                 </td>
@@ -1155,20 +1145,17 @@ export function SongTable({
             )}
           </tbody>
         </table>
+        </Draggable>
 
         {/* Load More — sentinel for IntersectionObserver + visible fallback button */}
         {hasMore && (
           <div className="py-3 flex flex-col items-center gap-2">
-            <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-px w-full" />
+            <div ref={setSentinel} aria-hidden="true" className="h-px w-full" />
             {!loading && songs.length < totalCount && (
               <button
                 type="button"
                 onClick={() => fetchMore()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150"
-                style={{
-                  background: "var(--fill-soft)",
-                  boxShadow: "inset 0 0 0 1px var(--hair)",
-                }}
+                className="btn-sec btn-sm"
               >
                 Load more ({songs.length} of {totalCount.toLocaleString()})
               </button>
@@ -1177,7 +1164,7 @@ export function SongTable({
         )}
 
         {/* Song count footer */}
-        <div className="text-center py-2.5 text-[13px] text-[var(--text-3)] border-t border-[var(--hair-2)]">
+        <div className="text-center py-2.5 text-[13px] text-[var(--text-3)] ">
           Showing {songs.length} of {totalCount.toLocaleString()}
         </div>
       </div>

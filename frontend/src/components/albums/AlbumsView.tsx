@@ -7,6 +7,7 @@ import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Disc3, Play, Shuffle, ChevronLeft, Music } from "lucide-react"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { useListWindow } from "@/lib/listWindow"
 
 function formatDuration(seconds: number): string {
   if (!seconds || seconds <= 0) return ""
@@ -148,8 +149,9 @@ export function AlbumsView() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {albums.map((album) => (
+        <AlbumGrid
+          albums={albums}
+          card={(album) => (
             <AlbumCard
               key={`${album.album_name}-${album.album_artist}`}
               album={album}
@@ -157,9 +159,51 @@ export function AlbumsView() {
               onPlay={() => handlePlayAlbum(album.album_name)}
               onShuffle={() => handleShuffleAlbum(album.album_name)}
             />
-          ))}
-        </div>
+          )}
+        />
       )}
+    </div>
+  )
+}
+
+// ── AlbumGrid ──
+
+const GAP = 16
+/** Name, artist and length under a cover. */
+const CARD_TEXT = 84
+
+/** A big library has hundreds of albums: the grid is drawn a row at a time, near the view only. */
+function AlbumGrid({ albums, card }: { albums: AlbumInfo[]; card: (album: AlbumInfo) => React.ReactNode }) {
+  const [width, setWidth] = useState(0)
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!box) return
+    const observer = new ResizeObserver(() => setWidth(box.clientWidth))
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [box])
+
+  const columns = width < 640 ? 2 : width < 760 ? 3 : 4
+  const rowHeight = (width - GAP * (columns - 1)) / columns + CARD_TEXT + GAP
+  const rows = width > 0 ? Math.ceil(albums.length / columns) : 0
+  const { start, before, after, items, virtualizer } = useListWindow({ count: rows, estimateSize: () => rowHeight, getItemKey: (i) => i, overscan: 2 })
+  useEffect(() => virtualizer.measure(), [virtualizer, rowHeight])
+
+  return (
+    <div ref={setBox}>
+      <div ref={start}>
+        <div style={{ height: before }} aria-hidden="true" />
+        {items.map(({ index, key }) => (
+          <div
+            key={key}
+            className="grid"
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: GAP, height: rowHeight, paddingBottom: GAP }}
+          >
+            {albums.slice(index * columns, (index + 1) * columns).map(card)}
+          </div>
+        ))}
+        <div style={{ height: after }} aria-hidden="true" />
+      </div>
     </div>
   )
 }

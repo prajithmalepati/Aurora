@@ -33,6 +33,10 @@ const AboutView = lazy(() => import("@/components/about/AboutView").then(m => ({
 const HistoryView = lazy(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = lazy(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
 
+/** One key per screen: each keeps its own scroll position. */
+const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
+  v.kind === "playlist" || v.kind === "smart-playlist" ? `${v.kind}-${v.playlistId}` : v.kind
+
 function App() {
   const [searchQuery, setSearchQuery] = useState("")
 
@@ -120,33 +124,15 @@ function App() {
   const scrollToTop = useSongStore((state) => state.scrollToTop)
   const prevViewRef = useRef(view)
 
-  // Helper: get a stable key for a view
-  const viewKey = (v: typeof view) =>
-    v.kind === "playlist" || v.kind === "smart-playlist" ? `${v.kind}-${v.playlistId}` : v.kind
-
-  // Save scroll position of old view, restore for new view
+  // Save the scroll position of the view being left, while it is still on screen; ViewFrame restores it
   useEffect(() => {
-    const prev = prevViewRef.current
-    const prevKey = viewKey(prev)
-    const nextKey = viewKey(view)
-
-    if (prevKey !== nextKey) {
-      // Save position of the view we're leaving
+    const prevKey = viewKey(prevViewRef.current)
+    if (prevKey !== viewKey(view)) {
       const el = document.querySelector("[data-scroll-main]") as HTMLElement | null
       if (el) {
         const positions = useSongStore.getState().scrollPositions
-        useSongStore.setState({
-          scrollPositions: { ...positions, [prevKey]: el.scrollTop },
-        })
+        useSongStore.setState({ scrollPositions: { ...positions, [prevKey]: el.scrollTop } })
       }
-      // Restore after the new view mounts (next frame)
-      requestAnimationFrame(() => {
-        const scrollEl = document.querySelector("[data-scroll-main]") as HTMLElement | null
-        if (scrollEl) {
-          const saved = useSongStore.getState().scrollPositions[nextKey] ?? 0
-          scrollEl.scrollTop = saved
-        }
-      })
     }
     prevViewRef.current = view
   }, [view])
@@ -178,7 +164,7 @@ function App() {
     if (view.kind === "all-songs") {
       // Server-backed source filter — songs already filtered by API
       content = (
-        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
+        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
           <div className="flex items-center justify-between mb-6">
             <h1 className="view-title text-[var(--text)]">
               All Songs
@@ -251,7 +237,6 @@ function App() {
             error={songsError}
             onPlay={handlePlaySong}
             columnContext="all-songs"
-            fillHeight
             emptyTitle={searchQuery.trim() ? "No results" : undefined}
             emptyHint={searchQuery.trim() ? `Nothing matches "${searchQuery.trim()}"` : undefined}
           />
@@ -259,7 +244,7 @@ function App() {
       )
     } else if (view.kind === "recently-added") {
       content = (
-        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
+        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
           <div className="flex items-center justify-between mb-6">
             <h1 className="view-title text-[var(--text)]">
               Recently Added
@@ -274,7 +259,6 @@ function App() {
             error={songsError}
             onPlay={handlePlaySong}
             columnContext="all-songs"
-            fillHeight
           />
         </div>
       )
@@ -304,13 +288,13 @@ function App() {
           </div>
         }>
           <motion.div
-            key={view.kind === "playlist" || view.kind === "smart-playlist" ? `${view.kind}-${view.playlistId}` : view.kind}
+            key={viewKey(view)}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15, ease: "easeOut" }}
           >
-            {content}
+            <ViewFrame viewKey={viewKey(view)}>{content}</ViewFrame>
           </motion.div>
         </Suspense>
       </AnimatePresence>
@@ -370,6 +354,21 @@ function App() {
       />
     </>
   )
+}
+
+/** Puts a view back where it was left, once it has been drawn: all views share one scroller. */
+function ViewFrame({ viewKey, children }: { viewKey: string; children: ReactNode }) {
+  useEffect(() => {
+    // two frames: a long list takes its height on the second
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const el = document.querySelector("[data-scroll-main]")
+        if (el) el.scrollTop = useSongStore.getState().scrollPositions[viewKey] ?? 0
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [viewKey])
+  return children
 }
 
 // ── Source filter chip (All Songs view) ──────────────────────────────────

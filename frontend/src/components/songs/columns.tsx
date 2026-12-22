@@ -160,10 +160,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     id: "duration",
     label: "Duration",
     sortable: "duration",
-    defaultWidth: 80,
-    minWidth: 64,
-    headerClassName: "w-20",
-    cellClassName: "relative px-4 py-2 w-20 text-[13px] text-[var(--text-2)] tabular-nums",
+    defaultWidth: 96,
+    minWidth: 96,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (_song) => (
       <>
         <span className="relative z-10 tabular-nums whitespace-nowrap">
@@ -182,7 +182,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
       <>
-        <span className="relative z-10 truncate text-[var(--text-2)]">
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
           {displayArtist(song)}
         </span>
       </>
@@ -198,8 +198,8 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
       <>
-        <span className="relative z-10 inline-block truncate max-w-full text-[var(--text-2)]">
-          {song.album || "—"}
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
+          {song.album}
         </span>
       </>
     ),
@@ -223,7 +223,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
-      <span className="relative z-10 inline-block truncate max-w-full text-[var(--text-2)]">
+      <span className="relative z-10 block truncate text-[var(--text-2)]">
         {song.genre || "—"}
       </span>
     ),

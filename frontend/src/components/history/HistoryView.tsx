@@ -5,11 +5,17 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { groupByDay, playTime } from "@/lib/historyGroups"
+import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
 
 const PAGE = 50
+const DAY_HEIGHT = 36
+const ROW_HEIGHT = 52
+
+/** The days and their plays as one list, so that only the lines near the view are drawn. */
+type Line = { day: string } | { entry: HistoryEntry }
 
 export function HistoryView() {
   const [entries, setEntries] = useState<HistoryEntry[]>([])
@@ -17,7 +23,6 @@ export function HistoryView() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const loadingRef = useRef(false)
-  const sentinelRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async (before: number | null) => {
     if (loadingRef.current) return
@@ -41,22 +46,36 @@ export function HistoryView() {
     void load(null)
   }, [load])
 
-  // Infinite scroll: load the next page when the sentinel scrolls into view
+  const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
+  const lines: Line[] = groupByDay(entries).flatMap((group) => [
+    { day: group.label },
+    ...group.entries.map((entry) => ({ entry })),
+  ])
+  const { start, before, after, items, scroller } = useListWindow({
+    count: lines.length,
+    estimateSize: (i) => ("day" in lines[i] ? DAY_HEIGHT : ROW_HEIGHT),
+    getItemKey: (i) => {
+      const line = lines[i]
+      return "day" in line ? line.day : line.entry.play_event_id
+    },
+  })
+
+  // the next page when the end comes near
   useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || nextBefore === null || typeof IntersectionObserver === "undefined") return
-    const obs = new IntersectionObserver((hits) => {
-      if (hits.some((h) => h.isIntersecting)) void load(nextBefore)
-    })
-    obs.observe(el)
+    if (!sentinel || !scroller || nextBefore === null) return
+    const obs = new IntersectionObserver(
+      (hits) => {
+        if (hits.some((h) => h.isIntersecting)) void load(nextBefore)
+      },
+      { root: scroller, rootMargin: "0px 0px 600px 0px" },
+    )
+    obs.observe(sentinel)
     return () => obs.disconnect()
-  }, [nextBefore, load])
+  }, [sentinel, scroller, nextBefore, load])
 
   const playFrom = (entry: HistoryEntry) => {
     usePlayerStore.getState().playSong(entry.song, entries.map((e) => e.song))
   }
-
-  const groups = groupByDay(entries)
 
   return (
     <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
@@ -85,18 +104,22 @@ export function HistoryView() {
         </div>
       ) : (
         <div className="max-w-[900px]">
-          {groups.map((group) => (
-            <section key={group.label} className="mb-5">
-              <p className="text-[13px] font-medium text-[var(--text-3)] mb-2 px-2">{group.label}</p>
-              <div className="flex flex-col gap-0.5">
-                {group.entries.map((entry) => (
-                  <HistoryRow key={entry.play_event_id} entry={entry} onPlay={playFrom} />
-                ))}
-              </div>
-            </section>
-          ))}
+          <div ref={start}>
+            <div style={{ height: before }} aria-hidden="true" />
+            {items.map(({ index, key }) => {
+              const line = lines[index]
+              return "day" in line ? (
+                <h2 key={key} className="sec-title flex items-end px-2 pb-1.5" style={{ height: DAY_HEIGHT }}>
+                  {line.day}
+                </h2>
+              ) : (
+                <HistoryRow key={key} entry={line.entry} onPlay={playFrom} />
+              )
+            })}
+            <div style={{ height: after }} aria-hidden="true" />
+          </div>
           {error && <p className="text-[13px] text-[var(--danger)] px-2">{error}</p>}
-          <div ref={sentinelRef} className="h-px" />
+          <div ref={setSentinel} className="h-px" />
           {nextBefore !== null && (
             <button
               onClick={() => void load(nextBefore)}
@@ -121,7 +144,7 @@ function HistoryRow({ entry, onPlay }: { entry: HistoryEntry; onPlay: (e: Histor
     <div
       role="button"
       tabIndex={0}
-      className="group flex items-center gap-3 px-2 py-1.5 rounded-md transition-colors cursor-pointer select-none hover:bg-white/[0.03] active:bg-white/[0.03] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--night-lit)]"
+      className="group flex h-[52px] items-center gap-3 px-2 rounded-[10px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={() => onPlay(entry)}
       onKeyDown={(e) => {
         if (e.key === "Enter") onPlay(entry)

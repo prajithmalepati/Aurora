@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "motion/react"
 import { useState, useCallback } from "react"
 import { useAddonStore } from "@/stores/addonStore"
 import { addonName } from "@/lib/addonName"
+import { useListWindow } from "@/lib/listWindow"
 import {
   DndContext,
   closestCenter,
@@ -68,7 +69,7 @@ function SortableQueueItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="group flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors cursor-pointer select-none active:bg-white/[0.03]"
+      className="group flex h-[52px] items-center gap-2 px-2 rounded-[10px] transition-colors cursor-pointer select-none active:bg-white/[0.03]"
       onClick={onSongClick}
     >
       {/* Drag handle */}
@@ -146,6 +147,24 @@ function SortableQueueItem({
     </div>
   )
 }
+
+/** A queue can hold the whole library: only the rows near the view are drawn. */
+function UpNextRows({ songs, keep, row }: { songs: Song[]; keep: number; row: (song: Song, i: number) => React.ReactNode }) {
+  const { start, before, after, items } = useListWindow({ count: songs.length, estimateSize: () => QUEUE_ROW, getItemKey: (i) => i, overscan: 6, keep })
+  return (
+    <div ref={start}>
+      {items.map((item, n) => (
+        // the room above and between the drawn rows; a dragged row is drawn far from the others
+        <div key={item.key} style={{ height: QUEUE_ROW, marginTop: item.start - (n === 0 ? item.start - before : items[n - 1].end) }}>
+          {row(songs[item.index], item.index)}
+        </div>
+      ))}
+      <div style={{ height: after }} aria-hidden="true" />
+    </div>
+  )
+}
+
+const QUEUE_ROW = 54
 
 // ── Sleep timer control ────────────────────────────────────────────
 const SLEEP_MINUTES = [15, 30, 45, 60]
@@ -226,6 +245,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [dragged, setDragged] = useState<string | null>(null)
 
   // Up Next = songs after current
   const upNext = queue.slice(queueIndex + 1)
@@ -308,7 +328,8 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             <SleepTimerControl />
 
             {/* Scrollable content */}
-            <div className="flex-1 overflow-y-auto">
+            <div data-scroll-box="" className="flex-1 overflow-y-auto">
+              <div>
               {queue.length === 0 && queueHistory.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-3">
                   <ListMusic className="h-8 w-8 text-[var(--text-3)]" />
@@ -377,11 +398,18 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                       <DndContext
                         sensors={sensors}
                         collisionDetection={closestCenter}
-                        onDragEnd={handleDragEnd}
+                        onDragStart={(e) => setDragged(String(e.active.id))}
+                        onDragCancel={() => setDragged(null)}
+                        onDragEnd={(e) => {
+                          setDragged(null)
+                          handleDragEnd(e)
+                        }}
                       >
                         <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-                          <div className="flex flex-col gap-0.5">
-                            {upNext.map((song, i) => {
+                          <UpNextRows
+                            songs={upNext}
+                            keep={dragged === null ? -1 : sortableIds.indexOf(dragged)}
+                            row={(song, i) => {
                               const actualIndex = queueIndex + 1 + i
                               return (
                                 <SortableQueueItem
@@ -400,8 +428,8 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   onRemove={() => removeFromQueue(actualIndex)}
                                 />
                               )
-                            })}
-                          </div>
+                            }}
+                          />
                         </SortableContext>
                       </DndContext>
                     </div>
@@ -488,6 +516,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                   )}
                 </>
               )}
+              </div>
             </div>
 
             {/* Footer */}

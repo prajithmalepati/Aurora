@@ -12,7 +12,7 @@ export function TagList({ tags, maxVisible = 3, onRemoveTag, onTagClick }: TagLi
   const [expanded, setExpanded] = useState(false)
 
   if (tags.length === 0) {
-    return <span className="text-[var(--text-3)] text-[13px]">—</span>
+    return null
   }
 
   const showAll = expanded || tags.length <= maxVisible

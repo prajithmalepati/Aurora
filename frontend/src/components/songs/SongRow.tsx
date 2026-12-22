@@ -4,6 +4,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
+import { queueIds } from "@/lib/queueIds"
 import { useState, useCallback, useRef, memo } from "react"
 import { TagEditor } from "@/components/tags/TagEditor"
 import { EditSongDialog } from "@/components/songs/EditSongDialog"
@@ -24,7 +25,6 @@ import { CSS } from "@dnd-kit/utilities"
 interface SongRowProps {
   song: Song
   index: number
-  animIndex?: number
   visibleColumns: ColumnDef[]
   onPlay?: (song: Song, index: number) => void
   isSelected?: boolean
@@ -42,7 +42,7 @@ interface SongRowProps {
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, animIndex, visibleColumns, onPlay, isSelected, onToggleSelect, onContextMenu: onContextMenuProp, selectMode,
+  song, index, visibleColumns, onPlay, isSelected, onToggleSelect, onContextMenu: onContextMenuProp, selectMode,
   onPlayNext, onAddToPlaylist,
   onRemoveFromPlaylist, onTrim,
   isDraggable,
@@ -56,7 +56,7 @@ export const SongRow = memo(function SongRow({
     (state) => state.isPlaying && state.currentSong?.id === song.id
   )
   const inQueue = usePlayerStore(
-    (state) => state.queue.some((q) => q.id === song.id)
+    (state) => queueIds(state.queue).has(song.id)
   )
   const addToQueue = usePlayerStore((state) => state.addToQueue)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -118,7 +118,6 @@ export const SongRow = memo(function SongRow({
   const hasFile = !!song.file_path
   const isAddon = song.source.startsWith("addon:")
   const canPlay = isPlayable(song)
-  const shouldStagger = animIndex !== undefined && animIndex < 16
 
   // Build cell context for registry render functions
   const cellCtx: CellCtx = {
@@ -156,12 +155,10 @@ export const SongRow = memo(function SongRow({
         onContextMenu={onContextMenuProp}
         className={`group relative transition-[opacity,border-color,background-color] duration-100 ${
           canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--fill-soft)]"} ${shouldStagger ? "song-row-enter" : ""}`}
+        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--fill-soft)]"}`}
         style={{
           ...sortableStyle,
-          ...(shouldStagger ? { animationDelay: `${animIndex! * 0.02}s` } : undefined),
-          ...(isCurrentSong ? { background: "var(--fill-soft)" } : {}),
-          ...(isCurrentSong && isSelected ? { boxShadow: "inset 0 0 0 1px rgba(94,234,212,0.08)" } : {}),
+          ...(isCurrentSong ? { background: "color-mix(in oklab, var(--night-key) 16%, transparent)" } : {}),
         }}
       >
         {/* Drag handle cell (playlist mode — outside registry) */}

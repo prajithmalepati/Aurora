@@ -80,7 +80,7 @@ export function AppShell({ children }: AppShellProps) {
         <div inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </div>
-        <div data-scroll-main="" inert={lifted} className="night-behind night-main overflow-y-auto relative pt-14 md:pt-0">
+        <div data-scroll-main="" inert={lifted} className="night-behind night-main overflow-auto relative pt-14 md:pt-0">
           {children.main}
         </div>
         <div ref={dock} className="night-float"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>

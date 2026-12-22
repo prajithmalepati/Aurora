@@ -164,7 +164,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   )
 
   return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
+    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto">
       {/* Header */}
       <div className="flex items-center gap-3 mb-2">
         <Sparkles className="h-5 w-5 text-[var(--night-lit)]" strokeWidth={1.5} />
@@ -264,7 +264,6 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           columnContext="all-songs"
           showSort={false}
           disableInfiniteScroll
-          fillHeight
         />
       )}
     </div>

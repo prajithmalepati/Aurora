@@ -215,9 +215,9 @@ export function FoldersView() {
   }
 
   return (
-    <div className="h-full flex flex-col lg:flex-row">
+    <div className="flex flex-col lg:flex-row lg:items-start">
       {/* Folder tree sidebar */}
-      <div className="w-full lg:w-64 flex-shrink-0 max-h-[35vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-[var(--hair-2)]/40 flex flex-col lg:h-full">
+      <div className="w-full lg:w-64 flex-shrink-0 max-h-[35vh] flex flex-col lg:sticky lg:top-0 lg:max-h-none lg:h-[calc(100vh-var(--night-dock,102px))]">
         <div className="px-4 pt-6 pb-3">
           <h2 className="sec-title text-[var(--text)]">
             Folders
@@ -252,8 +252,8 @@ export function FoldersView() {
       </div>
 
       {/* Main content area */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1400px] mx-auto w-full flex flex-col min-h-0 h-full">
+      <div className="flex-1 min-w-0">
+        <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1400px] mx-auto w-full">
           {currentPath ? (
             <>
               {/* Breadcrumbs */}
@@ -344,7 +344,6 @@ export function FoldersView() {
                 error={songsError}
                 onPlay={handlePlaySong}
                 disableInfiniteScroll
-                fillHeight
               />
             </>
           ) : (
