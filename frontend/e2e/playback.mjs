@@ -546,7 +546,53 @@ async function mixHeaderStill({ page }) {
   await page.setViewportSize(before)
 }
 
+/** The shortcuts, pressed as a keyboard sends them: on a US layout, and `?` also as a German one does. */
+async function shortcuts({ page, lib }) {
+  const songs = [lib.get("len_20s.flac"), lib.get("tone.mp3")]
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+  await playQueue(page, songs)
+  await sleep(1000)
+  const overview = page.getByRole("dialog").filter({ hasText: "Keyboard Shortcuts" })
+  const opens = async () => overview.waitFor({ timeout: 2000 }).then(() => true, () => false)
+  const shut = async () => {
+    await page.keyboard.press("Escape")
+    await overview.waitFor({ state: "detached", timeout: 3000 }).catch(() => {})
+  }
+
+  await page.keyboard.press("Shift+?")
+  check("shortcuts: ? with Shift opens the overview (US)", await opens())
+  await shut()
+  const cdp = await page.context().newCDPSession(page)
+  const german = { key: "?", code: "Minus", windowsVirtualKeyCode: 219, modifiers: 8 }
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", text: "?", ...german })
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...german })
+  check("shortcuts: Shift+ß opens the overview (German)", await opens())
+  await shut()
+
+  const before = await readState(page)
+  await page.keyboard.press("ArrowRight")
+  await sleep(300)
+  const after = await readState(page)
+  check("shortcuts: → seeks 5 s on in the same song",
+    after.songId === before.songId && after.seek - before.seek > 4, `${before.seek} → ${after.seek}`)
+  await page.keyboard.press("ArrowLeft")
+  await sleep(300)
+  const back = await readState(page)
+  check("shortcuts: ← seeks 5 s back", back.songId === before.songId && back.seek < after.seek - 3, `${after.seek} → ${back.seek}`)
+  await page.keyboard.press("n")
+  await sleep(500)
+  check("shortcuts: N plays the next song", (await readState(page)).songId === songs[1].id)
+
+  await page.keyboard.press("Control+Shift+F")
+  await sleep(500)
+  const full = await page.evaluate(() => document.fullscreenElement !== null)
+  check("shortcuts: Ctrl+Shift+F goes fullscreen", full)
+  if (full) await page.evaluate(() => document.exitFullscreen())
+}
+
 const SCENARIOS = {
+  "shortcuts": shortcuts,
   "mix-header-still": mixHeaderStill,
   "long-list": longList,
   "first-scan": firstScan,
