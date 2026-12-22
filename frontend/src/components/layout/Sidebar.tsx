@@ -8,7 +8,6 @@ type View =
   | { kind: "albums" }
   | { kind: "folders" }
   | { kind: "settings" }
-  | { kind: "about" }
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"
@@ -25,7 +24,7 @@ import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartP
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Info, Disc3, Clock, Cloud, History } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -285,12 +284,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
                 />
               ) : undefined
             }
-          />
-          <FooterAction
-            icon={<Info className="h-4 w-4" strokeWidth={1.5} />}
-            label="About"
-            active={currentView.kind === "about"}
-            onClick={() => onViewChange({ kind: "about" })}
           />
         </div>
       </aside>

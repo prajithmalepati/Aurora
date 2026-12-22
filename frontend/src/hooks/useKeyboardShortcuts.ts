@@ -30,11 +30,11 @@ function seekBy(e: KeyboardEvent, way: -1 | 1): void {
 }
 
 /** The Mix search box, or the typed query's. The view may still be on its way. */
-function focusSearch(triesLeft = 10): void {
+function focusSearch(selector = '.mix-search input, .mix-query-bar input[type="text"]', triesLeft = 10): void {
   setTimeout(() => {
-    const input = document.querySelector<HTMLInputElement>('.mix-search input, .mix-query-bar input[type="text"]')
+    const input = document.querySelector<HTMLInputElement>(selector)
     if (input) input.focus()
-    else if (triesLeft) focusSearch(triesLeft - 1)
+    else if (triesLeft) focusSearch(selector, triesLeft - 1)
   }, 50)
 }
 
@@ -115,9 +115,10 @@ export function useKeyboardShortcuts() {
       actions[shortcut](e)
     }
 
-    /** Ctrl+F and /: the filter, with its search box focused. */
+    /** Ctrl+F and /: the filter, with its search box focused; in Settings, the search there. */
     const find = (e: KeyboardEvent) => {
       e.preventDefault()
+      if (viewRef.current.kind === "settings") return focusSearch("[data-settings-search]")
       if (viewRef.current.kind !== "filter") setView({ kind: "filter" })
       focusSearch()
     }
@@ -157,6 +158,12 @@ export function useKeyboardShortcuts() {
       shuffle: () => toggleShuffle(),
       repeat: () => cycleRepeat(),
       settings: () => setView(viewRef.current.kind === "settings" ? { kind: "all-songs" } : { kind: "settings" }),
+      "open-settings": (e) => {
+        e.preventDefault()
+        stage.lift(false)
+        setView({ kind: "settings" })
+        focusSearch("[data-settings-search]")
+      },
       "volume-down": () => setVolume(Math.max(0, volumeRef.current - 0.05)),
       "volume-up": () => setVolume(Math.min(1, volumeRef.current + 0.05)),
     }

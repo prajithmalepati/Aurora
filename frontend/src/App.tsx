@@ -32,7 +32,6 @@ const MixScreen = lazy(() => import("@/components/mix/MixScreen").then(m => ({ d
 const SettingsView = lazy(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
 const AlbumsView = lazy(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
 const FoldersView = lazy(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
-const AboutView = lazy(() => import("@/components/about/AboutView").then(m => ({ default: m.AboutView })))
 const HistoryView = lazy(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = lazy(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
 
@@ -250,8 +249,6 @@ function App() {
       content = <FoldersView />
     } else if (view.kind === "albums") {
       content = <AlbumsView />
-    } else if (view.kind === "about") {
-      content = <AboutView />
     } else {
       content = <SettingsView />
     }
@@ -304,15 +301,12 @@ function App() {
         />
       </ErrorBoundary>
       <Toaster
-        position="top-right"
+        position="bottom-right"
         theme="dark"
-        offset={{ top: 24, right: 24 }}
+        offset={{ bottom: "calc(var(--night-dock, 88px) + 16px)", right: 16 }}
         toastOptions={{
-          style: {
-            background: "var(--panel)",
-            border: "1px solid var(--hair)",
-            color: "var(--text)",
-          },
+          style: { background: "var(--panel)", color: "var(--text)", fontFamily: "inherit" },
+          actionButtonStyle: { height: 30, padding: "0 12px", borderRadius: 15, fontSize: 13, fontWeight: 600, background: "var(--fill-2)", color: "var(--text)" },
         }}
       />
       <ToastClickDismiss />

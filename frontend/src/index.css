@@ -497,16 +497,16 @@
 }
 
 /* Slide in from right (200ms) */
-[data-sonner-toaster][data-y-position=top][data-x-position=right] [data-sonner-toast] {
+[data-sonner-toaster][data-y-position=bottom][data-x-position=right] [data-sonner-toast] {
   --y: translateX(calc(100% + 24px));
   transition: transform 200ms var(--ease-spring), opacity 200ms ease, height 0.3s ease, box-shadow 0.2s;
 }
-[data-sonner-toaster][data-y-position=top][data-x-position=right] [data-sonner-toast][data-mounted=true] {
+[data-sonner-toaster][data-y-position=bottom][data-x-position=right] [data-sonner-toast][data-mounted=true] {
   --y: translateX(0);
 }
 
 /* Slide out to right (150ms) — must beat mounted rule in specificity */
-[data-sonner-toaster][data-y-position=top][data-x-position=right] [data-sonner-toast][data-mounted=true][data-removed=true] {
+[data-sonner-toaster][data-y-position=bottom][data-x-position=right] [data-sonner-toast][data-mounted=true][data-removed=true] {
   --y: translateX(110%);
   opacity: 0;
   transition: transform 150ms ease, opacity 150ms ease, height 0.3s ease;

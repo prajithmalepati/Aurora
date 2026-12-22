@@ -35,6 +35,7 @@ export type Shortcut =
   | "shuffle"
   | "repeat"
   | "settings"
+  | "open-settings"
   | "volume-down"
   | "volume-up"
   | { playlist: number }
@@ -47,6 +48,7 @@ function letterOf({ key, code }: Press): string {
 
 function withCtrl(press: Press): Shortcut | null {
   if (letterOf(press) === "f") return press.shiftKey ? "fullscreen" : "find"
+  if (press.key === ",") return "open-settings"
   if (press.code === "Digit0") return "zoom-reset"
   return WITH_CTRL[press.key] ?? null
 }

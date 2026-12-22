@@ -2,6 +2,7 @@
    mounting: the stores are listened to directly. */
 import { useEffect, useRef } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useLookDraft } from "@/stores/lookDraftStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "./appStage"
 import { rgb } from "./ink"
@@ -77,7 +78,11 @@ function followStores(scene: Scene): () => void {
   const offSettings = useSettingsStore.subscribe((s, was) => {
     if (s.lightShow !== was.lightShow) scene.setMode(s.lightShow)
   })
+  const shine = () => scene.setBrightness(useLookDraft.getState().brightness / 100)
+  shine()
+  const offLook = useLookDraft.subscribe(shine)
   return () => {
+    offLook()
     offPlayer()
     offSettings()
   }

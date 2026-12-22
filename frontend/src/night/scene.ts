@@ -319,6 +319,7 @@ export class Scene {
   /** the light on the horizon behind the playhead, newest first */
   private heard: number[] = Array.from({ length: 48 }, () => 0)
   private heardFor = 0
+  private brightness = 1
 
   constructor(canvas: HTMLCanvasElement, options: SceneOptions) {
     this.canvas = canvas
@@ -464,6 +465,12 @@ export class Scene {
 
   setMode(mode: Mode): void {
     this.mode = mode
+    this.wake()
+  }
+
+  /** How bright the sky is, 1 as made. */
+  setBrightness(brightness: number): void {
+    this.brightness = brightness
     this.wake()
   }
 
@@ -1062,7 +1069,7 @@ export class Scene {
       u: {
         uT: this.t,
         uAmb: amb,
-        uAur: Math.max(0, aur * lerp(0, 1, this.show.v)),
+        uAur: Math.max(0, aur * lerp(0, 1, this.show.v)) * this.brightness,
         uTorch: this.torch.v * (1 - np),
         uBass: this.bass,
         uLoud: this.loud,
@@ -1081,9 +1088,9 @@ export class Scene {
         uO: O,
         uNP: np,
         uStars: 0.8,
-        uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v,
+        uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.brightness,
         uOpen: open,
-        uCap: 0.05,
+        uCap: 0.05 * this.brightness,
         uFogIn: smooth(0.04, 0.4, np),
       },
       sky: !this.playing || !(this.tickN++ & 1),

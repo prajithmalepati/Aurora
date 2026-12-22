@@ -3,6 +3,7 @@ import { stage } from "@/night/appStage"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { openSettings } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
@@ -22,18 +23,9 @@ export function isWelcomeDismissed(): boolean {
   return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"
 }
 
-/** Opens Settings at "Online sources"; the view is loaded and drawn first. */
 function openSources() {
   dismissWelcome()
-  useSongStore.getState().setView({ kind: "settings" })
-  let tries = 20
-  const scroll = () => {
-    const card = document.getElementById("sources")
-    // a little later: the view first puts its own scroll position back
-    if (card) setTimeout(() => card.scrollIntoView(), 150)
-    else if (--tries > 0) setTimeout(scroll, 100)
-  }
-  setTimeout(scroll, 100)
+  openSettings("connections")
 }
 
 export function WelcomeOverlay() {
