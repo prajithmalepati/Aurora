@@ -336,7 +336,7 @@ fn etag_and_lm(metadata: &std::fs::Metadata) -> (String, String) {
     let etag_base = format!("{}-{}", mtime_str, file_size);
     let mut hasher = Md5::new();
     hasher.update(etag_base.as_bytes());
-    let etag = format!("\"{:x}\"", hasher.finalize());
+    let etag = format!("\"{}\"", aurora_core::hex(&hasher.finalize()));
 
     // Last-Modified: RFC 1123
     let datetime: DateTime<Utc> = mtime.into();

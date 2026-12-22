@@ -74,13 +74,13 @@ impl AudioState {
         }
     }
 
-    /// Forget the engine of generation `gen` (its output died); the next
+    /// Forget the engine of generation `generation` (its output died); the next
     /// command creates a fresh one. The old engine is dropped outside the lock.
-    fn discard(&self, gen: u64) {
+    fn discard(&self, generation: u64) {
         let old = {
             let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
             match &slot.engine {
-                Some((g, _)) if *g == gen => slot.engine.take(),
+                Some((g, _)) if *g == generation => slot.engine.take(),
                 _ => None,
             }
         };
@@ -105,10 +105,10 @@ impl AudioState {
             }
         };
         slot.failed = None;
-        let gen = slot.next_gen;
+        let generation = slot.next_gen;
         slot.next_gen += 1;
         let engine = Arc::new(engine);
-        slot.engine = Some((gen, engine.clone()));
+        slot.engine = Some((generation, engine.clone()));
         drop(slot);
         let app = app.clone();
         let spawned = std::thread::Builder::new()
@@ -118,12 +118,12 @@ impl AudioState {
                     let dead = output_is_dead(&event);
                     let _ = app.emit(EVENT_NAME, event);
                     if dead {
-                        app.state::<AudioState>().discard(gen);
+                        app.state::<AudioState>().discard(generation);
                     }
                 }
             });
         if let Err(e) = spawned {
-            self.discard(gen);
+            self.discard(generation);
             return Err(format!("audio event thread: {e}"));
         }
         Ok(engine)
@@ -492,7 +492,7 @@ mod tests {
         data.extend_from_slice(&16u16.to_le_bytes());
         data.extend_from_slice(b"data");
         data.extend_from_slice(&(n * 2).to_le_bytes());
-        data.extend(std::iter::repeat(0u8).take((n * 2) as usize));
+        data.extend(std::iter::repeat_n(0u8, (n * 2) as usize));
         std::fs::write(&wav, data).unwrap();
 
         let (engine, events) = Engine::new(Box::new(NullOutput::new(1.0))).unwrap();

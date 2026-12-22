@@ -184,7 +184,7 @@ fn parse_note(bytes: &[u8]) -> Option<(Stamp, &[u8])> {
 
 fn record_path(dir: &Path, name: &[u8]) -> PathBuf {
     use sha1::{Digest, Sha1};
-    dir.join(format!("{:x}.strikes", Sha1::digest(name)))
+    dir.join(format!("{}.strikes", crate::hex(&Sha1::digest(name))))
 }
 
 /// `<count> <size> <mtime>\n`; a missing or cut-off record counts as none.

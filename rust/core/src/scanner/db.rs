@@ -774,7 +774,7 @@ fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     use sha1::{Digest, Sha1};
     let mut hasher = Sha1::new();
     hasher.update(art_bytes);
-    let hash = format!("{:x}", hasher.finalize());
+    let hash = crate::hex(&hasher.finalize());
 
     // Extension: match Python logic — "png" if PNG magic bytes, else "jpg"
     let ext = if art_bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
@@ -1009,12 +1009,12 @@ mod tests {
         use sha1::{Digest, Sha1};
         let mut hasher = Sha1::new();
         hasher.update(art_bytes);
-        let hash = format!("{:x}", hasher.finalize());
+        let hash = crate::hex(&hasher.finalize());
         assert_eq!(hash.len(), 40, "SHA-1 digest must be 40 hex chars");
         // Verify determinism
         let mut hasher2 = Sha1::new();
         hasher2.update(art_bytes);
-        let hash2 = format!("{:x}", hasher2.finalize());
+        let hash2 = crate::hex(&hasher2.finalize());
         assert_eq!(hash, hash2);
     }
 

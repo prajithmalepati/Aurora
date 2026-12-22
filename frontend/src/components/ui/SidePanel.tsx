@@ -2,7 +2,7 @@
    usable, and from 1100 px on the view makes room for it. Escape closes it. */
 import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
 import { X } from "lucide-react"
 
 interface SidePanelProps {
