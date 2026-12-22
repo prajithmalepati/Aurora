@@ -107,7 +107,14 @@
   input[type="checkbox"] {
     accent-color: var(--night-lit);
   }
-  /* a long name inside a dialog must not push it wider */
+  /* long names and lines of facts must not push a dialog, or what is in it, past its edge */
+  .dialog,
+  .dialog .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog {
+    overflow-wrap: anywhere;
+  }
   .dialog > * {
     min-width: 0;
   }
@@ -244,8 +251,15 @@
   background: var(--night-lit);
   color: var(--on-lit);
 }
+  /* in a dialog a long tag name wraps inside its chip */
+  .dialog .chip {
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+  }
 
-/* ---------- surfaces ---------- */
+  /* ---------- surfaces ---------- */
 .menu {
   background: var(--panel);
   border-radius: 16px;
