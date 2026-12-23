@@ -156,9 +156,11 @@ function UpNextRows({ songs, keep, row }: { songs: Song[]; keep: number; row: (s
   const { start, before, after, items } = useListWindow({ count: songs.length, estimateSize: () => QUEUE_ROW, getItemKey: (i) => i, overscan: 6, keep })
   return (
     <div ref={start}>
+      {/* a box, not a margin: a margin moves the start of the list itself, and the list then measures itself for ever */}
+      <div style={{ height: before }} aria-hidden="true" />
       {items.map((item, n) => (
-        // the room above and between the drawn rows; a dragged row is drawn far from the others
-        <div key={item.key} style={{ height: QUEUE_ROW, marginTop: item.start - (n === 0 ? item.start - before : items[n - 1].end) }}>
+        // a dragged row is drawn far from the others
+        <div key={item.key} style={{ height: QUEUE_ROW, marginTop: n === 0 ? 0 : item.start - items[n - 1].end }}>
           {row(songs[item.index], item.index)}
         </div>
       ))}
