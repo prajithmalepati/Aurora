@@ -703,6 +703,17 @@ async function scrollLetsGo({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
   await main.locator("tbody tr").first().waitFor()
   await sleep(800)
+  const inSight = async (song) => {
+    await playQueue(page, [song])
+    await sleep(900)
+    return page.evaluate(() => {
+      const view = document.querySelector("[data-scroll-main]").getBoundingClientRect()
+      const row = document.querySelector("tr .aurora-eq")?.closest("tr")?.getBoundingClientRect()
+      return { row: row && [Math.round(row.top), Math.round(row.bottom)], from: Math.round(document.querySelector("thead th").getBoundingClientRect().bottom), to: Math.round(view.bottom) }
+    })
+  }
+  const far = await inSight(lib.get("tone.wav"))
+  check("a song far down the list is brought into sight when it plays", !!far.row && far.row[0] >= far.from && far.row[1] <= far.to, JSON.stringify(far))
   // far down by title, so the list sets off towards it
   await playQueue(page, [lib.get("len_20s.flac")])
   await sleep(150)

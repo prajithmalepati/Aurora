@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
-import { useListWindow } from "@/lib/listWindow"
+import { bringIn, useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
@@ -602,12 +602,16 @@ export function SongTable({
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     // Small delay to let the view settle; only then is it known what is on screen
     const timer = setTimeout(() => {
-      const shown = rowVirtualizer.range
-      if (shown && index >= shown.startIndex && index <= shown.endIndex) return
-      // one scroll of the browser's own, not the list's `scrollToIndex`: that one is held on to for five seconds
-      // when the user scrolls during it, and takes them back to the song as soon as the list moves (a panel opens)
-      const to = rowVirtualizer.getOffsetForIndex(index, "center")
-      if (to) scroller?.scrollTo({ top: to[0], behavior: prefersReduced ? "auto" : "smooth" })
+      const row = rowVirtualizer.measurementsCache[index]
+      if (!row || !scroller) return
+      const covered = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0
+      const top = bringIn(row, { top: scroller.scrollTop, height: scroller.clientHeight, covered })
+      if (top === null) return
+      // The browser's own scroll, not the list's `scrollToIndex`: that one is held on to for five seconds when the user
+      // scrolls during it, and takes them back to the song as soon as the list moves (a panel opens). A long way is
+      // jumped: WebKit ends a smooth scroll early when rows are drawn during it
+      const near = Math.abs(top - scroller.scrollTop) < scroller.clientHeight
+      scroller.scrollTo({ top, behavior: near && !prefersReduced ? "smooth" : "auto" })
     }, 100)
     return () => clearTimeout(timer)
   }, [currentSongId, songs, rowVirtualizer, scroller])

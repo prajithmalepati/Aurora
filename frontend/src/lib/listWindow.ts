@@ -15,6 +15,19 @@ export function spacers(drawn: Drawn[], total: number, margin: number): { before
   return { before: drawn[0].start - margin, after: total - (drawn[drawn.length - 1].end - margin) }
 }
 
+/** What of a scroller can be seen: `covered` px at its top lie under heads that stay. */
+interface View {
+  top: number
+  height: number
+  covered: number
+}
+
+/** Where to scroll so that a row stands in the middle of what can be seen; null when it can be seen already. */
+export function bringIn(row: { start: number; end: number }, { top, height, covered }: View): number | null {
+  if (row.start >= top + covered && row.end <= top + height) return null
+  return Math.max(0, (row.start + row.end - height - covered) / 2)
+}
+
 interface ListWindowOptions {
   count: number
   estimateSize: (index: number) => number
