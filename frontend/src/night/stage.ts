@@ -121,7 +121,8 @@ export class Stage {
     this.wall = { covers, boxes, head, expected }
     clearTimeout(this.wallLeaves)
     this.pushCovers()
-    this.scene?.setBoxes(boxes)
+    // a wall that is on its way out stays out
+    this.scene?.setBoxes(this.coming === "none" ? [] : boxes)
     // the page before it had covers of its own: nobody else will take them over
     if (arrives && !this.shelf) this.dropShelf()
     this.measure()
@@ -166,10 +167,11 @@ export class Stage {
   }
 
   /** Which kind of page comes: said by the press that asks for it, and by a page that turns out to have no covers.
-   *  Covers stay only for another page that has some. */
+   *  Covers stay only for another page that has some; a wall's leave with the press, before its page does. */
   expect(ground: Ground): void {
     this.coming = ground
     this.scene?.setGround(ground)
+    if (this.wall) this.scene?.setBoxes(ground === "none" ? [] : this.wall.boxes)
     if (ground !== "covers") this.dropShelf()
   }
 

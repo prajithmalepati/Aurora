@@ -188,6 +188,21 @@ describe("Stage", () => {
     expect(w.calls.ground).toEqual([])
   })
 
+  it("takes a wall's covers away with the press for a page without any, and keeps them away", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    const boxes = [{ id: "w", x: 0, y: 0, size: 10 }]
+    w.stage.setWall([], boxes, 80)
+    w.stage.expect("none")
+    expect(w.calls.boxes.at(-1)).toEqual([])
+    // measured once more while the page is on its way out
+    w.stage.setWall([], boxes, 80)
+    expect(w.calls.boxes.at(-1)).toEqual([])
+    // taken back before the page has gone
+    w.stage.expect("wall")
+    expect(w.calls.boxes.at(-1)).toEqual(boxes)
+  })
+
   it("holds the wall's covers and the queue's nearest, never more than 600", () => {
     const w = world()
     w.stage.attach(w.scene)
