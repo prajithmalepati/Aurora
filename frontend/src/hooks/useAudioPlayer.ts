@@ -731,6 +731,7 @@ export function useAudioPlayer() {
   // Cleanup does NOT stop the outgoing engine; it hands it to prevEngineRef so
   // this effect's body can crossfade it instead of hard-cutting.
   useEffect(() => {
+    const listens = listenRef.current
     if (intervalRef.current) {
       window.clearTimeout(intervalRef.current)
       intervalRef.current = null
@@ -1060,7 +1061,7 @@ export function useAudioPlayer() {
       // may not be the one this effect created. Hand off whichever is live.
       const live = engineRef.current ?? engine
       // skipped or replaced: how much of it was heard
-      listenRef.current.get(live)?.flush()
+      listens.get(live)?.flush()
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
       prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null
