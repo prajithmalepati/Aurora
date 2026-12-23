@@ -1376,6 +1376,7 @@ export class Scene {
     if (this.skyOf !== current.palette) {
       this.skyOf = current.palette
       this.sky = skyOver(current.palette)
+      this.earth = landOf(this.sky)
     }
     this.pal = this.pal.map((c, i) => mix3(c, this.sky[i], ease))
     const far = (c: RGB, i: number) => {
@@ -1434,9 +1435,6 @@ export class Scene {
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
     const shore = { x: at.left ?? 0, y: at.foot + ground, a: page }
-    const earth = landOf(this.pal)
-    // a step at a time: the page restyles itself with every new colour
-    if (earth.some((v, i) => Math.abs(v - this.earth[i]) > 1)) this.earth = earth
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * view.k + view.to[1])
     const hz = this.pal[0].map(
@@ -1526,7 +1524,7 @@ export class Scene {
       lifted: clamp(this.now.v, 0, 1.02),
       flying: this.now.v > 0.02,
       idle,
-      key: rgb(tint),
+      key: rgb(k1.c),
       sky: this.sky,
       queue,
       shelf: own < 0.1 ? above.shelf : [],
