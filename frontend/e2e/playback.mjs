@@ -1,5 +1,5 @@
 // Real-browser playback checks for the audio orchestrator.
-// Usage: node e2e/playback.mjs [scenario ...]   (no args = all). "mix" needs ffmpeg.
+// Usage: node e2e/playback.mjs [scenario ... | --shard=1/3]   (no args = all). "mix" needs ffmpeg.
 import { execFileSync } from "node:child_process"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -683,7 +683,7 @@ async function menuTargets({ page }) {
     await row(2).waitFor()
   }
   const select = async () => {
-    for (const i of [0, 1]) await row(i).click({ modifiers: ["Control"] })
+    for (const i of [0, 1]) await row(i).getByText(songs[i].title, { exact: true }).first().click({ modifiers: ["Control"] })
   }
   const added = async (name, at) => {
     const { data: list } = await apiCall("POST", "/playlists", { name })
@@ -751,7 +751,7 @@ async function rightClick({ page, lib }) {
   check("right-click: Escape closes it", (await menu.count()) === 0)
 
   // two tags, one after the other, on two songs
-  for (const i of [0, 1]) await row(i).click({ modifiers: ["Control"] })
+  for (const i of [0, 1]) await row(i).getByText(songs[i].title, { exact: true }).first().click({ modifiers: ["Control"] })
   await row(1).click({ button: "right" })
   check("right-click: on a selection it says how many", (await page.getByRole("menu", { name: "2 songs" }).count()) === 1)
   await page.getByRole("menuitem", { name: "Tags" }).click()
@@ -924,7 +924,10 @@ const SCENARIOS = {
 }
 
 const wanted = process.argv.slice(2)
-const names = wanted.length ? wanted : Object.keys(SCENARIOS)
+const [, part, parts] = wanted[0]?.match(/^--shard=(\d+)\/(\d+)$/) ?? []
+const names = parts ? Object.keys(SCENARIOS).filter((_, i) => i % parts === part - 1)
+  : wanted.length ? wanted : Object.keys(SCENARIOS)
+if (!names.length) throw new Error(`no scenario in ${wanted[0]}`)
 await scanAudio()
 const lib = await songsByFile()
 const { browser, page, plays } = await openApp()

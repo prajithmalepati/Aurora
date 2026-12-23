@@ -42,12 +42,12 @@ cargo build -p aurora_core --bin filter_check   # once, the frontend tests use i
 cd ../frontend
 npm test
 npm run lint
-npm run test:e2e
+e2e/run.sh ../rust/target/debug/aurora_server   # after cargo build -p aurora_server
 ```
 
 `filter_check '<query>'` tells whether the real parser accepts a query; the frontend tests check every query the window can build against it.
 
-`npm run test:e2e` drives a real browser. It needs a running server and window, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
+`e2e/run.sh` drives a real browser against a server with scratch data, and needs ffmpeg. `npm run test:e2e` runs the same checks against a server and window that are already running, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
 
 ## Installers
 
