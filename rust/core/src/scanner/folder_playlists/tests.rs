@@ -35,7 +35,7 @@ impl Library {
     }
 
     fn scan_as(&self, playlist: Option<&str>, folder_playlists: bool) -> usize {
-        let options = ImportOptions { folder_playlists, ..Default::default() };
+        let options = ImportOptions { folder_playlists };
         let music = self.music();
         import_scanned_songs_opts(&self.conn, music.to_str().unwrap(), playlist, None, None, options)
             .unwrap()

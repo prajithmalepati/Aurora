@@ -22,9 +22,6 @@ use super::envelope;
 pub struct ScanRequest {
     pub folder_path: String,
     pub playlist_name: Option<String>,
-    /// Also add each imported/updated song's genre as a plain tag (default off).
-    #[serde(default)]
-    pub import_genre_as_tags: bool,
     /// Give every folder that directly holds songs a playlist of its own.
     #[serde(default)]
     pub folder_playlists: bool,
@@ -32,7 +29,7 @@ pub struct ScanRequest {
 
 impl ScanRequest {
     fn options(&self) -> ImportOptions {
-        ImportOptions { genre_tags: self.import_genre_as_tags, folder_playlists: self.folder_playlists }
+        ImportOptions { folder_playlists: self.folder_playlists }
     }
 }
 

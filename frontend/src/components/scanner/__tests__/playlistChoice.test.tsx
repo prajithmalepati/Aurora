@@ -22,7 +22,7 @@ describe("playlistMode", () => {
 })
 
 describe("scanRequest", () => {
-  const form = { folderPath: " /m ", playlistName: " Road ", importGenreTags: false }
+  const form = { folderPath: " /m ", playlistName: " Road " }
   it("names the one playlist", () => {
     expect(scanRequest(form, "one")).toEqual({ folder_path: "/m", playlist_name: "Road" })
   })
