@@ -27,7 +27,6 @@ interface FormState {
   error: string | null
   starting: boolean
   watchFolder: boolean
-  importGenreTags: boolean
 }
 
 const INITIAL_STATE: FormState = {
@@ -38,7 +37,6 @@ const INITIAL_STATE: FormState = {
   error: null,
   starting: false,
   watchFolder: false,
-  importGenreTags: false,
 }
 
 /** Null when the folder cannot be read; nothing is preselected then. */
@@ -199,25 +197,6 @@ export function ScanDialog() {
               Auto-watch this folder for new music
             </span>
           </label>
-
-          {/* Genre-as-tags checkbox */}
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={state.importGenreTags}
-                onChange={(e) => setState((s) => ({ ...s, importGenreTags: e.target.checked }))}
-                disabled={loading}
-                className="w-3.5 h-3.5 rounded border-[var(--hair)] accent-[var(--night-lit)]"
-              />
-              <span className="text-[13px] text-[var(--text-2)]">
-                Import genre as tags
-              </span>
-            </label>
-            <p className="pl-[22px] text-[13px] text-[var(--text-3)]">
-              Adds each file&apos;s genre as a plain tag. Your files are never changed.
-            </p>
-          </div>
 
           {/* Progress bar */}
           {progress && (

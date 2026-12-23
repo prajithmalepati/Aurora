@@ -144,6 +144,17 @@ async function queueRestore250(ctx) {
   await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
 }
 
+/** The posts of one song as the server keeps them: one listen per start, with the most that was heard. */
+function listensOf(plays, id) {
+  const rows = new Map()
+  for (const p of plays.filter((p) => p.songId === id)) {
+    const { started_at, listened_ms } = JSON.parse(p.body)
+    rows.set(started_at, Math.max(rows.get(started_at) ?? 0, listened_ms))
+  }
+  return [...rows.values()]
+}
+const playCount = async (id) => (await apiCall("GET", `/songs/${id}`)).data.play_count ?? 0
+
 /** Plays are counted by the listen threshold, once, never on a skip. */
 async function listenCount(ctx, xfadeSec) {
   const { page, lib, plays } = ctx
@@ -152,16 +163,16 @@ async function listenCount(ctx, xfadeSec) {
   await setRepeat(page, "none")
   await setCrossfade(page, xfadeSec)
   plays.length = 0
+  const before = [await playCount(long.id), await playCount(short.id)]
   await playQueue(page, [long, short])
   await sleep((long.duration + short.duration) * 1000 + 3000)
-  const longPlays = plays.filter((p) => p.songId === long.id)
-  const shortPlays = plays.filter((p) => p.songId === short.id)
-  const body = longPlays[0] ? JSON.parse(longPlays[0].body) : null
-  check(`listen xfade=${xfadeSec}: 45 s track posts exactly one play`, longPlays.length === 1,
-    `${longPlays.length} posts ${longPlays.map((p) => p.body).join(" ")}`)
-  check(`listen xfade=${xfadeSec}: the play carries started_at and >= 22.5 s listened`,
-    body && Number.isInteger(body.started_at) && body.listened_ms >= 22_500, JSON.stringify(body))
-  check(`listen xfade=${xfadeSec}: 5 s track never counts`, shortPlays.length === 0, `${shortPlays.length} posts`)
+  const [heard, ...more] = listensOf(plays, long.id)
+  check(`listen xfade=${xfadeSec}: 45 s track is one listen, of 22.5 s or more`, heard >= 22_500 && more.length === 0,
+    JSON.stringify(listensOf(plays, long.id)))
+  check(`listen xfade=${xfadeSec}: and is counted once`, (await playCount(long.id)) === before[0] + 1,
+    `${before[0]} → ${await playCount(long.id)}`)
+  check(`listen xfade=${xfadeSec}: 5 s track is in the history and never counted`,
+    listensOf(plays, short.id).length === 1 && (await playCount(short.id)) === before[1], JSON.stringify(listensOf(plays, short.id)))
 }
 
 async function listenSkip(ctx) {
@@ -171,13 +182,16 @@ async function listenSkip(ctx) {
   await setRepeat(page, "none")
   await setCrossfade(page, 0)
   plays.length = 0
+  const before = await playCount(long.id)
   await playQueue(page, [long, short])
   await sleep(5000)
   await next(page)
   await sleep(2000)
   await page.evaluate(() => window.__auroraTest.player.getState().stop())
-  check("listen: skipping a 300 s track at 5 s posts nothing", plays.filter((p) => p.songId === long.id).length === 0,
-    JSON.stringify(plays))
+  const [heard, ...more] = listensOf(plays, long.id)
+  check("listen: a 300 s track skipped at 5 s is in the history with what was heard",
+    heard >= 3000 && heard < 7000 && more.length === 0, JSON.stringify(listensOf(plays, long.id)))
+  check("listen: and is not counted", (await playCount(long.id)) === before, `${before} → ${await playCount(long.id)}`)
 }
 
 /** A volume change during an equal-power crossfade must stick after the fade. */
@@ -260,6 +274,7 @@ async function sameSongNaturalEnd(ctx, xfadeSec) {
   await setRepeat(page, "none")
   await setCrossfade(page, xfadeSec)
   plays.length = 0
+  const before = await playCount(a.id)
   await playQueue(page, [a, a, b])
   const samples = await sample(page, (a.duration * 2 + b.duration) * 1000 + 4000)
   const second = samples.filter((s) => s.queueIndex === 1).map((s) => s.seek)
@@ -271,8 +286,9 @@ async function sameSongNaturalEnd(ctx, xfadeSec) {
   check(`${tag}: B followed and the queue ended`,
     final.songId === b.id && final.queueIndex === 2 && !final.isPlaying && final.playingHowls === 0,
     JSON.stringify(final))
-  check(`${tag}: each copy counts as its own listen`, plays.filter((p) => p.songId === a.id).length === 2,
-    `${plays.filter((p) => p.songId === a.id).length} posts`)
+  check(`${tag}: each copy counts as its own listen`,
+    listensOf(plays, a.id).length === 2 && (await playCount(a.id)) === before + 2,
+    `${JSON.stringify(listensOf(plays, a.id))}, ${before} → ${await playCount(a.id)}`)
   const maxHowls = Math.max(...samples.map((s) => s.playingHowls))
   check(`${tag}: never more than two sounds at once`, maxHowls <= 2, `max ${maxHowls}`)
 }
@@ -964,6 +980,100 @@ async function sortHere({ page }) {
   check("sort: All Songs keeps its own order", (await titles()).join() === library, `${await titles()}`)
 }
 
+/** History takes a new listen while it is open, keeps the place, and says how little was heard. */
+async function historyLive({ page, lib }) {
+  const long = lib.get("len_300s.flac")
+  await page.reload()
+  await setCrossfade(page, 0)
+  const main = page.locator("[data-scroll-main]")
+  const rows = main.locator("[data-at]")
+  // enough older plays that the list scrolls
+  const now = Math.floor(Date.now() / 1000)
+  for (let i = 0; i < 30; i++) await apiCall("POST", `/songs/${long.id}/played`, { started_at: now - 3600 - i * 400, listened_ms: 200_000 })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "History", exact: true }).click()
+  await rows.first().waitFor()
+  await sleep(700)
+  await main.evaluate((el) => (el.scrollTop = 700))
+  await sleep(500)
+  const seen = () => main.evaluate((el) => {
+    const top = el.getBoundingClientRect().top + 300
+    const row = [...el.querySelectorAll("[data-at]")].find((r) => r.getBoundingClientRect().top >= top)
+    return row && Math.round(row.getBoundingClientRect().top)
+  })
+  const stood = await seen()
+  await playQueue(page, [long])
+  await page.waitForFunction(() => window.__auroraTest.player.getState().seek > 4, null, { timeout: 20_000 })
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  await sleep(800)
+  const after = await seen()
+  check("history: a new listen does not move the lines being read", Math.abs(after - stood) <= 1, `${stood} → ${after}`)
+  await main.evaluate((el) => (el.scrollTop = 0))
+  await sleep(500)
+  const first = await rows.first().textContent()
+  check("history: it stands on top, with how much was heard", /0:0[3-7] of 5:00/.test(first), first)
+}
+
+/** A playlist's own fade, and a save that does not speak of the fade. */
+async function playlistFade({ page, lib }) {
+  const name = `Fade ${Date.now()}`
+  const { data } = await apiCall("POST", "/playlists", { name })
+  await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: lib.get("len_45s.flac").id })
+  const read = async () => (await apiCall("GET", `/playlists/${data.id}`)).data
+  await page.reload()
+  await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+  const open = () => page.getByRole("button", { name: /^Between songs/ }).click()
+  const dialog = page.getByRole("dialog")
+  const save = async () => {
+    await dialog.getByRole("button", { name: "Save" }).click()
+    await dialog.waitFor({ state: "hidden" })
+    await sleep(500)
+  }
+  await open()
+  await dialog.getByLabel("Name").fill(`${name} b`)
+  await save()
+  check("playlist: renaming leaves the fade to Settings", (await read()).crossfade_enabled === null, JSON.stringify(await read()))
+  await open()
+  await dialog.getByText("Own", { exact: true }).click()
+  await dialog.getByRole("slider", { name: "Length of the fade" }).fill("7")
+  await dialog.getByText("Late", { exact: true }).click()
+  await dialog.getByRole("radio", { name: "Violet" }).check({ force: true })
+  await save()
+  const own = await read()
+  check("playlist: its own length, shape and colour are kept",
+    own.crossfade_enabled === 1 && own.crossfade_duration_s === 7 && own.crossfade_curve === "lagged" && own.color === "#a78bfa",
+    JSON.stringify(own))
+  check("playlist: the head says so", (await page.getByRole("button", { name: "Between songs: Fade 7 s" }).count()) === 1)
+  await open()
+  await dialog.getByText("As in Settings", { exact: true }).click()
+  await save()
+  check("playlist: back to Settings", (await read()).crossfade_enabled === null && (await read()).crossfade_duration_s === null)
+  await apiCall("DELETE", `/playlists/${data.id}`)
+}
+
+/** Tidy up tags: the ones that repeat a genre are ticked, and Undo brings them back. */
+async function tidyTags({ page, lib }) {
+  const song = lib.get("len_45s.flac")
+  const genre = (await apiCall("GET", `/songs/${song.id}`)).data.genre.toLowerCase()
+  await apiCall("POST", `/songs/${song.id}/tags`, { tag_names: [genre, "e2e own tag"] })
+  const names = async () => (await apiCall("GET", "/tags")).data.map((t) => t.name)
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("searchbox").fill("tidy")
+  await page.locator('[data-setting="tags-tidy"]').getByRole("button", { name: "Tidy up", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  const box = (name) => dialog.getByRole("checkbox", { name: new RegExp(`^${name}`) })
+  check("tags: the genre tag is ticked, one's own is not",
+    (await box(genre).isChecked()) && !(await box("e2e own tag").isChecked()))
+  await dialog.getByRole("button", { name: /^Remove \d+ tags?$/ }).click()
+  await sleep(800)
+  check("tags: it is gone, one's own stays", !(await names()).includes(genre) && (await names()).includes("e2e own tag"))
+  await page.getByRole("button", { name: "Undo" }).click()
+  await sleep(800)
+  check("tags: Undo brings it back with its song",
+    (await apiCall("GET", `/songs/${song.id}`)).data.tags.includes(genre))
+}
+
 const SCENARIOS = {
   "early-play": earlyPlay,
   "late-ready": lateReady,
@@ -987,6 +1097,9 @@ const SCENARIOS = {
   "listen-0": (ctx) => listenCount(ctx, 0),
   "listen-3": (ctx) => listenCount(ctx, 3),
   "listen-skip": listenSkip,
+  "history-live": historyLive,
+  "playlist-fade": playlistFade,
+  "tidy-tags": tidyTags,
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),

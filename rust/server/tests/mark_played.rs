@@ -150,6 +150,15 @@ async fn empty_body_is_rejected_and_count_unchanged() {
 async fn short_track_never_counts() {
     let app = build_app();
     let (status, v) = play(&app, 3, now() - 60, 20_000).await;
+    assert_eq!(status, 200);
+    assert_eq!(v["data"]["counted"], false);
+    assert_eq!(v["data"]["play_count"], 0);
+}
+
+#[tokio::test]
+async fn under_three_seconds_is_not_written_down() {
+    let app = build_app();
+    let (status, v) = play(&app, 2, now() - 60, 2_999).await;
     assert_eq!(status, 422);
     assert_eq!(v["detail"], "Listen below the play threshold");
 }
@@ -158,7 +167,7 @@ async fn short_track_never_counts() {
 async fn half_of_45s_track_is_the_boundary() {
     let app = build_app();
     let t = now() - 60;
-    assert_eq!(play(&app, 2, t, 22_000).await.0, 422);
+    assert_eq!(play(&app, 2, t, 22_000).await.1["data"]["counted"], false);
     let (status, v) = play(&app, 2, t, 22_500).await;
     assert_eq!(status, 200);
     assert_eq!(v["data"]["counted"], true);
@@ -168,16 +177,16 @@ async fn half_of_45s_track_is_the_boundary() {
 async fn long_track_caps_at_four_minutes() {
     let app = build_app();
     let t = now() - 60;
-    assert_eq!(play(&app, 4, t, 239_999).await.0, 422);
-    assert_eq!(play(&app, 4, t, 240_000).await.0, 200);
+    assert_eq!(play(&app, 4, t, 239_999).await.1["data"]["counted"], false);
+    assert_eq!(play(&app, 4, t, 240_000).await.1["data"]["counted"], true);
 }
 
 #[tokio::test]
 async fn unknown_duration_counts_at_four_minutes() {
     let app = build_app();
     let t = now() - 60;
-    assert_eq!(play(&app, 5, t, 239_999).await.0, 422);
-    assert_eq!(play(&app, 5, t, 240_000).await.0, 200);
+    assert_eq!(play(&app, 5, t, 239_999).await.1["data"]["counted"], false);
+    assert_eq!(play(&app, 5, t, 240_000).await.1["data"]["counted"], true);
 }
 
 #[tokio::test]
@@ -198,7 +207,7 @@ async fn trimmed_span_uses_span_for_threshold() {
 async fn oversized_span_is_ignored() {
     let app = build_app();
     // 300 s song: span 400 > duration + 1 is ignored, so 20 s listened is below 150 s
-    let (status, _) = send(
+    let (_, body) = send(
         &app,
         post_json(
             "/api/songs/6/played",
@@ -206,7 +215,7 @@ async fn oversized_span_is_ignored() {
         ),
     )
     .await;
-    assert_eq!(status, 422);
+    assert!(body.contains(r#""counted":false"#), "{body}");
 }
 
 #[tokio::test]
@@ -261,9 +270,9 @@ async fn started_at_out_of_range_is_400() {
 #[tokio::test]
 async fn short_trim_of_a_long_track_counts_at_half_the_span() {
     let app = build_app();
-    let (s1, _) = send(&app, post_json("/api/songs/6/played",
+    let (_, body) = send(&app, post_json("/api/songs/6/played",
         serde_json::json!({"started_at": now() - 60, "listened_ms": 9_000, "span_s": 20}))).await;
-    assert_eq!(s1, 422);
+    assert!(body.contains(r#""counted":false"#), "{body}");
     let (s2, body) = send(&app, post_json("/api/songs/6/played",
         serde_json::json!({"started_at": now() - 30, "listened_ms": 10_000, "span_s": 20}))).await;
     assert_eq!(s2, 200, "{body}");

@@ -79,13 +79,13 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   return {
     settings: [
       {
-        id: "update", group: "app", section: `Aurora ${version}`, name: update[0], line: update[1], words: "update version upgrade check install new",
+        id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
         control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
           : status === "downloading" || status === "installed" ? <span className="set-value">{status === "installed" ? "Done" : "Loading…"}</span>
           : <Action busy={asking} onClick={() => void check()}>Look now</Action>,
       },
       {
-        id: "zoom", group: "app", section: `Aurora ${version}`, name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",
+        id: "zoom", group: "app", section: "This app", name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",
         words: "zoom scale interface text font big small larger size ui",
         control: (
           <div className="set-step" role="group" aria-label="Size of everything">
@@ -104,31 +104,33 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "welcome", group: "app", section: "Help", name: "Show the first screen again", line: "Aurora starts over with the welcome. Your library stays.", words: "welcome reset onboarding tour start intro",
         control: <Action onClick={() => { resetWelcome(); window.location.reload() }}>Show</Action>,
       },
-      link("new", "What is new", "Every version and what changed in it.", "changelog release notes news version", `${REPO}/releases`),
       link("report", "Report a problem", "Opens a form on GitHub.", "bug issue feedback support contact", `${REPO}/issues/new`),
-      {
-        id: "about", group: "app", more: true, name: "About Aurora", words: "about licence license gpl source code github author built with react rust version credits",
-        line: "Built with React, TypeScript, Tailwind CSS, shadcn/ui, Zustand, Howler.js, Vite, Rust (axum) and SQLite.", below: <LicenceNotice />,
-      },
       {
         id: "library", group: "app", more: true, name: "Library", words: "backend server status database songs count health",
         line: health ? `${health.song_count.toLocaleString()} songs` : "How many songs is not known", control: <span className="set-value" data-warn={health === false || undefined}>{state}</span>,
-      },
-      {
-        id: "data", group: "app", more: true, name: "Data folder", line: <span className="set-path">{folder}</span>, words: "data directory database backup path where files",
-        control: <Action onClick={() => copy(folder, "Path")}>Copy path</Action>,
       },
       {
         id: "log", group: "app", more: true, name: "Log file", line: <span className="set-path">{log}</span>, words: "log errors debug path diagnostics",
         control: <Action onClick={() => copy(log, "Path")}>Copy path</Action>,
       },
       {
-        id: "details", group: "app", more: true, name: "Details for a report", line: "Version, system and folders, ready to paste.", words: "diagnostics copy clipboard debug support bug",
-        control: <Action onClick={details}>Copy</Action>, press: details,
-      },
-      {
         id: "query", group: "app", more: true, name: "Typed filters in Mix", line: "“Write a query” in Mix understands AND, OR, NOT and brackets.", words: "filter syntax query boolean and or not tags search help",
         below: <dl className="set-examples">{FILTERS.map(([query, means]) => <div key={query}><dt>{query}</dt><dd>{means}</dd></div>)}</dl>,
+      },
+      {
+        id: "about", group: "app", end: true, section: "About Aurora", name: version ? `Aurora ${version}` : "Aurora",
+        line: "A music player for the songs on your own computer. No account, and it plays without the internet.",
+        words: "about licence license gpl source code github author version credits parts",
+        below: <LicenceNotice />,
+      },
+      { ...link("new", "What is new", "Every version and what changed in it.", "changelog release notes news version", `${REPO}/releases`), section: "About Aurora", end: true },
+      {
+        id: "data", group: "app", end: true, section: "About Aurora", name: "Data folder", line: <span className="set-path">{folder}</span>, words: "data directory database backup path where files",
+        control: <Action onClick={() => copy(folder, "Path")}>Copy path</Action>,
+      },
+      {
+        id: "details", group: "app", end: true, section: "About Aurora", name: "Details for a report", line: "Version, system and folders, ready to paste.", words: "diagnostics copy clipboard debug support bug",
+        control: <Action onClick={details}>Copy</Action>, press: details,
       },
     ],
     dialogs: <KeyboardShortcutsOverlay open={keysOpen} onOpenChange={setKeysOpen} />,

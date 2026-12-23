@@ -13,6 +13,7 @@ import { Action } from "../controls"
 import type { Setting } from "../setting"
 import { commonRoot, folderFacts, type Watched } from "../folderFacts"
 import { useTagFile } from "../useTagFile"
+import { useTidyTags } from "../useTidyTags"
 
 interface Look {
   done: number
@@ -94,6 +95,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const moving = useRef(false)
   const listFile = useRef<HTMLInputElement>(null)
   const tagFile = useTagFile()
+  const tidy = useTidyTags()
 
   const refresh = useCallback(async () => {
     void api.get<FolderTreeResponse>("/folders").then((r) => setTree(r.data.folders), () => {})
@@ -276,7 +278,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   rows.push(
     {
       id: "folder-add", group: "folders", section: "Your folders", name: "Add a folder",
-      line: "With all folders in it. It can become a playlist too.", words: "scan import music library watch playlist genre",
+      line: "With all folders in it. It can become a playlist too.", words: "scan import music library watch playlist",
       control: <Action go={!rows.length} onClick={addFolder}>Choose a folder</Action>, press: addFolder,
     },
     {
@@ -289,6 +291,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       press: () => listFile.current?.click(),
     },
     ...tagFile.settings,
+    ...tidy.settings,
   )
 
   return {
@@ -298,6 +301,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
         <input ref={listFile} type="file" accept=".m3u,.m3u8,.json" className="hidden" onChange={importList} />
         <AddSongDialog open={songOpen} onOpenChange={setSongOpen} />
         {tagFile.dialogs}
+        {tidy.dialogs}
       </>
     ),
   }

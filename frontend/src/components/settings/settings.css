@@ -237,3 +237,11 @@
   .skies { gap: 10px; }
   .curves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- tidy up tags ---------- */
+.set-tags { max-height: min(46vh, 420px); margin: 0 -8px; overflow-y: auto; }
+.set-tags label { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.set-tags label:hover { background: var(--fill-soft); }
+.set-tags input { flex: none; width: 15px; height: 15px; accent-color: var(--night-lit); }
+.set-tags span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.set-tags small { flex: none; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }

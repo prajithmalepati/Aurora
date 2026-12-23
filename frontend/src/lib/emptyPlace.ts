@@ -34,7 +34,7 @@ export function emptyPlace(place: Place): Words {
     case "no-folders":
       return { title: "No folders yet.", hint: "Add a music folder and it appears here.", action: addFolder }
     case "history":
-      return { title: "Nothing played yet.", hint: "Listen to half of a song, or 4 minutes, and it appears here." }
+      return { title: "Nothing played yet.", hint: "What you play appears here." }
     case "albums":
       return { title: "No albums yet.", hint: "Add a folder and its albums appear here.", action: addFolder }
     case "queue":

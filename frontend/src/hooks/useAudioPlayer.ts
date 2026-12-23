@@ -10,32 +10,39 @@ import { getBaseUrl, withToken, api } from "@/lib/api"
 import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEngine"
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
+import { playsChanged } from "@/lib/playsChanged"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
-/** Body of POST /songs/{id}/played: one listen that crossed the threshold. */
+/** A listen is written down from here on, counted as a play or not. */
+const HEARD_MS = 3000
+
+/** Body of POST /songs/{id}/played: how much of one listen has been heard. */
 export interface PlayReportBody {
   started_at: number
   listened_ms: number
   span_s?: number
 }
 
-/** Create a fire-once reporter for a single engine-instance play.
- *  Each call to createPlayReport returns a [report, reset] tuple bound to
- *  exactly one engine instance.  The reporter posts once and silently ignores
- *  subsequent calls and network errors.  reset() re-arms the reporter for
- *  the same engine instance (used when a repeat-one loop starts a new play). */
+/** The reporter of one play instance, bound to exactly one engine. It posts
+ *  only what is more than it has posted before, and ignores network errors (a
+ *  later post of the same listen carries the same news). reset() starts the
+ *  next instance on the same engine (repeat-one loop). The server holds one row
+ *  per listen and counts it once, however often it is told. */
 export function createPlayReport(
   post: (path: string, body: unknown) => Promise<unknown>,
-): [(songId: string, body: PlayReportBody) => void, () => void] {
-  let reported = false
-  const report = (songId: string, body: PlayReportBody) => {
-    if (reported) return
-    reported = true
-    post(`/songs/${songId}/played`, body).catch(() => {})
+) {
+  let sent = 0
+  return {
+    report(songId: string, body: PlayReportBody) {
+      if (body.listened_ms <= sent) return
+      sent = body.listened_ms
+      post(`/songs/${songId}/played`, body).then(playsChanged).catch(() => {})
+    },
+    reset() { sent = 0 },
+    /** Has the server heard of this listen? */
+    get begun() { return sent > 0 },
   }
-  const reset = () => { reported = false }
-  return [report, reset]
 }
 
 /** Listening span for the threshold: the trimmed span when the user respects
@@ -59,6 +66,10 @@ function listenSpanSec(
 interface ListenState {
   tracker: ListenTracker
   startedAt: number | null
+  /** Read the position of the sounding engine: count it, and report a new stage. */
+  tick: (positionSec: number) => void
+  /** Report all that was heard of a listen the server already knows. */
+  flush: () => void
   /** Start a new play instance on the same engine (repeat-one loop). */
   rearm: () => void
   /** The play instance is over; the next play event starts another. */
@@ -211,7 +222,7 @@ export function useAudioPlayer() {
         return {
           enabled: playlist.crossfade_enabled === 1,
           duration: Math.max(1, Math.min(12, playlist.crossfade_duration_s ?? settings.crossfadeDuration)),
-          curve: settings.crossfadeCurve,
+          curve: (playlist.crossfade_enabled === 1 && playlist.crossfade_curve) || settings.crossfadeCurve,
         }
       }
     }
@@ -236,23 +247,39 @@ export function useAudioPlayer() {
   /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
-    const [report, resetReport] = createPlayReport(api.post.bind(api))
+    const reporter = createPlayReport(api.post.bind(api))
     const bound = usePlayerStore.getState().currentSong
     const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
     const listen: ListenState = {
       tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
       startedAt: null,
+      tick: (positionSec) => {
+        const crossed = listen.tracker.onTick(positionSec, Date.now())
+        if (crossed || (!reporter.begun && listen.tracker.listenedMs >= HEARD_MS)) send()
+      },
+      flush: () => {
+        if (reporter.begun) send()
+      },
       rearm: () => {
+        listen.flush()
         listen.tracker.reset()
         // A loop that only seeks back fires no play event: it starts now
         listen.startedAt = Math.floor(Date.now() / 1000)
-        resetReport()
+        reporter.reset()
       },
       finish: () => {
+        listen.flush()
         listen.tracker.reset()
         listen.startedAt = null
-        resetReport()
+        reporter.reset()
       },
+    }
+    function send() {
+      reporter.report(songId, {
+        started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
+        listened_ms: Math.round(listen.tracker.listenedMs),
+        ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
+      })
     }
     listenRef.current.set(engine, listen)
 
@@ -261,7 +288,7 @@ export function useAudioPlayer() {
     })
 
     engine.on("play", () => {
-      // A play is reported from the tick once the listen threshold is crossed.
+      // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
       if (listen.startedAt === null) {
         listen.startedAt = Math.floor(Date.now() / 1000)
@@ -280,15 +307,9 @@ export function useAudioPlayer() {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
 
-          // Count listening only on the active engine; report once on crossing.
+          // Count listening only on the active engine.
           // (During a crossfade the outgoing engine stops accruing here.)
-          if (engineRef.current === engine && listen.tracker.onTick(seekSec, Date.now())) {
-            report(songId, {
-              started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
-              listened_ms: Math.round(listen.tracker.listenedMs),
-              ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
-            })
-          }
+          if (engineRef.current === engine) listen.tick(seekSec)
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
           if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
@@ -374,6 +395,8 @@ export function useAudioPlayer() {
                   const targetVol = resolveVolume()
                   const fadeDurationMs = xDuration * 1000
                   const oldEngine = engineRef.current!
+
+                  listen.finish()
 
                   // --- WD-11 race fix: neutralize old engine BEFORE handoff ---
                   // Strip all event handlers from the old engine so its natural
@@ -501,6 +524,8 @@ export function useAudioPlayer() {
     })
 
     engine.on("pause", () => {
+      // the app may be closed while paused: what was heard is already on record
+      listen.flush()
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
@@ -708,6 +733,7 @@ export function useAudioPlayer() {
   // Cleanup does NOT stop the outgoing engine; it hands it to prevEngineRef so
   // this effect's body can crossfade it instead of hard-cutting.
   useEffect(() => {
+    const listens = listenRef.current
     if (intervalRef.current) {
       window.clearTimeout(intervalRef.current)
       intervalRef.current = null
@@ -1037,6 +1063,8 @@ export function useAudioPlayer() {
       // tick-path crossfade and the gapless self-promote), so the live engine
       // may not be the one this effect created. Hand off whichever is live.
       const live = engineRef.current ?? engine
+      // skipped or replaced: how much of it was heard
+      listens.get(live)?.flush()
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
       prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null

@@ -37,4 +37,14 @@ describe("the groups of Settings", () => {
     const headings = look.map((s) => s.section).filter((section, i) => section !== look[i - 1]?.section)
     expect(headings).toEqual(["The sky", "The song page", "Lists"])
   })
+
+  it("end App with About Aurora, in the open and not under More", async () => {
+    const app = await rows(async () => {
+      const { useApp } = await import("../groups/useApp")
+      return () => useApp().settings
+    })
+    const about = app.filter((s) => s.section === "About Aurora")
+    expect(about.map((s) => s.id)).toEqual(["about", "new", "data", "details"])
+    expect(about.every((s) => s.end && !s.more)).toBe(true)
+  })
 })

@@ -52,6 +52,9 @@ export function shortcutCategories(mod: string = MOD): ShortcutCategory[] {
         { keys: "?", action: "Show keyboard shortcuts" },
         { keys: "Esc", action: "Close panel, dialog or Now Playing / leave a field" },
         { keys: `${mod} + Shift + F`, action: "Toggle fullscreen" },
+        { keys: `${mod} + +`, action: "Make everything bigger" },
+        { keys: `${mod} + −`, action: "Make everything smaller" },
+        { keys: `${mod} + 0`, action: "Back to the usual size" },
       ],
     },
   ]

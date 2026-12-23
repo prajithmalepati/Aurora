@@ -1,0 +1,23 @@
+.pl-edit { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 24px; padding-top: 16px; }
+.pl-cover > button { position: relative; display: block; width: 208px; height: 208px; overflow: hidden; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--hair); font-size: 44px; cursor: pointer; }
+.pl-cover > button > span {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 0 16px; font-size: 13px; font-weight: 560; text-align: center; color: #fff; background: rgb(0 0 0 / 0.55); opacity: 0; transition: opacity 0.15s;
+}
+.pl-cover > button:is(:hover, :focus-visible, [data-over]) > span { opacity: 1; }
+.pl-cover > button[data-over] { outline: 2px solid var(--night-lit); outline-offset: 2px; }
+.pl-cover > div { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+
+.pl-fade { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.pl-fade-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pl-fade > p { margin-top: 8px; font-size: 13px; color: var(--text-2); }
+.pl-fade-length { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.pl-fade .fade { margin-top: 14px; }
+
+/* Save stays in reach where the dialog has to scroll */
+.pl-foot { position: sticky; z-index: 10; bottom: -24px; margin: 8px -24px -24px; padding: 12px 24px 24px; background: var(--panel); }
+
+@media (max-width: 560px) {
+  .pl-edit { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .pl-edit > div:last-child { justify-self: stretch; }
+}

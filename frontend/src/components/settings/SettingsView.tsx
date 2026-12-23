@@ -43,7 +43,7 @@ function Group({ id, settings }: { id: GroupId; settings: DrawnSetting[] }) {
       {/* the group at the left says it to the eye */}
       <h2 id="set-group-name" className="sr-only">{name}</h2>
       <p>{line}</p>
-      <Rows settings={mine.filter((s) => !s.more)} />
+      <Rows settings={mine.filter((s) => !s.more && !s.end)} />
       {rest.length > 0 && (
         <>
           <button type="button" className="set-more" aria-expanded={open} onClick={() => toggle(id)}>
@@ -55,6 +55,7 @@ function Group({ id, settings }: { id: GroupId; settings: DrawnSetting[] }) {
         </>
       )}
       {changed > 1 && <button type="button" className="btn-sec btn-sm set-all" onClick={reset}>Reset all in {name}</button>}
+      <Rows settings={mine.filter((s) => s.end)} />
     </section>
   )
 }

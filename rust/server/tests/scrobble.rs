@@ -173,9 +173,13 @@ async fn enqueue_only_for_newly_counted_plays_and_connected_providers() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(queue(&env).is_empty());
 
-    let r = play(&env, 1, t - 1000).await;
-    assert_eq!(r["data"]["counted"], true);
-    assert_eq!(queue(&env).len(), 1);
+    // written down early, then carried over the threshold, then finished: one row in the queue
+    for (ms, counted, queued) in [(3000, false, 0), (30000, true, 1), (60000, false, 1)] {
+        let (s, b) = call(&env.app, "POST", "/api/songs/1/played", Some(json!({"started_at": t - 1000, "listened_ms": ms}))).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["data"]["counted"], counted, "{ms}");
+        assert_eq!(queue(&env).len(), queued, "{ms}");
+    }
     // duplicate retry: not counted, no second row
     let r = play(&env, 1, t - 1000).await;
     assert_eq!(r["data"]["counted"], false);

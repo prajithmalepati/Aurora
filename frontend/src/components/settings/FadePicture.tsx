@@ -49,9 +49,14 @@ function shapes(curve: CrossfadeCurve, seconds: number): { out: string; into: st
   }
 }
 
-export function FadePicture() {
-  const seconds = useSettingsStore((s) => s.crossfadeDuration)
-  const curve = useSettingsStore((s) => s.crossfadeCurve)
+/** Without `seconds` and `curve`: the fade as it is set in Settings. */
+export function FadePicture(own: { seconds?: number; curve?: CrossfadeCurve }) {
+  const setSeconds = useSettingsStore((s) => s.crossfadeDuration)
+  const setCurve = useSettingsStore((s) => s.crossfadeCurve)
+  const seconds = own.seconds ?? setSeconds
+  const curve = own.curve ?? setCurve
+  const heard = useRef(curve)
+  useEffect(() => void (heard.current = curve), [curve])
   const songs = useTwoSongs()
   const [stop, setStop] = useState<(() => void) | null>(null)
   const head = useRef<HTMLSpanElement>(null)
@@ -67,7 +72,7 @@ export function FadePicture() {
 
   const press = () => {
     if (stop) return stop()
-    const end = listen(from, to, () => ({ seconds, curve: useSettingsStore.getState().crossfadeCurve }), {
+    const end = listen(from, to, () => ({ seconds, curve: heard.current }), {
       onTime: (t) => {
         if (head.current) head.current.style.cssText = `opacity:1;left:${(t / all) * 100}%`
       },
