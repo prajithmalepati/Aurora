@@ -33,6 +33,12 @@ export const OWN_PALETTE: Palette = {
   grey: false,
 }
 
+/** The land under a list: nearly black, with a little of the sky's colours in it. In screen colours, 0..255, so that
+ *  the canvas and the stylesheet paint exactly the same. */
+export function landOf(sky: RGB[]): RGB {
+  return [0, 1, 2].map((i) => Math.round([8, 9, 13][i] + (14 * sky.reduce((sum, c) => sum + c[i], 0)) / sky.length)) as RGB
+}
+
 const hueOf = ([r, g, b]: RGB) => (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI
 
 /** The five colours of the sky over a song: its light, and always some of the aurora's own green and violet, so that a

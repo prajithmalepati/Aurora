@@ -14,6 +14,7 @@ import "./night.css"
 function paintPage() {
   let key = ""
   let aside = ""
+  let land = ""
   let sky: SceneFrame["sky"] | null = null
   return (frame: SceneFrame) => {
     const root = document.documentElement
@@ -23,6 +24,7 @@ function paintPage() {
       if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
       else root.style.setProperty("--night-key", key)
     }
+    if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
     if (frame.sky !== sky) {
       sky = frame.sky
       sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))

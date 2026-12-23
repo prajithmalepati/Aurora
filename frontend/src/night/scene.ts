@@ -4,6 +4,7 @@ import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 import {
+  landOf,
   loadCover,
   OWN_PALETTE,
   paletteOfImage,
@@ -16,7 +17,7 @@ import {
 import { rgb } from "./ink"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
-import { Shelf, type ShelfSongs } from "./shelf"
+import { FOOT_GAP, Shelf, STANDS, type ShelfSongs } from "./shelf"
 import { spring, step, type Spring } from "./spring"
 import type { Box } from "./layout"
 
@@ -102,6 +103,8 @@ export interface ShelfPlace {
   x: number
   foot: number
   size: number
+  /** where the page begins: left of it, behind the side bar, the sky goes on */
+  left?: number
   /** as large as in the song page, on the same ground, but not lower than foot: x and size do not count */
   whole?: boolean
 }
@@ -119,6 +122,10 @@ export interface SceneFrame {
   queue: QueueSpot[]
   /** the covers above the page's list */
   shelf: QueueSpot[]
+  /** the colour of the land under a list, as a CSS colour */
+  land: string
+  /** where that land begins: below `y` from `x` on; `a` is how much of it there is */
+  shore: { x: number; y: number; a: number }
   /** 0..1, how far the filter panel is open */
   pop: number
   /** 0..1, how far the cover has stepped aside for the lyrics */
@@ -295,6 +302,7 @@ const TILT = 1.602
 const EYE = 262
 const FOOT = 2250
 const DARK: RGB = [0, 0, 0]
+const rgbOf = ([r, g, b]: RGB) => `rgb(${r} ${g} ${b})`
 const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
 
 /** Everything on the ground is drawn for the whole window around `from`, then made `k` times as large around `to`. */
@@ -392,6 +400,7 @@ export class Scene {
   /** the place as it is now: it follows sideways moves softly, and scrolling at once */
   private stands: ShelfPlace | null = null
   private rolledUp = 0
+  private earth: RGB = landOf(OWN_PALETTE.pal)
   private shelfWanted = false
   /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
    *  the window. */
@@ -662,7 +671,7 @@ export class Scene {
     if (this.reduced || this.mode === "off" || this.now.t > 0.5 || id === undefined) return
     if (!arrives && this.land.t < 0.5) {
       const e = this.byId.get(id)
-      if (e?.tv && this.rolledUp < this.place.foot) this.flight = { id, x: 0, y: 0, size: 0 }
+      if (e?.tv) this.flight = { id, x: 0, y: 0, size: 0 }
     } else if (arrives && this.land.t > 0.5) {
       const from = this.host.now() - this.left.at < 700 && this.left.boxes.get(id)
       if (!from) return
@@ -689,7 +698,7 @@ export class Scene {
     this.wake()
   }
 
-  /** How far the page has been scrolled over its covers, in px. */
+  /** How far the page has been scrolled over the covers' room, in px: the room has shrunk by as much. */
   setShelfScroll(y: number): void {
     if (y === this.rolledUp) return
     this.rolledUp = y
@@ -702,9 +711,14 @@ export class Scene {
     this.touch()
   }
 
-  /** Whether the shelf can be seen from here: it is there, and the page has not been scrolled past it. */
   private get shelfInSight(): boolean {
-    return this.land.t > 0.5 && this.rolledUp < this.place.foot
+    return this.land.t > 0.5
+  }
+
+  /** The page's place as the scroll has left it. */
+  private get standsAt(): ShelfPlace {
+    const at = this.stands ?? this.place
+    return { ...at, foot: at.foot - this.rolledUp, size: at.size - this.rolledUp * STANDS }
   }
 
   /** How the song page can be walked into when the page's list has its song at `at`. */
@@ -1175,9 +1189,8 @@ export class Scene {
     // the room for the words belongs to the song page alone: a wall of covers stays where it is
     const open = smooth(0, 1, this.now.v)
     const w = smooth(0, 1, this.land.v) * (1 - open)
-    // scrolled past, the horizon waits just above the window, and the water below it goes on
-    const foot = Math.max(-0.03 * H, stands.foot - this.rolledUp)
-    return { size, from, k: lerp(lerp(1, fit, open), stands.size / size, w), to: [lerp(from[0], stands.x, w), lerp(lerp(from[1], this.clear, open), foot, w)], w: place.whole ? 0 : w }
+    const at = this.standsAt
+    return { size, from, k: lerp(lerp(1, fit, open), at.size / size, w), to: [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)], w: place.whole ? 0 : w }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1298,9 +1311,9 @@ export class Scene {
     const e = this.byId.get(flight.id)
     // its place on the wall may have moved
     if (e?.tv) Object.assign(flight, { x: e.tx + e.tz / 2, y: e.ty - this.scroll + e.tz / 2, size: e.tz })
-    const { x, foot, size } = this.stands ?? this.place
+    const { x, foot, size } = this.standsAt
     const t = clamp(this.land.v)
-    return [lerp(flight.x, x, t), lerp(flight.y, foot - this.rolledUp - size / 2, t) - Math.sin(t * Math.PI) * 14, lerp(flight.size, size, t)]
+    return [lerp(flight.x, x, t), lerp(flight.y, foot - size / 2, t) - Math.sin(t * Math.PI) * 14, lerp(flight.size, size, t)]
   }
 
   private layerOf(cover: SceneCover): HeroLayer {
@@ -1392,9 +1405,7 @@ export class Scene {
         p[0] -= (g * this.aside.v * W * 0.2 * FOOT) / F
       }
     }
-    // scrolled away, the ground above the list costs nothing
-    const gone = view.w > 0.99 && view.to[1] < 0
-    const fieldFade = this.look.floor && !gone ? smooth(0.2, 0.72, np) : 0
+    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
@@ -1418,8 +1429,13 @@ export class Scene {
     const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v) * this.look.brightness
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
     const open = smooth(0.08, 0.72, np)
-    // how much of the window is a page: its ground is calm water that shows the sky a second time
+    // how much of the window is a page: below its covers lies the land its list stands on
     const page = view.w
+    const at = this.standsAt
+    const shore = { x: at.left ?? 0, y: at.foot, a: page }
+    const earth = landOf(this.pal)
+    // a step at a time: the page restyles itself with every new colour
+    if (earth.some((v, i) => Math.abs(v - this.earth[i]) > 1)) this.earth = earth
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * view.k + view.to[1])
     const hz = this.pal[0].map(
@@ -1481,8 +1497,10 @@ export class Scene {
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
         uView: [view.k, view.to[0] - W / 2 - (view.from[0] - W / 2) * view.k, H / 2 - view.to[1] - (H / 2 - view.from[1]) * view.k],
-        uEnd: lerp(H * 3, view.to[1] + 14, page > 0.001 ? smooth(0, 0.6, page) : 0),
+        uEnd: lerp(H * 3, view.to[1] - 20, page > 0.001 ? smooth(0, 0.6, page) : 0),
       },
+      shore: [shore.x, shore.y, shore.y + FOOT_GAP, shore.a],
+      land: this.earth.map((v) => v / 255) as RGB,
       // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
       sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
       env: this.envWindow,
@@ -1511,6 +1529,8 @@ export class Scene {
       sky: this.sky,
       queue,
       shelf: own < 0.1 ? above.shelf : [],
+      land: rgbOf(this.earth),
+      shore,
       pop: clamp(this.pop.v),
       aside: clamp(this.aside.v),
     })

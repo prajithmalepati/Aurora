@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { paletteFor, readPalette, type Palette } from "../palette"
+import { paletteFor, readPalette, type Palette, landOf, type RGB } from "../palette"
 
 /** A 48×48 RGBA picture painted by a function of the pixel index. */
 function picture(paint: (i: number) => [number, number, number]): Uint8ClampedArray {
@@ -79,5 +79,16 @@ describe("paletteFor", () => {
     await paletteFor("a")
     expect(loads).toBe(1)
     vi.unstubAllGlobals()
+  })
+})
+
+describe("the land under a list", () => {
+  it("is dark and even, tinted a little by the sky", () => {
+    const red = landOf(Array.from({ length: 5 }, (): RGB => [0.8, 0.02, 0.02]))
+    const blue = landOf(Array.from({ length: 5 }, (): RGB => [0.02, 0.02, 0.8]))
+    expect(Math.max(...red, ...blue)).toBeLessThan(32)
+    expect(red[0]).toBeGreaterThan(red[2])
+    expect(blue[2]).toBeGreaterThan(blue[0])
+    expect([...red, ...blue].every(Number.isInteger)).toBe(true)
   })
 })

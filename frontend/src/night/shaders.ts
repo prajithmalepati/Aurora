@@ -48,7 +48,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod; uniform vec2 uHor2;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod,uShoreX; uniform vec2 uHor2;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -75,8 +75,9 @@ void main(){
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
     vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004*vec3(.55,.80,1.7)+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
     float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uHaze);
-    // under a list the ground is still water: the sky again, upside down, soft and dim enough to read on
-    if(uPageGround>.001&&vf<0.){ vec3 M=skyAbove(vec2(x,-vf*uHor2.y/1.15),2.2)*uPage; float ml=dot(M,vec3(.2126,.7152,.0722)); M*=uCap/(uCap+ml)*(.62+.9*exp(vf*uHor2.y*4.)); col=mix(col,vec3(.0050,.0062,.0110)+M,uPageGround*smoothstep(0.,.10,-vf*uHor2.y)); }
+    // behind the side bar of a page the ground is still water: the sky again, upside down, soft and dim
+    float side=uPageGround*(1.-smoothstep(uShoreX-160.,uShoreX,gl_FragCoord.x));
+    if(side>.001&&vf<0.){ vec3 M=skyAbove(vec2(x,-vf*uHor2.y/1.15),2.2)*uPage; float ml=dot(M,vec3(.2126,.7152,.0722)); M*=uCap/(uCap+ml)*(.62+.9*exp(vf*uHor2.y*4.)); col=mix(col,vec3(.0050,.0062,.0110)+M,side*smoothstep(0.,.10,-vf*uHor2.y)); }
     col+=S;
   }
   o=vec4(col,1); }`
@@ -136,11 +137,13 @@ export const FS_BLOOM = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uThr; ${SOFT}
 void main(){vec2 p=vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y)/uSize*uRes; vec3 w=soft(p,4.6); o=vec4(max(soft(p,2.6)-uThr,0.)*.24+max(w-uThr*.8,0.)*.32,dot(w,vec3(.33)));}`
 export const FS_COMP = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uS,uB,uH; uniform vec2 uRes; uniform float uHead,uNP,uBloom,uK;
+precision highp float; out vec4 o; uniform sampler2D uS,uB,uH; uniform vec2 uRes; uniform float uHead,uNP,uBloom,uK; uniform vec4 uShore; uniform vec3 uLand;
 vec3 tone(vec3 c){c=c/(1.+max(c-.72,0.)*.85);return pow(max(c,0.),vec3(1./2.2));}
 void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec3 c=textureLod(uS,uv,0.).rgb;
   c+=textureLod(uB,uv,0.).rgb*uBloom; c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
-  c=tone(c); c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/220.; o=vec4(c,1);} `
+  c=tone(c); c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/220.;
+  // the land under a list: its colour exactly, as the stylesheet paints it
+  c=mix(c,uLand,uShore.w*smoothstep(uShore.x-96.*uK,uShore.x,gl_FragCoord.x)*smoothstep(uShore.y,uShore.z,y)); o=vec4(c,1);} `
 /* Glass: the edge is a lens, the middle is frosted, and light catches two opposite corners. No outline. */
 export const VS_GL = `#version 300 es
 precision highp float; uniform vec2 uRes; uniform vec4 uG; uniform float uK; out vec2 vP;
