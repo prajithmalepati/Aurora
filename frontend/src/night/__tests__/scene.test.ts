@@ -3,6 +3,7 @@ import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
+import { STANDS } from "../shelf"
 import { chooseWindow, type CoverWindow } from "../window"
 
 const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
@@ -601,12 +602,21 @@ describe("Scene", () => {
       })
     })
 
-    it("cost nothing once they have been scrolled away", async () => {
+    it("stay in sight, smaller, as far as the page is scrolled over their room", async () => {
       const w = await shelved()
-      w.scene.setShelfScroll(600)
-      await w.run(0.5)
-      expect(w.last().sprites).toEqual([])
-      expect(w.last().fieldFade).toBe(0)
+      w.scene.setShelfScroll(60)
+      await w.run(0.05)
+      const s = front(w)
+      expect(s.s).toBeCloseTo(PLACE.size - 60 * STANDS, -1)
+      expect(s.y + s.s / 2).toBeCloseTo(PLACE.foot - 60, 0)
+      expect(w.seen.at(-1)!.shore).toEqual({ x: 0, y: PLACE.foot - 60, a: expect.closeTo(1, 2) })
+    })
+
+    it("have no land under them on a page without them", async () => {
+      const w = await shelved()
+      w.scene.setShelf(null)
+      await w.run(3)
+      expect(w.seen.at(-1)!.shore.a).toBeLessThan(0.01)
     })
 
     it("leave when a low window has no room for them, and come back with it", async () => {

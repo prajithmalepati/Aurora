@@ -35,8 +35,7 @@ export function AlbumShelf({ albums, at, onAlbum, onOpen }: AlbumsOf) {
       last={albums.length - 1}
       nameOf={nameOf}
       menu={(i) => (albums[i] ? albumTarget({ name: albums[i].album_name, artist: albums[i].album_artist, onAlbumPage: i === at }) : null)}
-      onOpen={onOpen}
-      onCover={onAlbum}
+      onCover={(i) => (i === at ? onOpen() : onAlbum(i))}
       onStep={onAlbum}
     />
   )

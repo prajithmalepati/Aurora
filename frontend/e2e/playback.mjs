@@ -1074,9 +1074,93 @@ async function tidyTags({ page, lib }) {
     (await apiCall("GET", `/songs/${song.id}`)).data.tags.includes(genre))
 }
 
+/** The covers stay above a list however far it is scrolled, rows end under the headings, and a press on a cover plays
+ *  that song. */
+async function stageStays() {
+  const { browser, page } = await openApp({ gpu: true })
+  try {
+    await stageChecks(page)
+  } finally {
+    await browser.close()
+  }
+}
+
+async function stageChecks(page) {
+  await setCrossfade(page, 0)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+    await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+  }
+  await page.reload()
+  await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  await main.locator("tbody tr").first().waitFor()
+  await sleep(600)
+  if (!(await page.locator(".shelf-room").count())) return console.log("SKIP stage: no 3D graphics here")
+  await main.evaluate((el) => (el.scrollTop = 900))
+  await sleep(900)
+  const room = () => page.evaluate(() => {
+    const top = (q) => document.querySelector(q).getBoundingClientRect()
+    const head = top(".shelf-head")
+    const front = top(".shelf-front")
+    return { room: head.top, heading: top("thead th.song-head").top - head.bottom, front: [front.top, front.bottom, front.width] }
+  })
+  const stuck = await room()
+  check("stage: after scrolling, room for the covers stays over the head", stuck.room >= 150, `${stuck.room}`)
+  check("stage: the column headings stand under the title", Math.abs(stuck.heading) < 1, `${stuck.heading}`)
+  check("stage: the front cover is in sight and can be pressed", stuck.front[0] >= 0 && stuck.front[1] <= stuck.room && stuck.front[2] > 60, `${stuck.front}`)
+  const hidden = await page.evaluate(() => {
+    const box = document.querySelector("[data-scroll-main]").getBoundingClientRect()
+    return !!document.elementFromPoint(box.left + 200, 40)?.closest("tbody")
+  })
+  check("stage: no row can be pressed above the head", !hidden)
+  await main.evaluate((el) => (el.scrollTop = 1400))
+  await sleep(600)
+  check("stage: scrolling on moves nothing of it", JSON.stringify(await room()) === JSON.stringify(stuck))
+  const name = async (locator) => (await locator.getAttribute("aria-label")).replace(/^Play (.*) by .*/, "$1")
+  const front = page.locator(".shelf-front")
+  const first = await name(front)
+  // the songs with a file are the tones, at the end of the alphabet
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await sleep(600)
+  const row = main.locator("tbody tr[data-at]").filter({ hasText: "Tone " }).first()
+  const pointed = (await row.locator('[aria-label^="More for "]').getAttribute("aria-label")).slice(9)
+  await row.hover()
+  await sleep(900)
+  check("stage: nothing loaded, the row under the pointer comes to the front, far down too", (await name(front)) === pointed && pointed !== first, `${await name(front)}, pointed at ${pointed}`)
+  const current = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
+  await front.click()
+  await sleep(1200)
+  check("stage: a press on the front cover plays its song", (await current()) === pointed, `${await current()}`)
+  check("stage: and the page stays", (await page.locator("html[data-night-now]").count()) === 0)
+  await main.locator("tbody tr[data-at]").last().hover()
+  await sleep(600)
+  check("stage: something loaded, pointing turns nothing", (await front.getAttribute("aria-label")) === "Open the song page")
+  const beside = page.locator(".shelf-cover:visible").nth(1)
+  const at = Number(await beside.getAttribute("data-song"))
+  const next = await page.evaluate((i) => window.__auroraTest.player.getState().queue[i].title, at)
+  await beside.click()
+  await sleep(1200)
+  check("stage: a press on a cover beside it jumps to that song", (await current()) === next, `${await current()}, pressed ${next}`)
+  await front.focus()
+  await page.keyboard.press("ArrowRight")
+  await sleep(700)
+  const turned = await name(front)
+  await page.keyboard.press("Enter")
+  await sleep(1200)
+  check("stage: arrows turn, Enter plays", (await current()) === turned, `${await current()}, turned to ${turned}`)
+  await front.click()
+  await sleep(1200)
+  check("stage: a press on the song that plays opens the song page", (await page.locator("html[data-night-now]").count()) === 1)
+  await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+}
+
 const SCENARIOS = {
   "early-play": earlyPlay,
   "late-ready": lateReady,
+  "stage": stageStays,
   "sort-here": sortHere,
   "settings": settings,
   "nothing-found": nothingFound,
