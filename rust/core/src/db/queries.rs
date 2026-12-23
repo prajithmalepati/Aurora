@@ -1627,10 +1627,10 @@ fn build_folder_json(
 
 /// List the folder tree built from songs' file_path directories.
 /// Returns `(tree_array_value, total_folders, total_songs)`.
-/// Songs with `file_path = NULL` are excluded.
+/// Songs with `file_path = NULL` and songs of the user's server are excluded.
 pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i64)> {
     let mut stmt = conn
-        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL")?;
+        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL AND source NOT LIKE 'server:%'")?;
     let rows: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1753,12 +1753,15 @@ pub fn playlist_folders_below(conn: &Connection, folder: &str) -> rusqlite::Resu
     rows.collect()
 }
 
+/// A song of the user's server belongs to no folder here.
+const OWN_FILE: &str = "s.source NOT LIKE 'server:%'";
+
 /// How many songs have their file in `folder` or below it.
 fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
     let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
     // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
     let sql = format!(
-        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
+        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} \
          AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
     );
     conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
@@ -1787,7 +1790,7 @@ pub fn list_folder_songs(
     let total: i64 = if recursive {
         conn.query_row(
             &format!(
-                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\'",
+                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\'",
                 norm_col
             ),
             rusqlite::params![like_pattern],
@@ -1796,7 +1799,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
+            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
             rusqlite::params![like_pattern, deeper_pattern],
             |row| row.get(0),
         )?
@@ -1805,7 +1808,7 @@ pub fn list_folder_songs(
     // Data query
     let songs = if recursive {
         let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
+            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
             SONG_SELECT, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1816,7 +1819,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
+            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
             SONG_SELECT, norm_col, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -2901,5 +2904,25 @@ mod tests {
             .unwrap();
         assert_eq!(pc, 1, "play_count must be 1");
         assert!(lpa.is_some(), "last_played_at must be set");
+    }
+
+    /// A server's song has no file. A row that names one all the same is still
+    /// not part of any folder.
+    #[test]
+    fn server_songs_stay_out_of_the_folder_tree_and_its_counts() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/music/a.mp3");
+        insert_song(&conn, 2, "/music/b.mp3");
+        insert_song(&conn, 3, "/music/sub/c.mp3");
+        conn.execute("UPDATE songs SET source = 'server:1' WHERE id > 1", []).unwrap();
+        conn.execute("INSERT INTO watched_folders (folder_path) VALUES ('/music')", []).unwrap();
+
+        let (tree, folders, songs) = list_folder_tree(&conn).unwrap();
+        assert_eq!((folders, songs), (1, 1), "{tree}");
+        for recursive in [true, false] {
+            let (data, total) = list_folder_songs(&conn, "/music", recursive, 10, 0).unwrap();
+            assert_eq!((total, data.len()), (1, 1), "recursive: {recursive}");
+        }
+        assert_eq!(list_watched_folders(&conn).unwrap()[0]["song_count"], 1);
     }
 }
