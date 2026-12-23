@@ -444,3 +444,30 @@ async fn without_a_password_or_key_only_the_name_changes() {
     assert_eq!((after.1, &after.2), (before.1, &before.2));
     assert!(f.server.received_requests().await.unwrap().is_empty(), "no sign-in for a rename");
 }
+
+#[tokio::test]
+async fn the_song_list_and_the_library_index_name_the_server() {
+    let f = fixture().await;
+    {
+        let conn = f.state.conn.lock().await;
+        conn.execute(
+            "INSERT INTO songs (title, artist, source, created_at, updated_at) VALUES ('local', 'A', 'manual', 'x', 'x')",
+            [],
+        )
+        .unwrap();
+    }
+
+    let own = get(&f.app, "/api/songs?source=server:1").await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text());
+    assert_eq!(own.json()["meta"]["total"], 1, "{}", own.text());
+    assert_eq!(own.json()["data"][0]["title"], "Trigger");
+
+    for unknown in ["server:99", "server:x"] {
+        let none = get(&f.app, &format!("/api/songs?source={unknown}")).await;
+        assert_eq!(none.status, StatusCode::OK, "{}", none.text());
+        assert_eq!((none.json()["meta"]["total"].clone(), none.json()["data"].clone()), (json!(0), json!([])));
+    }
+
+    let index = get(&f.app, "/api/library/index").await.json();
+    assert_eq!(index["data"]["songs"]["source"], json!(["server:1", "manual"]));
+}
