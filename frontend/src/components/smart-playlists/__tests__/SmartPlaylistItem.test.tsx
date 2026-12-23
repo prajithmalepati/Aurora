@@ -17,7 +17,8 @@ describe("SmartPlaylistItem", () => {
     let open = 0
     let deepest = 0
     for (const tag of tags) deepest = Math.max(deepest, (open += tag === "<button" ? 1 : -1))
-    expect(tags.length).toBe(4)
+    // the row, its Play button and its menu
+    expect(tags.length).toBe(6)
     expect(deepest).toBe(1)
   })
 })

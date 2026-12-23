@@ -888,6 +888,40 @@ async function rightClick({ page, lib }) {
   const queue = await page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.id))
   check("right-click: a queue item is removed", queue.length === 2 && !queue.includes(out.id), `[${queue}]`)
   await page.getByRole("button", { name: "Close queue panel" }).click()
+
+  // playing a playlist where it was clicked, in the side bar
+  const walk = `e2e walk ${Date.now()}`
+  const made = (await apiCall("POST", "/playlists", { name: walk })).data
+  try {
+    for (const file of ["len_45s.flac", "len_20s.flac"]) await apiCall("POST", `/playlists/${made.id}/songs`, { song_id: lib.get(file).id })
+    await page.reload()
+    const entry = sidebar.locator(".has-more").filter({ hasText: walk })
+    const button = sidebar.getByRole("button", { name: new RegExp(`^(Play|Pause) ${walk}$`) })
+    await entry.waitFor()
+    await page.mouse.move(700, 400)
+    const seen = () => button.evaluate((el) => getComputedStyle(el).opacity)
+    check("side bar: no Play button until the row is pointed at", (await seen()) === "0", await seen())
+    await entry.hover()
+    await sleep(300)
+    const box = await button.boundingBox()
+    check("side bar: the picture becomes a Play button, 32 px at least", (await seen()) === "1" && box.width >= 32 && box.height >= 32, `${box.width}×${box.height}`)
+    const loaded = () => page.evaluate(() => {
+      const p = window.__auroraTest.player.getState()
+      return { list: p.queuePlaylistId, song: p.currentSong?.id, playing: p.isPlaying }
+    })
+    await button.click()
+    await sleep(900)
+    check("side bar: Play plays the playlist from its first song", (await loaded()).list === made.id && (await loaded()).song === lib.get("len_45s.flac").id && (await loaded()).playing)
+    await sidebar.getByRole("button", { name: `Pause ${walk}`, exact: true }).click()
+    check("side bar: the same button pauses it", !(await loaded()).playing)
+    await playQueue(page, [lib.get("tone_16_44.flac")])
+    const row = entry.getByRole("button").first()
+    await row.dblclick()
+    await sleep(900)
+    check("side bar: a double click on the row plays it, and opens its page", (await loaded()).list === made.id && (await main.locator("h1").textContent()) === walk)
+  } finally {
+    await apiCall("DELETE", `/playlists/${made.id}`)
+  }
 }
 
 /** A press on a row switches it and Reset brings it back, search finds the lyrics, and the song page's words stay there. */
