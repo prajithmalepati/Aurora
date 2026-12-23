@@ -65,13 +65,6 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
-/* a list stands beside an open panel, not under it; the wall of Mix stays where it is. Set at once: a list must not be laid out on every frame of a slide */
-@media (min-width: 1100px) {
-  [data-panel-open] .night-main:not(:has(.mix)) {
-    margin-right: 380px;
-  }
-}
-
 .night-dock {
   padding: 8px 20px 20px;
 }
@@ -646,6 +639,21 @@
   overflow: hidden;
   border-radius: 22px;
   pointer-events: auto;
+  /* out: up from behind the player, and down again */
+  transform: translateY(calc(100% + 8px));
+  transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1);
+}
+.side-panel[data-open] {
+  transform: none;
+  transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.side-panel[data-swapped] > * {
+  animation: panel-swap 0.15s ease-out;
+}
+@keyframes panel-swap { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .side-panel, .side-panel[data-open] { transition: none; }
+  .side-panel[data-swapped] > * { animation: none; }
 }
 
 /* ---------- lists on the night ---------- */
@@ -710,22 +718,25 @@
 }
 
 .sky-lyrics {
-  position: absolute; left: 53vw; right: 5vw; top: 72px; bottom: 112px; overflow: hidden;
+  position: absolute; left: 53vw; right: 5vw; top: 72px; bottom: 112px; display: flex; flex-direction: column;
   opacity: clamp(0, (var(--aside, 0) - 0.4) * 2, 1);
   transform: translateX(calc((1 - var(--aside, 0)) * 9vw));
-  mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent);
 }
-.sky-lines { position: absolute; left: 0; right: 0; top: 44%; transition: transform 0.55s cubic-bezier(0.23, 1, 0.32, 1); }
-.sky-lines button, .sky-words p {
+.sky-page { position: relative; flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent); }
+.sky-lines { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.sky-lines > div { padding: 40vh 4px 52vh; }
+.sky-lines button, .sky-words > p {
   display: block; width: 100%; padding: 9px 0; text-align: left; white-space: pre-line; cursor: pointer;
   font-size: clamp(24px, 3.9vh, 38px); line-height: 1.22; font-weight: 660; letter-spacing: -0.022em; text-wrap: balance;
-  color: rgb(245 245 247 / 0.68); transition: color 0.35s ease;
+  color: rgb(245 245 247 / 0.42); transition: color 0.35s ease;
 }
-.sky-words { height: 100%; display: grid; align-items: center; }
-.sky-words[data-words] { overflow-y: auto; display: block; padding: 24vh 0; overscroll-behavior: contain; scrollbar-width: none; outline: 0; }
-.sky-words p { color: rgb(245 245 247 / 0.66); cursor: default; animation: words-in 0.3s 0.25s backwards; }
-.sky-words[data-words] p { font-size: clamp(20px, 2.9vh, 28px); line-height: 1.5; font-weight: 560; letter-spacing: -0.012em; color: rgb(245 245 247 / 0.86); }
+.sky-words { height: 100%; display: grid; align-content: center; justify-items: start; }
+.sky-words[data-words] { pointer-events: auto; overflow-y: auto; display: block; padding: 24vh 0; overscroll-behavior: contain; scrollbar-width: none; outline: 0; }
+.sky-words > p { color: rgb(245 245 247 / 0.66); cursor: default; animation: words-in 0.3s 0.25s backwards; }
+.sky-words[data-words] > p { font-size: clamp(20px, 2.9vh, 28px); line-height: 1.5; font-weight: 560; letter-spacing: -0.012em; color: rgb(245 245 247 / 0.86); }
 @keyframes words-in { from { opacity: 0; } }
-.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.74); }
+.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.5); }
 .sky-lines button[aria-current] { color: #fff; }
-.sky-lines button:hover { color: rgb(245 245 247 / 0.88); }
+.sky-lines button:hover, .sky-lines button:focus-visible { color: rgb(245 245 247 / 0.88); }
+.lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
+.sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

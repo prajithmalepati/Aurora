@@ -3,7 +3,6 @@ import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
-import { GROUND, STANDS } from "../shelf"
 import { chooseWindow, type CoverWindow } from "../window"
 
 const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
@@ -617,15 +616,22 @@ describe("Scene", () => {
       })
     })
 
-    it("stay in sight, smaller, as far as the page is scrolled over their room", async () => {
+    it("fade where they stand for a page without them, and come up there again: the camera does not travel", async () => {
       const w = await shelved()
-      w.scene.setShelfScroll(60)
-      await w.run(0.05)
-      const s = front(w)
-      expect(s.s).toBeCloseTo(PLACE.size - 60 * STANDS, -1)
-      const foot = PLACE.foot - 60 * (1 - GROUND)
-      expect(s.y + s.s / 2).toBeCloseTo(foot, 0)
-      expect(w.seen.at(-1)!.shore).toEqual({ x: 0, y: expect.closeTo(foot + (s.s * GROUND) / STANDS, 0), a: expect.closeTo(1, 2) })
+      const stood = front(w)
+      for (const [ground, songs] of [["none", null], ["covers", queue]] as const) {
+        w.drawn.length = 0
+        w.scene.setGround(ground)
+        w.scene.setShelf(songs && { length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! })
+        await w.run(3)
+        // tilted as above a list for as long as anything of it is seen
+        expect(w.drawn.filter((f) => (f.u.uPlain as number) < 0.99 && f.u.uNP > 0).every((f) => f.u.uNP === 1)).toBe(true)
+        expect(w.drawn.some((f) => (f.u.uPlain as number) > 0.2 && (f.u.uPlain as number) < 0.8)).toBe(true)
+        const fronts = w.drawn.flatMap((f) => (f.sprites.length ? [f.sprites.reduce((a, b) => (b.z < a.z ? b : a))] : []))
+        expect(fronts.every((s) => Math.hypot(s.x - stood.x, s.y - stood.y) < 2)).toBe(true)
+        expect(w.last().u.uNP).toBe(ground === "none" ? 0 : 1)
+        expect(w.seen.at(-1)!.shore.a).toBeCloseTo(ground === "none" ? 0 : 1, 1)
+      }
     })
 
     it("have no land under them on a page without them", async () => {

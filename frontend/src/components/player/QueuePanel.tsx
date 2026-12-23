@@ -8,7 +8,7 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect } from "react"
 import { useAddonStore } from "@/stores/addonStore"
 import { sourceName, sourceOf } from "@/lib/songSource"
 import { useServerStore } from "@/stores/serverStore"
@@ -154,7 +154,13 @@ function SortableQueueItem({
 
 /** A queue can hold the whole library: only the rows near the view are drawn. */
 function UpNextRows({ songs, keep, row }: { songs: Song[]; keep: number; row: (song: Song, i: number) => React.ReactNode }) {
-  const { start, before, after, items } = useListWindow({ count: songs.length, estimateSize: () => QUEUE_ROW, getItemKey: (i) => i, overscan: 6, keep })
+  // the rows in sight first, the ones just past them a frame later: all at once is one long frame
+  const [overscan, setOverscan] = useState(0)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setOverscan(6))
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  const { start, before, after, items } = useListWindow({ count: songs.length, estimateSize: () => QUEUE_ROW, getItemKey: (i) => i, overscan, keep })
   return (
     <div ref={start}>
       {/* a box, not a margin: a margin moves the start of the list itself, and the list then measures itself for ever */}

@@ -1,7 +1,7 @@
 import { playAllSongs } from "@/mix/play"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { isPlayable } from "@/stores/playerStore"
-import { useEffect, useState, useRef, lazy, Suspense, type ComponentType, type ReactNode } from "react"
+import { useEffect, useState, lazy, Suspense, type ComponentType, type ReactNode } from "react"
 import { useImportStore } from "@/stores/importStore"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -22,7 +22,8 @@ import { PlayerBar } from "@/components/layout/PlayerBar"
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary"
 import { Toaster } from "sonner"
 import { ToastClickDismiss } from "@/components/ui/ToastClickDismiss"
-import { AnimatePresence, motion } from "motion/react-sync"
+import { Page } from "@/components/layout/PageSwap"
+import { useShownView } from "@/components/layout/useShownView"
 import { WelcomeOverlay, dismissWelcome, isWelcomeDismissed } from "@/components/welcome/WelcomeOverlay"
 import { Cloud, HardDrive } from "lucide-react"
 import type { Song } from "@/types"
@@ -51,6 +52,9 @@ const FoldersView = page(() => import("@/components/folders/FoldersView").then(m
 const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
 const fetchViews = () => fetches.forEach((fetch) => void fetch().catch(() => {}))
+
+const keepScroll = (key: string, scroll: number) =>
+  useSongStore.setState((s) => ({ scrollPositions: { ...s.scrollPositions, [key]: scroll } }))
 
 /** One key per screen: each keeps its own scroll position. */
 const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
@@ -143,20 +147,9 @@ function App() {
   }, [songs.length, songsLoading])
 
   const scrollToTop = useSongStore((state) => state.scrollToTop)
-  const prevViewRef = useRef(view)
-
-  // Save the scroll position of the view being left, while it is still on screen; ViewFrame restores it
-  useEffect(() => {
-    const prevKey = viewKey(prevViewRef.current)
-    if (prevKey !== viewKey(view)) {
-      const el = document.querySelector("[data-scroll-main]") as HTMLElement | null
-      if (el) {
-        const positions = useSongStore.getState().scrollPositions
-        useSongStore.setState({ scrollPositions: { ...positions, [prevKey]: el.scrollTop } })
-      }
-    }
-    prevViewRef.current = view
-  }, [view])
+  // the page on screen follows the side bar once the old one has gone; how far it was scrolled is kept
+  const { shown, leaving } = useShownView(view, viewKey, keepScroll)
+  const scrollPositions = useSongStore((state) => state.scrollPositions)
 
   // Same-nav click: scroll to top
   useEffect(() => {
@@ -212,7 +205,7 @@ function App() {
     }
 
     let content: ReactNode
-    if (view.kind === "all-songs") {
+    if (shown.kind === "all-songs") {
       // Server-backed source filter — songs already filtered by API
       content = (
         <div className="pb-4">
@@ -220,6 +213,7 @@ function App() {
             title="All Songs"
             {...listHeader}
             shelf={{ songs, onPlay: handlePlaySong }}
+            pending={songsLoading}
             shuffleLabel="Shuffle all songs"
             search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
           />
@@ -262,10 +256,10 @@ function App() {
           </div>
         </div>
       )
-    } else if (view.kind === "recently-added") {
+    } else if (shown.kind === "recently-added") {
       content = (
         <div className="pb-4">
-          <ViewHeader title="Recently Added" {...listHeader} shelf={{ songs, onPlay: handlePlaySong }} />
+          <ViewHeader title="Recently Added" {...listHeader} shelf={{ songs, onPlay: handlePlaySong }} pending={songsLoading} />
           <div className="px-4">
             <SongTable
               songs={songs}
@@ -279,38 +273,28 @@ function App() {
           </div>
         </div>
       )
-    } else if (view.kind === "history") {
+    } else if (shown.kind === "history") {
       content = <HistoryView />
-    } else if (view.kind === "filter") {
+    } else if (shown.kind === "filter") {
       content = <MixScreen />
-    } else if (view.kind === "playlist") {
-      content = <PlaylistDetail key={view.playlistId} playlistId={view.playlistId} />
-    } else if (view.kind === "smart-playlist") {
-      content = <SmartPlaylistView key={view.playlistId} playlistId={view.playlistId} />
-    } else if (view.kind === "folders") {
+    } else if (shown.kind === "playlist") {
+      content = <PlaylistDetail key={shown.playlistId} playlistId={shown.playlistId} />
+    } else if (shown.kind === "smart-playlist") {
+      content = <SmartPlaylistView key={shown.playlistId} playlistId={shown.playlistId} />
+    } else if (shown.kind === "folders") {
       content = <FoldersView />
-    } else if (view.kind === "albums") {
+    } else if (shown.kind === "albums") {
       content = <AlbumsView />
     } else {
       content = <SettingsView />
     }
 
     return (
-      <AnimatePresence mode="wait">
-        <Suspense fallback={
-          <div className="h-64" />
-        }>
-          <motion.div
-            key={viewKey(view)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-          >
-            <ViewFrame viewKey={viewKey(view)}>{content}</ViewFrame>
-          </motion.div>
-        </Suspense>
-      </AnimatePresence>
+      <Suspense fallback={<div className="h-64" />}>
+        <Page key={viewKey(shown)} leaving={leaving} scroll={scrollPositions[viewKey(shown)]}>
+          {content}
+        </Page>
+      </Suspense>
     )
   }
 
@@ -362,21 +346,6 @@ function App() {
       />
     </>
   )
-}
-
-/** Puts a view back where it was left, once it has been drawn: all views share one scroller. */
-function ViewFrame({ viewKey, children }: { viewKey: string; children: ReactNode }) {
-  useEffect(() => {
-    // two frames: a long list takes its height on the second
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        const el = document.querySelector("[data-scroll-main]")
-        if (el) el.scrollTop = useSongStore.getState().scrollPositions[viewKey] ?? 0
-      })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [viewKey])
-  return children
 }
 
 // ── Source filter chip (All Songs view) ──────────────────────────────────

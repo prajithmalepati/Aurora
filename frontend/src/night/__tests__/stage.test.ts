@@ -14,6 +14,7 @@ function world() {
     songs: [] as [SceneSong[], number][],
     levels: [] as number[],
     lifts: [] as boolean[],
+    ground: [] as string[],
   }
   const scene: StageScene = {
     gpu: true,
@@ -29,10 +30,10 @@ function world() {
     setPanel: () => {},
     setPointer: () => {},
     setPress: () => {},
-    setShelf: () => {},
+    setShelf: (songs) => void calls.ground.push(songs ? "songs" : "no songs"),
+    setGround: (ground) => void calls.ground.push(ground),
     setShelfPlace: () => {},
     setTitleTop: () => {},
-    setShelfScroll: () => {},
     turnShelf: () => {},
     setAside: () => {},
     setMode: () => {},
@@ -148,6 +149,67 @@ describe("Stage", () => {
     // a late listener is given the last frame, so that a still page is right
     w.stage.onFrame((f) => seen.push(f))
     expect(seen).toHaveLength(2)
+  })
+
+  const shelf = { length: 1, id: () => 1, cover: () => ({ id: "c", thumbUrl: null, heroUrl: null, letter: "c", hue: 1 }) }
+
+  it("drops the ground with the press that asks for a page without it", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setShelf(shelf)
+    w.calls.ground.length = 0
+    w.stage.expect("none")
+    expect(w.calls.ground).toEqual(["none", "no songs"])
+  })
+
+  it("keeps the covers from one page that has them to the next", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setShelf(shelf)
+    w.calls.ground.length = 0
+    w.stage.expect("covers")
+    w.stage.setShelf(null)
+    expect(w.calls.ground).toEqual(["covers"])
+    w.stage.setShelf(shelf)
+    expect(w.calls.ground.at(-1)).toBe("songs")
+  })
+
+  it("lets covers go to a wall at once, and does not let a wall that was there take them back", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setShelf(shelf)
+    w.stage.setWall([], [], 80)
+    expect(w.calls.ground.slice(-1)).toEqual(["wall"])
+    w.stage.setShelf(null)
+    expect(w.calls.ground.at(-1)).toBe("no songs")
+    w.stage.expect("covers")
+    w.calls.ground.length = 0
+    w.stage.setWall([], [], 90)
+    expect(w.calls.ground).toEqual([])
+  })
+
+  it("takes a wall's covers away with the press for a page without any, and keeps them away", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    const boxes = [{ id: "w", x: 0, y: 0, size: 10 }]
+    w.stage.setWall([], boxes, 80)
+    w.stage.expect("none")
+    expect(w.calls.boxes.at(-1)).toEqual([])
+    // measured once more while the page is on its way out
+    w.stage.setWall([], boxes, 80)
+    expect(w.calls.boxes.at(-1)).toEqual([])
+    // taken back before the page has gone
+    w.stage.expect("wall")
+    expect(w.calls.boxes.at(-1)).toEqual(boxes)
+  })
+
+  it("lets go of songs that came for a page already on its way out to one without covers", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.expect("none")
+    w.stage.setShelf(shelf)
+    w.stage.setShelf(null)
+    expect(w.calls.ground.slice(-2)).toEqual(["none", "no songs"])
   })
 
   it("holds the wall's covers and the queue's nearest, never more than 600", () => {

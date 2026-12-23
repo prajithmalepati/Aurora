@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode, header};
 use common::*;
 use serde_json::json;
 use wiremock::matchers::{path, query_param};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
 async fn resolve_hands_out_the_sidecar_address_only() {
@@ -149,6 +149,49 @@ async fn lyrics_come_from_the_song_s_server_and_are_cached() {
         .execute_batch("INSERT INTO songs (id, title, artist, source, external_id, created_at, updated_at) VALUES (2, 't', 'a', 'addon:x', 'r1', 'x', 'x')")
         .unwrap();
     assert_eq!(get(&f.app, "/api/songs/2/lyrics").await.json()["data"]["source"], json!(null));
+}
+
+async fn server_words(f: &Fixture, synced: bool) {
+    Mock::given(path("/rest/getLyricsBySongId"))
+        .respond_with(ok(json!({"lyricsList": {"structuredLyrics": [
+            {"lang": "eng", "synced": synced, "line": [{"start": 1000, "value": "theirs"}]}]}})))
+        .mount(&f.server)
+        .await;
+}
+
+/// One test for everything that asks LRCLIB: its address is process-global.
+#[tokio::test]
+async fn a_server_s_words_keep_their_place_among_the_others() {
+    let lrclib = MockServer::start().await;
+    unsafe { std::env::set_var("AURORA_LRCLIB_URL", lrclib.uri()) };
+    let lyrics = async |f: &Fixture, query: &str| get(&f.app, &format!("/api/songs/1/lyrics{query}")).await.json()["data"].clone();
+
+    // words without times stay when the server stops answering
+    let f = fixture().await;
+    server_words(&f, false).await;
+    assert_eq!(lyrics(&f, "").await["plain"], "theirs");
+    f.server.reset().await;
+    let kept = lyrics(&f, "").await;
+    assert_eq!((&kept["source"], &kept["plain"]), (&json!("server"), &json!("theirs")));
+    // and when LRCLIB has none either
+    let none = lyrics(&f, "?online=1").await;
+    assert_eq!(none["plain"], "theirs");
+
+    // LRCLIB's timed words stand above the server's untimed ones
+    let f = fixture().await;
+    server_words(&f, false).await;
+    Mock::given(path("/api/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"syncedLyrics": "[00:01.00] timed"})))
+        .mount(&lrclib)
+        .await;
+    assert_eq!(lyrics(&f, "?online=1").await["source"], "lrclib");
+
+    // nothing is remembered while the server is unheard
+    lrclib.reset().await;
+    let f = fixture().await;
+    assert_eq!(lyrics(&f, "?online=1").await["source"], json!(null));
+    server_words(&f, true).await;
+    assert_eq!(lyrics(&f, "?online=1").await["source"], "server");
 }
 
 #[tokio::test]

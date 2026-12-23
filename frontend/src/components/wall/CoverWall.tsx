@@ -8,6 +8,7 @@ import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { CoverSong } from "@/night/covers"
 import type { Box } from "@/night/layout"
+import { useMakeWay } from "@/components/layout/useMakeWay"
 import { useStage } from "@/night/stage"
 import { useSongStore } from "@/stores/songStore"
 import { SPACE, useCoverWall, type LayOut, type Memory, type WallOf } from "./useCoverWall"
@@ -183,6 +184,9 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
   const flat = useStage((s) => s.flat)
   const { view, head, frame, layout, held, onScroll, reveal } = useCoverWall(wall, layOut, memory)
   const [focused, setFocused] = useState(0)
+  const [rises] = useState(() => stage.groundInSight)
+  // Mix's head has its buttons in three rows; a head without buttons has none of these
+  useMakeWay(head, [header], ".mix-top, .mix-acts, .mix-filter, .mix-order")
   const wanted = useRef<number | null>(null)
   const scrollToTop = useSongStore((s) => s.scrollToTop)
   const seenTop = useRef(scrollToTop)
@@ -326,7 +330,7 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
       <Tip ref={tip} />
     </div>
     {named && wall && layout && frame && (
-      <div className="wall-names" style={{ top: frame.head }} aria-hidden="true">
+      <div className="wall-names" data-rises={rises || undefined} style={{ top: frame.head }} aria-hidden="true">
         <div ref={names} style={{ top: -frame.head, transform: `translateY(${-memory.read()}px)` }}>
           <Names wall={wall} boxes={layout.boxes} held={held} label={label} />
         </div>

@@ -190,7 +190,8 @@ async fn online_404_cached_negative_for_seven_days() {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["data"]["source"], Value::Null);
     }
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    // one /api/get and, finding nothing, one /api/search
+    assert_eq!(asked(&server).await, ["/api/get", "/api/search"]);
     {
         let conn = f.state.conn.lock().await;
         let c = aurora_core::db::lyrics::get_cached(&conn, 1).unwrap().unwrap();
@@ -200,7 +201,7 @@ async fn online_404_cached_negative_for_seven_days() {
     }
     // file mtime is "now", newer than the aged fetched_at, so the row is stale either way
     let _ = get(&f.app, "/api/songs/1/lyrics?online=1").await;
-    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    assert_eq!(asked(&server).await.len(), 4);
     drop(server);
 }
 
@@ -266,4 +267,163 @@ async fn song_without_file_path_is_ok_offline_and_online_hits_lrclib_once() {
     assert_eq!(v["data"]["source"], "lrclib");
     assert_eq!(v["data"]["plain"], "la la");
     drop(server);
+}
+
+// Every line below is made up for these tests.
+const TIMED: &str = "[00:01.00]paper boats\n[00:02.00]go by";
+
+async fn lrclib() -> MockServer {
+    let server = MockServer::start().await;
+    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    server
+}
+
+async fn answers(server: &MockServer, at: &str, body: Value) {
+    Mock::given(method("GET"))
+        .and(path(at))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+fn hit(title: &str, artist: &str, duration: f64, synced: &str) -> Value {
+    serde_json::json!({ "trackName": title, "artistName": artist, "duration": duration,
+        "plainLyrics": "their words", "syncedLyrics": synced })
+}
+
+async fn asked(server: &MockServer) -> Vec<String> {
+    server.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect()
+}
+
+/// Make the stored answer `days` old, and the files older still.
+async fn age(f: &Fixture, days: i64) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+    for name in ["song.mp3", "song.lrc"] {
+        if let Ok(file) = std::fs::File::options().write(true).open(f.dir.path().join(name)) {
+            file.set_modified(then).unwrap();
+        }
+    }
+    let conn = f.state.conn.lock().await;
+    conn.execute("UPDATE lyrics_cache SET fetched_at = fetched_at - ?1", [days * 24 * 3600]).unwrap();
+}
+
+fn with_own_words() -> Fixture {
+    let f = fixture();
+    std::fs::write(f.dir.path().join("song.lrc"), "my own words").unwrap();
+    f
+}
+
+const URI: &str = "/api/songs/1/lyrics";
+const ONLINE: &str = "/api/songs/1/lyrics?online=1";
+
+#[tokio::test]
+async fn timed_words_from_lrclib_stand_above_own_words_without_times() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "syncedLyrics": TIMED })).await;
+    let f = with_own_words();
+    let (_, v) = get(&f.app, URI).await;
+    assert_eq!(v["data"]["plain"], "my own words");
+    assert_eq!(asked(&server).await, Vec::<String>::new());
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    assert_eq!(v["data"]["synced"][0]["line"], "paper boats");
+    // the lookup off again: the words of the user's own file, and nothing is sent
+    let (_, v) = get(&f.app, URI).await;
+    assert_eq!(v["data"]["source"], "lrc_file");
+    assert_eq!(v["data"]["plain"], "my own words");
+    // and on again: what was fetched is still there
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    assert_eq!(asked(&server).await, ["/api/get"]);
+    assert_eq!(std::fs::read_to_string(f.dir.path().join("song.lrc")).unwrap(), "my own words");
+}
+
+#[tokio::test]
+async fn fetched_words_are_still_shown_with_the_lookup_off() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "syncedLyrics": TIMED })).await;
+    let f = fixture();
+    get(&f.app, ONLINE).await;
+    let (_, v) = get(&f.app, URI).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    assert_eq!(v["data"]["synced"][1]["line"], "go by");
+    assert_eq!(asked(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn search_takes_only_this_song_within_two_seconds() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    let line = |s: &str| format!("[00:01.00]{s}");
+    answers(&server, "/api/search", serde_json::json!([
+        hit("My Title", "My Artist", 202.5, &line("too long")),
+        hit("My Title", "My Artist", 198.3, &line("too short")),
+        hit("My Title (Remix)", "My Artist", 200.4, &line("another title")),
+        hit("My Title", "Another Artist", 200.4, &line("another artist")),
+        hit("My Title", "My Artist", 200.4, ""),
+        hit("My Title", "My Artist", 202.0, &line("near enough")),
+        hit("my title!", "MY ARTIST", 201.0, &line("nearest")),
+    ]))
+    .await;
+    let f = fixture();
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["source"], "lrclib");
+    assert_eq!(v["data"]["synced"][0]["line"], "nearest");
+    assert_eq!(asked(&server).await, ["/api/get", "/api/search"]);
+    let reqs = server.received_requests().await.unwrap();
+    let sent: Vec<String> = reqs[1].url.query_pairs().map(|(k, _)| k.into_owned()).collect();
+    assert_eq!(sent, ["artist_name", "track_name"]);
+}
+
+#[tokio::test]
+async fn words_without_times_are_asked_about_once_and_again_later() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "plainLyrics": "their words" })).await;
+    answers(&server, "/api/search", serde_json::json!([])).await;
+    let f = with_own_words();
+    for uri in [ONLINE, ONLINE, URI, ONLINE] {
+        let (_, v) = get(&f.app, uri).await;
+        assert_eq!(v["data"]["source"], "lrc_file", "own words stand above LRCLIB's");
+        assert_eq!(v["data"]["plain"], "my own words");
+        assert_eq!(v["data"]["synced"], Value::Null);
+    }
+    assert_eq!(asked(&server).await, ["/api/get", "/api/search"]);
+    age(&f, 8).await;
+    get(&f.app, URI).await;
+    assert_eq!(asked(&server).await.len(), 2, "lookup off sends nothing, however old the answer");
+    get(&f.app, ONLINE).await;
+    assert_eq!(asked(&server).await.len(), 4);
+}
+
+#[tokio::test]
+async fn lrclibs_words_without_times_where_the_files_hold_none() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "plainLyrics": "their words" })).await;
+    answers(&server, "/api/search", serde_json::json!([])).await;
+    let f = fixture();
+    for _ in 0..2 {
+        let (_, v) = get(&f.app, ONLINE).await;
+        assert_eq!(v["data"]["source"], "lrclib");
+        assert_eq!(v["data"]["plain"], "their words");
+    }
+    assert_eq!(asked(&server).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_lookup_that_fails_is_said_and_not_remembered() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "plainLyrics": "their words" })).await;
+    Mock::given(path("/api/search")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+    let f = with_own_words();
+    for _ in 0..2 {
+        let (_, v) = get(&f.app, ONLINE).await;
+        assert_eq!(v["data"]["failed"], true);
+        assert_eq!(v["data"]["plain"], "my own words");
+    }
+    assert_eq!(asked(&server).await.len(), 4);
 }

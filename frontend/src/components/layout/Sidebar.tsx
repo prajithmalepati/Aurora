@@ -21,12 +21,13 @@ import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialo
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
 import { ImportStatus } from "@/components/scanner/ImportStatus"
+import { entry, scrollToShow } from "./sidebarEntry"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History } from "lucide-react"
 
 interface SidebarProps {
@@ -74,6 +75,16 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
     }
     return currentView.kind === view.kind
   }
+  const addonShown = currentView.kind === "all-songs" && enabledAddons.some((a) => sourceFilter === `addon:${a.id}`)
+
+  // a playlist or tag chosen out of sight is brought into it, without moving anything but this list
+  const lists = useRef<HTMLDivElement>(null)
+  const chosen = "playlistId" in currentView ? `${currentView.kind}:${currentView.playlistId}` : currentView.kind
+  useEffect(() => {
+    const box = lists.current
+    const item = box?.querySelector('[aria-current="page"]')
+    if (box && item) box.scrollTop += scrollToShow(box.getBoundingClientRect(), item.getBoundingClientRect())
+  }, [chosen, filterQuery, playlistsLoading, smartListReady, tagsLoading])
 
   return (
     <>
@@ -92,7 +103,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <NavItem
             icon={<Library className="h-4 w-4" strokeWidth={1.5} />}
             label="All Songs"
-            active={isActive({ kind: "all-songs" })}
+            active={isActive({ kind: "all-songs" }) && !addonShown}
             onClick={() => onViewChange({ kind: "all-songs" })}
           />
           <NavItem
@@ -152,7 +163,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         )}
 
         {/* Scrollable middle: Playlists + Tags */}
-        <div className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
+        <div ref={lists} className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
           <div>
           <SectionHead label="Playlists" count={playlists.length} className="px-6">
             <button
@@ -298,14 +309,6 @@ function SectionHead({ label, count, className, children }: {
   )
 }
 
-/** An entry of the sidebar: the chosen one is white and bold, and its icon is lit. */
-const entry = (active: boolean) =>
-  `w-full flex items-center gap-3 px-3 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
-    active
-      ? "font-[620] text-[var(--text)] [&>svg]:text-[var(--night-lit)]"
-      : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
-  }`
-
 interface NavItemProps {
   icon: React.ReactNode
   label: string
@@ -315,7 +318,7 @@ interface NavItemProps {
 
 function NavItem({ icon, label, active, onClick }: NavItemProps) {
   return (
-    <button onClick={onClick} className={`h-9 ${entry(active)}`}>
+    <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
       {icon}
       <span className="truncate">{label}</span>
     </button>
@@ -332,7 +335,7 @@ interface FooterActionProps {
 
 function FooterAction({ icon, label, active = false, onClick, suffix }: FooterActionProps) {
   return (
-    <button onClick={onClick} className={`h-9 ${entry(active)}`}>
+    <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
       {icon}
       <span>{label}</span>
       {suffix && <span className="ml-auto">{suffix}</span>}
@@ -350,8 +353,8 @@ interface TagSidebarItemProps {
 function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItemProps) {
   return (
     <div className="has-more relative" {...menuProps(() => tagTarget(name))}>
-      <button onClick={onClick} className={`h-8 ${entry(active)}`}>
-        <span className="h-1 w-1 flex-shrink-0 rounded-full bg-[var(--text-3)]" aria-hidden="true" />
+      <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-8 gap-3 ${entry(active)}`}>
+        <span className={`h-1 w-1 flex-shrink-0 rounded-full ${active ? "bg-[var(--night-lit)]" : "bg-[var(--text-3)]"}`} aria-hidden="true" />
         <span className="flex-1 min-w-0 truncate">{name}</span>
         <span className={`more-under text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
       </button>

@@ -4,8 +4,11 @@
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  /* after the covers have come up from the ground */
-  animation: album-words 0.25s 0.72s ease-out backwards;
+  animation: album-words 0.2s 0.15s ease-out backwards;
+}
+/* once the covers have come up from the ground */
+.wall-names[data-rises] {
+  animation-delay: 0.5s;
 }
 .wall-names > div {
   position: absolute;

@@ -1,6 +1,5 @@
-/* The room that covers take above a page's list, and that stays, smaller, when the list is scrolled. The scene draws the
-   covers; here they can be pressed, and the scene hears where the room is, how far the page has been scrolled over it,
-   and which row is pointed at. */
+/* The room that covers take above a page's list, and that stays there when the list is scrolled. The scene draws the
+   covers; here they can be pressed, and the scene hears where the room is and which row is pointed at. */
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
 import { menuProps } from "@/components/menu/menuProps"
@@ -42,22 +41,20 @@ export function ShelfRoom(props: RoomProps) {
     const element = room.current!
     const scroller = element.closest<HTMLElement>("[data-scroll-main]")!
     const root = document.documentElement
-    // the room sticks with its top above the window: this far the page scrolls before the room is as small as it gets
-    let stretch = 0
     let tall = 0
+    // rows are about to reach the room, or the head where there is none: from here the canvas lies over them
     const roll = () => {
-      stage.setShelfScroll(Math.min(scroller.scrollTop, stretch))
-      // rows are about to reach the room: from here the canvas lies over them
-      root.toggleAttribute("data-stage-stuck", tall > 0 && scroller.scrollTop >= stretch)
+      root.toggleAttribute("data-stage-stuck", tall > 0 && scroller.scrollTop > 0)
       root.toggleAttribute("data-under", tall === 0 && scroller.scrollTop > 0)
     }
     const measure = () => {
       tall = element.offsetHeight
-      stretch = Math.max(0, -parseFloat(getComputedStyle(element).top) || 0)
       const box = element.getBoundingClientRect()
-      // where its lower edge is before any scrolling
-      const bottom = box.bottom + Math.min(scroller.scrollTop, stretch)
-      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: scroller.getBoundingClientRect().x })
+      const view = scroller.getBoundingClientRect()
+      // the room is the first thing in its scroller and stays at its top: not from its own box, which a page that is
+      // still rising would put elsewhere
+      const bottom = view.top + parseFloat(getComputedStyle(scroller).paddingTop || "0") + tall
+      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
       roll()
     }
@@ -85,7 +82,6 @@ export function ShelfRoom(props: RoomProps) {
       scroller.removeEventListener("focusin", point)
       scroller.removeEventListener("pointerleave", leave)
       for (const name of ["data-shelf", "data-stage", "data-stage-stuck", "data-under"]) root.removeAttribute(name)
-      stage.setShelfScroll(0)
     }
   }, [])
 

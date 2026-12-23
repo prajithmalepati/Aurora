@@ -6,6 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// Source value for a cached "nothing found online" result.
 pub const SOURCE_NONE: &str = "none";
 
+/// `synced` of words without times when LRCLIB was asked and had none with times.
+/// NULL means it has not been asked.
+pub const NONE_TIMED: &str = "[]";
+
 /// How long a negative online result suppresses further lookups.
 pub const NEGATIVE_TTL_SECS: i64 = 7 * 24 * 3600;
 
