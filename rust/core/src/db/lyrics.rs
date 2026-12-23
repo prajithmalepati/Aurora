@@ -25,12 +25,14 @@ pub struct SongLookup {
     pub album: Option<String>,
     pub duration: Option<f64>,
     pub file_path: Option<String>,
+    pub source: Option<String>,
+    pub external_id: Option<String>,
 }
 
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
     Ok(conn
         .query_row(
-            "SELECT title, artist, album, duration, file_path FROM songs WHERE id = ?1",
+            "SELECT title, artist, album, duration, file_path, source, external_id FROM songs WHERE id = ?1",
             params![song_id],
             |r| {
                 Ok(SongLookup {
@@ -39,6 +41,8 @@ pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>
                     album: r.get(2)?,
                     duration: r.get(3)?,
                     file_path: r.get(4)?,
+                    source: r.get(5)?,
+                    external_id: r.get(6)?,
                 })
             },
         )

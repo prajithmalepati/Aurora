@@ -178,6 +178,9 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
         } else if let Some(addon_id) = src.strip_prefix("addon:") {
             conditions.push("s.source = ?".to_string());
             params.push(Box::new(format!("addon:{}", addon_id)));
+        } else if src.starts_with("server:") {
+            conditions.push("s.source = ?".to_string());
+            params.push(Box::new(src.to_string()));
         }
     }
 
@@ -221,7 +224,7 @@ pub fn list_song_ids(
 ///
 /// `source` filter values:
 /// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
-/// - `"addon:<id>"` => exact source match
+/// - `"addon:<id>"`, `"server:<id>"` => exact source match
 /// - `None` => no source filter (all songs)
 pub fn list_songs(
     conn: &Connection,

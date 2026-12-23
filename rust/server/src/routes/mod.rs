@@ -10,6 +10,7 @@ pub(crate) mod lyrics;
 mod playlists;
 pub mod scanner;
 pub(crate) mod scrobble;
+pub(crate) mod servers;
 mod smart_playlists;
 mod songs;
 pub(crate) mod tag_io;

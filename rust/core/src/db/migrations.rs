@@ -145,6 +145,18 @@ CREATE TABLE IF NOT EXISTS aurora_ext (
     UNIQUE(song_id)
 );
 
+CREATE TABLE IF NOT EXISTS servers (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT    NOT NULL,
+    name         TEXT    NOT NULL,
+    base_url     TEXT    NOT NULL,
+    username     TEXT    NOT NULL,
+    added_at     TEXT    NOT NULL,
+    last_sync_at TEXT,
+    last_error   TEXT,
+    UNIQUE(base_url, username)
+);
+
 CREATE TABLE IF NOT EXISTS smart_playlist_definitions (
     playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
     query       TEXT NOT NULL,
@@ -291,6 +303,24 @@ const MIGRATIONS: &[Migration] = &[
         stmts: &[
             "ALTER TABLE playlists ADD COLUMN folder_path TEXT",
             "ALTER TABLE watched_folders ADD COLUMN folder_playlists INTEGER NOT NULL DEFAULT 0",
+        ],
+    },
+    // Version 8: the user's own music servers.
+    Migration {
+        version: 8,
+        stmts: &[
+            "CREATE TABLE IF NOT EXISTS servers (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind         TEXT    NOT NULL,
+                name         TEXT    NOT NULL,
+                base_url     TEXT    NOT NULL,
+                username     TEXT    NOT NULL,
+                added_at     TEXT    NOT NULL,
+                last_sync_at TEXT,
+                last_error   TEXT,
+                UNIQUE(base_url, username)
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_songs_source_external ON songs(source, external_id)",
         ],
     },
 ];
@@ -845,7 +875,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 7);
+        assert_eq!(CURRENT_VERSION, 8);
     }
 
     #[test]
@@ -997,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v6_library_is_backed_up_and_upgraded_to_v7_with_everything_in_it() {
+    fn a_v6_library_is_backed_up_and_upgraded_to_v8_with_everything_in_it() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v6_file(tmp.path());
         let old = tmp.path().join("copy-of-v6.db");
@@ -1006,7 +1036,8 @@ mod tests {
 
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
-            assert_eq!(user_version(&conn), 7);
+            assert_eq!(user_version(&conn), 8);
+            assert!(table_exists(&conn, "servers"));
             assert_eq!(dump(&conn, &old), dump(&old, &old));
             assert!(column_exists(&conn, "playlists", "folder_path"));
             let flag: i64 = conn
@@ -1021,16 +1052,96 @@ mod tests {
         assert_eq!(dump(&backup, &old), dump(&old, &old));
         assert!(!crate::db::pre_v6_backup_path(&db_path).exists());
         assert!(!tmp.path().join("aurora.db.pre-v7.2.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v8.bak").exists());
+    }
+
+    /// A v2.1 library: folder playlists and watched folders in use.
+    fn v7_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v6_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 7).unwrap();
+        conn.execute_batch(
+            "INSERT INTO watched_folders (folder_path, folder_playlists) VALUES ('/more', 1);
+             INSERT INTO playlists (name, folder_path, created_at, updated_at)
+               VALUES ('more', '/more', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (2, 1, 0, 'x');",
+        )
+        .unwrap();
+        assert_eq!(user_version(&conn), 7);
+        assert!(!table_exists(&conn, "servers"));
+        db_path
     }
 
     #[test]
-    fn a_v5_library_goes_to_v7_with_the_one_backup() {
+    fn a_v7_library_is_backed_up_and_upgraded_to_v8_with_everything_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v7_file(tmp.path());
+        let old = tmp.path().join("copy-of-v7.db");
+        std::fs::copy(&db_path, &old).unwrap();
+        let old = Connection::open(&old).unwrap();
+
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), 8);
+            assert!(table_exists(&conn, "servers"));
+            assert_eq!(dump(&conn, &old), dump(&old, &old));
+        }
+
+        let backup = Connection::open(tmp.path().join("aurora.db.pre-v8.bak")).unwrap();
+        assert_eq!(user_version(&backup), 7);
+        assert!(!table_exists(&backup, "servers"), "written before the step to 8");
+        assert_eq!(dump(&backup, &old), dump(&old, &old));
+        assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v8.2.bak").exists());
+    }
+
+    #[test]
+    fn a_v5_library_goes_to_v8_with_the_one_backup() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v5_file(tmp.path());
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 7);
+        assert_eq!(user_version(&conn), 8);
         assert_good_v5_backup(&crate::db::pre_v6_backup_path(&db_path));
         assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v8.bak").exists());
+    }
+
+    #[test]
+    fn a_fresh_database_is_v8_and_takes_no_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fresh = tmp.path().join("aurora.db");
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&fresh).unwrap();
+            assert_eq!(user_version(&conn), 8);
+        }
+        assert!(!dir_names(tmp.path()).iter().any(|n| n.ends_with(".bak")));
+    }
+
+    #[test]
+    fn test_v8_adds_the_servers_table_and_never_reuses_an_id() {
+        let conn = crate::db::open_memory().unwrap();
+        assert_eq!(user_version(&conn), 8);
+        assert!(table_exists(&conn, "servers"));
+        assert!(index_exists(&conn, "idx_songs_source_external"));
+        let add = "INSERT INTO servers (kind, name, base_url, username, added_at) \
+                   VALUES ('subsonic', 'n', 'http://h', 'u', 'x')";
+        conn.execute_batch(add).unwrap();
+        conn.execute_batch("DELETE FROM servers").unwrap();
+        conn.execute_batch(add).unwrap();
+        let id: i64 = conn.query_row("SELECT id FROM servers", [], |r| r.get(0)).unwrap();
+        assert_eq!(id, 2);
+    }
+
+    #[test]
+    fn test_no_v8_without_its_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let short = v7_file(tmp.path());
+        let long = tmp.path().join(format!("{}.db", "a".repeat(240)));
+        std::fs::rename(short, &long).unwrap();
+        assert!(crate::db::open_and_migrate(&long).is_err());
+        let conn = Connection::open(&long).unwrap();
+        assert_eq!(user_version(&conn), 7);
+        assert!(!table_exists(&conn, "servers"));
     }
 
     #[test]
