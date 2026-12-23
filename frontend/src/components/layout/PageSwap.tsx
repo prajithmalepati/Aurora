@@ -39,8 +39,16 @@ export function Page({ leaving, scroll = 0, children }: { leaving: boolean; scro
       entered.current = true
       element.style.opacity = ""
       const still = prefersStill()
-      const from = { opacity: back ? seen : 0, transform: back || still ? "none" : "translateY(10px)" }
-      element.animate?.([from, { opacity: 1, transform: "none" }], { duration: still ? 120 : 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" })
+      // a wall does not rise: its covers are drawn behind the page and would not come along, and even a transform that
+      // ends at none would take its height away while it runs
+      const rises = !back && !still && !element.querySelector(":scope > .mix")
+      element.animate?.(
+        [
+          { opacity: back ? seen : 0, ...(rises && { transform: "translateY(10px)" }) },
+          { opacity: 1, ...(rises && { transform: "none" }) },
+        ],
+        { duration: still ? 120 : 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+      )
     }
     if (back) return come()
     const since = performance.now()
