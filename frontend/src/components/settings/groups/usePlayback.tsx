@@ -1,13 +1,11 @@
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
-import { CURVES, fadeAt } from "@/lib/fadeCurves"
+import { CURVES } from "@/lib/fadeCurves"
+import { Curves } from "../Curves"
 import { FadePicture } from "../FadePicture"
 import { differs, type Setting } from "../setting"
 
 const LENGTHS: [number, string][] = [[3, "Short"], [5, "Medium"], [8, "Long"], [12, "Very long"]]
-
-const line = (values: number[]) => values.map((v, i) => `${i ? "L" : "M"}${(i / (values.length - 1)) * 80} ${36 - v * 32}`).join("")
-const POINTS = Array.from({ length: 41 }, (_, i) => i / 40)
 
 export function usePlayback(): Setting[] {
   const s = useSettingsStore()
@@ -40,20 +38,7 @@ export function usePlayback(): Setting[] {
       id: "fade-shape", group: "playback", section: "From song to song", name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
       words: "crossfade curve linear equal power equalpower overlap lagged",
       ...differs(s.crossfadeCurve, "equalpower", s.setCrossfadeCurve),
-      below: (
-        <div role="radiogroup" aria-label="Shape of the fade" className="curves">
-          {CURVES.map(({ value, name }) => (
-            <label key={value}>
-              <input type="radio" name="fade-shape" checked={s.crossfadeCurve === value} onChange={() => s.setCrossfadeCurve(value)} />
-              <svg viewBox="0 0 80 40" aria-hidden="true">
-                <path d={line(POINTS.map((t) => fadeAt(value, t)[0]))} />
-                <path d={line(POINTS.map((t) => fadeAt(value, t)[1]))} />
-              </svg>
-              <span>{name}</span>
-            </label>
-          ))}
-        </div>
-      ),
+      below: <Curves name="fade-shape" value={s.crossfadeCurve} onChange={s.setCrossfadeCurve} />,
     },
     {
       id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",

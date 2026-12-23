@@ -13,14 +13,6 @@ import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,7 +23,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Input } from "@/components/ui/input"
 import { toast } from "@/lib/toast"
 import { Pencil, Trash2, Search, ArrowLeft, AlertTriangle, Download, Plus } from "lucide-react"
 
@@ -39,9 +30,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
-import { PlaylistImagePicker } from "@/components/playlists/PlaylistImagePicker"
+import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
+import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
-import { api, BASE_URL, dataUrlToBlob, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
+import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useMenu } from "@/components/menu/store"
@@ -77,12 +69,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const [openTrimId, setOpenTrimId] = useState<number | null>(null)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [editName, setEditName] = useState("")
-  const [editColor, setEditColor] = useState("")
-  const [editEmoji, setEditEmoji] = useState("")
-  const [editImageDataUrl, setEditImageDataUrl] = useState<string | null>(null)
-  const [editCrossfadeEnabled, setEditCrossfadeEnabled] = useState(false)
-  const [editCrossfadeDuration, setEditCrossfadeDuration] = useState(5)
   const [searchQuery, setSearchQuery] = useState("")
   const [addSongSearch, setAddSongSearch] = useState("")
   const [addSongOpen, setAddSongOpen] = useState(false)
@@ -207,79 +193,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const handleEdit = () => {
-    if (activePlaylist) {
-      setEditName(activePlaylist.name)
-      setEditColor(activePlaylist.color || "")
-      setEditEmoji(activePlaylist.emoji || "")
-      // Seed picker with the current server URL (displays as <img src>)
-      setEditImageDataUrl(activePlaylist.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null)
-      // Seed crossfade settings
-      setEditCrossfadeEnabled(
-        activePlaylist.crossfade_enabled !== null && activePlaylist.crossfade_enabled !== undefined
-          ? activePlaylist.crossfade_enabled === 1
-          : useSettingsStore.getState().crossfadeEnabled
-      )
-      setEditCrossfadeDuration(
-        activePlaylist.crossfade_duration_s ?? useSettingsStore.getState().crossfadeDuration
-      )
-      setEditDialogOpen(true)
-    }
-  }
-
-  const handleSaveEdit = async () => {
-    if (!activePlaylist) return
-    if (!editName.trim()) {
-      toast.error("Name is required")
-      return
-    }
-    try {
-      const playlistStore = usePlaylistStore.getState()
-
-      if (editImageDataUrl?.startsWith("data:")) {
-        // New file was picked — convert base64 preview to Blob and upload
-        const blob = dataUrlToBlob(editImageDataUrl)
-        const ext =
-          blob.type === "image/png" ? "png"
-          : blob.type === "image/gif" ? "gif"
-          : blob.type === "image/webp" ? "webp"
-          : "jpg"
-        const formData = new FormData()
-        formData.append("file", blob, `image.${ext}`)
-        const uploadRes = await api.upload<{ data: { image_url: string } }>(`/playlists/${activePlaylist.id}/image`, formData)
-        // Immediately update the store so the hero image refreshes without restart
-        const store = usePlaylistStore.getState()
-        if (store.activePlaylist?.id === activePlaylist.id) {
-          usePlaylistStore.setState({
-            activePlaylist: {
-              ...store.activePlaylist,
-              image_url: uploadRes.data.image_url,
-            },
-          })
-        }
-      } else if (editImageDataUrl === null && activePlaylist.image_url) {
-        // User removed the existing image
-        await api.delete(`/playlists/${activePlaylist.id}/image`)
-        // Immediately clear the image in the store
-        const store = usePlaylistStore.getState()
-        if (store.activePlaylist?.id === activePlaylist.id) {
-          usePlaylistStore.setState({
-            activePlaylist: { ...store.activePlaylist, image_url: null },
-          })
-        }
-      }
-
-      await playlistStore.updatePlaylist(activePlaylist.id, {
-        name: editName.trim(),
-        color: editColor.trim() || undefined,
-        emoji: editEmoji.trim(),
-        crossfade_enabled: editCrossfadeEnabled ? 1 : 0,
-        crossfade_duration_s: editCrossfadeEnabled ? editCrossfadeDuration : null,
-      })
-      setEditDialogOpen(false)
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to update playlist"
-      toast.error(message)
-    }
+    if (activePlaylist) setEditDialogOpen(true)
   }
 
   const visit = useMenu((s) => s.visit)
@@ -427,6 +341,14 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   )
 
   const playable = buildPlaylistQueue(sortedSongs)
+  const heroFallback = showArtGrid ? (
+    heroArtGrid
+  ) : (
+    // Paints its own ground: the tile behind it has none when an image was expected
+    <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
+      {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
+    </div>
+  )
 
   return (
     <div className="pb-4">
@@ -441,14 +363,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               alt=""
               className="w-full h-full object-cover"
               fallback={
-                showArtGrid ? (
-                  heroArtGrid
-                ) : (
-                  // Paints its own ground: the tile behind it has none when an image was expected
-                  <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
-                    {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
-                  </div>
-                )
+                heroFallback
               }
             />
           </div>
@@ -477,9 +392,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         }
         actions={
           <div className="head-crowd flex items-center gap-1">
-            {activePlaylist && (
-              <CrossfadeChip playlist={activePlaylist} />
-            )}
+            <FadeChip playlist={activePlaylist} onPress={handleEdit} />
             <Popover>
               <PopoverTrigger
                 title="Export playlist"
@@ -608,127 +521,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         />
       </div>
 
-      {/* Edit Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
-          <form onSubmit={(e) => { e.preventDefault(); handleSaveEdit(); }}>
-            <DialogHeader>
-              <DialogTitle>Edit playlist</DialogTitle>
-            </DialogHeader>
-
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <label htmlFor="playlist-name" className="dlg-label">Name</label>
-                <Input
-                  id="playlist-name"
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  autoFocus
-                />
-              </div>
-
-              <div className="space-y-2">
-                <span className="dlg-label">Cover</span>
-                <PlaylistImagePicker
-                  name={editName}
-                  imageDataUrl={editImageDataUrl}
-                  onImageChange={setEditImageDataUrl}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label htmlFor="playlist-color" className="dlg-label">Color (optional)</label>
-                <Input
-                  id="playlist-color"
-                  type="text"
-                  value={editColor}
-                  onChange={(e) => setEditColor(e.target.value)}
-                  placeholder="#5eead4"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label htmlFor="playlist-emoji" className="dlg-label">Emoji (optional)</label>
-                <div className="relative">
-                  <Input
-                    id="playlist-emoji"
-                    type="text"
-                    value={editEmoji}
-                    onChange={(e) => setEditEmoji(e.target.value)}
-                    placeholder="🎸"
-                    className="pr-20"
-                  />
-                  {editEmoji && (
-                    <button
-                      type="button"
-                      onClick={() => setEditEmoji("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[13px] font-medium text-[var(--text-3)] hover:text-[var(--danger)] px-2 py-1 rounded transition-colors duration-150"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Crossfade settings */}
-              <div className="space-y-3 pt-2 border-t border-[var(--hair)]">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="dlg-label">Crossfade</p>
-                    <p className="text-[13px] text-[var(--text-2)] mt-0.5">
-                      Blend songs during transitions
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={editCrossfadeEnabled}
-                    onClick={() => setEditCrossfadeEnabled(!editCrossfadeEnabled)}
-                    className="switch"
-                  />
-                </div>
-                <div
-                  className="transition-opacity duration-200"
-                  style={{ opacity: editCrossfadeEnabled ? 1 : 0.35, pointerEvents: editCrossfadeEnabled ? "auto" : "none" }}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[13px] text-[var(--text-2)]">Duration</span>
-                    <span className="text-[13px] tabular-nums text-[var(--text)]">{editCrossfadeDuration.toFixed(1)}s</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={editCrossfadeDuration}
-                    onChange={(e) => setEditCrossfadeDuration(Number(e.target.value))}
-                    className="range w-full"
-                    style={{ ["--pct" as string]: `${(editCrossfadeDuration / 10) * 100}%` }}
-                  />
-                  <div className="flex justify-between mt-1">
-                    <span className="text-[13px] text-[var(--text-3)]">0s</span>
-                    <span className="text-[13px] text-[var(--text-3)]">10s</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setEditDialogOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary">
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {editDialogOpen && (
+        <EditPlaylistDialog playlist={activePlaylist} fallback={heroFallback} onClose={() => setEditDialogOpen(false)} />
+      )}
 
       {/* Delete Confirmation */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -773,141 +568,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   )
 }
 
-
-
-
-// ── CrossfadeChip ──
-
-interface CrossfadeChipProps {
-  playlist: PlaylistDetailType
-}
-
-function CrossfadeChip({ playlist }: CrossfadeChipProps) {
-  const globalEnabled = useSettingsStore((s) => s.crossfadeEnabled)
-  const globalDuration = useSettingsStore((s) => s.crossfadeDuration)
-  const updatePlaylist = usePlaylistStore((s) => s.updatePlaylist)
-
-  const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<"inherit" | "on" | "off">(
-    playlist.crossfade_enabled === null || playlist.crossfade_enabled === undefined
-      ? "inherit"
-      : playlist.crossfade_enabled === 0
-      ? "off"
-      : "on"
-  )
-  const [duration, setDuration] = useState(playlist.crossfade_duration_s ?? globalDuration)
-  const [saving, setSaving] = useState(false)
-
-  // Sync local state when playlist data changes (e.g. after save + refetch)
-  useEffect(() => {
-    setMode(
-      playlist.crossfade_enabled === null || playlist.crossfade_enabled === undefined
-        ? "inherit"
-        : playlist.crossfade_enabled === 0
-        ? "off"
-        : "on"
-    )
-    setDuration(playlist.crossfade_duration_s ?? globalDuration)
-  }, [playlist.crossfade_enabled, playlist.crossfade_duration_s, globalDuration])
-
-  const resolvedDuration =
-    mode === "inherit" ? globalDuration : duration
-
-  function label() {
-    if (mode === "off") return "Gapless"
-    return `Crossfade ${resolvedDuration}s`
-  }
-
-  async function handleSave() {
-    setSaving(true)
-    try {
-      await updatePlaylist(playlist.id, {
-        crossfade_enabled: mode === "inherit" ? null : mode === "on" ? 1 : 0,
-        crossfade_duration_s: mode === "on" ? duration : null,
-      })
-      setOpen(false)
-    } catch {
-      toast.error("Failed to save crossfade settings")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const durPct = ((duration - 1) / 11) * 100
-
+/** How this playlist's songs follow each other; a press changes it. */
+function FadeChip({ playlist, onPress }: { playlist: PlaylistDetailType; onPress: () => void }) {
+  const enabled = useSettingsStore((s) => s.crossfadeEnabled)
+  const duration = useSettingsStore((s) => s.crossfadeDuration)
+  const curve = useSettingsStore((s) => s.crossfadeCurve)
+  const words = fadeWords(playlist, { enabled, duration, curve })
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        className="flex items-center gap-1.5 h-9 px-3 rounded-md text-[13px] text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.04] transition-[color,background-color] duration-150"
-        title="Crossfade settings"
-      >
-        <span>{label()}</span>
-      </PopoverTrigger>
-      <PopoverContent
-        className="w-64 p-4 space-y-4"
-        style={{
-          background: "var(--panel)",
-          border: "1px solid var(--hair)",
-        }}
-        align="end"
-      >
-        <p className="dlg-label">Crossfade</p>
-
-        <div className="space-y-1">
-          {(["inherit", "on", "off"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`w-full text-left px-3 py-2 rounded-md text-[13px] transition-colors duration-150 ${
-                mode === m
-                  ? "bg-[var(--night-lit)]/15 text-[var(--night-lit)]"
-                  : "text-[var(--text-2)] hover:bg-white/[0.04] hover:text-[var(--text)]"
-              }`}
-            >
-              {m === "inherit"
-                ? `Inherit global (${globalEnabled ? globalDuration + "s" : "off"})`
-                : m === "on"
-                ? "On"
-                : "Gapless (off)"}
-            </button>
-          ))}
-        </div>
-
-        {mode === "on" && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] text-[var(--text-2)]">Duration</span>
-              <span className="text-[13px] tabular-nums text-[var(--text)]">{duration}s</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={12}
-              step={1}
-              value={duration}
-              onChange={(e) => setDuration(Number(e.target.value))}
-              className="range w-full"
-              style={{ ["--pct" as string]: `${durPct}%` }}
-            />
-          </div>
-        )}
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            onClick={() => setOpen(false)}
-            className="text-[13px] px-3 py-1.5 rounded text-[var(--text-2)] hover:text-[var(--text)] transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="text-[13px] px-3 py-1.5 rounded bg-[var(--night-lit)] text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
-          >
-            Save
-          </button>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <button type="button" className="btn-quiet btn-sm" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
+      {words}
+    </button>
   )
 }
