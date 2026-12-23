@@ -305,9 +305,6 @@
   .mix-mid h1 {
     font-size: 29px;
   }
-  .mix-search {
-    width: 230px;
-  }
 }
 /* in a window under 1280 count and order have their own line, filters or not */
 @container mix (max-width: 1039px) {
