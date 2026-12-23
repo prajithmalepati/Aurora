@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -477,7 +476,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             : undefined
         }
         actions={
-          <div className="flex items-center gap-1">
+          <div className="head-crowd flex items-center gap-1">
             {activePlaylist && (
               <CrossfadeChip playlist={activePlaylist} />
             )}
@@ -568,7 +567,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               onClick={() => setDeleteDialogOpen(true)}
               title="Delete playlist"
               aria-label="Delete playlist"
-              className="btn-quiet btn-icon"
+              className="btn-quiet btn-icon head-spare"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -589,6 +588,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           error={null}
           disableInfiniteScroll
           showSort
+          {...(activePlaylist.songs.length
+            ? { nothing: { kind: "search", query: searchQuery } as const, onNothing: () => setSearchQuery("") }
+            : { nothing: { kind: "playlist" } as const, onNothing: () => setAddSongOpen(true) })}
           sortField={sortField}
           sortOrder={sortOrder}
           onSortChange={handlePlaylistSort}
@@ -611,15 +613,23 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         <DialogContent>
           <form onSubmit={(e) => { e.preventDefault(); handleSaveEdit(); }}>
             <DialogHeader>
-              <DialogTitle className="sec-title">Edit Playlist</DialogTitle>
-              <DialogDescription className="text-[var(--text-2)]">
-                Update your playlist details.
-              </DialogDescription>
+              <DialogTitle>Edit playlist</DialogTitle>
             </DialogHeader>
 
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Cover</label>
+                <label htmlFor="playlist-name" className="dlg-label">Name</label>
+                <Input
+                  id="playlist-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-2">
+                <span className="dlg-label">Cover</span>
                 <PlaylistImagePicker
                   name={editName}
                   imageDataUrl={editImageDataUrl}
@@ -628,17 +638,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Name</label>
+                <label htmlFor="playlist-color" className="dlg-label">Color (optional)</label>
                 <Input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-[13px] font-medium">Color (optional)</label>
-                <Input
+                  id="playlist-color"
                   type="text"
                   value={editColor}
                   onChange={(e) => setEditColor(e.target.value)}
@@ -647,9 +649,10 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               </div>
 
               <div className="space-y-2">
-                <label className="text-[13px] font-medium">Emoji (optional)</label>
+                <label htmlFor="playlist-emoji" className="dlg-label">Emoji (optional)</label>
                 <div className="relative">
                   <Input
+                    id="playlist-emoji"
                     type="text"
                     value={editEmoji}
                     onChange={(e) => setEditEmoji(e.target.value)}
@@ -672,7 +675,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               <div className="space-y-3 pt-2 border-t border-[var(--hair)]">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[13px] font-medium">Crossfade</p>
+                    <p className="dlg-label">Crossfade</p>
                     <p className="text-[13px] text-[var(--text-2)] mt-0.5">
                       Blend songs during transitions
                     </p>
@@ -735,7 +738,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               Delete "{activePlaylist.name}"?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This will remove the playlist and all its songs. This cannot be undone.
+              Its songs stay in your library. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -848,7 +851,7 @@ function CrossfadeChip({ playlist }: CrossfadeChipProps) {
         }}
         align="end"
       >
-        <p className="text-[13px] font-medium">Crossfade</p>
+        <p className="dlg-label">Crossfade</p>
 
         <div className="space-y-1">
           {(["inherit", "on", "off"] as const).map((m) => (

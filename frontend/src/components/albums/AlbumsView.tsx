@@ -9,6 +9,8 @@ import { api } from "@/lib/api"
 import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
+import { Nothing } from "@/components/ui/Nothing"
+import { useImportStore } from "@/stores/importStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { AlbumInfo, ApiResponse } from "@/types"
@@ -36,12 +38,16 @@ export function AlbumsView() {
 
   // read again after the menu has changed songs
   const revision = useMenu((s) => s.revision)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     api.get<ApiResponse<AlbumInfo[]>>("/albums").then(
-      (res) => setAlbums(res.data),
+      (res) => {
+        setError(null)
+        setAlbums(res.data)
+      },
       (reason: Error) => setError(reason.message),
     )
-  }, [revision])
+  }, [revision, attempt])
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -100,10 +106,12 @@ export function AlbumsView() {
         onPlay={(at) => void playAlbum(albums![at].album_name).catch(() => {})}
       />
       {(error || albums?.length === 0) && (
-        <div className="mix-nothing">
-          <h2>{error ? "Your albums could not be read." : "No albums yet."}</h2>
-          <p>{error ?? "Add some songs and their albums appear here."}</p>
-        </div>
+        <Nothing
+          className="mix-nothing"
+          style={{ top: 76 }}
+          place={error ? { kind: "unreadable", what: "albums" } : { kind: "albums" }}
+          onAction={() => (error ? setAttempt((n) => n + 1) : useImportStore.getState().openDialog(() => setAttempt((n) => n + 1)))}
+        />
       )}
     </div>
   )

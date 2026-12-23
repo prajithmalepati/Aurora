@@ -98,12 +98,13 @@ export function MixHeader(props: MixHeaderProps) {
             </button>
           )}
         </div>
+        {!none && (
         <div className="mix-acts">
-          <button className="btn-go" disabled={none} onClick={props.onPlay}>
+          <button className="btn-go" onClick={props.onPlay}>
             <Play size={18} fill="currentColor" strokeWidth={0} />
             Play
           </button>
-          <button className="btn-sec" disabled={none} onClick={props.onShuffle}>
+          <button className="btn-sec" onClick={props.onShuffle}>
             <Shuffle size={18} strokeWidth={1.8} />
             Shuffle
           </button>
@@ -112,6 +113,7 @@ export function MixHeader(props: MixHeaderProps) {
             Save mix
           </button>
         </div>
+        )}
       </div>
 
       <div className="mix-row mix-filters">
@@ -130,10 +132,13 @@ export function MixHeader(props: MixHeaderProps) {
             <ChevronDown size={15} strokeWidth={1.8} />
           </button>
         ))}
+        {/* count and order go to the next line together */}
+        <div className="mix-order">
         <p className="mix-count">
           {result && (result.count ? `${result.count} ${result.count === 1 ? "song" : "songs"}` : "No songs")}
           {!!result?.count && <span className="mix-time">, {duration(result.duration)}</span>}
         </p>
+        {!none && (
         <div className="mix-sort">
           <span className="mix-by">Sort by</span>
           <div className="mix-seg" role="group" aria-label="Sort covers by">
@@ -147,6 +152,8 @@ export function MixHeader(props: MixHeaderProps) {
               </button>
             ))}
           </div>
+        </div>
+        )}
         </div>
       </div>
     </>

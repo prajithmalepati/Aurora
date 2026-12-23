@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -92,18 +91,16 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Add a song</DialogTitle>
-            <DialogDescription>
-              Manually add a song to your library.
-            </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="title" className="text-[13px] font-medium">
+              <label htmlFor="title" className="dlg-label">
                 Title <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="title"
+                autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -111,7 +108,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="artist" className="text-[13px] font-medium">
+              <label htmlFor="artist" className="dlg-label">
                 Artist <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
@@ -123,7 +120,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="album" className="text-[13px] font-medium">
+              <label htmlFor="album" className="dlg-label">
                 Album
               </label>
               <Input
@@ -135,7 +132,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="duration" className="text-[13px] font-medium">
+              <label htmlFor="duration" className="dlg-label">
                 Duration (seconds)
               </label>
               <Input
@@ -149,7 +146,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="file-path" className="text-[13px] font-medium">
+              <label htmlFor="file-path" className="dlg-label">
                 File path (leave empty for metadata-only entry)
               </label>
               <div className="flex gap-2">
@@ -191,7 +188,7 @@ export function AddSongDialog({ onAdd, open: controlledOpen, onOpenChange }: Add
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Add Song
+              Add song
             </Button>
           </DialogFooter>
         </form>

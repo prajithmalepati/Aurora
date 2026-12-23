@@ -21,23 +21,25 @@ export function PlaylistChoice({ mode, folders, name, disabled, onMode, onName }
   return (
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className="mb-2 text-[13px] font-medium">Playlists</legend>
-      {LABELS.map(([value, label]) => (
-        <label key={value} className="flex items-center gap-2 cursor-pointer select-none text-[13px] text-[var(--text-2)]">
-          <input
-            type="radio"
-            name="scan-playlists"
-            checked={mode === value}
-            onChange={() => onMode(value)}
-            className="w-3.5 h-3.5 accent-[var(--night-lit)]"
-          />
-          {label}
-          {value === "folders" && folders !== null && (
-            <span className="text-[var(--text-3)] tabular-nums">
-              {folders === 1 ? "1 folder holds songs" : `${folders} folders hold songs`}
-            </span>
-          )}
-        </label>
-      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        {LABELS.map(([value, label]) => (
+          <label key={value} className="chip choice" data-on={mode === value || undefined}>
+            <input
+              type="radio"
+              name="scan-playlists"
+              checked={mode === value}
+              onChange={() => onMode(value)}
+              className="sr-only"
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {mode === "folders" && folders !== null && (
+        <p className="text-[13px] text-[var(--text-2)] tabular-nums">
+          {folders === 1 ? "1 folder holds songs" : `${folders} folders hold songs`}
+        </p>
+      )}
       {mode === "one" && (
         <Input
           type="text"

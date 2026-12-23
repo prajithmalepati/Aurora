@@ -76,6 +76,10 @@
 }
 
 @layer base {
+  /* the system's own parts (select lists, number spinners, scroll bars) are dark like the rest */
+  :root {
+    color-scheme: dark;
+  }
   * {
     @apply border-border;
   }
@@ -135,6 +139,12 @@
   line-height: 1.25;
   font-weight: 640;
   letter-spacing: -0.028em;
+}
+/* a dialog field's name, on its own line */
+.dlg-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
 }
 .sec-title {
   font-size: 17px;
@@ -450,7 +460,8 @@
 
 /* ---------- typed query ---------- */
 .mix-query-bar {
-  background: var(--fill);
+  display: flex;
+  align-items: center;
 }
 .mix-query-bar:focus-within {
   outline: 2px solid var(--night-lit);
@@ -468,13 +479,14 @@
   height: 28px;
   padding: 0 10px;
   border-radius: 14px;
-  background: var(--fill);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 .mix-kbd:hover {
   background: var(--fill-2);
+  color: var(--text);
 }
 
 /* ============================================================
@@ -511,4 +523,39 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* an empty place, at the left edge of the rows it stands for */
+.nothing {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 20px 16px;
+}
+.nothing h2 {
+  font-size: 20px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.nothing p {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.nothing button {
+  margin-top: 8px;
+}
+/* one of a few, always in sight: also while its form is busy */
+.choice:has(:focus-visible) {
+  outline: 2px solid var(--night-lit);
+  outline-offset: 2px;
+}
+fieldset:disabled .choice {
+  cursor: default;
+}
+fieldset:disabled .choice:not([data-on]) {
+  opacity: 0.4;
+}
+.choice[data-on]:hover {
+  background: var(--night-lit);
 }

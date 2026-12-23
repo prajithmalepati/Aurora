@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -94,16 +93,16 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit song</DialogTitle>
-            <DialogDescription>Update the song details.</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="edit-title" className="text-[13px] font-medium">
+              <label htmlFor="edit-title" className="dlg-label">
                 Title <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="edit-title"
+                autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -111,7 +110,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-artist" className="text-[13px] font-medium">
+              <label htmlFor="edit-artist" className="dlg-label">
                 Artist <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
@@ -123,7 +122,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-album" className="text-[13px] font-medium">
+              <label htmlFor="edit-album" className="dlg-label">
                 Album
               </label>
               <Input
@@ -135,7 +134,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-duration" className="text-[13px] font-medium">
+              <label htmlFor="edit-duration" className="dlg-label">
                 Duration (seconds)
               </label>
               <Input
@@ -150,12 +149,12 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
 
             {/* Add to playlist */}
             <div className="border-t border-[var(--hair)] pt-3 grid gap-2">
-              <label className="text-[13px] font-medium">Add to playlist</label>
+              <label className="dlg-label">Add to playlist</label>
               <div className="flex gap-2">
                 <select
                   value={selectedPlaylistId}
                   onChange={(e) => setSelectedPlaylistId(e.target.value)}
-                  className="flex-1 min-w-0 h-9 rounded-md border border-[var(--hair-2)] bg-[var(--fill-soft)] px-3 text-[13px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--night-lit)]"
+                  className="field flex-1 !w-auto min-w-0"
                 >
                   <option value="">Select a playlist…</option>
                   {playlists.map((p) => (
@@ -179,21 +178,21 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             {/* File info (read-only) */}
             {(song.file_format || song.bitrate || song.sample_rate || song.file_size) && (
               <div className="border-t border-[var(--hair)] pt-3 grid gap-1.5">
-                <label className="text-[13px] font-medium">File info</label>
+                <label className="dlg-label">File info</label>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--text-2)]">
                   {song.file_format && (
                     <span>Format: <span className="text-[var(--text)]">{formatLabel(song.file_format)}</span></span>
                   )}
-                  {song.bitrate && (
+                  {!!song.bitrate && (
                     <span>Bitrate: <span className="text-[var(--text)]">{song.bitrate} kbps</span></span>
                   )}
-                  {song.sample_rate && (
+                  {!!song.sample_rate && (
                     <span>Sample rate: <span className="text-[var(--text)]">{(song.sample_rate / 1000).toFixed(1)} kHz</span></span>
                   )}
-                  {song.bit_depth && (
+                  {!!song.bit_depth && (
                     <span>Bit depth: <span className="text-[var(--text)]">{song.bit_depth} bit</span></span>
                   )}
-                  {song.file_size && (
+                  {!!song.file_size && (
                     <span>Size: <span className="text-[var(--text)]">{(song.file_size / (1024 * 1024)).toFixed(1)} MB</span></span>
                   )}
                 </div>
@@ -212,7 +211,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Save Changes
+              Save changes
             </Button>
           </DialogFooter>
         </form>

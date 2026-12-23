@@ -4,7 +4,6 @@ import { Input } from "@/components/ui/input"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -145,17 +144,13 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>{isEditing ? "Edit smart playlist" : "Save mix"}</DialogTitle>
-            <DialogDescription>
-              {isEditing
-                ? "Update the name, color, emoji, or query for this smart playlist."
-                : "Give this query a name to save it as a smart playlist."}
-            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 pt-4">
             <div className="space-y-2">
-              <label className="text-[13px] font-medium">Name</label>
+              <label htmlFor="mix-name" className="dlg-label">Name</label>
               <Input
+                id="mix-name"
                 type="text"
                 placeholder="My smart playlist"
                 value={name}
@@ -164,49 +159,53 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
               />
             </div>
 
-            <div className="space-y-2.5">
-              <label className="text-[13px] font-medium">Color</label>
-              <div className="flex flex-wrap gap-2">
-                {PRESET_COLORS.map((preset) => {
-                  const isSelected = color === preset.hex
-                  return (
-                    <button
-                      key={preset.hex}
-                      type="button"
-                      onClick={() => handlePresetClick(preset.hex)}
-                      className="relative w-6 h-6 rounded-full transition-transform duration-150 hover:scale-110"
-                      style={{
-                        backgroundColor: preset.hex,
-                        boxShadow: isSelected
-                          ? `0 0 0 2px var(--ground), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
-                          : `0 0 8px ${preset.hex}40`,
-                      }}
-                      title={preset.name}
-                    />
-                  )
-                })}
+            {isEditing && (
+              <>
+              <div className="space-y-2.5">
+                <label className="dlg-label">Color</label>
+                <div className="flex flex-wrap gap-2">
+                  {PRESET_COLORS.map((preset) => {
+                    const isSelected = color === preset.hex
+                    return (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        onClick={() => handlePresetClick(preset.hex)}
+                        className="relative w-6 h-6 rounded-full transition-transform duration-150 hover:scale-110"
+                        style={{
+                          backgroundColor: preset.hex,
+                          boxShadow: isSelected
+                            ? `0 0 0 2px var(--ground), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
+                            : `0 0 8px ${preset.hex}40`,
+                        }}
+                        title={preset.name}
+                      />
+                    )
+                  })}
+                </div>
+                <Input
+                  type="text"
+                  placeholder="Custom hex (e.g. #5eead4)"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                />
               </div>
-              <Input
-                type="text"
-                placeholder="Custom hex (e.g. #5eead4)"
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-              />
-            </div>
 
-            <div className="space-y-2">
-              <label className="text-[13px] font-medium">Emoji</label>
-              <Input
-                type="text"
-                placeholder="🎸"
-                value={emoji}
-                onChange={(e) => setEmoji(e.target.value)}
-              />
-            </div>
+              <div className="space-y-2">
+                <label className="dlg-label">Emoji</label>
+                <Input
+                  type="text"
+                  placeholder="🎸"
+                  value={emoji}
+                  onChange={(e) => setEmoji(e.target.value)}
+                />
+              </div>
+              </>
+            )}
 
             {/* Read-only query display */}
             <div className="space-y-2">
-              <label className="text-[13px] font-medium">Query</label>
+              <label className="dlg-label">Query</label>
               <div className="rounded-md px-3 py-2 text-[13px] font-mono text-[var(--text-3)] break-all" style={{ background: "var(--fill-soft)" }}>
                 {effectiveQuery}
               </div>

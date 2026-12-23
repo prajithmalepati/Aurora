@@ -34,7 +34,7 @@ export function TagImportDialog({ open, preview, applying, onApply, onCancel }: 
         <DialogHeader>
           <DialogTitle>Import tags</DialogTitle>
           <DialogDescription>
-            Review what will change. Tags are only ever added, never removed.
+            Tags are only added, never removed.
           </DialogDescription>
         </DialogHeader>
 

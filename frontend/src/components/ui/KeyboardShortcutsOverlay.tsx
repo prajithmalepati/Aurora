@@ -38,7 +38,7 @@ export function KeyboardShortcutsOverlay({
         showCloseButton
       >
         <DialogHeader>
-          <DialogTitle>Keyboard Shortcuts</DialogTitle>
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-5">

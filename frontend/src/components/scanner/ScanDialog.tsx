@@ -5,7 +5,6 @@ import { Input } from "@/components/ui/input"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -139,18 +138,24 @@ export function ScanDialog() {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Scan a music folder</DialogTitle>
-          <DialogDescription>
-            Select a folder to scan for music files.
-          </DialogDescription>
         </DialogHeader>
 
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (results) handleDone()
+            else if (folderPath && !loading) void handleScan()
+          }}
+        >
         <div className="space-y-4 pt-4">
           <div className="space-y-2">
-            <label className="text-[13px] font-medium">
+            <label htmlFor="scan-path" className="dlg-label">
               Folder path <span className="text-[var(--danger)]">*</span>
             </label>
             <div className="flex gap-2">
               <Input
+                id="scan-path"
+                autoFocus
                 type="text"
                 placeholder={musicFolderExample(navigator.platform)}
                 value={running ? scanning : state.folderPath}
@@ -311,7 +316,7 @@ export function ScanDialog() {
 
         <DialogFooter className="pt-5">
           {results ? (
-            <Button onClick={handleDone} variant="primary">
+            <Button type="submit" variant="primary">
               Done
             </Button>
           ) : (
@@ -324,7 +329,7 @@ export function ScanDialog() {
                 {running ? "Stop" : "Close"}
               </Button>
               <Button
-                onClick={handleScan}
+                type="submit"
                 disabled={!folderPath || loading}
                 variant="primary"
               >
@@ -333,6 +338,7 @@ export function ScanDialog() {
             </>
           )}
         </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

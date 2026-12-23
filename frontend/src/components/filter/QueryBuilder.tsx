@@ -7,7 +7,8 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { QueryInput, validateQuery } from "./QueryInput"
 import { AutocompleteDropdown, type SuggestionItem } from "./AutocompleteDropdown"
 import { SongTable } from "@/components/songs/SongTable"
-import { Search, X, SlidersHorizontal, Bookmark, ChevronLeft } from "lucide-react"
+import { X, SlidersHorizontal, Bookmark, ChevronLeft } from "lucide-react"
+import { exampleQueries } from "@/lib/exampleQueries"
 import type { Song } from "@/types"
 import { parseChipStates, isAtomRepresentable } from "@/lib/chipState"
 import { chipClassName } from "./chipClass"
@@ -15,6 +16,7 @@ import { FieldChipRow } from "./FieldChipRow"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { showCovers } from "@/mix/showCovers"
+import { Nothing } from "@/components/ui/Nothing"
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
 
 const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
@@ -145,45 +147,43 @@ export function QueryBuilder() {
   }
 
   /* ── FULL QUERY BUILDER (manual mode or after "Edit query") ─────────────── */
+  const typed = query.trim() !== ""
+  const found = typed && !error ? results : []
   return (
     <div className="pb-4">
       <ViewHeader
         above={<BackToCovers />}
         title="Mix"
         count={hasSearched && !error && !loading ? `${results.length} ${results.length === 1 ? "song" : "songs"}` : undefined}
-        onPlay={jamFilter}
-        onShuffle={shuffleAndJamFilter}
+        shelf={{ songs: found, onPlay: handlePlaySong }}
+        onPlay={found.length ? jamFilter : undefined}
+        onShuffle={found.length ? shuffleAndJamFilter : undefined}
         shuffleLabel="Shuffle and play"
-        disabled={loading || !query.trim()}
         actions={
           <>
-            <button onClick={() => { setSearchFired(true); executeFilter() }} disabled={loading} className="btn-sec">
-              <Search className="h-4 w-4" strokeWidth={2} />
-              {loading ? "..." : "Search"}
-            </button>
-            {(editingSmartPlaylist || (query.trim() && !error && results.length > 0)) && (
-              <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !query.trim()} className="btn-sec">
+            {(editingSmartPlaylist || found.length > 0) && (
+              <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !typed} className="btn-sec">
                 <Bookmark className="h-4 w-4" strokeWidth={2} />
                 {editingSmartPlaylist ? "Save changes" : "Save mix"}
               </button>
             )}
-            <button onClick={clearResults} className="btn-quiet">
-              <X className="h-4 w-4" />
-              Clear
-            </button>
+            {typed && (
+              <button onClick={clearResults} className="btn-quiet">
+                <X className="h-4 w-4" />
+                Clear
+              </button>
+            )}
           </>
         }
       />
 
-      <div className="px-4 md:px-8">
-      {/* Row 2 — The Query Bar: input + chip tray in one glass container */}
-      <div
-        className={`rounded-lg overflow-hidden mix-query-bar ${error ? "mix-query-bar--error" : ""}`}
-      >
-        {/* Top: query input spanning full width */}
-        <QueryInput onDropdownChange={handleDropdownChange} />
+      <div className="shelf-line px-4 md:px-8">
+        {/* the field first; what helps to write in it stands quietly below */}
+        <div className={`field-box mix-query-bar ${error ? "mix-query-bar--error" : ""}`}>
+          <QueryInput onDropdownChange={handleDropdownChange} />
+        </div>
 
-        {/* In-flow autocomplete — slides chip tray down when suggestions present */}
+        {/* In-flow autocomplete — slides what is below down when suggestions are present */}
         <div
           style={{
             maxHeight: dropdownShow && dropdownItems.length > 0
@@ -200,157 +200,83 @@ export function QueryBuilder() {
           />
         </div>
 
-        {/* Field chips (played, genre, year…) and the + Filter picker */}
-        <FieldChipRow query={query} knownAtoms={knownAtomNames} />
+        {error && <p className="px-4 pt-1.5 text-[13px] text-[var(--danger)]">{error}</p>}
 
-        {/* Bottom: chip tray — tags | operators | playlists */}
-        {(tags.length > 0 || playlists.length > 0) && (
-          <div className="flex items-center border-t border-[var(--hair)] px-3 py-2 gap-1.5 overflow-x-auto [scrollbar-width:none]">
-            {/* Tag chips */}
-            {tags.length > 0 && (
-              <div className="flex items-center gap-1 flex-shrink-0">
-                {tags.map((tag) => {
-                  const state = chipStates.get(tag.name) ?? "neutral"
-                  const representable = isAtomRepresentable(tag.name)
-                  return (
-                    <button
-                      key={tag.id}
-                      onClick={(e) => {
-                        if (!representable) return
-                        toggleAtom(tag.name, e.shiftKey)
-                      }}
-                      disabled={!representable}
-                      title={
-                        representable
-                          ? "Click: include · again: exclude · again: clear"
-                          : `Cannot use in filter: tag name contains both " and ' characters`
-                      }
-                      aria-disabled={!representable}
-                      className={`chip ${
-                        representable
-                          ? chipClassName(state)
-                          : "opacity-40 !cursor-not-allowed"
-                      }`}
-                    >
-                      {tag.name}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+        <div className="flex flex-wrap items-center gap-1.5 py-2">
+          {/* Field chips (played, genre, year…) and the + Filter picker */}
+          <FieldChipRow query={query} knownAtoms={knownAtomNames} />
+          <span className="w-2 flex-shrink-0" />
+          {tags.map((tag) => {
+            const representable = isAtomRepresentable(tag.name)
+            return (
+              <button
+                key={tag.id}
+                onClick={(e) => toggleAtom(tag.name, e.shiftKey)}
+                disabled={!representable}
+                title={
+                  representable
+                    ? "Click: include · again: exclude · again: clear"
+                    : `Cannot use in filter: tag name contains both " and ' characters`
+                }
+                className={`chip ${representable ? chipClassName(chipStates.get(tag.name) ?? "neutral") : "opacity-40 !cursor-not-allowed"}`}
+              >
+                {tag.name}
+              </button>
+            )
+          })}
+          {tags.length > 0 && <span className="w-2 flex-shrink-0" />}
+          {OPERATORS.map((op) => (
+            <button key={op} onClick={() => appendToQuery(op)} className="mix-kbd">
+              {op}
+            </button>
+          ))}
+          {playlists.length > 0 && <span className="w-2 flex-shrink-0" />}
+          {playlists.map((playlist) => {
+            const representable = isAtomRepresentable(playlist.name)
+            return (
+              <button
+                key={playlist.id}
+                onClick={(e) => toggleAtom(playlist.name, e.shiftKey)}
+                disabled={!representable}
+                title={
+                  representable
+                    ? "Click: include · again: exclude · again: clear"
+                    : `Cannot use in filter: name contains both " and ' characters`
+                }
+                className={`chip ${representable ? chipClassName(chipStates.get(playlist.name) ?? "neutral") : "opacity-40 !cursor-not-allowed"}`}
+              >
+                <span
+                  className="w-[5px] h-[5px] rounded-full flex-shrink-0"
+                  style={{ backgroundColor: playlist.color || "#a78bfa" }}
+                />
+                {playlist.name}
+              </button>
+            )
+          })}
+          {isCustom && <span className="ml-2 text-[13px] font-medium text-[var(--text-3)] flex-shrink-0">custom query</span>}
+        </div>
 
-            {/* Divider */}
-            {tags.length > 0 && (
-              <div className="w-2 flex-shrink-0" />
-            )}
-
-            {/* Operator keys */}
-            <div className="flex items-center gap-1 flex-shrink-0">
-              {OPERATORS.map((op) => (
-                <button
-                  key={op}
-                  onClick={() => appendToQuery(op)}
-                  className="mix-kbd"
-                >
-                  {op}
-                </button>
-              ))}
-            </div>
-
-            {/* Divider */}
-            {playlists.length > 0 && (
-              <div className="w-2 flex-shrink-0" />
-            )}
-
-            {/* Playlist chips */}
-            {playlists.length > 0 && (
-              <div className="flex items-center gap-1 flex-shrink-0">
-                {playlists.map((playlist) => {
-                  const color = playlist.color || "#a78bfa"
-                  const state = chipStates.get(playlist.name) ?? "neutral"
-                  const representable = isAtomRepresentable(playlist.name)
-                  return (
-                    <button
-                      key={playlist.id}
-                      onClick={(e) => {
-                        if (!representable) return
-                        toggleAtom(playlist.name, e.shiftKey)
-                      }}
-                      disabled={!representable}
-                      title={
-                        representable
-                          ? "Click: include · again: exclude · again: clear"
-                          : `Cannot use in filter: name contains both " and ' characters`
-                      }
-                      aria-disabled={!representable}
-                      className={`chip ${
-                        representable
-                          ? chipClassName(state)
-                          : "opacity-40 !cursor-not-allowed"
-                      }`}
-                    >
-                      <span
-                        className="w-[5px] h-[5px] rounded-full flex-shrink-0"
-                        style={{ backgroundColor: color }}
-                      />
-                      {playlist.name}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-
-            {/* Custom-mode marker */}
-            {isCustom && (
-              <span className="ml-2 text-[13px] font-medium text-[var(--text-3)]  flex-shrink-0">
-                custom query
-              </span>
-            )}
+        {editingSmartPlaylist && (
+          <div className="mt-3 flex items-center gap-2 text-[13px] text-[var(--text-2)]">
+            <span className="truncate">Editing <strong className="text-[var(--text)]">{editingSmartPlaylist.name}</strong></span>
+            <button onClick={cancelEditing} className="btn-quiet btn-icon !h-7 !w-7" aria-label="Cancel editing">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
       </div>
 
-      {/* Error */}
-      {error && (
-        <p className="text-[var(--danger)] text-[13px] px-1 mt-1.5">{error}</p>
-      )}
-
-      {editingSmartPlaylist && (
-        <div className="mt-3 flex items-center gap-2 text-[13px] text-[var(--text-2)]">
-          <span className="truncate">Editing <strong className="text-[var(--text)]">{editingSmartPlaylist.name}</strong></span>
-          <button onClick={cancelEditing} className="btn-quiet btn-icon !h-7 !w-7" aria-label="Cancel editing">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Results */}
-      <div className="mt-5">
-        {!hasSearched ? (
-          <div className="py-16 text-center">
-            <SlidersHorizontal className="h-8 w-8 mx-auto mb-4 text-[var(--text-3)]" />
-            <p className="text-[15px] text-[var(--text-3)]">
-              Build a query above
-            </p>
-            <p className="text-[13px] text-[var(--text-3)] mt-1.5">
-              Click tags or add a filter to combine them, then press Enter or Search
-            </p>
-          </div>
-        ) : error ? (
-          <div className="py-16 text-center">
-            <p className="text-[14px] text-[var(--danger)]">
-              {error}
-            </p>
-          </div>
+      <div className="mt-3 px-4">
+        {!typed ? (
+          <Examples />
+        ) : error || !hasSearched ? null : results.length > 0 ? (
+          // the last answer stays while the next is on its way
+          <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} showSort={false} disableInfiniteScroll columnContext="tags" />
         ) : loading ? (
           <SongTable songs={[]} loading={true} showSort={false} columnContext="tags" />
-        ) : results.length === 0 ? (
-          <MixEmptyState />
         ) : (
-            <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} showSort={false} disableInfiniteScroll columnContext="tags" />
+          <MixEmptyState />
         )}
-      </div>
-
       </div>
 
       {/* Save Smart Playlist Dialog */}
@@ -366,26 +292,28 @@ export function QueryBuilder() {
   )
 }
 
-/* ── Empty state for Mix (0 results after search) ──────────────────────── */
 function MixEmptyState() {
-  const setQuery      = useFilterStore(s => s.setQuery)
-  const executeFilter = useFilterStore(s => s.executeFilter)
+  const setQuery = useFilterStore((s) => s.setQuery)
+  const executeFilter = useFilterStore((s) => s.executeFilter)
+  return <Nothing place={{ kind: "query" }} onAction={() => { setQuery(""); executeFilter() }} />
+}
 
+/** While the field is empty: queries to press. */
+function Examples() {
+  const tags = useTagStore((s) => s.tags)
+  const songs = useSongStore((s) => s.songs)
+  const setQuery = useFilterStore((s) => s.setQuery)
+  const examples = useMemo(() => exampleQueries(tags.map((t) => t.name), songs), [tags, songs])
+  if (!examples.length) return null
   return (
-    <div className="py-16 flex flex-col items-center gap-4">
-      <div className="text-center">
-        <p className="text-[22px] text-[var(--text-2)]">
-          No songs match this query
-        </p>
-        <p className="text-[13px] text-[var(--text-3)] mt-2">
-          Try relaxing a filter, or loosening a tag or field condition
-        </p>
-        <button
-          onClick={() => { setQuery(''); executeFilter() }}
-          className="mt-3 text-[13px] text-[var(--text-2)] hover:text-[var(--text)] underline underline-offset-2 transition-colors"
-        >
-          clear filter
-        </button>
+    <div className="px-4">
+      <h2 className="mb-2 text-[13px] font-medium text-[var(--text-2)]">Try one of these</h2>
+      <div className="flex flex-wrap gap-2">
+        {examples.map((example) => (
+          <button key={example} type="button" onClick={() => setQuery(example)} className="chip font-mono">
+            {example}
+          </button>
+        ))}
       </div>
     </div>
   )

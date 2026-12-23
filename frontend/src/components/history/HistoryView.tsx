@@ -1,7 +1,7 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { playHistory } from "@/mix/play"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { History as HistoryIcon } from "lucide-react"
+import { Nothing } from "@/components/ui/Nothing"
 import { api } from "@/lib/api"
 import { usePlayerStore } from "@/stores/playerStore"
 import { formatDuration } from "@/lib/utils"
@@ -98,17 +98,9 @@ export function HistoryView() {
 
       <div className="px-4 md:px-6">
       {error && entries.length === 0 ? (
-        <p className="text-[13px] text-[var(--danger)]">{error}</p>
+        <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => void load(null)} />
       ) : entries.length === 0 && !loading ? (
-        <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
-          <HistoryIcon className="h-8 w-8 text-[var(--text-3)]" strokeWidth={1.5} />
-          <p className="text-[15px] text-[var(--text-3)]">
-            Songs you listen to will appear here
-          </p>
-          <p className="text-[13px] text-[var(--text-3)] max-w-[320px]">
-            A play counts once a track of at least 30 seconds has been heard for half its length, or 4 minutes.
-          </p>
-        </div>
+        <Nothing place={{ kind: "history" }} />
       ) : (
         <div>
           <div ref={start}>
