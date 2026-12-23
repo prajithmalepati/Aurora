@@ -407,7 +407,7 @@ export class Scene {
   /** what the page that is here, or on its way, has below it */
   private coming: Ground = "wall"
   /** 1 once the ground and its covers have faded where they stood, for a page without them */
-  private veil = spring(0, 0.4)
+  private veil = spring(0, 0.32)
   /** the page has the sky alone: covers come up where they stand, the camera does not travel to them */
   private bare = false
   /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
@@ -1140,6 +1140,9 @@ export class Scene {
     const top = this.scroll - 80
     const bottom = this.scroll + this.height + 80
     const large: Sleeve[] = []
+    // a whole wall goes as fast as a page changes; single covers leave one as softly as they came
+    const gone = !this.sleeves.some((e) => e.tv)
+    const [pull, drag] = gone ? [420, 41] : [190, 27.6]
     const draw = (e: Sleeve, glow: number, seed: number) => {
       if (e.z * Math.min(this.dpr || 1, 1.5) > 160) large.push(e)
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), this.tileLayer(e, false), glow, seed], n++ * 8)
@@ -1165,7 +1168,7 @@ export class Scene {
             e.vz += (w * w * (e.tz - e.z) - c * e.vz) * h
             e.z += e.vz * h
           }
-          e.vv += (190 * (e.tv - e.v) - 27.6 * e.vv) * h
+          e.vv += (pull * (e.tv - e.v) - drag * e.vv) * h
           e.v += e.vv * h
           e.vl += (420 * (lift - e.l) - 30 * e.vl) * h
           e.l += e.vl * h
