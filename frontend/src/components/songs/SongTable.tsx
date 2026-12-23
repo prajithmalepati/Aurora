@@ -505,9 +505,9 @@ export function SongTable({
   }
 
   // the rows get these once; what they reach is looked up when a row asks
-  const latest = useRef({ onPlay, toggleSelectOne, menuTarget, onRemoveFromPlaylist, onTrim })
+  const latest = useRef({ onPlay, toggleSelectOne, menuTarget })
   useLayoutEffect(() => {
-    latest.current = { onPlay, toggleSelectOne, menuTarget, onRemoveFromPlaylist, onTrim }
+    latest.current = { onPlay, toggleSelectOne, menuTarget }
   })
   const [rowActions] = useState<RowActions>(() => ({
     play: (song, index) => {
@@ -516,8 +516,6 @@ export function SongTable({
     },
     toggleSelect: (songId, shiftKey, metaKey) => latest.current.toggleSelectOne(songId, shiftKey, metaKey),
     menuTarget: (song, index) => latest.current.menuTarget(song, index),
-    remove: (song) => latest.current.onRemoveFromPlaylist?.(song),
-    trim: (songId) => latest.current.onTrim?.(songId),
   }))
   const songIds = useMemo(() => (isDraggable ? songs.map((s) => s.id) : []), [isDraggable, songs])
 
@@ -805,8 +803,6 @@ export function SongTable({
                     isSelected={selectedIds.has(song.id)}
                     selectMode={selectMode}
                     actions={rowActions}
-                    canRemove={!!onRemoveFromPlaylist}
-                    canTrim={!!onTrim}
                     isDraggable={isDraggable}
                   />
                 )
