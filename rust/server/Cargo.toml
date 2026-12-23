@@ -21,7 +21,7 @@ reqwest = { version = "0.13", features = ["json", "query", "rustls"], default-fe
 chrono = { version = "0.4", features = ["serde"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
-base64 = "0.22"
+base64 = "0.23"
 md-5 = "0.11"
 notify = "9"
 notify-debouncer-mini = "0.8"
