@@ -176,15 +176,21 @@
     display: none;
   }
 }
-/* beside an open panel (see useMakeWay) the title gives way, and where that is not enough Play and Shuffle are signs */
+/* beside an open panel (see useMakeWay) the search field gives way first, then Play and Shuffle are signs, then the title
+   is cut */
 header[data-aside] .shelf-name {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 140px;
   max-width: none;
 }
 header[data-aside] .shelf-controls {
-  flex: 0 1 auto;
-  min-width: min-content;
+  flex: 1 0 auto;
+  justify-content: flex-end;
+}
+header[data-aside] .shelf-controls .view-search {
+  flex: 1 1 auto;
+  width: 120px;
+  max-width: 300px;
 }
 header[data-tight] :is(.head-word) {
   position: absolute;
@@ -200,6 +206,9 @@ header[data-tight] :is(.btn-go, .btn-sec):has(> .head-word) {
 header[data-tight] .view-search {
   flex-basis: 100px;
   min-width: 100px;
+}
+header[data-tight] .shelf-controls .view-search {
+  width: 100px;
 }
 header[data-tight] :is(.head-spare, .shelf-title p) {
   display: none;
