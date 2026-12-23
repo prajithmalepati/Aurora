@@ -397,6 +397,8 @@ async function mix(ctx) {
   await pick("E2ePop")
   await page.getByRole("button", { name: /^Play E2e Two/ }).click()
   await page.waitForFunction(() => window.__auroraTest.player.getState().currentSong?.album === "E2e Two")
+  // the pressed album starts, the rest of the mix joins the queue behind it
+  await page.waitForFunction(() => window.__auroraTest.player.getState().queue.length > 2, null, { timeout: 5000 }).catch(() => {})
   now = await playing()
   check("mix: pressing a cover starts that album within the mix", now.queue.length === 5 && now.isPlaying, `${now.title}, ${now.queue.length} queued`)
 
@@ -914,6 +916,31 @@ async function lateReady({ page, lib }) {
   await page.reload()
 }
 
+/** Play pressed while the song from last time is still loading; also play, pause and play again in that time. */
+async function earlyPlay({ page, lib }) {
+  await setRepeat(page, "none")
+  await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+  await sleep(1600)
+  await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
+  const slow = async (route) => { await sleep(1500); await route.continue().catch(() => {}) }
+  await page.route("**/stream*", slow)
+  for (const presses of [1, 3]) {
+    await page.reload()
+    await page.waitForFunction(() => window.__auroraTest?.player.getState().currentSong)
+    for (let i = 0; i < presses; i++) {
+      await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
+      await sleep(120)
+    }
+    await sleep(3000)
+    const a = await readState(page)
+    await sleep(600)
+    const b = await readState(page)
+    check(`early play, ${presses} press${presses > 1 ? "es" : ""}: the song starts once it is there`, b.isPlaying && b.playingHowls === 1 && b.seek > a.seek, JSON.stringify(b))
+    await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
+  }
+  await page.unroute("**/stream*", slow)
+}
+
 /** Sort and headings of a folder order that folder, its Play follows, and All Songs keeps its own order. */
 async function sortHere({ page }) {
   const side = page.locator(".night-sidebar")
@@ -938,6 +965,7 @@ async function sortHere({ page }) {
 }
 
 const SCENARIOS = {
+  "early-play": earlyPlay,
   "late-ready": lateReady,
   "sort-here": sortHere,
   "settings": settings,

@@ -136,6 +136,8 @@ export function useAudioPlayer() {
   // Title of the outgoing song (for crossfade indicator)
   const prevTitleRef = useRef<string | null>(null)
   const prevSpanRef = useRef<number | null>(null)
+  /** What an engine was last told, for one that is still loading: true to play, false to wait. */
+  const toldToPlayRef = useRef(new WeakMap<PlaybackEngine, boolean>())
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
@@ -878,6 +880,7 @@ export function useAudioPlayer() {
     // For local songs this runs synchronously; for addon songs it's called
     // from doResolve() after engine.load() completes (play() is a no-op before load).
     function startPlayback(engine: PlaybackEngine) {
+      toldToPlayRef.current.set(engine, usePlayerStore.getState().isPlaying)
       if (usePlayerStore.getState().isPlaying) {
         unlockAudioOutput()
 
@@ -1074,13 +1077,15 @@ export function useAudioPlayer() {
   // Pause / resume
   useEffect(() => {
     if (!engineRef.current) return
+    const told = toldToPlayRef.current
     if (isPlaying) {
       // Unlock audio output before play — must happen in the leaf effect closest
       // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()
-      // Guard: don't play an unloaded engine (addon resolve in flight).
-      // Howler queues play-on-load, which conflicts with doResolve's post-load play.
-      if (engineRef.current.isLoaded()) {
+      // An engine that is still loading plays as soon as it can, and must be told so once: startPlayback has done it
+      // unless the song was paused then. One without a source yet (add-on resolve) waits for startPlayback.
+      if (engineRef.current.isLoaded() || told.get(engineRef.current) === false) {
+        told.set(engineRef.current, true)
         engineRef.current.play()
       }
       // Resume a mid-crossfade outgoing engine only if it's still audible —
@@ -1090,6 +1095,7 @@ export function useAudioPlayer() {
         fadingOutRef.current.play()
       }
     } else {
+      if (told.has(engineRef.current)) told.set(engineRef.current, false)
       engineRef.current.pause()
       fadingOutRef.current?.pause()
     }
