@@ -17,7 +17,7 @@ import {
 import { rgb } from "./ink"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
-import { FOOT_GAP, Shelf, STANDS, type ShelfSongs } from "./shelf"
+import { GROUND, Shelf, STANDS, type ShelfSongs } from "./shelf"
 import { spring, step, type Spring } from "./spring"
 import type { Box } from "./layout"
 
@@ -718,7 +718,7 @@ export class Scene {
   /** The page's place as the scroll has left it. */
   private get standsAt(): ShelfPlace {
     const at = this.stands ?? this.place
-    return { ...at, foot: at.foot - this.rolledUp, size: at.size - this.rolledUp * STANDS }
+    return { ...at, foot: at.foot - this.rolledUp * (1 - GROUND), size: at.size - this.rolledUp * STANDS }
   }
 
   /** How the song page can be walked into when the page's list has its song at `at`. */
@@ -1432,7 +1432,8 @@ export class Scene {
     // how much of the window is a page: below its covers lies the land its list stands on
     const page = view.w
     const at = this.standsAt
-    const shore = { x: at.left ?? 0, y: at.foot, a: page }
+    const ground = (at.size * GROUND) / STANDS
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page }
     const earth = landOf(this.pal)
     // a step at a time: the page restyles itself with every new colour
     if (earth.some((v, i) => Math.abs(v - this.earth[i]) > 1)) this.earth = earth
@@ -1497,9 +1498,9 @@ export class Scene {
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
         uView: [view.k, view.to[0] - W / 2 - (view.from[0] - W / 2) * view.k, H / 2 - view.to[1] - (H / 2 - view.from[1]) * view.k],
-        uEnd: lerp(H * 3, view.to[1] - 20, page > 0.001 ? smooth(0, 0.6, page) : 0),
+        uEnd: lerp(H * 3, view.to[1] + ground, page > 0.001 ? smooth(0, 0.6, page) : 0),
       },
-      shore: [shore.x, shore.y, shore.y + FOOT_GAP, shore.a],
+      shore: [shore.x, shore.y - ground * 0.45, shore.y, shore.a],
       land: this.earth.map((v) => v / 255) as RGB,
       // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
       sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),

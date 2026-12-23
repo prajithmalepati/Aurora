@@ -2,7 +2,7 @@
    --stage-low, and from then on rows end cleanly under the column headings. */
 :root {
   /* a low window keeps five rows: heads, rows and the player take 517 px */
-  --stage: max(0px, min(31vh, 380px, 100vh - 517px));
+  --stage: max(0px, min(35vh, 420px, 100vh - 517px));
   --stage-low: min(var(--stage), max(150px, 0.6 * var(--stage)));
   --head: 68px;
   /* what the page keeps free above its content */

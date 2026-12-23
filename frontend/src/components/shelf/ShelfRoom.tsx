@@ -7,7 +7,7 @@ import { menuProps } from "@/components/menu/menuProps"
 import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
 import type { SceneFrame } from "@/night/scene"
-import { FOOT_GAP, STANDS } from "@/night/shelf"
+import { GROUND, STANDS } from "@/night/shelf"
 
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
 const REST = 80
@@ -57,7 +57,7 @@ export function ShelfRoom(props: RoomProps) {
       const box = element.getBoundingClientRect()
       // where its lower edge is before any scrolling
       const bottom = box.bottom + Math.min(scroller.scrollTop, stretch)
-      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - FOOT_GAP, size: tall * STANDS, left: scroller.getBoundingClientRect().x })
+      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: scroller.getBoundingClientRect().x })
       root.toggleAttribute("data-stage", tall > 0)
       roll()
     }

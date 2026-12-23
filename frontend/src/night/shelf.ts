@@ -16,9 +16,9 @@ export const BEHIND = 4
 export const AHEAD = 5
 const FURTHEST = 3
 /** how large the front cover is, in heights of the room above the list */
-export const STANDS = 0.65
-/** px of ground between the covers and the title under them */
-export const FOOT_GAP = 28
+export const STANDS = 0.58
+/** how much ground with its covers lies before them, in heights of the room too */
+export const GROUND = 0.23
 /** seconds a cover takes to change into another */
 const CHANGE = 0.2
 
