@@ -63,146 +63,54 @@ function makeSong(id: number) {
   }
 }
 
-describe("play-report: fire-once per engine instance", () => {
+describe("play-report: only news, once per play instance", () => {
+  const reporter = async (answer: () => Promise<unknown> = () => Promise.resolve()) => {
+    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
+    const post = vi.fn<(path: string, body: unknown) => Promise<unknown>>(answer)
+    return { post, report: createPlayReport(post) }
+  }
+  const more = { ...BODY, listened_ms: BODY.listened_ms + 1 }
   beforeEach(() => {
     vi.resetModules()
   })
 
-  it("Slice A: fresh reporter posts once for the given song", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report] = createPlayReport(post)
-
-    report("42", BODY)
-
-    expect(post).toHaveBeenCalledOnce()
-    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
+  it("posts the same listened time once, and more of it again", async () => {
+    const { post, report } = await reporter()
+    expect(report.begun).toBe(false)
+    report.report("42", BODY)
+    report.report("42", BODY)
+    expect(post).toHaveBeenCalledExactlyOnceWith("/songs/42/played", BODY)
+    expect(report.begun).toBe(true)
+    report.report("42", more)
+    expect(post).toHaveBeenLastCalledWith("/songs/42/played", more)
+    report.report("42", BODY)
+    expect(post).toHaveBeenCalledTimes(2)
   })
 
-  it("Slice B1: second call on same reporter does not post again", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report] = createPlayReport(post)
-
-    report("42", BODY)
-    report("42", BODY)  // resume after pause — same engine
-
-    expect(post).toHaveBeenCalledOnce()
+  it("starts anew after reset: the next loop of a repeating song", async () => {
+    const { post, report } = await reporter()
+    report.report("42", BODY)
+    report.reset()
+    expect(report.begun).toBe(false)
+    report.report("42", BODY)
+    expect(post).toHaveBeenCalledTimes(2)
   })
 
-  it("Slice B2: rejected post is swallowed, does not throw", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<unknown>>().mockRejectedValue(new Error("network"))
-    const [report] = createPlayReport(post)
-
-    // Must not throw
-    expect(() => report("42", BODY)).not.toThrow()
-
-    // Give the microtask queue a tick so .catch runs
+  it("swallows a rejected post", async () => {
+    const { post, report } = await reporter(() => Promise.reject(new Error("network")))
+    expect(() => report.report("42", BODY)).not.toThrow()
     await new Promise((r) => setTimeout(r, 0))
-
     expect(post).toHaveBeenCalledOnce()
-    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
   })
 
-  it("Slice C: new reporter for same song posts once (new engine instance)", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-
-    // First engine instance plays song 42
-    const [report1] = createPlayReport(post)
-    report1("42", BODY)
-    expect(post).toHaveBeenCalledOnce()
-
-    // Second engine instance (e.g. repeat-one re-creation) plays same song
-    const [report2] = createPlayReport(post)
-    report2("42", BODY)
-    expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", BODY)
-    expect(post).toHaveBeenNthCalledWith(2, "/songs/42/played", BODY)
-  })
-})
-
-describe("play-report: reset for same-engine repeat-one fallback (F1 regression)", () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-
-  it("Slice D: report once, suppressed, reset, report again", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report, reset] = createPlayReport(post)
-
-    // First play reports once
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(1)
-    expect(post).toHaveBeenCalledWith("/songs/42/played", BODY)
-
-    // Fire-once blocks subsequent calls (normal pause/resume)
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(1)
-
-    // Reset: re-arm for same-engine repeat-one natural-end fallback
-    reset()
-
-    // Next play reports exactly once more
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenLastCalledWith("/songs/42/played", BODY)
-
-    // Fire-once blocks again after reset
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(2)
-  })
-
-  it("no reset means no extra report (bare seek / normal resume)", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report] = createPlayReport(post)
-
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(1)
-
-    // Without reset(), repeated calls are suppressed — bare seek / resume
-    report("42", BODY)
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(1)
-  })
-
-  it("multiple resets each permit exactly one additional report", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report, reset] = createPlayReport(post)
-
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(1)
-
-    // First repeat-one loop
-    reset()
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(2)
-
-    // Second repeat-one loop
-    reset()
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(3)
-
-    // Still fire-once after each reset
-    report("42", BODY)
-    expect(post).toHaveBeenCalledTimes(3)
-  })
-
-  it("reset + different song still posts the correct song id", async () => {
-    const { createPlayReport } = await import("@/hooks/useAudioPlayer")
-    const post = vi.fn<(path: string, body: unknown) => Promise<void>>().mockResolvedValue(undefined)
-    const [report, reset] = createPlayReport(post)
-
-    report("42", BODY)
-    reset()
-    report("99", BODY)
-    expect(post).toHaveBeenCalledTimes(2)
-    expect(post).toHaveBeenNthCalledWith(1, "/songs/42/played", BODY)
-    expect(post).toHaveBeenNthCalledWith(2, "/songs/99/played", BODY)
+  it("tells the History page once the server has it", async () => {
+    const { onPlaysChanged } = await import("@/lib/playsChanged")
+    const heard = vi.fn()
+    onPlaysChanged(heard)
+    const { report } = await reporter()
+    report.report("42", BODY)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(heard).toHaveBeenCalledOnce()
   })
 })
 
