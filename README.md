@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/skies-still.webp"><img src="docs/images/skies.webp" width="1200" alt="Aurora playing four albums in turn. Northern lights hang over a floor made of album covers, and with each album they take on the colours of its cover: blue for water lilies, ember for a volcano, green for a spring landscape."></picture>
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/skies-still.webp"><img src="docs/images/skies.webp" width="1200" alt="Aurora playing four albums in turn. Northern lights hang over a floor made of album covers, and with each album they take on the colors of its cover: blue for water lilies, ember for a volcano, green for a spring landscape."></picture>
 </p>
 
 The light comes from the cover and moves with the music. The floor is your own collection.
@@ -25,17 +25,12 @@ Your library is a wall of covers. Finish the sentence, and the wall moves until 
 
 <details open>
 <summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/piano-1890s-dark.png"><img src="docs/images/piano-1890s-light.png" height="44" alt="Play Piano from the 1890s"></picture></summary>
-<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/mix-still.webp"><img src="docs/images/mix.webp" width="1200" alt="Choosing Piano, then the 1890s. The wall of covers shrinks to four, and playing it turns the light to the colour of the first cover."></picture></p>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/mix-still.webp"><img src="docs/images/mix.webp" width="1200" alt="Choosing Piano, then the 1890s. The wall of covers shrinks to four, and playing it turns the light to the color of the first cover."></picture></p>
 </details>
 
 <details>
 <summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/all-1900s-dark.png"><img src="docs/images/all-1900s-light.png" height="44" alt="Play everything from the 1900s"></picture></summary>
 <p align="center"><picture><img src="docs/images/mix-1900s.webp" width="1200" alt="The wall moves until 17 covers are left: 40 songs"></picture></p>
-</details>
-
-<details>
-<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/debussy-ravel-dark.png"><img src="docs/images/debussy-ravel-light.png" height="44" alt="Play everything by Claude Debussy or Maurice Ravel"></picture></summary>
-<p align="center"><picture><img src="docs/images/mix-artists.webp" width="1200" alt="The wall moves until only albums by Debussy and Ravel are left: 20 songs"></picture></p>
 </details>
 
 <details>
@@ -48,16 +43,16 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 ## Also in there
 
 <table>
-<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, trim points for the start and end of a song, sleep timer, media keys</td></tr>
-<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, albums, folders, M3U import and export, a folder watcher for new files</td></tr>
-<tr><td><b>Listening</b></td><td>Play counts and history, lyrics that follow the song, ListenBrainz</td></tr>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Aurora can watch a folder for new music</td></tr>
+<tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
 </table>
 
 ## Install
 
-Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), then choose **Add a music folder**. That is the whole setup.
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open Aurora and choose your music folder. That is the whole setup.
 
 | System | File | Good to know |
 |---|---|---|

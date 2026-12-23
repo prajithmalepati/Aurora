@@ -644,6 +644,13 @@ async function wholeList({ page }) {
   await page.unroute(/\/api\/songs\?limit=/)
 }
 
+/** What of a page's head lies under the side panel. */
+const underPanel = (page) => page.evaluate(() => {
+  const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
+  const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
+  return all.filter((e) => e.offsetWidth && e.getBoundingClientRect().right > edge).map((e) => e.innerText || e.getAttribute("aria-label") || e.placeholder)
+})
+
 /** The queue and lyrics panels lie over the page, which does not move. Only the head's buttons make way, in a wide
  *  window, so that they can be reached. */
 async function panelRoom({ page, lib }) {
@@ -661,7 +668,7 @@ async function panelRoom({ page, lib }) {
       return `${r.x},${r.y},${r.width}`
     }).join(";")
   })
-  for (const width of [1440, 1000]) {
+  for (const width of [1440, 1280, 1000]) {
     await page.setViewportSize({ width, height: 800 })
     await page.reload()
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
@@ -676,11 +683,7 @@ async function panelRoom({ page, lib }) {
         await page.getByRole("button", { name }).click()
         await sleep(500)
         if (view !== "Albums" && width >= 1100) {
-          const under = await page.evaluate(() => {
-            const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
-            const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
-            return all.filter((e) => e.offsetWidth && e.getBoundingClientRect().right > edge).map((e) => e.innerText || e.getAttribute("aria-label") || e.placeholder)
-          })
+          const under = await underPanel(page)
           check(`panel at ${width}, ${view}, ${name}: no button of the head lies under it`, under.length === 0, under.join(", "))
         }
         check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
@@ -1496,6 +1499,20 @@ async function calmPages({ lib }) {
     }
     await page.keyboard.press("Escape")
     await sleep(400)
+
+    // the size the app opens in
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await sleep(600)
+    await page.getByRole("button", { name: "Open queue" }).click()
+    await sleep(600)
+    const under = await underPanel(page)
+    check("calm pages: at 1280 no button of the head lies under the queue", under.length === 0, under.join(", "))
+    check("calm pages: and the title is whole", await main.locator("h1").evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
+    if (process.env.AURORA_E2E_SHOTS) await page.screenshot({ path: `${process.env.AURORA_E2E_SHOTS}/head-1280.png` })
+    await page.keyboard.press("Escape")
+    await sleep(400)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await sleep(600)
 
     await page.evaluate(() => {
       window.__ground = []

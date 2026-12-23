@@ -24,19 +24,25 @@ function free(head: HTMLElement) {
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
 function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   free(head)
-  const room = head.getBoundingClientRect().right - panelEdge(document.documentElement.clientWidth) + GAP
+  const end = panelEdge(document.documentElement.clientWidth) - GAP
+  const room = head.getBoundingClientRect().right - end
   if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return
   const height = head.offsetHeight
+  const whole = (e: Element) => e.scrollWidth <= e.clientWidth + 1
+  // what sticks out into the head's own padding is no overflow to a browser
   const fits = () =>
-    head.offsetHeight === height &&
-    head.scrollWidth <= head.clientWidth + 1 &&
-    rows.every((row) => row.scrollWidth <= row.clientWidth + 1)
+    head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
+  const title = head.querySelector("h1")
+  const titled = () => !title || whole(title)
   head.style.paddingRight = `${room}px`
   head.dataset.aside = ""
-  if (fits()) return
-  // Play and Shuffle as their signs
+  const roomy = fits()
+  if (roomy && titled()) return
+  // Play and Shuffle as their signs, unless a long title is cut all the same
   head.dataset.tight = ""
-  if (!fits()) free(head)
+  if (fits() && (titled() || !roomy)) return
+  if (roomy) delete head.dataset.tight
+  else free(head)
 }
 
 /** The rows are drawn from where they are seen now: `room` is set once, the way there is by transform. */

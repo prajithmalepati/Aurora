@@ -43,7 +43,7 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 
 - **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
 - **ReplayGain:** per song or per album, from the values in your files.
-- **Native audio engine (beta):** off by default, in Settings. It plays FLAC and high-resolution files that the built-in one cannot.
+- **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
