@@ -662,6 +662,8 @@
   width: calc(100cqw + 32px);
   z-index: -1;
   background: var(--night-land);
+  /* no hard corner beside the side bar where the sky is behind it */
+  mask-image: linear-gradient(90deg, transparent, #000 16px);
   opacity: 0;
   pointer-events: none;
 }
