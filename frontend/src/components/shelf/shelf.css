@@ -1,12 +1,20 @@
-/* The covers above a list, and the head that stays when they have been scrolled away. */
-.shelf-room {
-  position: relative;
+/* The covers above a list, and the head under them. Both stay when the list is scrolled: the room shrinks to
+   --stage-low, and from then on rows end cleanly under the column headings. */
+:root {
   /* a low window keeps five rows: heads, rows and the player take 517 px */
-  height: min(31vh, 380px, 100vh - 517px);
-  pointer-events: none;
+  --stage: max(0px, min(31vh, 380px, 100vh - 517px));
+  --stage-low: min(var(--stage), max(150px, 0.6 * var(--stage)));
+  --head: 68px;
+  /* what the page keeps free above its content */
+  --stage-pad: 0px;
+  --stage-left: 252px;
 }
-.shelf-room button {
-  pointer-events: auto;
+.shelf-room {
+  position: sticky;
+  left: 0;
+  top: calc(var(--stage-low) - var(--stage));
+  z-index: 30;
+  height: var(--stage);
 }
 .shelf-cover,
 .shelf-front {
@@ -15,27 +23,55 @@
   top: 0;
   border-radius: 12px;
 }
-/* the one the keyboard reaches; a pointer presses the covers themselves */
+/* the one the keyboard reaches; it lies where the front cover does */
 .shelf-front {
-  left: 50%;
-  bottom: 14px;
-  top: auto;
-  height: 65%;
-  aspect-ratio: 1;
-  translate: -50% 0;
   z-index: 20;
 }
 .shelf-front:focus-visible {
-  outline-offset: 5px;
+  outline: 0;
+  box-shadow: none;
 }
-.shelf-head {
-  --fold: 0;
-  --over: 0;
-  position: sticky;
+/* the name of the cover under the pointer, and the ring of the one that has the keys: over the canvas */
+.shelf-ring {
+  position: fixed;
   left: 0;
   top: 0;
+  z-index: 18;
+  border-radius: 6.5%;
+  pointer-events: none;
+}
+.shelf-ring[hidden] {
+  display: none;
+}
+.shelf-ring[data-keys] {
+  outline: 2px solid var(--night-lit);
+  outline-offset: 5px;
+}
+.shelf-ring span {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(360px, 40vw);
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: rgb(8 9 13 / 0.86);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-night-now] .shelf-ring {
+  display: none;
+}
+.shelf-head {
+  position: sticky;
+  left: 0;
+  top: var(--stage-low);
   z-index: 31;
-  height: 68px;
+  height: var(--head);
   display: flex;
   align-items: center;
   gap: 20px;
@@ -47,9 +83,11 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: rgb(11 13 18);
-  mask-image: linear-gradient(90deg, transparent, #000 32px);
-  opacity: var(--over);
+  background: var(--night-land);
+  opacity: 0;
+}
+:is([data-stage], [data-under]) .shelf-head::before {
+  opacity: 1;
 }
 .shelf-back {
   flex: none;
@@ -68,16 +106,6 @@
 .shelf-back:active {
   scale: 0.94;
 }
-.shelf-small {
-  position: absolute;
-  left: 0;
-  top: calc(50% - 20px);
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  overflow: hidden;
-  opacity: var(--fold);
-}
 /* the title keeps its room; the search field gives way first, then the count */
 .shelf-name {
   position: relative;
@@ -88,8 +116,6 @@
   display: flex;
   align-items: baseline;
   gap: 14px;
-  transform-origin: 0 55%;
-  transform: translateX(calc(var(--fold) * 54px)) scale(calc(1 - var(--fold) * 0.46));
 }
 .shelf-title h1 {
   font-size: clamp(30px, 5vh, 52px);
@@ -109,7 +135,6 @@
   font-size: 14px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
-  opacity: calc(1 - var(--fold));
 }
 .shelf-controls {
   min-width: 0;
@@ -157,46 +182,68 @@
   }
 }
 [data-shelf] .song-head {
-  top: 68px;
+  top: calc(var(--stage-low) + var(--head));
 }
-[data-shelf] .night-dusk {
-  height: 250px;
+:is([data-stage], [data-under]) .song-head:first-child::before {
+  opacity: 1;
 }
-[data-shelf] .night-dusk::before {
-  background: linear-gradient(rgb(11 13 18) 46%, rgb(11 13 18 / 0.74) 60%, rgb(11 13 18 / 0.3) 80%, transparent);
+[data-shelf] .night-main {
+  scroll-padding-top: calc(var(--stage-low) + var(--head) + 40px);
 }
-/* Where the browser can tie a row to the scroll, rows fade away before they reach the head. Then nothing has to hide
-   them, and the sky goes on behind it. */
-@supports (animation-timeline: view()) {
-  [data-shelf] :is(.song-row, .song-tools, .shelf-line) {
-    animation: under-head linear both;
-    animation-timeline: view(var(--head, 110px) 0px);
-    animation-range: exit 0% exit 55%;
+/* Rows never show above the head: once the room is as small as it gets, the canvas lies over the page down to the
+   head's upper edge, and over the dock as before. The side bar stays over it. Nothing here moves with the scroll */
+[data-stage-stuck]:not([data-night-now], [data-night-flying]) .night-gl {
+  --cut: calc(var(--stage-low) + var(--stage-pad));
+  --dock-top: calc(100% - var(--night-dock, 108px) + 8px);
+  z-index: 11;
+  clip-path: polygon(0 0, 100% 0, 100% var(--cut), var(--stage-left) var(--cut), var(--stage-left) var(--dock-top), 100% var(--dock-top), 100% 100%, 0 100%);
+}
+[data-stage-stuck] .night-sidebar {
+  z-index: 12;
+}
+[data-stage-stuck]:not([data-night-now], [data-night-flying]) .night-main {
+  background: linear-gradient(transparent calc(var(--stage-low) + var(--stage-pad)), var(--night-land) 0);
+}
+@media (min-width: 1100px) {
+  [data-stage-stuck][data-panel-open]:not([data-night-now], [data-night-flying]) .night-main {
+    box-shadow: 380px 0 0 var(--night-land);
   }
-  [data-shelf] :is(.song-tools, .shelf-line) {
-    --head: 72px;
-  }
-  .shelf-head::before,
-  [data-shelf] .song-head:first-child::before,
-  [data-shelf] .night-dusk {
-    display: none;
-  }
 }
-@keyframes under-head {
-  to {
-    opacity: 0;
+/* while the song page's cover comes back the canvas is below again */
+[data-stage-stuck][data-night-flying] .night-main {
+  clip-path: inset(calc(var(--stage-low) + var(--stage-pad)) 0 0);
+}
+/* the scrollbar begins below the covers, which would lie over it */
+@supports selector(::-webkit-scrollbar) {
+  [data-stage] .night-main {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  [data-stage] .night-main::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  [data-stage] .night-main::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: rgb(255 255 255 / 0.18) padding-box;
+  }
+  [data-stage] .night-main::-webkit-scrollbar-track {
+    margin-top: var(--stage-low);
   }
 }
 @media (max-width: 767px) {
-  .shelf-room {
-    height: min(24vh, 260px, 100vh - 517px);
+  :root {
+    --stage: max(0px, min(24vh, 260px, 100vh - 517px));
+    --head: 112px;
+    --stage-pad: 56px;
+    --stage-left: 0px;
   }
   .shelf-head {
-    height: auto;
-    min-height: 68px;
     flex-wrap: wrap;
+    align-content: center;
     gap: 8px 14px;
-    padding: 8px 16px;
+    padding: 0 16px;
   }
   .shelf-name {
     flex-basis: 100%;
@@ -205,13 +252,15 @@
 }
 /* too low for covers and a list */
 @media (max-height: 659px) {
+  :root {
+    --stage: 0px;
+  }
   .shelf-room {
-    height: 0;
     overflow: hidden;
   }
 }
 /* the horizon behind the side bar is the brightest part of the sky */
-[data-shelf] .night-sidebar::before {
+[data-stage] .night-sidebar::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -221,6 +270,6 @@
 }
 /* what stays beside a list stays below the head */
 [data-shelf] .folder-tree {
-  --head-h: 68px;
-  top: 68px;
+  --head-h: calc(var(--stage-low) + var(--head));
+  top: var(--head-h);
 }
