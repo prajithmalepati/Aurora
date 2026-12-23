@@ -28,9 +28,17 @@ pub struct CreateSmartPlaylist {
 #[derive(Deserialize)]
 pub struct UpdateSmartPlaylist {
     pub name: Option<String>,
+    /// absent = keep; null = clear
+    #[serde(default, deserialize_with = "given")]
     pub color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
     pub emoji: Option<Option<String>>,
     pub query: Option<String>,
+}
+
+/// A key that is there, also with null. serde alone takes null for absent.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 /// Optional paging for `GET /api/smart-playlists/{id}/songs`. With none of

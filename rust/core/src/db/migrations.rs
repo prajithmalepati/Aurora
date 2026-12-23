@@ -293,6 +293,11 @@ const MIGRATIONS: &[Migration] = &[
             "ALTER TABLE watched_folders ADD COLUMN folder_playlists INTEGER NOT NULL DEFAULT 0",
         ],
     },
+    // Version 8 (v2.1): a playlist's own shape of the fade; NULL = the one in Settings
+    Migration {
+        version: 8,
+        stmts: &["ALTER TABLE playlists ADD COLUMN crossfade_curve TEXT"],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -845,7 +850,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 7);
+        assert_eq!(CURRENT_VERSION, 8);
     }
 
     #[test]
@@ -1006,7 +1011,7 @@ mod tests {
 
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
-            assert_eq!(user_version(&conn), 7);
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
             assert_eq!(dump(&conn, &old), dump(&old, &old));
             assert!(column_exists(&conn, "playlists", "folder_path"));
             let flag: i64 = conn
@@ -1028,7 +1033,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v5_file(tmp.path());
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 7);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_good_v5_backup(&crate::db::pre_v6_backup_path(&db_path));
         assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
     }

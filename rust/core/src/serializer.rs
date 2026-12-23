@@ -189,8 +189,9 @@ pub fn playlist_to_json(
     dominant_color_2: Option<&str>,
     created_at: &str,
     updated_at: &str,
+    crossfade_curve: Option<&str>,
 ) -> Value {
-    serde_json::json!({
+    let mut playlist = serde_json::json!({
         "id": id,
         "name": name,
         "color": color,
@@ -203,7 +204,12 @@ pub fn playlist_to_json(
         "dominant_color_2": dominant_color_2,
         "created_at": created_at,
         "updated_at": updated_at,
-    })
+    });
+    // there only for a playlist with a shape of its own
+    if let Some(curve) = crossfade_curve {
+        playlist["crossfade_curve"] = curve.into();
+    }
+    playlist
 }
 
 /// Serialize a song in playlist context.

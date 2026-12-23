@@ -171,6 +171,19 @@ impl UpdatePlaylist {
     fn crossfade_duration_s(&self) -> Option<Option<i64>> {
         self.extract_optional_i64("crossfade_duration_s")
     }
+
+    /// Like `crossfade_enabled`; Err for a shape that does not exist.
+    fn crossfade_curve(&self) -> Result<Option<Option<&str>>, ()> {
+        match self.extra.get("crossfade_curve") {
+            None => Ok(None),
+            Some(v) if v.is_null() => Ok(Some(None)),
+            Some(v) => v.as_str().filter(|c| is_curve(c)).map(|c| Some(Some(c))).ok_or(()),
+        }
+    }
+}
+
+fn is_curve(name: &str) -> bool {
+    aurora_core::db::queries::FADE_CURVES.contains(&name)
 }
 
 /// PUT /api/playlists/{id} — update playlist metadata.
@@ -179,6 +192,9 @@ pub async fn update_playlist(
     Path(playlist_id): Path<i64>,
     Json(body): Json<UpdatePlaylist>,
 ) -> Response {
+    let Ok(curve) = body.crossfade_curve() else {
+        return envelope::unprocessable("crossfade_curve is not a known shape").into_response();
+    };
     let conn = state.conn.lock().await;
     // Check existence + name uniqueness
     match aurora_core::db::queries::update_playlist(
@@ -189,6 +205,7 @@ pub async fn update_playlist(
         body.emoji.as_deref(),
         body.crossfade_enabled(),
         body.crossfade_duration_s(),
+        curve,
     ) {
         Ok(true) => {
             // Fetch updated playlist with song_count
@@ -671,6 +688,7 @@ pub async fn import_playlist(
     let emoji = pl_data.get("emoji").and_then(|v| v.as_str()).map(|s| s.to_string());
     let crossfade_enabled = pl_data.get("crossfade_enabled").and_then(|v| v.as_i64());
     let crossfade_duration_s = pl_data.get("crossfade_duration_s").and_then(|v| v.as_i64());
+    let crossfade_curve = pl_data.get("crossfade_curve").and_then(|v| v.as_str()).filter(|c| is_curve(c));
 
     let songs = match parsed.get("songs").and_then(|v| v.as_array()) {
         Some(arr) => arr,
@@ -686,7 +704,7 @@ pub async fn import_playlist(
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::import_playlist(
         &conn, &name, color.as_deref(), emoji.as_deref(),
-        crossfade_enabled, crossfade_duration_s, &file_paths,
+        crossfade_enabled, crossfade_duration_s, crossfade_curve, &file_paths,
     ) {
         Ok((playlist_id, final_name, matched_count, unmatched_paths)) => {
             envelope::ok(serde_json::json!({
