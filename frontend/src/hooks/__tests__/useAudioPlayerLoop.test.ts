@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
 
   type Effect = { deps?: unknown[]; cleanup?: void | (() => void) }
   const hooks = { refs: [] as { current: unknown }[], effects: [] as Effect[], ref: 0, effect: 0 }
-  return { hooks, storage, engines: [] as unknown[], post: vi.fn() }
+  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>() }
 })
 
 vi.mock("react", () => ({
@@ -72,7 +72,14 @@ class Engine {
     if (fn) this.listeners.get(event)?.delete(fn)
     else this.listeners.delete(event)
   }
-  load() { this.loaded = true }
+  source: { url: string; format?: string; local?: boolean } | null = null
+  load(source: { url: string; format?: string; local?: boolean }) {
+    this.source = source
+    // as the web engine: a source that does not come fails a moment later and never plays
+    if (h.dead.has(source.url)) return void setTimeout(() => this.emit("loaderror", { code: 4, name: "x", message: "", format: "flac" }), 100)
+    this.loaded = true
+    setTimeout(() => this.emit("load"), 100)
+  }
   position() {
     return this.playing ? Math.min(DURATION, this.from + (Date.now() - this.since) / 1000) : this.from
   }
@@ -90,7 +97,7 @@ class Engine {
     }, (DURATION - this.from) * 1000)
   }
   play() {
-    if (this.playing) return
+    if (this.playing || !this.loaded) return
     if (this.from >= DURATION) this.from = 0
     this.run()
     this.emit("play")
@@ -177,6 +184,7 @@ beforeEach(() => {
   h.hooks.effects.length = 0
   h.engines.length = 0
   h.post.mockReset().mockResolvedValue({})
+  h.dead.clear()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -330,5 +338,106 @@ describe("a song that does not load", () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       'Failed to load "T" — FLAC is not supported by Aurora\'s audio engine yet',
     )
+  })
+})
+
+describe("songs of the user's server", () => {
+  const served = (id: number) => song({ id, title: `S${id}`, file_path: null, file_format: "flac", source: "server:3" })
+  const three = () => [served(1), served(2), served(3)]
+  const engines = () => h.engines as Engine[]
+  const sent = () => engines().map((e) => e.source?.url)
+  const address = (id: number) => `http://sidecar/api/songs/${id}/remote-stream`
+  const answering = (code: string) => ({ ok: false, status: 502, json: async () => ({ code }) })
+
+  async function start(dead: number[] = [], settings: object = {}, answer: object = answering("unreachable")) {
+    dead.forEach((id) => h.dead.add(address(id)))
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup(settings)
+    const { toast } = await import("@/lib/toast")
+    vi.mocked(toast.error).mockClear()
+    const { useServerStore } = await import("@/stores/serverStore")
+    useServerStore.setState({ servers: [{ id: 3, name: "Attic" } as never] })
+    // one message: the same words under the same id take the earlier one's place
+    const said = () => [...new Set(vi.mocked(toast.error).mock.calls.map((c) => c[0]))]
+    const ids = () => vi.mocked(toast.error).mock.calls.map((c) => c[1]?.id)
+    return { ...t, said, ids }
+  }
+
+  it("are loaded from their one address, and the next one before it is due", async () => {
+    const t = await start()
+    t.player().playSong(three()[0], three())
+    await t.run(1)
+    expect(engines()[0].source).toMatchObject({ url: address(1), format: "flac" })
+    expect(engines()[0].source!.local).toBeFalsy()
+    await t.run(DURATION - 3)
+    expect(sent()).toEqual([address(1), address(2)])
+    await t.run(4)
+    // the loaded one plays: no third engine for it
+    expect(t.player().currentSong!.id).toBe(2)
+    expect(sent()).toEqual([address(1), address(2)])
+    expect(t.sounding()).toEqual([engines()[1]])
+  })
+
+  it("repeat one with a crossfade from the same address", async () => {
+    const t = await start([], { crossfadeEnabled: true })
+    t.usePlayerStore.setState({ repeatMode: "one" })
+    t.player().playSong(served(1), [served(1)])
+    await t.run(DURATION)
+    expect(sent().length).toBeGreaterThan(1)
+    expect(sent().every((url) => url === address(1))).toBe(true)
+  })
+
+  it("stop after two in a row that fail, with one message naming the server", async () => {
+    const t = await start([1, 2, 3])
+    t.player().playSong(three()[0], three())
+    await t.run(8)
+    expect(t.player().currentSong!.id).toBe(2)
+    expect(t.player().isPlaying).toBe(false)
+    expect(t.said()).toEqual(['Cannot reach "Attic"'])
+    expect(t.ids().every((id) => id === "server-fault")).toBe(true)
+  })
+
+  it("count anew once a song has played", async () => {
+    const t = await start([1, 3])
+    const four = [...three(), served(4)]
+    t.player().playSong(four[0], four)
+    await t.run(DURATION + 8)
+    expect(t.player().currentSong!.id).toBe(4)
+    expect(t.player().isPlaying).toBe(true)
+  })
+
+  it("are asked for anew when play is pressed after they stopped", async () => {
+    const t = await start([1, 2, 3])
+    t.player().playSong(three()[0], three())
+    await t.run(8)
+    h.dead.clear()
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.sounding()).toHaveLength(1)
+    expect(t.player().currentSong!.id).toBe(2)
+  })
+
+  it("say nothing and move nowhere when one fails while nothing is meant to play", async () => {
+    const t = await start([1])
+    t.player().playSong(three()[0], three())
+    t.player().togglePlay()
+    await t.run(5)
+    expect(t.said()).toEqual([])
+    expect(t.player().currentSong!.id).toBe(1)
+  })
+
+  it("say what to do when the sign-in no longer works", async () => {
+    const t = await start([1], {}, answering("wrong_credentials"))
+    t.player().playSong(three()[0], three())
+    await t.run(1)
+    expect(t.said()).toEqual(['Sign in to "Attic" again, in Settings'])
+  })
+
+  it("give the engine's reason when the server does answer", async () => {
+    const t = await start([1], {}, { ok: true, status: 206 })
+    t.player().playSong(three()[0], three())
+    await t.run(1)
+    expect(t.said()).toEqual(['Failed to load "S1" — FLAC could not be played'])
   })
 })

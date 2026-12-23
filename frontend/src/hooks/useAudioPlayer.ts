@@ -11,6 +11,9 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
+import { serverFault } from "@/lib/serverFault"
+import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
@@ -94,6 +97,14 @@ function streamSource(
   }
 }
 
+/** A song whose address is known without asking: a file, or a song of the user's server. */
+function readySource(songId: string, song: Song, gapless = false): PlaybackSource | null {
+  if (song.file_path) return streamSource(songId, song.file_path, gapless)
+  if (sourceOf(song.source).kind !== "server") return null
+  // the address has no ending, so the engine is told the format; it reads the real one from the answer
+  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
+}
+
 interface EngineFailure {
   code: number | null
   name: string
@@ -120,6 +131,14 @@ async function reportFailure(
     if (res?.status === 404) hint = missingFileHint(song.file_path)
   }
   toast.error(`${lead} "${song?.title ?? "Unknown song"}"${hint}`)
+}
+
+/** A server that does not answer is named, in one message however many of its songs fail. */
+async function reportServerFailure(songId: string, song: Song, failure: EngineFailure, context: "load" | "play") {
+  const name = sourceName(song.source, [], useServerStore.getState().servers)!
+  const fault = await serverFault(streamUrl(song)!, name)
+  if (fault) toast.error(fault, { id: "server-fault" })
+  else void reportFailure(songId, song, failure, context)
 }
 
 /** Fetch random songs from the library for queue-end continuation.
@@ -169,6 +188,9 @@ export function useAudioPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
+  // Songs of the user's server that failed one after the other, and the engine of the last one
+  const serverFailsRef = useRef(0)
+  const deadEngineRef = useRef<PlaybackEngine | null>(null)
   // Listen tracking per engine instance (threshold-based play counting)
   const listenRef = useRef(new WeakMap<PlaybackEngine, ListenState>())
 
@@ -244,6 +266,24 @@ export function useAudioPlayer() {
     }
   }
 
+  /** Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue. */
+  function serverSongFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
+    deadEngineRef.current = engine
+    const player = usePlayerStore.getState()
+    player.setIsBuffering(false)
+    // a song brought back at the start, or one failing while paused, is no news
+    if (!player.isPlaying) return
+    void reportServerFailure(String(song.id), song, failure, context)
+    if (++serverFailsRef.current >= 2) {
+      serverFailsRef.current = 0
+      player.togglePlay()
+      return
+    }
+    setTimeout(() => {
+      if (engineRef.current === engine && usePlayerStore.getState().isPlaying) usePlayerStore.getState().next()
+    }, 1500)
+  }
+
   /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
@@ -288,6 +328,7 @@ export function useAudioPlayer() {
     })
 
     engine.on("play", () => {
+      serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
       if (listen.startedAt === null) {
@@ -422,7 +463,7 @@ export function useAudioPlayer() {
                   }
 
                   bindEngineHandlers(newEngine, songId)
-                  newEngine.load(streamSource(songId, song.file_path, true))
+                  newEngine.load(readySource(songId, song, true) ?? streamSource(songId, song.file_path, true))
                   engineRef.current = newEngine
                   fadingOutRef.current = oldEngine
 
@@ -631,6 +672,11 @@ export function useAudioPlayer() {
       engine.on(event, (error) => {
         const failure = error as EngineFailure
         console.error(`[Aurora] ${event} song ${songId}:`, failure)
+        const song = usePlayerStore.getState().currentSong
+        if (song && String(song.id) === songId && sourceOf(song.source).kind === "server") {
+          if (engineRef.current === engine && deadEngineRef.current !== engine) serverSongFailed(engine, song, failure, context)
+          return
+        }
         void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
         setTimeout(() => {
           const { currentSong } = usePlayerStore.getState()
@@ -671,7 +717,8 @@ export function useAudioPlayer() {
       nextSong = queue[0]
     }
 
-    if (!nextSong?.file_path) {
+    const source = nextSong && readySource(String(nextSong.id), nextSong, true)
+    if (!nextSong || !source) {
       // No next song — destroy any existing preload
       if (nextEngineRef.current) {
         nextEngineRef.current.engine.unload()
@@ -699,13 +746,15 @@ export function useAudioPlayer() {
     preEngine.on("loaderror", (error) => {
       const diag = error as { code: number | null; name: string; format?: string }
       console.error(`[Aurora] gapless preload failed song ${preId}: code=${diag.code} (${diag.name}) fmt=${diag.format ?? "unknown"}`)
+      // a server is not asked again with every tick: the unready engine stays until the song is due
+      if (sourceOf(nextSong.source).kind === "server") return
       if (nextEngineRef.current?.songId === preId) {
         nextEngineRef.current.engine.unload()
         nextEngineRef.current = null
         preloadReadyRef.current = false
       }
     })
-    preEngine.load(streamSource(preId, nextSong.file_path, true))
+    preEngine.load(source)
     nextEngineRef.current = { engine: preEngine, songId: preId }
   }
 
@@ -812,6 +861,7 @@ export function useAudioPlayer() {
 
     const songId = String(currentSong.id)
     currentSongRef.current = songId
+    const ready = readySource(songId, currentSong)
 
     // --- Check for preloaded engine (gapless: only promote when fully decoded) ---
     const preloaded = nextEngineRef.current
@@ -841,9 +891,9 @@ export function useAudioPlayer() {
       engine = createPlaybackEngine()
       bindEngineHandlers(engine, songId)
 
-      // Addon songs need async URL resolution; local songs load synchronously
-      if (currentSong.file_path) {
-        engine.load(streamSource(songId, currentSong.file_path))
+      // Addon songs need async URL resolution; files and a server's songs load synchronously
+      if (ready) {
+        engine.load(ready)
         engineRef.current = engine
       } else {
         // Addon resolve-then-load (§2b: guarded async inside the effect)
@@ -1053,8 +1103,8 @@ export function useAudioPlayer() {
       }
     }
 
-    // For local songs, start playback synchronously; addon songs call startPlayback from doResolve()
-    if (currentSong.file_path) {
+    // Start playback synchronously; addon songs call startPlayback from doResolve()
+    if (ready) {
       startPlayback(engine)
     }
 
@@ -1107,6 +1157,13 @@ export function useAudioPlayer() {
     if (!engineRef.current) return
     const told = toldToPlayRef.current
     if (isPlaying) {
+      // a server's song that did not come is asked for anew
+      if (deadEngineRef.current === engineRef.current) {
+        deadEngineRef.current = null
+        serverFailsRef.current = 0
+        usePlayerStore.setState((s) => ({ songStarts: s.songStarts + 1 }))
+        return
+      }
       // Unlock audio output before play — must happen in the leaf effect closest
       // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()

@@ -1297,6 +1297,73 @@ async function stageChecks(page) {
   await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
 }
 
+/** Its songs in the menu, with a tag, one after the other, sought through, and after the server has gone. */
+async function playOwnServer(page, fake, id, name) {
+  // or the browser plays what it has kept, and nothing is learnt about the server
+  const net = await page.context().newCDPSession(page)
+  await net.send("Network.enable")
+  await net.send("Network.setCacheDisabled", { cacheDisabled: true })
+  const theirs = async () => (await apiCall("GET", `/songs?source=server:${id}&limit=10`)).data
+  const songs = await theirs()
+  const [long, , short] = [1, 2, 3].map((n) => songs.find((s) => s.title === `Server song ${n}`))
+  const current = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.id)
+
+  await page.locator("tbody tr").filter({ hasText: "Server song 1" }).click({ button: "right" })
+  const menu = page.getByRole("menu")
+  const offered = await menu.getByRole("menuitem").allInnerTexts()
+  check("own-server: its menu offers tags and playlists, and nothing the server decides",
+    offered.some((t) => t.startsWith("Tags")) && !offered.some((t) => /Edit details|Delete from library|Show folder/.test(t)), offered.join())
+  await page.keyboard.press("Escape")
+
+  await apiCall("POST", `/songs/${long.id}/tags`, { tag_names: ["e2e served"] })
+  check("own-server: it takes a tag", (await theirs()).find((s) => s.id === long.id).tags.includes("e2e served"))
+
+  for (const xfade of [0, 3]) {
+    const tag = `own-server: crossfade ${xfade}`
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await setCrossfade(page, xfade)
+    await playQueue(page, [short, long])
+    const samples = []
+    for (const end = Date.now() + short.duration * 1000 + 3000; Date.now() < end; await sleep(100)) {
+      const ready = await page.evaluate((next) => window.Howler._howls.some((h) =>
+        h._src.includes(`/songs/${next}/remote-stream`) && h.state() === "loaded" && !h.playing()), long.id)
+      samples.push({ ...(await readState(page)), ready })
+    }
+    check(`${tag}: the second song plays on`, samples.at(-1).songId === long.id && samples.at(-1).isPlaying && samples.at(-1).seek > 1, JSON.stringify(samples.at(-1)))
+    // a fade starts it from the store's change; without one it has to be there already
+    if (!xfade) check(`${tag}: and was loaded before it was due`, samples.some((s) => s.ready && s.songId === short.id))
+    const most = Math.max(...samples.map((s) => s.playingHowls))
+    check(`${tag}: ${xfade ? "both sound during the fade" : "one after the other"}`, xfade ? most === 2 : samples.at(-1).playingHowls === 1, `at most ${most}`)
+  }
+
+  await setCrossfade(page, 0)
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  await playQueue(page, [long])
+  await sleep(1500)
+  await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
+  for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowRight")
+  await sleep(1500)
+  const sought = await readState(page)
+  check("own-server: seeking goes on from there", sought.isPlaying && sought.seek > 11, `seek ${sought.seek.toFixed(1)}`)
+
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  await fake.gone()
+  await playQueue(page, [long, short, long])
+  await page.getByText(`Cannot reach "${name}"`).first().waitFor()
+  await sleep(5000)
+  const after = await readState(page)
+  check("own-server: a server that is gone stops the playing after two songs", !after.isPlaying && after.queueIndex === 1, JSON.stringify(after))
+  check("own-server: with one message", (await page.getByText(`Cannot reach "${name}"`).count()) <= 1)
+  check("own-server: and no other", (await page.getByText("Failed to load").count()) === 0)
+
+  await fake.back()
+  await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
+  await sleep(2500)
+  const again = await readState(page)
+  check("own-server: once it is back, Play asks for the song again", again.isPlaying && again.seek > 0.5 && (await current()) === short.id, JSON.stringify(again))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+}
+
 /** A server of the user's own: connecting, what goes wrong, reading again and removing it. */
 async function ownServer({ page }) {
   const fake = await fakeSubsonic({ audioDir: AUDIO_DIR })
@@ -1372,11 +1439,12 @@ async function ownServer({ page }) {
     await sleep(2500)
     const state = await readState(page)
     check("own-server: a song of the server plays", state.isPlaying && state.seek > 1, `seek ${state.seek}`)
+    await playOwnServer(page, fake, id, name)
 
     await openConnections()
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
-    check("own-server: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 4 songs out of your library"))
+    check("own-server: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 4 songs and 1 tag on them out of your library"))
     await dialog.getByRole("button", { name: "Cancel" }).click()
     check("own-server: Cancel keeps it", (await servers()).length === 1)
     await row.getByRole("button", { name: `Remove ${name}` }).click()
