@@ -897,6 +897,23 @@ async function nothingFound({ page }) {
   await page.getByPlaceholder(/^Search titles/).fill("")
 }
 
+/** A busy machine can say "ready to play" and never "ready to play to the end": the next song has to start all the same. */
+async function lateReady({ page, lib }) {
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.addEventListener = function (type, ...rest) {
+      if (type !== "canplaythrough" || this.readyState === 0) EventTarget.prototype.addEventListener.call(this, type, ...rest)
+    }
+  })
+  const songs = [lib.get("tone_16_44.flac"), lib.get("len_20s.flac")]
+  await setRepeat(page, "none")
+  await setCrossfade(page, 0)
+  await playQueue(page, songs)
+  const heard = maxSeekBySong(await sample(page, 9000))
+  check("late ready: the first song plays", heard.get(songs[0].id) > 3, `${heard.get(songs[0].id)}`)
+  check("late ready: the next one starts too", heard.get(songs[1].id) > 1, `${heard.get(songs[1].id)}, ${JSON.stringify(await readState(page))}`)
+  await page.reload()
+}
+
 /** Sort and headings of a folder order that folder, its Play follows, and All Songs keeps its own order. */
 async function sortHere({ page }) {
   const side = page.locator(".night-sidebar")
@@ -921,6 +938,7 @@ async function sortHere({ page }) {
 }
 
 const SCENARIOS = {
+  "late-ready": lateReady,
   "sort-here": sortHere,
   "settings": settings,
   "nothing-found": nothingFound,
