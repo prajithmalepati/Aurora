@@ -51,14 +51,12 @@ export function skyOver(palette: Palette): RGB[] {
   return [a, b, green, d, violet].sort((p, q) => hueOf(p) - hueOf(q))
 }
 
-/* The covers are read with 0.0815 of blue in the first cone, where OKLab has 0.0514. The light was tuned that way and
-   stays; the buttons' colour must hold its hue, so it asks for OKLab's own. */
-function toLab(red: number, green: number, blue: number, bluePart = 0.0815): RGB {
+function toLab(red: number, green: number, blue: number): RGB {
   const f = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
   const r = f(red)
   const g = f(green)
   const b = f(blue)
-  const l = Math.cbrt(0.4122 * r + 0.5363 * g + bluePart * b)
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0514 * b)
   const m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b)
   const s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b)
   return [
@@ -101,7 +99,7 @@ const LIT_LUMINANCE = 7 * (luminance([10, 11, 16]) + 0.05) - 0.05
  *  fits the screen, and no lighter than black writing needs. A grey or silver light (black and white covers) is mixed
  *  with white instead, and stays silver. */
 export function litOf(key: RGB): RGB {
-  const [L0, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255, 0.0514)
+  const [L0, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255)
   const C = Math.hypot(a, b)
   const h = Math.atan2(b, a)
   // 0 for silver, 1 for a colour, and in between while one fades into the other

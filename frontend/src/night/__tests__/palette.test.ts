@@ -44,6 +44,13 @@ describe("readPalette", () => {
     expectValid(p)
   })
 
+  it("sees no colour in grey: every plain grey cover gets the same cool silver", () => {
+    for (const v of [60, 128, 190, 255]) {
+      const [r, , b] = readPalette(picture(() => [v, v, v])).c1
+      expect(b).toBeGreaterThan(r)
+    }
+  })
+
   it("copes with a black cover, a white one and noise", () => {
     expectValid(readPalette(picture(() => [0, 0, 0])))
     expectValid(readPalette(picture(() => [255, 255, 255])))
