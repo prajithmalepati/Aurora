@@ -1239,9 +1239,44 @@ async function stageStays() {
   const { browser, page } = await openApp({ gpu: true })
   try {
     await stageChecks(page)
+    await coversChangePlaces(page)
   } finally {
     await browser.close()
   }
+}
+
+/** A song moved in the queue: its cover goes to the new place, it does not jump there. */
+async function coversChangePlaces(page) {
+  // the checks before end on the song page
+  if (await page.locator("html[data-night-now]").count()) await page.getByRole("button", { name: "Close Now Playing" }).click()
+  await sleep(900)
+  const lib = await songsByFile()
+  const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac", "tone_16_44.flac"].map((f) => lib.get(f))
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Pause", exact: true }).click()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.locator("[data-scroll-main]").evaluate((el) => (el.scrollTop = 0))
+  await sleep(1500)
+  if (!(await page.locator(".shelf-room").count())) return
+  await page.evaluate(() => {
+    window.__covers = []
+    window.__auroraTest.stage.onFrame((f) => window.__covers.push(f.shelf.map((c) => [c.index, c.x])))
+  })
+  await sleep(300)
+  const x = (frame, index) => frame.find(([i]) => i === index)?.[1]
+  const before = await page.evaluate(() => window.__covers.at(-1))
+  await page.evaluate(() => {
+    window.__covers = []
+    window.__auroraTest.player.getState().reorderQueue(1, 2)
+  })
+  await sleep(900)
+  const frames = await page.evaluate(() => window.__covers)
+  const [from, to, front] = [x(before, 1), x(before, 2), x(before, 0)]
+  const way = frames.map((f) => x(f, 2)).filter((v) => v !== undefined)
+  const between = way.filter((v) => v > from + 5 && v < to - 5).length
+  check("stage: a moved song's cover goes to its new place", between >= 3 && Math.abs(way.at(-1) - to) < 2,
+    `${Math.round(from)} → ${Math.round(to)}, ${between} frames on the way, ends at ${Math.round(way.at(-1))}`)
+  check("stage: and the current song stays in front", frames.every((f) => x(f, 0) === undefined || Math.abs(x(f, 0) - front) < 2))
 }
 
 async function stageChecks(page) {
