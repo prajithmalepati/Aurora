@@ -37,20 +37,7 @@ export function usePlayback(): Setting[] {
       ...differs(s.crossfadeDuration, 5, s.setCrossfadeDuration),
     },
     {
-      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",
-      words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
-      press: () => s.setContinuePlayback(!s.continuePlayback),
-      ...differs(s.continuePlayback, true, s.setContinuePlayback),
-    },
-    {
-      id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
-      line: { off: "Every song as it was made.", track: "Quiet and loud songs sound equally loud.", album: "Albums keep their own quiet and loud songs." }[s.replaygainMode],
-      words: "replaygain normalize normalise volume level gain loud quiet track album",
-      control: <Choice name="loudness" label="Same loudness" value={s.replaygainMode} onChange={s.setReplaygainMode} options={[["off", "Off"], ["track", "By song"], ["album", "By album"]]} />,
-      ...differs(s.replaygainMode, "track", s.setReplaygainMode),
-    },
-    {
-      id: "fade-shape", group: "playback", more: true, name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
+      id: "fade-shape", group: "playback", section: "From song to song", name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
       words: "crossfade curve linear equal power equalpower overlap lagged",
       ...differs(s.crossfadeCurve, "equalpower", s.setCrossfadeCurve),
       below: (
@@ -69,6 +56,19 @@ export function usePlayback(): Setting[] {
       ),
     },
     {
+      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",
+      words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
+      press: () => s.setContinuePlayback(!s.continuePlayback),
+      ...differs(s.continuePlayback, true, s.setContinuePlayback),
+    },
+    {
+      id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
+      line: { off: "Every song as it was made.", track: "Quiet and loud songs sound equally loud.", album: "Albums keep their own quiet and loud songs." }[s.replaygainMode],
+      words: "replaygain normalize normalise volume level gain loud quiet track album",
+      control: <Choice name="loudness" label="Same loudness" value={s.replaygainMode} onChange={s.setReplaygainMode} options={[["off", "Off"], ["track", "By song"], ["album", "By album"]]} />,
+      ...differs(s.replaygainMode, "track", s.setReplaygainMode),
+    },
+    {
       id: "trims", group: "playback", more: true, name: "Use your cuts", line: "In playlists, songs start and end where you cut them.", words: "trim trims start end respect",
       control: <Switch label="Use your cuts" on={s.respectTrims} onChange={s.setRespectTrims} />,
       press: () => s.setRespectTrims(!s.respectTrims),
@@ -77,7 +77,7 @@ export function usePlayback(): Setting[] {
   ]
   if ("__TAURI_INTERNALS__" in window) {
     settings.push({
-      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine (beta)", line: "Plays FLAC and studio-quality files the usual one cannot.",
+      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine for every song (beta)", line: "Off, it plays only the songs the usual engine cannot open.",
       words: "native engine hi-res hires flac web audio", control: <Switch label="Aurora's own sound engine" on={native} onChange={(on) => s.setAudioEngine(on ? "native" : "web")} />,
       press: () => s.setAudioEngine(native ? "web" : "native"),
       ...differs(s.audioEngine, "web", s.setAudioEngine),
