@@ -111,17 +111,21 @@ async fn api_key_is_used_only_when_the_server_offers_the_extension() {
 async fn the_four_failures_are_told_apart() {
     let server = MockServer::start().await;
     on(&server, "ping", failed(40, "Wrong username or password")).await;
-    assert!(matches!(client(&server.uri()).ping().await, Err(Error::Auth(_))));
+    let refused = client(&server.uri()).ping().await.unwrap_err();
+    assert!(matches!(refused, Error::Auth(_)) && Error::is_sign_in_text(&refused.to_string()));
 
     for code in [41, 42, 44, 50] {
         server.reset().await;
         on(&server, "ping", failed(code, "x")).await;
-        assert!(matches!(client(&server.uri()).ping().await, Err(Error::Auth(_))), "{code}");
+        let refused = client(&server.uri()).ping().await.unwrap_err();
+        assert!(matches!(refused, Error::Auth(_)), "{code}");
+        assert!(Error::is_sign_in_text(&refused.to_string()), "{code}");
     }
 
     server.reset().await;
     on(&server, "ping", failed(0, "boom")).await;
     assert_eq!(client(&server.uri()).ping().await, Err(Error::Server(0)));
+    assert!(!Error::is_sign_in_text(&Error::Server(0).to_string()));
 
     server.reset().await;
     on(&server, "ping", ResponseTemplate::new(500).set_body_string("oops")).await;

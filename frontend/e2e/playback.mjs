@@ -8,6 +8,7 @@ import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
   sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
+import { fakeSubsonic } from "./fakeSubsonic.mjs"
 
 const failures = []
 function check(name, ok, detail) {
@@ -1195,6 +1196,101 @@ async function stageChecks(page) {
   await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
 }
 
+/** A server of the user's own: connecting, what goes wrong, reading again and removing it. */
+async function ownServer({ page }) {
+  const fake = await fakeSubsonic({ audioDir: AUDIO_DIR })
+  const servers = async () => (await apiCall("GET", "/servers")).data
+  const openConnections = async () => {
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+  }
+  try {
+    await openConnections()
+    check("own-server: it is the first part of Connections", (await page.locator(".set-section").first().innerText()).trim() === "Your music server")
+    const add = page.locator('[data-setting="server-add"]')
+    await add.getByRole("button", { name: "Connect", exact: true }).click()
+    const address = add.getByLabel("Address of the server")
+    const password = add.getByLabel("Password", { exact: true })
+    const send = add.locator("form button.btn-go")
+
+    await address.fill("http://music.example.invalid")
+    await add.getByLabel("User name").fill(fake.user)
+    await password.fill("wrong")
+    await send.click()
+    check("own-server: plain http away from home is said first",
+      (await add.getByRole("alert").innerText()).includes("travels unprotected") && (await send.innerText()) === "Connect anyway")
+
+    await address.fill(fake.url)
+    await password.press("Enter")
+    await add.getByRole("alert").waitFor()
+    const where = await password.getAttribute("aria-describedby")
+    check("own-server: a wrong password is said under the password field",
+      where !== null && (await page.locator(`#${where}`).innerText()) === "Wrong user name or password")
+    check("own-server: what was typed stays", (await address.inputValue()) === fake.url && (await password.inputValue()) === "wrong")
+    check("own-server: and nothing was kept", (await servers()).length === 0)
+
+    await password.fill("right horse")
+    await password.press("Enter")
+    const row = page.locator('.set-row[data-setting^="server-"]:not([data-setting="server-add"])')
+    await row.getByText("3 songs, read").waitFor()
+    check("own-server: connected, the count appears", (await row.innerText()).includes("Navidrome · 3 songs, read just now"))
+    check("own-server: the fields are gone", (await add.locator("input").count()) === 0)
+    const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }))
+    check("own-server: the password is not in the window's storage", !kept.includes("right horse"))
+
+    fake.add("tone.mp3")
+    await row.getByRole("button", { name: "Look now" }).click()
+    await row.getByText("4 songs, read").waitFor()
+    check("own-server: Look now finds what is new", true)
+
+    await fake.gone()
+    await row.getByRole("button", { name: "Look now" }).click()
+    await row.getByText("Cannot reach the server").waitFor()
+    check("own-server: a server that is gone is named so, and its songs stay", (await row.innerText()).includes("4 songs"))
+    await fake.back()
+
+    fake.changePassword("new horse")
+    await row.getByRole("button", { name: "Look now" }).click()
+    await row.getByRole("button", { name: "Sign in again" }).click()
+    await row.getByLabel("Password", { exact: true }).fill("new horse")
+    await row.getByLabel("Password", { exact: true }).press("Enter")
+    await row.getByRole("button", { name: "Look now" }).waitFor()
+    check("own-server: signing in again reads it again", !(await row.innerText()).includes("no longer works"))
+
+    // the newest first, however many songs the scenarios before have left
+    await page.locator(".night-sidebar").getByRole("button", { name: "Recently Added", exact: true }).click()
+    const listed = page.locator("tbody tr").filter({ hasText: "Server song 1" })
+    await listed.waitFor()
+    const [{ name, id }] = await servers()
+    check("own-server: the list names the server on its songs", (await listed.innerText()).includes(name))
+    await page.waitForFunction(() => [...document.querySelectorAll('img[src*="/api/servers/"]')].some((i) => i.naturalWidth > 0))
+    check("own-server: and shows their cover", true)
+    const song = (await apiCall("GET", `/songs?source=server:${id}&limit=10`)).data.find((s) => s.title === "Server song 1")
+    await setCrossfade(page, 0)
+    await playQueue(page, [song])
+    await sleep(2500)
+    const state = await readState(page)
+    check("own-server: a song of the server plays", state.isPlaying && state.seek > 1, `seek ${state.seek}`)
+
+    await openConnections()
+    await row.getByRole("button", { name: `Remove ${name}` }).click()
+    const dialog = page.getByRole("alertdialog")
+    check("own-server: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 4 songs out of your library"))
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    check("own-server: Cancel keeps it", (await servers()).length === 1)
+    await row.getByRole("button", { name: `Remove ${name}` }).click()
+    await dialog.getByRole("button", { name: "Remove" }).click()
+    await row.waitFor({ state: "detached" })
+    check("own-server: Remove removes it and its songs",
+      (await servers()).length === 0 && (await apiCall("GET", `/songs?source=server:${id}&limit=1`)).meta.total === 0)
+    check("own-server: and takes them out of the queue", (await readState(page)).songId === null)
+  } finally {
+    // the other scenarios count the library's songs
+    for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    await fake.gone()
+  }
+}
+
 const SCENARIOS = {
   "early-play": earlyPlay,
   "late-ready": lateReady,
@@ -1230,6 +1326,7 @@ const SCENARIOS = {
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
+  "own-server": ownServer,
 }
 
 const wanted = process.argv.slice(2)

@@ -151,6 +151,7 @@ async fn test(body: Form) -> Response {
 
 fn shown(server: &servers::Server, db_path: Option<&std::path::Path>) -> Value {
     let mut v = json!(server);
+    v["sign_in_again"] = server.last_error.as_deref().is_some_and(Error::is_sign_in_text).into();
     v["syncing"] = db_path.is_some_and(|p| Claim::held(p, server.id)).into();
     v
 }
@@ -158,7 +159,18 @@ fn shown(server: &servers::Server, db_path: Option<&std::path::Path>) -> Value {
 /// GET /api/servers
 async fn list(State(state): State<Arc<AppState>>) -> Response {
     let Ok(all) = servers::list(&*state.conn.lock().await) else { return broken() };
-    let all: Vec<Value> = all.iter().map(|s| shown(s, state.db_path.as_deref())).collect();
+    let store = state.db_path.as_deref().map(|p| secrets::load(&secrets::path_for(p)));
+    let all: Vec<Value> = all
+        .iter()
+        .map(|s| {
+            let mut v = shown(s, state.db_path.as_deref());
+            let kept = store.as_ref().and_then(|st| st.servers.get(&s.id.to_string()));
+            if kept.is_none_or(|k| k.base_url != s.base_url) {
+                v["sign_in_again"] = true.into();
+            }
+            v
+        })
+        .collect();
     envelope::ok(all.into(), "ok").into_response()
 }
 

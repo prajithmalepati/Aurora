@@ -57,7 +57,23 @@ pub enum Error {
     Server(i64),
 }
 
+/// Every [`Error::Auth`] text, so that one kept as text is still told apart.
+const AUTH: [&str; 7] = [
+    "Wrong user name or password",
+    "The server does not accept token sign-in for this user; use an API key",
+    "The server does not accept this way of signing in",
+    "Wrong API key",
+    "This user is not allowed to do that on the server",
+    "The server refused the sign-in",
+    "This server does not offer API key sign-in",
+];
+
 impl Error {
+    /// Whether a failed sync's recorded text calls for signing in again.
+    pub fn is_sign_in_text(text: &str) -> bool {
+        AUTH.contains(&text)
+    }
+
     /// Stable name for the window.
     pub fn kind(&self) -> &'static str {
         match self {

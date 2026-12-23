@@ -415,8 +415,10 @@ async fn the_row_goes_back_when_the_sign_in_cannot_be_saved() {
     let f = tagged_fixture().await;
     let moved = MockServer::start().await;
     answering("ping", ok(json!({})), &moved).await;
-    let row = get(&f.app, "/api/servers").await.json()["data"].clone();
+    let mut row = get(&f.app, "/api/servers").await.json()["data"].clone();
     std::fs::write(f.dir.path().join("secrets.json"), "{ not json").unwrap();
+    // no sign-in can be read from the broken file
+    row[0]["sign_in_again"] = true.into();
     let a = put(&f.app, 1, json!({"url": moved.uri(), "username": "u2", "password": NEW_PASSWORD, "name": "n"})).await;
     assert_eq!(a.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", a.text());
     assert!(!a.text().contains(NEW_PASSWORD));
@@ -470,4 +472,23 @@ async fn the_song_list_and_the_library_index_name_the_server() {
 
     let index = get(&f.app, "/api/library/index").await.json();
     assert_eq!(index["data"]["songs"]["source"], json!(["server:1", "manual"]));
+}
+
+#[tokio::test]
+async fn a_server_that_no_longer_takes_the_sign_in_asks_for_it_again() {
+    let server = MockServer::start().await;
+    answering("ping", ok(json!({})), &server).await;
+    let (app, state, _dir) = app_with(None);
+    post(&app, "/api/servers", login(&server)).await;
+    let asks = async || get(&app, "/api/servers").await.json()["data"][0]["sign_in_again"].clone();
+    assert_eq!(asks().await, false);
+
+    let refused = json!({"subsonic-response": {"status": "failed", "error": {"code": 40}}});
+    answering("search3", ResponseTemplate::new(200).set_body_json(refused), &server).await;
+    send(&app, request("POST", "/api/servers/1/sync", "")).await;
+    assert_eq!(asks().await, true);
+
+    secrets::update(&secrets::path_for(state.db_path.as_deref().unwrap()), |s| s.servers.clear()).unwrap();
+    aurora_core::db::servers::finish_sync(&*state.conn.lock().await, 1, None).unwrap();
+    assert_eq!(asks().await, true, "no sign-in is kept");
 }
