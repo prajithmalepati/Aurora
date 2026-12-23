@@ -65,13 +65,6 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
-/* a list stands beside an open panel, not under it; the wall of Mix stays where it is. Set at once: a list must not be laid out on every frame of a slide */
-@media (min-width: 1100px) {
-  [data-panel-open] .night-main:not(:has(.mix)) {
-    margin-right: 380px;
-  }
-}
-
 .night-dock {
   padding: 8px 20px 20px;
 }
@@ -646,6 +639,21 @@
   overflow: hidden;
   border-radius: 22px;
   pointer-events: auto;
+  /* out: up from behind the player, and down again */
+  transform: translateY(calc(100% + 8px));
+  transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1);
+}
+.side-panel[data-open] {
+  transform: none;
+  transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.side-panel[data-swapped] > * {
+  animation: panel-swap 0.15s ease-out;
+}
+@keyframes panel-swap { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .side-panel, .side-panel[data-open] { transition: none; }
+  .side-panel[data-swapped] > * { animation: none; }
 }
 
 /* ---------- lists on the night ---------- */

@@ -3,9 +3,10 @@
 import { useEffect, useRef } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
+import { useSongStore } from "@/stores/songStore"
 import { stage } from "./appStage"
 import { rgb } from "./ink"
-import { Scene, type Look, type SceneFrame } from "./scene"
+import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
@@ -77,7 +78,13 @@ const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
   dim: s.dimWhenIdle,
 })
 
-/** The stores: what is queued, whether it plays, and the settings of the look. */
+/** What a page has below it, as far as that can be told before it is drawn. */
+function groundOf(view: ReturnType<typeof useSongStore.getState>["view"]): Ground {
+  if (view.kind === "albums" || view.kind === "filter") return "wall"
+  return view.kind !== "settings" && useSettingsStore.getState().coversAbove ? "covers" : "none"
+}
+
+/** The stores: what is queued, whether it plays, which page is asked for, and the settings of the look. */
 function followStores(scene: Scene): () => void {
   const player = usePlayerStore.getState()
   stage.setQueue(player.queue, player.queueIndex, player.repeatMode === "all")
@@ -96,9 +103,14 @@ function followStores(scene: Scene): () => void {
     const [look, before] = [lookOf(s), lookOf(was)]
     if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) scene.setLook(look)
   })
+  // with the press itself, not once the new page is drawn
+  const offView = useSongStore.subscribe((s, was) => {
+    if (s.view !== was.view) stage.expect(groundOf(s.view))
+  })
   return () => {
     offPlayer()
     offSettings()
+    offView()
   }
 }
 

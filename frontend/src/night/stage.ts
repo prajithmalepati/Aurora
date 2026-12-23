@@ -5,13 +5,13 @@ import type { Song } from "@/types"
 import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
-import type { Chrome, GlassBox, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
+import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
 
 export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
-  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "setShelfScroll" | "turnShelf"
+  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -45,8 +45,6 @@ export interface StageOptions {
   loadLevels: (songId: number) => Promise<Levels | null>
 }
 
-/** the ground of one page waits this long for the songs of the next */
-const SHELF_GRACE = 420
 /** ms a wall's covers are held after it has gone */
 const WALL_GRACE = 500
 
@@ -67,9 +65,10 @@ export class Stage {
   private mini: Element | null = null
   private chrome = ""
   private shelf: { songs: ShelfSongs; at: number } | null = null
+  /** what the page that is here, or on its way, has below it */
+  private coming: Ground = "wall"
   private titleTop = Infinity
   private shelfPlace: ShelfPlace | null = null
-  private shelfLeaves: ReturnType<typeof setTimeout> | undefined
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
   private last: SceneFrame | null = null
@@ -94,6 +93,7 @@ export class Stage {
     scene.lift(useStage.getState().lifted)
     if (this.shelfPlace) scene.setShelfPlace(this.shelfPlace)
     scene.setTitleTop(this.titleTop)
+    scene.setGround(this.coming)
     if (this.shelf) scene.setShelf(this.shelf.songs, this.shelf.at)
   }
 
@@ -115,12 +115,16 @@ export class Stage {
 
   /** `covers` are those to hold, nearest first; only the ones with a box stand on the wall. */
   setWall(covers: SceneCover[], boxes: TargetBox[], head: number, expected = covers.length): void {
+    // one that was here already may be measured again while the next page is on its way: that says nothing
+    const arrives = !this.wall
+    if (arrives) this.scene?.setGround((this.coming = "wall"))
     this.wall = { covers, boxes, head, expected }
     clearTimeout(this.wallLeaves)
     this.pushCovers()
-    this.scene?.setBoxes(boxes)
+    // a wall that is on its way out stays out
+    this.scene?.setBoxes(this.coming === "none" ? [] : boxes)
     // the page before it had covers of its own: nobody else will take them over
-    if (!this.shelf) this.dropShelf()
+    if (arrives && !this.shelf) this.dropShelf()
     this.measure()
   }
 
@@ -162,17 +166,30 @@ export class Stage {
     this.scene?.lift(on)
   }
 
+  /** Which kind of page comes: said by the press that asks for it, and by a page that turns out to have no covers.
+   *  Covers stay only for another page that has some; a wall's leave with the press, before its page does. */
+  expect(ground: Ground): void {
+    this.coming = ground
+    this.scene?.setGround(ground)
+    if (this.wall) this.scene?.setBoxes(ground === "none" ? [] : this.wall.boxes)
+    if (ground !== "covers") this.dropShelf()
+  }
+
   /** The songs of a page, whose covers stand above its list; null when the page goes. */
   setShelf(songs: ShelfSongs | null, at = 0): void {
-    clearTimeout(this.shelfLeaves)
-    this.shelf = songs && { songs, at }
-    if (songs) this.scene?.setShelf(songs, at)
-    else if (this.wall) this.dropShelf()
-    else this.shelfLeaves = setTimeout(() => this.dropShelf(), SHELF_GRACE)
+    if (!songs) {
+      this.shelf = null
+      // between two pages with covers they stay, and turn to the new songs
+      if (this.coming !== "covers") this.scene?.setShelf(null)
+      return
+    }
+    this.coming = "covers"
+    this.shelf = { songs, at }
+    this.scene?.setShelf(songs, at)
   }
 
   private dropShelf(): void {
-    clearTimeout(this.shelfLeaves)
+    this.shelf = null
     this.scene?.setShelf(null)
   }
 
@@ -190,10 +207,6 @@ export class Stage {
   setTitleTop(y: number): void {
     this.titleTop = y
     this.scene?.setTitleTop(y)
-  }
-
-  setShelfScroll(y: number): void {
-    this.scene?.setShelfScroll(y)
   }
 
   /** Draw this element as a pane of glass; null takes it away. */

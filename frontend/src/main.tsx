@@ -4,6 +4,7 @@ import './index.css'
 import App from '@/App.tsx'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
 
 // Dev-only handle for the browser playback checks in frontend/e2e/.
@@ -11,6 +12,7 @@ if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__auroraTest = {
     player: usePlayerStore,
     settings: useSettingsStore,
+    stage,
   }
 }
 

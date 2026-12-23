@@ -408,7 +408,7 @@ export function createRoom(
     into(T.s)
     gl.useProgram(p.back.p)
     const [k, ox, oy] = f.u.uView as number[]
-    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]], uShoreX: f.shore[0] * D })
+    set(p.back, { ...base, uD: D, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]], uShoreX: f.shore[0] * D })
     full()
 
     gl.enable(gl.BLEND)
@@ -474,7 +474,7 @@ export function createRoom(
     }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np, uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2] * D, f.shore[3]], uLand: f.land })
+    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np * (1 - ((f.u.uPlain as number | undefined) ?? 0)), uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2] * D, f.shore[3]], uLand: f.land })
     full()
     if (!glass) return
     gl.enable(gl.BLEND)

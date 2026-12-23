@@ -48,7 +48,7 @@ void main(){
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod,uShoreX; uniform vec2 uHor2;
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod,uShoreX,uPlain,uD; uniform vec2 uHor2,uFlatKey[2];
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -80,6 +80,13 @@ void main(){
     if(side>.001&&vf<0.){ vec3 M=skyAbove(vec2(x,-vf*uHor2.y/1.15),2.2)*uPage; float ml=dot(M,vec3(.2126,.7152,.0722)); M*=uCap/(uCap+ml)*(.62+.9*exp(vf*uHor2.y*4.)); col=mix(col,vec3(.0050,.0062,.0110)+M,side*smoothstep(0.,.10,-vf*uHor2.y)); }
     col+=S;
   }
+  // toward a page without covers: its own sky comes up where the ground stands, as a flat page has it
+  if(uPlain>0.){ float py=gl_FragCoord.y/uRes.y, ph=smoothstep(0.,.08,py), pt=1.-py;
+    vec3 P=skyAbove(vec2(x,py+.02*(1.-ph)),1.2)*uPage; float pl=dot(P,vec3(.2126,.7152,.0722)), pc=uCap*mix(1.75,1.,smoothstep(.03,.09,pt));
+    P*=pc/(pc+pl)*(pow(1.-smoothstep(.02,.70,pt),1.4)+exp(-py*7.)*.62);
+    vec2 q=(gl_FragCoord.xy-uRes*.5)/uD, w=vec2(uO.x+q.x,uO.y-q.y); vec3 L=uAmb*.004*vec3(.55,.80,1.7);
+    for(int k=0;k<2;k++){ vec2 e=w-uFlatKey[k]; float m=dot(e,e)/(uR*uR); L+=uKeyC[k]*uKeyI[k]*(.075/(1.+m*2.2)*exp(-m*.10)); }
+    col=mix(col,vec3(.0024,.0028,.0042)+L+P,uPlain); }
   o=vec4(col,1); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
