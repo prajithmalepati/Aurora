@@ -10,7 +10,8 @@ import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud, Moon
 import { motion, AnimatePresence } from "motion/react-sync"
 import { useState, useCallback } from "react"
 import { useAddonStore } from "@/stores/addonStore"
-import { addonName } from "@/lib/addonName"
+import { sourceName, sourceOf } from "@/lib/songSource"
+import { useServerStore } from "@/stores/serverStore"
 import { useListWindow } from "@/lib/listWindow"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -93,7 +94,7 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          {song.source.startsWith("addon:") && (
+          {sourceOf(song.source).kind !== "file" && (
             <span
               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
               style={{
@@ -103,7 +104,7 @@ function SortableQueueItem({
               }}
             >
               <Cloud className="h-2.5 w-2.5" />
-              {addonName(song.source, useAddonStore.getState().addons)}
+              {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
             </span>
           )}
         </div>
@@ -315,7 +316,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            {currentSong.source.startsWith("addon:") && (
+                            {sourceOf(currentSong.source).kind !== "file" && (
                               <span
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                                 style={{
@@ -325,7 +326,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                 }}
                               >
                                 <Cloud className="h-2.5 w-2.5" />
-                                {addonName(currentSong.source, useAddonStore.getState().addons)}
+                                {sourceName(currentSong.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
                               </span>
                             )}
                           </div>
@@ -434,7 +435,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    {song.source.startsWith("addon:") && (
+                                    {sourceOf(song.source).kind !== "file" && (
                                       <span
                                         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                                         style={{
@@ -444,7 +445,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                         }}
                                       >
                                         <Cloud className="h-2.5 w-2.5" />
-                                        {addonName(song.source, useAddonStore.getState().addons)}
+                                        {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
                                       </span>
                                     )}
                                   </div>

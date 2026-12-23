@@ -1,4 +1,5 @@
 /* A cover of the wall: an album, or one song. */
+import { sourceOf } from "@/lib/songSource"
 import type { LibraryIndex } from "@/mix/index"
 import type { Wall } from "@/mix/model"
 import { playMix } from "@/mix/play"
@@ -21,7 +22,7 @@ export function coverTarget(index: LibraryIndex, wall: Wall, at: number): Target
     count: ids.length,
     album: cover.album,
     artist: cover.artist,
-    local: !cover.source.startsWith("addon:"),
+    local: sourceOf(cover.source).kind === "file",
     play,
   }
 }

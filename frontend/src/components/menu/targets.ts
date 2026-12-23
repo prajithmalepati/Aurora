@@ -1,6 +1,7 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { sourceOf } from "@/lib/songSource"
 import { loadIndex } from "@/mix/index"
 import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
@@ -30,7 +31,7 @@ const lazy = (load: () => Promise<Song[]>, playlistId?: number): Music => ({ loa
 const about = (song: Song): About => ({
   album: song.album,
   artist: song.artist,
-  local: !!song.file_path && !song.source.startsWith("addon:"),
+  local: !!song.file_path && sourceOf(song.source).kind === "file",
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>

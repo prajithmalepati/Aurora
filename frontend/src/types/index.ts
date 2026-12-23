@@ -229,6 +229,24 @@ export interface Addon {
   last_fail_at?: string | null
 }
 
+/** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
+export interface Server {
+  id: number
+  /** what it says it is: "navidrome", "gonic", "subsonic" */
+  kind: string
+  name: string
+  base_url: string
+  /** empty when it was added with an API key */
+  username: string
+  added_at: string
+  last_sync_at: string | null
+  last_error: string | null
+  song_count: number
+  syncing: boolean
+  /** the saved password or key no longer gets in */
+  sign_in_again: boolean
+}
+
 export interface AddonSearchTrack {
   id: string
   title: string

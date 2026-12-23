@@ -1,3 +1,4 @@
+import { sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
@@ -45,9 +46,9 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
   }
 }
 
-/** A song is playable if it has a local file OR comes from an addon (stream). */
+/** A song is playable if it has a local file or is streamed from an add-on or a server. */
 export function isPlayable(song: { file_path?: string | null; source?: string }): boolean {
-  return !!song.file_path || !!song.source?.startsWith("addon:")
+  return !!song.file_path || sourceOf(song.source).kind !== "file"
 }
 
 /** Repeat-one, or repeat-all over a single entry: the song follows itself, so

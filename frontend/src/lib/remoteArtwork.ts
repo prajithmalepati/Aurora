@@ -15,8 +15,3 @@ export function artworkProxyUrl(url: string | null | undefined, addonId?: string
   const addon = addonId ? `&addon=${encodeURIComponent(addonId)}` : ""
   return `${getBaseUrl()}/api/addons/artwork?url=${encodeURIComponent(url)}${addon}`
 }
-
-/** The addon id in a song's `source` ("addon:<id>"), if it came from one. */
-export function addonIdOf(source: string | null | undefined): string | undefined {
-  return source?.startsWith("addon:") ? source.slice("addon:".length) : undefined
-}

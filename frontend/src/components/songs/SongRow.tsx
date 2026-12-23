@@ -1,6 +1,7 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
+import { sourceOf } from "@/lib/songSource"
 import { isPlayable } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
@@ -72,7 +73,7 @@ export const SongRow = memo(function SongRow({
     if (!actions.play(song, index)) playSong(song)
   }
 
-  const isAddon = song.source.startsWith("addon:")
+  const isRemote = sourceOf(song.source).kind !== "file"
   const canPlay = isPlayable(song)
 
   // Build cell context for registry render functions
@@ -80,7 +81,7 @@ export const SongRow = memo(function SongRow({
     isCurrentSong,
     isCurrentlyPlaying,
     index,
-    isAddon,
+    isRemote,
     onPlay: handlePlay,
     menuTarget,
   }

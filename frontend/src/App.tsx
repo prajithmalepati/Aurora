@@ -9,6 +9,7 @@ import { useTagStore } from "@/stores/tagStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useServerStore } from "@/stores/serverStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
@@ -70,6 +71,7 @@ function App() {
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const addons = useAddonStore((state) => state.addons)
   const fetchAddons = useAddonStore((state) => state.fetchAddons)
+  const fetchServers = useServerStore((state) => state.fetchServers)
   const fetchSmartPlaylists = useSmartPlaylistStore((state) => state.fetchSmartPlaylists)
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
@@ -86,8 +88,9 @@ function App() {
     fetchPlaylists()
     fetchTags()
     fetchAddons()
+    void fetchServers()
     fetchSmartPlaylists()
-  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
+  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchServers, fetchSmartPlaylists])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
