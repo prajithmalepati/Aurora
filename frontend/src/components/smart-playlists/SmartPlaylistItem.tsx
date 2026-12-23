@@ -4,6 +4,7 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { smartTarget } from "@/components/menu/targets"
 import { CoverStack } from "@/components/playlists/CoverStack"
 import type { SmartPlaylistDefinition } from "@/types"
+import { entry } from "@/components/layout/sidebarEntry"
 
 interface SmartPlaylistItemProps {
   sp: SmartPlaylistDefinition
@@ -17,9 +18,8 @@ export function SmartPlaylistItem({ sp, isActive, onSelect }: SmartPlaylistItemP
     <div className="group has-more relative" {...menuProps(target)}>
       <button
         onClick={onSelect}
-        className={`w-full h-11 flex items-center gap-2.5 px-3 rounded-[10px] text-left cursor-pointer transition-colors duration-150 group-hover:pr-9 group-focus-within:pr-9 ${
-          isActive ? "font-[620] text-[var(--text)]" : "text-[var(--text-2)] hover:bg-[var(--fill-soft)] hover:text-[var(--text)]"
-        }`}
+        aria-current={isActive ? "page" : undefined}
+        className={`h-11 gap-2.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(isActive)}`}
       >
         <CoverStack kind="smart-playlists" id={sp.id} rule={sp.query}>
           <ListFilter className="h-3.5 w-3.5 mx-auto" strokeWidth={1.5} />

@@ -10,4 +10,6 @@ export interface Lyrics {
   source: LyricsSource | null
   synced: LyricLine[] | null
   plain: string | null
+  /** LRCLIB was to be asked and could not be reached. */
+  failed?: boolean
 }

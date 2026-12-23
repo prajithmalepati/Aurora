@@ -30,6 +30,8 @@ tone len_20s.flac 20 44100 -sample_fmt s16
 tone len_45s.flac 45 44100 -sample_fmt s16
 tone len_300s.flac 300 44100 -sample_fmt s16
 
+# lyrics are asked for at a stand-in the scenarios start themselves, never at the real LRCLIB
+export AURORA_LRCLIB_URL=http://127.0.0.1:8012
 export AURORA_E2E_API=http://127.0.0.1:8011 AURORA_E2E_APP=http://localhost:5181 AURORA_E2E_AUDIO=$work/audio
 AURORA_DATA_DIR=$work/data AURORA_DB_PATH=$work/data/aurora.db AURORA_PLAYLIST_IMAGES_DIR=$work/data/img \
   AURORA_PORT=8011 "$server" > "$work/server.log" 2>&1 & pids+=($!)

@@ -1,4 +1,5 @@
-//! Lyrics routes: local sources first, LRCLIB only when the request opts in.
+//! Lyrics routes: words with times before words without, the user's own before
+//! LRCLIB's, and LRCLIB only when the request opts in.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use aurora_core::db::lyrics::{
-    self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, SOURCE_NONE,
+    self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
 use aurora_core::lyrics::local::resolve_local;
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
@@ -20,6 +21,9 @@ use super::envelope;
 use crate::AppState;
 
 const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
+const LRCLIB: &str = "lrclib";
+/// A search hit is this song only if their lengths differ by no more.
+const SAME_LENGTH_SECS: f64 = 2.0;
 
 /// Routes owned by this module, merged into the API router.
 pub fn router() -> axum::Router<Arc<AppState>> {
@@ -56,12 +60,15 @@ fn local_files_newer(audio: &Path, fetched_at: i64) -> bool {
             .is_some_and(|p| mtime_secs(&p) > fetched_at)
 }
 
-fn to_json(f: &Found) -> Value {
-    json!({ "source": f.source, "synced": f.synced, "plain": f.plain })
+fn to_json(f: Option<&Found>) -> Value {
+    match f {
+        Some(f) => json!({ "source": f.source, "synced": f.synced, "plain": f.plain }),
+        None => json!({ "source": null, "synced": null, "plain": null }),
+    }
 }
 
-fn empty_json() -> Value {
-    json!({ "source": null, "synced": null, "plain": null })
+fn reply(f: Option<&Found>) -> Response {
+    envelope::ok(to_json(f), "ok").into_response()
 }
 
 fn from_cache(c: &CachedLyrics) -> Option<Found> {
@@ -71,38 +78,48 @@ fn from_cache(c: &CachedLyrics) -> Option<Found> {
     let synced = c
         .synced
         .as_deref()
-        .and_then(|s| serde_json::from_str::<Vec<SyncedLine>>(s).ok());
+        .and_then(|s| serde_json::from_str::<Vec<SyncedLine>>(s).ok())
+        .filter(|s| !s.is_empty());
     Some(Found { source: c.source.clone(), synced, plain: c.plain.clone() })
 }
 
-fn to_cache(f: Option<&Found>) -> CachedLyrics {
-    match f {
-        Some(f) => CachedLyrics {
-            source: f.source.clone(),
-            synced: f.synced.as_ref().and_then(|s| serde_json::to_string(s).ok()),
-            plain: f.plain.clone(),
-            fetched_at: now_secs(),
-        },
-        None => CachedLyrics {
-            source: SOURCE_NONE.into(),
-            synced: None,
-            plain: None,
-            fetched_at: now_secs(),
-        },
-    }
+/// The stored row, when it answers this request without looking anywhere.
+/// `Some(None)` is a remembered "nothing".
+fn cached_answer(c: &CachedLyrics, online: bool) -> Option<Option<Found>> {
+    let fresh = now_secs() - c.fetched_at < NEGATIVE_TTL_SECS;
+    let asked = c.synced.as_deref() == Some(NONE_TIMED);
+    let timed = !asked && c.synced.is_some();
+    let answers = match c.source.as_str() {
+        SOURCE_NONE => online && fresh,
+        LRCLIB => online && (timed || (asked && fresh)),
+        _ => timed || (asked && (fresh || !online)),
+    };
+    answers.then(|| from_cache(c))
+}
+
+/// `asked`: LRCLIB has answered, so words without times are not asked about again for a while.
+fn to_cache(f: Option<&Found>, asked: bool) -> CachedLyrics {
+    let fetched_at = now_secs();
+    let Some(f) = f else {
+        return CachedLyrics { source: SOURCE_NONE.into(), synced: None, plain: None, fetched_at };
+    };
+    let synced = match &f.synced {
+        Some(s) => serde_json::to_string(s).ok(),
+        None => asked.then(|| NONE_TIMED.into()),
+    };
+    CachedLyrics { source: f.source.clone(), synced, plain: f.plain.clone(), fetched_at }
 }
 
 enum Online {
-    Found(Found),
-    NotFound,
-    /// Network error or 5xx: do not cache.
-    Failed,
+    Timed(Found),
+    /// LRCLIB answered and has nothing with times.
+    Untimed(Option<Found>),
+    /// Network error or 5xx: nothing is remembered.
+    Failed(Option<Found>),
 }
 
-async fn lrclib_lookup(song: &SongLookup) -> Online {
-    let base = std::env::var("AURORA_LRCLIB_URL").unwrap_or_else(|_| DEFAULT_LRCLIB_URL.into());
-    let url = format!("{}/api/get", base.trim_end_matches('/'));
-    let client = match reqwest::Client::builder()
+fn client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .user_agent(concat!(
             "Aurora/",
@@ -110,50 +127,98 @@ async fn lrclib_lookup(song: &SongLookup) -> Online {
             " (+https://github.com/prajithmalepati/Aurora)"
         ))
         .build()
-    {
-        Ok(c) => c,
-        Err(_) => return Online::Failed,
+        .ok()
+}
+
+/// One GET. `Ok(None)` is LRCLIB's "no such track".
+async fn ask(client: &reqwest::Client, path: &str, query: &[(&str, String)]) -> Result<Option<Value>, ()> {
+    let base = std::env::var("AURORA_LRCLIB_URL").unwrap_or_else(|_| DEFAULT_LRCLIB_URL.into());
+    let url = format!("{}{path}", base.trim_end_matches('/'));
+    let resp = client.get(&url).query(query).send().await.map_err(drop)?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(());
+    }
+    resp.json().await.map(Some).map_err(drop)
+}
+
+/// The words of one LRCLIB track, if it has any.
+fn words_of(track: &Value) -> Option<Found> {
+    let text = |k: &str| {
+        track
+            .get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     };
-    let mut query: Vec<(&str, String)> = vec![
-        ("artist_name", song.artist.clone()),
-        ("track_name", song.title.clone()),
-    ];
+    let synced = text("syncedLyrics")
+        .map(|s| parse_lrc(s).synced)
+        .filter(|s| !s.is_empty());
+    let plain = text("plainLyrics").map(str::to_string);
+    (synced.is_some() || plain.is_some()).then(|| Found { source: LRCLIB.into(), synced, plain })
+}
+
+/// A title or artist without case, spaces and punctuation.
+fn bare(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || (!c.is_ascii() && !matches!(c, '\u{a0}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}')))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The search hit with times that is this song, the closest in length.
+fn best_hit(hits: &[Value], title: &str, artist: &str, duration: f64) -> Option<Found> {
+    let same = |hit: &Value, key: &str, ours: &str| {
+        hit.get(key).and_then(Value::as_str).is_some_and(|theirs| bare(theirs) == ours)
+    };
+    hits.iter()
+        .filter(|h| same(h, "trackName", title) && same(h, "artistName", artist))
+        .filter_map(|h| {
+            let off = (h.get("duration")?.as_f64()? - duration).abs();
+            let found = words_of(h).filter(|f| f.synced.is_some())?;
+            (off <= SAME_LENGTH_SECS).then_some((off, found))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, found)| found)
+}
+
+async fn lrclib_lookup(song: &SongLookup) -> Online {
+    let Some(client) = client() else {
+        return Online::Failed(None);
+    };
+    let names = vec![("artist_name", song.artist.clone()), ("track_name", song.title.clone())];
+    let mut query = names.clone();
     if let Some(a) = song.album.as_ref().filter(|a| !a.is_empty()) {
         query.push(("album_name", a.clone()));
     }
-    if let Some(d) = song.duration.filter(|d| *d >= 1.0) {
+    let duration = song.duration.filter(|d| *d >= 1.0);
+    if let Some(d) = duration {
         query.push(("duration", format!("{}", d.round() as i64)));
     }
-    let resp = match client.get(&url).query(&query).send().await {
-        Ok(r) => r,
-        Err(_) => return Online::Failed,
+    let exact = match ask(&client, "/api/get", &query).await {
+        Ok(track) => track.as_ref().and_then(words_of),
+        Err(()) => return Online::Failed(None),
     };
-    let status = resp.status();
-    if status == reqwest::StatusCode::NOT_FOUND {
-        return Online::NotFound;
-    }
-    if !status.is_success() {
-        return Online::Failed;
-    }
-    let body: Value = match resp.json().await {
-        Ok(b) => b,
-        Err(_) => return Online::Failed,
+    let exact = match exact {
+        Some(found) if found.synced.is_some() => return Online::Timed(found),
+        untimed => untimed,
     };
-    let text = |k: &str| {
-        body.get(k)
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+    // Without a length or a name no hit could be told to be this song: nothing more is sent.
+    let (title, artist) = (bare(&song.title), bare(&song.artist));
+    let Some(duration) = duration.filter(|_| !title.is_empty() && !artist.is_empty()) else {
+        return Online::Untimed(exact);
     };
-    let synced = text("syncedLyrics")
-        .map(|s| parse_lrc(&s).synced)
-        .filter(|s| !s.is_empty());
-    let plain = text("plainLyrics");
-    if synced.is_none() && plain.is_none() {
-        return Online::NotFound;
+    match ask(&client, "/api/search", &names).await {
+        Ok(hits) => hits
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|hits| best_hit(hits, &title, &artist, duration))
+            .map_or(Online::Untimed(exact), Online::Timed),
+        Err(()) => Online::Failed(exact),
     }
-    Online::Found(Found { source: "lrclib".into(), synced, plain })
 }
 
 fn internal(e: impl ToString) -> Response {
@@ -162,6 +227,22 @@ fn internal(e: impl ToString) -> Response {
         Json(json!({"detail": e.to_string()})),
     )
         .into_response()
+}
+
+/// The words the user's own files hold.
+async fn own_words(audio: Option<PathBuf>) -> Option<Found> {
+    let audio = audio?;
+    let (src, parsed) = tokio::task::spawn_blocking(move || resolve_local(&audio)).await.ok()??;
+    Some(Found {
+        source: src.as_str().into(),
+        synced: Some(parsed.synced).filter(|s| !s.is_empty()),
+        plain: parsed.plain,
+    })
+}
+
+async fn keep(state: &AppState, song_id: i64, found: Option<&Found>, asked: bool) {
+    let conn = state.conn.lock().await;
+    let _ = store::put_cached(&conn, song_id, &to_cache(found, asked));
 }
 
 async fn get_lyrics(
@@ -191,58 +272,48 @@ async fn get_lyrics(
         Some(a) => !local_files_newer(a, c.fetched_at),
         None => true,
     });
-    if let Some(c) = &cached {
-        match c.source.as_str() {
-            "lrc_file" | "embedded" => {
-                if let Some(f) = from_cache(c) {
-                    return envelope::ok(to_json(&f), "ok").into_response();
-                }
-            }
-            "lrclib" if online => {
-                if let Some(f) = from_cache(c) {
-                    return envelope::ok(to_json(&f), "ok").into_response();
-                }
-            }
-            SOURCE_NONE if online && now_secs() - c.fetched_at < NEGATIVE_TTL_SECS => {
-                return envelope::ok(empty_json(), "ok").into_response();
-            }
-            _ => {}
-        }
+    if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
+        return reply(found.as_ref());
     }
+    // words fetched before: shown when the files hold none, lookup on or off
+    let earlier = cached.as_ref().filter(|c| c.source == LRCLIB).and_then(from_cache);
 
-    let local = match audio.clone() {
-        Some(audio) => tokio::task::spawn_blocking(move || resolve_local(&audio))
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-    if let Some((src, parsed)) = local {
-        let found = Found {
-            source: src.as_str().into(),
-            synced: if parsed.synced.is_empty() { None } else { Some(parsed.synced) },
-            plain: parsed.plain,
-        };
-        let conn = state.conn.lock().await;
-        let _ = store::put_cached(&conn, song_id, &to_cache(Some(&found)));
-        return envelope::ok(to_json(&found), "ok").into_response();
+    let own = own_words(audio).await;
+    if let Some(found) = own.as_ref().filter(|f| f.synced.is_some()) {
+        keep(&state, song_id, Some(found), false).await;
+        return reply(Some(found));
     }
-
     if !online {
-        return envelope::ok(empty_json(), "ok").into_response();
+        return reply(own.or(earlier).as_ref());
     }
 
     match lrclib_lookup(&song).await {
-        Online::Found(f) => {
-            let conn = state.conn.lock().await;
-            let _ = store::put_cached(&conn, song_id, &to_cache(Some(&f)));
-            envelope::ok(to_json(&f), "ok").into_response()
+        Online::Timed(found) => {
+            keep(&state, song_id, Some(&found), true).await;
+            reply(Some(&found))
         }
-        Online::NotFound => {
-            let conn = state.conn.lock().await;
-            let _ = store::put_cached(&conn, song_id, &to_cache(None));
-            envelope::ok(empty_json(), "ok").into_response()
+        Online::Untimed(theirs) => {
+            let found = own.or(theirs).or(earlier);
+            keep(&state, song_id, found.as_ref(), true).await;
+            reply(found.as_ref())
         }
-        Online::Failed => envelope::ok(empty_json(), "ok").into_response(),
+        Online::Failed(theirs) => {
+            let mut data = to_json(own.or(theirs).or(earlier).as_ref());
+            data["failed"] = json!(true);
+            envelope::ok(data, "ok").into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bare;
+
+    #[test]
+    fn names_are_compared_without_case_and_marks() {
+        assert_eq!(bare("Paper Boats (Live!)"), bare("paper boats - live"));
+        assert_eq!(bare("Don’t Stop"), bare("dont stop"));
+        assert_ne!(bare("Paper Boats"), bare("Paper Boat"));
+        assert_eq!(bare("?!"), "");
     }
 }
