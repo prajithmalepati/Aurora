@@ -1,9 +1,10 @@
-/* A panel at the side that ends above the player bar. Nothing is dimmed: the view beside it and the bar stay
-   usable, and from 1100 px on the view makes room for it. Escape closes it. */
-import { useDeferredValue, useEffect, useRef, type ReactNode } from "react"
+/* A panel at the side that ends above the player bar. It lies over the view, which does not move; only the buttons in
+   the view's head make way (see useMakeWay). Nothing is dimmed: the view and the bar stay usable. Escape closes it.
+   It moves by CSS, so that it can be turned round halfway. */
+import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
 import { X } from "lucide-react"
+import { usePanelStore } from "@/stores/panelStore"
 
 interface SidePanelProps {
   open: boolean
@@ -20,22 +21,41 @@ function Body({ children }: { children: ReactNode }) {
   return useDeferredValue(true, false) ? children : null
 }
 
+/** ms after which a closed panel is taken away, should its transition never say that it has ended */
+const GONE_BY = 400
+
 export function SidePanel({ open, onClose, label, closeLabel, head, children }: SidePanelProps) {
-  const reduced = useReducedMotion()
+  const swapped = usePanelStore((s) => s.swapped)
+  const panel = useRef<HTMLElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
 
-  // while it is out, a wide window gives it room beside the view (see .night-main)
-  useEffect(() => {
-    if (!open) return
-    document.documentElement.toggleAttribute("data-panel-open", true)
-    return () => {
-      document.documentElement.toggleAttribute("data-panel-open", false)
+  // it stays on the page while it goes; the other panel taking its place, it goes at once
+  const [mounted, setMounted] = useState(open)
+  const [faded, setFaded] = useState(false)
+  if (open && !mounted) {
+    setMounted(true)
+    setFaded(swapped)
+  }
+  if (!open && mounted && swapped) setMounted(false)
+
+  useLayoutEffect(() => {
+    const element = panel.current
+    if (!element) return
+    if (!open) {
+      element.removeAttribute("data-open")
+      const late = setTimeout(() => setMounted(false), GONE_BY)
+      return () => clearTimeout(late)
     }
-  }, [open])
+    const out = () => element.setAttribute("data-open", "")
+    if (faded) return out()
+    // drawn once where it comes from, so that it has a way to go
+    const frame = requestAnimationFrame(out)
+    return () => cancelAnimationFrame(frame)
+  }, [open, mounted, faded])
 
   // focus moves into the panel, and back to where it was
   useEffect(() => {
@@ -56,29 +76,28 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
     }
   }, [open])
 
+  if (!mounted) return null
   return createPortal(
     <div className="side-well">
-    <AnimatePresence>
-      {open && (
-        <motion.aside
-          data-side-panel=""
-          aria-label={label}
-          className="side-panel"
-          initial={{ y: "100%" }}
-          animate={{ y: 0 }}
-          exit={{ y: "100%", transition: reduced ? { duration: 0 } : { duration: 0.2, ease: [0.4, 0, 1, 1] } }}
-          transition={reduced ? { duration: 0 } : { duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
-        >
-          <div className="flex flex-shrink-0 items-center justify-between gap-3 pt-3 pb-1 pl-5 pr-3">
-            <div className="flex min-w-0 items-center gap-2">{head}</div>
-            <button ref={closeRef} onClick={onClose} className="btn-quiet btn-icon flex-none" aria-label={closeLabel}>
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <Body>{children}</Body>
-        </motion.aside>
-      )}
-    </AnimatePresence>
+      <aside
+        ref={panel}
+        data-side-panel=""
+        aria-label={label}
+        className="side-panel"
+        data-swapped={faded || undefined}
+        inert={!open}
+        onTransitionEnd={(e) => {
+          if (!open && e.target === e.currentTarget) setMounted(false)
+        }}
+      >
+        <div className="flex flex-shrink-0 items-center justify-between gap-3 pt-3 pb-1 pl-5 pr-3">
+          <div className="flex min-w-0 items-center gap-2">{head}</div>
+          <button ref={closeRef} onClick={onClose} className="btn-quiet btn-icon flex-none" aria-label={closeLabel}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <Body>{children}</Body>
+      </aside>
     </div>,
     document.body,
   )

@@ -176,6 +176,34 @@
     display: none;
   }
 }
+/* beside an open panel (see useMakeWay) the title gives way, and where that is not enough Play and Shuffle are signs */
+header[data-aside] .shelf-name {
+  flex: 1 1 0;
+  min-width: 140px;
+  max-width: none;
+}
+header[data-aside] .shelf-controls {
+  flex: 0 1 auto;
+  min-width: min-content;
+}
+header[data-tight] :is(.head-word) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+header[data-tight] :is(.btn-go, .btn-sec):has(> .head-word) {
+  width: 42px;
+  padding: 0;
+}
+header[data-tight] .view-search {
+  flex-basis: 100px;
+  min-width: 100px;
+}
+header[data-tight] :is(.head-spare, .shelf-title p) {
+  display: none;
+}
 @container page (max-width: 1080px) {
   .shelf-title p {
     display: none;
@@ -203,11 +231,6 @@
 }
 [data-stage-stuck]:not([data-night-now], [data-night-flying]) .night-main {
   background: linear-gradient(transparent calc(var(--stage) + var(--stage-pad)), var(--night-land) 0);
-}
-@media (min-width: 1100px) {
-  [data-stage-stuck][data-panel-open]:not([data-night-now], [data-night-flying]) .night-main {
-    box-shadow: 380px 0 0 var(--night-land);
-  }
 }
 /* while the song page's cover comes back the canvas is below again */
 [data-stage-stuck][data-night-flying] .night-main {
