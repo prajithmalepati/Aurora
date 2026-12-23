@@ -671,6 +671,33 @@ async function panelRoom({ page, lib }) {
   await page.setViewportSize(before)
 }
 
+/** A user who scrolls while the list is on its way to the song that began keeps their place, also when a panel
+    then moves the list. */
+async function scrollLetsGo({ page, lib }) {
+  const before = page.viewportSize()
+  await setCrossfade(page, 0)
+  for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+    await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+  }
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  await main.locator("tbody tr").first().waitFor()
+  await sleep(800)
+  // far down by title, so the list sets off towards it
+  await playQueue(page, [lib.get("len_20s.flac")])
+  await sleep(150)
+  await main.evaluate((el) => (el.scrollTop = 0))
+  await sleep(500)
+  await page.getByRole("button", { name: "Open queue" }).click()
+  await sleep(800)
+  const at = await main.evaluate((el) => el.scrollTop)
+  check("a list the user scrolled away from the song stays there when a panel opens", at === 0, `scrollTop ${at}`)
+  await page.keyboard.press("Escape")
+  await page.setViewportSize(before)
+}
+
 /** The song menu acts on what was right-clicked: the selection only when the click was on it. */
 async function menuTargets({ page }) {
   const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 3)
@@ -927,6 +954,7 @@ const SCENARIOS = {
   "song-menu": menuTargets,
   "right-click": rightClick,
   "panel-room": panelRoom,
+  "scroll-lets-go": scrollLetsGo,
   "whole-list": wholeList,
   "shortcuts": shortcuts,
   "mix-header-still": mixHeaderStill,

@@ -589,13 +589,13 @@ export function SongTable({
     const timer = setTimeout(() => {
       const shown = rowVirtualizer.range
       if (shown && index >= shown.startIndex && index <= shown.endIndex) return
-      rowVirtualizer.scrollToIndex(index, {
-        align: "center",
-        behavior: prefersReduced ? "auto" : "smooth",
-      })
+      // one scroll of the browser's own, not the list's `scrollToIndex`: that one is held on to for five seconds
+      // when the user scrolls during it, and takes them back to the song as soon as the list moves (a panel opens)
+      const to = rowVirtualizer.getOffsetForIndex(index, "center")
+      if (to) scroller?.scrollTo({ top: to[0], behavior: prefersReduced ? "auto" : "smooth" })
     }, 100)
     return () => clearTimeout(timer)
-  }, [currentSongId, songs, rowVirtualizer])
+  }, [currentSongId, songs, rowVirtualizer, scroller])
 
   // ── Infinite scroll: the next page when the end comes near ──
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
