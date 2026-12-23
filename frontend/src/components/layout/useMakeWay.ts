@@ -45,7 +45,11 @@ function place(head: HTMLElement, out: boolean, move: boolean) {
   controls.getAnimations?.().forEach((a) => a.cancel())
   const moves = move && !prefersStill() && typeof controls.animate === "function"
   if (out) {
+    // a try that wraps the head, and is taken back, would still leave the list scrolled by the wrap (scroll anchoring)
+    const view = head.closest("[data-scroll-main]")
+    const at = view?.scrollTop ?? 0
     makeRoom(head, controls)
+    if (view && view.scrollTop !== at) view.scrollTop = at
     const by = from - seen()
     if (moves && by) controls.animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], COMES)
     return
