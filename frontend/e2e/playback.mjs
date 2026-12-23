@@ -445,6 +445,17 @@ async function mix(ctx) {
   await page.waitForSelector(".mix-hit")
   const back = await page.locator("h1").textContent()
   check("mix: coming back from the typed query keeps the picks", back === sentence, back)
+
+  // the label by a resting pointer goes with its cover
+  await page.locator(".mix-clear").click()
+  await page.locator(".mix-hit").first().hover()
+  const tip = page.locator(".mix-tip")
+  await tip.waitFor()
+  await page.locator(".mix-search input").focus()
+  await page.keyboard.type("nothing has this name")
+  await sleep(600)
+  check("mix: a filter that takes a cover away takes its name too", (await tip.count()) === 0, `${await tip.count()}`)
+  await page.locator(".mix-clear").click()
 }
 
 /** A list of 12 000 songs draws only the rows near the view, all the way down and back. */
@@ -534,17 +545,26 @@ async function queueBeside({ page, lib }) {
   check("queue open: Escape closes it", await panel.count() === 0)
 }
 
-/** Picking filters must not move the wall, nor part the sort buttons from their line. */
+/** Picking filters moves the wall by one line at most, and only for a sentence that does not fit its line; the sort
+ *  buttons never part from their line. */
 async function mixHeaderStill({ page }) {
   const before = page.viewportSize()
   const have = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e row ")).length
   for (let i = have; i < 12; i++) {
     await apiCall("POST", "/songs", { title: `e2e row ${i}`, artist: `E2e Row Artist With A Long Name ${i}` })
   }
-  const measure = () => page.evaluate(() => ({
-    head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
-    sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
-  }))
+  const measure = () => page.evaluate(() => {
+    const h1 = document.querySelector(".mix-mid h1")
+    const box = h1.getBoundingClientRect()
+    const seen = [...h1.querySelectorAll(".mix-token")].filter((t) => t.getBoundingClientRect().bottom <= box.bottom + 1)
+    return {
+      head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
+      sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
+      two: h1.hasAttribute("data-two"),
+      names: h1.querySelectorAll(".mix-token").length,
+      seen: seen.length,
+    }
+  })
   for (const width of [1100, 1280, 1440]) {
     await page.setViewportSize({ width, height: 800 })
     await page.reload()
@@ -555,17 +575,66 @@ async function mixHeaderStill({ page }) {
     await page.locator('[data-filter="artist"]').click()
     const values = page.locator(".mix-panel li")
     await values.first().waitFor()
+    // where the filters stand, frame by frame
+    await page.evaluate(() => {
+      window.__rows = []
+      const look = () => {
+        const row = document.querySelector(".mix-filters")
+        if (!row || !window.__rows) return
+        window.__rows.push(Math.round(row.getBoundingClientRect().top))
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    const filtersAt = () => page.evaluate(() => Math.round(document.querySelector(".mix-filters").getBoundingClientRect().top))
+    const stood = await filtersAt()
     const seen = []
+    let two
     for (let i = 0; i < 11; i++) {
       await values.nth(i).locator("button").first().click()
-      if (i === 0 || i === 10) seen.push(await measure())
+      await sleep(350)
+      seen.push(await measure())
+      if (i === 1) two = seen.at(-1)
     }
+    const rows = await page.evaluate(() => {
+      const all = window.__rows
+      window.__rows = null
+      return all
+    })
     await page.keyboard.press("Escape")
+    const grown = seen.at(-1).head - empty.head
+    check(`mix header at ${width}: the sentence takes a second line and no third`,
+      grown > 20 && grown <= 45 && seen.every((m) => m.head - empty.head === (m.two ? grown : 0)), JSON.stringify([empty.head, ...seen.map((m) => m.head)]))
+    check(`mix header at ${width}: the filters go along with it`, seen.every((m) => m.sort - empty.sort === m.head - empty.head),
+      JSON.stringify([empty.sort, ...seen.map((m) => m.sort)]))
+    check(`mix header at ${width}: two names can be read to their end`, two.seen === 2 && two.names === 2, JSON.stringify(two))
+    const between = rows.filter((y) => y > stood + 1 && y < stood + grown - 1).length
+    check(`mix header at ${width}: it makes room by degrees`, between >= 2, `${between} frames on the way`)
     await page.locator(".mix-clear").click()
-    seen.push(await measure())
-    check(`mix header at ${width}: picking and clearing move nothing`,
-      seen.every((m) => m.head === empty.head && m.sort === empty.sort), JSON.stringify([empty, ...seen]))
+    await sleep(400)
+    const cleared = await measure()
+    check(`mix header at ${width}: cleared, all is back`, cleared.head === empty.head && cleared.sort === empty.sort, JSON.stringify([empty, cleared]))
   }
+  // two names of the usual length are read to their end in the window the app opens in
+  const names = ["Claude Debussy", "Maurice Ravel"]
+  const known = (await apiCall("GET", "/songs?limit=1000")).data
+  for (const artist of names) {
+    if (!known.some((s) => s.artist === artist)) await apiCall("POST", "/songs", { title: `e2e by ${artist}`, artist })
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+  await page.locator(".mix-hit").first().waitFor()
+  await page.locator('[data-filter="artist"]').click()
+  for (const artist of names) {
+    await page.locator(".mix-panel input").first().fill(artist)
+    await page.locator(".mix-panel li").filter({ hasText: artist }).locator("button").first().click()
+  }
+  await page.keyboard.press("Escape")
+  await sleep(500)
+  const [height, all] = await page.locator(".mix-mid h1").evaluate((h1) => [h1.clientHeight, h1.scrollHeight])
+  check("mix header at 1280: \"Claude Debussy or Maurice Ravel\" is whole in two lines", all <= height + 1, `${all} in ${height}`)
+  await page.locator(".mix-clear").click()
   await page.setViewportSize(before)
 }
 

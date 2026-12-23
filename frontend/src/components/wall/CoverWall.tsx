@@ -222,6 +222,12 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
     play.current?.hide()
     stage.setPointer(NO_HOVER)
   }
+  // other covers, or other places: what stood by the pointer is not about the cover under it any more
+  const shown = useRef(wall)
+  useLayoutEffect(() => {
+    if (shown.current && shown.current !== wall) leave()
+    shown.current = wall
+  }, [wall])
 
   const onPointerMove = (event: React.PointerEvent) => {
     if (event.pointerType === "touch") return

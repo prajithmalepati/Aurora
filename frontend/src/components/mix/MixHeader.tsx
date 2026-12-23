@@ -1,5 +1,7 @@
 /* The header: search, the mix said as a sentence, the ways to play it and the filters. */
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { Bookmark, ChevronDown, Code, Play, Search, Shuffle, X } from "lucide-react"
+import { prefersStill } from "@/lib/prefersStill"
 import type { Arrange, GroupId, LibraryIndex } from "@/mix/index"
 import { GROUPS, groupOf, sentence, setJoin, setPick, type Evaluation, type MixState, type Part } from "@/mix/model"
 import { duration } from "@/mix/wall"
@@ -37,6 +39,50 @@ function Word({ part, onChange }: { part: Part; onChange: Change }) {
       <span>{part.kind === "search" ? `“${part.q}”` : part.label}</span>
       <X size={15} strokeWidth={2.4} />
     </button>
+  )
+}
+
+const MAKES_ROOM: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+
+/** The sentence took or gave back a line: what stands below comes from where it was, by transform, so that the wall is
+ *  laid out once. Its covers go to their new places by themselves. */
+function makeRoom(h1: HTMLElement, by: number) {
+  const say = h1.parentElement!
+  const head = h1.closest(".mix-head")!
+  const below = [head.querySelector<HTMLElement>(".mix-filters"), head.querySelector<HTMLElement>(".mix-acts")]
+  for (const row of below) {
+    // the buttons move only where they stand under the sentence
+    if (row && row.offsetTop >= say.offsetTop + say.offsetHeight) {
+      row.animate([{ transform: `translateY(${-by}px)` }, { transform: "none" }], MAKES_ROOM)
+    }
+  }
+  if (by > 0) h1.animate([{ clipPath: `inset(0 0 ${by}px 0)` }, { clipPath: "inset(0)" }], MAKES_ROOM)
+}
+
+/** The sentence on one line, or on two where it does not fit. */
+function Sentence({ children }: { children: ReactNode }) {
+  const title = useRef<HTMLHeadingElement>(null)
+  const words = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const [h1, text] = [title.current!, words.current!]
+    if (typeof ResizeObserver === "undefined") return
+    let was = 0
+    const observer = new ResizeObserver(() => {
+      const line = parseFloat(getComputedStyle(h1).lineHeight)
+      h1.toggleAttribute("data-two", text.offsetHeight > line * 1.5)
+      h1.toggleAttribute("data-over", text.offsetHeight > line * 2.5)
+      const now = h1.offsetHeight
+      // only a line more or less: a window drawn wider changes nothing by a few px
+      if (was && Math.abs(now - was) > line / 2 && !prefersStill()) makeRoom(h1, now - was)
+      was = now
+    })
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <h1 ref={title} aria-live="polite">
+      <span ref={words}>{children}</span>
+    </h1>
   )
 }
 
@@ -82,7 +128,7 @@ export function MixHeader(props: MixHeaderProps) {
 
       <div className="mix-row mix-mid">
         <div className="mix-say">
-          <h1 aria-live="polite">
+          <Sentence>
             Play{" "}
             {index &&
               sentence(index, state).map((part, i) => (
@@ -90,11 +136,11 @@ export function MixHeader(props: MixHeaderProps) {
                   <Word part={part} onChange={onChange} />{" "}
                 </span>
               ))}
-          </h1>
+          </Sentence>
           {any && (
-            <button className="mix-clear" onClick={props.onClear}>
+            <button className="mix-clear" aria-label="Clear all" title="Clear all" onClick={props.onClear}>
               <X size={15} strokeWidth={1.8} />
-              Clear all
+              <span>Clear all</span>
             </button>
           )}
         </div>
