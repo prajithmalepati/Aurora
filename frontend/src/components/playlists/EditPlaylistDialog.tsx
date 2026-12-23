@@ -96,8 +96,8 @@ function BetweenSongs({ draft, onChange }: { draft: FadeDraft; onChange: (draft:
             <span className="text-[13px] text-[var(--text-2)]">Length of the fade</span>
             <Slider label="Length of the fade" value={draft.seconds} min={1} max={12} text={`${draft.seconds} s`} onChange={(s) => onChange({ ...draft, seconds: s })} />
           </div>
-          <FadePicture seconds={draft.seconds} curve={draft.curve} />
           <Curves name="playlist-shape" value={draft.curve} onChange={(curve) => onChange({ ...draft, curve })} />
+          <FadePicture seconds={draft.seconds} curve={draft.curve} />
         </>
       )}
     </div>
@@ -195,7 +195,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
 
           <BetweenSongs draft={fade} onChange={setFade} />
 
-          <DialogFooter className="pt-5">
+          <DialogFooter className="pl-foot">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
           </DialogFooter>
