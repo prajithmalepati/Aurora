@@ -131,6 +131,7 @@ export function HistoryView() {
         onPlay={entries.length > 0 ? () => play({}) : undefined}
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
         shelf={{ songs, onPlay: (_, at) => play({ at }) }}
+        pending={loading && entries.length === 0}
       />
 
       <div className="px-4 md:px-6">
@@ -139,7 +140,7 @@ export function HistoryView() {
       ) : entries.length === 0 && !loading ? (
         <Nothing place={{ kind: "history" }} />
       ) : (
-        <div ref={listRef} style={{ overflowAnchor: "none" }}>
+        <div ref={listRef} style={{ overflowAnchor: "none" }} data-waiting={(loading && entries.length === 0) || undefined}>
           <div ref={start}>
             <div style={{ height: before }} aria-hidden="true" />
             {items.map(({ index, key }) => {

@@ -5,6 +5,7 @@ import type { PlaylistSong, PlaylistDetail as PlaylistDetailType, Song } from "@
 import { findSongs } from "@/lib/findSongs"
 import { errorMessage } from "@/lib/errorMessage"
 import { usePlaylistStore } from "@/stores/playlistStore"
+import { stage } from "@/night/appStage"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
@@ -94,6 +95,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   useEffect(() => {
     fetchPlaylistDetail(playlistId)
   }, [playlistId, fetchPlaylistDetail])
+
+  // a playlist that cannot be shown has no covers either
+  useEffect(() => {
+    const { detailLoading, activePlaylist } = usePlaylistStore.getState()
+    if (!detailLoading && !activePlaylist) stage.expect("none")
+  }, [loading, activePlaylist])
 
   const filteredSongs = useMemo(() => {
     if (!activePlaylist) return []
@@ -270,7 +277,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     playSong(asSong, queue, activePlaylist.id)
   }
 
-  if (loading) {
+  // until it has been asked for, what is in the store is the playlist seen before
+  if (loading || (activePlaylist && activePlaylist.id !== playlistId)) {
     return (
       <div className="p-10 space-y-6">
         <div className="flex items-end gap-6">

@@ -1,6 +1,7 @@
 /* A side panel lies over the page. The one thing that makes way for it is the head's row of buttons: it slides left by
    what the panel would cover, with the panel, where there is room for that. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
+import { prefersStill } from "@/lib/prefersStill"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
 
@@ -13,8 +14,6 @@ export const panelEdge = (width: number) => width - 16 - Math.min(384, Math.min(
 /** How the panel moves. */
 const COMES: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
 const GOES: KeyframeAnimationOptions = { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }
-
-const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
 
 function free(head: HTMLElement) {
   head.style.paddingRight = ""
@@ -44,7 +43,7 @@ function place(head: HTMLElement, out: boolean, move: boolean) {
   const seen = () => controls.getBoundingClientRect().right
   const from = seen()
   controls.getAnimations?.().forEach((a) => a.cancel())
-  const moves = move && !still() && typeof controls.animate === "function"
+  const moves = move && !prefersStill() && typeof controls.animate === "function"
   if (out) {
     makeRoom(head, controls)
     const by = from - seen()

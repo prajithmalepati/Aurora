@@ -37,6 +37,8 @@ export function FoldersView() {
   const [songsError, setSongsError] = useState<string | null>(null)
   const [recursive, setRecursive] = useState(true)
   const [songsAttempt, setSongsAttempt] = useState(0)
+  /** the folder whose songs have been asked for and have come, or not */
+  const [answered, setAnswered] = useState<string | null>(null)
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -83,10 +85,12 @@ export function FoldersView() {
       .then((res) => {
         setSongs(res.data)
         setSongsLoading(false)
+        setAnswered(currentPath)
       })
       .catch((err) => {
         setSongsError(err.message)
         setSongsLoading(false)
+        setAnswered(currentPath)
       })
   }, [currentPath, recursive, songsAttempt])
 
@@ -222,7 +226,7 @@ export function FoldersView() {
   if (!treeLoading && !tree.length) {
     return (
       <div className="pb-4">
-        <ViewHeader title="Folders" />
+        <ViewHeader title="Folders" shelf={{ songs: [], onPlay: handlePlaySong }} />
         <div className="px-4">
           {treeError ? (
             <Nothing place={{ kind: "unreadable", what: "folders" }} onAction={() => setAttempt((n) => n + 1)} />
@@ -240,6 +244,7 @@ export function FoldersView() {
         title={trail.at(-1)?.name ?? "Folders"}
         count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
+        pending={treeLoading || songsLoading || answered !== currentPath}
         onPlay={songs.length ? handlePlayAll : undefined}
         onShuffle={songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"

@@ -1,7 +1,7 @@
 /* The head of every view: title and count on the left, Play, Shuffle and the view's own actions on the right,
    with the search field before them. Above a list of songs their covers stand on the ground; the room and the head
    under it stay when the list is scrolled. */
-import { useRef, type ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
 import { AlbumShelf, type AlbumsOf } from "@/components/shelf/AlbumShelf"
 import { CoverShelf, type ShelfOf } from "@/components/shelf/CoverShelf"
@@ -10,6 +10,7 @@ import "@/components/shelf/shelf.css"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import type { Target } from "@/components/menu/types"
+import { stage } from "@/night/appStage"
 import { useMakeWay } from "./useMakeWay"
 
 interface ViewHeaderProps {
@@ -31,11 +32,18 @@ interface ViewHeaderProps {
   search?: { value: string; onChange: (value: string) => void; placeholder: string }
   /** What stands above the list: the covers of its songs, or an album among others. */
   shelf?: ShelfOf | AlbumsOf
+  /** The page's songs are not here yet: the ground it is going to have stays. */
+  pending?: boolean
 }
 
 // one tree with and without the covers: the search field keeps its focus and its text when they go and come
-export function ViewHeader({ shelf, title, count, above, lead, ...controls }: ViewHeaderProps) {
+export function ViewHeader({ shelf, pending, title, count, above, lead, ...controls }: ViewHeaderProps) {
   const shown = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+  // a page that turns out to have no covers says so: what a page before it left on the ground goes
+  const bare = !!shelf && !shown && !pending
+  useEffect(() => {
+    if (bare) stage.expect("none")
+  }, [bare])
   const head = useRef<HTMLElement>(null)
   useMakeWay(head, [shown, title, !!controls.onPlay, !!controls.onShuffle, !!controls.search, !!controls.actions])
   return (

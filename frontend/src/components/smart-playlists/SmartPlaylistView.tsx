@@ -186,6 +186,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     <div className="pb-4">
       <ViewHeader
         shelf={{ songs, onPlay: handlePlaySong }}
+        pending={loading}
         title={`${definition?.emoji ? `${definition.emoji} ` : ""}${definition?.name ?? "Smart Playlist"}`}
         menu={definition ? () => smartTarget(definition) : undefined}
         count={
