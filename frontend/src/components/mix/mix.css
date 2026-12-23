@@ -80,6 +80,10 @@
   background: #050609;
   padding-bottom: 12px;
 }
+/* beside an open panel (see useMakeWay), where the filters and the order would not share a line */
+.mix-head[data-tight] :is(.mix-by, .mix-time, .mix-count) {
+  display: none;
+}
 .mix-row {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
-/* A side panel lies over the page. The one thing that makes way for it is the head's row of buttons: it slides left by
-   what the panel would cover, with the panel, where there is room for that. */
+/* A side panel lies over the page. The one thing that makes way for it is the head's buttons: they slide left by what the
+   panel would cover, with the panel, where there is room for that. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { prefersStill } from "@/lib/prefersStill"
 import { useStage } from "@/night/stage"
@@ -22,13 +22,15 @@ function free(head: HTMLElement) {
 }
 
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
-function makeRoom(head: HTMLElement, controls: HTMLElement) {
+function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   free(head)
   const room = head.getBoundingClientRect().right - panelEdge(document.documentElement.clientWidth) + GAP
   if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return
   const height = head.offsetHeight
   const fits = () =>
-    head.offsetHeight === height && head.scrollWidth <= head.clientWidth + 1 && controls.scrollWidth <= controls.clientWidth + 1
+    head.offsetHeight === height &&
+    head.scrollWidth <= head.clientWidth + 1 &&
+    rows.every((row) => row.scrollWidth <= row.clientWidth + 1)
   head.style.paddingRight = `${room}px`
   head.dataset.aside = ""
   if (fits()) return
@@ -37,38 +39,46 @@ function makeRoom(head: HTMLElement, controls: HTMLElement) {
   if (!fits()) free(head)
 }
 
-/** The controls are drawn from where they are seen now: `room` is set once, the way there is by transform. */
-function place(head: HTMLElement, out: boolean, move: boolean) {
-  const controls = head.lastElementChild as HTMLElement
-  const seen = () => controls.getBoundingClientRect().right
+/** The rows are drawn from where they are seen now: `room` is set once, the way there is by transform. */
+function place(head: HTMLElement, parts: string | undefined, out: boolean, move: boolean) {
+  const rows = parts ? [...head.querySelectorAll<HTMLElement>(parts)] : [head.lastElementChild as HTMLElement]
+  if (!rows.length) return
+  const seen = () => rows.map((row) => row.getBoundingClientRect().right)
   const from = seen()
-  controls.getAnimations?.().forEach((a) => a.cancel())
-  const moves = move && !prefersStill() && typeof controls.animate === "function"
+  rows.forEach((row) => row.getAnimations?.().forEach((a) => a.cancel()))
+  const moves = move && !prefersStill() && typeof head.animate === "function"
   if (out) {
     // a try that wraps the head, and is taken back, would still leave the list scrolled by the wrap (scroll anchoring)
-    const view = head.closest("[data-scroll-main]")
+    const view = head.closest("[data-scroll-main], .mix-wall")
     const at = view?.scrollTop ?? 0
-    makeRoom(head, controls)
+    makeRoom(head, rows)
     if (view && view.scrollTop !== at) view.scrollTop = at
-    const by = from - seen()
-    if (moves && by) controls.animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], COMES)
+    seen().forEach((to, i) => {
+      if (moves && from[i] !== to) rows[i].animate([{ transform: `translateX(${from[i] - to}px)` }, { transform: "none" }], COMES)
+    })
     return
   }
   // on the way back the title gets its room when the buttons have left it
   const beside = seen()
   if (!moves || head.dataset.aside === undefined) return free(head)
   const aside = head.style.paddingRight
-  head.style.paddingRight = ""
-  const back = seen() - beside
+  const tight = head.dataset.tight !== undefined
+  free(head)
+  const back = seen()
   head.style.paddingRight = aside
-  const way = controls.animate([{ transform: `translateX(${from - beside}px)` }, { transform: `translateX(${back}px)` }], GOES)
-  way.onfinish = () => {
+  head.dataset.aside = ""
+  if (tight) head.dataset.tight = ""
+  const ways = rows.map((row, i) =>
+    row.animate([{ transform: `translateX(${from[i] - beside[i]}px)` }, { transform: `translateX(${back[i] - beside[i]}px)` }], GOES),
+  )
+  ways[0].onfinish = () => {
     free(head)
-    way.cancel()
+    ways.forEach((way) => way.cancel())
   }
 }
 
-export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown[]) {
+/** `parts` names the rows of a head that has more than the one at its end. */
+export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown[], parts?: string) {
   const lifted = useStage((s) => s.lifted)
   const out = usePanelStore((s) => s.open !== null) && !lifted
   const was = useRef(out)
@@ -76,14 +86,14 @@ export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown
   useLayoutEffect(() => {
     const element = head.current
     if (!element) return
-    place(element, out, was.current !== out)
+    place(element, parts, out, was.current !== out)
     was.current = out
     if (!out || typeof ResizeObserver === "undefined") return
     let width = element.offsetWidth
     const observer = new ResizeObserver(() => {
       if (element.offsetWidth === width) return
       width = element.offsetWidth
-      place(element, true, false)
+      place(element, parts, true, false)
     })
     observer.observe(element)
     return () => observer.disconnect()

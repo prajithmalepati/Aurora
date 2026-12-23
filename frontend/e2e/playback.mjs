@@ -653,7 +653,7 @@ async function panelRoom({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
   const boxes = () => page.evaluate(() => {
     const view = document.querySelector("[data-scroll-main]")
-    const what = [view, ...view.querySelectorAll("thead th, tbody tr, .mix-hit, .mix-head button")]
+    const what = [view, ...view.querySelectorAll("thead th, tbody tr, .mix-hit")]
     return `${view.scrollTop} ` + what.map((e) => {
       const r = e.getBoundingClientRect()
       return `${r.x},${r.y},${r.width}`
@@ -673,7 +673,7 @@ async function panelRoom({ page, lib }) {
       for (const name of ["Open queue", "Open lyrics"]) {
         await page.getByRole("button", { name }).click()
         await sleep(500)
-        if (view === "All Songs" && width >= 1100) {
+        if (view !== "Albums" && width >= 1100) {
           const under = await page.evaluate(() => {
             const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
             const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
