@@ -102,6 +102,16 @@ async fn the_time_of_the_last_import_is_given() {
 }
 
 #[tokio::test]
+async fn an_import_counts_for_the_folder_however_its_path_is_written() {
+    let (app, _) = app();
+    let root = library(&["Rock/a.wav"]);
+    let id = watch(&app, root.path()).await;
+    import(&app, &root.path().join("Rock").join("..")).await;
+
+    assert!(folder(&app, id).await["last_scan_at"].is_string());
+}
+
+#[tokio::test]
 async fn a_folder_without_songs_counts_none() {
     let (app, _) = app();
     let root = library(&[]);

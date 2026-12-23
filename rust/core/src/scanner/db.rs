@@ -536,8 +536,9 @@ pub fn import_scanned_songs_opts(
         super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
 
-    if !cancelled && std::path::Path::new(folder_path).is_dir() {
-        crate::db::queries::watched_folder_was_read(conn, folder_path)?;
+    if !cancelled && Path::new(folder_path).is_dir() {
+        // a picked path may be written in another way than the watched one
+        crate::db::queries::watched_folder_was_read(conn, &super::stored_path(Path::new(folder_path)))?;
     }
 
     result.playlists_created = folders.update_playlists(conn, options.folder_playlists)?;
