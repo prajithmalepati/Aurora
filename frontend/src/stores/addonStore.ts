@@ -91,9 +91,14 @@ export const useAddonStore = create<AddonState>((set, get) => ({
 
   removeAddon: async (addonId: string) => {
     try {
+      const addon = get().addons.find((a) => a.id === addonId)
       await api.delete(`/addons/${addonId}`)
       set((s) => ({ addons: s.addons.filter((a) => a.id !== addonId) }))
-      toast.success("Addon removed")
+      toast(`${addon?.name ?? addonId} removed. Songs you saved from it stay.`, {
+        duration: 8000,
+        // the server adds one switched on: put it back as it was
+        action: addon && { label: "Undo", onClick: () => void get().addAddon(addon.base_url).then(() => (addon.enabled ? undefined : get().toggleAddon(addonId, false)), () => {}) },
+      })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to remove addon"
       toast.error(msg)

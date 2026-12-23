@@ -1,4 +1,4 @@
-//! Playlists router — ported from backend/app/routers/playlists.rs.
+//! Playlists router — ported from the Python backend.
 //!
 //! 15 endpoints: CRUD, songs in playlist, image, export/import.
 
@@ -13,6 +13,7 @@ use image::ImageFormat;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use aurora_core::db::queries::PlaylistError;
 use crate::AppState;
 use super::envelope;
 
@@ -73,7 +74,7 @@ fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, p
 
     // Resolve file path from image_url (/api/playlist-images/123.jpg → PLAYLIST_IMAGES_DIR/123.jpg)
     let filename = image_url.rsplit('/').next().unwrap_or(image_url);
-    let file_path = aurora_core::paths::PLAYLIST_IMAGES_DIR.join(filename);
+    let file_path = aurora_core::paths::playlist_images_dir().join(filename);
     let data = match std::fs::read(&file_path) {
         Ok(d) => d,
         Err(_) => return,
@@ -117,27 +118,24 @@ pub async fn create_playlist(
         &conn, name, body.color.as_deref(), body.emoji.as_deref(),
     ) {
         Ok(playlist_id) => {
-            // Fetch back for response
-            let now = "2025-06-01T13:00:00Z"; // placeholder — golden tests strip ts
+            let created_at = conn
+                .query_row("SELECT created_at FROM playlists WHERE id = ?1", [playlist_id], |r| r.get::<_, String>(0))
+                .ok();
             let data = serde_json::json!({
                 "id": playlist_id,
                 "name": name,
                 "color": body.color,
                 "emoji": body.emoji,
                 "song_count": 0,
-                "created_at": now,
-                "updated_at": now,
+                "created_at": created_at,
+                "updated_at": created_at,
             });
             (StatusCode::CREATED, envelope::ok(data, "Playlist created successfully")).into_response()
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("duplicate_name") {
-                envelope::conflict("playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("playlist with this name already exists").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -173,6 +171,19 @@ impl UpdatePlaylist {
     fn crossfade_duration_s(&self) -> Option<Option<i64>> {
         self.extract_optional_i64("crossfade_duration_s")
     }
+
+    /// Like `crossfade_enabled`; Err for a shape that does not exist.
+    fn crossfade_curve(&self) -> Result<Option<Option<&str>>, ()> {
+        match self.extra.get("crossfade_curve") {
+            None => Ok(None),
+            Some(v) if v.is_null() => Ok(Some(None)),
+            Some(v) => v.as_str().filter(|c| is_curve(c)).map(|c| Some(Some(c))).ok_or(()),
+        }
+    }
+}
+
+fn is_curve(name: &str) -> bool {
+    aurora_core::db::queries::FADE_CURVES.contains(&name)
 }
 
 /// PUT /api/playlists/{id} — update playlist metadata.
@@ -181,6 +192,9 @@ pub async fn update_playlist(
     Path(playlist_id): Path<i64>,
     Json(body): Json<UpdatePlaylist>,
 ) -> Response {
+    let Ok(curve) = body.crossfade_curve() else {
+        return envelope::unprocessable("crossfade_curve is not a known shape").into_response();
+    };
     let conn = state.conn.lock().await;
     // Check existence + name uniqueness
     match aurora_core::db::queries::update_playlist(
@@ -191,6 +205,7 @@ pub async fn update_playlist(
         body.emoji.as_deref(),
         body.crossfade_enabled(),
         body.crossfade_duration_s(),
+        curve,
     ) {
         Ok(true) => {
             // Fetch updated playlist with song_count
@@ -209,16 +224,15 @@ pub async fn update_playlist(
             }
         }
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("duplicate_name") {
-                envelope::conflict("playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => envelope::conflict(SMART_VIA_MANUAL_API).into_response(),
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("playlist with this name already exists").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
+
+const SMART_VIA_MANUAL_API: &str = "Cannot modify a smart playlist through the playlists endpoint";
 
 /// DELETE /api/playlists/{id} — delete a playlist.
 pub async fn delete_playlist(
@@ -229,6 +243,7 @@ pub async fn delete_playlist(
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
         Ok(true) => envelope::ok(Value::Null, "Playlist deleted successfully").into_response(),
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::IsSmart) => envelope::conflict(SMART_VIA_MANUAL_API).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
@@ -256,20 +271,13 @@ pub async fn add_song_to_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("song_not_found") {
-                envelope::not_found("Song not found").into_response()
-            } else if msg.contains("duplicate") {
-                envelope::conflict("Song already in playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::SongNotFound) => envelope::not_found("Song not found").into_response(),
+        Err(PlaylistError::DuplicateSong) => envelope::conflict("Song already in playlist").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -287,20 +295,13 @@ pub async fn remove_song_from_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("song_not_found") {
-                envelope::not_found("Song not found").into_response()
-            } else if msg.contains("not_in_playlist") {
-                envelope::not_found("Song not in playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::SongNotFound) => envelope::not_found("Song not found").into_response(),
+        Err(PlaylistError::NotInPlaylist) => envelope::not_found("Song not in playlist").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -324,18 +325,14 @@ pub async fn reorder_playlist_songs(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("playlist_not_found") {
-                envelope::not_found("Playlist not found").into_response()
-            } else if msg.contains("id_mismatch") {
-                envelope::bad_request("song_ids doesn't match the actual songs in the playlist").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(PlaylistError::IdMismatch) => {
+            envelope::bad_request("song_ids doesn't match the actual songs in the playlist").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -358,18 +355,14 @@ pub async fn update_song_timing(
         Ok((start, end)) => {
             envelope::ok(serde_json::json!({"start_time_ms": start, "end_time_ms": end}), "ok").into_response()
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("smart_playlist") {
-                envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
-            } else if msg.contains("not_in_playlist") {
-                envelope::not_found("Song not in playlist").into_response()
-            } else if msg.contains("invalid_timing") {
-                envelope::unprocessable("start_time_ms must be less than end_time_ms").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
+        Err(PlaylistError::NotInPlaylist) => envelope::not_found("Song not in playlist").into_response(),
+        Err(PlaylistError::InvalidTiming) => {
+            envelope::unprocessable("start_time_ms must be less than end_time_ms").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -377,7 +370,7 @@ pub async fn update_song_timing(
 
 /// Helper to get the playlist images directory.
 fn playlist_images_dir() -> PathBuf {
-    aurora_core::paths::PLAYLIST_IMAGES_DIR.clone()
+    aurora_core::paths::playlist_images_dir()
 }
 
 /// PUT /api/playlists/{id}/image — upload a cover image.
@@ -695,6 +688,7 @@ pub async fn import_playlist(
     let emoji = pl_data.get("emoji").and_then(|v| v.as_str()).map(|s| s.to_string());
     let crossfade_enabled = pl_data.get("crossfade_enabled").and_then(|v| v.as_i64());
     let crossfade_duration_s = pl_data.get("crossfade_duration_s").and_then(|v| v.as_i64());
+    let crossfade_curve = pl_data.get("crossfade_curve").and_then(|v| v.as_str()).filter(|c| is_curve(c));
 
     let songs = match parsed.get("songs").and_then(|v| v.as_array()) {
         Some(arr) => arr,
@@ -710,7 +704,7 @@ pub async fn import_playlist(
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::import_playlist(
         &conn, &name, color.as_deref(), emoji.as_deref(),
-        crossfade_enabled, crossfade_duration_s, &file_paths,
+        crossfade_enabled, crossfade_duration_s, crossfade_curve, &file_paths,
     ) {
         Ok((playlist_id, final_name, matched_count, unmatched_paths)) => {
             envelope::ok(serde_json::json!({

@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "build": {
+    "beforeDevCommand": "node ../scripts/notices.mjs && npm run dev"
+  },
+  "bundle": {
+    "resources": {
+      "../../LICENSE": "LICENSE.txt",
+      "../public/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
+    }
+  }
+}

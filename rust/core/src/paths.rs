@@ -7,10 +7,36 @@
 //! All persistent data (database, album art, playlist images) lives here,
 //! decoupled from the source tree for packaging compatibility.
 //!
-//! Matches Python `backend/app/paths.py` exactly.
+//! Test builds (unit tests, and integration tests through the `test-utils`
+//! feature) stay in the temporary directory: they get a directory of their own
+//! there, and take a path from the environment only when it lies below it.
+//!
+//! The same folders as those of the Python backend, so an old library is found.
 
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::sync::LazyLock;
+
+const TEST_BUILD: bool = cfg!(any(test, feature = "test-utils"));
+
+/// A path given in the environment; unset and empty are `None`.
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var(name).ok().filter(|v| !v.is_empty())?);
+    let temporary = path.starts_with(std::env::temp_dir())
+        && !path.components().any(|c| c == Component::ParentDir);
+    if TEST_BUILD && !temporary {
+        eprintln!("test build: ignoring {name}, it is not below the temporary directory");
+        return None;
+    }
+    Some(path)
+}
+
+fn default_data_dir() -> PathBuf {
+    if TEST_BUILD {
+        std::env::temp_dir().join(format!("aurora-test-{}", std::process::id()))
+    } else {
+        platform_data_dir()
+    }
+}
 
 /// Resolve the Aurora data directory.
 ///
@@ -19,15 +45,8 @@ use std::sync::LazyLock;
 ///    - Linux/macOS: `$XDG_DATA_HOME/Aurora` or `~/.local/share/Aurora`
 ///    - Windows: `%LOCALAPPDATA%\Aurora\Aurora` (platformdirs' appauthor
 ///      defaults to appname when not specified, producing the double dir)
-#[allow(clippy::collapsible_if)]
-pub static DATA_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    if let Ok(dir) = std::env::var("AURORA_DATA_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    platform_data_dir()
-});
+pub static DATA_DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| env_path("AURORA_DATA_DIR").unwrap_or_else(default_data_dir));
 
 /// Album art directory: `DATA_DIR/album-art`.
 /// Matches Python `paths.py`: `ALBUM_ART_DIR = DATA_DIR / "album-art"`.
@@ -40,6 +59,13 @@ pub static DB_PATH: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("aurora.d
 /// Playlist images directory: `DATA_DIR/playlist-images`.
 pub static PLAYLIST_IMAGES_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| DATA_DIR.join("playlist-images"));
+
+/// Playlist images directory, read on every call: `AURORA_PLAYLIST_IMAGES_DIR`
+/// when set (tests point it at a temp dir so they never touch a real
+/// library), else `PLAYLIST_IMAGES_DIR`.
+pub fn playlist_images_dir() -> PathBuf {
+    env_path("AURORA_PLAYLIST_IMAGES_DIR").unwrap_or_else(|| PLAYLIST_IMAGES_DIR.clone())
+}
 
 /// Platform-specific data directory matching Python's `platformdirs.user_data_dir("Aurora")`.
 ///
@@ -86,12 +112,18 @@ fn platform_data_dir() -> PathBuf {
 /// ```
 /// use aurora_core::paths::strip_verbatim_prefix;
 /// assert_eq!(strip_verbatim_prefix(r"\\?\D:\Music\OP"), r"D:\Music\OP");
-/// assert_eq!(strip_verbatim_prefix(r"\\.\UNC\server\share"), r"UNC\server\share");
+/// assert_eq!(strip_verbatim_prefix(r"\\.\UNC\server\share"), r"\\server\share");
+/// assert_eq!(strip_verbatim_prefix(r"\\?\UNC\server\share\x"), r"\\server\share\x");
 /// assert_eq!(strip_verbatim_prefix("/home/user/Music"), "/home/user/Music");
 /// assert_eq!(strip_verbatim_prefix("D:\\Music\\OP"), "D:\\Music\\OP");
 /// ```
 pub fn strip_verbatim_prefix(path: &str) -> String {
-    if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+    if let Some(rest) = path
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| path.strip_prefix(r"\\.\UNC\"))
+    {
+        format!(r"\\{rest}")
+    } else if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
         path[4..].to_string()
     } else {
         path.to_string()
@@ -140,11 +172,30 @@ mod tests {
     }
 
     #[test]
+    fn a_test_takes_no_path_outside_the_temporary_directory_from_the_environment() {
+        let temp = std::env::temp_dir();
+        for (value, taken) in [
+            (temp.join("lib"), true),
+            (PathBuf::from("/home/someone/.local/share/Aurora"), false),
+            (temp.join("../home/someone"), false),
+        ] {
+            // SAFETY: only this test reads or writes this variable
+            unsafe { std::env::set_var("AURORA_PROBE_DIR", &value) };
+            assert_eq!(env_path("AURORA_PROBE_DIR"), taken.then_some(value));
+        }
+        unsafe { std::env::remove_var("AURORA_PROBE_DIR") };
+    }
+
+    #[test]
     fn test_strip_verbatim_prefix_unc() {
         assert_eq!(strip_verbatim_prefix(r"\\?\D:\Music\OP"), r"D:\Music\OP");
         assert_eq!(
             strip_verbatim_prefix(r"\\.\UNC\server\share"),
-            r"UNC\server\share"
+            r"\\server\share"
+        );
+        assert_eq!(
+            strip_verbatim_prefix(r"\\?\UNC\server\share\x.mp3"),
+            r"\\server\share\x.mp3"
         );
     }
 
@@ -178,5 +229,15 @@ mod tests {
     #[test]
     fn test_normalize_path_empty() {
         assert_eq!(normalize_path(""), "");
+    }
+
+    #[test]
+    fn playlist_images_dir_honours_the_override() {
+        let tmp = std::env::temp_dir().join("aurora-images-override-test");
+        // SAFETY: only this test reads or writes this variable
+        unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", &tmp) };
+        assert_eq!(super::playlist_images_dir(), tmp);
+        unsafe { std::env::remove_var("AURORA_PLAYLIST_IMAGES_DIR") };
+        assert_eq!(super::playlist_images_dir(), *super::PLAYLIST_IMAGES_DIR);
     }
 }

@@ -1,6 +1,12 @@
 import type { Playlist } from "@/types"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { getBaseUrl, withToken } from "@/lib/api"
+import { CoverImage } from "@/components/ui/CoverImage"
+import { CoverStack } from "./CoverStack"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { playlistTarget } from "@/components/menu/targets"
+import { entry } from "@/components/layout/sidebarEntry"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -10,73 +16,47 @@ interface PlaylistItemProps {
 
 export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps) {
   const storedImage = playlist.image_url ? withToken(`${getBaseUrl()}${playlist.image_url}`) : null
-  const gradient = playlistThumbnail(playlist.name)
+  const tile = playlistThumbnail(playlist.name)
+
+  const target = () => playlistTarget(playlist)
 
   return (
+    <div className="group has-more relative" {...menuProps(target)}>
     <button
       onClick={() => onSelect(playlist.id)}
-      className={`group relative w-full flex items-center gap-2.5 px-3 py-[7px] rounded-md text-left transition-colors duration-200 active:bg-white/[0.03] ${
-        isActive
-          ? "text-[var(--aurora-text)]"
-          : "text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)]"
-      }`}
+      aria-current={isActive ? "page" : undefined}
+      className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(isActive)}`}
     >
-      {/* Color bar — playlist color accent on left edge */}
-      {playlist.color && (
-        <span
-          className="absolute left-0 top-1 bottom-1 w-1 rounded-l-md transition-opacity duration-200"
-          style={{
-            background: playlist.color,
-            opacity: isActive ? 1 : 0.6,
-          }}
-          aria-hidden="true"
-        />
-      )}
-      {/* Active indicator — 3px left bar, solid primary */}
-      <span
-        className={`absolute left-0 top-1/2 -translate-y-1/2 w-[3px] rounded-r-full transition-[height,opacity] duration-200 ${
-          isActive ? "h-5 opacity-100" : "h-0 opacity-0"
-        }`}
-        style={{
-          background: "var(--aurora-accent-interactive)",
-          boxShadow: isActive ? "0 0 8px var(--aurora-accent-interactive-glow)" : "none",
-        }}
-        aria-hidden="true"
-      />
-      {/* Active background */}
-      {isActive && (
-        <span
-          className="absolute inset-0 rounded-md pointer-events-none"
-          style={{ background: "var(--aurora-surface)" }}
-          aria-hidden="true"
-        />
-      )}
       {/* Thumbnail — 32x32 square */}
-      <span className="relative z-10 flex-shrink-0">
-        {storedImage ? (
-          <img
-            src={storedImage}
-            alt=""
-            className="w-8 h-8 rounded object-cover"
-          />
-        ) : (
-          <span
-            className="block w-8 h-8 rounded"
-            style={{ background: gradient }}
-          />
-        )}
+      <span className="flex-shrink-0">
+        <CoverImage
+          src={storedImage}
+          alt=""
+          className="w-8 h-8 mr-3.5 rounded-[7px] object-cover"
+          fallback={
+            <CoverStack kind="playlists" id={playlist.id}>
+              <span className="block" style={{ background: tile }} />
+            </CoverStack>
+          }
+        />
       </span>
 
       {/* Name + count */}
-      <span className="relative z-10 flex-1 min-w-0 flex flex-col">
-        <span className="text-[13px] truncate leading-tight font-medium">
+      <span className="flex-1 min-w-0 flex flex-col">
+        <span className="truncate leading-tight">
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className="text-[10px] tabular-nums text-[var(--aurora-text-tertiary)]">
+        <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
+          {/* the colour the user gave this playlist */}
+          {playlist.color && (
+            <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />
+          )}
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
         </span>
       </span>
     </button>
+    <MoreButton target={target} label={`More for ${playlist.name}`} className="absolute right-1.5 top-1/2 -translate-y-1/2" />
+    </div>
   )
 }

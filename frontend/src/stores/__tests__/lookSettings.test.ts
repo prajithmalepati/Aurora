@@ -1,0 +1,44 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+function stubStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial))
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+  })
+  return data
+}
+
+const store = async () => (await import("../settingsStore")).useSettingsStore
+
+beforeEach(() => vi.resetModules())
+afterEach(() => vi.unstubAllGlobals())
+
+const DEFAULTS = { pulse: "soft", coverBass: true, floorCovers: true, coversAbove: true, auroraBrightness: 100, dimWhenIdle: true }
+
+describe("look and motion settings", () => {
+  it("have the designed look by default, also on garbage", async () => {
+    stubStorage({ "aurora-pulse": '"loud"', "aurora-brightness": '"x"', "aurora-dim-idle": "{" })
+    expect((await store()).getState()).toMatchObject(DEFAULTS)
+  })
+
+  it("are kept", async () => {
+    stubStorage()
+    const s = (await store()).getState()
+    s.setPulse("off")
+    s.setCoverBass(false)
+    s.setFloorCovers(false)
+    s.setCoversAbove(false)
+    s.setAuroraBrightness(500)
+    s.setDimWhenIdle(false)
+    vi.resetModules()
+    expect((await store()).getState()).toMatchObject({
+      pulse: "off",
+      coverBass: false,
+      floorCovers: false,
+      coversAbove: false,
+      auroraBrightness: 150,
+      dimWhenIdle: false,
+    })
+  })
+})

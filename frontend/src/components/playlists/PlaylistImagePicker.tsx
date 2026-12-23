@@ -1,6 +1,7 @@
 import { useRef } from "react"
 import { ImagePlus } from "lucide-react"
 import { playlistThumbnail } from "@/lib/playlistImage"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 interface PlaylistImagePickerProps {
   name: string
@@ -30,12 +31,14 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        className="relative w-16 h-16 rounded-md overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--aurora-rim-bright)]"
-        style={!imageDataUrl ? { background: gradient } : undefined}
+        className="relative w-16 h-16 rounded-md overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--hair-2)]"
       >
-        {imageDataUrl && (
-          <img src={imageDataUrl} alt="" className="w-full h-full object-cover" />
-        )}
+        <CoverImage
+          src={imageDataUrl}
+          alt=""
+          className="w-full h-full object-cover"
+          fallback={<span className="block w-full h-full" style={{ background: gradient }} />}
+        />
         <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
           <ImagePlus className="h-5 w-5 text-white/80" />
         </span>
@@ -44,7 +47,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="text-[11px] text-[var(--aurora-accent-vivid)] hover:underline text-left"
+          className="text-[13px] text-[var(--night-lit)] hover:underline text-left"
         >
           Upload image
         </button>
@@ -52,7 +55,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
           <button
             type="button"
             onClick={() => onImageChange(null)}
-            className="text-[11px] text-[var(--aurora-text-tertiary)] hover:text-[var(--aurora-danger)] text-left transition-colors duration-150"
+            className="text-[13px] text-[var(--text-3)] hover:text-[var(--danger)] text-left transition-colors duration-150"
           >
             Remove
           </button>

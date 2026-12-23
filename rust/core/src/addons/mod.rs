@@ -1,6 +1,6 @@
 //! Addon proxy — SSRF defense, rate limiter, circuit breaker.
 //!
-//! Ported from backend/app/routers/addons.py (N37).
+//! Ported from the Python backend.
 
 use std::net::{IpAddr, Ipv6Addr};
 

@@ -46,10 +46,45 @@ export function isAtomRepresentable(atom: string): boolean {
   return !(atom.includes('"') && atom.includes("'"))
 }
 
+// ── Reserved field terms ─────────────────────────────────────────────────────
+
+/**
+ * Names the engine reserves for field predicates (`played:>5`). Only the names
+ * live here: the chips never interpret a field term, they carry it through
+ * verbatim and the Rust engine is the only thing that parses it.
+ */
+const FIELD_NAMES = [
+  "played", "last_played", "added", "duration", "bitrate", "samplerate", "bitdepth",
+  "format", "artist", "albumartist", "album", "title", "genre", "year", "track", "tagcount",
+]
+const FIELD_PREFIX_RE = new RegExp(`^(?:${FIELD_NAMES.join("|")}):`, "i")
+
+/**
+ * If a reserved `name:` starts at `i`, read the whole term (the value is a
+ * quoted string or a run up to whitespace or one of `( ) & | ~ "`) and return
+ * it verbatim with the index after it. Otherwise null.
+ */
+function readFieldTerm(query: string, i: number): { value: string; next: number } | null {
+  const m = FIELD_PREFIX_RE.exec(query.slice(i))
+  if (!m) return null
+  const valueStart = i + m[0].length
+  const first = query[valueStart]
+  if (first === '"' || first === "'") {
+    const end = query.indexOf(first, valueStart + 1)
+    if (end === -1) return null
+    return { value: query.slice(i, end + 1), next: end + 1 }
+  }
+  let j = valueStart
+  while (j < query.length && !/[\s()&|~"]/.test(query[j])) j++
+  if (j === valueStart) return null
+  return { value: query.slice(i, j), next: j }
+}
+
 // ── Tokeniser ────────────────────────────────────────────────────────────────
 
 type Token =
   | { kind: "atom"; value: string }   // bare or quoted atom
+  | { kind: "field"; value: string }  // reserved field term, kept verbatim (played:>5, artist:"aphex twin")
   | { kind: "AND" }
   | { kind: "OR" }
   | { kind: "NOT" }
@@ -91,6 +126,14 @@ function tokenise(query: string): Token[] {
     if (query[i] === '(') { tokens.push({ kind: "LPAREN" }); i++; continue }
     if (query[i] === ')') { tokens.push({ kind: "RPAREN" }); i++; continue }
 
+    // reserved field term: passthrough, never an atom
+    const field = readFieldTerm(query, i)
+    if (field) {
+      tokens.push({ kind: "field", value: field.value })
+      i = field.next
+      continue
+    }
+
     // bare word
     let j = i
     while (j < len && !/\s/.test(query[j]) && query[j] !== '"' && query[j] !== "'" && query[j] !== '(' && query[j] !== ')') {
@@ -119,6 +162,8 @@ interface ParsedQuery {
   includes: string[]
   /** Excludes in order of appearance. */
   excludes: string[]
+  /** Field terms (and their NOT), verbatim, in order of appearance. */
+  passthrough: string[]
   /** True if the query is NOT a pure conjunction of known atoms. */
   isCustom: boolean
 }
@@ -128,13 +173,16 @@ interface ParsedQuery {
  * A "canonical" query is a conjunction (AND-only) of known atoms,
  * where some are prefixed with NOT.
  *
+ * Reserved field terms (played:>5, artist:"aphex twin") are carried in
+ * `passthrough` and do not make the query custom.
+ *
  * Returns isCustom=true if:
  *   - OR or parens are present
  *   - any atom is not in knownAtoms
  */
 function parseQuery(query: string, knownAtoms: string[]): ParsedQuery {
   if (!query.trim()) {
-    return { includes: [], excludes: [], isCustom: false }
+    return { includes: [], excludes: [], passthrough: [], isCustom: false }
   }
 
   const tokens = tokenise(query)
@@ -142,6 +190,7 @@ function parseQuery(query: string, knownAtoms: string[]): ParsedQuery {
 
   const includes: string[] = []
   const excludes: string[] = []
+  const passthrough: string[] = []
   let isCustom = false
   let expectNot = false
 
@@ -157,6 +206,11 @@ function parseQuery(query: string, knownAtoms: string[]): ParsedQuery {
         break
       case "AND":
         // AND is the expected separator — just consume
+        break
+      case "field":
+        // Field terms never make a query custom: they ride along untouched.
+        passthrough.push(expectNot ? `NOT ${token.value}` : token.value)
+        expectNot = false
         break
       case "atom": {
         const idx = normalised.indexOf(token.value.toLowerCase())
@@ -177,7 +231,7 @@ function parseQuery(query: string, knownAtoms: string[]): ParsedQuery {
     }
   }
 
-  return { includes, excludes, isCustom }
+  return { includes, excludes, passthrough, isCustom }
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -214,16 +268,23 @@ export function parseChipStates(query: string, knownAtoms: string[]): ParsedChip
  * Rules:
  *   - Includes come first, joined with AND
  *   - Then excludes, each prefixed with NOT, joined with AND
+ *   - Passthrough field terms follow the includes, verbatim
  *   - Atoms are quoted per engine grammar (see quoteIfNeeded)
  *   - Unrepresentable atoms (containing both quote chars) are skipped
  */
-export function canonicalizeQuery(includes: string[], excludes: string[]): string {
+export function canonicalizeQuery(
+  includes: string[],
+  excludes: string[],
+  passthrough: string[] = [],
+): string {
   const parts: string[] = []
 
   for (const atom of includes) {
     const quoted = quoteIfNeeded(atom)
     if (quoted !== null) parts.push(quoted)
   }
+  // Field terms are re-emitted verbatim, between includes and excludes.
+  parts.push(...passthrough)
   for (const atom of excludes) {
     const quoted = quoteIfNeeded(atom)
     if (quoted !== null) parts.push(`NOT ${quoted}`)
@@ -251,7 +312,7 @@ export function toggleAtom(
 ): string | null {
   if (!isAtomRepresentable(atom)) return null
 
-  const { includes, excludes, isCustom } = parseQuery(currentQuery, knownAtoms)
+  const { includes, excludes, passthrough, isCustom } = parseQuery(currentQuery, knownAtoms)
 
   if (isCustom) {
     // Custom mode — append term, but strip trailing operators first
@@ -299,7 +360,74 @@ export function toggleAtom(
     }
   }
 
-  return canonicalizeQuery(includes, excludes)
+  return canonicalizeQuery(includes, excludes, passthrough)
+}
+
+// ── Field terms (played:>5) ──────────────────────────────────────────────────
+
+/**
+ * The field terms in a query, verbatim and in order (excluded ones carry their
+ * `NOT `). `isCustom` is true when the query is not a plain conjunction, in
+ * which case the chips stand down and the text input is the editor.
+ */
+export function parseFieldTerms(
+  query: string,
+  knownAtoms: string[],
+): { terms: string[]; isCustom: boolean } {
+  const { passthrough, isCustom } = parseQuery(query, knownAtoms)
+  return { terms: passthrough, isCustom }
+}
+
+/** Strip trailing operators so a term can be appended to a hand-edited query. */
+function trimTrailingOperators(query: string): string {
+  let trimmed = query.trim()
+  let prev = ""
+  while (prev !== trimmed) {
+    prev = trimmed
+    trimmed = trimmed.replace(/\s+(AND|OR|NOT)\s*$/i, "").trim()
+  }
+  return /^(AND|OR|NOT)$/i.test(trimmed) ? "" : trimmed
+}
+
+/**
+ * Add a field term (already built by fieldChips.buildQueryTerm). A term that is
+ * already present is left alone. In custom mode the term is appended with AND.
+ */
+export function addFieldTerm(query: string, term: string, knownAtoms: string[]): string {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) {
+    const trimmed = trimTrailingOperators(query)
+    return trimmed ? `${trimmed} AND ${term}` : term
+  }
+  if (passthrough.includes(term)) return canonicalizeQuery(includes, excludes, passthrough)
+  return canonicalizeQuery(includes, excludes, [...passthrough, term])
+}
+
+/**
+ * Cycle one field term in place: included -> excluded -> removed. The term keeps
+ * its slot among the other field terms, so a chip never moves while cycling.
+ * Returns null when the query is custom or the term is not present.
+ */
+export function cycleFieldTerm(query: string, term: string, knownAtoms: string[]): string | null {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) return null
+  const idx = passthrough.indexOf(term)
+  if (idx === -1) return null
+  const next = [...passthrough]
+  if (/^NOT\s/i.test(term)) next.splice(idx, 1)
+  else next[idx] = `NOT ${term}`
+  return canonicalizeQuery(includes, excludes, next)
+}
+
+/** Remove one field term outright (Backspace/Delete on a focused chip). */
+export function removeFieldTerm(query: string, term: string, knownAtoms: string[]): string | null {
+  const { includes, excludes, passthrough, isCustom } = parseQuery(query, knownAtoms)
+  if (isCustom) return null
+  const idx = passthrough.indexOf(term)
+  if (idx === -1) return null
+  const next = [...passthrough]
+  next.splice(idx, 1)
+  return canonicalizeQuery(includes, excludes, next)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

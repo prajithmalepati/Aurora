@@ -19,7 +19,11 @@ import {
   toggleAtom,
   parseChipStates,
   isAtomRepresentable,
+  addFieldTerm,
+  cycleFieldTerm,
+  parseFieldTerms,
 } from "@/lib/chipState"
+import { FIELDS, operatorsFor, buildQueryTerm, parseTerm, type FieldSpec, type FieldId } from "@/lib/fieldChips"
 
 // Path to the filter_check binary — built by `cargo build -p aurora_core --bin filter_check`
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -257,5 +261,146 @@ describe("F1: bare-safe vs quoted output", () => {
         console.error(`Query: ${query}\nStderr: ${stderr}`)
       }
     }
+  })
+})
+
+// ── Field terms (played:>5, artist:"aphex twin") ────────────────────────
+
+describe("field terms ride through the chips untouched and parse in the real engine", () => {
+  const atoms = ["rock", "gym", "late night"]
+  const fieldQueries = [
+    "played:>5",
+    "last_played:<30d",
+    "last_played:never",
+    'artist:"aphex twin"',
+    "artist:drake",
+    "year:2000..2010",
+    "tagcount:0",
+    "ARTIST:\"Aphex Twin\"",
+    "duration:>=360",
+    "added:>1y",
+  ]
+
+  for (const term of fieldQueries) {
+    it(`engine accepts ${term}`, () => {
+      expect(filterCheck(term).ok).toBe(true)
+    })
+
+    it(`parseChipStates leaves ${term} non-custom`, () => {
+      const { isCustom } = parseChipStates(`rock AND ${term}`, atoms)
+      expect(isCustom).toBe(false)
+    })
+
+    it(`toggling a tag chip keeps ${term} verbatim and the result parses`, () => {
+      const next = toggleAtom(`rock AND ${term}`, "gym", atoms)
+      expect(next).not.toBeNull()
+      expect(next).toContain(term)
+      expect(filterCheck(next as string).ok).toBe(true)
+      // and toggling again keeps it, through include -> exclude -> neutral
+      const second = toggleAtom(next as string, "gym", atoms) as string
+      expect(second).toContain(term)
+      expect(filterCheck(second).ok).toBe(true)
+      const third = toggleAtom(second, "gym", atoms) as string
+      expect(third).toContain(term)
+      expect(parseChipStates(third, atoms).states.get("gym")).toBe("neutral")
+    })
+  }
+
+  it("a field-only query comes back unchanged after canonicalisation", () => {
+    for (const term of fieldQueries) {
+      expect(toggleAtom(term, "rock", atoms)).toBe(`rock AND ${term}`)
+      expect(canonicalizeQuery([], [], [term])).toBe(term)
+    }
+  })
+
+  it("a negated field term keeps its NOT", () => {
+    const next = toggleAtom('NOT artist:"aphex twin" AND rock', "gym", atoms) as string
+    expect(next).toContain('NOT artist:"aphex twin"')
+    expect(filterCheck(next).ok).toBe(true)
+  })
+
+  it("mixing a field term with an OR stays custom and is not rewritten", () => {
+    expect(parseChipStates("rock OR played:>5", atoms).isCustom).toBe(true)
+  })
+
+  it("a non-reserved colon word is still an unknown atom (custom)", () => {
+    expect(parseChipStates("foo:bar", atoms).isCustom).toBe(true)
+  })
+
+  it("the engine rejects a malformed reserved value that the chips pass through", () => {
+    expect(filterCheck("played:>abc").ok).toBe(false)
+  })
+})
+
+// ── Field chips: every field x operator x state, through the real engine ──
+
+function specsFor(field: FieldId): FieldSpec[] {
+  const meta = FIELDS.find((f) => f.id === field)!
+  const out: FieldSpec[] = []
+  for (const op of operatorsFor(field)) {
+    switch (op.id) {
+      case "gt": case "gte": case "lt": case "lte": case "eq":
+        out.push({ field, op: op.id, n: 5 }); break
+      case "between": out.push({ field, op: "between", a: 1990, b: 1999 }); break
+      case "within": case "older":
+        for (const unit of ["d", "w", "m", "y"] as const) out.push({ field, op: op.id, n: 30, unit })
+        break
+      case "never": out.push({ field, op: "never" }); break
+      case "contains":
+        for (const text of ["jazz", "aphex twin", "drum & bass", "it's", "Beyoncé", "r&b", "(live)", "a|b", "~x"]) {
+          out.push({ field, op: "contains", text })
+        }
+        break
+    }
+  }
+  return meta ? out : []
+}
+
+describe("field chips: chip-generated strings parse and round-trip unchanged", () => {
+  const atoms = ["rock", "gym"]
+  for (const f of FIELDS) {
+    for (const spec of specsFor(f.id)) {
+      for (const negated of [false, true]) {
+        const term = buildQueryTerm({ spec, negated }) as string
+        it(`${term}`, () => {
+          expect(term).toBeTruthy()
+          // the engine accepts the bare term
+          expect(filterCheck(term).ok).toBe(true)
+          // the chip parser reads it back to the same model
+          expect(parseTerm(term)).toEqual({ spec, negated })
+          // add -> unchanged through canonicalisation, alone and next to tags
+          expect(addFieldTerm("", term, atoms)).toBe(term)
+          const mixed = addFieldTerm("rock AND NOT gym", term, atoms)
+          expect(filterCheck(mixed).ok).toBe(true)
+          expect(parseFieldTerms(mixed, atoms)).toEqual({ terms: [term], isCustom: false })
+          expect(parseChipStates(mixed, atoms).isCustom).toBe(false)
+          // and survives a tag toggle verbatim
+          const toggled = toggleAtom(mixed, "gym", atoms) as string
+          expect(parseFieldTerms(toggled, atoms).terms).toEqual([term])
+        })
+      }
+    }
+  }
+
+  it("cycling include -> exclude -> remove emits parseable strings and keeps position", () => {
+    let q = ""
+    for (const t of ["played:>5", 'artist:"aphex twin"', "last_played:never", "year:1990..1999"]) {
+      q = addFieldTerm(q, t, atoms)
+    }
+    expect(filterCheck(q).ok).toBe(true)
+    const order = (query: string) => parseFieldTerms(query, atoms).terms.map((t) => t.replace(/^NOT /, ""))
+    const before = order(q)
+    const ex = cycleFieldTerm(q, 'artist:"aphex twin"', atoms) as string
+    expect(ex).toContain('NOT artist:"aphex twin"')
+    expect(filterCheck(ex).ok).toBe(true)
+    expect(order(ex)).toEqual(before)
+    const gone = cycleFieldTerm(ex, 'NOT artist:"aphex twin"', atoms) as string
+    expect(filterCheck(gone).ok).toBe(true)
+    expect(order(gone)).toEqual(before.filter((t) => t !== 'artist:"aphex twin"'))
+  })
+
+  it("a hand-edited query the chips cannot represent stays custom and is not rewritten", () => {
+    expect(parseFieldTerms("played:>5 OR genre:jazz", atoms).isCustom).toBe(true)
+    expect(cycleFieldTerm("played:>5 OR genre:jazz", "played:>5", atoms)).toBeNull()
   })
 })

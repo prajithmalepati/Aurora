@@ -1,32 +1,79 @@
 import { useEffect, useRef, useCallback } from "react"
+import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
 import { getBaseUrl, withToken, api } from "@/lib/api"
 import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEngine"
-import { buildPlaybackErrorHint } from "@/lib/playbackErrorHints"
+import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
+import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
+import { playsChanged } from "@/lib/playsChanged"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
-/** Create a fire-once reporter for a single engine-instance playback start.
- *  Each call to createPlayReport returns a [report, reset] tuple bound to
- *  exactly one engine instance.  The reporter posts once and silently ignores
- *  subsequent calls and network errors.  reset() re-arms the reporter for
- *  the same engine instance (used by repeat-one natural-end fallback). */
+/** A listen is written down from here on, counted as a play or not. */
+const HEARD_MS = 3000
+
+/** Body of POST /songs/{id}/played: how much of one listen has been heard. */
+export interface PlayReportBody {
+  started_at: number
+  listened_ms: number
+  span_s?: number
+}
+
+/** The reporter of one play instance, bound to exactly one engine. It posts
+ *  only what is more than it has posted before, and ignores network errors (a
+ *  later post of the same listen carries the same news). reset() starts the
+ *  next instance on the same engine (repeat-one loop). The server holds one row
+ *  per listen and counts it once, however often it is told. */
 export function createPlayReport(
   post: (path: string, body: unknown) => Promise<unknown>,
-): [(songId: string) => void, () => void] {
-  let reported = false
-  const report = (songId: string) => {
-    if (reported) return
-    reported = true
-    post(`/songs/${songId}/played`, {}).catch(() => {})
+) {
+  let sent = 0
+  return {
+    report(songId: string, body: PlayReportBody) {
+      if (body.listened_ms <= sent) return
+      sent = body.listened_ms
+      post(`/songs/${songId}/played`, body).then(playsChanged).catch(() => {})
+    },
+    reset() { sent = 0 },
+    /** Has the server heard of this listen? */
+    get begun() { return sent > 0 },
   }
-  const reset = () => { reported = false }
-  return [report, reset]
+}
+
+/** Listening span for the threshold: the trimmed span when the user respects
+ *  playlist trims, else the song's duration (null when unknown). */
+function listenSpanSec(
+  song: Song | null | undefined,
+): { durationSec: number | null; trackSec: number | null; trimmed: boolean } {
+  const full = song?.duration && song.duration > 0 ? song.duration : null
+  // Unknown duration: the server counts at 4 minutes, so must we
+  if (full === null) return { durationSec: null, trackSec: null, trimmed: false }
+  const { respectTrims } = useSettingsStore.getState()
+  const start = respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
+  const endMs = respectTrims ? song?.end_time_ms ?? 0 : 0
+  const end = endMs > 0 ? Math.min(endMs / 1000, full) : full
+  const span = Math.max(0, end - start)
+  const trimmed = Math.abs(span - full) > 0.5
+  return { durationSec: span, trackSec: full, trimmed }
+}
+
+/** Per-engine listening state: one play instance at a time. */
+interface ListenState {
+  tracker: ListenTracker
+  startedAt: number | null
+  /** Read the position of the sounding engine: count it, and report a new stage. */
+  tick: (positionSec: number) => void
+  /** Report all that was heard of a listen the server already knows. */
+  flush: () => void
+  /** Start a new play instance on the same engine (repeat-one loop). */
+  rearm: () => void
+  /** The play instance is over; the next play event starts another. */
+  finish: () => void
 }
 
 /** Build the PlaybackSource for a library song. URL resolution lives here —
@@ -41,7 +88,38 @@ function streamSource(
     url: withToken(`${getBaseUrl()}/api/songs/${songId}/stream`),
     format: ext,
     gapless,
+    // Lets the native engine (when enabled) open the library file by id
+    songId,
+    local: !!filePath,
   }
+}
+
+interface EngineFailure {
+  code: number | null
+  name: string
+  message: string
+  format?: string
+  bothFailed?: boolean
+}
+
+/** Say why a song could not be played: a file that is not there or cannot be
+ *  opened is named as such, whatever the audio engine made of it. */
+async function reportFailure(
+  songId: string,
+  song: Song | null | undefined,
+  failure: EngineFailure,
+  context: "load" | "play",
+) {
+  const lead = context === "load" ? "Failed to load" : "Playback error for"
+  const fmt = failure.format ?? song?.file_format ?? "unknown"
+  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed)
+  if (song?.file_path) {
+    const res = await fetch(streamSource(songId, song.file_path).url, {
+      headers: { Range: "bytes=0-0" },
+    }).catch(() => null)
+    if (res?.status === 404) hint = missingFileHint(song.file_path)
+  }
+  toast.error(`${lead} "${song?.title ?? "Unknown song"}"${hint}`)
 }
 
 /** Fetch random songs from the library for queue-end continuation.
@@ -68,6 +146,9 @@ export function useAudioPlayer() {
   const prevEngineRef = useRef<PlaybackEngine | null>(null)
   // Title of the outgoing song (for crossfade indicator)
   const prevTitleRef = useRef<string | null>(null)
+  const prevSpanRef = useRef<number | null>(null)
+  /** What an engine was last told, for one that is still loading: true to play, false to wait. */
+  const toldToPlayRef = useRef(new WeakMap<PlaybackEngine, boolean>())
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
@@ -88,8 +169,11 @@ export function useAudioPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
+  // Listen tracking per engine instance (threshold-based play counting)
+  const listenRef = useRef(new WeakMap<PlaybackEngine, ListenState>())
 
   const currentSong = usePlayerStore((state) => state.currentSong)
+  const songStarts = usePlayerStore((state) => state.songStarts)
   const isPlaying = usePlayerStore((state) => state.isPlaying)
   const volume = usePlayerStore((state) => state.volume)
   const replaygainMode = useSettingsStore((state) => state.replaygainMode)
@@ -120,6 +204,11 @@ export function useAudioPlayer() {
     return Math.max(0, Math.min(1, vol * gain))
   }
 
+  /** An armed "end of track" sleep timer: the current track is the last one. */
+  function sleepAtTrackEnd(): boolean {
+    return usePlayerStore.getState().sleepTimer?.mode === "end-of-track"
+  }
+
   function resolveXfade(): {
     enabled: boolean
     duration: number
@@ -133,7 +222,7 @@ export function useAudioPlayer() {
         return {
           enabled: playlist.crossfade_enabled === 1,
           duration: Math.max(1, Math.min(12, playlist.crossfade_duration_s ?? settings.crossfadeDuration)),
-          curve: settings.crossfadeCurve,
+          curve: (playlist.crossfade_enabled === 1 && playlist.crossfade_curve) || settings.crossfadeCurve,
         }
       }
     }
@@ -158,16 +247,57 @@ export function useAudioPlayer() {
   /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
-    const [report, resetReport] = createPlayReport(api.post.bind(api))
+    const reporter = createPlayReport(api.post.bind(api))
+    const bound = usePlayerStore.getState().currentSong
+    const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
+    const listen: ListenState = {
+      tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
+      startedAt: null,
+      tick: (positionSec) => {
+        const crossed = listen.tracker.onTick(positionSec, Date.now())
+        if (crossed || (!reporter.begun && listen.tracker.listenedMs >= HEARD_MS)) send()
+      },
+      flush: () => {
+        if (reporter.begun) send()
+      },
+      rearm: () => {
+        listen.flush()
+        listen.tracker.reset()
+        // A loop that only seeks back fires no play event: it starts now
+        listen.startedAt = Math.floor(Date.now() / 1000)
+        reporter.reset()
+      },
+      finish: () => {
+        listen.flush()
+        listen.tracker.reset()
+        listen.startedAt = null
+        reporter.reset()
+      },
+    }
+    function send() {
+      reporter.report(songId, {
+        started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
+        listened_ms: Math.round(listen.tracker.listenedMs),
+        ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
+      })
+    }
+    listenRef.current.set(engine, listen)
 
     engine.on("buffering", (buffering) => {
       usePlayerStore.getState().setIsBuffering(buffering)
     })
 
     engine.on("play", () => {
-      // Report playback start exactly once per engine instance (G3 telemetry).
-      // Staleness guard: only report if this engine is still the active one.
-      if (engineRef.current === engine) report(songId)
+      // Listening is reported from the tick (after 3 s, and at the threshold).
+      // play fires on every start and resume: only reset the timing baseline.
+      if (listen.startedAt === null) {
+        listen.startedAt = Math.floor(Date.now() / 1000)
+        // Fire-and-forget "now playing" for connected scrobblers (no-op otherwise)
+        if (engineRef.current === engine) {
+          api.post("/playback/now-playing", { song_id: Number(songId) }).catch(() => {})
+        }
+      }
+      listen.tracker.onPlay(Date.now())
 
       if (intervalRef.current) window.clearTimeout(intervalRef.current)
 
@@ -176,6 +306,10 @@ export function useAudioPlayer() {
         if (!seekingRef.current && engineRef.current && engineRef.current.isLoaded()) {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
+
+          // Count listening only on the active engine.
+          // (During a crossfade the outgoing engine stops accruing here.)
+          if (engineRef.current === engine) listen.tick(seekSec)
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
           if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
@@ -199,20 +333,51 @@ export function useAudioPlayer() {
           // End-time enforcement (playlist trim) — backstop hard advance
           if (trimEndSec !== null && seekSec >= trimEndSec) {
             const { repeatMode } = usePlayerStore.getState()
-            if (repeatMode === "one") {
+            if (loopsCurrentSong(usePlayerStore.getState()) && !sleepAtTrackEnd()) {
               const startSec = (song?.start_time_ms ?? 0) / 1000
               engineRef.current?.seek(startSec)
               updateSeek(startSec)
+              // Each loop is a new play instance
+              if (engineRef.current) listenRef.current.get(engineRef.current)?.rearm()
+              // Keep the single tick chain alive: the loop goes on playing
+              intervalRef.current = window.setTimeout(tick, 250)
             } else {
+              const { queue: tq, queueIndex: tqi } = usePlayerStore.getState()
+              const willAdvance =
+                !sleepAtTrackEnd() && (repeatMode === "all" || tqi < tq.length - 1)
+              // Same race as the crossfade trigger below: when the song will
+              // change, the live engine's natural end must not fire a second
+              // next() before the effect strips its handlers. When it will NOT
+              // change (queue end, sleep timer), next() only pauses: keep the
+              // handlers so a later resume still ticks and ends normally.
+              if (willAdvance && engineRef.current) {
+                for (const ev of ["buffering", "play", "pause", "end", "load", "loaderror", "playerror"] as const) {
+                  engineRef.current.off(ev)
+                }
+              }
               next()
+              // next() only paused at the end of the queue. No `end` event
+              // fires at a trim point, so finish the play here and rewind:
+              // playing the song again is then a new, whole listen.
+              if (repeatMode === "none" && tqi >= tq.length - 1) {
+                listen.finish()
+                engine.pause()
+                engine.seek((song?.start_time_ms ?? 0) / 1000)
+              }
             }
             return
           }
 
           // Crossfade early trigger — fires at crossfadeDuration seconds
           // before the EFFECTIVE end (trim-out if set, else file end).
-          const { enabled: xEnabled, duration: xDuration, curve: xCurve } = resolveXfade()
-          if (xEnabled) {
+          // Only when something follows: at the end of a non-repeating queue the
+          // last song plays to its natural end (and queue-end continuation runs there).
+          const { enabled: xEnabled, duration: xWanted, curve: xCurve } = resolveXfade()
+          const { queue: q, queueIndex: qi, repeatMode: rm } = usePlayerStore.getState()
+          const follower = loopsCurrentSong(usePlayerStore.getState()) ? song : (q[qi + 1] ?? q[0])
+          const xDuration = fadeThatFits(xWanted, listenSpanSec(song).durationSec, listenSpanSec(follower).durationSec)
+          const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
+          if (xEnabled && hasFollower) {
             const engineDuration = engineRef.current.duration()
             const effectiveEnd = trimEndSec ?? (engineDuration > 0 ? engineDuration : 0)
             if (effectiveEnd > 0) {
@@ -220,8 +385,7 @@ export function useAudioPlayer() {
               if (seekSec >= triggerPoint) {
                 if (intervalRef.current) { window.clearTimeout(intervalRef.current); intervalRef.current = null }
 
-                const curRepeat = usePlayerStore.getState().repeatMode
-                if (curRepeat === "one") {
+                if (loopsCurrentSong(usePlayerStore.getState())) {
                   // Repeat-one crossfade: start new instance of same song, fade out old
                   const song = usePlayerStore.getState().currentSong
                   const songId = song ? String(song.id) : null
@@ -231,6 +395,8 @@ export function useAudioPlayer() {
                   const targetVol = resolveVolume()
                   const fadeDurationMs = xDuration * 1000
                   const oldEngine = engineRef.current!
+
+                  listen.finish()
 
                   // --- WD-11 race fix: neutralize old engine BEFORE handoff ---
                   // Strip all event handlers from the old engine so its natural
@@ -264,9 +430,9 @@ export function useAudioPlayer() {
                     newEngine.setVolume(targetVol); newEngine.play()
                     usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
                     tickFadeCleanupRef.current = window.setTimeout(() => {
-                      tickFadeCleanupRef.current = null
                       oldEngine.fade(oldEngine.getVolume(), 0, 250)
-                      window.setTimeout(() => {
+                      tickFadeCleanupRef.current = window.setTimeout(() => {
+                        tickFadeCleanupRef.current = null
                         oldEngine.stop(); oldEngine.unload()
                         if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
                         usePlayerStore.getState().setCrossfading(false)
@@ -279,8 +445,9 @@ export function useAudioPlayer() {
                     usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
                     const eqInterval = setInterval(() => {
                       const t = Math.min(1, (performance.now() - startEq) / fadeDurationMs)
-                      newEngine.setVolume(Math.sin(t * Math.PI / 2) * targetVol)
-                      if (oldEngine.isPlaying()) oldEngine.setVolume(Math.cos(t * Math.PI / 2) * prevVol)
+                      const [out, into] = fadeAt('equalpower', t)
+                      newEngine.setVolume(into * resolveVolume())
+                      if (oldEngine.isPlaying()) oldEngine.setVolume(out * prevVol)
                       if (t >= 1) {
                         clearInterval(eqInterval)
                         xfadeIntervalRef.current = null
@@ -357,6 +524,8 @@ export function useAudioPlayer() {
     })
 
     engine.on("pause", () => {
+      // the app may be closed while paused: what was heard is already on record
+      listen.flush()
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
@@ -377,11 +546,18 @@ export function useAudioPlayer() {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
       }
+      listen.finish()
+      // An armed "end of track" sleep timer stops here: no loop, no
+      // continuation (next() pauses and clears the timer)
+      if (sleepAtTrackEnd()) {
+        next()
+        return
+      }
       const { repeatMode, currentSong: song } = usePlayerStore.getState()
       if (localStorage.getItem("aurora-debug-audio")) {
         console.log("[audio] natural end", { song: song?.id, repeat: repeatMode })
       }
-      if (repeatMode === "one") {
+      if (loopsCurrentSong(usePlayerStore.getState())) {
         const { respectTrims } = useSettingsStore.getState()
         const startSec = respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
         const songId = song ? String(song.id) : null
@@ -403,9 +579,9 @@ export function useAudioPlayer() {
           engine.unload()
         } else {
           // No preload available — fall back to seek+play (small gap).
-          // resetReport re-arms the telemetry reporter so the repeat-one
-          // loop count is deterministic (F1).
-          resetReport()
+          // A new play instance: re-arm the tracker and the fire-once
+          // reporter so every loop can count (F1).
+          listen.rearm()
           engine.seek(startSec)
           engine.play()
           updateSeek(startSec)
@@ -419,19 +595,26 @@ export function useAudioPlayer() {
         if (atQueueEnd && useSettingsStore.getState().continuePlayback) {
           const excludeIds = queue.map(s => s.id)
           const curId = state.currentSong?.id
+          const starts = state.songStarts
+          // The user may pick another song while this fetch runs: only
+          // advance if the song that ended is still the current one.
+          const stillCurrent = () => {
+            const now = usePlayerStore.getState()
+            return now.currentSong?.id === curId && now.songStarts === starts
+          }
           fetchContinuationSongs(excludeIds).then(songs => {
+            if (!stillCurrent()) return
             if (songs.length === 0) {
               next()
               return
             }
             const curState = usePlayerStore.getState()
-            if (curState.currentSong?.id !== curId) return
             usePlayerStore.setState({
               queue: [...curState.queue, ...songs]
             })
             toast(`Continuing with ${songs.length} songs from your library`, { duration: 3000 })
             next()
-          }).catch(() => { next() })
+          }).catch(() => { if (stillCurrent()) next() })
         } else {
           next()
         }
@@ -444,37 +627,19 @@ export function useAudioPlayer() {
       }
     })
 
-    engine.on("loaderror", (error) => {
-      const diag = error as { code: number | null; name: string; message: string; format?: string }
-      console.error(`[Aurora] loaderror song ${songId}:`, diag)
-      const song = usePlayerStore.getState().currentSong
-      const songTitle = song?.title ?? "Unknown song"
-      const fmt = diag.format ?? song?.file_format ?? "unknown"
-      const hint = buildPlaybackErrorHint(diag.code, fmt, "load")
-      toast.error(`Failed to load "${songTitle}"${hint}`)
-      setTimeout(() => {
-        const { currentSong } = usePlayerStore.getState()
-        if (currentSong && String(currentSong.id) === songId) {
-          usePlayerStore.getState().next()
-        }
-      }, 1500)
-    })
-
-    engine.on("playerror", (error) => {
-      const diag = error as { code: number | null; name: string; message: string; format?: string }
-      console.error(`[Aurora] playerror song ${songId}:`, diag)
-      const song = usePlayerStore.getState().currentSong
-      const songTitle = song?.title ?? "Unknown song"
-      const fmt = diag.format ?? song?.file_format ?? "unknown"
-      const hint = buildPlaybackErrorHint(diag.code, fmt, "play")
-      toast.error(`Playback error for "${songTitle}"${hint}`)
-      setTimeout(() => {
-        const { currentSong } = usePlayerStore.getState()
-        if (currentSong && String(currentSong.id) === songId) {
-          usePlayerStore.getState().next()
-        }
-      }, 1500)
-    })
+    for (const [event, context] of [["loaderror", "load"], ["playerror", "play"]] as const) {
+      engine.on(event, (error) => {
+        const failure = error as EngineFailure
+        console.error(`[Aurora] ${event} song ${songId}:`, failure)
+        void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
+        setTimeout(() => {
+          const { currentSong } = usePlayerStore.getState()
+          if (currentSong && String(currentSong.id) === songId) {
+            usePlayerStore.getState().next()
+          }
+        }, 1500)
+      })
+    }
   }
 
   /** Create a preload engine for the next song and store in nextEngineRef.
@@ -496,7 +661,8 @@ export function useAudioPlayer() {
     const state = usePlayerStore.getState()
     const { queue, queueIndex, repeatMode, currentSong } = state
     let nextSong = null
-    if (repeatMode === 'one' && currentSong) {
+    const loops = loopsCurrentSong(state)
+    if (loops && currentSong) {
       // Repeat-one: preload the same song for gapless self-loop
       nextSong = currentSong
     } else if (queueIndex < queue.length - 1) {
@@ -516,10 +682,6 @@ export function useAudioPlayer() {
     }
 
     const preId = String(nextSong.id)
-    const curId = currentSong?.id != null ? String(currentSong.id) : null
-    // Allow same-song preload for repeat-one gapless loop
-    if (preId === curId && repeatMode !== 'one') return
-
     // Already preloaded the correct song
     if (nextEngineRef.current?.songId === preId) return
 
@@ -552,7 +714,7 @@ export function useAudioPlayer() {
     return () => {
       // Drain all stale engines from rapid transitions
       for (const stale of staleEnginesRef.current) {
-        try { stale.stop(); stale.unload() } catch {}
+        try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
       }
       staleEnginesRef.current = []
       if (xfadeIntervalRef.current) { window.clearInterval(xfadeIntervalRef.current); xfadeIntervalRef.current = null }
@@ -566,10 +728,12 @@ export function useAudioPlayer() {
     }
   }, [])
 
-  // Song-change effect — fires only when currentSong.id changes.
+  // Song-change effect — fires when currentSong.id changes, or when the queue
+  // moves to the same song again (songStarts).
   // Cleanup does NOT stop the outgoing engine; it hands it to prevEngineRef so
   // this effect's body can crossfade it instead of hard-cutting.
   useEffect(() => {
+    const listens = listenRef.current
     if (intervalRef.current) {
       window.clearTimeout(intervalRef.current)
       intervalRef.current = null
@@ -596,14 +760,15 @@ export function useAudioPlayer() {
     // catches it if an interrupted fade leaks it mid-transition.
     for (const stale of staleEnginesRef.current) {
       if (stale === prev) continue
-      try { stale.stop(); stale.unload() } catch {}
+      try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
     }
     staleEnginesRef.current = prev ? [prev] : []
     // Any earlier fade's outgoing engine was just drained (or finished on its
     // own timer) — this transition sets it again if it starts a new fade.
     fadingOutRef.current = null
 
-    const { enabled, duration, curve } = resolveXfade()
+    const { enabled, duration: wanted, curve } = resolveXfade()
+    const duration = fadeThatFits(wanted, prevSpanRef.current, listenSpanSec(currentSong).durationSec)
     const crossfadeIn = enabled && (prev?.isPlaying() ?? false)
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
@@ -659,6 +824,9 @@ export function useAudioPlayer() {
       nextEngineRef.current = null
       preloadReadyRef.current = false
       bindEngineHandlers(engine, songId)
+      // The promoted engine is now the active one: the tick, pause/resume,
+      // the play report and the end handler all key on engineRef.
+      engineRef.current = engine
       // Run post-load init now (load already completed during preload)
       initEngineAfterLoad(engine)
       usePlayerStore.getState().setIsBuffering(false)
@@ -696,13 +864,15 @@ export function useAudioPlayer() {
             prev.unload()
           }
         }
+        // Skipped on, possibly to this same song again (its id still matches)
+        const superseded = () => currentSongRef.current !== songId || engineRef.current !== engine
         const doResolve = async () => {
           try {
             const res = await api.get<{ data: { type: string; url: string; expires_at?: string } }>(
               `/songs/${songId}/resolve`
             )
             // Staleness guard (§0.5): rapid skip during resolve must not start a ghost engine
-            if (currentSongRef.current !== songId) return
+            if (superseded()) return
             const { url, type } = res.data
             if (type === "local") {
               // Backend returned a local file path — use the stream endpoint
@@ -717,12 +887,12 @@ export function useAudioPlayer() {
           } catch (err) {
             console.error(`Addon resolve failed for song ${songId}:`, err)
             // Re-check staleness before showing error (§0.5)
-            if (currentSongRef.current !== songId) return
+            if (superseded()) return
             const song = usePlayerStore.getState().currentSong
             toast.error(`Failed to resolve stream for "${song?.title ?? "Unknown"}"`)
             usePlayerStore.getState().setIsBuffering(false)
             setTimeout(() => {
-              if (currentSongRef.current === songId) {
+              if (!superseded()) {
                 usePlayerStore.getState().next()
               }
             }, 1500)
@@ -736,6 +906,7 @@ export function useAudioPlayer() {
     // For local songs this runs synchronously; for addon songs it's called
     // from doResolve() after engine.load() completes (play() is a no-op before load).
     function startPlayback(engine: PlaybackEngine) {
+      toldToPlayRef.current.set(engine, usePlayerStore.getState().isPlaying)
       if (usePlayerStore.getState().isPlaying) {
         unlockAudioOutput()
 
@@ -781,7 +952,7 @@ export function useAudioPlayer() {
           } else if (curve === 'equalpower') {
             engine.setVolume(0)
             engine.play()
-            // Equal Power: cosine curve for constant-power transition
+            // Equal Power: the curve the Settings page draws
             const prevVol = outgoing.getVolume()
             const startTime = performance.now()
             usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined)
@@ -789,11 +960,10 @@ export function useAudioPlayer() {
             const equalPowerInterval = setInterval(() => {
               const elapsed = performance.now() - startTime
               const t = Math.min(1, elapsed / fadeDurationMs)
-              // Cosine curves: sin² + cos² = 1 → constant power
-              const fadeInVol = Math.sin(t * Math.PI / 2) * targetVol
-              const fadeOutVol = Math.cos(t * Math.PI / 2) * prevVol
-              engine.setVolume(fadeInVol)
-              if (outgoing.isPlaying()) outgoing.setVolume(fadeOutVol)
+              // Live target: a volume change during the fade must stick
+              const [out, into] = fadeAt('equalpower', t)
+              engine.setVolume(into * resolveVolume())
+              if (outgoing.isPlaying()) outgoing.setVolume(out * prevVol)
               if (t >= 1) {
                 clearInterval(equalPowerInterval)
                 xfadeIntervalRef.current = null
@@ -889,12 +1059,23 @@ export function useAudioPlayer() {
     }
 
     return () => {
+      // Repeat-one loops replace the active engine for this same song (the
+      // tick-path crossfade and the gapless self-promote), so the live engine
+      // may not be the one this effect created. Hand off whichever is live.
+      const live = engineRef.current ?? engine
+      // skipped or replaced: how much of it was heard
+      listens.get(live)?.flush()
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
-      prevEngineRef.current = engine
+      prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null
-      if (engineRef.current === engine) engineRef.current = null
-      // Also push into stale array so rapid transitions don't lose engines
-      staleEnginesRef.current.push(engine)
+      prevSpanRef.current = listenSpanSec(currentSong).durationSec
+      engineRef.current = null
+      // Also push into stale array so rapid transitions don't lose engines —
+      // including this effect's original engine and any loop engine still
+      // fading out, whose cleanup timers are cleared below
+      for (const e of [live, engine, fadingOutRef.current]) {
+        if (e && !staleEnginesRef.current.includes(e)) staleEnginesRef.current.push(e)
+      }
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
@@ -919,19 +1100,20 @@ export function useAudioPlayer() {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSong?.id])
+  }, [currentSong?.id, songStarts])
 
   // Pause / resume
   useEffect(() => {
     if (!engineRef.current) return
+    const told = toldToPlayRef.current
     if (isPlaying) {
       // Unlock audio output before play — must happen in the leaf effect closest
-      // to the user gesture. useAudioAnalyser runs later (App.tsx root) and may
-      // miss the browser's activation window.
+      // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()
-      // Guard: don't play an unloaded engine (addon resolve in flight).
-      // Howler queues play-on-load, which conflicts with doResolve's post-load play.
-      if (engineRef.current.isLoaded()) {
+      // An engine that is still loading plays as soon as it can, and must be told so once: startPlayback has done it
+      // unless the song was paused then. One without a source yet (add-on resolve) waits for startPlayback.
+      if (engineRef.current.isLoaded() || told.get(engineRef.current) === false) {
+        told.set(engineRef.current, true)
         engineRef.current.play()
       }
       // Resume a mid-crossfade outgoing engine only if it's still audible —
@@ -941,6 +1123,7 @@ export function useAudioPlayer() {
         fadingOutRef.current.play()
       }
     } else {
+      if (told.has(engineRef.current)) told.set(engineRef.current, false)
       engineRef.current.pause()
       fadingOutRef.current?.pause()
     }
@@ -971,6 +1154,8 @@ export function useAudioPlayer() {
     usePlayerStore.getState().setSeek(seconds)
     if (engineRef.current) {
       engineRef.current.seek(seconds)
+      // A seek is not listening: restart the tracker's timing baseline
+      listenRef.current.get(engineRef.current)?.tracker.onSeek()
     }
     setTimeout(() => {
       seekingRef.current = false

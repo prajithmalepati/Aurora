@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use notify_debouncer_mini::{DebouncedEvent, Debouncer};
+use notify_debouncer_mini::{DebouncedEventBatch, Debouncer};
 use tokio::sync::{mpsc, watch};
 
 use aurora_core::db::queries;
@@ -48,7 +48,7 @@ async fn watcher_task(
     // Track current debouncer and folder→path mapping
     let mut current_debouncer: Option<Debouncer<notify::RecommendedWatcher>> = None;
     let mut watched_paths: HashMap<PathBuf, i64> = HashMap::new(); // path → folder_id
-    let (event_tx, mut event_rx) = mpsc::channel::<Vec<DebouncedEvent>>(64);
+    let (event_tx, mut event_rx) = mpsc::channel::<DebouncedEventBatch>(64);
 
     // Initial setup
     match reconfigure_watches(&db_path, &mut current_debouncer, &mut watched_paths, event_tx.clone()) {
@@ -67,8 +67,8 @@ async fn watcher_task(
             // File event from notify
             events = event_rx.recv() => {
                 match events {
-                    Some(events) => {
-                        handle_events(&db_path, &events, &watched_paths).await;
+                    Some(batch) => {
+                        handle_events(&db_path, &batch, &watched_paths).await;
                     }
                     None => break, // Channel closed
                 }
@@ -89,7 +89,7 @@ fn reconfigure_watches(
     db_path: &Path,
     debouncer: &mut Option<Debouncer<notify::RecommendedWatcher>>,
     watched_paths: &mut HashMap<PathBuf, i64>,
-    event_tx: mpsc::Sender<Vec<DebouncedEvent>>,
+    event_tx: mpsc::Sender<DebouncedEventBatch>,
 ) -> anyhow::Result<()> {
     // Read active folders from DB
     let conn = aurora_core::db::open_and_migrate(db_path)?;
@@ -103,7 +103,7 @@ fn reconfigure_watches(
     // Create new debouncer with 2s quiet window
     let mut deb = notify_debouncer_mini::new_debouncer(
         Duration::from_secs(2),
-        move |events: Result<Vec<DebouncedEvent>, notify::Error>| {
+        move |events: Result<DebouncedEventBatch, notify::Error>| {
             if let Ok(events) = events {
                 let _ = event_tx.blocking_send(events);
             }
@@ -129,50 +129,46 @@ fn reconfigure_watches(
     Ok(())
 }
 
+/// The watched folders a batch of events calls for scanning, by folder id: those
+/// with a changed audio file or subfolder, or all of them when events were lost.
+/// A file written into a subfolder the moment it appears, or a whole folder
+/// moved in, is only announced as the subfolder.
+fn folders_to_scan(
+    batch: &DebouncedEventBatch,
+    watched_paths: &HashMap<PathBuf, i64>,
+) -> HashMap<i64, String> {
+    let all = |(path, &id): (&PathBuf, &i64)| (id, path.to_string_lossy().to_string());
+    match batch {
+        DebouncedEventBatch::Rescan => watched_paths.iter().map(all).collect(),
+        DebouncedEventBatch::Events(events) => events
+            .iter()
+            .filter_map(|e| {
+                let (folder, id) = watched_paths.iter().find(|(path, _)| e.path.starts_with(path))?;
+                let subfolder = e.path != *folder && e.path.is_dir();
+                (is_audio_file(&e.path) || subfolder).then_some((folder, id))
+            })
+            .map(all)
+            .collect(),
+        _ => HashMap::new(),
+    }
+}
+
 /// Handle debounced file events — trigger imports for affected folders.
 async fn handle_events(
     db_path: &Path,
-    events: &[DebouncedEvent],
+    batch: &DebouncedEventBatch,
     watched_paths: &HashMap<PathBuf, i64>,
 ) {
-    // Collect unique folder_ids that need scanning
-    let mut folders_to_scan: HashMap<i64, String> = HashMap::new(); // folder_id → path
-
-    for event in events {
-        let path = &event.path;
-
-        // Check if this is an audio file we care about
-        if !is_audio_file(path) {
-            continue;
-        }
-
-        // Find which watched folder contains this file
-        for (watched_path, &folder_id) in watched_paths {
-            if path.starts_with(watched_path) {
-                folders_to_scan
-                    .entry(folder_id)
-                    .or_insert_with(|| watched_path.to_string_lossy().to_string());
-                break;
-            }
-        }
-    }
+    let folders_to_scan = folders_to_scan(batch, watched_paths);
 
     // Import each affected folder on a blocking thread
-    for (folder_id, folder_path) in folders_to_scan {
+    for (_, folder_path) in folders_to_scan {
         let db_path = db_path.to_path_buf();
         let folder_path_clone = folder_path.clone();
 
         let result = tokio::task::spawn_blocking(move || {
             let conn = aurora_core::db::open_and_migrate(&db_path)?;
-            let result = aurora_core::scanner::db::import_scanned_songs(
-                &conn,
-                &folder_path_clone,
-                None,
-                None,
-                None,
-            )?;
-            queries::update_watched_folder_last_scan(&conn, folder_id)?;
-            Ok::<_, anyhow::Error>(result)
+            aurora_core::scanner::db::import_scanned_songs(&conn, &folder_path_clone, None, None, None)
         })
         .await;
 
@@ -207,4 +203,34 @@ fn is_audio_file(path: &Path) -> bool {
             SUPPORTED_EXTENSIONS.contains(&ext_lower.as_str())
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
+
+    #[test]
+    fn lost_events_call_for_every_watched_folder() {
+        let watched = HashMap::from([(PathBuf::from("/a"), 1), (PathBuf::from("/b"), 2)]);
+        let all = folders_to_scan(&DebouncedEventBatch::Rescan, &watched);
+        assert_eq!(all, HashMap::from([(1, "/a".to_string()), (2, "/b".to_string())]));
+        let none = folders_to_scan(&DebouncedEventBatch::Events(Vec::new()), &watched);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_new_subfolder_calls_for_its_watched_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("album");
+        std::fs::create_dir(&sub).unwrap();
+        let watched = HashMap::from([(root.path().to_path_buf(), 1)]);
+        let changed = |path: &Path| {
+            let event = DebouncedEvent::new(path.to_path_buf(), DebouncedEventKind::Any);
+            folders_to_scan(&DebouncedEventBatch::Events(vec![event]), &watched).len()
+        };
+        assert_eq!(changed(&sub), 1);
+        assert_eq!(changed(root.path()), 0);
+        assert_eq!(changed(&root.path().join("cover.jpg")), 0);
+    }
 }

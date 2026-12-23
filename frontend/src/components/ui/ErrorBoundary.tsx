@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-sm">Something went wrong</p>
             <button
               onClick={() => this.setState({ hasError: false, error: null })}
-              className="rounded-md bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 transition-colors"
+              className="rounded-md bg-zinc-800 px-3 py-1.5 text-[13px] text-zinc-300 hover:bg-zinc-700 transition-colors"
             >
               Try again
             </button>

@@ -1,6 +1,14 @@
 import { create } from "zustand"
 
+export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
+export type LightShow = "full" | "calm" | "off"
+export type Pulse = "off" | "soft" | "strong"
+
+/** percent of the aurora's own brightness */
+export const BRIGHTNESS = { min: 25, max: 150 }
+const clampBrightness = (v: unknown) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(BRIGHTNESS.min, Math.min(BRIGHTNESS.max, v)) : 100
 
 interface SettingsState {
   crossfadeEnabled: boolean
@@ -10,6 +18,17 @@ interface SettingsState {
   respectTrims: boolean
   continuePlayback: boolean
   zoomLevel: number
+  audioEngine: AudioEngine
+  lyricsOnlineLookup: boolean
+  lightShow: LightShow
+  /** the ring of light a new song sends out */
+  pulse: Pulse
+  coverBass: boolean
+  floorCovers: boolean
+  /** the covers of a list stand above it */
+  coversAbove: boolean
+  auroraBrightness: number
+  dimWhenIdle: boolean
 
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
@@ -17,6 +36,15 @@ interface SettingsState {
   setReplaygainMode: (mode: "off" | "track" | "album") => void
   setRespectTrims: (respect: boolean) => void
   setContinuePlayback: (continuePlayback: boolean) => void
+  setAudioEngine: (engine: AudioEngine) => void
+  setLyricsOnlineLookup: (on: boolean) => void
+  setLightShow: (lightShow: LightShow) => void
+  setPulse: (pulse: Pulse) => void
+  setCoverBass: (on: boolean) => void
+  setCoversAbove: (on: boolean) => void
+  setFloorCovers: (on: boolean) => void
+  setAuroraBrightness: (percent: number) => void
+  setDimWhenIdle: (on: boolean) => void
   setZoomLevel: (level: number) => void
   zoomIn: () => void
   zoomOut: () => void
@@ -59,6 +87,54 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   replaygainMode: load<"off" | "track" | "album">("aurora-rg-mode", "track"),
   respectTrims: load("aurora-respect-trims", true),
   continuePlayback: load("aurora-continue-playback", true),
+  audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
+  lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
+
+  lightShow: (() => {
+    const raw = load<string>("aurora-light-show", "full")
+    return raw === "calm" || raw === "off" ? raw : "full"
+  })(),
+
+  pulse: (() => {
+    const raw = load<string>("aurora-pulse", "soft")
+    return raw === "off" || raw === "strong" ? raw : "soft"
+  })(),
+  coverBass: load<boolean>("aurora-cover-bass", true) !== false,
+  floorCovers: load<boolean>("aurora-floor-covers", true) !== false,
+  coversAbove: load<boolean>("aurora-covers-above", true) !== false,
+  auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
+  dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
+
+  setPulse: (pulse) => {
+    localStorage.setItem("aurora-pulse", JSON.stringify(pulse))
+    set({ pulse })
+  },
+  setCoverBass: (coverBass) => {
+    localStorage.setItem("aurora-cover-bass", JSON.stringify(coverBass))
+    set({ coverBass })
+  },
+  setCoversAbove: (coversAbove) => {
+    localStorage.setItem("aurora-covers-above", JSON.stringify(coversAbove))
+    set({ coversAbove })
+  },
+  setFloorCovers: (floorCovers) => {
+    localStorage.setItem("aurora-floor-covers", JSON.stringify(floorCovers))
+    set({ floorCovers })
+  },
+  setAuroraBrightness: (percent) => {
+    const auroraBrightness = clampBrightness(percent)
+    localStorage.setItem("aurora-brightness", JSON.stringify(auroraBrightness))
+    set({ auroraBrightness })
+  },
+  setDimWhenIdle: (dimWhenIdle) => {
+    localStorage.setItem("aurora-dim-idle", JSON.stringify(dimWhenIdle))
+    set({ dimWhenIdle })
+  },
+
+  setLightShow: (lightShow) => {
+    localStorage.setItem("aurora-light-show", JSON.stringify(lightShow))
+    set({ lightShow })
+  },
 
   setCrossfadeEnabled: (enabled) => {
     localStorage.setItem("aurora-xfade-enabled", JSON.stringify(enabled))
@@ -89,6 +165,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setContinuePlayback: (v) => {
     localStorage.setItem("aurora-continue-playback", JSON.stringify(v))
     set({ continuePlayback: v })
+  },
+
+  setAudioEngine: (engine) => {
+    localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
+    set({ audioEngine: engine })
+  },
+
+  setLyricsOnlineLookup: (on) => {
+    localStorage.setItem("aurora-lyrics-online", JSON.stringify(on))
+    set({ lyricsOnlineLookup: on })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),

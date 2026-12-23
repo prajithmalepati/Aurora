@@ -1,6 +1,7 @@
-//! Filter router — ported from backend/app/routers/filter.py.
+//! Filter router — ported from the Python backend.
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -31,9 +32,17 @@ pub async fn filter_endpoint(
             envelope::ok_meta(Value::Array(results), "ok", meta).into_response()
         }
         Err(e) => {
-            let msg = e.to_string();
-            // Filter engine errors map to 400
-            envelope::bad_request(&msg).into_response()
+            if e.downcast_ref::<aurora_core::filter::FilterError>().is_some() {
+                // Query parse errors are the caller's: 400 with the engine's message.
+                envelope::bad_request(&e.to_string()).into_response()
+            } else {
+                eprintln!("filter failed: {e:#}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({"detail": "Filter failed"})),
+                )
+                    .into_response()
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Tags router — ported from backend/app/routers/tags.py.
+//! Tags router — ported from the Python backend.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -7,6 +7,8 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
+
+use aurora_core::db::tag_tidy::{self, RemovedTag};
 
 use crate::AppState;
 use super::envelope;
@@ -60,6 +62,47 @@ pub async fn list_tags(
         "ok",
         serde_json::json!({"total": total}),
     )
+}
+
+fn failed(e: anyhow::Error) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response()
+}
+
+/// GET /api/tags/tidy — every tag, and whether it only repeats a genre.
+pub async fn tidy_tags(State(state): State<Arc<AppState>>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::tidy_list(&conn) {
+        Ok(tags) => envelope::ok(serde_json::json!(tags), "ok").into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RemoveTags {
+    pub ids: Vec<i64>,
+}
+
+/// POST /api/tags/remove — remove many tags; answers with what undoes it.
+pub async fn remove_tags(State(state): State<Arc<AppState>>, Json(body): Json<RemoveTags>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::remove_tags(&conn, &body.ids) {
+        Ok(removed) => envelope::ok(serde_json::json!(removed), "ok").into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RestoreTags {
+    pub tags: Vec<RemovedTag>,
+}
+
+/// POST /api/tags/restore — the undo of `remove`.
+pub async fn restore_tags(State(state): State<Arc<AppState>>, Json(body): Json<RestoreTags>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::restore_tags(&conn, &body.tags) {
+        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
+        Err(e) => failed(e),
+    }
 }
 
 /// DELETE /api/tags/{tag_id} — delete a tag.

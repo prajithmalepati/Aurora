@@ -1,53 +1,40 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
-import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
-import { toast } from "@/lib/toast"
-import { useState, useCallback, useRef, memo } from "react"
-import { TagEditor } from "@/components/tags/TagEditor"
-import { EditSongDialog } from "@/components/songs/EditSongDialog"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { memo } from "react"
+import { menuProps } from "@/components/menu/menuProps"
+import type { Target } from "@/components/menu/types"
 import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 
+/** What a row asks of its list. */
+export interface RowActions {
+  /** The list's own way to play, when it has one. */
+  play: (song: Song, index: number) => boolean
+  toggleSelect: (songId: number, shiftKey: boolean, metaKey?: boolean) => void
+  menuTarget: (song: Song, index: number) => Target
+}
+
 interface SongRowProps {
   song: Song
   index: number
-  animIndex?: number
   visibleColumns: ColumnDef[]
-  onPlay?: (song: Song, index: number) => void
   isSelected?: boolean
-  onToggleSelect?: (shiftKey: boolean, metaKey?: boolean) => void
-  onContextMenu?: (e: React.MouseEvent) => void
   selectMode?: boolean
-  // Actions from parent (context-menu parity)
-  onPlayNext?: () => void
-  onAddToPlaylist?: () => void
-  // Playlist-mode optional props
-  onRemoveFromPlaylist?: () => void
-  onTrim?: () => void
+  /** The same object for as long as the list stands, so that a row is left alone while the list moves. */
+  actions: RowActions
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, animIndex, visibleColumns, onPlay, isSelected, onToggleSelect, onContextMenu: onContextMenuProp, selectMode,
-  onPlayNext, onAddToPlaylist,
-  onRemoveFromPlaylist, onTrim,
+  song, index, visibleColumns, isSelected, selectMode, actions,
   isDraggable,
 }: SongRowProps) {
-  const deleteSong = useSongStore((state) => state.deleteSong)
+  const menuTarget = () => actions.menuTarget(song, index)
+  const onToggleSelect = (shiftKey: boolean, metaKey?: boolean) => actions.toggleSelect(song.id, shiftKey, metaKey)
   const playSong = usePlayerStore((state) => state.playSong)
   const isCurrentSong = usePlayerStore(
     (state) => state.currentSong?.id === song.id
@@ -55,15 +42,6 @@ export const SongRow = memo(function SongRow({
   const isCurrentlyPlaying = usePlayerStore(
     (state) => state.isPlaying && state.currentSong?.id === song.id
   )
-  const inQueue = usePlayerStore(
-    (state) => state.queue.some((q) => q.id === song.id)
-  )
-  const addToQueue = usePlayerStore((state) => state.addToQueue)
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [tagEditorOpen, setTagEditorOpen] = useState(false)
-  const [editDialogOpen, setEditDialogOpen] = useState(false)
-  const rowRef = useRef<HTMLTableRowElement>(null)
-
   // dnd-kit sortable (only active when isDraggable)
   const {
     attributes,
@@ -80,102 +58,63 @@ export const SongRow = memo(function SongRow({
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.4 : 1,
-        ...(isOver && !isDragging ? { borderTop: "2px solid var(--aurora-accent-vivid)", marginTop: -2 } : {}),
+        ...(isOver && !isDragging ? { borderTop: "2px solid var(--night-lit)", marginTop: -2 } : {}),
       }
     : {}
-
-  const handleDelete = async () => {
-    setDeleteDialogOpen(false)
-    try {
-      await deleteSong(song.id)
-      toast.success(`"${song.title}" deleted`)
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      toast.error(`Failed to delete song: ${message}`)
-    }
-  }
-
-  const handleAddToQueue = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
-    addToQueue(song)
-    toast.success(`"${song.title}" added to queue`)
-  }, [song, addToQueue])
 
   const handlePlay = (e?: React.MouseEvent) => {
     if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
-      if (onToggleSelect) onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
+      onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (onPlay) {
-      onPlay(song, index)
-    } else {
-      playSong(song)
-    }
+    if (!actions.play(song, index)) playSong(song)
   }
 
-  const hasFile = !!song.file_path
   const isAddon = song.source.startsWith("addon:")
   const canPlay = isPlayable(song)
-  const shouldStagger = animIndex !== undefined && animIndex < 16
 
   // Build cell context for registry render functions
   const cellCtx: CellCtx = {
     isCurrentSong,
     isCurrentlyPlaying,
-    isSelected: !!isSelected,
     index,
-    hasFile,
     isAddon,
-    selectMode: !!selectMode,
-    inQueue,
     onPlay: handlePlay,
-    onToggleSelect: onToggleSelect ?? (() => {}),
-    onDelete: () => setDeleteDialogOpen(true),
-    onAddToQueue: handleAddToQueue,
-    onEditTags: () => setTagEditorOpen(true),
-    onEditSong: () => setEditDialogOpen(true),
-    onPlayNext,
-    onAddToPlaylist,
-    onTrim,
-    onRemoveFromPlaylist,
+    menuTarget,
   }
 
-  // Merge refs (rowRef + sortable ref)
-  const mergedRef = (el: HTMLTableRowElement | null) => {
-    rowRef.current = el
-    if (isDraggable) setSortableRef(el)
-  }
+  // Merge refs (the sortable's own)
+  const mergedRef = isDraggable ? setSortableRef : undefined
 
   return (
-    <>
       <tr
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
-        onContextMenu={onContextMenuProp}
-        className={`group relative transition-[opacity,border-color,background-color] duration-100 ${
+        {...menuProps(menuTarget)}
+        data-at={index}
+        data-current={isCurrentSong || undefined}
+        data-selected={isSelected || undefined}
+        className={`song-row group has-more relative transition-opacity duration-100 ${
           canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        } ${isSelected ? "bg-white/[0.04]" : isCurrentSong ? "" : "hover:bg-[var(--aurora-surface-hover)]"} ${shouldStagger ? "song-row-enter" : ""}`}
+        }`}
         style={{
           ...sortableStyle,
-          ...(shouldStagger ? { animationDelay: `${animIndex! * 0.02}s` } : undefined),
-          ...(isCurrentSong ? { background: "rgba(94,234,212,0.05)" } : {}),
-          ...(isCurrentSong && isSelected ? { boxShadow: "inset 0 0 0 1px rgba(94,234,212,0.08)" } : {}),
         }}
       >
         {/* Drag handle cell (playlist mode — outside registry) */}
         {isDraggable && (
           <td
-            className="px-1 py-2 w-6 text-center cursor-grab active:cursor-grabbing"
+            className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
           >
-            <GripVertical className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
+            <GripVertical className="h-3.5 w-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
           </td>
         )}
         {/* Checkbox column (select mode only — outside registry) */}
-        {selectMode && onToggleSelect && (
+        {selectMode && (
           <td
             className="relative px-2 py-2 w-10 text-center"
             onClick={(e) => e.stopPropagation()}
@@ -190,12 +129,12 @@ export const SongRow = memo(function SongRow({
                   e.stopPropagation()
                   onToggleSelect(e.nativeEvent.shiftKey)
                 }}
-                className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150 aurora-focus"
+                className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150"
                 style={{
-                  background: isSelected ? "var(--aurora-accent-interactive)" : "transparent",
+                  background: isSelected ? "var(--night-lit)" : "transparent",
                   border: isSelected
-                    ? "1.5px solid var(--aurora-accent-interactive)"
-                    : "1.5px solid var(--aurora-text-tertiary)",
+                    ? "1.5px solid var(--night-lit)"
+                    : "1.5px solid var(--text-3)",
                 }}
               >
                 {isSelected && (
@@ -215,42 +154,5 @@ export const SongRow = memo(function SongRow({
           </td>
         ))}
       </tr>
-
-      {/* Delete confirmation */}
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete "{song.title}"?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will remove the song from all playlists and delete all its tags.
-              This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleDelete}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <TagEditor
-        songId={song.id}
-        songTitle={song.title}
-        currentTags={song.tags}
-        open={tagEditorOpen}
-        onOpenChange={setTagEditorOpen}
-      />
-
-      <EditSongDialog
-        song={song}
-        open={editDialogOpen}
-        onOpenChange={setEditDialogOpen}
-      />
-    </>
   )
 })

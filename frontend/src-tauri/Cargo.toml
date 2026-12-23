@@ -1,10 +1,11 @@
 [package]
 name = "app"
-version = "2.0.0"
+version = "2.1.0"
+license = "GPL-3.0-or-later"
 description = "Aurora music player"
 authors = ["Prajith"]
-edition = "2021"
-rust-version = "1.77.2"
+edition = "2024"
+rust-version = "1.100"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -22,9 +23,18 @@ log = "0.4"
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-window-state = "2"
-reqwest = { version = "0.12", features = ["blocking"] }
+# "rustls" brings a crypto provider: the updater turns rustls on without one, and
+# then even a plain-http client panics while it is built.
+reqwest = { version = "0.13", features = ["blocking", "rustls"], default-features = false }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
-getrandom = "0.2"
+getrandom = "0.4"
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2.5.4"
+aurora_audio = { path = "../../rust/audio", features = ["device"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

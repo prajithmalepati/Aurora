@@ -1,9 +1,15 @@
+mod audio;
+mod parent_death;
+mod supervisor;
+#[cfg(test)]
+mod sidecar_tests;
+
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 
 struct SidecarState {
     child: Mutex<Option<Child>>,
@@ -46,15 +52,39 @@ fn backend_log_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     Some(dir.join("backend.log"))
 }
 
+/// How the last backend ended, passed on to the next one: a scan that was cut
+/// off by a close must not count against the file it was reading.
+#[derive(Clone, Copy)]
+enum LastExit {
+    /// The app was closed, or this is its first start.
+    Closed,
+    /// The backend died without being asked to.
+    Crash,
+}
+
+impl LastExit {
+    fn as_env(self) -> &'static str {
+        match self {
+            LastExit::Closed => "closed",
+            LastExit::Crash => "crash",
+        }
+    }
+}
+
 fn spawn_backend(
     bin: &std::path::Path,
     port: u16,
     token: &str,
     log_path: Option<&std::path::Path>,
+    last_exit: LastExit,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(bin);
     cmd.env("AURORA_PORT", port.to_string())
-        .env("AURORA_TOKEN", token);
+        .env("AURORA_TOKEN", token)
+        .env("AURORA_LAST_EXIT", last_exit.as_env())
+        // The server polls this pid and exits when the shell is gone.
+        .env("AURORA_PARENT_PID", std::process::id().to_string());
+    parent_death::configure_parent_death(&mut cmd);
 
     if cfg!(debug_assertions) {
         cmd.stdout(std::process::Stdio::inherit())
@@ -95,7 +125,9 @@ fn spawn_backend(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.spawn()
+    let child = cmd.spawn()?;
+    parent_death::adopt_child(&child);
+    Ok(child)
 }
 
 /// Validate that an HTTP response matches the Aurora health contract.
@@ -127,77 +159,233 @@ fn format_startup_diagnostic(log_dir: &str, log_file: &str) -> String {
     )
 }
 
-/// Spawn backend with health gate, retrying on early exit (port-bind race).
-///
-/// Returns `(child, port, token, healthy)`. After 3 early-exit attempts, returns Err.
-/// If the child stays alive but unhealthy after 15s, proceeds (slow cold start).
-fn spawn_with_health_gate(app: &tauri::AppHandle) -> std::io::Result<(Child, u16, String, bool)> {
-    let bin = resolve_backend_bin(app);
-    let log_path = backend_log_path(app);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(15);
 
-    // Generate 32-byte random auth token, hex-encoded
+/// Outcome of one spawn + health-gate cycle on a fresh port.
+enum Gate {
+    Healthy(Child, u16),
+    /// Alive after the timeout but never healthy.
+    Unhealthy(Child, u16),
+    /// Exited before becoming healthy, with its exit code (None: signal).
+    Exited(Option<i32>),
+}
+
+fn gen_token() -> String {
     let mut buf = [0u8; 32];
-    getrandom::getrandom(&mut buf).expect("getrandom failed");
-    let token: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
+    getrandom::fill(&mut buf).expect("getrandom failed");
+    buf.iter().map(|b| format!("{:02x}", b)).collect()
+}
 
-    for attempt in 1..=3u32 {
-        let port = find_free_port();
-        log::info!(
-            "sidecar: spawn attempt {}/3 — {} on port {}",
-            attempt,
-            bin.display(),
-            port
-        );
-
-        let mut child = spawn_backend(&bin, port, &token, log_path.as_deref())?;
-        let url = format!("http://127.0.0.1:{}/api/health", port);
-        let start = Instant::now();
-        let mut healthy = false;
-
-        while start.elapsed() < Duration::from_secs(15) {
-            // Early-exit check — bind failure kills the server within ~1s
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    log::warn!(
-                        "sidecar: backend exited early on port {} ({}), retrying",
-                        port,
-                        status
-                    );
-                    // Don't drop child — let it be cleaned up by going out of scope
-                    // Jump to next attempt
-                    healthy = false;
-                    break;
-                }
-                Ok(None) => { /* still running */ }
-                Err(e) => {
-                    log::error!("sidecar: try_wait error during health gate: {}", e);
-                    break;
-                }
+/// Spawn the backend on a fresh port and wait for it to pass the health gate.
+fn gate_once(
+    bin: &std::path::Path,
+    log_path: Option<&std::path::Path>,
+    token: &str,
+    last_exit: LastExit,
+) -> std::io::Result<Gate> {
+    let port = find_free_port();
+    log::info!("sidecar: spawning {} on port {}", bin.display(), port);
+    let mut child = spawn_backend(bin, port, token, log_path, last_exit)?;
+    let url = format!("http://127.0.0.1:{}/api/health", port);
+    let start = Instant::now();
+    while start.elapsed() < HEALTH_TIMEOUT {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                log::warn!("sidecar: backend exited early ({})", status);
+                return Ok(Gate::Exited(status.code()));
             }
-
-            if let Ok(resp) = reqwest::blocking::get(&url) {
-                let status = resp.status();
-                let body = resp.text().unwrap_or_default();
-                if is_valid_health_response(status, &body) {
-                    healthy = true;
-                    break;
-                }
+            Ok(None) => {}
+            Err(e) => {
+                log::error!("sidecar: try_wait error during health gate: {}", e);
+                break;
             }
-            std::thread::sleep(Duration::from_millis(300));
         }
-
-        // If we get here with healthy=false AND the child didn't exit early,
-        // it's a slow cold start — proceed anyway (don't retry)
-        if healthy || child.try_wait().ok().flatten().is_none() {
-            // Either healthy or alive-after-timeout (slow cold start)
-            return Ok((child, port, token, healthy));
+        if let Ok(resp) = reqwest::blocking::get(&url) {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            if is_valid_health_response(status, &body) {
+                return Ok(Gate::Healthy(child, port));
+            }
         }
-        // else: child exited early, loop to next attempt
+        std::thread::sleep(Duration::from_millis(300));
     }
+    match child.try_wait() {
+        Ok(Some(status)) => Ok(Gate::Exited(status.code())),
+        _ => Ok(Gate::Unhealthy(child, port)),
+    }
+}
 
-    Err(std::io::Error::other(
-        "backend exited early on all 3 port attempts (port-bind race?)",
-    ))
+enum FirstStart {
+    Up { child: Child, port: u16, healthy: bool },
+    Fatal,
+    Exhausted,
+}
+
+/// First start: retry early exits (port-bind race) up to the policy limit, but
+/// stop at once on the fatal startup exit code.
+fn first_start(
+    bin: &std::path::Path,
+    log_path: Option<&std::path::Path>,
+    token: &str,
+) -> std::io::Result<FirstStart> {
+    let mut failed = 0u32;
+    loop {
+        match gate_once(bin, log_path, token, LastExit::Closed)? {
+            Gate::Healthy(child, port) => return Ok(FirstStart::Up { child, port, healthy: true }),
+            Gate::Unhealthy(child, port) => return Ok(FirstStart::Up { child, port, healthy: false }),
+            Gate::Exited(code) => {
+                failed += 1;
+                match supervisor::next_action(failed, code) {
+                    supervisor::Action::Retry => {}
+                    supervisor::Action::Fatal => return Ok(FirstStart::Fatal),
+                    supervisor::Action::GiveUp => return Ok(FirstStart::Exhausted),
+                }
+            }
+        }
+    }
+}
+
+fn home_dir() -> Option<String> {
+    std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()
+}
+
+/// (log dir, log file name) for dialog text.
+fn log_parts(app: &tauri::AppHandle) -> (String, String) {
+    match backend_log_path(app) {
+        Some(p) => (
+            p.parent().map(|d| d.display().to_string()).unwrap_or_default(),
+            p.file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "backend.log".into()),
+        ),
+        None => ("(application log directory)".into(), "backend.log".into()),
+    }
+}
+
+/// Last `Error:` line the server wrote (reads the tail of backend.log).
+fn read_last_error(app: &tauri::AppHandle) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(backend_log_path(app)?).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    supervisor::last_error_line(&String::from_utf8_lossy(&buf))
+}
+
+fn show_error_dialog(app: &tauri::AppHandle, msg: &str) {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .message(msg)
+        .title("Aurora — Backend Error")
+        .blocking_show();
+}
+
+fn show_fatal_dialog(app: &tauri::AppHandle, token: &str) {
+    let (dir, file) = log_parts(app);
+    let err = read_last_error(app);
+    let msg = supervisor::format_fatal_diagnostic(err.as_deref(), &dir, &file, home_dir().as_deref(), token);
+    log::error!("sidecar: fatal startup error: {}", msg.replace('\n', " "));
+    show_error_dialog(app, &msg);
+}
+
+fn show_giveup_dialog(app: &tauri::AppHandle, token: &str) {
+    let (dir, file) = log_parts(app);
+    let msg = supervisor::format_giveup_diagnostic(&dir, &file, home_dir().as_deref(), token);
+    log::error!("sidecar: giving up after {} failed restarts", supervisor::MAX_ATTEMPTS);
+    show_error_dialog(app, &msg);
+}
+
+fn show_unhealthy_dialog(app: &tauri::AppHandle, token: &str) {
+    let (dir, file) = log_parts(app);
+    let msg = supervisor::strip_home(&format_startup_diagnostic(&dir, &file), home_dir().as_deref())
+        .replace(token, "[redacted]");
+    log::error!("sidecar: first start unhealthy");
+    show_error_dialog(app, &msg);
+}
+
+/// Push a new port to the webview: managed state, an eval on the live window
+/// and the `sidecar-restarted` event. The token is unchanged.
+fn publish_port(app: &tauri::AppHandle, port: u16) {
+    let state = app.state::<SidecarState>();
+    *state.port.lock().unwrap_or_else(|e| e.into_inner()) = port;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(format!("window.__AURORA_BASE_URL__ = \"http://127.0.0.1:{port}\";"));
+    }
+    let _ = app.emit("sidecar-restarted", serde_json::json!({ "port": port }));
+}
+
+/// Current sidecar port, for the frontend to re-read after a reload (the
+/// window's init script still carries the port of the first start).
+#[tauri::command]
+fn sidecar_endpoint(state: tauri::State<'_, SidecarState>) -> u16 {
+    *state.port.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One start to replace a backend that died.
+fn gate_restart(
+    bin: &std::path::Path,
+    log_path: Option<&std::path::Path>,
+    token: &str,
+) -> std::io::Result<Gate> {
+    gate_once(bin, log_path, token, LastExit::Crash)
+}
+
+/// Restart after the sidecar died with `code`. Each attempt goes through the
+/// health gate on a fresh port. Returns true when the monitor should keep running.
+fn restart_sidecar(handle: &tauri::AppHandle, mut code: Option<i32>) -> bool {
+    let state = handle.state::<SidecarState>();
+    let token = state.token.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if supervisor::next_action(0, code) == supervisor::Action::Fatal {
+        show_fatal_dialog(handle, &token);
+        return false;
+    }
+    let bin = resolve_backend_bin(handle);
+    let log_path = backend_log_path(handle);
+    let mut attempt = 1u32;
+    loop {
+        std::thread::sleep(supervisor::backoff(attempt));
+        if state.shutting_down.load(Ordering::Acquire) {
+            return false;
+        }
+        log::info!("sidecar: restart attempt {}/{}", attempt, supervisor::MAX_ATTEMPTS);
+        match gate_restart(&bin, log_path.as_deref(), &token) {
+            Ok(Gate::Healthy(mut child, port)) => {
+                let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
+                if state.shutting_down.load(Ordering::Acquire) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                *guard = Some(child);
+                drop(guard);
+                publish_port(handle, port);
+                log::info!("sidecar: restarted and healthy");
+                return true;
+            }
+            Ok(Gate::Unhealthy(mut child, _)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                code = None;
+            }
+            Ok(Gate::Exited(c)) => code = c,
+            Err(e) => {
+                log::error!("sidecar: restart spawn failed: {}", e);
+                code = None;
+            }
+        }
+        match supervisor::next_action(attempt, code) {
+            supervisor::Action::Retry => attempt += 1,
+            supervisor::Action::Fatal => {
+                show_fatal_dialog(handle, &token);
+                return false;
+            }
+            supervisor::Action::GiveUp => {
+                show_giveup_dialog(handle, &token);
+                return false;
+            }
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -214,6 +402,20 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .manage(audio::AudioState::default())
+        .invoke_handler(tauri::generate_handler![
+            audio::audio_load,
+            audio::audio_play,
+            audio::audio_pause,
+            audio::audio_stop,
+            audio::audio_unload,
+            audio::audio_reset,
+            audio::audio_seek,
+            audio::audio_set_volume,
+            audio::audio_fade,
+            audio::audio_state,
+            sidecar_endpoint,
+        ])
         .manage(SidecarState {
             child: Mutex::new(None),
             port: Mutex::new(0),
@@ -239,37 +441,29 @@ pub fn run() {
             app.handle().plugin(log_builder.build())?;
 
             let bin = resolve_backend_bin(app.handle());
-            log::info!("sidecar: spawning {}", bin.display());
+            let token = gen_token();
+            let log_path = backend_log_path(app.handle());
 
-            let (child, port, token, healthy) = match spawn_with_health_gate(app.handle()) {
-                Ok(result) => result,
+            let (child, port, healthy) = match first_start(&bin, log_path.as_deref(), &token) {
+                Ok(FirstStart::Up { child, port, healthy }) => (child, port, healthy),
+                Ok(FirstStart::Fatal) => {
+                    show_fatal_dialog(app.handle(), &token);
+                    return Err("backend reported a fatal startup error".into());
+                }
+                Ok(FirstStart::Exhausted) => {
+                    show_giveup_dialog(app.handle(), &token);
+                    return Err("backend exited early on all start attempts".into());
+                }
                 Err(e) => {
-                    log::error!("sidecar: failed to spawn backend after 3 attempts: {}", e);
-                    let msg = format!(
-                        "Failed to start backend after 3 attempts:\n{}\n\nPath: {}",
-                        e,
-                        bin.display()
+                    log::error!("sidecar: failed to spawn backend: {}", e);
+                    let msg = supervisor::strip_home(
+                        &format!("Failed to start backend:\n{}\n\nPath: {}", e, bin.display()),
+                        home_dir().as_deref(),
                     );
-                    use tauri_plugin_dialog::DialogExt;
-                    app.dialog()
-                        .message(&msg)
-                        .title("Aurora — Backend Error")
-                        .blocking_show();
+                    show_error_dialog(app.handle(), &msg);
                     return Err(Box::new(e));
                 }
             };
-
-            if !healthy {
-                let log_info = backend_log_path(app.handle());
-                let diagnostic = if let Some(ref path) = log_info {
-                    let dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "backend.log".into());
-                    format_startup_diagnostic(&dir, &file)
-                } else {
-                    "The backend started but did not pass its health check. Check the application logs for details.".into()
-                };
-                log::error!("sidecar: {}", diagnostic);
-            }
 
             // Store port + token + child in managed state
             {
@@ -296,74 +490,45 @@ pub fn run() {
 
             log::info!("sidecar: ready on port {}", port);
 
-            // Background monitor thread — restart with backoff if sidecar dies
+            // Background monitor thread: restart (health-gated, fresh port) if the sidecar dies
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle.state::<SidecarState>();
                 loop {
                     std::thread::sleep(Duration::from_secs(2));
-                    // Exit if app is shutting down
                     if state.shutting_down.load(Ordering::Acquire) {
                         return;
                     }
-                    let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
-                    // FIX-003: re-check after acquiring lock — flag may have been set
-                    // between the check above and the lock acquisition
-                    if state.shutting_down.load(Ordering::Acquire) {
-                        return;
-                    }
-                    if let Some(ref mut child) = *guard {
-                        match child.try_wait() {
-                            Ok(Some(status)) => {
-                                log::warn!("sidecar: backend exited ({}), restarting...", status);
-                                // Clear cached exit status so try_wait can't re-trigger
-                                *guard = None;
-                                if state.shutting_down.load(Ordering::Acquire) {
-                                    return;
-                                }
-                                let port = *state.port.lock().unwrap_or_else(|e| e.into_inner());
-                                let token = state.token.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                                let bin = resolve_backend_bin(&handle);
-                                let log_path = backend_log_path(&handle);
-                                // 3 attempts with backoff
-                                let mut restarted = false;
-                                for attempt in 1..=3u32 {
-                                    let delay = Duration::from_secs(attempt as u64);
-                                    log::info!(
-                                        "sidecar: restart attempt {} after {:?}",
-                                        attempt,
-                                        delay
-                                    );
-                                    drop(guard); // release lock during sleep
-                                    std::thread::sleep(delay);
-                                    if state.shutting_down.load(Ordering::Acquire) {
-                                        return;
-                                    }
-                                    guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
-                                    match spawn_backend(&bin, port, &token, log_path.as_deref()) {
-                                        Ok(new_child) => {
-                                            *guard = Some(new_child);
-                                            log::info!("sidecar: restarted successfully");
-                                            restarted = true;
-                                            break;
-                                        }
-                                        Err(e) => {
-                                            log::error!("sidecar: restart failed: {}", e);
-                                        }
-                                    }
-                                }
-                                if !restarted {
-                                    log::error!("sidecar: giving up after 3 failed restarts");
-                                }
-                            }
-                            Ok(None) => { /* still running */ }
-                            Err(e) => {
-                                log::error!("sidecar: try_wait error: {}", e);
-                            }
+                    let exited = {
+                        let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
+                        // re-check after acquiring the lock (exit handler sets the flag first)
+                        if state.shutting_down.load(Ordering::Acquire) {
+                            return;
                         }
+                        match guard.as_mut().map(|c| c.try_wait()) {
+                            Some(Ok(Some(status))) => {
+                                log::warn!("sidecar: backend exited ({}), restarting...", status);
+                                *guard = None;
+                                Some(status.code())
+                            }
+                            Some(Err(e)) => {
+                                log::error!("sidecar: try_wait error: {}", e);
+                                None
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(code) = exited
+                        && !restart_sidecar(&handle, code)
+                    {
+                        return;
                     }
                 }
             });
+
+            if !healthy {
+                show_unhealthy_dialog(app.handle(), &token);
+            }
 
             Ok(())
         })

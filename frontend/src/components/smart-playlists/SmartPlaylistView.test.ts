@@ -22,6 +22,9 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/smartPlaylistQueue", () => ({
   buildSmartPlaylistQueue: vi.fn(() => []),
 }))
+vi.mock("@/components/layout/ViewHeader", () => ({
+  ViewHeader: () => null,
+}))
 vi.mock("@/components/songs/SongTable", () => ({
   SongTable: () => null,
 }))
@@ -29,7 +32,7 @@ vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: () => null,
 }))
 vi.mock("lucide-react", () => ({
-  Sparkles: () => null,
+  ListFilter: () => null,
   Play: () => null,
   Shuffle: () => null,
   AlertCircle: () => null,

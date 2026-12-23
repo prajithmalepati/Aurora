@@ -1,15 +1,23 @@
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback } from "react"
 import type { SmartPlaylistDefinition, ApiResponse, Song } from "@/types"
 import type { ListReadyState } from "@/stores/smartPlaylistStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
+import { useSorted } from "@/lib/useSorted"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Sparkles, Play, Shuffle, AlertCircle, Pencil } from "lucide-react"
+import { Pencil } from "lucide-react"
+import { Nothing } from "@/components/ui/Nothing"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
+import { usePlaylistStore } from "@/stores/playlistStore"
+import { useTagStore } from "@/stores/tagStore"
+import { ruleInWords } from "@/mix/words"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
+import { useMenu } from "@/components/menu/store"
+import { smartTarget } from "@/components/menu/targets"
 
 // ── Pure reconciliation helper (exported for testing) ───────────────────
 
@@ -26,6 +34,7 @@ export type ReconcileAction =
  * error), we never infer deletion — an empty array could be a loading
  * state or a transient failure, not a confirmed absence.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function reconcileActiveSmartPlaylist(
   activePlaylistId: number,
   activeDefinition: SmartPlaylistDefinition | null,
@@ -74,9 +83,11 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   const beginEditing = useSmartPlaylistStore((s) => s.beginEditing)
   const setQuery = useFilterStore((s) => s.setQuery)
   const setIsQuickTagView = useFilterStore((s) => s.setIsQuickTagView)
+  const setTyping = useFilterStore((s) => s.setTyping)
 
   const [definition, setDefinition] = useState<SmartPlaylistDefinition | null>(null)
-  const [songs, setSongs] = useState<Song[]>([])
+  const [given, setSongs] = useState<Song[]>([])
+  const { songs, sorting } = useSorted(given, playlistId)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -96,6 +107,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     if (action.kind === "navigate-away") {
       useSongStore.getState().setView({ kind: "all-songs" })
     } else if (action.kind === "update-definition") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- mirror the store-authoritative definition into local state
       setDefinition(action.definition)
     }
   }, [playlistId, definition, smartPlaylists, listReady])
@@ -105,12 +117,14 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     setQuery(definition.query)
     setIsQuickTagView(false)
     beginEditing(definition)
+    setTyping(true)
     useSongStore.getState().setView({ kind: "filter" })
-  }, [definition, setQuery, setIsQuickTagView, beginEditing])
+  }, [definition, setQuery, setIsQuickTagView, setTyping, beginEditing])
 
   // Fetch definition + resolved songs on mount / ID change
   useEffect(() => {
     let cancelled = false
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset view state when the playlist id changes
     setLoading(true)
     setError(null)
     setDefinition(null)
@@ -135,7 +149,17 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
     return () => { cancelled = true }
   }, [playlistId])
 
+  // after the menu changed songs, read the matches again
+  const revision = useMenu((s) => s.revision)
+  useEffect(() => {
+    if (!revision) return
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
+  }, [revision, playlistId])
+
   const playable = buildSmartPlaylistQueue(songs)
+  const tags = useTagStore((s) => s.tags)
+  const playlists = usePlaylistStore((s) => s.playlists)
+  const words = definition && ruleInWords(definition.query, tags.map((t) => t.name), playlists.map((p) => p.name))
 
   const handlePlay = useCallback(() => {
     if (playable.length > 0) {
@@ -159,61 +183,32 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   )
 
   return (
-    <div className="p-4 sm:px-10 sm:pt-8 sm:pb-6 max-w-[1800px] mx-auto h-full flex flex-col min-h-0">
-      {/* Header */}
-      <div className="flex items-center gap-3 mb-2">
-        <Sparkles className="h-5 w-5 text-[var(--aurora-accent-interactive)]" strokeWidth={1.5} />
-        <h1 className="font-display text-[28px] leading-none tracking-tight text-[var(--aurora-text)] truncate">
-          {definition?.emoji ? `${definition.emoji} ` : ""}{definition?.name ?? "Smart Playlist"}
-        </h1>
-        {!loading && !error && (
-          <span className="label-micro text-[var(--aurora-text-secondary)] ml-auto">
-            {songs.length} {songs.length === 1 ? "match" : "matches"}
-          </span>
-        )}
-      </div>
-
-      {/* Query line */}
-      {definition && (
-        <div className="flex items-center gap-2 mb-4">
-          <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)] truncate">
-            {definition.query}
-          </code>
-        </div>
-      )}
-
-      {/* Play / Shuffle controls */}
-      {!loading && !error && playable.length > 0 && (
-        <div className="flex items-center gap-2 mb-4">
-          <button
-            onClick={handlePlay}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-accent-interactive)", color: "var(--aurora-slate)" }}
-          >
-            <Play className="h-3.5 w-3.5" fill="currentColor" />
-            Play
-          </button>
-          <button
-            onClick={handleShuffle}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-            style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
-          >
-            <Shuffle className="h-3.5 w-3.5" strokeWidth={1.5} />
-            Shuffle
-          </button>
-          {definition && (
-            <button
-              onClick={handleEditInMix}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
-            >
-              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+    <div className="pb-4">
+      <ViewHeader
+        shelf={{ songs, onPlay: handlePlaySong }}
+        pending={loading}
+        title={`${definition?.emoji ? `${definition.emoji} ` : ""}${definition?.name ?? "Smart Playlist"}`}
+        menu={definition ? () => smartTarget(definition) : undefined}
+        count={
+          <>
+            {!loading && !error && `${songs.length} ${songs.length === 1 ? "song" : "songs"}`}
+            {definition && !loading && !error && " · "}
+            {definition && (words ?? <code className="font-mono text-[13px]">{definition.query}</code>)}
+          </>
+        }
+        onPlay={!loading && !error && playable.length > 0 ? handlePlay : undefined}
+        onShuffle={!loading && !error && playable.length > 0 ? handleShuffle : undefined}
+        actions={
+          definition && !loading && !error && songs.length > 0 ? (
+            <button onClick={handleEditInMix} className="btn-sec">
+              <Pencil className="h-4 w-4" strokeWidth={1.5} />
               Edit in Mix
             </button>
-          )}
-        </div>
-      )}
+          ) : undefined
+        }
+      />
 
+      <div className="px-4">
       {/* Content */}
       {loading ? (
         <div className="space-y-2">
@@ -222,46 +217,22 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           ))}
         </div>
       ) : error ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <AlertCircle className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="text-[13px] text-[var(--aurora-danger)]">
-            Failed to load smart playlist
-          </p>
-        </div>
+        <Nothing place={{ kind: "unreadable", what: "smart playlist" }} />
       ) : songs.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 gap-3">
-          <Sparkles className="h-8 w-8 text-[var(--aurora-text-tertiary)]" strokeWidth={1.5} />
-          <p className="font-display-italic text-[14px] text-[var(--aurora-text-tertiary)]">
-            No songs match this query
-          </p>
-          {definition && (
-            <code className="text-[12px] font-mono text-[var(--aurora-text-tertiary)]">
-              {definition.query}
-            </code>
-          )}
-          {definition && (
-            <button
-              onClick={handleEditInMix}
-              className="mt-2 flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors duration-150"
-              style={{ background: "var(--aurora-surface)", boxShadow: "inset 0 0 0 1px var(--aurora-rim)" }}
-            >
-              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Edit in Mix
-            </button>
-          )}
-        </div>
+        <Nothing place={{ kind: "smart" }} onAction={definition ? handleEditInMix : undefined} />
       ) : (
         <SongTable
           songs={songs}
           loading={false}
           error={null}
           onPlay={handlePlaySong}
+          {...sorting}
           columnContext="all-songs"
           showSort={false}
           disableInfiniteScroll
-          fillHeight
         />
       )}
+      </div>
     </div>
   )
 }

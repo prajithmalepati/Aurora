@@ -24,7 +24,6 @@ Served at `<base_url>/manifest.json`. Addons declare their capabilities via a st
 | `name`        | `string`   | Human-readable addon name |
 | `version`     | `string`   | Semver version string |
 | `resources`   | `string[]` | Supported endpoints. MVP: `"search"`, `"stream"`, `"lyrics"` |
-| `types`       | `string[]` | Content types. Valid: `"track"`, `"album"`, `"artist"`, `"playlist"` |
 
 ### Optional Fields
 
@@ -33,6 +32,7 @@ Served at `<base_url>/manifest.json`. Addons declare their capabilities via a st
 | `description` | `string`   | Addon description |
 | `icon`        | `string`   | URL to a square PNG/JPEG icon |
 | `contentType` | `string`   | Primary content type: `"music"` (default), `"audiobook"`, `"podcast"` |
+| `types`       | `string[]` | Content types. Valid: `"track"`, `"album"`, `"artist"`, `"playlist"`. Default: `["track"]` |
 
 ### Aurora Extension (`aurora` key)
 

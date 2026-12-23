@@ -1,0 +1,60 @@
+{
+  "data": [
+    {
+      "album": "Machine Head",
+      "album_art_path": "abc123def456.jpg",
+      "album_artist": null,
+      "artist": "Deep Purple",
+      "artists": [
+        "Deep Purple"
+      ],
+      "artwork_url": null,
+      "bit_depth": 16,
+      "bitrate": 320000,
+      "created_at": "2025-06-01T12:00:00Z",
+      "disc_number": null,
+      "dominant_color": "#E63946",
+      "dominant_color_2": "#457B9D",
+      "duration": 367,
+      "end_time_ms": 0,
+      "featured_artists": null,
+      "file_format": "mp3",
+      "file_path": "/music/rock/Deep Purple - Highway Star.mp3",
+      "file_size": 8812345,
+      "genre": null,
+      "id": 1,
+      "last_played_at": null,
+      "play_count": 0,
+      "playlists": [
+        {
+          "id": 1,
+          "name": "Rock Classics"
+        }
+      ],
+      "position": null,
+      "replaygain_album_gain": -7.2,
+      "replaygain_album_peak": 0.98,
+      "replaygain_track_gain": -8.5,
+      "replaygain_track_peak": 0.95,
+      "sample_rate": 44100,
+      "source": "local_scan",
+      "start_time_ms": 0,
+      "stream_url": null,
+      "stream_url_expires_at": null,
+      "tags": [
+        "fast",
+        "rock",
+        "rock classics"
+      ],
+      "title": "Highway Star",
+      "track_number": null,
+      "updated_at": "2025-06-01T12:30:00Z",
+      "year": null
+    }
+  ],
+  "message": "ok",
+  "meta": {
+    "query": "rock",
+    "total": 1
+  }
+}

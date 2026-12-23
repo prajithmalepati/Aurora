@@ -81,18 +81,37 @@ fn validate_path(db_path: &Path) -> Result<(), String> {
 fn seed(db_path: &Path) -> Result<(), anyhow::Error> {
     let conn = aurora_core::db::open_and_migrate(db_path)?;
 
-    // Tags
-    let tag_names = ["rock", "fast", "chill", "anime", "jazz"];
+    // Tags — includes multi-word, operator-reserved words, and edge cases
+    // for the boolean filter engine (Q9 corpus).
+    let tag_names = [
+        "rock", "fast", "chill", "anime", "jazz",
+        "easy listening", "hip hop", "live", "lo-fi",
+        "gym", "focus", "sleep",
+    ];
     for name in &tag_names {
         aurora_core::db::queries::create_tag(&conn, name)?;
     }
 
-    // Songs
+    // Songs — expanded to exercise filter edge cases:
+    //   - overlapping tags (AND queries)
+    //   - songs with NO tags (excluded by positive filters, included by NOT)
+    //   - songs with many tags (complex boolean)
+    //   - playlist-derived tags via build_tag_set
     let songs: &[(&str, &str, Option<&str>, &[&str])] = &[
+        // Original 4
         ("Highway Star", "Deep Purple", Some("Machine Head"), &["rock", "fast"]),
         ("Autumn Leaves", "Bill Evans", Some("Portrait in Jazz"), &["chill", "jazz"]),
         ("Unravel", "TK", Some("Tokyo Ghoul OST"), &["anime", "rock"]),
         ("So What", "Miles Davis", Some("Kind of Blue"), &["jazz"]),
+        // Q9 edge cases
+        ("Gymnopédie No.1", "Erik Satie", Some("Gymnopédies"), &["chill", "easy listening"]),   // multi-word tag
+        ("Lose Yourself", "Eminem", Some("8 Mile OST"), &["rock", "hip hop", "gym"]),            // 3 tags, overlapping with Highway Star
+        ("Weightless", "Marconi Union", None, &["chill", "focus", "sleep"]),                     // many chill-family tags
+        ("Bohemian Rhapsody", "Queen", Some("A Night at the Opera"), &["rock"]),                 // single tag, overlaps others
+        ("Midnight City", "M83", Some("Hurry Up, We're Dreaming"), &["lo-fi", "chill"]),        // hyphenated tag (lo-fi)
+        ("Untitled", "Unknown", None, &[]),                                                      // NO tags — NOT-filter edge case
+        ("Live and Let Die", "Paul McCartney", Some("Bond Themes"), &["rock", "live"]),          // bare "live" tag (paren atom in Q9)
+        ("99 Problems", "Jay-Z", Some("The Black Album"), &["hip hop"]),                         // numeric-prefixed title
     ];
     let mut song_ids = Vec::new();
     for (title, artist, album, _tags) in songs {
@@ -106,15 +125,18 @@ fn seed(db_path: &Path) -> Result<(), anyhow::Error> {
         aurora_core::db::queries::assign_tags(&conn, song_ids[i], &tag_strings)?;
     }
 
-    // Playlists
+    // Playlists — names also act as filterable tags via build_tag_set
     let pl1 = aurora_core::db::queries::create_playlist(&conn, "Rock Classics", Some("#E63946"), None)?;
     let pl2 = aurora_core::db::queries::create_playlist(&conn, "Jazz Standards", Some("#457B9D"), None)?;
+    let pl3 = aurora_core::db::queries::create_playlist(&conn, "Focus & Study", Some("#2A9D8F"), None)?;
 
-    // Playlist membership: Rock Classics → Highway Star
-    aurora_core::db::queries::add_song_to_playlist(&conn, pl1, song_ids[0])?;
-    // Jazz Standards → Autumn Leaves, So What
-    aurora_core::db::queries::add_song_to_playlist(&conn, pl2, song_ids[1])?;
-    aurora_core::db::queries::add_song_to_playlist(&conn, pl2, song_ids[3])?;
+    // Playlist membership
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl1, song_ids[0])?;  // Rock Classics → Highway Star
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl1, song_ids[7])?;  // Rock Classics → Bohemian Rhapsody
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl2, song_ids[1])?;  // Jazz Standards → Autumn Leaves
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl2, song_ids[3])?;  // Jazz Standards → So What
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl3, song_ids[6])?;  // Focus & Study → Weightless
+    aurora_core::db::queries::add_song_to_playlist(&conn, pl3, song_ids[4])?;  // Focus & Study → Gymnopédie
 
     // Summary
     let (tags, _) = aurora_core::db::queries::list_tags(&conn)?;

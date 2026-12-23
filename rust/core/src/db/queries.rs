@@ -26,7 +26,10 @@ SELECT
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
     GROUP_CONCAT(DISTINCT p.id || ':' || p.name) AS playlists,
-    s.created_at, s.updated_at
+    s.created_at, s.updated_at,
+    s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
+    COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -45,6 +48,9 @@ fn sort_column(sort: &str) -> &'static str {
         "duration" => "s.duration",
         "created_at" => "s.created_at",
         "file_format" => "s.file_format COLLATE NOCASE",
+        "year" => "s.year",
+        "play_count" => "play_count",
+        "last_played_at" => "julianday(last_played_at)",
         _ => "s.title COLLATE NOCASE",
     }
 }
@@ -81,11 +87,32 @@ mod col {
     pub const PLAYLISTS: usize = 26;
     pub const CREATED_AT: usize = 27;
     pub const UPDATED_AT: usize = 28;
+    /// First of the v2.1 fields appended by `push_v21_fields`.
+    pub const V21_FIELDS: usize = 29;
 }
 
 /// Serialize a rusqlite Row into the canonical song JSON.
+/// Append the v2.1 song fields (tag metadata and play stats), selected as the
+/// last seven columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
+fn push_v21_fields(
+    mut song: serde_json::Value,
+    row: &rusqlite::Row,
+    first: usize,
+) -> rusqlite::Result<serde_json::Value> {
+    if let Some(obj) = song.as_object_mut() {
+        obj.insert("year".into(), row.get::<_, Option<i64>>(first)?.into());
+        obj.insert("genre".into(), row.get::<_, Option<String>>(first + 1)?.into());
+        obj.insert("track_number".into(), row.get::<_, Option<i64>>(first + 2)?.into());
+        obj.insert("disc_number".into(), row.get::<_, Option<i64>>(first + 3)?.into());
+        obj.insert("album_artist".into(), row.get::<_, Option<String>>(first + 4)?.into());
+        obj.insert("play_count".into(), row.get::<_, i64>(first + 5)?.into());
+        obj.insert("last_played_at".into(), row.get::<_, Option<String>>(first + 6)?.into());
+    }
+    Ok(song)
+}
+
 fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<serde_json::Value> {
-    Ok(serializer::song_to_json(
+    let song = serializer::song_to_json(
         row.get(col::ID)?,
         row.get::<_, String>(col::TITLE)?.as_str(),
         row.get::<_, String>(col::ARTIST)?.as_str(),
@@ -122,7 +149,71 @@ fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<ser
         row.get::<_, String>(col::CREATED_AT)?.as_str(),
         row.get::<_, String>(col::UPDATED_AT)?.as_str(),
         include_peaks,
-    ))
+    );
+    push_v21_fields(song, row, col::V21_FIELDS)
+}
+
+type SqlParams = Vec<Box<dyn rusqlite::types::ToSql>>;
+
+/// The WHERE clause of the song list, and its parameters.
+fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams) {
+    // Build WHERE clause dynamically
+    let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
+    let mut params: SqlParams = Vec::new();
+
+    if let Some(q) = search {
+        let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let pattern = format!("%{}%", escaped);
+        conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.album LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
+        params.push(Box::new(pattern.clone()));
+        params.push(Box::new(pattern.clone()));
+        params.push(Box::new(pattern.clone()));
+        params.push(Box::new(pattern.clone()));
+        params.push(Box::new(pattern));
+    }
+
+    if let Some(src) = source {
+        if src == "offline" {
+            conditions.push("(s.source IN ('local_scan', 'manual'))".to_string());
+        } else if let Some(addon_id) = src.strip_prefix("addon:") {
+            conditions.push("s.source = ?".to_string());
+            params.push(Box::new(format!("addon:{}", addon_id)));
+        }
+    }
+
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    };
+
+    (where_clause, params)
+}
+
+/// The ids of the whole list `list_songs` pages through, in the same order.
+pub fn list_song_ids(
+    conn: &Connection,
+    search: Option<&str>,
+    source: Option<&str>,
+    sort: &str,
+    order: &str,
+) -> Result<Vec<i64>> {
+    let (where_clause, params) = list_filter(search, source);
+    let order_str = if order == "desc" { "DESC" } else { "ASC" };
+    // the two play stats are columns of their own only so that they can be sorted by
+    let sql = format!(
+        "SELECT s.id, \
+         COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count, \
+         (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at \
+         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC",
+        sort_column(sort),
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let ids = stmt.query_map(
+        rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+        |row| row.get(0),
+    )?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// List songs with optional search, source filter, sort, limit, offset.
@@ -144,33 +235,7 @@ pub fn list_songs(
     let sort_col = sort_column(sort);
     let order_str = if order == "desc" { "DESC" } else { "ASC" };
 
-    // Build WHERE clause dynamically
-    let mut conditions: Vec<String> = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-    if let Some(q) = search {
-        let pattern = format!("%{}%", q);
-        conditions.push("(s.title LIKE ? OR s.artist LIKE ? OR s.artists LIKE ? OR s.featured_artists LIKE ?)".to_string());
-        params.push(Box::new(pattern.clone()));
-        params.push(Box::new(pattern.clone()));
-        params.push(Box::new(pattern.clone()));
-        params.push(Box::new(pattern));
-    }
-
-    if let Some(src) = source {
-        if src == "offline" {
-            conditions.push("(s.source IN ('local_scan', 'manual'))".to_string());
-        } else if let Some(addon_id) = src.strip_prefix("addon:") {
-            conditions.push("s.source = ?".to_string());
-            params.push(Box::new(format!("addon:{}", addon_id)));
-        }
-    }
-
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
+    let (where_clause, params) = list_filter(search, source);
 
     // Count query
     let count_sql = format!("{COUNT_SONGS}{where_clause}");
@@ -210,6 +275,27 @@ pub fn get_song(conn: &Connection, song_id: i64) -> Result<Option<serde_json::Va
         Some(r) => Ok(Some(r?)),
         None => Ok(None),
     }
+}
+
+/// Fetch songs by id with one query per chunk of ids (not one per id).
+/// Output follows `ids` order, one entry per input id that exists; unknown
+/// ids are skipped. Songs are serialized as in `list_songs` (no waveform peaks).
+pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json::Value>> {
+    let mut by_id: std::collections::HashMap<i64, serde_json::Value> =
+        std::collections::HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(900) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!("{SONG_SELECT} WHERE s.id IN ({placeholders}) GROUP BY s.id");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok((row.get::<_, i64>(col::ID)?, row_to_song(row, false)?))
+        })?;
+        for r in rows {
+            let (id, song) = r?;
+            by_id.insert(id, song);
+        }
+    }
+    Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
 }
 
 /// Get just the file_path for a song (for stream/bleed-thumb).
@@ -481,9 +567,165 @@ pub fn remove_tag(conn: &Connection, song_id: i64, tag_id: i64) -> Result<()> {
 
 // ── Filter query ──────────────────────────────────────────────────────────
 
-/// Run a boolean filter query. Returns matching songs with sorted tags.
-/// Mirrors Python `filter_songs()` + `build_tag_set()` + `song_row_to_dict()`.
+/// Run a boolean filter query. Returns matching songs with sorted tags,
+/// ordered by lowercased title.
+///
+/// The match is decided in SQL (`filter::sql`); this function then builds each
+/// matching row's sorted union tag set (tags + playlist names), the contract
+/// the filter API has always had. Songs flagged missing never match.
 pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Value>> {
+    let (expr, quoted_tags) = filter::parse(query)?;
+    filter::sql::register_functions(conn)?;
+    let compiled = filter::sql::compile(&expr, &quoted_tags);
+
+    let sql = format!(
+        "{} WHERE {} GROUP BY s.id",
+        filter_select(),
+        compiled.where_sql
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(compiled.params.iter()),
+        |row| row_to_song(row, false),
+    )?;
+
+    let mut results = Vec::new();
+    for row_result in rows {
+        let mut song = row_result?;
+        replace_with_sorted_tag_set(&mut song);
+        results.push(song);
+    }
+
+    // Order is part of the contract when no paging is requested: lowercased
+    // title with Unicode rules, stable over id order.
+    results.sort_by(|a, b| {
+        let ta = a
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let tb = b
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        ta.cmp(&tb)
+    });
+
+    Ok(results)
+}
+
+/// Paging for `filter_songs_page`.
+pub struct FilterPage<'a> {
+    pub limit: i64,
+    pub offset: i64,
+    /// One of the `sort_column` names; unknown values fall back to title.
+    pub sort: &'a str,
+    /// `"desc"` for descending, anything else ascending.
+    pub order: &'a str,
+}
+
+/// Like `filter_songs`, but sorted and windowed in SQL. Returns the page and
+/// the total number of matches.
+///
+/// Ordering rule: `sort_column(sort)` in `order`, then `s.id ASC` as the
+/// tiebreak. Title/artist/album sorts use `COLLATE NOCASE`, which folds ASCII
+/// only, so non-ASCII titles can order differently here than in the unpaged
+/// Rust sort (which lowercases with Unicode rules).
+pub fn filter_songs_page(
+    conn: &Connection,
+    query: &str,
+    page: &FilterPage<'_>,
+) -> Result<(Vec<serde_json::Value>, i64)> {
+    let (expr, quoted_tags) = filter::parse(query)?;
+    filter::sql::register_functions(conn)?;
+    let compiled = filter::sql::compile(&expr, &quoted_tags);
+
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM songs s{FILTER_JOINS} WHERE {}",
+        compiled.where_sql
+    );
+    let total: i64 = conn.query_row(
+        &count_sql,
+        rusqlite::params_from_iter(compiled.params.iter()),
+        |r| r.get(0),
+    )?;
+
+    let order = if page.order == "desc" { "DESC" } else { "ASC" };
+    let sql = format!(
+        "{} WHERE {} GROUP BY s.id ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
+        filter_select(),
+        compiled.where_sql,
+        sort_column(page.sort),
+    );
+    let mut params = compiled.params.clone();
+    params.push(rusqlite::types::Value::Integer(page.limit));
+    params.push(rusqlite::types::Value::Integer(page.offset));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+        row_to_song(row, false)
+    })?;
+    let mut songs = Vec::new();
+    for r in rows {
+        let mut song = r?;
+        replace_with_sorted_tag_set(&mut song);
+        songs.push(song);
+    }
+    Ok((songs, total))
+}
+
+/// Extra join the compiled filter predicates reference (`ae`).
+const FILTER_JOINS: &str = " LEFT JOIN aurora_ext ae ON ae.song_id = s.id";
+
+/// `SONG_SELECT` with the aurora_ext join moved directly after `songs s`, so
+/// terms reading `ae` are resolved before the song x tag x playlist fan-out
+/// rather than inside it. The row set is identical (aurora_ext is 1:1 per song).
+fn filter_select() -> String {
+    SONG_SELECT.replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
+}
+
+/// Replace a song's `tags` with the sorted union of its tag names and
+/// playlist names, lowercased (what `build_tag_set` yields).
+fn replace_with_sorted_tag_set(song: &mut serde_json::Value) {
+    let tags_csv = song.get("tags").and_then(|v| {
+        v.as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    });
+    let playlists_csv = song.get("playlists").and_then(|v| {
+        v.as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let id = p.get("id")?.as_i64()?;
+                    let name = p.get("name")?.as_str()?;
+                    Some(format!("{}:{}", id, name))
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    });
+    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+    let mut sorted_tags: Vec<String> = tag_set.into_iter().collect();
+    sorted_tags.sort();
+    song.as_object_mut().unwrap().insert(
+        "tags".into(),
+        serde_json::Value::Array(
+            sorted_tags
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+    );
+}
+
+/// The original in-memory filter path: every row is materialized and the AST
+/// is evaluated per song. Kept only as the oracle the SQL path is diffed
+/// against in tests; tag-only queries must agree with `filter_songs`.
+#[cfg(test)]
+pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<Vec<serde_json::Value>> {
     let (expr, quoted_tags) = filter::parse(query).map_err(|e| anyhow::anyhow!("{}", e))?;
 
     let sql = format!("{SONG_SELECT} GROUP BY s.id");
@@ -612,6 +854,8 @@ mod pl_col {
     pub const START_TIME_MS: usize = 26;
     pub const END_TIME_MS: usize = 27;
     pub const POSITION: usize = 28;
+    /// First of the v2.1 fields appended by `push_v21_fields`.
+    pub const V21_FIELDS: usize = 29;
 }
 
 /// SELECT for songs within a playlist context.
@@ -627,7 +871,10 @@ SELECT
     s.artists, s.featured_artists,
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
-    ps.start_time_ms, ps.end_time_ms, ps.position
+    ps.start_time_ms, ps.end_time_ms, ps.position,
+    s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
+    COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id
@@ -636,7 +883,7 @@ LEFT JOIN tags t ON st.tag_id = t.id
 
 /// Serialize a playlist_songs JOIN row into the song-in-playlist JSON.
 fn row_to_playlist_song(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
-    Ok(serializer::song_to_playlist_json(
+    let song = serializer::song_to_playlist_json(
         row.get(pl_col::ID)?,
         row.get::<_, String>(pl_col::TITLE)?.as_str(),
         row.get::<_, String>(pl_col::ARTIST)?.as_str(),
@@ -671,17 +918,59 @@ fn row_to_playlist_song(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Val
         row.get(pl_col::START_TIME_MS)?,
         row.get(pl_col::END_TIME_MS)?,
         row.get(pl_col::POSITION)?,
-    ))
+    );
+    push_v21_fields(song, row, pl_col::V21_FIELDS)
 }
 
-/// List all playlists with song_count, ordered by name ASC.
+/// Typed failure for the playlist / smart-playlist query functions.
+/// The HTTP layer matches on the variant; `Display` is only used for logs
+/// and the generic 500 body (`Db`).
+#[derive(Debug, thiserror::Error)]
+pub enum PlaylistError {
+    #[error("playlist_not_found")]
+    NotFound,
+    #[error("song_not_found")]
+    SongNotFound,
+    #[error("smart_playlist")]
+    IsSmart,
+    #[error("manual_playlist")]
+    IsManual,
+    #[error("duplicate_name")]
+    DuplicateName,
+    #[error("duplicate")]
+    DuplicateSong,
+    #[error("empty_name")]
+    EmptyName,
+    #[error("not_in_playlist")]
+    NotInPlaylist,
+    #[error("id_mismatch")]
+    IdMismatch,
+    #[error("invalid_timing")]
+    InvalidTiming,
+    #[error("invalid_query: {0}")]
+    InvalidQuery(String),
+    #[error(transparent)]
+    Db(#[from] rusqlite::Error),
+}
+
+fn is_unique_violation(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+    )
+}
+
+/// List all manual playlists with song_count, ordered by name ASC.
+/// Smart playlists (rows with a `smart_playlist_definitions` row) are excluded.
 pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(
         "SELECT p.id, p.name, p.color, p.emoji, p.image_url, \
          p.crossfade_enabled, p.crossfade_duration_s, \
          COUNT(ps.song_id) AS song_count, \
-         p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at \
+         p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at, p.crossfade_curve \
          FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id \
+         WHERE p.id NOT IN (SELECT playlist_id FROM smart_playlist_definitions) \
          GROUP BY p.id ORDER BY p.name ASC",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -698,6 +987,7 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
             row.get::<_, Option<String>>(9)?.as_deref(),
             &row.get::<_, String>(10)?,
             &row.get::<_, String>(11)?,
+            row.get::<_, Option<String>>(12)?.as_deref(),
         ))
     })?;
     let mut data = Vec::new();
@@ -713,7 +1003,7 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     let meta = conn.query_row(
         "SELECT id, name, color, emoji, image_url, \
          crossfade_enabled, crossfade_duration_s, \
-         dominant_color, dominant_color_2, created_at, updated_at \
+         dominant_color, dominant_color_2, created_at, updated_at, crossfade_curve \
          FROM playlists WHERE id = ?1",
         [playlist_id],
         |row| {
@@ -729,10 +1019,11 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, String>(9)?,
                 row.get::<_, String>(10)?,
+                row.get::<_, Option<String>>(11)?,
             ))
         },
     );
-    let (id, name, color, emoji, image_url, ce, cd, dc, dc2, created_at, updated_at) = match meta {
+    let (id, name, color, emoji, image_url, ce, cd, dc, dc2, created_at, updated_at, curve) = match meta {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -759,6 +1050,9 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     map.insert("image_url".into(), serde_json::json!(image_url));
     map.insert("crossfade_enabled".into(), serde_json::json!(ce));
     map.insert("crossfade_duration_s".into(), serde_json::json!(cd));
+    if let Some(curve) = curve {
+        map.insert("crossfade_curve".into(), serde_json::json!(curve));
+    }
     map.insert("song_count".into(), serde_json::json!(song_count));
     map.insert("dominant_color".into(), serde_json::json!(dc));
     map.insert("dominant_color_2".into(), serde_json::json!(dc2));
@@ -768,16 +1062,19 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     Ok(Some(serde_json::Value::Object(map)))
 }
 
+/// The shapes a fade can have (the window's `CURVES`).
+pub const FADE_CURVES: [&str; 4] = ["equalpower", "linear", "overlap", "lagged"];
+
 /// Create a playlist. Returns Ok(id) or Err("duplicate_name").
 pub fn create_playlist(
     conn: &Connection,
     name: &str,
     color: Option<&str>,
     emoji: Option<&str>,
-) -> Result<i64> {
+) -> Result<i64, PlaylistError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(anyhow::anyhow!("empty_name"));
+        return Err(PlaylistError::EmptyName);
     }
     let now = chrono_now();
     match conn.execute(
@@ -785,14 +1082,8 @@ pub fn create_playlist(
         rusqlite::params![name, color, emoji, now, now],
     ) {
         Ok(_) => Ok(conn.last_insert_rowid()),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE constraint failed") {
-                Err(anyhow::anyhow!("duplicate_name"))
-            } else {
-                Err(e.into())
-            }
-        }
+        Err(e) if is_unique_violation(&e) => Err(PlaylistError::DuplicateName),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -806,7 +1097,8 @@ pub fn update_playlist(
     emoji: Option<&str>,
     crossfade_enabled: Option<Option<i64>>,
     crossfade_duration_s: Option<Option<i64>>,
-) -> Result<bool> {
+    crossfade_curve: Option<Option<&str>>,
+) -> Result<bool, PlaylistError> {
     // Check existence
     let exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -815,6 +1107,10 @@ pub fn update_playlist(
     )? > 0;
     if !exists {
         return Ok(false);
+    }
+    // Smart playlists are edited through /api/smart-playlists only
+    if is_smart_playlist(conn, playlist_id)? {
+        return Err(PlaylistError::IsSmart);
     }
 
     let now = chrono_now();
@@ -829,7 +1125,8 @@ pub fn update_playlist(
     }
     if let Some(v) = color {
         sets.push(format!("color = ?{idx}"));
-        params.push(Box::new(v.to_string()));
+        // empty = no colour of its own
+        params.push(Box::new((!v.is_empty()).then(|| v.to_string())));
         idx += 1;
     }
     if let Some(v) = emoji {
@@ -851,6 +1148,11 @@ pub fn update_playlist(
         params.push(Box::new(cd));
         idx += 1;
     }
+    if let Some(curve) = crossfade_curve {
+        sets.push(format!("crossfade_curve = ?{idx}"));
+        params.push(Box::new(curve.map(str::to_string)));
+        idx += 1;
+    }
     sets.push(format!("updated_at = ?{idx}"));
     params.push(Box::new(now));
     idx += 1;
@@ -860,19 +1162,30 @@ pub fn update_playlist(
     conn.execute(
         &sql,
         rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
-    )?;
+    )
+    .map_err(|e| {
+        if is_unique_violation(&e) {
+            PlaylistError::DuplicateName
+        } else {
+            e.into()
+        }
+    })?;
     Ok(true)
 }
 
-/// Delete a playlist. Returns Ok(true) if deleted, Ok(false) if not found.
-pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool> {
+/// Delete a playlist. Returns Ok(true) if deleted, Ok(false) if not found,
+/// Err(IsSmart) for a smart playlist.
+pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, PlaylistError> {
+    if is_smart_playlist(conn, playlist_id)? {
+        return Err(PlaylistError::IsSmart);
+    }
     let affected = conn.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
     Ok(affected > 0)
 }
 
 /// Add a song to a playlist.
 /// Returns Ok(new_position), Err("playlist_not_found"), Err("song_not_found"), or Err("duplicate").
-pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<i64> {
+pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<i64, PlaylistError> {
     // Check playlist exists
     let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -880,11 +1193,11 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
         |r| r.get::<_, i64>(0),
     )? > 0;
     if !pl_exists {
-        return Err(anyhow::anyhow!("playlist_not_found"));
+        return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
     if is_smart_playlist(conn, playlist_id)? {
-        return Err(anyhow::anyhow!("smart_playlist"));
+        return Err(PlaylistError::IsSmart);
     }
     // Check song exists
     let song_exists: bool =
@@ -892,7 +1205,7 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
             r.get::<_, i64>(0)
         })? > 0;
     if !song_exists {
-        return Err(anyhow::anyhow!("song_not_found"));
+        return Err(PlaylistError::SongNotFound);
     }
     // Check not already in playlist
     let dup: bool = conn.query_row(
@@ -901,7 +1214,7 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
         |r| r.get::<_, i64>(0),
     )? > 0;
     if dup {
-        return Err(anyhow::anyhow!("duplicate"));
+        return Err(PlaylistError::DuplicateSong);
     }
     // Get max position
     let max_pos: i64 = conn.query_row(
@@ -921,7 +1234,7 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
 
 /// Remove a song from a playlist and recompact positions.
 /// Returns Ok(()), Err("playlist_not_found"), Err("song_not_found"), or Err("not_in_playlist").
-pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<()> {
+pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<(), PlaylistError> {
     // Check playlist
     let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -929,11 +1242,11 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
         |r| r.get::<_, i64>(0),
     )? > 0;
     if !pl_exists {
-        return Err(anyhow::anyhow!("playlist_not_found"));
+        return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
     if is_smart_playlist(conn, playlist_id)? {
-        return Err(anyhow::anyhow!("smart_playlist"));
+        return Err(PlaylistError::IsSmart);
     }
     // Check song
     let song_exists: bool =
@@ -941,7 +1254,7 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
             r.get::<_, i64>(0)
         })? > 0;
     if !song_exists {
-        return Err(anyhow::anyhow!("song_not_found"));
+        return Err(PlaylistError::SongNotFound);
     }
     // Get position
     let position: Option<i64> = conn
@@ -954,7 +1267,7 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
         .flatten();
     let position = match position {
         Some(p) => p,
-        None => return Err(anyhow::anyhow!("not_in_playlist")),
+        None => return Err(PlaylistError::NotInPlaylist),
     };
     // Delete + recompact
     conn.execute(
@@ -970,7 +1283,7 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
 
 /// Reorder songs in a playlist.
 /// Returns Ok(()), Err("playlist_not_found"), or Err("id_mismatch").
-pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<()> {
+pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<(), PlaylistError> {
     // Check playlist
     let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -978,11 +1291,11 @@ pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i
         |r| r.get::<_, i64>(0),
     )? > 0;
     if !pl_exists {
-        return Err(anyhow::anyhow!("playlist_not_found"));
+        return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
     if is_smart_playlist(conn, playlist_id)? {
-        return Err(anyhow::anyhow!("smart_playlist"));
+        return Err(PlaylistError::IsSmart);
     }
     // Get current song ids
     let mut stmt = conn
@@ -994,7 +1307,7 @@ pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i
     let current_set: std::collections::HashSet<i64> = current.iter().copied().collect();
     let new_set: std::collections::HashSet<i64> = song_ids.iter().copied().collect();
     if current_set != new_set {
-        return Err(anyhow::anyhow!("id_mismatch"));
+        return Err(PlaylistError::IdMismatch);
     }
 
     for (pos, sid) in song_ids.iter().enumerate() {
@@ -1014,10 +1327,10 @@ pub fn update_song_timing(
     song_id: i64,
     start_time_ms: i64,
     end_time_ms: i64,
-) -> Result<(i64, i64)> {
+) -> Result<(i64, i64), PlaylistError> {
     // Validate timing
     if start_time_ms > 0 && end_time_ms > 0 && start_time_ms >= end_time_ms {
-        return Err(anyhow::anyhow!("invalid_timing"));
+        return Err(PlaylistError::InvalidTiming);
     }
     // Check playlist exists (needed for smart playlist guard ordering)
     let pl_exists: bool = conn.query_row(
@@ -1026,11 +1339,11 @@ pub fn update_song_timing(
         |r| r.get::<_, i64>(0),
     )? > 0;
     if !pl_exists {
-        return Err(anyhow::anyhow!("not_in_playlist"));
+        return Err(PlaylistError::NotInPlaylist);
     }
     // Reject smart playlists — they have dynamic membership
     if is_smart_playlist(conn, playlist_id)? {
-        return Err(anyhow::anyhow!("smart_playlist"));
+        return Err(PlaylistError::IsSmart);
     }
     // Check link exists
     let link_exists: bool = conn.query_row(
@@ -1039,7 +1352,7 @@ pub fn update_song_timing(
         |r| r.get::<_, i64>(0),
     )? > 0;
     if !link_exists {
-        return Err(anyhow::anyhow!("not_in_playlist"));
+        return Err(PlaylistError::NotInPlaylist);
     }
     // Clamp end_time_ms to duration
     let mut final_end = end_time_ms;
@@ -1099,7 +1412,7 @@ pub fn get_playlist_for_export(
     playlist_id: i64,
 ) -> Result<Option<(serde_json::Value, Vec<serde_json::Value>)>> {
     let meta = conn.query_row(
-        "SELECT id, name, color, emoji, crossfade_enabled, crossfade_duration_s FROM playlists WHERE id = ?1",
+        "SELECT id, name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve FROM playlists WHERE id = ?1",
         [playlist_id],
         |row| {
             Ok((
@@ -1108,10 +1421,11 @@ pub fn get_playlist_for_export(
                 row.get::<_, Option<String>>(3)?,  // emoji
                 row.get::<_, Option<i64>>(4)?,  // crossfade_enabled
                 row.get::<_, Option<i64>>(5)?,  // crossfade_duration_s
+                row.get::<_, Option<String>>(6)?,  // crossfade_curve
             ))
         },
     );
-    let (name, color, emoji, ce, cd) = match meta {
+    let (name, color, emoji, ce, cd, curve) = match meta {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -1141,17 +1455,21 @@ pub fn get_playlist_for_export(
         songs.push(r?);
     }
 
-    let playlist_meta = serde_json::json!({
+    let mut playlist_meta = serde_json::json!({
         "name": name,
         "color": color,
         "emoji": emoji,
         "crossfade_enabled": ce,
         "crossfade_duration_s": cd,
     });
+    if let Some(curve) = curve {
+        playlist_meta["crossfade_curve"] = curve.into();
+    }
     Ok(Some((playlist_meta, songs)))
 }
 
 /// Import: create a playlist with songs matched by file_path.
+#[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
     conn: &Connection,
     name: &str,
@@ -1159,6 +1477,7 @@ pub fn import_playlist(
     emoji: Option<&str>,
     crossfade_enabled: Option<i64>,
     crossfade_duration_s: Option<i64>,
+    crossfade_curve: Option<&str>,
     file_paths: &[String],
 ) -> Result<(i64, String, usize, Vec<String>)> {
     // Build path → song_id lookup
@@ -1239,9 +1558,9 @@ pub fn import_playlist(
 
     let now = chrono_now();
     conn.execute(
-        "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        rusqlite::params![final_name, color, emoji, crossfade_enabled, crossfade_duration_s, now, now],
+        "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        rusqlite::params![final_name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, now],
     )?;
     let playlist_id = conn.last_insert_rowid();
 
@@ -1329,7 +1648,7 @@ fn build_folder_json(
 /// Songs with `file_path = NULL` are excluded.
 pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i64)> {
     let mut stmt = conn
-        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != ''")?;
+        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL")?;
     let rows: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1397,6 +1716,72 @@ pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i6
     ))
 }
 
+/// `songs.file_path` in the form the folder tree gives paths: forward slashes,
+/// no Windows verbatim prefix (char(92) is the backslash), a leading '/'.
+const TREE_PATH_COLUMN: &str = "('/' || LTRIM( \
+    CASE WHEN REPLACE(s.file_path, char(92), '/') LIKE '//?/%' \
+        THEN SUBSTR(REPLACE(s.file_path, char(92), '/'), 5) \
+        ELSE REPLACE(s.file_path, char(92), '/') \
+    END, '/'))";
+
+/// A folder path in the form of [`TREE_PATH_COLUMN`], without a trailing '/'.
+fn tree_path(path: &str) -> String {
+    let path = crate::paths::normalize_path(path);
+    format!("/{}", path.trim_matches('/'))
+}
+
+/// What a folder's prefix compare ignores: letter case, on Windows only.
+const PATH_CASE: &str = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
+
+/// A song whose file is in a folder or below it.
+pub struct SongBelow {
+    pub id: i64,
+    pub file_path: String,
+    /// The path from the folder, separated by '/'.
+    pub below: String,
+    pub size: Option<i64>,
+    pub mtime: Option<f64>,
+}
+
+pub fn songs_below(conn: &Connection, folder: &str) -> rusqlite::Result<Vec<SongBelow>> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    let sql = format!(
+        "SELECT s.id, s.file_path, substr({TREE_PATH_COLUMN}, length(?1) + 1), s.file_size, s.file_mtime
+         FROM songs s WHERE substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([prefix], |r| {
+        Ok(SongBelow { id: r.get(0)?, file_path: r.get(1)?, below: r.get(2)?, size: r.get(3)?, mtime: r.get(4)? })
+    })?;
+    rows.collect()
+}
+
+/// Playlists that stand for `folder` or one below it: id, folder, path from
+/// `folder` (empty for the folder itself).
+pub fn playlist_folders_below(conn: &Connection, folder: &str) -> rusqlite::Result<Vec<(i64, String, String)>> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    // the column the tree form is made from is called file_path
+    let sql = format!(
+        "SELECT s.id, s.file_path, substr({TREE_PATH_COLUMN} || '/', length(?1) + 1)
+         FROM (SELECT id, folder_path AS file_path FROM playlists) s
+         WHERE substr({TREE_PATH_COLUMN} || '/', 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    rows.collect()
+}
+
+/// How many songs have their file in `folder` or below it.
+fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
+    let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
+    // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
+    let sql = format!(
+        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
+         AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
+}
+
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
 /// LIKE hygiene: escapes `%`/`_` in path, uses `ESCAPE`, normalizes column
@@ -1408,36 +1793,19 @@ pub fn list_folder_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    // Normalize the incoming path the same way the folder tree does:
-    // strip verbatim prefix, backslashes → forward slashes, trailing slash.
-    let norm_input = crate::paths::normalize_path(path);
-    let norm_input = norm_input.trim_end_matches('/').to_string();
-    // Ensure leading '/' to match norm_col output
-    let normalized_path = if norm_input.starts_with('/') {
-        norm_input
-    } else {
-        format!("/{}", norm_input)
-    };
+    let normalized_path = tree_path(path);
 
     // Escape % and _ in the path for LIKE patterns (backslash escape)
     let escaped_path = normalized_path.replace('%', "\\%").replace('_', "\\_");
     let like_pattern = format!("{}/%", escaped_path);
 
-    // Normalize column: convert backslash to '/', strip Windows verbatim
-    // prefix (\\?\ → //?/ after slash conversion), ensure leading '/'.
-    // char(92) = backslash in SQLite.  Reuses the same normalization
-    // semantics as aurora_core::paths::normalize_path.
-    let norm_col = "('/' || LTRIM( \
-        CASE WHEN REPLACE(s.file_path, char(92), '/') LIKE '//?/%' \
-            THEN SUBSTR(REPLACE(s.file_path, char(92), '/'), 5) \
-            ELSE REPLACE(s.file_path, char(92), '/') \
-        END, '/'))";
+    let norm_col = TREE_PATH_COLUMN;
 
     // Count
     let total: i64 = if recursive {
         conn.query_row(
             &format!(
-                "SELECT COUNT(*) FROM songs s WHERE {} LIKE ?1 ESCAPE '\\'",
+                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\'",
                 norm_col
             ),
             rusqlite::params![like_pattern],
@@ -1446,7 +1814,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
+            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
             rusqlite::params![like_pattern, deeper_pattern],
             |row| row.get(0),
         )?
@@ -1455,7 +1823,7 @@ pub fn list_folder_songs(
     // Data query
     let songs = if recursive {
         let sql = format!(
-            "{} WHERE {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
+            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
             SONG_SELECT, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1466,7 +1834,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         let sql = format!(
-            "{} WHERE {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
+            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
             SONG_SELECT, norm_col, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1486,10 +1854,10 @@ pub fn list_folder_songs(
 pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
     let mut stmt = conn.prepare(
         "SELECT COALESCE(album, 'Unknown Album') AS album_name, \
-         artist AS album_artist, COUNT(*) AS song_count, \
+         COALESCE(NULLIF(album_artist, ''), artist) AS album_artist, COUNT(*) AS song_count, \
          COALESCE(SUM(duration), 0) AS total_duration, \
          album_art_path AS cover_art_path, dominant_color \
-         FROM songs GROUP BY COALESCE(album, 'Unknown Album'), artist \
+         FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), COALESCE(NULLIF(album_artist, ''), artist) \
          ORDER BY album_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -1514,7 +1882,7 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
 /// Returns songs sorted by title ASC.
 pub fn get_album_songs(conn: &Connection, album_name: &str) -> Result<Vec<serde_json::Value>> {
     let sql = format!(
-        "{} WHERE COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC",
+        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC",
         SONG_SELECT
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -1869,7 +2237,10 @@ pub fn list_watched_folders(conn: &Connection) -> Result<Vec<serde_json::Value>>
     })?;
     let mut data = Vec::new();
     for r in rows {
-        data.push(r?);
+        let mut folder = r?;
+        let path = folder["folder_path"].as_str().unwrap_or_default();
+        folder["song_count"] = count_songs_under(conn, path)?.into();
+        data.push(folder);
     }
     Ok(data)
 }
@@ -1904,6 +2275,14 @@ pub fn insert_watched_folder(conn: &Connection, path: &str) -> Result<i64> {
 }
 
 /// Check if a watched folder exists by ID.
+pub fn set_watched_folder_playlists(conn: &Connection, folder_id: i64, wanted: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE watched_folders SET folder_playlists = ?1 WHERE id = ?2",
+        rusqlite::params![wanted, folder_id],
+    )?;
+    Ok(())
+}
+
 pub fn watched_folder_exists(conn: &Connection, folder_id: i64) -> Result<bool> {
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM watched_folders WHERE id = ?1",
@@ -1930,12 +2309,11 @@ pub fn get_watched_folder_path(conn: &Connection, folder_id: i64) -> Result<Opti
     .map_err(Into::into)
 }
 
-/// Update last_scan_at for a watched folder to now.
-pub fn update_watched_folder_last_scan(conn: &Connection, folder_id: i64) -> Result<()> {
-    let now = chrono_now();
+/// A watched folder was read to its end just now.
+pub fn watched_folder_was_read(conn: &Connection, folder_path: &str) -> Result<()> {
     conn.execute(
-        "UPDATE watched_folders SET last_scan_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, folder_id],
+        "UPDATE watched_folders SET last_scan_at = ?1 WHERE folder_path = ?2",
+        [chrono_now().as_str(), folder_path],
     )?;
     Ok(())
 }
@@ -1961,63 +2339,56 @@ pub fn list_active_watched_folders(conn: &Connection) -> Result<Vec<(i64, String
 /// then inserts the definition row. On any failure, the transaction is
 /// rolled back so no orphan playlists remain.
 ///
-/// Returns Ok(id) on success, Err("empty_name"), Err("duplicate_name"),
-/// Err("invalid_query: <detail>") on validation failure.
+/// Returns Ok(id) on success, or EmptyName / DuplicateName / InvalidQuery.
 pub fn create_smart_playlist(
     conn: &Connection,
     name: &str,
     color: Option<&str>,
     emoji: Option<&str>,
     query: &str,
-) -> Result<i64> {
+) -> Result<i64, PlaylistError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(anyhow::anyhow!("empty_name"));
+        return Err(PlaylistError::EmptyName);
     }
     let query = query.trim();
     if query.is_empty() {
-        return Err(anyhow::anyhow!("invalid_query: empty query"));
+        return Err(PlaylistError::InvalidQuery("empty query".to_string()));
     }
     // Validate query through the Rust filter parser
     if let Err(e) = crate::filter::parse(query) {
-        return Err(anyhow::anyhow!("invalid_query: {e}"));
+        return Err(PlaylistError::InvalidQuery(e.to_string()));
     }
 
     let now = chrono_now();
 
-    // Atomic: BEGIN IMMEDIATE → insert playlist → insert definition → COMMIT
+    // Atomic: BEGIN IMMEDIATE → insert playlist → insert definition → COMMIT.
+    // Any failure (including COMMIT) rolls back before returning.
     conn.execute_batch("BEGIN IMMEDIATE")?;
-
-    // Insert backing playlist row
-    let pl_result = conn.execute(
-        "INSERT INTO playlists (name, color, emoji, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![name, color, emoji, now, now],
-    );
-    match pl_result {
-        Ok(_) => {}
-        Err(e) => {
-            let msg = e.to_string();
-            let _ = conn.execute_batch("ROLLBACK");
-            if msg.contains("UNIQUE constraint failed") {
-                return Err(anyhow::anyhow!("duplicate_name"));
+    let result = (|| -> Result<i64, PlaylistError> {
+        conn.execute(
+            "INSERT INTO playlists (name, color, emoji, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![name, color, emoji, now, now],
+        )
+        .map_err(|e| {
+            if is_unique_violation(&e) {
+                PlaylistError::DuplicateName
+            } else {
+                e.into()
             }
-            return Err(e.into());
-        }
-    }
-    let playlist_id = conn.last_insert_rowid();
-
-    // Insert definition row
-    let def_result = conn.execute(
-        "INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![playlist_id, query, now, now],
-    );
-    if let Err(e) = def_result {
+        })?;
+        let playlist_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![playlist_id, query, now, now],
+        )?;
+        conn.execute_batch("COMMIT")?;
+        Ok(playlist_id)
+    })();
+    if result.is_err() {
         let _ = conn.execute_batch("ROLLBACK");
-        return Err(e.into());
     }
-
-    conn.execute_batch("COMMIT")?;
-    Ok(playlist_id)
+    result
 }
 
 /// List all smart playlists as definition representations, ordered by name.
@@ -2086,7 +2457,7 @@ pub fn update_smart_playlist(
     color: Option<Option<&str>>,
     emoji: Option<Option<&str>>,
     query: Option<&str>,
-) -> Result<bool> {
+) -> Result<bool, PlaylistError> {
     // Check it's a smart playlist
     let exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
@@ -2097,91 +2468,99 @@ pub fn update_smart_playlist(
         return Ok(false);
     }
 
+    // Validate name if provided
+    if name.is_some_and(|n| n.trim().is_empty()) {
+        return Err(PlaylistError::EmptyName);
+    }
+
     // Validate query if provided
     if let Some(q) = query {
         let q = q.trim();
         if q.is_empty() {
-            return Err(anyhow::anyhow!("invalid_query: empty query"));
+            return Err(PlaylistError::InvalidQuery("empty query".to_string()));
         }
         if let Err(e) = crate::filter::parse(q) {
-            return Err(anyhow::anyhow!("invalid_query: {e}"));
+            return Err(PlaylistError::InvalidQuery(e.to_string()));
         }
     }
 
     let now = chrono_now();
 
-    // Atomic: BEGIN IMMEDIATE → update playlist → update definition → COMMIT
+    // Atomic: BEGIN IMMEDIATE → update playlist → update definition → COMMIT.
+    // Any failure (including COMMIT) rolls back before returning.
     conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| -> Result<(), PlaylistError> {
+        // Update playlist fields if provided
+        let mut pl_sets = Vec::new();
+        let mut pl_params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        let mut idx = 1usize;
 
-    // Update playlist fields if provided
-    let mut pl_sets = Vec::new();
-    let mut pl_params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut idx = 1usize;
+        if let Some(n) = name {
+            pl_sets.push(format!("name = ?{idx}"));
+            pl_params.push(Box::new(n.trim().to_string()));
+            idx += 1;
+        }
+        if let Some(c) = color {
+            pl_sets.push(format!("color = ?{idx}"));
+            pl_params.push(Box::new(c.map(|s| s.to_string())));
+            idx += 1;
+        }
+        if let Some(e) = emoji {
+            pl_sets.push(format!("emoji = ?{idx}"));
+            pl_params.push(Box::new(e.map(|s| s.to_string())));
+            idx += 1;
+        }
 
-    if let Some(n) = name {
-        pl_sets.push(format!("name = ?{idx}"));
-        pl_params.push(Box::new(n.trim().to_string()));
-        idx += 1;
-    }
-    if let Some(c) = color {
-        pl_sets.push(format!("color = ?{idx}"));
-        pl_params.push(Box::new(c.map(|s| s.to_string())));
-        idx += 1;
-    }
-    if let Some(e) = emoji {
-        pl_sets.push(format!("emoji = ?{idx}"));
-        pl_params.push(Box::new(e.map(|s| s.to_string())));
-        idx += 1;
-    }
+        if !pl_sets.is_empty() {
+            pl_sets.push(format!("updated_at = ?{idx}"));
+            pl_params.push(Box::new(now.clone()));
+            idx += 1;
 
-    if !pl_sets.is_empty() {
-        pl_sets.push(format!("updated_at = ?{idx}"));
-        pl_params.push(Box::new(now.clone()));
-        idx += 1;
+            let sql = format!("UPDATE playlists SET {} WHERE id = ?{idx}", pl_sets.join(", "));
+            pl_params.push(Box::new(playlist_id));
+            conn.execute(
+                &sql,
+                rusqlite::params_from_iter(pl_params.iter().map(|p| p.as_ref())),
+            )
+            .map_err(|e| {
+                if is_unique_violation(&e) {
+                    PlaylistError::DuplicateName
+                } else {
+                    e.into()
+                }
+            })?;
+        }
 
-        let sql = format!("UPDATE playlists SET {} WHERE id = ?{idx}", pl_sets.join(", "));
-        pl_params.push(Box::new(playlist_id));
-        let result = conn.execute(
-            &sql,
-            rusqlite::params_from_iter(pl_params.iter().map(|p| p.as_ref())),
-        );
-        if let Err(e) = result {
+        // Update definition query if provided
+        if let Some(q) = query {
+            conn.execute(
+                "UPDATE smart_playlist_definitions SET query = ?1, updated_at = ?2 WHERE playlist_id = ?3",
+                rusqlite::params![q.trim(), now, playlist_id],
+            )?;
+        } else if pl_sets.is_empty() {
+            // Nothing to update — but still touch updated_at on the definition
+            conn.execute(
+                "UPDATE smart_playlist_definitions SET updated_at = ?1 WHERE playlist_id = ?2",
+                rusqlite::params![now, playlist_id],
+            )?;
+        }
+
+        conn.execute_batch("COMMIT")?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) => {
             let _ = conn.execute_batch("ROLLBACK");
-            return Err(e.into());
+            Err(e)
         }
     }
-
-    // Update definition query if provided
-    if let Some(q) = query {
-        let q = q.trim();
-        let result = conn.execute(
-            "UPDATE smart_playlist_definitions SET query = ?1, updated_at = ?2 WHERE playlist_id = ?3",
-            rusqlite::params![q, now, playlist_id],
-        );
-        if let Err(e) = result {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(e.into());
-        }
-    } else if pl_sets.is_empty() {
-        // Nothing to update — but still touch updated_at on the definition
-        let result = conn.execute(
-            "UPDATE smart_playlist_definitions SET updated_at = ?1 WHERE playlist_id = ?2",
-            rusqlite::params![now, playlist_id],
-        );
-        if let Err(e) = result {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(e.into());
-        }
-    }
-
-    conn.execute_batch("COMMIT")?;
-    Ok(true)
 }
 
 /// Delete a smart playlist. The FK cascade removes the definition row.
 /// Returns Ok(true) if deleted, Ok(false) if not found or not a smart playlist.
-/// Returns Err("manual_playlist") if the ID refers to a manual playlist.
-pub fn delete_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<bool> {
+/// Returns Err(IsManual) if the ID refers to a manual playlist.
+pub fn delete_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, PlaylistError> {
     // Check if it's a smart playlist
     let is_smart: bool = conn.query_row(
         "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
@@ -2197,7 +2576,7 @@ pub fn delete_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<bool
             |r| r.get::<_, i64>(0),
         )? > 0;
         if is_manual {
-            return Err(anyhow::anyhow!("manual_playlist"));
+            return Err(PlaylistError::IsManual);
         }
         return Ok(false);
     }
@@ -2233,9 +2612,29 @@ pub fn resolve_smart_playlist(
     Ok(Some(songs))
 }
 
+/// Like `resolve_smart_playlist`, but sorted and windowed in SQL; also returns
+/// the total match count. `Ok(None)` if the ID is absent or not smart.
+pub fn resolve_smart_playlist_page(
+    conn: &Connection,
+    playlist_id: i64,
+    page: &FilterPage<'_>,
+) -> Result<Option<(Vec<serde_json::Value>, i64)>> {
+    let query: Option<String> = conn
+        .query_row(
+            "SELECT query FROM smart_playlist_definitions WHERE playlist_id = ?1",
+            [playlist_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match query {
+        Some(q) => Ok(Some(filter_songs_page(conn, &q, page)?)),
+        None => Ok(None),
+    }
+}
+
 /// Check if a playlist_id is a smart playlist.
 /// Returns Ok(true) if smart, Ok(false) if manual or nonexistent.
-fn is_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<bool> {
+fn is_smart_playlist(conn: &Connection, playlist_id: i64) -> rusqlite::Result<bool> {
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
         [playlist_id],
@@ -2250,65 +2649,7 @@ mod tests {
 
     /// Helper: open an in-memory DB with the songs table.
     fn test_db() -> rusqlite::Connection {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS songs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL DEFAULT '',
-                album TEXT DEFAULT '',
-                duration INTEGER DEFAULT 0,
-                file_path TEXT UNIQUE,
-                file_format TEXT DEFAULT '',
-                album_art_path TEXT DEFAULT '',
-                source TEXT NOT NULL DEFAULT 'manual',
-                bitrate INTEGER DEFAULT 0,
-                sample_rate INTEGER DEFAULT 0,
-                bit_depth INTEGER DEFAULT 0,
-                file_size INTEGER DEFAULT 0,
-                waveform_peaks TEXT DEFAULT '',
-                dominant_color TEXT DEFAULT '',
-                dominant_color_2 TEXT DEFAULT '',
-                replaygain_track_gain REAL DEFAULT 0,
-                replaygain_track_peak REAL DEFAULT 0,
-                replaygain_album_gain REAL DEFAULT 0,
-                replaygain_album_peak REAL DEFAULT 0,
-                artists TEXT DEFAULT '',
-                featured_artists TEXT DEFAULT '',
-                stream_url TEXT DEFAULT '',
-                stream_url_expires_at TEXT DEFAULT '',
-                artwork_url TEXT DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE IF NOT EXISTS tags (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE
-            );
-            CREATE TABLE IF NOT EXISTS song_tags (
-                song_id INTEGER NOT NULL,
-                tag_id INTEGER NOT NULL,
-                PRIMARY KEY (song_id, tag_id)
-            );
-            CREATE TABLE IF NOT EXISTS playlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS playlist_songs (
-                playlist_id INTEGER NOT NULL,
-                song_id INTEGER NOT NULL,
-                position INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (playlist_id, song_id)
-            );
-            CREATE TABLE IF NOT EXISTS aurora_ext (
-                song_id INTEGER NOT NULL,
-                play_count INTEGER NOT NULL DEFAULT 0,
-                last_played_at TEXT,
-                UNIQUE(song_id)
-            );",
-        )
-        .unwrap();
-        conn
+        crate::db::open_memory().unwrap()
     }
 
     fn insert_song(conn: &rusqlite::Connection, id: i64, file_path: &str) {

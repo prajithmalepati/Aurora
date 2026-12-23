@@ -3,13 +3,13 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import type { Song } from "@/types"
+import { formatLabel } from "@/lib/utils"
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 
@@ -93,16 +93,16 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit song</DialogTitle>
-            <DialogDescription>Update the song details.</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 pt-4">
             <div className="grid gap-2">
-              <label htmlFor="edit-title" className="label-micro text-[9.5px]">
-                Title <span className="text-[var(--aurora-accent-vivid)]">*</span>
+              <label htmlFor="edit-title" className="dlg-label">
+                Title <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="edit-title"
+                autoFocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -110,8 +110,8 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-artist" className="label-micro text-[9.5px]">
-                Artist <span className="text-[var(--aurora-accent-vivid)]">*</span>
+              <label htmlFor="edit-artist" className="dlg-label">
+                Artist <span className="text-[var(--night-lit)]">*</span>
               </label>
               <Input
                 id="edit-artist"
@@ -122,7 +122,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-album" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-album" className="dlg-label">
                 Album
               </label>
               <Input
@@ -134,7 +134,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             <div className="grid gap-2">
-              <label htmlFor="edit-duration" className="label-micro text-[9.5px]">
+              <label htmlFor="edit-duration" className="dlg-label">
                 Duration (seconds)
               </label>
               <Input
@@ -148,13 +148,13 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
             </div>
 
             {/* Add to playlist */}
-            <div className="border-t border-[var(--aurora-surface-border)] pt-3 grid gap-2">
-              <label className="label-micro text-[9.5px]">Add to playlist</label>
+            <div className="border-t border-[var(--hair)] pt-3 grid gap-2">
+              <label className="dlg-label">Add to playlist</label>
               <div className="flex gap-2">
                 <select
                   value={selectedPlaylistId}
                   onChange={(e) => setSelectedPlaylistId(e.target.value)}
-                  className="flex-1 h-9 rounded-md border border-[var(--aurora-muted)] bg-[var(--aurora-surface)] px-3 text-[13px] text-[var(--aurora-text)] focus:outline-none focus:ring-1 focus:ring-[var(--aurora-accent-interactive)]"
+                  className="field flex-1 !w-auto min-w-0"
                 >
                   <option value="">Select a playlist…</option>
                   {playlists.map((p) => (
@@ -177,23 +177,23 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
 
             {/* File info (read-only) */}
             {(song.file_format || song.bitrate || song.sample_rate || song.file_size) && (
-              <div className="border-t border-[var(--aurora-surface-border)] pt-3 grid gap-1.5">
-                <label className="label-micro text-[9.5px]">File info</label>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--aurora-text-secondary)]">
+              <div className="border-t border-[var(--hair)] pt-3 grid gap-1.5">
+                <label className="dlg-label">File info</label>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--text-2)]">
                   {song.file_format && (
-                    <span>Format: <span className="text-[var(--aurora-text)]">{song.file_format.toUpperCase()}</span></span>
+                    <span>Format: <span className="text-[var(--text)]">{formatLabel(song.file_format)}</span></span>
                   )}
-                  {song.bitrate && (
-                    <span>Bitrate: <span className="text-[var(--aurora-text)]">{song.bitrate} kbps</span></span>
+                  {!!song.bitrate && (
+                    <span>Bitrate: <span className="text-[var(--text)]">{song.bitrate} kbps</span></span>
                   )}
-                  {song.sample_rate && (
-                    <span>Sample rate: <span className="text-[var(--aurora-text)]">{(song.sample_rate / 1000).toFixed(1)} kHz</span></span>
+                  {!!song.sample_rate && (
+                    <span>Sample rate: <span className="text-[var(--text)]">{(song.sample_rate / 1000).toFixed(1)} kHz</span></span>
                   )}
-                  {song.bit_depth && (
-                    <span>Bit depth: <span className="text-[var(--aurora-text)]">{song.bit_depth} bit</span></span>
+                  {!!song.bit_depth && (
+                    <span>Bit depth: <span className="text-[var(--text)]">{song.bit_depth} bit</span></span>
                   )}
-                  {song.file_size && (
-                    <span>Size: <span className="text-[var(--aurora-text)]">{(song.file_size / (1024 * 1024)).toFixed(1)} MB</span></span>
+                  {!!song.file_size && (
+                    <span>Size: <span className="text-[var(--text)]">{(song.file_size / (1024 * 1024)).toFixed(1)} MB</span></span>
                   )}
                 </div>
               </div>
@@ -201,7 +201,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
           </div>
 
           {error && (
-            <div className="text-[var(--aurora-danger)] text-[12px] mt-3">
+            <div className="text-[var(--danger)] text-[13px] mt-3">
               {error}
             </div>
           )}
@@ -211,7 +211,7 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
               Cancel
             </Button>
             <Button type="submit" variant="primary">
-              Save Changes
+              Save changes
             </Button>
           </DialogFooter>
         </form>

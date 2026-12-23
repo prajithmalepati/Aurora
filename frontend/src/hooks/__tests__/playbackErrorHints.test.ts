@@ -12,7 +12,7 @@ describe("buildPlaybackErrorHint", () => {
   // --- code 4: MEDIA_ERR_SRC_NOT_SUPPORTED (format not decodable) ---
 
   it("code 4 load — says 'Aurora's audio engine', never 'browser'", () => {
-    const hint = buildPlaybackErrorHint(4, "flac", "load")
+    const hint = buildPlaybackErrorHint(4, "flac", "load", true)
     expect(hint).toContain("Aurora")
     expect(hint).not.toContain("browser")
     expect(hint).not.toContain("Browser")
@@ -20,7 +20,7 @@ describe("buildPlaybackErrorHint", () => {
   })
 
   it("code 4 play — says 'Aurora's audio engine', never 'browser'", () => {
-    const hint = buildPlaybackErrorHint(4, "ogg", "play")
+    const hint = buildPlaybackErrorHint(4, "ogg", "play", true)
     expect(hint).toContain("Aurora")
     expect(hint).not.toContain("browser")
     expect(hint).toContain("OGG")
@@ -30,6 +30,13 @@ describe("buildPlaybackErrorHint", () => {
     expect(buildPlaybackErrorHint(4, "flac", "load")).toContain("FLAC")
     expect(buildPlaybackErrorHint(4, "mp3", "play")).toContain("MP3")
     expect(buildPlaybackErrorHint(4, "m4a_alac", "load")).toContain("M4A_ALAC")
+  })
+
+  it("code 4 — says 'not supported' only when both engines failed", () => {
+    expect(buildPlaybackErrorHint(4, "flac", "load", true)).toContain("not supported")
+    const hint = buildPlaybackErrorHint(4, "flac", "load")
+    expect(hint).not.toContain("not supported")
+    expect(hint).toContain("could not be played")
   })
 
   // --- code 3: MEDIA_ERR_DECODE (corrupt or malformed file) ---

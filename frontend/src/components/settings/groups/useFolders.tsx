@@ -1,0 +1,308 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { X } from "lucide-react"
+import { AddSongDialog } from "@/components/songs/AddSongDialog"
+import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { musicFolderExample } from "@/lib/musicFolder"
+import { toast } from "@/lib/toast"
+import { libraryChanged } from "@/mix/stale"
+import { useImportStore } from "@/stores/importStore"
+import { usePlaylistStore } from "@/stores/playlistStore"
+import { useSongStore } from "@/stores/songStore"
+import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
+import { Action } from "../controls"
+import type { Setting } from "../setting"
+import { commonRoot, folderFacts, type Watched } from "../folderFacts"
+import { useTagFile } from "../useTagFile"
+import { useTidyTags } from "../useTidyTags"
+
+interface Look {
+  done: number
+  total: number
+}
+
+/** What a look did with the files. */
+interface Looked {
+  imported: number
+  /** songs the library did not have */
+  newSongs: number
+  /** songs found again at another path */
+  moved: number
+  /** second copies of songs the library has */
+  copies: number
+  /** files it already had */
+  known: number
+}
+
+/** Reads a folder and tells how far it is. The same call the scan dialog makes. */
+export async function look(path: string, signal: AbortSignal, onStep: (step: Look) => void): Promise<Looked> {
+  const token = getAuroraToken()
+  const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+    body: JSON.stringify({ folder_path: path }),
+    signal,
+  })
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let rest = ""
+  let result: Looked = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0 }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return result
+    const lines = (rest + value).split("\n")
+    rest = lines.pop() ?? ""
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue
+      const step = JSON.parse(line.slice(6)) as {
+        type: string; done?: number; total?: number; message?: string
+        imported?: number; new_songs?: number; moved?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
+      }
+      if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
+      if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
+      if (step.type === "done") result = {
+        imported: step.imported ?? 0,
+        newSongs: step.new_songs ?? 0,
+        moved: step.moved ?? 0,
+        copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
+        known: step.skipped_exact ?? 0,
+      }
+      if (step.type === "error") throw new Error(step.message)
+    }
+  }
+}
+
+const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
+
+/** What a look found; `before` songs had come along with the folder already. */
+export function lookedMessage({ imported, newSongs, moved, copies, known }: Looked, name: string, before = 0): string {
+  const found = before + moved
+  if (found) return `${songs(found)} found again in ${name}${newSongs ? `, ${newSongs.toLocaleString()} added` : ""}`
+  if (newSongs) return `${songs(newSongs)} added from ${name}`
+  if (imported) return `${songs(imported)} read again in ${name}`
+  if (!copies || known) return `Nothing new in ${name}`
+  return copies === 1 ? `The song in ${name} is already in your library` : `The ${songs(copies)} in ${name} are already in your library`
+}
+
+export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } {
+  const [folders, setFolders] = useState<Watched[] | null>(null)
+  const [tree, setTree] = useState<FolderNode[]>([])
+  const [looks, setLooks] = useState<Record<number, Look>>({})
+  const [choosing, setChoosing] = useState<number | null>(null)
+  const [songOpen, setSongOpen] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const stops = useRef(new Map<number, AbortController>())
+  const moving = useRef(false)
+  const listFile = useRef<HTMLInputElement>(null)
+  const tagFile = useTagFile()
+  const tidy = useTidyTags()
+
+  const refresh = useCallback(async () => {
+    void api.get<FolderTreeResponse>("/folders").then((r) => setTree(r.data.folders), () => {})
+    try {
+      const { data } = await api.get<ApiResponse<Watched[]>>("/watch")
+      setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path))))
+      return data
+    } catch {
+      setFolders([])
+      return []
+    }
+  }, [])
+  useEffect(() => {
+    const running = stops.current
+    void refresh()
+    return () => running.forEach((c) => c.abort())
+  }, [refresh])
+
+  const forget = (id: number) => setLooks((all) => Object.fromEntries(Object.entries(all).filter(([k]) => Number(k) !== id)))
+
+  const lookNow = async (id: number, path: string, before = 0) => {
+    stops.current.get(id)?.abort()
+    const stop = new AbortController()
+    stops.current.set(id, stop)
+    setLooks((l) => ({ ...l, [id]: { done: 0, total: 0 } }))
+    try {
+      const result = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
+      void refresh()
+      if (result.imported) {
+        libraryChanged()
+        void useSongStore.getState().refetchSongs()
+      }
+      toast.success(lookedMessage(result, nameOf(path), before))
+    } catch (e) {
+      if (!stop.signal.aborted) toast.error(e instanceof Error ? e.message : "The folder could not be read")
+    } finally {
+      // a later look into the same folder has its own
+      if (stops.current.get(id) === stop) {
+        stops.current.delete(id)
+        forget(id)
+      }
+    }
+  }
+
+  const watch = async (path: string) => {
+    try {
+      await api.post("/watch", { path })
+      await refresh()
+      return true
+    } catch {
+      toast.error(`There is no folder “${path}”`)
+      return false
+    }
+  }
+
+  const remove = async ({ id, folder_path }: Watched) => {
+    stops.current.get(id)?.abort()
+    setFolders((all) => all && all.filter((f) => f.id !== id))
+    try {
+      await api.delete(`/watch/${id}`)
+      toast(`${nameOf(folder_path)} removed. Its songs stay in your library.`, {
+        duration: 8000,
+        action: { label: "Undo", onClick: () => void watch(folder_path) },
+      })
+      void refresh()
+    } catch {
+      toast.error("The folder could not be removed")
+      void refresh()
+    }
+  }
+
+  const chooseAgain = async (old: Watched, typed?: string) => {
+    let path = typed
+    if (path === undefined) {
+      if (!("__TAURI_INTERNALS__" in window)) return setChoosing(old.id)
+      const { open } = await import("@tauri-apps/plugin-dialog")
+      path = ((await open({ directory: true })) as string | null) ?? undefined
+    }
+    if (!path?.trim() || moving.current) return
+    moving.current = true
+    let now: { id: number; folder_path: string; moved: number }
+    try {
+      now = (await api.put<ApiResponse<typeof now>>(`/watch/${old.id}`, { path: path.trim() })).data
+    } catch (e) {
+      // 409: the old folder is there after all
+      const status = e instanceof ApiError ? e.status : 0
+      toast.error(
+        status === 409 ? `${nameOf(old.folder_path)} is still where it was`
+          : status === 404 ? `There is no folder “${path.trim()}”`
+          : "The folder could not be moved",
+      )
+      void refresh()
+      return
+    } finally {
+      moving.current = false
+    }
+    setChoosing(null)
+    if (now.moved) {
+      libraryChanged()
+      void useSongStore.getState().refetchSongs()
+    }
+    await refresh()
+    void lookNow(now.id, now.folder_path, now.moved)
+  }
+
+  const importList = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setImporting(true)
+    try {
+      const form = new FormData()
+      form.append("file", file)
+      const { data } = await api.postUpload<{ data: { name: string; matched_count: number; unmatched_paths?: string[] } }>("/playlists/import", form)
+      toast.success(`“${data.name}” is there, with ${songs(data.matched_count)}`)
+      if (data.unmatched_paths?.length) toast(`${songs(data.unmatched_paths.length)} of the list are not in your library`, { duration: 6000 })
+      await usePlaylistStore.getState().fetchPlaylists()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "The list could not be read")
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const rows: Setting[] = (folders ?? []).map((folder) => {
+    const { id, folder_path: path } = folder
+    const step = looks[id]
+    const { gone, songs: count, looked } = folderFacts(folder)
+    return {
+      id: `folder-${id}`,
+      group: "folders",
+      section: "Your folders",
+      name: nameOf(path),
+      words: `watch scan rescan refresh import ${path}`,
+      line: gone ? (
+        <><span className="set-warn">Not found.</span> Moved, renamed, or on a disk that is not connected? Its songs stay. <span className="set-path">{path}</span></>
+      ) : step ? (
+        <span role="status">{step.total ? `Looking: ${step.done.toLocaleString()} of ${step.total.toLocaleString()} files` : "Looking for files…"}</span>
+      ) : (
+        <>{count === undefined ? "Looked" : `${count ? songs(count) : "No songs from here yet"}, looked`} {looked} <span className="set-path">{path}</span></>
+      ),
+      control: (
+        <>
+          {gone ? <Action go onClick={() => void chooseAgain(folder)}>Choose again</Action>
+            : step ? <Action onClick={() => stops.current.get(id)?.abort()}>Stop</Action>
+            : <Action onClick={() => void lookNow(id, path)}>Look now</Action>}
+          <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${nameOf(path)}`} title="Remove" onClick={() => void remove(folder)}>
+            <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+        </>
+      ),
+      below: step ? (
+        <div className="set-progress" data-unknown={!step.total || undefined}><i style={{ transform: `scaleX(${step.total ? step.done / step.total : 1})` }} /></div>
+      ) : choosing === id ? (
+        <form className="set-form" onSubmit={(e) => { e.preventDefault(); void chooseAgain(folder, String(new FormData(e.currentTarget).get("path"))) }}>
+          <input name="path" type="text" autoFocus className="field" placeholder={musicFolderExample(navigator.platform)} aria-label="Where the folder is now" defaultValue={path} />
+          <button className="btn-go btn-sm">Use this folder</button>
+        </form>
+      ) : undefined,
+    }
+  })
+
+  const all = tree.reduce((n, f) => n + f.song_count, 0)
+  // without the server's counts nobody can tell which songs lie outside the watched folders
+  const watched = folders?.every((f) => f.song_count !== undefined) ? folders.reduce((n, f) => n + f.song_count!, 0) : all
+  const root = commonRoot(tree)
+  if (folders && root && all > watched && !folders.some((f) => root.startsWith(f.folder_path))) {
+    rows.push({
+      id: "folder-once",
+      group: "folders",
+      section: "Your folders",
+      name: nameOf(root),
+      words: "watch scan import",
+      line: <>{songs(all - watched)}, read once. New songs there are not noticed. <span className="set-path">{root}</span></>,
+      control: <Action onClick={() => void watch(root)}>Keep looking</Action>,
+    })
+  }
+
+  const addFolder = () => useImportStore.getState().openDialog(() => void refresh())
+  rows.push(
+    {
+      id: "folder-add", group: "folders", section: "Your folders", name: "Add a folder",
+      line: "With all folders in it. It can become a playlist too.", words: "scan import music library watch playlist",
+      control: <Action go={!rows.length} onClick={addFolder}>Choose a folder</Action>, press: addFolder,
+    },
+    {
+      id: "song-add", group: "folders", section: "One at a time", name: "Add one song", line: "A single file from anywhere on this computer.",
+      words: "import file", control: <Action onClick={() => setSongOpen(true)}>Choose a file</Action>, press: () => setSongOpen(true),
+    },
+    {
+      id: "list-add", group: "folders", section: "One at a time", name: "Bring in a playlist", line: "From another player: an M3U, M3U8 or JSON file.",
+      words: "import m3u json", control: <Action busy={importing} onClick={() => listFile.current?.click()}>{importing ? "Reading…" : "Choose a file"}</Action>,
+      press: () => listFile.current?.click(),
+    },
+    ...tagFile.settings,
+    ...tidy.settings,
+  )
+
+  return {
+    settings: rows,
+    dialogs: (
+      <>
+        <input ref={listFile} type="file" accept=".m3u,.m3u8,.json" className="hidden" onChange={importList} />
+        <AddSongDialog open={songOpen} onOpenChange={setSongOpen} />
+        {tagFile.dialogs}
+        {tidy.dialogs}
+      </>
+    ),
+  }
+}

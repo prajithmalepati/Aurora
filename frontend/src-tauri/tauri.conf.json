@@ -1,13 +1,13 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Aurora",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "identifier": "app.aurora.music",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "node ../scripts/notices.mjs && npm run build"
   },
   "app": {
     "windows": [],
@@ -24,7 +24,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "nsis"],
+    "targets": ["deb", "appimage", "nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -36,6 +36,14 @@
       "backend-bin/*": "backend/"
     },
     "createUpdaterArtifacts": true,
+    "linux": {
+      "deb": {
+        "depends": ["libasound2t64 | libasound2"]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    },
     "windows": {
       "nsis": {
         "installerHooks": "installer-hooks.nsh"

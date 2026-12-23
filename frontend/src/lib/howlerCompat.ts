@@ -1,18 +1,28 @@
 /**
  * howlerCompat.ts — Safe wrappers around Howler.js private APIs.
  *
- * Howler exposes a public API for most operations, but two audio-engine
+ * Howler exposes a public API for most operations, but three audio-engine
  * touches require reaching into internal properties:
  *   1. `Howler.ctx` — the shared AudioContext (for resume after suspend).
  *   2. `_sounds[0]._node` — the underlying HTMLAudioElement (for gapless
  *      currentTime reset).
+ *   3. `Howler._canPlayEvent` — what it waits for before it plays.
  *
- * Both are guarded by feature detection and degrade to no-ops when the
+ * All are guarded by feature detection and degrade to no-ops when the
  * internal shape changes. This keeps the private-API access contained
  * in one file, making Howler upgrades/forks auditable at a glance.
  */
 
-import { Howl } from "howler"
+import { Howl, Howler } from "howler"
+
+/**
+ * Start as soon as a song can play. Howler waits for "canplaythrough" when a song is not ready at the moment it should
+ * start; a busy machine may stay at "canplay" for good, and the song then never starts.
+ */
+export function startWhenPlayable(): void {
+  const howler = Howler as unknown as { _canPlayEvent?: string }
+  if (howler._canPlayEvent) howler._canPlayEvent = "canplay"
+}
 
 /**
  * Resume the shared Howler AudioContext if it exists and is suspended.
@@ -21,7 +31,7 @@ import { Howl } from "howler"
  */
 export function resumeAudioContext(): void {
   try {
-    const ctx: AudioContext | undefined = (window as any).Howler?.ctx
+    const ctx: AudioContext | undefined = (window as Window & { Howler?: { ctx?: AudioContext } }).Howler?.ctx
     if (ctx?.state === "suspended") {
       ctx.resume().catch(() => {
         // Browser autoplay policy may reject — safe to ignore.
@@ -42,7 +52,7 @@ export function resumeAudioContext(): void {
  */
 export function resetAudioNodeTime(howl: Howl): void {
   try {
-    const node = (howl as any)._sounds?.[0]?._node as HTMLAudioElement | undefined
+    const node = (howl as unknown as { _sounds?: { _node?: HTMLAudioElement }[] })._sounds?.[0]?._node
     if (node && typeof node.currentTime === "number") {
       node.currentTime = 0
     }

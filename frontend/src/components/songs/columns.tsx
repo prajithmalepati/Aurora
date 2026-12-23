@@ -1,39 +1,29 @@
 import type { Song } from "@/types"
-import { formatDuration } from "@/lib/utils"
+import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
+import { MoreButton } from "@/components/menu/MoreButton"
+import type { Target } from "@/components/menu/types"
 import { TagList } from "@/components/tags/TagList"
 import { Cloud } from "lucide-react"
 import type { SortField } from "./SongTable"
 import { useAddonStore } from "@/stores/addonStore"
 import { addonName } from "@/lib/addonName"
+import { formatRelativeTime, formatFullDate } from "@/lib/relativeTime"
 
 // ── Column ID type ──
-export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "album" | "tags"
+export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "album" | "year" | "genre" | "plays" | "last_played" | "tags"
 
 // ── Cell context — everything a cell render function needs ──
 export interface CellCtx {
   isCurrentSong: boolean
   isCurrentlyPlaying: boolean
-  isSelected: boolean
   index: number
-  hasFile: boolean
   isAddon: boolean
-  selectMode: boolean
-  inQueue: boolean
-  // Callbacks
   onPlay: (e?: React.MouseEvent) => void
-  onToggleSelect: (shiftKey: boolean, metaKey?: boolean) => void
-  onDelete: () => void
-  onAddToQueue: (e: React.MouseEvent) => void
-  onEditTags: () => void
-  onEditSong: () => void
-  onPlayNext?: () => void
-  onAddToPlaylist?: () => void
-  onTrim?: () => void
-  onRemoveFromPlaylist?: () => void
+  menuTarget?: () => Target
 }
 
 // ── Column definition ──
@@ -65,7 +55,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
           {ctx.isCurrentSong ? (
             <Equalizer playing={ctx.isCurrentlyPlaying} />
           ) : (
-            <span className="text-xs tabular-nums transition-opacity duration-150 group-hover:opacity-0 select-none">
+            <span className="text-[13px] tabular-nums transition-opacity duration-150 group-hover:opacity-0 select-none">
               {ctx.index + 1}
             </span>
           )}
@@ -89,28 +79,28 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     fixed: true,
     sortable: "title",
     defaultWidth: 300,
-    minWidth: 200,
+    minWidth: 240,
     cellClassName: "px-4 py-2",
     render: (song, ctx) => (
       <>
         <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <AlbumArt song={song} size="sm" className="aurora-rim" />
+          <AlbumArt song={song} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)]" />
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-1.5">
               <span
                 className={`truncate text-[14px] font-medium leading-tight ${
-                  ctx.isCurrentSong ? "text-white/90" : "text-[var(--aurora-text)]"
+                  ctx.isCurrentSong ? "text-[var(--night-lit)]" : "text-[var(--text)]"
                 }`}
               >
                 {song.title || "Untitled"}
               </span>
               {ctx.isAddon && (
                 <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium tracking-wide flex-shrink-0"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
                   style={{
-                    background: "var(--aurora-surface-inset)",
-                    color: "var(--aurora-text-secondary)",
-                    border: "1px solid var(--aurora-rim)",
+                    background: "var(--fill-soft)",
+                    color: "var(--text-2)",
+                    border: "1px solid var(--hair)",
                   }}
                 >
                   <Cloud className="h-2.5 w-2.5" />
@@ -118,10 +108,11 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
                 </span>
               )}
             </div>
-            <span className="truncate text-[12px] text-[var(--aurora-text-secondary)] mt-0.5">
+            <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
               {displayArtist(song)}
             </span>
           </div>
+          {ctx.menuTarget && <MoreButton target={ctx.menuTarget} label={`More for ${song.title}`} className="ml-auto" />}
         </div>
       </>
     ),
@@ -132,24 +123,24 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     sortable: "file_format",
     defaultWidth: 64,
     minWidth: 48,
-    headerClassName: "hidden @xl:table-cell",
-    cellClassName: "relative px-4 py-2 text-[12px] hidden @xl:table-cell",
-    render: (song, _ctx) => (
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px]",
+    render: (song) => (
       <>
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide"
+              className="inline-block px-1.5 py-0.5 rounded text-[12px] font-medium"
               style={{
-                background: "var(--aurora-surface-inset)",
-                color: "var(--aurora-text-secondary)",
-                border: "1px solid var(--aurora-rim)",
+                background: "var(--fill-soft)",
+                color: "var(--text-2)",
+                border: "1px solid var(--hair)",
               }}
             >
-              {song.file_format}
+              {formatLabel(song.file_format)}
             </span>
           ) : (
-            <span className="text-[var(--aurora-text-tertiary)]">—</span>
+            <span className="text-[var(--text-3)]">—</span>
           )}
         </span>
       </>
@@ -159,11 +150,11 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     id: "duration",
     label: "Duration",
     sortable: "duration",
-    defaultWidth: 80,
-    minWidth: 64,
-    headerClassName: "w-20 hidden @xl:table-cell",
-    cellClassName: "relative px-4 py-2 w-20 text-[12px] text-[var(--aurora-text-secondary)] tabular-nums hidden @xl:table-cell",
-    render: (_song, _ctx) => (
+    defaultWidth: 96,
+    minWidth: 96,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
+    render: (_song) => (
       <>
         <span className="relative z-10 tabular-nums whitespace-nowrap">
           {formatDuration(_song.duration)}
@@ -177,11 +168,11 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     sortable: "artist",
     defaultWidth: 160,
     minWidth: 100,
-    headerClassName: "hidden @2xl:table-cell",
-    cellClassName: "relative px-4 py-2 text-[13px] hidden @2xl:table-cell",
-    render: (song, _ctx) => (
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px]",
+    render: (song) => (
       <>
-        <span className="relative z-10 truncate text-[var(--aurora-text-secondary)]">
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
           {displayArtist(song)}
         </span>
       </>
@@ -193,14 +184,65 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     sortable: "album",
     defaultWidth: 160,
     minWidth: 100,
-    headerClassName: "hidden @2xl:table-cell",
-    cellClassName: "relative px-4 py-2 text-[13px] hidden @2xl:table-cell",
-    render: (song, _ctx) => (
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px]",
+    render: (song) => (
       <>
-        <span className="relative z-10 inline-block truncate max-w-full text-[var(--aurora-text-secondary)]">
-          {song.album || "—"}
+        <span className="relative z-10 block truncate text-[var(--text-2)]">
+          {song.album}
         </span>
       </>
+    ),
+  },
+  {
+    id: "year",
+    label: "Year",
+    defaultWidth: 64,
+    minWidth: 56,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
+    render: (song) => (
+      <span className="relative z-10 tabular-nums whitespace-nowrap">{song.year || "—"}</span>
+    ),
+  },
+  {
+    id: "genre",
+    label: "Genre",
+    defaultWidth: 120,
+    minWidth: 80,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px]",
+    render: (song) => (
+      <span className="relative z-10 block truncate text-[var(--text-2)]">
+        {song.genre || "—"}
+      </span>
+    ),
+  },
+  {
+    id: "plays",
+    label: "Plays",
+    defaultWidth: 64,
+    minWidth: 52,
+    headerClassName: "",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
+    render: (song) => (
+      <span className="relative z-10 tabular-nums whitespace-nowrap">{song.play_count ?? 0}</span>
+    ),
+  },
+  {
+    id: "last_played",
+    label: "Last played",
+    defaultWidth: 104,
+    minWidth: 88,
+    headerClassName: "whitespace-nowrap",
+    cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
+    render: (song) => (
+      <span
+        className="relative z-10 tabular-nums whitespace-nowrap"
+        title={formatFullDate(song.last_played_at) || undefined}
+      >
+        {formatRelativeTime(song.last_played_at)}
+      </span>
     ),
   },
   {
@@ -208,9 +250,9 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
     label: "Tags",
     defaultWidth: 200,
     minWidth: 100,
-    headerClassName: "max-w-[200px] hidden @3xl:table-cell",
-    cellClassName: "relative px-4 py-2 max-w-[200px] hidden @3xl:table-cell",
-    render: (song, _ctx) => (
+    headerClassName: "max-w-[200px]",
+    cellClassName: "relative px-4 py-2 max-w-[200px]",
+    render: (song) => (
       <>
         <div className="relative z-10">
           <TagList tags={song.tags} />
@@ -243,5 +285,8 @@ export const TOGGLEABLE_COLUMN_IDS: ColumnId[] = COLUMN_REGISTRY.filter((c) => !
 /** Default column order (all columns, registry order). */
 export const DEFAULT_ORDER: ColumnId[] = [...ALL_COLUMN_IDS]
 
-/** Default hidden columns (none — all visible by default). */
-export const DEFAULT_HIDDEN: ColumnId[] = []
+/** Optional columns: hidden until the user turns them on. */
+export const OPTIONAL_COLUMN_IDS: ColumnId[] = ["year", "genre", "plays", "last_played"]
+
+/** Default hidden columns (the optional ones). */
+export const DEFAULT_HIDDEN: ColumnId[] = [...OPTIONAL_COLUMN_IDS]

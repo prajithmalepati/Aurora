@@ -24,9 +24,147 @@ pub enum FilterError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Tag(String),
+    /// A reserved-field predicate such as `played:>5`. Evaluated by the SQL
+    /// path only (see `sql`); `evaluate` cannot answer it.
+    Field(FieldTerm),
     Not(Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
+}
+
+/// The closed set of reserved field names. A `<name>:<value>` term is a
+/// field predicate only when `<name>` is one of these; any other
+/// colon-containing identifier stays a plain tag literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Played,
+    LastPlayed,
+    Added,
+    Duration,
+    Bitrate,
+    SampleRate,
+    BitDepth,
+    Format,
+    Artist,
+    AlbumArtist,
+    Album,
+    Title,
+    Genre,
+    Year,
+    Track,
+    TagCount,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Numeric,
+    Date,
+    Text,
+}
+
+impl Field {
+    pub const ALL: [Field; 16] = [
+        Field::Played,
+        Field::LastPlayed,
+        Field::Added,
+        Field::Duration,
+        Field::Bitrate,
+        Field::SampleRate,
+        Field::BitDepth,
+        Field::Format,
+        Field::Artist,
+        Field::AlbumArtist,
+        Field::Album,
+        Field::Title,
+        Field::Genre,
+        Field::Year,
+        Field::Track,
+        Field::TagCount,
+    ];
+
+    /// The query-language token for this field.
+    pub fn name(self) -> &'static str {
+        match self {
+            Field::Played => "played",
+            Field::LastPlayed => "last_played",
+            Field::Added => "added",
+            Field::Duration => "duration",
+            Field::Bitrate => "bitrate",
+            Field::SampleRate => "samplerate",
+            Field::BitDepth => "bitdepth",
+            Field::Format => "format",
+            Field::Artist => "artist",
+            Field::AlbumArtist => "albumartist",
+            Field::Album => "album",
+            Field::Title => "title",
+            Field::Genre => "genre",
+            Field::Year => "year",
+            Field::Track => "track",
+            Field::TagCount => "tagcount",
+        }
+    }
+
+    /// Look up a field by its (already lowercased) token.
+    pub fn from_name(name: &str) -> Option<Field> {
+        Field::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    pub fn kind(self) -> FieldKind {
+        match self {
+            Field::Played
+            | Field::Duration
+            | Field::Bitrate
+            | Field::SampleRate
+            | Field::BitDepth
+            | Field::Year
+            | Field::Track
+            | Field::TagCount => FieldKind::Numeric,
+            Field::LastPlayed | Field::Added => FieldKind::Date,
+            Field::Format
+            | Field::Artist
+            | Field::AlbumArtist
+            | Field::Album
+            | Field::Title
+            | Field::Genre => FieldKind::Text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmp {
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    Eq,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgoUnit {
+    Days,
+    Weeks,
+    Months,
+    Years,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldValue {
+    /// `>5`, `>=5`, `<5`, `<=5`, `5`
+    Num(Cmp, i64),
+    /// `2000..2010`, inclusive
+    Range(i64, i64),
+    /// `<30d` = within the last 30 days; `>30d` = longer ago than that.
+    Ago(Cmp, u32, AgoUnit),
+    /// `never`: the date is absent.
+    Never,
+    /// Case-insensitive substring.
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldTerm {
+    pub field: Field,
+    pub value: FieldValue,
 }
 
 // ── Tokenizer ─────────────────────────────────────────────────────────────────
@@ -45,42 +183,27 @@ enum Token {
 ///
 /// Python quirk: this counts `[a-zA-Z_][a-zA-Z0-9_]*` on the raw string,
 /// which includes operator words (AND/OR/NOT) and words inside quotes.
-/// We must replicate this exact behavior for parity.
+/// We must replicate this exact behavior for parity. Non-ASCII letters
+/// count as identifier chars, so Unicode terms also count toward the cap.
 fn count_raw_identifiers(query: &str) -> usize {
     let mut count = 0;
-    let bytes = query.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_lowercase()
-            || b.is_ascii_uppercase()
-            || b == b'_'
-            || (b.is_ascii_digit() && i > 0 && is_ident_start(bytes[i - 1]))
-        {
-            if b.is_ascii_lowercase() || b.is_ascii_uppercase() || b == b'_' {
-                // Start of a new identifier
-                count += 1;
-                i += 1;
-                // Consume rest of identifier
-                while i < bytes.len() && is_ident_char(bytes[i]) {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-        } else {
-            i += 1;
+    let mut chars = query.chars().peekable();
+    while let Some(c) = chars.next() {
+        if is_unicode_ident_start(c) {
+            // Start of a new identifier; consume the rest of it.
+            count += 1;
+            while chars.next_if(|&n| is_unicode_ident_char(n)).is_some() {}
         }
     }
     count
 }
 
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_lowercase() || b.is_ascii_uppercase() || b == b'_'
+fn is_unicode_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_'
 }
 
-fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit() || b == b':'
+fn is_unicode_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == ':'
 }
 
 /// Tokenize the processed query (after quote extraction + operator normalization).
@@ -89,46 +212,30 @@ fn is_ident_char(b: u8) -> bool {
 /// and word operators (AND/OR/NOT) replaced with `&`/`|`/`~`.
 fn tokenize(processed: &str) -> Result<Vec<Token>, FilterError> {
     let mut tokens = Vec::new();
-    let bytes = processed.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b' ' | b'\t' | b'\n' | b'\r' => {
-                i += 1;
-            }
-            b'&' => {
-                tokens.push(Token::Amp);
-                i += 1;
-            }
-            b'|' => {
-                tokens.push(Token::Pipe);
-                i += 1;
-            }
-            b'~' => {
-                tokens.push(Token::Tilde);
-                i += 1;
-            }
-            b'(' => {
-                tokens.push(Token::LParen);
-                i += 1;
-            }
-            b')' => {
-                tokens.push(Token::RParen);
-                i += 1;
-            }
-            b if is_ident_start(b) => {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && is_ident_char(bytes[i]) {
-                    i += 1;
+    let mut chars = processed.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' | '\r' => {}
+            '&' => tokens.push(Token::Amp),
+            '|' => tokens.push(Token::Pipe),
+            '~' => tokens.push(Token::Tilde),
+            '(' => tokens.push(Token::LParen),
+            ')' => tokens.push(Token::RParen),
+            c if is_unicode_ident_start(c) => {
+                let mut end = start + c.len_utf8();
+                while let Some(&(idx, next)) = chars.peek() {
+                    if !is_unicode_ident_char(next) {
+                        break;
+                    }
+                    end = idx + next.len_utf8();
+                    chars.next();
                 }
-                let word = &processed[start..i];
-                tokens.push(Token::Ident(word.to_string()));
+                tokens.push(Token::Ident(processed[start..end].to_string()));
             }
             other => {
                 return Err(FilterError::SyntaxError(format!(
                     "Unexpected character: '{}'",
-                    other as char
+                    other
                 )));
             }
         }
@@ -141,8 +248,13 @@ fn tokenize(processed: &str) -> Result<Vec<Token>, FilterError> {
 ///
 /// Returns `Ok((processed_string, quoted_tags_map))` on success.
 /// Returns `Err(FilterError::SyntaxError)` if an unterminated quote is found.
-fn preprocess(query: &str) -> Result<(String, HashMap<String, String>), FilterError> {
+type FieldMap = HashMap<String, FieldTerm>;
+
+fn preprocess(
+    query: &str,
+) -> Result<(String, HashMap<String, String>, FieldMap), FilterError> {
     let mut quoted_tags: HashMap<String, String> = HashMap::new();
+    let mut fields: FieldMap = HashMap::new();
     let mut placeholder_counter: usize = 0;
     let mut result = String::with_capacity(query.len());
     let bytes = query.as_bytes();
@@ -173,22 +285,186 @@ fn preprocess(query: &str) -> Result<(String, HashMap<String, String>), FilterEr
             quoted_tags.insert(placeholder.clone(), inner);
             result.push_str(&placeholder);
             placeholder_counter += 1;
+        } else if let Some((field, value_start)) = match_field_prefix(query, i) {
+            let (raw, next) = read_field_value(query, value_start, field)?;
+            let term = FieldTerm {
+                field,
+                value: parse_field_value(field, &raw)?,
+            };
+            let placeholder = format!("QFIELD{}", fields.len());
+            fields.insert(placeholder.clone(), term);
+            result.push_str(&placeholder);
+            i = next;
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let ch = query[i..].chars().next().unwrap();
+            result.push(ch);
+            i += ch.len_utf8();
         }
     }
 
     // Normalize word operators (case-insensitive, word-boundary)
     let processed = normalize_word_operators(&result);
-    Ok((processed, quoted_tags))
+    Ok((processed, quoted_tags, fields))
+}
+
+/// If a reserved field name followed by `:` starts at byte `i` (on a word
+/// boundary, case-insensitive), return the field and the byte offset just
+/// after the colon. Anything else, including `<ident>:` with a non-reserved
+/// ident, returns `None` so it keeps today's tag-literal behaviour.
+fn match_field_prefix(query: &str, i: usize) -> Option<(Field, usize)> {
+    let first = query[i..].chars().next()?;
+    if !is_unicode_ident_start(first) || !is_word_boundary_before(query, i) {
+        return None;
+    }
+    let rest = &query[i..];
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_'))
+        .map(|(k, _)| k)
+        .unwrap_or(rest.len());
+    if !rest[end..].starts_with(':') {
+        return None;
+    }
+    let field = Field::from_name(&rest[..end].to_lowercase())?;
+    Some((field, i + end + 1))
+}
+
+/// Read the value text after `field:` starting at byte `start`. Returns the
+/// raw value and the offset after it. The value is a quoted string or a run
+/// of characters up to whitespace or one of `( ) & | ~ "`.
+fn read_field_value(
+    query: &str,
+    start: usize,
+    field: Field,
+) -> Result<(String, usize), FilterError> {
+    let bytes = query.as_bytes();
+    if start < bytes.len() && (bytes[start] == b'"' || bytes[start] == b'\'') {
+        let quote = bytes[start];
+        let inner_start = start + 1;
+        let mut j = inner_start;
+        while j < bytes.len() && bytes[j] != quote {
+            j += 1;
+        }
+        if j >= bytes.len() {
+            return Err(FilterError::SyntaxError(format!(
+                "Unterminated quote: expected closing '{}'",
+                quote as char
+            )));
+        }
+        if j == inner_start {
+            return Err(FilterError::SyntaxError("Empty quoted string".to_string()));
+        }
+        let inner = query[inner_start..j].trim().to_string();
+        if inner.is_empty() {
+            return Err(missing_value(field));
+        }
+        return Ok((inner, j + 1));
+    }
+    let rest = &query[start..];
+    let len = rest
+        .char_indices()
+        .find(|&(_, c)| c.is_whitespace() || matches!(c, '(' | ')' | '&' | '|' | '~' | '"'))
+        .map(|(k, _)| k)
+        .unwrap_or(rest.len());
+    if len == 0 {
+        return Err(missing_value(field));
+    }
+    Ok((rest[..len].to_string(), start + len))
+}
+
+fn missing_value(field: Field) -> FilterError {
+    FilterError::SyntaxError(format!("Missing value for field '{}'", field.name()))
+}
+
+fn invalid_value(field: Field, raw: &str) -> FilterError {
+    FilterError::SyntaxError(format!(
+        "Invalid value '{}' for field '{}'",
+        raw,
+        field.name()
+    ))
+}
+
+fn parse_uint(s: &str) -> Option<i64> {
+    if s.is_empty() || s.len() > 12 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        None
+    } else {
+        s.parse().ok()
+    }
+}
+
+/// Split a leading comparison operator off `raw`.
+fn split_cmp(raw: &str) -> (Option<Cmp>, &str) {
+    for (prefix, cmp) in [
+        (">=", Cmp::Ge),
+        ("<=", Cmp::Le),
+        (">", Cmp::Gt),
+        ("<", Cmp::Lt),
+        ("=", Cmp::Eq),
+    ] {
+        if let Some(rest) = raw.strip_prefix(prefix) {
+            return (Some(cmp), rest);
+        }
+    }
+    (None, raw)
+}
+
+fn parse_field_value(field: Field, raw: &str) -> Result<FieldValue, FilterError> {
+    let bad = || invalid_value(field, raw);
+    match field.kind() {
+        FieldKind::Text => Ok(FieldValue::Text(raw.to_string())),
+        FieldKind::Numeric => {
+            let (op, rest) = split_cmp(raw);
+            match op {
+                Some(cmp) => Ok(FieldValue::Num(cmp, parse_uint(rest).ok_or_else(bad)?)),
+                None => {
+                    if let Some((a, b)) = rest.split_once("..") {
+                        let lo = parse_uint(a).ok_or_else(bad)?;
+                        let hi = parse_uint(b).ok_or_else(bad)?;
+                        if lo > hi {
+                            return Err(FilterError::SyntaxError(format!(
+                                "Invalid range for field '{}': start is after end",
+                                field.name()
+                            )));
+                        }
+                        Ok(FieldValue::Range(lo, hi))
+                    } else {
+                        Ok(FieldValue::Num(Cmp::Eq, parse_uint(rest).ok_or_else(bad)?))
+                    }
+                }
+            }
+        }
+        FieldKind::Date => {
+            if raw.eq_ignore_ascii_case("never") {
+                return Ok(FieldValue::Never);
+            }
+            let (op, rest) = split_cmp(raw);
+            let cmp = match op {
+                Some(c) if c != Cmp::Eq => c,
+                _ => return Err(bad()),
+            };
+            let (unit_at, unit) = rest.char_indices().last().ok_or_else(bad)?;
+            let unit = unit.to_ascii_lowercase();
+            let digits = &rest[..unit_at];
+            let (unit, max) = match unit {
+                'd' => (AgoUnit::Days, 36_500),
+                'w' => (AgoUnit::Weeks, 5_200),
+                'm' => (AgoUnit::Months, 1_200),
+                'y' => (AgoUnit::Years, 100),
+                _ => return Err(bad()),
+            };
+            let n = parse_uint(digits).ok_or_else(bad)?;
+            if n > max {
+                return Err(bad());
+            }
+            Ok(FieldValue::Ago(cmp, n as u32, unit))
+        }
+    }
 }
 
 /// Replace AND/OR/NOT word operators with `&`/`|`/`~`, respecting word boundaries.
 fn normalize_word_operators(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let len = bytes.len();
+    let len = input.len();
     let mut i = 0;
 
     while i < len {
@@ -220,8 +496,9 @@ fn normalize_word_operators(input: &str) -> String {
             result.push(op_char);
             i += op_len;
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let ch = remaining.chars().next().unwrap();
+            result.push(ch);
+            i += ch.len_utf8();
         }
     }
 
@@ -232,16 +509,20 @@ fn is_word_boundary_before(input: &str, pos: usize) -> bool {
     if pos == 0 {
         return true;
     }
-    let b = input.as_bytes()[pos - 1];
-    !is_ident_char(b)
+    match input[..pos].chars().next_back() {
+        Some(c) => !is_unicode_ident_char(c),
+        None => true,
+    }
 }
 
 fn is_word_boundary_after(input: &str, pos: usize) -> bool {
     if pos >= input.len() {
         return true;
     }
-    let b = input.as_bytes()[pos];
-    !is_ident_char(b)
+    match input[pos..].chars().next() {
+        Some(c) => !is_unicode_ident_char(c),
+        None => true,
+    }
 }
 
 // ── Recursive-descent parser ──────────────────────────────────────────────────
@@ -253,14 +534,37 @@ fn is_word_boundary_after(input: &str, pos: usize) -> bool {
 //   unary    = '~' unary | primary
 //   primary  = IDENT | '(' expr ')'
 
+/// Deepest allowed `(`/`~` nesting; keeps the recursive parser, the SQL
+/// compiler and SQLite's expression-depth limit well inside their bounds.
+const MAX_DEPTH: usize = 64;
+/// Most atoms (tag + field terms) one query may hold.
+const MAX_ATOMS: usize = 200;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    fields: FieldMap,
+    depth: usize,
+    atoms: usize,
 }
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+    fn new(tokens: Vec<Token>, fields: FieldMap) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            fields,
+            depth: 0,
+            atoms: 0,
+        }
+    }
+
+    fn enter(&mut self) -> Result<(), FilterError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(FilterError::SyntaxError("Query nested too deeply".to_string()));
+        }
+        Ok(())
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -304,7 +608,9 @@ impl Parser {
     fn parse_unary(&mut self) -> Result<Expr, FilterError> {
         if self.peek() == Some(&Token::Tilde) {
             self.advance();
+            self.enter()?;
             let operand = self.parse_unary()?;
+            self.depth -= 1;
             Ok(Expr::Not(Box::new(operand)))
         } else {
             self.parse_primary()
@@ -313,9 +619,22 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, FilterError> {
         match self.advance() {
-            Some(Token::Ident(name)) => Ok(Expr::Tag(name)),
+            Some(Token::Ident(name)) => {
+                self.atoms += 1;
+                if self.atoms > MAX_ATOMS {
+                    return Err(FilterError::SyntaxError(
+                        "Query too complex: too many terms".to_string(),
+                    ));
+                }
+                match self.fields.get(&name) {
+                    Some(term) => Ok(Expr::Field(term.clone())),
+                    None => Ok(Expr::Tag(name)),
+                }
+            }
             Some(Token::LParen) => {
+                self.enter()?;
                 let expr = self.parse_expr()?;
+                self.depth -= 1;
                 match self.advance() {
                     Some(Token::RParen) => Ok(expr),
                     _ => Err(FilterError::SyntaxError(
@@ -353,13 +672,13 @@ pub fn parse(query: &str) -> Result<(Expr, HashMap<String, String>), FilterError
     }
 
     // Preprocess: extract quotes, normalize operators
-    let (processed, quoted_tags) = preprocess(query)?;
+    let (processed, quoted_tags, fields) = preprocess(query)?;
 
     // Tokenize
     let tokens = tokenize(&processed)?;
 
     // Parse
-    let mut parser = Parser::new(tokens);
+    let mut parser = Parser::new(tokens, fields);
     let expr = parser.parse_expr()?;
 
     // Ensure all tokens consumed
@@ -374,6 +693,10 @@ pub fn parse(query: &str) -> Result<(Expr, HashMap<String, String>), FilterError
 }
 
 /// Evaluate a parsed expression against a song's tag set.
+///
+/// Tag-only expressions only: a field term needs row data, which a tag set
+/// does not carry, so it never matches here. Field queries run through the
+/// SQL path (`sql::compile`).
 ///
 /// `quoted_tags` maps QTAG placeholders to their resolved tag names.
 /// `tag_set` is the song's complete lowercased tag set.
@@ -391,6 +714,7 @@ pub fn evaluate(
             };
             tag_set.contains(&tag_name)
         }
+        Expr::Field(_) => false,
         Expr::Not(inner) => !evaluate(inner, quoted_tags, tag_set),
         Expr::And(left, right) => {
             evaluate(left, quoted_tags, tag_set) && evaluate(right, quoted_tags, tag_set)
@@ -794,3 +1118,17 @@ mod tests {
         assert!(matches("id:1", &["id:1"]));
     }
 }
+
+pub mod facets;
+pub mod sql;
+
+#[cfg(test)]
+mod diff_tests;
+#[cfg(test)]
+mod field_tests;
+#[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+mod perf_tests;
+#[cfg(test)]
+mod unicode_tests;

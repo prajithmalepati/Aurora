@@ -1,0 +1,13 @@
+# Known-vulnerability check of the Rust we ship: `cargo deny check advisories`
+# (in rust/ and frontend/src-tauri/). Test-only dependencies and other
+# platforms are not shipped, so they are left out.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+exclude-dev = true
+all-features = true
+
+[advisories]
+# A crate without a maintainer is not a hole.
+unmaintained = "none"
+unsound = "all"
+ignore = []

@@ -1,221 +1,84 @@
-# Aurora
+<h1 align="center">Aurora</h1>
 
-A personal music library with smart tagging, boolean filtering, and a built-in audio player.
+<p align="center">
+  <b>Every album has its own northern lights.</b><br>
+  A free, open source music player for the music you own. Works offline, needs no account.
+</p>
 
-![All Songs view](screenshots/01-all-songs.png)
+<p align="center">
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" height="46" alt="Download for Windows"></picture></a>
+  &nbsp;
+  <a href="https://github.com/prajithmalepati/Aurora/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/linux-dark.png"><img src="docs/images/linux-light.png" height="46" alt="Download for Linux"></picture></a>
+</p>
 
-## Features
+<p align="center">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/skies-still.webp"><img src="docs/images/skies.webp" width="1200" alt="Aurora playing four albums in turn. Northern lights hang over a floor made of album covers, and with each album they take on the colors of its cover: blue for water lilies, ember for a volcano, green for a spring landscape."></picture>
+</p>
 
-- **Smart Boolean Filtering** — query your library by tag and playlist name with AND, OR, NOT, and parentheses (e.g. `electronic AND (chill OR ambient) AND NOT live`). Multi-word names go in quotes: `"deep house" AND NOT "gym"`. `&`, `|`, `~` work as shorthand.
-- **Smart Playlists** — save any query to the sidebar; it re-resolves against your library every time you open it, and plays or shuffles like a normal playlist
-- **Custom Tagging** — create and assign tags to any song, filter by combinations
-- **Playlist Management** — create playlists, drag-to-reorder songs, per-song trim points
-- **Album View** — browse your library by album with cover art grid
-- **Waveform Trim Editor** — visual waveform display with draggable start/end handles for per-song trim points
-- **Crossfade** — configurable crossfade between tracks with linear, equal-power, and overlap curves
-- **Gapless Playback** — preloading for seamless track transitions
-- **ReplayGain Normalization** — track and album gain modes to keep volume consistent
-- **Multi-Select** — select multiple songs for bulk tagging, adding to playlists, or queue operations
-- **Auto-Watch** — register folders to automatically detect and import new music files
-- **Playlist Export/Import** — export playlists as `.m3u` / `.m3u8`, import from file
-- **Folder Browser** — tree-view navigation of your music directory structure
-- **Queue Management** — play next, add to queue, drag-to-reorder, history
-- **Keyboard Shortcuts** — 16+ shortcuts for power users (press `?` to see all)
-- **Dark Mode UI** — single dark theme with per-song color bleed and glass surfaces
+The light comes from the cover and moves with the music. The floor is your own collection.
 
-## Screenshots
+## Say what you want to hear
 
-| | |
-|---|---|
-| ![All Songs](screenshots/01-all-songs.png) | ![Mix Filter](screenshots/02-mix-filter.png) |
-| ![Folders](screenshots/03-folders.png) | ![Playlist Detail](screenshots/04-playlist-detail.png) |
-| ![Queue Panel](screenshots/05-queue-panel.png) | ![Settings](screenshots/06-settings.png) |
+Your library is a wall of covers. Finish the sentence, and the wall moves until only that is left. Keep a mix you like, and new songs that fit join it by themselves.
 
-## Tech Stack
+**This works right here. Press a line:**
 
-**Backend**
-- Python 3.11+
-- FastAPI + Uvicorn
-- SQLite (WAL mode)
-- Mutagen (audio metadata), Miniaudio (waveform peaks), Pillow (album art)
+<details open>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/piano-1890s-dark.png"><img src="docs/images/piano-1890s-light.png" height="44" alt="Play Piano from the 1890s"></picture></summary>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/mix-still.webp"><img src="docs/images/mix.webp" width="1200" alt="Choosing Piano, then the 1890s. The wall of covers shrinks to four, and playing it turns the light to the color of the first cover."></picture></p>
+</details>
 
-**Frontend**
-- React 19 + TypeScript
-- Vite
-- Tailwind CSS 4 + shadcn/ui
-- Zustand (state management)
-- Howler.js (audio playback)
-- Motion (animations)
-- Lucide (icons)
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/all-1900s-dark.png"><img src="docs/images/all-1900s-light.png" height="44" alt="Play everything from the 1900s"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-1900s.webp" width="1200" alt="The wall moves until 17 covers are left: 40 songs"></picture></p>
+</details>
 
-## Prerequisites
+<details>
+<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/baroque-dark.png"><img src="docs/images/baroque-light.png" height="44" alt="Play Baroque or Choral"></picture></summary>
+<p align="center"><picture><img src="docs/images/mix-baroque.webp" width="1200" alt="The wall moves until Baroque and Choral albums are left: 39 songs"></picture></p>
+</details>
 
-- Python 3.11+
-- Node.js 18+
-- npm (or pnpm)
+Rather type? There is a [query language](docs/guide.md#queries) behind it that also knows how often and how recently you played something.
 
-## Quick Start
+## Also in there
 
-```bash
-# Backend
-cd backend
-python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python run.py
-```
+<table>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Aurora can watch a folder for new music</td></tr>
+<tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
+<tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
+<tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
+</table>
 
-In a second terminal:
+## Install
 
-```bash
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open Aurora and choose your music folder. That is the whole setup.
 
-Then open **http://localhost:5173** in your browser.
+| System | File | Good to know |
+|---|---|---|
+| Windows | `Aurora_…_x64-setup.exe` | Windows warns about an unknown publisher, because the installer has no paid certificate. Choose **More info**, then **Run anyway**. |
+| Debian, Ubuntu | `Aurora_…_amd64.deb` | `sudo apt install ./Aurora_…_amd64.deb` |
+| Other Linux | `Aurora_…_amd64.AppImage` | Make it executable and start it. |
 
-The backend API runs on **http://localhost:8000** with Swagger docs at **http://localhost:8000/docs**.
+## What goes online
 
-## Configuration
+Playing music never needs a connection. This is everything that uses one:
 
-**Environment**
+| What | When | What is sent |
+|---|---|---|
+| Update check | At start | A request to GitHub for the newest version |
+| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
+| ListenBrainz | Only after you connect it | The songs you listened to, and when |
+| Add-ons | Only those you add | Your searches in them and the songs you play from them |
 
-The backend uses a local SQLite database (`aurora.db`) created automatically on first run. No external database setup required.
+## More
 
-**Scanning Music**
-
-1. Click the scan button in the sidebar or press `S` to open Settings
-2. Enter the path to your music folder
-3. Optionally enable "Auto-watch this folder" to detect new files automatically
-4. Run the scan
-
-**Audio Settings** (accessible in the UI settings panel)
-
-- Crossfade: enable/disable, duration (1–12 seconds), curve type
-- ReplayGain: off, track gain, or album gain mode
-
-All settings persist in localStorage.
-
-## Development
-
-```bash
-# Backend tests
-cd backend
-source venv/bin/activate
-python -m pytest tests/ -v
-
-# Frontend build (includes type-check)
-cd frontend
-npm run build
-
-# Frontend type-check only
-cd frontend
-npx tsc --noEmit
-
-# Frontend lint
-cd frontend
-npm run lint
-```
-
-## Desktop App (Tauri)
-
-Aurora ships as a native desktop app via Tauri 2. The backend is frozen with PyInstaller and bundled as a sidecar — no Python installation required for end users.
-
-### Features
-
-- **Auto-updater** — on startup, Aurora checks for new releases and shows a toast notification with an Install button. On Linux (deb), the Install button opens the GitHub release page in your system browser. On Windows, updates download and install automatically.
-- **Single-instance** — launching Aurora when it's already running focuses the existing window instead of opening a second instance.
-- **Sidecar backend** — the Python backend spawns automatically on a free port with a random auth token. No manual backend start needed.
-
-### Dev Loop
-
-```bash
-# 1. Freeze the backend (one-time, or after backend changes)
-cd backend
-source venv/bin/activate
-pyinstaller aurora-backend.spec --distpath dist --workpath build -y
-
-# 2. Launch Tauri dev (starts Vite + Rust compile + sidecar)
-cd frontend
-npx tauri dev
-```
-
-The Tauri app spawns the frozen backend on a free port, waits for health, then injects `window.__AURORA_BASE_URL__` via `initialization_script` before creating the window.
-
-### CI Artifacts
-
-Pushing a `v*` tag triggers signed release builds (`.deb` + `.exe` + updater artifacts). `workflow_dispatch` builds unsigned artifacts for testing:
-
-```bash
-gh workflow run "Desktop Build" --ref main
-```
-
-### Install (Linux)
-
-**From .deb (direct download):**
-
-```bash
-sudo dpkg -i Aurora_0.1.1_amd64.deb
-# Then run: Aurora
-```
-
-**From AUR (Arch Linux):** not published yet.
-
-`packaging/aur/aurora-git/PKGBUILD` is a local template, not an upstream package. Note that
-the name `aurora-git` is already taken on the AUR by an unrelated project (an AUR helper), so
-publishing will require a different `pkgname`. See [`packaging/aur/README.md`](packaging/aur/README.md).
-
-The backend binds to `127.0.0.1` by default. For LAN/mobile access: `AURORA_HOST=0.0.0.0 Aurora`.
-
-## Keyboard Shortcuts
-
-| Key | Action |
-|-----|--------|
-| `Space` | Play / Pause |
-| `→` | Next track |
-| `←` | Previous track |
-| `N` | Next track |
-| `P` | Previous track |
-| `M` | Mute / Unmute |
-| `L` | Toggle shuffle |
-| `R` | Cycle repeat mode (off → all → one) |
-| `S` | Toggle settings panel |
-| `[` | Decrease volume 5% |
-| `]` | Increase volume 5% |
-| `/` | Focus filter search input |
-| `1`–`9` | Switch to playlist 1–9 |
-| `?` | Show keyboard shortcuts overlay |
-| `Esc` | Close dialog / command palette, blur input |
-| `Ctrl+F` / `⌘F` | Focus filter search input |
-| `Ctrl+K` / `⌘K` | Open command palette |
-
-All shortcuts are disabled while typing in an input field (except `Esc`).
-
-## Project Structure
-
-```
-Aurora/
-├── backend/
-│   ├── app/
-│   │   ├── routers/       # FastAPI routes (songs, tags, playlists, filter, scanner, folders, watcher)
-│   │   ├── services/      # Filter engine, file scanner, file watcher
-│   │   ├── models.py      # Pydantic models
-│   │   ├── database.py    # SQLite schema + migrations
-│   │   └── main.py        # FastAPI app
-│   ├── tests/
-│   └── run.py             # Entry point
-├── frontend/
-│   └── src/
-│       ├── components/    # React components (player, playlists, settings, etc.)
-│       ├── stores/        # Zustand stores (song, player, playlist, filter, tag, settings)
-│       ├── hooks/         # Audio player, keyboard shortcuts, waveform
-│       ├── lib/           # API client, utilities
-│       └── types/         # TypeScript types
-└── docs/                  # Design specs and implementation plans
-```
+- [Guide](docs/guide.md): queries, what counts as a play, playback settings, keyboard shortcuts, where your data lives
+- [Development](docs/development.md): how it is built, running it from source, tests
+- [Report a problem](https://github.com/prajithmalepati/Aurora/issues/new)
 
 ## License
 
-MIT
+Aurora is free software under the [GNU GPL, version 3 or later](LICENSE). Use it, change it and share it. If you pass on a version of your own, keep the credit and keep it open under the same license.
+
+The covers in these pictures are public-domain works from the [Art Institute of Chicago](https://www.artic.edu/open-access).

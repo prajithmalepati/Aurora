@@ -6,7 +6,12 @@ import { isPlayable } from "@/stores/playerStore"
 import { useTagStore } from "@/stores/tagStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
-import { toggleAtom as _toggleAtom } from "@/lib/chipState"
+import {
+  toggleAtom as _toggleAtom,
+  addFieldTerm as _addFieldTerm,
+  cycleFieldTerm as _cycleFieldTerm,
+  removeFieldTerm as _removeFieldTerm,
+} from "@/lib/chipState"
 
 interface FilterState {
   query: string
@@ -19,14 +24,22 @@ interface FilterState {
   isQuickTagView: boolean
   // True when the user has clicked "Edit query" in quick-tag compact view.
   quickTagEditorOpen: boolean
+  // True while the Mix screen shows the typed query instead of the covers.
+  typing: boolean
 
+  setTyping: (v: boolean) => void
   setQuery: (query: string) => void
   appendToQuery: (text: string) => void
   appendTerm: (term: string) => void
   toggleAtom: (name: string, shiftHeld?: boolean) => void
+  /** Field chips: add a built term, cycle include -> exclude -> remove, or remove outright. */
+  addFieldTerm: (term: string) => void
+  cycleFieldTerm: (term: string) => void
+  removeFieldTerm: (term: string) => void
   executeFilter: () => Promise<void>
   shuffleFilter: () => Promise<void>
-  jamFilter: () => Promise<void>
+  /** `sort` puts the songs in the order the page shows them in. */
+  jamFilter: (sort?: (songs: FilterResult[]) => FilterResult[]) => Promise<void>
   shuffleAndJamFilter: () => Promise<void>
   clearResults: () => void
   setIsQuickTagView: (v: boolean) => void
@@ -84,7 +97,9 @@ export const useFilterStore = create<FilterState>((set, get) => ({
   error: null,
   isQuickTagView: false,
   quickTagEditorOpen: false,
+  typing: false,
 
+  setTyping: (v) => set({ typing: v }),
   setQuery: (query) => set({ query }),
   setIsQuickTagView: (v) => set({ isQuickTagView: v, quickTagEditorOpen: false }),
   setQuickTagEditorOpen: (v) => set({ quickTagEditorOpen: v }),
@@ -117,6 +132,18 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     set({ query: newQuery })
   },
 
+  addFieldTerm: (term) => set({ query: _addFieldTerm(get().query, term, getKnownAtoms()) }),
+
+  cycleFieldTerm: (term) => {
+    const next = _cycleFieldTerm(get().query, term, getKnownAtoms())
+    if (next !== null) set({ query: next })
+  },
+
+  removeFieldTerm: (term) => {
+    const next = _removeFieldTerm(get().query, term, getKnownAtoms())
+    if (next !== null) set({ query: next })
+  },
+
   executeFilter: async () => {
     const query = get().query.trim()
     if (!query) return
@@ -146,7 +173,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     }
   },
 
-  jamFilter: async () => {
+  jamFilter: async (sort = (songs) => songs) => {
     const query = get().query.trim()
     if (!query) return
 
@@ -154,7 +181,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     try {
       const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
       set({ results: res.data, loading: false, resultsVersion: get().resultsVersion + 1 })
-      const playable = res.data.filter(isPlayable)
+      const playable = sort(res.data).filter(isPlayable)
       if (playable.length === 0) {
         toast.error("No playable songs in this mix")
         return

@@ -3,7 +3,7 @@
 //! New `/api/smart-playlists` route family. Does NOT modify any legacy
 //! `/api/playlists` responses.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
+use aurora_core::db::queries::PlaylistError;
 use crate::AppState;
 use super::envelope;
 
@@ -27,9 +28,33 @@ pub struct CreateSmartPlaylist {
 #[derive(Deserialize)]
 pub struct UpdateSmartPlaylist {
     pub name: Option<String>,
+    /// absent = keep; null = clear
+    #[serde(default, deserialize_with = "given")]
     pub color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
     pub emoji: Option<Option<String>>,
     pub query: Option<String>,
+}
+
+/// A key that is there, also with null. serde alone takes null for absent.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
+/// Optional paging for `GET /api/smart-playlists/{id}/songs`. With none of
+/// these present the response is the unpaged, title-ordered list.
+#[derive(Deserialize, Default)]
+pub struct ResolveParams {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+}
+
+impl ResolveParams {
+    fn is_paged(&self) -> bool {
+        self.limit.is_some() || self.offset.is_some() || self.sort.is_some() || self.order.is_some()
+    }
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────
@@ -55,19 +80,14 @@ pub async fn create_smart_playlist(
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
             }
         }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg == "empty_name" {
-                envelope::unprocessable("Name cannot be empty").into_response()
-            } else if msg.starts_with("invalid_query:") {
-                let detail = msg.strip_prefix("invalid_query: ").unwrap_or(&msg);
-                envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
-            } else if msg == "duplicate_name" {
-                envelope::conflict("A playlist with this name already exists").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::EmptyName) => envelope::unprocessable("Name cannot be empty").into_response(),
+        Err(PlaylistError::InvalidQuery(detail)) => {
+            envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
         }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("A playlist with this name already exists").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -124,15 +144,14 @@ pub async fn update_smart_playlist(
             }
         }
         Ok(false) => envelope::not_found("Smart playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.starts_with("invalid_query:") {
-                let detail = msg.strip_prefix("invalid_query: ").unwrap_or(&msg);
-                envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::EmptyName) => envelope::bad_request("Name cannot be empty").into_response(),
+        Err(PlaylistError::InvalidQuery(detail)) => {
+            envelope::unprocessable(&format!("Invalid query: {detail}")).into_response()
         }
+        Err(PlaylistError::DuplicateName) => {
+            envelope::conflict("A playlist with this name already exists").into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -145,14 +164,10 @@ pub async fn delete_smart_playlist(
     match aurora_core::db::queries::delete_smart_playlist(&conn, playlist_id) {
         Ok(true) => envelope::ok(serde_json::json!({"deleted": true}), "deleted").into_response(),
         Ok(false) => envelope::not_found("Smart playlist not found").into_response(),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg == "manual_playlist" {
-                envelope::not_found("Cannot delete a manual playlist via smart playlist endpoint").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
-            }
+        Err(PlaylistError::IsManual) => {
+            envelope::not_found("Cannot delete a manual playlist via smart playlist endpoint").into_response()
         }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
@@ -162,6 +177,7 @@ pub async fn delete_smart_playlist(
 pub async fn resolve_smart_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
+    Query(params): Query<ResolveParams>,
 ) -> Response {
     let conn = state.conn.lock().await;
     // Step 1: load definition (not resolve) to validate the query first
@@ -179,6 +195,37 @@ pub async fn resolve_smart_playlist(
                 return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
                     "detail": "Smart playlist query is invalid"
                 }))).into_response();
+            }
+            if params.is_paged() {
+                let page = aurora_core::db::queries::FilterPage {
+                    limit: params.limit.unwrap_or(50).clamp(1, 1000),
+                    offset: params.offset.unwrap_or(0).max(0),
+                    sort: params.sort.as_deref().unwrap_or("title"),
+                    order: params.order.as_deref().unwrap_or("asc"),
+                };
+                return match aurora_core::db::queries::resolve_smart_playlist_page(
+                    &conn,
+                    playlist_id,
+                    &page,
+                ) {
+                    Ok(Some((songs, total))) => envelope::ok_meta(
+                        Value::Array(songs),
+                        "ok",
+                        serde_json::json!({
+                            "total": total,
+                            "limit": page.limit,
+                            "offset": page.offset,
+                        }),
+                    )
+                    .into_response(),
+                    Ok(None) => envelope::not_found("Smart playlist not found").into_response(),
+                    Err(e) => {
+                        eprintln!("smart playlist page failed: {e:#}");
+                        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+                            "detail": "Unable to resolve smart playlist"
+                        }))).into_response()
+                    }
+                };
             }
             // Step 3: resolve — map ALL remaining errors to a fixed 500
             match aurora_core::db::queries::resolve_smart_playlist(&conn, playlist_id) {
@@ -199,4 +246,34 @@ pub async fn resolve_smart_playlist(
             }
         }
     }
+}
+
+const STARTERS: [(&str, &str); 4] = [
+    ("Recently added", "added:<30d"),
+    ("Never played", "last_played:never"),
+    ("Most played", "played:>=10"),
+    ("Forgotten favourites", "played:>5 AND last_played:>90d"),
+];
+
+/// POST /api/smart-playlists/starter — create the starter smart playlists,
+/// skipping any whose name is already taken. Returns the created ones.
+pub async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
+    let conn = state.conn.lock().await;
+    let mut created = Vec::new();
+    for (name, query) in STARTERS {
+        match aurora_core::db::queries::create_smart_playlist(&conn, name, None, None, query) {
+            Ok(id) => match aurora_core::db::queries::get_smart_playlist(&conn, id) {
+                Ok(Some(data)) => created.push(data),
+                Ok(None) => {}
+                Err(e) => return internal(e.to_string()),
+            },
+            Err(PlaylistError::DuplicateName) => {}
+            Err(e) => return internal(format!("{e:?}")),
+        }
+    }
+    (StatusCode::CREATED, envelope::ok(Value::Array(created), "created")).into_response()
+}
+
+fn internal(detail: String) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": detail}))).into_response()
 }

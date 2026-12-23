@@ -1,9 +1,11 @@
 import { useEffect, useRef, useCallback } from "react"
+import { remoteArtworkSrc } from "@/lib/remoteArtwork"
 import { useAddonStore } from "@/stores/addonStore"
 import type { AddonSearchTrack } from "@/types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Plus, Check, Cloud, WifiOff } from "lucide-react"
 import { formatDuration } from "@/lib/utils"
+import { CoverImage } from "@/components/ui/CoverImage"
 
 interface OnlineResultsProps {
   searchQuery: string
@@ -53,13 +55,14 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
   return (
     <div className="mb-4">
       <div className="flex items-center gap-2 mb-3">
-        <Cloud className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" />
-        <span className="text-[12px] font-medium text-[var(--aurora-text-secondary)] tracking-wide uppercase">
+        <Cloud className="h-3.5 w-3.5 text-[var(--text-3)]" />
+        <span className="text-[13px] font-medium text-[var(--text-2)] ">
           Online
         </span>
       </div>
 
       <div className="space-y-4">
+        {/* eslint-disable-next-line react-hooks/refs -- saved-track set is a ref by design and is read at render */}
         {enabledAddons.map((addon) => {
           const state = searchResults[addon.id]
           if (!state) return null
@@ -67,7 +70,7 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
           return (
             <div key={addon.id}>
               {/* Addon header */}
-              <p className="text-[11px] text-[var(--aurora-text-tertiary)] font-medium mb-1.5">
+              <p className="text-[13px] text-[var(--text-3)] font-medium mb-1.5">
                 {addon.name ?? addon.id}
               </p>
 
@@ -88,7 +91,7 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
 
               {/* Stale/offline notice */}
               {!state.loading && state.stale && (
-                <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-[var(--aurora-text-tertiary)]">
+                <div className="flex items-center gap-2 px-3 py-2 text-[13px] text-[var(--text-3)]">
                   <WifiOff className="h-3 w-3" />
                   <span>Temporarily unavailable</span>
                 </div>
@@ -96,14 +99,14 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
 
               {/* Error notice (non-stale) */}
               {!state.loading && state.error && !state.stale && (
-                <p className="text-[11px] text-[var(--aurora-text-tertiary)] px-3 py-2">
+                <p className="text-[13px] text-[var(--text-3)] px-3 py-2">
                   Could not reach this source
                 </p>
               )}
 
               {/* Track results */}
               {!state.loading && !state.error && state.tracks.length === 0 && (
-                <p className="text-[11px] text-[var(--aurora-text-tertiary)] px-3 py-1">
+                <p className="text-[13px] text-[var(--text-3)] px-3 py-1">
                   No results
                 </p>
               )}
@@ -146,54 +149,53 @@ function OnlineTrackRow({
   onSave: (addonId: string, track: AddonSearchTrack) => void
 }) {
   return (
-    <div className="group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[var(--aurora-surface-hover)] transition-colors">
+    <div className="group flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[var(--fill-soft)] transition-colors">
       {/* Artwork */}
-      {track.artworkURL ? (
-        <img
-          src={track.artworkURL}
-          alt=""
-          className="h-8 w-8 rounded object-cover flex-shrink-0"
-          loading="lazy"
-        />
-      ) : (
-        <div
-          className="h-8 w-8 rounded flex-shrink-0 flex items-center justify-center"
-          style={{ background: "var(--aurora-surface-inset)" }}
-        >
-          <Cloud className="h-3.5 w-3.5 text-[var(--aurora-text-tertiary)]" />
-        </div>
-      )}
+      <CoverImage
+        src={track.artworkURL ? remoteArtworkSrc(track.artworkURL, addonId) : null}
+        alt=""
+        className="h-8 w-8 rounded object-cover flex-shrink-0"
+        loading="lazy"
+        fallback={
+          <div
+            className="h-8 w-8 rounded flex-shrink-0 flex items-center justify-center"
+            style={{ background: "var(--fill-soft)" }}
+          >
+            <Cloud className="h-3.5 w-3.5 text-[var(--text-3)]" />
+          </div>
+        }
+      />
 
       {/* Title + artist + source chip */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-[var(--aurora-text)] truncate font-medium">
+          <span className="text-[13px] text-[var(--text)] truncate font-medium">
             {track.title}
           </span>
           {/* Source chip */}
           <span
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium tracking-wide flex-shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
             style={{
-              background: "var(--aurora-surface-inset)",
-              color: "var(--aurora-text-secondary)",
-              border: "1px solid var(--aurora-rim)",
+              background: "var(--fill-soft)",
+              color: "var(--text-2)",
+              border: "1px solid var(--hair)",
             }}
           >
             <Cloud className="h-2.5 w-2.5" />
             {addonName}
           </span>
         </div>
-        <span className="text-[11px] text-[var(--aurora-text-secondary)] truncate block">
+        <span className="text-[13px] text-[var(--text-2)] truncate block">
           {track.artist}
           {track.album && (
-            <span className="text-[var(--aurora-text-tertiary)]"> · {track.album}</span>
+            <span className="text-[var(--text-3)]"> · {track.album}</span>
           )}
         </span>
       </div>
 
       {/* Duration */}
       {track.duration != null && (
-        <span className="text-[11px] tabular-nums text-[var(--aurora-text-tertiary)] flex-shrink-0">
+        <span className="text-[13px] tabular-nums text-[var(--text-3)] flex-shrink-0">
           {formatDuration(track.duration)}
         </span>
       )}
@@ -202,10 +204,10 @@ function OnlineTrackRow({
       <button
         onClick={() => onSave(addonId, track)}
         disabled={isSaved}
-        className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors flex-shrink-0 disabled:opacity-50"
+        className="flex items-center gap-1 px-2 py-1 rounded-md text-[13px] font-medium transition-colors flex-shrink-0 disabled:opacity-50"
         style={{
-          background: isSaved ? "var(--aurora-surface-inset)" : "var(--aurora-accent-interactive)",
-          color: isSaved ? "var(--aurora-text-tertiary)" : "var(--aurora-slate)",
+          background: isSaved ? "var(--fill-soft)" : "var(--night-lit)",
+          color: isSaved ? "var(--text-3)" : "var(--on-lit)",
         }}
       >
         {isSaved ? (

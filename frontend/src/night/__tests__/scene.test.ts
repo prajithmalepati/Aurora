@@ -1,0 +1,700 @@
+import { describe, expect, it } from "vitest"
+import { PLACEHOLDER_PALETTE } from "../palette"
+import type { Room, RoomFrame } from "../room"
+import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
+import { wallLayout } from "../layout"
+import { chooseWindow, type CoverWindow } from "../window"
+
+const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
+  id: `c${i}`,
+  thumbUrl: `t${i}`,
+  heroUrl: `h${i}`,
+  letter: "A",
+  hue: i,
+}))
+const queue = covers.map((c, i) => ({ id: i + 1, coverId: c.id, duration: 200 }))
+
+/** A browser whose clock only moves when the test says so. */
+function world(gpu = true) {
+  let clock = 1000
+  let frames: ((now: number) => void)[] = []
+  let timers: { at: number; run: () => void }[] = []
+  const drawn: RoomFrame[] = []
+  const seen: SceneFrame[] = []
+  const heroLayers: number[] = []
+  const sharpLayers: number[] = []
+  const thumbs: number[] = []
+  const loaded: string[] = []
+  let disposed = 0
+  const floorPictures: [number, number][] = []
+  const floorRows: number[][] = []
+  const capacities: number[] = []
+  const scales: number[] = []
+  const room: Room = {
+    layers: 30,
+    size: (_w, _h, d) => void scales.push(d),
+    draw: (f) => void drawn.push({ ...f, sprites: [...f.sprites] }),
+    thumb: (layer) => void thumbs.push(layer),
+    thumbsDone: () => {},
+    cover: (layer) => void heroLayers.push(layer),
+    coversDone: () => {},
+    sharp: (layer) => void sharpLayers.push(layer),
+    sharpDone: () => {},
+    floorPicture: (layer, from) => void floorPictures.push([layer, from]),
+    floorDone: () => {},
+    floorRow: (row, data) => void (floorRows[row] = Array.from(data)),
+    dispose: () => void disposed++,
+  }
+  const host: SceneHost = {
+    now: () => clock,
+    frame: (callback) => frames.push(callback),
+    cancelFrame: () => (frames = []),
+    later: (run, ms) => timers.push({ at: clock + ms, run }),
+    cancelLater: () => (timers = []),
+    createRoom: (_canvas, count) => {
+      capacities.push(count)
+      return gpu ? room : null
+    },
+    loadCover: async (url) => {
+      loaded.push(url)
+      return {} as CanvasImageSource
+    },
+    picture: () => ({}) as HTMLCanvasElement,
+    palette: () => PLACEHOLDER_PALETTE,
+  }
+  const flush = () => new Promise((resolve) => setTimeout(resolve))
+  /** run the browser for `seconds` at 60 Hz */
+  const run = async (seconds: number, gap = 1000 / 60) => {
+    for (let i = 0; i < (seconds * 1000) / gap; i++) {
+      clock += gap
+      const due = timers.filter((t) => t.at <= clock)
+      timers = timers.filter((t) => t.at > clock)
+      due.forEach((t) => t.run())
+      const now = frames
+      frames = []
+      now.forEach((f) => f(clock))
+      await flush()
+    }
+  }
+  const scene = new Scene({} as HTMLCanvasElement, { covers, host, onFrame: (f) => seen.push(f) })
+  const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+  scene.setViewport(1440, 900, 1)
+  scene.setBoxes(boxes.map((b, i) => ({ ...b, id: covers[i].id })))
+  scene.setPosition(() => 12)
+  scene.setSong(queue, 0)
+  return {
+    scene,
+    run,
+    drawn,
+    seen,
+    heroLayers,
+    sharpLayers,
+    floorPictures,
+    floorRows,
+    thumbs,
+    loaded,
+    scales,
+    host,
+    pending: () => frames.length + timers.length,
+    disposals: () => disposed,
+    capacities,
+    last: () => drawn[drawn.length - 1],
+  }
+}
+
+describe("Scene", () => {
+  it("gives the renderer room for the next 64, so that one more cover does not rebuild it", () => {
+    const w = world()
+    w.scene.setCovers([...covers, { ...covers[0], id: "one more" }])
+    expect(w.capacities).toEqual([64])
+    const many = Array.from({ length: 65 }, (_, i) => ({ ...covers[0], id: `m${i}` }))
+    w.scene.setCovers(many)
+    expect(w.capacities).toEqual([64, 128])
+  })
+
+  it("keeps the layer and the picture of a cover that stays, and reuses the layers of those that left", async () => {
+    const w = world()
+    await w.run(0.5)
+    w.thumbs.length = w.loaded.length = 0
+    const more = [30, 31].map((i) => ({ ...covers[0], id: `c${i}`, thumbUrl: `t${i}` }))
+    w.scene.setCovers([...covers.slice(2), ...more])
+    await w.run(0.5)
+    expect(w.loaded.filter((u) => u.startsWith("t"))).toEqual(["t30", "t31"])
+    expect(w.thumbs).toEqual([0, 1])
+    expect(w.capacities).toEqual([64])
+  })
+
+  it("does not show a layer before its new picture is in it", async () => {
+    const w = world()
+    await w.run(0.5)
+    const before = w.last().count
+    w.host.loadCover = () => new Promise(() => {})
+    w.scene.setCovers([...covers.slice(1), { ...covers[0], id: "slow", thumbUrl: "slow" }])
+    const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+    w.scene.setBoxes(boxes.map((b, i) => ({ ...b, id: i < 29 ? covers[i + 1].id : "slow" })))
+    await w.run(2)
+    expect(w.last().count).toBe(before - 1)
+  })
+
+  it("makes room at once for as many covers as are coming", () => {
+    const w = world()
+    w.scene.setCovers(covers, 600)
+    w.scene.setCovers(Array.from({ length: 500 }, (_, i) => ({ ...covers[0], id: `x${i}` })), 600)
+    expect(w.capacities).toEqual([64, 640])
+  })
+
+  it("loads no picture twice while its cover stays held, scrolling through 3 000", async () => {
+    const w = world()
+    const count = 3000
+    const all = Array.from({ length: count }, (_, i) => ({ ...covers[0], id: `w${i}`, thumbUrl: `w${i}` }))
+    const byId = new Map(all.map((c) => [c.id, c]))
+    const { boxes, height } = wallLayout(count, 1200, 900, 190)
+    let window: CoverWindow = { held: [], seen: [] }
+    let held = new Set<string>()
+    for (let scroll = 0; scroll < height - 900; scroll += 2400) {
+      window = chooseWindow({ ids: all.map((c) => c.id), boxes, scroll, height: 900, seen: window.seen, near: [] })
+      const stay = window.held.filter((id) => held.has(id))
+      w.loaded.length = 0
+      w.scene.setCovers(window.held.map((id) => byId.get(id)!), 600)
+      for (let i = 0; i < 4; i++) await w.run(0.05)
+      expect(window.held.length).toBeLessThanOrEqual(600)
+      expect(w.loaded.filter((u) => stay.includes(u))).toEqual([])
+      held = new Set(window.held)
+    }
+    expect(w.capacities).toEqual([64, 640])
+  })
+
+  it("uploads every cover and draws a tile for each one on the wall", async () => {
+    const w = world()
+    await w.run(1)
+    expect(new Set(w.thumbs).size).toBe(30)
+    expect(w.last().count).toBe(30)
+    expect(w.scene.gpu).toBe(true)
+  })
+
+  it("lets the sky drift slowly when paused and still", async () => {
+    const w = world()
+    await w.run(4)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length - before).toBeGreaterThan(20)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(42)
+  })
+
+  it.each([
+    ["the light show is calm", (w: ReturnType<typeof world>) => w.scene.setMode("calm")],
+    ["the light show is off", (w: ReturnType<typeof world>) => w.scene.setMode("off")],
+    ["less motion is wanted", (w: ReturnType<typeof world>) => w.scene.setReducedMotion(true)],
+  ])("asks for no frames at all when paused and %s", async (_, still) => {
+    const w = world()
+    still(w)
+    w.scene.setPointer({ x: 100, y: 300, overWall: true, hover: "c2", tilt: [0.1, 0.1] })
+    await w.run(6)
+    expect(w.pending()).toBe(0)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length).toBe(before)
+  })
+
+  it("draws again when something happens", async () => {
+    const w = world()
+    await w.run(4)
+    const before = w.drawn.length
+    w.scene.setScroll(40)
+    await w.run(0.1)
+    expect(w.drawn.length).toBeGreaterThan(before)
+  })
+
+  it("draws half as often when only the light moves", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    await w.run(1)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(29)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(31)
+  })
+
+  it("drops to four frames a second when the light show is off", async () => {
+    const w = world()
+    w.scene.setMode("off")
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    await w.run(2)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(5)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(9)
+  })
+
+  it("lifts into Now Playing with the queue standing around the current song", async () => {
+    const w = world()
+    w.scene.setSong(queue, 10)
+    w.scene.lift(true)
+    await w.run(3)
+    const frame = w.seen[w.seen.length - 1]
+    expect(frame.lifted).toBeCloseTo(1, 2)
+    expect(frame.flying).toBe(true)
+    expect(w.last().wallFade).toBe(0)
+    expect(frame.queue.map((q) => q.index).sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13, 14, 15])
+    const front = frame.queue.find((q) => q.index === 10)!
+    expect(front.x).toBeCloseTo(720, 0)
+  })
+
+  it("lays no haze on the ground until the camera has tilted", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(1)
+    w.scene.lift(true)
+    await w.run(2)
+    w.scene.lift(false)
+    await w.run(3)
+    const nearlyFlat = w.drawn.filter((f) => f.u.uNP <= 0.02)
+    expect(nearlyFlat.length).toBeGreaterThan(10)
+    expect(nearlyFlat.every((f) => f.u.uHaze === 0)).toBe(true)
+    expect(w.drawn.filter((f) => f.u.uNP > 0.3).every((f) => f.u.uHaze === 1)).toBe(true)
+  })
+
+  it("sends a soft, short pulse from a new song", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const from = w.drawn.length
+    w.scene.setSong(queue, 1)
+    await w.run(2)
+    const ringing = w.drawn.slice(from).filter((f) => (f.u.uRing as number) >= 0)
+    expect(ringing[0].u.uPulse).toEqual([0.4, 0.6, 4.5])
+    expect(Math.max(...ringing.map((f) => f.u.uRing as number))).toBeLessThanOrEqual(0.9)
+    expect(w.last().u.uRing).toBe(-1)
+  })
+
+  it("applies each setting of the look at once", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(8)
+    const usual = w.last()
+    expect(usual.u.uAmb).toBeLessThan(0.3) // dimmed: nobody is there
+    w.scene.setLook({ ...DEFAULT_LOOK, brightness: 0.5, dim: false, bass: false })
+    await w.run(8)
+    expect(w.last().u.uAmb).toBeGreaterThan(0.45)
+    expect(w.last().beat).toBe(0)
+    const bright = w.last().u.uAur as number
+    w.scene.setLook({ ...DEFAULT_LOOK, dim: false })
+    await w.run(0.5)
+    expect(w.last().u.uAur as number).toBeCloseTo(bright * 2)
+
+    w.scene.setLook({ ...DEFAULT_LOOK, pulse: "off" })
+    w.scene.setSong(queue, 1)
+    await w.run(0.2)
+    expect(w.last().u.uRing).toBe(-1)
+    w.scene.setLook({ ...DEFAULT_LOOK, pulse: "strong" })
+    w.scene.setSong(queue, 2)
+    await w.run(0.2)
+    expect(w.last().u.uPulse).toEqual([1, 1, 2.6])
+
+    w.scene.lift(true)
+    await w.run(3)
+    expect(w.last().fieldFade).toBe(1)
+    w.scene.setLook({ ...DEFAULT_LOOK, floor: false })
+    await w.run(0.5)
+    expect(w.last().fieldFade).toBe(0)
+  })
+
+  it("does not deal the floor from the first few pictures while the rest are on the way", async () => {
+    const w = world()
+    w.host.loadCover = () => new Promise(() => {})
+    await w.run(1)
+    expect(w.thumbs.length).toBeGreaterThan(0)
+    expect(w.floorRows.every((row) => row[4] === 0)).toBe(true)
+  })
+
+  it("never changes the covers of a floor row in sight, whatever the covers become", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(1)
+    w.scene.lift(true)
+    await w.run(3)
+    const before = w.floorRows.map((r) => r.join())
+    const picturesBefore = w.floorPictures.length
+    w.scene.setCovers(covers.slice(0, 3).concat({ ...covers[0], id: "new", thumbUrl: "new" }))
+    await w.run(0.5)
+    w.scene.setViewport(900, 700, 1)
+    await w.run(0.5)
+    // at most the rows that have gone round since are new
+    const changed = w.floorRows.filter((r, i) => r.join() !== before[i]).length
+    expect(changed).toBeLessThanOrEqual(2)
+    // and only layers that no row uses take a new picture
+    const used = new Set(before.flatMap((r) => r.split(",").map(Number).filter((_, i) => i % 8 === 5)))
+    for (const [layer] of w.floorPictures.slice(picturesBefore)) expect(used.has(layer)).toBe(false)
+  })
+
+  it("carries the standing covers round both ends of the queue on repeat", async () => {
+    const w = world()
+    w.scene.setSong(queue, 0, true)
+    w.scene.lift(true)
+    await w.run(3)
+    const at = () => w.seen[w.seen.length - 1].queue.map((q) => [q.index, q.away])
+    // the two before the first song are the last two of the queue
+    expect(at()).toContainEqual([29, 1])
+    expect(at()).toContainEqual([28, 2])
+    w.scene.setSong(queue, 29, true)
+    const from = w.seen.length
+    await w.run(3)
+    // one step back, not twenty-nine forward: the last song comes in from the left, never from the right
+    const came = w.seen.slice(from).map((f) => f.queue.find((q) => q.index === 29 && q.away === 0))
+    expect(came[0]!.x).toBeLessThan(500)
+    expect(came.every((q) => q!.x <= 721)).toBe(true)
+    expect(at()).toContainEqual([0, 1])
+  })
+
+  it("has no standing cover past an end without repeat", async () => {
+    const w = world()
+    w.scene.lift(true)
+    await w.run(3)
+    expect(Math.max(...w.seen[w.seen.length - 1].queue.map((q) => q.index))).toBeLessThanOrEqual(5)
+  })
+
+  it("keeps up with four fast skips without running out of picture layers", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.lift(true)
+    await w.run(2)
+    for (let i = 1; i <= 4; i++) {
+      w.scene.setSong(queue, i)
+      await w.run(0.08)
+    }
+    await w.run(3)
+    expect(Math.max(...w.heroLayers)).toBeLessThan(12)
+    const indices = w.seen[w.seen.length - 1].queue.map((q) => q.index).sort((a, b) => a - b)
+    expect(indices).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
+    expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
+    for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
+  })
+
+  it("keeps one frame loop when a lettered cover lifts", async () => {
+    const w = world()
+    w.scene.setCovers(covers.map((c, i) => (i === 3 ? { ...c, thumbUrl: null, heroUrl: null } : c)))
+    w.scene.setSong(queue, 3)
+    w.scene.lift(true)
+    for (let i = 0; i < 120; i++) {
+      await w.run(1 / 60)
+      expect(w.pending()).toBeLessThanOrEqual(1)
+    }
+    // and only the slow drift of the sky is left
+    await w.run(4)
+    const before = w.drawn.length
+    await w.run(1)
+    expect(w.drawn.length - before).toBeLessThanOrEqual(21)
+  })
+
+  it("renders a smaller picture on a slow machine, down to a floor", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.setScroll(1)
+    await w.run(0.5)
+    expect(w.scales[w.scales.length - 1]).toBe(1)
+    w.scene.lift(true) // every frame is drawn in Now Playing
+    await w.run(3, 30)
+    expect(w.scales[w.scales.length - 1]).toBeLessThan(1)
+    await w.run(8, 30)
+    // as in the prototype: 1 - .2 - .2 is a hair above .6, so it takes one more step
+    expect(w.scales[w.scales.length - 1]).toBeCloseTo(0.4)
+  })
+
+  it("has its renderer even before the library has loaded", async () => {
+    const w = world()
+    const early = new Scene({} as HTMLCanvasElement, { covers: [], host: w.host })
+    expect(early.gpu).toBe(true)
+  })
+
+  it("tells the page the colours of a new song once, not with every frame", async () => {
+    const w = world()
+    let read = 0
+    w.host.palette = () => {
+      const c: [number, number, number] = [read++ % 2, 0.5, 0.2]
+      return { ...PLACEHOLDER_PALETTE, c1: c, pal: PLACEHOLDER_PALETTE.pal.map(() => c) }
+    }
+    w.scene.setCovers(covers.map((c) => ({ ...c, thumbUrl: `once-${c.id}` })))
+    await w.run(3)
+    w.seen.length = 0
+    w.scene.setSong(queue, 1)
+    await w.run(3)
+    for (const part of ["key", "land"] as const) expect(new Set(w.seen.map((f) => f[part])).size, part).toBe(1)
+  })
+
+  it("still runs without WebGL", async () => {
+    const w = world(false)
+    w.scene.setPlaying(true)
+    await w.run(1)
+    expect(w.scene.gpu).toBe(false)
+    expect(w.seen.length).toBeGreaterThan(0)
+    expect(w.seen[w.seen.length - 1].key).toMatch(/^rgb\(/)
+  })
+
+  it("stops for good when disposed", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    await w.run(0.5)
+    w.scene.dispose()
+    w.scene.wake()
+    expect(w.pending()).toBe(0)
+    expect(w.disposals()).toBe(1)
+  })
+
+  describe("the covers above a list", () => {
+    const PLACE = { x: 900, foot: 260, size: 180 }
+    /** the page's list is the queue, unless another is given */
+    const shelved = async (songs = queue, at = 0) => {
+      const w = world()
+      w.scene.setBoxes([])
+      w.scene.setShelfPlace(PLACE)
+      w.scene.setShelf({ length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! }, at)
+      await w.run(3)
+      return w
+    }
+    const front = (w: ReturnType<typeof world>) => w.last().sprites.reduce((a, b) => (b.z < a.z ? b : a))
+
+    it("stand on the ground at the page's own place", async () => {
+      const w = await shelved()
+      const s = front(w)
+      expect(s.x).toBeCloseTo(PLACE.x, 0)
+      expect(s.y + s.s / 2).toBeCloseTo(PLACE.foot, 0)
+      expect(s.s).toBeCloseTo(PLACE.size, -1)
+      expect(w.seen.at(-1)!.shelf.length).toBeGreaterThan(2)
+    })
+
+    it("walk into the song page without a jump", async () => {
+      const w = await shelved()
+      w.drawn.length = 0
+      w.scene.lift(true)
+      await w.run(3)
+      const fronts = w.drawn.map((f) => f.sprites.reduce((a, b) => (b.z < a.z ? b : a)))
+      const steps = fronts.slice(1).map((s, i) => Math.hypot(s.x - fronts[i].x, s.y - fronts[i].y) + Math.abs(s.s - fronts[i].s))
+      expect(Math.max(...steps)).toBeLessThan(40)
+      // never fewer covers than there were, and none that fade in
+      expect(Math.min(...w.drawn.map((f) => f.sprites.length))).toBeGreaterThanOrEqual(w.drawn[0].sprites.length)
+      expect(fronts.every((s) => s.a > 0.99)).toBe(true)
+      expect(fronts.at(-1)!.s).toBeGreaterThan(380)
+    })
+
+    it("stand above the title in the song page, however much room it takes", async () => {
+      const w = await shelved()
+      w.scene.lift(true)
+      await w.run(3)
+      const wide = front(w)
+      const foot = wide.y + wide.s / 2
+      w.scene.setTitleTop(foot + 50)
+      await w.run(2)
+      expect(front(w).y).toBeCloseTo(wide.y, 0)
+      w.scene.setTitleTop(foot - 60)
+      await w.run(2)
+      const low = front(w)
+      expect(low.y + low.s / 2).toBeLessThan(foot - 60)
+      expect(low.s).toBeCloseTo(wide.s, 0)
+      // no room left to move up: smaller, but whole
+      w.scene.setTitleTop(300)
+      await w.run(2)
+      const least = front(w)
+      expect(least.y + least.s / 2).toBeLessThan(300)
+      expect(least.y - least.s / 2).toBeGreaterThan(0)
+      expect(least.s).toBeLessThan(wide.s)
+    })
+
+    it("leave a wall where it is, in a low window and after the song page", async () => {
+      const w = world()
+      const view = () => (w.last().u.uView as number[]).map((v) => Math.round(v * 100) / 100 + 0)
+      await w.run(1)
+      expect(view()).toEqual([1, 0, 0])
+      w.scene.setTitleTop(300)
+      await w.run(1)
+      expect(view()).toEqual([1, 0, 0])
+      w.scene.lift(true)
+      await w.run(3)
+      expect(view()).not.toEqual([1, 0, 0])
+      w.scene.lift(false)
+      await w.run(3)
+      expect(view()).toEqual([1, 0, 0])
+    })
+
+    it("walk back to where they stood", async () => {
+      const w = await shelved()
+      w.scene.lift(true)
+      await w.run(3)
+      w.scene.lift(false)
+      await w.run(3)
+      expect(front(w).s).toBeCloseTo(PLACE.size, -1)
+      expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+    })
+
+    it("give way to the song that plays when it is not in the list", async () => {
+      const other = queue.slice(5).map((s) => ({ ...s, id: s.id + 1000 }))
+      const w = await shelved(other)
+      w.scene.lift(true)
+      await w.run(0.05)
+      // the current cover rises from the player, as from any other page
+      expect(w.last().sprites.some((s) => s.x < 200 && s.s < 80)).toBe(true)
+      await w.run(3)
+      expect(front(w).s).toBeGreaterThan(380)
+    })
+
+    describe("coming from a wall", () => {
+      const { boxes } = wallLayout(covers.length, 1440, 900, 190)
+      const wallOf = () => boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+      const AT = 7
+      const albums = { length: covers.length, id: (i: number) => -1 - i, cover: (i: number) => covers[i] }
+      const layer = async (w: ReturnType<typeof world>) => {
+        // resting on it loads its large picture
+        w.scene.setPointer({ x: 0, y: 0, overWall: true, hover: covers[AT].id, tilt: [0, 0] })
+        await w.run(0.4)
+        w.scene.setPointer({ x: 0, y: 0, overWall: false, hover: null, tilt: [0, 0] })
+        await w.run(0.2)
+      }
+      const open = (w: ReturnType<typeof world>) => {
+        w.scene.setBoxes([])
+        w.scene.setScroll(0)
+        w.scene.setShelfPlace(PLACE)
+        w.scene.setShelf(albums, AT)
+      }
+      /** the largest step between two frames, of the cover in front */
+      const strides = (w: ReturnType<typeof world>) => {
+        const fronts = w.drawn.filter((f) => f.sprites.length).map((f) => f.sprites.reduce((a, b) => (b.z < a.z ? b : a)))
+        return Math.max(...fronts.slice(1).map((s, i) => Math.hypot(s.x - fronts[i].x, s.y - fronts[i].y) + Math.abs(s.s - fronts[i].s)))
+      }
+
+      it("the opened cover flies from its place there, and is never gone", async () => {
+        const w = world()
+        await layer(w)
+        w.drawn.length = 0
+        open(w)
+        await w.run(0.02)
+        const start = front(w)
+        expect(Math.abs(start.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(20)
+        expect(Math.abs(start.y - boxes[AT].y - boxes[AT].size / 2)).toBeLessThan(20)
+        await w.run(3)
+        expect(w.drawn.every((f) => f.sprites.some((s) => s.a > 0.99))).toBe(true)
+        expect(strides(w)).toBeLessThan(60)
+        expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+        expect(front(w).s).toBeCloseTo(PLACE.size, -1)
+      })
+
+      it("goes back to its place when the wall returns", async () => {
+        const w = world()
+        await layer(w)
+        open(w)
+        await w.run(3)
+        w.drawn.length = 0
+        w.scene.setBoxes(wallOf())
+        w.scene.setShelf(null)
+        await w.run(3)
+        const last = w.drawn.filter((f) => f.sprites.length).at(-1)!.sprites.reduce((a, b) => (b.z < a.z ? b : a))
+        expect(Math.abs(last.x - boxes[AT].x - boxes[AT].size / 2)).toBeLessThan(6)
+        expect(Math.abs(last.s - boxes[AT].size)).toBeLessThan(6)
+        // then it is a cover of the wall again
+        expect(w.last().sprites).toEqual([])
+        expect(w.last().count).toBe(covers.length)
+      })
+
+      it("nothing flies with reduced motion", async () => {
+        const w = world()
+        w.scene.setReducedMotion(true)
+        await layer(w)
+        open(w)
+        await w.run(0.05)
+        expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+      })
+
+      it("an album whose song plays grows into the song page", async () => {
+        const w = world()
+        await layer(w)
+        open(w)
+        w.scene.setSong(queue, AT)
+        await w.run(3)
+        w.drawn.length = 0
+        w.scene.lift(true)
+        await w.run(3)
+        expect(strides(w)).toBeLessThan(40)
+        expect(front(w).s).toBeGreaterThan(380)
+      })
+    })
+
+    it("fade where they stand for a page without them, and come up there again: the camera does not travel", async () => {
+      const w = await shelved()
+      const stood = front(w)
+      for (const [ground, songs] of [["none", null], ["covers", queue]] as const) {
+        w.drawn.length = 0
+        w.scene.setGround(ground)
+        w.scene.setShelf(songs && { length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! })
+        await w.run(3)
+        // tilted as above a list for as long as anything of it is seen
+        expect(w.drawn.filter((f) => (f.u.uPlain as number) < 0.99 && f.u.uNP > 0).every((f) => f.u.uNP === 1)).toBe(true)
+        expect(w.drawn.some((f) => (f.u.uPlain as number) > 0.2 && (f.u.uPlain as number) < 0.8)).toBe(true)
+        const fronts = w.drawn.flatMap((f) => (f.sprites.length ? [f.sprites.reduce((a, b) => (b.z < a.z ? b : a))] : []))
+        expect(fronts.every((s) => Math.hypot(s.x - stood.x, s.y - stood.y) < 2)).toBe(true)
+        expect(w.last().u.uNP).toBe(ground === "none" ? 0 : 1)
+        expect(w.seen.at(-1)!.shore.a).toBeCloseTo(ground === "none" ? 0 : 1, 1)
+      }
+    })
+
+    it("have no land under them on a page without them", async () => {
+      const w = await shelved()
+      w.scene.setShelf(null)
+      await w.run(3)
+      expect(w.seen.at(-1)!.shore.a).toBeLessThan(0.01)
+    })
+
+    it("leave when a low window has no room for them, and come back with it", async () => {
+      const w = await shelved()
+      w.drawn.length = 0
+      w.scene.setShelfPlace({ ...PLACE, foot: -18, size: 0 })
+      await w.run(3)
+      expect(w.last().sprites).toEqual([])
+      const sizes = w.drawn.map((f) => (f.u.uView as number[])[0])
+      expect(Math.min(...sizes)).toBeGreaterThan(0.1)
+      w.scene.setShelfPlace(PLACE)
+      await w.run(3)
+      expect(front(w).s).toBeCloseTo(PLACE.size, -1)
+    })
+
+    it("stand still with the light show off", async () => {
+      const w = await shelved()
+      w.scene.setMode("off")
+      w.scene.turnShelf(2)
+      await w.run(0.05)
+      expect(front(w).x).toBeCloseTo(PLACE.x, 0)
+    })
+  })
+
+  describe("a wall of large covers", () => {
+    const layersOf = (f: RoomFrame) => Array.from({ length: f.count }, (_, i) => f.tiles[i * 8 + 5])
+    const wall = (w: ReturnType<typeof world>, size: number) =>
+      w.scene.setBoxes(covers.map((c, i) => ({ id: c.id, x: (i % 6) * (size + 20), y: Math.floor(i / 6) * (size + 20), size })))
+
+    it("is drawn from larger pictures once they are there", async () => {
+      const w = world()
+      wall(w, 200)
+      await w.run(3)
+      expect(w.sharpLayers.length).toBeGreaterThan(20)
+      expect(layersOf(w.last()).every((layer) => layer < 0)).toBe(true)
+      expect(new Set(layersOf(w.last())).size).toBe(w.last().count)
+    })
+
+    it("does not fetch them while it is scrolled", async () => {
+      const w = world()
+      wall(w, 200)
+      for (let y = 1; y < 60; y++) {
+        w.scene.setScroll(y)
+        await w.run(0.03)
+      }
+      expect(w.sharpLayers).toEqual([])
+      await w.run(1)
+      expect(w.sharpLayers.length).toBeGreaterThan(20)
+    })
+
+    it("keeps the small ones where they are enough", async () => {
+      const w = world()
+      wall(w, 120)
+      await w.run(2)
+      expect(w.sharpLayers).toEqual([])
+      expect(layersOf(w.last()).every((layer) => layer >= 0)).toBe(true)
+    })
+  })
+})

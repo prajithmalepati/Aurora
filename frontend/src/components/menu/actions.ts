@@ -1,0 +1,241 @@
+/* What the menu's entries do. */
+import { api } from "@/lib/api"
+import { errorMessage } from "@/lib/errorMessage"
+import { toast } from "@/lib/toast"
+import { emptyState, setPick } from "@/mix/model"
+import { showCovers } from "@/mix/showCovers"
+import { useMix } from "@/mix/store"
+import { useFilterStore } from "@/stores/filterStore"
+import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { usePlaylistStore } from "@/stores/playlistStore"
+import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
+import { useSongStore } from "@/stores/songStore"
+import { useTagStore } from "@/stores/tagStore"
+import type { ApiResponse, PlaylistDetail, Song } from "@/types"
+import { folderOf } from "./folderOf"
+import { closeMenu, useMenu } from "./store"
+import { byIds } from "./targets"
+import type { ItemId, Target } from "./types"
+
+type MusicTarget = Exclude<Target, { kind: "setting" }>
+
+const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+
+/** After a change: read again what is on screen, where it stands. */
+export async function refresh(): Promise<void> {
+  const playlists = usePlaylistStore.getState()
+  const open = playlists.activePlaylist?.id
+  await Promise.all([
+    useSongStore.getState().takeInNewSongs(),
+    useTagStore.getState().fetchTags(),
+    playlists.fetchPlaylists(),
+    // quietly: fetchPlaylistDetail would swap the list for placeholders
+    open === undefined
+      ? null
+      : api.get<ApiResponse<PlaylistDetail>>(`/playlists/${open}`).then(
+          (res) => {
+            if (usePlaylistStore.getState().activePlaylist?.id === open) {
+              usePlaylistStore.setState({ activePlaylist: res.data })
+            }
+          },
+          () => {},
+        ),
+  ])
+  useMenu.setState((s) => ({ revision: s.revision + 1 }))
+  if (useFilterStore.getState().query.trim()) void useFilterStore.getState().executeFilter()
+}
+
+async function playable(t: MusicTarget): Promise<Song[] | null> {
+  const list = (t.music.known ?? (await t.music.load())).filter(isPlayable)
+  if (list.length) return list
+  toast.error("No playable files")
+  return null
+}
+
+async function play(t: MusicTarget) {
+  if (t.kind === "queue") return usePlayerStore.getState().jumpTo(t.index)
+  if ((t.kind === "songs" || t.kind === "album") && t.play) return t.play()
+  const list = await playable(t)
+  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId)
+}
+
+async function playNext(t: MusicTarget) {
+  if (t.kind === "queue") {
+    const { queueIndex, reorderQueue } = usePlayerStore.getState()
+    reorderQueue(t.index, t.index < queueIndex ? queueIndex : queueIndex + 1)
+    return
+  }
+  const list = await playable(t)
+  if (!list) return
+  usePlayerStore.getState().playNext(list)
+  toast.success(list.length === 1 ? `"${list[0].title}" will play next` : `${list.length} songs queued next`)
+}
+
+async function addToQueue(t: MusicTarget) {
+  const list = await playable(t)
+  if (!list) return
+  usePlayerStore.getState().addToQueue(list)
+  toast.success(`${songs(list.length)} added to queue`)
+}
+
+const ADDING = 20
+
+/** Run `send` for every item, a few at a time; the number that failed. */
+async function each<T>(list: T[], send: (item: T) => Promise<unknown>): Promise<number> {
+  let failed = 0
+  for (let i = 0; i < list.length; i += ADDING) {
+    const results = await Promise.allSettled(list.slice(i, i + ADDING).map(send))
+    failed += results.filter((r) => r.status === "rejected").length
+  }
+  return failed
+}
+
+export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name: string }): Promise<void> {
+  const list = await t.music.load()
+  let added = 0
+  let reason = ""
+  // one after another: they stand in the playlist in this order
+  for (const song of list) {
+    try {
+      await api.post(`/playlists/${playlist.id}/songs`, { song_id: song.id })
+      added++
+    } catch (e) {
+      reason = errorMessage(e) ?? ""
+    }
+  }
+  if (added === list.length) toast.success(`${songs(added)} added to "${playlist.name}"`)
+  else if (added) toast.success(`${songs(added)} added to "${playlist.name}", ${list.length - added} not: ${reason}`)
+  else toast.error(`Failed to add to "${playlist.name}": ${reason || "no songs"}`)
+  if (t.kind === "songs") t.done?.()
+  await refresh()
+}
+
+export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
+  const id = await usePlaylistStore.getState().createPlaylist({ name })
+  await addToPlaylist(t, { id, name })
+}
+
+/** Give `list` the tag, or take it from them. Says which songs it now is on. */
+export async function setTag(list: Song[], name: string, on: boolean): Promise<Song[]> {
+  const change = list.filter((s) => s.tags.includes(name) !== on)
+  if (!change.length) return list
+  let tagId: number | undefined
+  if (!on) {
+    tagId = useTagStore.getState().tags.find((t) => t.name === name)?.id
+    if (tagId === undefined) return list
+  }
+  const failed = await each(change, (s) =>
+    on ? api.post(`/songs/${s.id}/tags`, { tag_names: [name] }) : api.delete(`/songs/${s.id}/tags/${tagId}`),
+  )
+  if (failed) toast.error(on ? "Failed to add tag" : "Failed to remove tag")
+  else toast.success(`Tag "${name}" ${on ? "added to" : "removed from"} ${songs(change.length)}`)
+  const now = await byIds(list.map((s) => s.id))
+  await refresh()
+  return now
+}
+
+export function goToArtist(name: string) {
+  const { change } = useMix.getState()
+  change((s) => setPick({ ...emptyState(), arrange: s.arrange }, `artist:${name.toLowerCase()}`, 1))
+  useMix.setState({ scroll: 0 })
+  showCovers()
+  useSongStore.getState().setView({ kind: "filter" })
+}
+
+function editInMix(t: Extract<Target, { kind: "smart" }>) {
+  const filter = useFilterStore.getState()
+  filter.setQuery(t.sp.query)
+  filter.setIsQuickTagView(false)
+  useSmartPlaylistStore.getState().beginEditing(t.sp)
+  filter.setTyping(true)
+  useSongStore.getState().setView({ kind: "filter" })
+}
+
+async function edit(t: MusicTarget) {
+  if (t.kind === "playlist") {
+    useMenu.setState({ visit: { editPlaylist: t.id } })
+    useSongStore.getState().setView({ kind: "playlist", playlistId: t.id })
+    return
+  }
+  const [song] = await t.music.load()
+  if (song) useMenu.setState({ dialog: { kind: "edit-song", song } })
+}
+
+async function remove(t: MusicTarget) {
+  if (t.kind === "playlist") useMenu.setState({ dialog: { kind: "delete-playlist", id: t.id, name: t.name } })
+  else if (t.kind === "smart") useMenu.setState({ dialog: { kind: "delete-smart", sp: t.sp } })
+  else if (t.kind === "tag") {
+    const tag = useTagStore.getState().tags.find((x) => x.name === t.name)
+    if (tag) useMenu.setState({ dialog: { kind: "delete-tag", id: tag.id, name: tag.name, count: tag.song_count } })
+  } else {
+    const list = await t.music.load()
+    const done = t.kind === "songs" ? t.done : undefined
+    useMenu.setState({ dialog: { kind: "delete-songs", songs: list, done } })
+  }
+}
+
+async function perform(id: ItemId, t: MusicTarget): Promise<void> {
+  switch (id) {
+    case "play":
+      return play(t)
+    case "next":
+      return playNext(t)
+    case "queue":
+      return addToQueue(t)
+    case "album":
+      if ("album" in t && t.album) {
+        useMenu.setState({ visit: { album: t.album } })
+        useSongStore.getState().setView({ kind: "albums" })
+      }
+      return
+    case "artist":
+      if (t.kind === "artist") goToArtist(t.name)
+      else if ("artist" in t && t.artist) goToArtist(t.artist)
+      return
+    case "folder": {
+      let folder = t.kind === "folder" ? t.path : null
+      if (!folder) {
+        const file = (await t.music.load())[0]?.file_path
+        folder = file ? folderOf(file) : null
+      }
+      if (folder) {
+        useMenu.setState({ visit: { folder } })
+        useSongStore.getState().setView({ kind: "folders" })
+      }
+      return
+    }
+    case "edit":
+      return edit(t)
+    case "editInMix":
+      if (t.kind === "smart") editInMix(t)
+      return
+    case "rename":
+      if (t.kind === "smart") {
+        useSmartPlaylistStore.getState().beginEditing(t.sp)
+        useMenu.setState({ dialog: { kind: "rename-smart" } })
+      }
+      return
+    case "trim":
+      if (t.kind === "songs") t.trim?.()
+      return
+    case "removeFromPlaylist":
+      if (t.kind === "songs") {
+        t.removeFromPlaylist?.(await t.music.load())
+        t.done?.()
+      }
+      return
+    case "removeFromQueue":
+      if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
+      return
+    case "delete":
+    case "deleteSongs":
+      return remove(t)
+  }
+}
+
+
+export function run(id: ItemId, t: Target): void {
+  closeMenu()
+  if (t.kind === "setting") return t.reset()
+  void perform(id, t).catch((e: unknown) => toast.error(errorMessage(e) ?? "That did not work"))
+}

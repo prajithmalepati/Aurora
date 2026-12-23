@@ -27,6 +27,31 @@ pub struct AppState {
     pub aurora_token: Option<String>,
 }
 
+/// Origins allowed when no token is configured: local dev servers and the
+/// Tauri webview.
+fn is_local_origin(origin: &axum::http::HeaderValue) -> bool {
+    let Ok(origin) = origin.to_str() else { return false };
+    let Ok(u) = url::Url::parse(origin) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    matches!(
+        (u.scheme(), host),
+        ("http", "localhost" | "127.0.0.1" | "tauri.localhost")
+            | ("https", "tauri.localhost")
+            | ("tauri", "localhost")
+    )
+}
+
+fn cors_layer(token_configured: bool) -> CorsLayer {
+    let layer = CorsLayer::very_permissive();
+    if token_configured {
+        layer
+    } else {
+        layer.allow_origin(tower_http::cors::AllowOrigin::predicate(|origin, _| {
+            is_local_origin(origin)
+        }))
+    }
+}
+
 /// Constant-time string comparison (matches Python `secrets.compare_digest`).
 /// XOR-accumulates bytes so timing does not leak which position mismatched.
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -97,6 +122,29 @@ async fn token_auth_middleware(
 
 use axum::extract::State;
 
+/// Without a token (web-dev mode) CORS only hides responses: a "simple"
+/// cross-site POST still reaches the handler. Refuse writes whose Origin is not
+/// local. Requests without an Origin (curl, scripts) pass.
+async fn local_write_guard(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::Method;
+    let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let foreign = request
+        .headers()
+        .get(axum::http::header::ORIGIN)
+        .is_some_and(|origin| !is_local_origin(origin));
+    if state.aurora_token.is_none() && !safe && foreign {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::FORBIDDEN,
+            "Forbidden",
+        ));
+    }
+    next.run(request).await
+}
+
 /// Build the axum Router with all API routes mounted.
 ///
 /// Shared by `main()` and the golden test harness.
@@ -107,6 +155,7 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             "/api/songs",
             axum::routing::get(routes::list_songs).post(routes::create_song),
         )
+        .route("/api/songs/by-ids", axum::routing::post(routes::songs_by_ids))
         .route(
             "/api/songs/{song_id}",
             axum::routing::get(routes::get_song)
@@ -122,6 +171,10 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             axum::routing::get(routes::stream_song),
         )
         .route(
+            "/api/songs/{song_id}/levels",
+            axum::routing::get(routes::song_levels),
+        )
+        .route(
             "/api/songs/{song_id}/bleed-thumb",
             axum::routing::get(routes::bleed_thumb),
         )
@@ -133,6 +186,9 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             "/api/tags",
             axum::routing::get(routes::list_tags).post(routes::create_tag),
         )
+        .route("/api/tags/tidy", axum::routing::get(routes::tidy_tags))
+        .route("/api/tags/remove", axum::routing::post(routes::remove_tags))
+        .route("/api/tags/restore", axum::routing::post(routes::restore_tags))
         .route(
             "/api/tags/{tag_id}",
             axum::routing::delete(routes::delete_tag),
@@ -227,6 +283,14 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             axum::routing::post(routes::scanner::scan_folder_endpoint),
         )
         .route(
+            "/api/scan/folders",
+            axum::routing::post(routes::scanner::count_song_folders),
+        )
+        .route(
+            "/api/folders/playlists",
+            axum::routing::post(routes::make_folder_playlists),
+        )
+        .route(
             "/api/scan/stream",
             axum::routing::post(routes::scanner::scan_folder_stream),
         )
@@ -238,7 +302,8 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         )
         .route(
             "/api/watch/{folder_id}",
-            axum::routing::delete(routes::watcher::remove_watched_folder),
+            axum::routing::delete(routes::watcher::remove_watched_folder)
+                .put(routes::watcher::move_watched_folder),
         )
         .route(
             "/api/watch/{folder_id}/scan",
@@ -248,6 +313,14 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         .route(
             "/api/addons",
             axum::routing::get(routes::addons::list_addons).post(routes::addons::add_addon),
+        )
+        .route(
+            "/api/addons/artwork",
+            axum::routing::get(routes::addons::addon_artwork),
+        )
+        .route(
+            "/api/songs/{song_id}/remote-stream",
+            axum::routing::get(routes::addons::song_remote_stream),
         )
         .route(
             "/api/addons/{addon_id}",
@@ -272,17 +345,27 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         .route(
             "/api/songs/{song_id}/resolve",
             axum::routing::get(routes::addons::resolve_stream),
-        );
+        )
+        .merge(routes::history::router())
+        .merge(routes::scrobble::router())
+        .merge(routes::lyrics::router())
+        .merge(routes::tag_io::router())
+        .merge(routes::facets::router())
+        .merge(routes::library::router());
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.
     //
     // CORS: Tauri WebView2 sends requests from tauri://localhost or
     // https://tauri.localhost — origins the browser considers opaque.
-    // Reflect any origin, which is fine because token auth protects
-    // all mutating endpoints.
+    // With a token configured any origin is reflected (the token protects
+    // the API). Without one (web-dev mode) only local origins are allowed.
     api_routes
-        .layer(CorsLayer::very_permissive())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            local_write_guard,
+        ))
+        .layer(cors_layer(state.aurora_token.is_some()))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             token_auth_middleware,

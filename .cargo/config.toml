@@ -1,0 +1,9 @@
+# A new release is taken once it is a week old: hacked ones are usually pulled
+# within days. Versions already in Cargo.lock stay. For a security fix:
+#   cargo update -p <name> --config 'resolver.incompatible-publish-age="allow"'
+# and name it in scripts/release-age.mjs.
+[registry]
+global-min-publish-age = "7 days"
+
+[resolver]
+incompatible-publish-age = "deny"

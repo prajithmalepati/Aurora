@@ -327,4 +327,37 @@ describe("playerStore queue persistence", () => {
     // Falls back to first song since currentSongId is invalid
     expect(usePlayerStore.getState().currentSong?.id).toBe(1)
   })
+
+  it("playNext persists updated queue to localStorage", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const songs = [makeSong(1), makeSong(2), makeSong(3)]
+
+    usePlayerStore.getState().playSong(songs[0], songs)
+    localStorageMock.setItem.mockClear()
+
+    usePlayerStore.getState().playNext(makeSong(4))
+
+    expect(localStorageMock.setItem).toHaveBeenCalledWith(
+      "aurora-queue-v1",
+      expect.any(String),
+    )
+
+    const saved = JSON.parse(store["aurora-queue-v1"])
+    // Song 4 should be inserted after current (index 0)
+    expect(saved.queueIds).toEqual([1, 4, 2, 3])
+  })
+
+  it("clearQueue persists trimmed queue to localStorage", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const songs = [makeSong(1), makeSong(2), makeSong(3)]
+
+    usePlayerStore.getState().playSong(songs[1], songs)
+    localStorageMock.setItem.mockClear()
+
+    usePlayerStore.getState().clearQueue()
+
+    const saved = JSON.parse(store["aurora-queue-v1"])
+    expect(saved.queueIds).toEqual([2])
+    expect(saved.currentSongId).toBe(2)
+  })
 })

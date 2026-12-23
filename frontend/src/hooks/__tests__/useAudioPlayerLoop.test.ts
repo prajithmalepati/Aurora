@@ -1,0 +1,334 @@
+/**
+ * Runs the real orchestrator hook against a clock-driven engine double: a
+ * minimal stand-in for React's hooks, the real stores, and fake timers.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const h = vi.hoisted(() => {
+  const storage = new Map<string, string>()
+  globalThis.localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, v),
+    removeItem: (k: string) => void storage.delete(k),
+    clear: () => storage.clear(),
+  } as Storage
+
+  type Effect = { deps?: unknown[]; cleanup?: void | (() => void) }
+  const hooks = { refs: [] as { current: unknown }[], effects: [] as Effect[], ref: 0, effect: 0 }
+  return { hooks, storage, engines: [] as unknown[], post: vi.fn() }
+})
+
+vi.mock("react", () => ({
+  useRef: (initial: unknown) => (h.hooks.refs[h.hooks.ref++] ??= { current: initial }),
+  useCallback: (fn: unknown) => fn,
+  useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+    const i = h.hooks.effect++
+    const prev = h.hooks.effects[i]
+    if (prev && deps && deps.every((d, n) => Object.is(d, prev.deps?.[n]))) return
+    if (prev?.cleanup) prev.cleanup()
+    h.hooks.effects[i] = { deps, cleanup: fn() }
+  },
+}))
+
+vi.mock("zustand", async () => {
+  const { createStore } = await import("zustand/vanilla")
+  return {
+    create: (init: never) => {
+      const store = createStore(init)
+      return Object.assign((select: (s: unknown) => unknown) => select(store.getState()), store)
+    },
+  }
+})
+
+vi.mock("@/lib/api", () => ({
+  api: { get: vi.fn(), post: h.post },
+  getAuroraToken: () => undefined,
+  getBaseUrl: () => "http://sidecar",
+  withToken: (url: string) => url,
+}))
+vi.mock("@/lib/toast", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
+vi.mock("@/stores/playlistStore", () => ({ usePlaylistStore: { getState: () => ({ playlists: [] }) } }))
+
+const DURATION = 60
+
+/** Behaves like the web engine: plays in real (fake) time, fires `end`, and
+ *  play() after the end starts over. */
+class Engine {
+  listeners = new Map<string, Set<(p?: unknown) => void>>()
+  volume = 1
+  loaded = false
+  playing = false
+  from = 0
+  since = 0
+  endTimer: ReturnType<typeof setTimeout> | null = null
+  emit(event: string, payload?: unknown) {
+    for (const fn of [...(this.listeners.get(event) ?? [])]) fn(payload)
+  }
+  on(event: string, fn: (p?: unknown) => void) {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set())
+    this.listeners.get(event)!.add(fn)
+  }
+  off(event: string, fn?: (p?: unknown) => void) {
+    if (fn) this.listeners.get(event)?.delete(fn)
+    else this.listeners.delete(event)
+  }
+  load() { this.loaded = true }
+  position() {
+    return this.playing ? Math.min(DURATION, this.from + (Date.now() - this.since) / 1000) : this.from
+  }
+  private halt() {
+    this.from = this.position()
+    this.playing = false
+    if (this.endTimer) clearTimeout(this.endTimer)
+  }
+  private run() {
+    this.since = Date.now()
+    this.playing = true
+    this.endTimer = setTimeout(() => {
+      this.halt()
+      this.emit("end")
+    }, (DURATION - this.from) * 1000)
+  }
+  play() {
+    if (this.playing) return
+    if (this.from >= DURATION) this.from = 0
+    this.run()
+    this.emit("play")
+  }
+  pause() {
+    if (!this.playing) return
+    this.halt()
+    this.emit("pause")
+  }
+  stop() { this.halt(); this.from = 0 }
+  unload() { this.halt(); this.loaded = false }
+  seek(seconds: number) {
+    const was = this.playing
+    this.halt()
+    this.from = seconds
+    if (was) this.run()
+  }
+  duration() { return DURATION }
+  setVolume(v: number) { this.volume = v }
+  getVolume() { return this.volume }
+  fade(_from: number, to: number) { this.volume = to }
+  isPlaying() { return this.playing }
+  isLoaded() { return this.loaded }
+  resetToStart() {}
+}
+
+vi.mock("@/lib/engines/howlerEngine", () => ({
+  createPlaybackEngine: () => {
+    const e = new Engine()
+    h.engines.push(e)
+    return e
+  },
+  unlockAudioOutput: () => {},
+}))
+
+const song = (extra: object = {}) => ({
+  id: 1, title: "T", artist: "A", album: null, duration: DURATION,
+  file_path: "/music/a.mp3", source: "local", tags: [], playlists: [], ...extra,
+}) as never
+
+async function setup(settings: object = {}) {
+  const { usePlayerStore } = await import("@/stores/playerStore")
+  const { useSettingsStore } = await import("@/stores/settingsStore")
+  const { useAudioPlayer: runAudioPlayerHook } = await import("@/hooks/useAudioPlayer")
+  useSettingsStore.setState({
+    crossfadeEnabled: false, crossfadeDuration: 5, crossfadeCurve: "linear",
+    continuePlayback: false, respectTrims: true, replaygainMode: "off", ...settings,
+  })
+  const render = () => {
+    h.hooks.ref = 0
+    h.hooks.effect = 0
+    runAudioPlayerHook()
+  }
+  render()
+  usePlayerStore.subscribe(() => queueMicrotask(render))
+  const player = () => usePlayerStore.getState()
+  /** Advance time in small steps so effects run as React would between ticks. */
+  const run = async (seconds: number) => {
+    for (let t = 0; t < seconds * 4; t++) await vi.advanceTimersByTimeAsync(250)
+  }
+  const sounding = () => (h.engines as Engine[]).filter((e) => e.isPlaying())
+  const posts = (id = 1) =>
+    h.post.mock.calls
+      .filter(([path]) => path === `/songs/${id}/played`)
+      .map(([, body]) => body as { started_at: number; listened_ms: number; span_s?: number })
+  /** One entry per listen, as the server keeps it: the most that was heard of it. */
+  const listens = (id = 1) => {
+    const rows = new Map<number, number>()
+    for (const p of posts(id)) rows.set(p.started_at, Math.max(rows.get(p.started_at) ?? 0, p.listened_ms))
+    return [...rows].map(([startedAt, ms]) => ({ startedAt, ms }))
+  }
+  /** Listens that reached half of `seconds`: what the server counts. */
+  const counted = (seconds = DURATION, id = 1) => listens(id).filter((l) => l.ms >= seconds * 500)
+  return { player, usePlayerStore, run, sounding, listens, counted, posts }
+}
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.useFakeTimers({ now: 1_800_000_000_000 })
+  vi.stubGlobal("window", globalThis)
+  vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {}, visibilityState: "visible" })
+  h.storage.clear()
+  h.hooks.refs.length = 0
+  h.hooks.effects.length = 0
+  h.engines.length = 0
+  h.post.mockReset().mockResolvedValue({})
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe("one song on repeat-all keeps looping", () => {
+  for (const [name, settings, extra, length] of [
+    ["crossfade off", {}, {}, DURATION],
+    ["crossfade on", { crossfadeEnabled: true }, {}, DURATION - 5],
+    ["trimmed", {}, { end_time_ms: 40_000 }, 40],
+    ["trimmed with crossfade", { crossfadeEnabled: true }, { end_time_ms: 40_000 }, 35],
+  ] as const) {
+    it(name, async () => {
+      const t = await setup(settings)
+      t.usePlayerStore.setState({ repeatMode: "all" })
+      t.player().playSong(song(extra), [song(extra)])
+      await t.run(length * 3 + 10)
+      expect(t.player().isPlaying).toBe(true)
+      expect(t.sounding()).toHaveLength(1)
+      expect(t.sounding()[0].position()).toBeLessThan(20)
+      // three whole loops and the start of a fourth
+      expect(t.counted(length)).toHaveLength(3)
+      expect(t.listens()).toHaveLength(4)
+    })
+  }
+})
+
+describe("replaying the last song after the queue ended", () => {
+  for (const [name, extra, replay] of [
+    ["picking it again", {}, "playSong"],
+    ["pressing play", {}, "togglePlay"],
+    ["picking a trimmed song again", { end_time_ms: 40_000 }, "playSong"],
+    ["pressing play on a trimmed song", { end_time_ms: 40_000 }, "togglePlay"],
+  ] as const) {
+    it(`records one new listen: ${name}`, async () => {
+      const t = await setup()
+      t.player().playSong(song(extra), [song(extra)])
+      await t.run(DURATION + 5)
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.listens()).toHaveLength(1)
+      // at three seconds, at the threshold, and with all that was heard
+      expect(t.posts()).toHaveLength(3)
+
+      if (replay === "playSong") t.player().playSong(song(extra), [song(extra)])
+      else t.player().togglePlay()
+      await t.run(10)
+      t.player().togglePlay()
+      await t.run(5)
+      t.player().togglePlay()
+      expect(t.listens()).toHaveLength(2)
+      expect(t.counted((extra as { end_time_ms?: number }).end_time_ms ? 40 : DURATION)).toHaveLength(1)
+      await t.run(DURATION + 5)
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.listens()).toHaveLength(2)
+      expect(t.counted((extra as { end_time_ms?: number }).end_time_ms ? 40 : DURATION)).toHaveLength(2)
+      const [first, second] = t.listens().map((l) => l.startedAt)
+      expect(second).toBeGreaterThan(first)
+    })
+  }
+
+  it("pausing and resuming mid-song records only one listen", async () => {
+    const t = await setup()
+    t.player().playSong(song(), [song()])
+    for (let i = 0; i < 4; i++) {
+      await t.run(12)
+      t.player().togglePlay()
+      await t.run(2)
+      t.player().togglePlay()
+      await t.run(0.25)
+    }
+    await t.run(DURATION)
+    expect(t.listens()).toHaveLength(1)
+  })
+})
+
+describe("what is written down", () => {
+  const two = () => [song(), song({ id: 2 })]
+
+  it("says nothing of a song left after two seconds", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(2)
+    t.player().next()
+    await t.run(1)
+    expect(t.posts()).toHaveLength(0)
+  })
+
+  it("writes a song that was only tried, with how much was heard", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(12)
+    t.player().next()
+    await t.run(1)
+    const sent = t.posts()
+    expect(sent).toHaveLength(2)
+    expect(sent[0].listened_ms).toBeLessThan(4000)
+    expect(sent[1].listened_ms).toBeGreaterThan(11_000)
+    expect(sent[1].started_at).toBe(sent[0].started_at)
+    expect(t.counted()).toHaveLength(0)
+  })
+
+  it("tells at once what was heard when paused", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(12)
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.listens()[0].ms).toBeGreaterThan(11_000)
+  })
+
+  it("keeps the two loops of a repeating song apart", async () => {
+    const t = await setup({ crossfadeEnabled: true })
+    t.usePlayerStore.setState({ repeatMode: "one" })
+    t.player().playSong(song(), [song()])
+    await t.run(DURATION)
+    const [first, second] = t.listens()
+    expect(first.ms).toBeGreaterThan(50_000)
+    expect(second.ms).toBeLessThan(10_000)
+  })
+})
+
+describe("a song that does not load", () => {
+  const failure = { code: 4, name: "x", message: "", format: "flac", bothFailed: true }
+  const fail = async (status: number) => {
+    const fetched = vi.fn().mockResolvedValue({ status })
+    vi.stubGlobal("fetch", fetched)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup()
+    const { toast } = await import("@/lib/toast")
+    vi.mocked(toast.error).mockClear()
+    t.player().playSong(song({ file_path: "/music/Album/a.flac" }), [song()])
+    await t.run(1)
+    ;(h.engines as Engine[])[0].emit("loaderror", failure)
+    await t.run(1)
+    return { toast, fetched }
+  }
+
+  it("names the folder of a file that is not there", async () => {
+    const { toast, fetched } = await fail(404)
+    expect(fetched).toHaveBeenCalledWith("http://sidecar/api/songs/1/stream", {
+      headers: { Range: "bytes=0-0" },
+    })
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to load "T" — the file is missing or cannot be opened in /music/Album',
+    )
+  })
+
+  it("gives the engine's reason for a file that is there", async () => {
+    const { toast } = await fail(206)
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to load "T" — FLAC is not supported by Aurora\'s audio engine yet',
+    )
+  })
+})

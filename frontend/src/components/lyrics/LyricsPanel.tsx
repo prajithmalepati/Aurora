@@ -1,0 +1,117 @@
+import { SidePanel } from "@/components/ui/SidePanel"
+import { useRef } from "react"
+import { MicVocal } from "lucide-react"
+import { activeLineIndex } from "@/lib/lyrics"
+import { usePlayerStore } from "@/stores/playerStore"
+import { LyricsOffer } from "./LyricsOffer"
+import { useFollow } from "./useFollow"
+import { useSongLyrics } from "./useSongLyrics"
+import type { Lyrics } from "@/types/lyrics"
+
+const SOURCE_LABEL: Record<string, string> = {
+  lrc_file: ".lrc file",
+  embedded: "Embedded tag",
+  lrclib: "LRCLIB",
+}
+
+function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+  // Re-renders only when the active line changes, not on every seek tick.
+  const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
+  const box = useRef<HTMLDivElement>(null)
+  const { release, scrolledByHand } = useFollow(box, active, lines, 0.5)
+
+  return (
+    <div ref={box} className="relative flex-1 min-h-0 overflow-y-auto" {...scrolledByHand}>
+      <div className="px-3 py-[40vh] flex flex-col gap-0.5">
+        {lines.map((l, i) => (
+          <button
+            key={i}
+            onClick={() => {
+              release()
+              seekTo(l.t_ms / 1000)
+            }}
+            aria-current={i === active ? "true" : undefined}
+            className={`text-left px-3 py-1.5 rounded-md text-[15px] leading-snug border-l-2 transition-colors duration-150 hover:bg-[var(--fill-soft)] ${
+              i === active
+                ? "font-[620] text-[var(--text)] border-[var(--night-lit)]"
+                : "text-[var(--text-3)] border-transparent hover:text-[var(--text-2)]"
+            }`}
+          >
+            {l.line || "\u00a0"}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function EmptyState({ children }: { children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-3 px-5">
+      <MicVocal className="h-8 w-8 text-[var(--text-3)]" />
+      <p className="text-[15px] text-[var(--text-3)]">
+        No lyrics found for this song
+      </p>
+      <p className="text-[13px] text-[var(--text-3)] text-center">
+        Aurora reads a .lrc file beside the song, then lyrics embedded in its tags
+      </p>
+      {children}
+    </div>
+  )
+}
+
+interface LyricsPanelProps {
+  open: boolean
+  onClose: () => void
+  seekTo: (seconds: number) => void
+}
+
+export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
+  const songId = usePlayerStore((s) => s.currentSong?.id)
+  const title = usePlayerStore((s) => s.currentSong?.title)
+  const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
+  const lines = lyrics?.synced ?? []
+  const offer = <LyricsOffer lyrics={lyrics} online={online} looking={looking} />
+
+  return (
+    <SidePanel
+      open={open}
+      onClose={onClose}
+      label="Lyrics"
+      closeLabel="Close lyrics panel"
+      head={
+        <>
+          <MicVocal className="h-4 w-4 flex-shrink-0 text-[var(--text-2)]" strokeWidth={1.5} />
+          <h2 className="sec-title text-[var(--text)]">Lyrics</h2>
+          {title && <span className="text-[13px] text-[var(--text-3)] truncate">{title}</span>}
+          {lyrics?.source && (
+            <span className="text-[13px] text-[var(--text-3)] flex-shrink-0">· {SOURCE_LABEL[lyrics.source]}</span>
+          )}
+        </>
+      }
+    >
+      {lines.length > 0 ? (
+        <SyncedLyrics lines={lines} seekTo={seekTo} />
+      ) : (
+        <>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {songId === undefined ? (
+              <EmptyState />
+            ) : !loaded ? (
+              <p className="text-[15px] text-[var(--text-3)] text-center py-20">Looking for lyrics</p>
+            ) : !lyrics ? (
+              <p className="text-[15px] text-[var(--text-3)] text-center py-20">Could not load lyrics</p>
+            ) : lyrics.plain ? (
+              <pre className="px-5 py-5 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-[var(--text-2)]">
+                {lyrics.plain}
+              </pre>
+            ) : (
+              <EmptyState>{offer}</EmptyState>
+            )}
+          </div>
+          {lyrics?.plain && <div className="border-t border-[var(--hair)] px-5 py-3">{offer}</div>}
+        </>
+      )}
+    </SidePanel>
+  )
+}

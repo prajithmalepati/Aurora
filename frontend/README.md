@@ -71,3 +71,14 @@ export default defineConfig([
   },
 ])
 ```
+
+## Browser playback checks
+
+`npm run test:e2e` drives the real audio orchestrator in headless Chromium (muted) and checks gapless handoff at crossfade 0, 3 and 5 seconds, repeat-one loops (including a trimmed playlist entry), and that skipping out of a loop leaves exactly one sound playing. `e2e/run.sh` makes the tones it needs with ffmpeg, starts a server on scratch data and the dev window, and stops both at the end:
+
+```sh
+cargo build -p aurora_server                        # in rust/
+e2e/run.sh ../rust/target/debug/aurora_server       # in frontend/
+```
+
+Pass scenario names (`gapless-0`, `repeat-one-3`, …) to run a subset.

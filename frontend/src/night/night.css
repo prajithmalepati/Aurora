@@ -1,0 +1,742 @@
+/* The night field's own parts: the canvas, the floating player bar and Now Playing. Numbers are the prototype's. */
+:root {
+  --night-key: rgb(120 150 255);
+  --night-lit: color-mix(in oklab, var(--night-key) 42%, white);
+  --night-t2: #d2d4dc;
+  /* the land under a list; the scene tints it by its sky (palette.ts landOf) */
+  --night-land: rgb(10 15 21);
+}
+.night-gl {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  pointer-events: none;
+}
+/* no 3D graphics: the canvas stays blank and is the plain ground */
+.night-gl[data-flat] {
+  background: #050609;
+}
+/* what is behind Now Playing gives way to the scene: it sinks a little, as the ground comes up */
+.night-behind {
+  transition: opacity 0.26s ease 0.2s, transform 0.5s cubic-bezier(0.23, 1, 0.32, 1) 0.14s;
+}
+[data-night-now] .night-behind {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(26px);
+  transition:
+    opacity 0.2s ease,
+    transform 0.3s ease-in,
+    visibility 0s 0.3s;
+}
+
+/* ---------- the player ---------- */
+/* a pane of glass that floats over the pages: only the bar itself takes the pointer */
+.night-float {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  min-width: 0;
+  pointer-events: none;
+}
+.night-dock > * {
+  pointer-events: auto;
+}
+/* the pages keep their layers to themselves: queue over page, player over queue */
+.night-main,
+.night-sidebar {
+  position: relative;
+  z-index: 10;
+}
+/* a list ends where the glass begins, so that its rows go under it. No soft mask here: Firefox draws one again on every
+   step of a scroll, and one frame in six comes too late */
+.night-main {
+  height: calc(100vh - var(--night-dock, 108px) + 8px);
+  padding-bottom: 20px;
+  scroll-padding-bottom: 12px;
+  container: page / inline-size;
+}
+.night-sidebar {
+  height: calc(100vh - var(--night-dock, 108px));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+.night-dock {
+  padding: 8px 20px 20px;
+}
+.night-bar {
+  position: relative;
+  width: min(1560px, 100%);
+  height: 80px;
+  margin: 0 auto;
+  padding: 0 22px 0 15px;
+  border-radius: 40px;
+  display: grid;
+  grid-template-columns: minmax(170px, 270px) auto minmax(180px, 1fr) auto;
+  grid-template-areas: "who tp sk side";
+  align-items: center;
+  column-gap: 26px;
+  font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  color: #f5f5f7;
+}
+.night-bar[data-flat] {
+  background: rgb(28 31 40 / 0.86);
+  backdrop-filter: blur(26px) saturate(1.5);
+}
+.night-bar[data-idle] {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 19px 0 32px;
+}
+.night-idle {
+  color: var(--night-t2);
+}
+.night-idle small {
+  display: none;
+}
+.night-shuffle-all {
+  height: 42px;
+  padding: 0 19px;
+  border-radius: 21px;
+  background: rgb(255 255 255 / 0.09);
+  font-weight: 600;
+}
+.night-who {
+  grid-area: who;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  min-height: 56px;
+}
+.night-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 24px;
+}
+.night-mini {
+  width: 48px;
+  height: 48px;
+  margin-left: 2px;
+  flex: none;
+  overflow: hidden;
+  transition: transform 0.14s ease-out, opacity 0.12s;
+  /* Chromium on a GPU paints a path()-clipped box a second time, a few pixels off, into the bar:
+     a layer of its own stops it */
+  will-change: transform;
+}
+.night-open:active + .night-mini {
+  transform: scale(0.95);
+}
+[data-night-flying] .night-mini {
+  opacity: 0;
+}
+.night-mini img,
+.night-mini .night-sleeve,
+.night-queued img,
+.night-queued .night-sleeve {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+}
+.night-mini .night-sleeve {
+  font-size: 22px;
+}
+.night-tx {
+  min-width: 0;
+  transition: opacity 0.2s;
+}
+[data-night-now] .night-tx {
+  opacity: 0;
+}
+.night-tx em,
+.night-tx b,
+.night-nx em,
+.night-nx b,
+.night-quality,
+.night-fade span {
+  display: block;
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.night-tx b,
+.night-nx b {
+  font-weight: 640;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  min-width: 0;
+}
+.night-tx em,
+.night-nx em {
+  color: var(--night-t2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.night-quality,
+.night-fade {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #a4a8b4;
+}
+.night-fade {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-fade svg,
+.night-fade i {
+  color: var(--night-lit);
+  font-style: normal;
+}
+.night-nx {
+  position: absolute;
+  left: 18px;
+  right: 0;
+  pointer-events: none;
+  animation: night-in 0.2s 0.2s ease backwards;
+}
+
+.night-tp {
+  grid-area: tp;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-side {
+  grid-area: side;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.night-ib,
+.night-pp {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  transition:
+    transform 0.12s ease-out,
+    background-color 0.15s ease;
+}
+.night-ib {
+  width: 36px;
+  height: 36px;
+}
+.night-pp {
+  width: 50px;
+  height: 50px;
+  margin: 0 4px;
+  background: #fff;
+  color: #0a0b10;
+}
+.night-ib:active,
+.night-pp:active,
+.night-back:active,
+.night-shuffle-all:active {
+  transform: scale(0.965);
+}
+.night-ib[aria-expanded="true"] {
+  color: var(--night-lit);
+  background: rgb(255 255 255 / 0.12);
+}
+.night-ib:disabled,
+.night-pp:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.night-toggle {
+  color: #b9bcc6;
+}
+.night-toggle[data-on] {
+  color: var(--night-lit);
+}
+/* a dot under shuffle and repeat when on, so that colour is not the only sign */
+.night-toggle[data-on]::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.night-sk {
+  grid-area: sk;
+}
+.night-sleep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--night-lit);
+}
+.night-vol {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.night-vol input {
+  appearance: none;
+  width: 92px;
+  height: 40px;
+  --p: 0%;
+  background: linear-gradient(90deg, #fff var(--p), rgb(255 255 255 / 0.28) var(--p)) center / 100% 4px no-repeat;
+  cursor: pointer;
+}
+.night-vol input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+  transform: scale(0.72);
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.night-vol input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
+  transform: scale(0.72);
+}
+.night-percent {
+  display: none;
+  width: 40px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--night-t2);
+}
+
+/* ---------- Now Playing ---------- */
+.night-now {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  visibility: hidden;
+  font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  color: #f5f5f7;
+}
+[data-night-now] .night-now {
+  visibility: visible;
+}
+.night-now button {
+  pointer-events: auto;
+}
+.night-back {
+  position: absolute;
+  left: 24px;
+  top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px 0 13px;
+  border-radius: 21px;
+  font-weight: 600;
+  /* its glass stands on the brightest part of the sky */
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    transform 0.12s ease-out;
+}
+[data-night-now] .night-back {
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+.night-title {
+  position: absolute;
+  left: 32px;
+  right: 32px;
+  bottom: 124px;
+  text-align: center;
+  translate: calc(var(--aside, 0) * -20vw) 0;
+  /* ends before the lyrics begin, at 53vw */
+  padding-inline: calc(var(--aside, 0) * 27vw);
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 0.15s ease,
+    transform 0.25s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-night-now] .night-title {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.3s ease 0.22s,
+    transform 0.45s cubic-bezier(0.23, 1, 0.32, 1) 0.22s;
+  animation: night-in 0.32s 0.06s cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+.night-title h2 {
+  font-size: clamp(34px, 6.2vh, 58px);
+  line-height: 1.12;
+  font-weight: 680;
+  letter-spacing: -0.034em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.night-title h2[data-size="l"] {
+  font-size: clamp(30px, 5vh, 46px);
+}
+.night-title h2[data-size="xl"] {
+  font-size: clamp(26px, 3.8vh, 34px);
+}
+.night-title p {
+  margin-top: 4px;
+  font-size: 16px;
+  color: var(--night-t2);
+}
+.night-queued {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 12px;
+}
+.night-queued[hidden] {
+  display: none;
+}
+.night-caption {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 220px;
+  font-size: 13px;
+  color: #b9bcc6;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.night-now .night-queued[data-current] {
+  pointer-events: none;
+}
+.night-queued .night-sleeve {
+  font-size: clamp(22px, 8vh, 90px);
+}
+.night-queued b {
+  display: block;
+  color: #f5f5f7;
+  font-weight: 640;
+}
+.night-queued:focus-visible > .night-caption {
+  opacity: 1;
+}
+.night-queued img,
+.night-queued > .night-sleeve {
+  border-radius: 12px;
+}
+/* the covers' corners are continuous where the browser can draw it (shape.ts names the curve) */
+@supports (corner-shape: squircle) {
+  .night-queued,
+  .night-queued img,
+  .night-queued > .night-sleeve {
+    corner-shape: var(--corner-shape, round);
+    border-radius: calc(12px * var(--corner-reach, 1));
+  }
+}
+/* no 3D graphics: plain covers. The ground is the canvas's, so that the player bar is not covered */
+.night-now[data-flat] .night-back {
+  background: rgb(40 43 52 / 0.72);
+}
+/* the app's focus ring is a shadow; here it is an outline in the colour of the light, as the prototype's is */
+.night-bar button:focus-visible,
+.night-bar input[aria-label="Volume"]:focus-visible,
+.night-now button:focus-visible {
+  outline: 2px solid var(--night-lit);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
+@keyframes night-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (hover: hover) {
+  .night-ib:hover {
+    background: rgb(255 255 255 / 0.12);
+  }
+  .night-shuffle-all:hover {
+    background: rgb(255 255 255 / 0.15);
+  }
+  .night-vol input:hover::-webkit-slider-thumb {
+    transform: none;
+  }
+  .night-vol input:hover::-moz-range-thumb {
+    transform: none;
+  }
+  .night-queued:hover > .night-caption {
+    opacity: 1;
+  }
+}
+@media (min-width: 1500px) {
+  .night-percent {
+    display: inline;
+  }
+}
+/* the quality line shows only where there is room for it */
+@media (max-width: 1179px) {
+  .night-quality {
+    display: none;
+  }
+}
+@media (max-width: 1099px) {
+  .night-bar {
+    grid-template-columns: minmax(150px, 200px) auto minmax(160px, 1fr) auto;
+    column-gap: 16px;
+  }
+  .night-vol input {
+    display: none;
+  }
+}
+@media (max-width: 859px) {
+  .night-bar {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "who tp side"
+      "sk sk sk";
+    padding: 10px 20px 2px;
+    border-radius: 34px;
+  }
+}
+@media (max-width: 639px) {
+  .night-dock {
+    padding: 6px 8px 8px;
+  }
+  .night-bar {
+    grid-template-columns: auto auto;
+    grid-template-areas:
+      "who who"
+      "sk sk"
+      "tp side";
+    justify-content: space-between;
+    row-gap: 2px;
+    padding: 10px 14px;
+    border-radius: 24px;
+  }
+  .night-vol {
+    display: none;
+  }
+  .night-tp {
+    gap: 0;
+  }
+  .night-pp {
+    width: 44px;
+    height: 44px;
+    margin: 0 2px;
+  }
+  .night-bar[data-idle] {
+    padding: 8px 18px;
+    min-height: 56px;
+  }
+  .night-idle small {
+    display: block;
+    font-size: 12px;
+    color: #a4a8b4;
+  }
+  .night-shuffle-all {
+    display: none;
+  }
+  .night-title {
+    bottom: 200px;
+    left: 16px;
+    right: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .night-behind,
+  .night-back,
+  .night-title,
+  .night-tx,
+  .night-ib,
+  .night-pp {
+    transition: none !important;
+    animation: none !important;
+  }
+  .night-nx {
+    animation: none;
+  }
+}
+/* ---------- surfaces ---------- */
+/* Only what lies over something else has one: solid, a step lighter than the land, and lit on the one edge that faces
+   the sky, in the colour the sky has over that part of the window. */
+:root {
+  --sky-0: rgb(57 210 150);
+  --sky-1: rgb(57 190 175);
+  --sky-2: rgb(95 130 225);
+  --sky-3: rgb(160 100 230);
+  --sky-4: rgb(65 200 180);
+  --sky-line: linear-gradient(90deg, var(--sky-0), var(--sky-1), var(--sky-2), var(--sky-3), var(--sky-4));
+}
+.side-panel,
+.dialog,
+.menu,
+.mix-panel,
+[data-sonner-toast] {
+  --edge: var(--sky-2);
+  background:
+    linear-gradient(color-mix(in oklab, var(--edge) 9%, transparent), transparent) top / 100% 72px no-repeat,
+    var(--panel) !important;
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--edge) 55%, transparent),
+    0 24px 64px rgb(0 0 0 / 0.55) !important;
+  border: 0 !important;
+}
+.side-panel,
+[data-sonner-toast] {
+  --edge: var(--sky-3);
+}
+[data-slot="dialog-overlay"] {
+  background: rgb(4 5 9 / 0.6) !important;
+}
+/* the queue lies beside the page, over the sky */
+.side-well {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: var(--night-dock, 108px);
+  width: 440px;
+  max-width: 100%;
+  z-index: 19;
+  overflow: hidden;
+  pointer-events: none;
+}
+.side-panel {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  bottom: 6px;
+  width: min(384px, 100% - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px;
+  pointer-events: auto;
+  /* out: up from behind the player, and down again */
+  transform: translateY(calc(100% + 8px));
+  transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1);
+}
+.side-panel[data-open] {
+  transform: none;
+  transition: transform 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.side-panel[data-swapped] > * {
+  animation: panel-swap 0.15s ease-out;
+}
+@keyframes panel-swap { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .side-panel, .side-panel[data-open] { transition: none; }
+  .side-panel[data-swapped] > * { animation: none; }
+}
+
+/* ---------- lists on the night ---------- */
+.song-list { container-type: inline-size; }
+.song-row > td:first-child { border-radius: 12px 0 0 12px; }
+.song-row > td:last-child { border-radius: 0 12px 12px 0; }
+.song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }
+
+/* rows end cleanly under the column headings once these stick */
+.song-head:first-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -16px;
+  width: calc(100cqw + 32px);
+  z-index: -1;
+  background: var(--night-land);
+  /* no hard corner beside the side bar where the sky is behind it */
+  mask-image: linear-gradient(90deg, transparent, #000 16px);
+  opacity: 0;
+  pointer-events: none;
+}
+[data-stuck] .song-head:first-child::before { opacity: 1; }
+
+[data-first-start] .night-sidebar, [data-first-start] .night-float { display: none; }
+[data-first-start] .night-main { grid-column: 1 / -1; height: 100vh; padding: 0; }
+/* the sleeve in the middle stands where the current cover of the song page does */
+.first-start { position: fixed; inset: 0; --s: min(43vh, 32vw); --foot: min(50vh + 14.4vw, 100vh - 216px); }
+.first-under { position: absolute; left: 24px; right: 24px; top: var(--foot); text-align: center; }
+.first-name { position: absolute; left: 24px; top: 24px; font-size: 20px; line-height: 1.4; font-weight: 680; letter-spacing: -0.02em; }
+.first-sleeve {
+  position: absolute; left: calc(50vw - var(--s) / 2); top: calc(var(--foot) - var(--s)); width: var(--s); height: var(--s);
+  border-radius: calc(var(--s) * 0.08); display: grid; justify-items: center; align-content: end; padding-bottom: calc(var(--s) * 0.135);
+  font-size: 15px; color: #d2d4dc; text-align: center;
+}
+.first-sleeve b { font-size: clamp(16px, 2.3vh, 21px); line-height: 1.4; font-weight: 660; letter-spacing: -0.015em; color: #fff; }
+/* the round window of the sleeve: the light goes on in it */
+.first-window {
+  position: absolute; left: 32%; top: 32%; width: 36%; height: 36%; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: radial-gradient(circle at 50% 120%, color-mix(in oklab, var(--sky-0) 46%, transparent), transparent 72%);
+  transition: background-color 0.2s, scale 0.35s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.first-window svg { width: 34%; height: 34%; transition: scale 0.35s cubic-bezier(0.23, 1, 0.32, 1); }
+.first-sleeve:hover .first-window, [data-over] .first-window { background-color: color-mix(in oklab, var(--sky-0) 26%, transparent); }
+.first-sleeve:hover .first-window svg, [data-over] .first-window svg { scale: 1.14; }
+.first-sleeve:active .first-window { scale: 0.96; }
+.first-sleeve:focus-visible { outline-offset: 6px; }
+[data-over] .first-sleeve { outline: 2px solid var(--sky-0); outline-offset: 6px; }
+.first-note { margin-top: 26px; font-size: 15px; }
+.first-more { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 28px; }
+.first-more button { padding: 6px 2px; font-size: 13px; color: var(--text-2); }
+.first-more button:hover { color: #fff; }
+.first-found { margin-top: 18px; animation: night-in 0.3s cubic-bezier(0.23, 1, 0.32, 1); }
+.first-found h2 { font-size: clamp(26px, 4.6vh, 42px); line-height: 1.15; font-weight: 680; letter-spacing: -0.034em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.first-found p { margin-top: 2px; font-size: 16px; color: var(--night-t2); }
+.first-work { position: absolute; left: 50%; translate: -50% 0; bottom: 26px; width: min(420px, 100vw - 48px); display: grid; justify-items: center; gap: 9px; font-size: 14px; color: var(--night-t2); font-variant-numeric: tabular-nums; }
+.first-work > div { display: flex; gap: 6px; min-height: 34px; }
+.first-line { width: 100%; height: 3px; border-radius: 2px; overflow: hidden; background: rgb(255 255 255 / 0.16); }
+.first-line i { display: block; height: 100%; border-radius: 2px; background: var(--sky-line); transform-origin: 0 0; transition: transform 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .first-window, .first-window svg, .first-line i { transition: none; }
+  .first-found { animation: none; }
+}
+
+.sky-lyrics {
+  position: absolute; left: 53vw; right: 5vw; top: 72px; bottom: 112px; display: flex; flex-direction: column;
+  opacity: clamp(0, (var(--aside, 0) - 0.4) * 2, 1);
+  transform: translateX(calc((1 - var(--aside, 0)) * 9vw));
+}
+.sky-page { position: relative; flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent); }
+.sky-lines { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.sky-lines > div { padding: 40vh 4px 52vh; }
+.sky-lines button, .sky-words > p {
+  display: block; width: 100%; padding: 9px 0; text-align: left; white-space: pre-line; cursor: pointer;
+  font-size: clamp(24px, 3.9vh, 38px); line-height: 1.22; font-weight: 660; letter-spacing: -0.022em; text-wrap: balance;
+  color: rgb(245 245 247 / 0.42); transition: color 0.35s ease;
+}
+.sky-words { height: 100%; display: grid; align-content: center; justify-items: start; }
+.sky-words[data-words] { pointer-events: auto; overflow-y: auto; display: block; padding: 24vh 0; overscroll-behavior: contain; scrollbar-width: none; outline: 0; }
+.sky-words > p { color: rgb(245 245 247 / 0.66); cursor: default; animation: words-in 0.3s 0.25s backwards; }
+.sky-words[data-words] > p { font-size: clamp(20px, 2.9vh, 28px); line-height: 1.5; font-weight: 560; letter-spacing: -0.012em; color: rgb(245 245 247 / 0.86); }
+@keyframes words-in { from { opacity: 0; } }
+.sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.5); }
+.sky-lines button[aria-current] { color: #fff; }
+.sky-lines button:hover, .sky-lines button:focus-visible { color: rgb(245 245 247 / 0.88); }
+.lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
+.sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

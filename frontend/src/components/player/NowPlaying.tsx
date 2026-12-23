@@ -1,0 +1,159 @@
+/* Now Playing, laid over the stage: the covers are drawn by the scene; this holds the title, the way back and the
+   places where the queue's covers can be pressed. */
+import { useEffect, useRef } from "react"
+import { ChevronDown } from "lucide-react"
+import { displayArtist } from "@/lib/displayArtist"
+import { SkyLyrics } from "@/components/player/SkyLyrics"
+import { stage } from "@/night/appStage"
+import { Cover } from "@/night/Cover"
+import type { SceneFrame } from "@/night/scene"
+import { useTop } from "@/night/useTop"
+import { useStage } from "@/night/stage"
+import { menuProps } from "@/components/menu/menuProps"
+import { MoreButton } from "@/components/menu/MoreButton"
+import { artistTarget, queueTarget } from "@/components/menu/targets"
+import { usePlayerStore } from "@/stores/playerStore"
+import { useSongStore } from "@/stores/songStore"
+import type { Song } from "@/types"
+
+/** queue places around the current one that the scene can stand up */
+const BEHIND = 2
+const AHEAD = 5
+
+/** Move each button to where the scene drew its cover. Styles only: this runs with every frame. The current cover
+ *  has its button only where it has to be shown as a plain picture. */
+function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, current: number, flat: boolean) {
+  for (const [index, button] of buttons) {
+    // a short queue on repeat stands a song more than once: the button goes on the nearest
+    const spot = frame.queue.filter((q) => q.index === index).sort((a, b) => a.away - b.away)[0]
+    const hidden = !spot || spot.alpha < 0.5 || (index === current && !flat)
+    if (button.hidden !== hidden) button.hidden = hidden
+    if (hidden || !spot) continue
+    button.style.zIndex = String(10 - Math.round(spot.away))
+    const at = `translate(${(spot.x - spot.size / 2).toFixed(1)}px, ${(spot.y - spot.size / 2).toFixed(1)}px)`
+    if (button.style.transform === at) continue
+    button.style.transform = at
+    button.style.width = button.style.height = `${spot.size}px`
+  }
+}
+
+/** The covers of the queue, each a button that plays it. */
+function QueueCovers({ flat }: { flat: boolean }) {
+  const queue = usePlayerStore((s) => s.queue)
+  const index = usePlayerStore((s) => s.queueIndex)
+  // repeat-all: the queue has no ends, so neither do the standing covers
+  const loop = usePlayerStore((s) => s.repeatMode === "all" && s.queue.length > 1)
+  const jumpTo = usePlayerStore((s) => s.jumpTo)
+  const buttons = useRef(new Map<number, HTMLButtonElement>())
+  const frame = useRef<SceneFrame | null>(null)
+
+  useEffect(
+    () =>
+      stage.onFrame((next) => {
+        frame.current = next
+        place(buttons.current, next, usePlayerStore.getState().queueIndex, useStage.getState().flat)
+      }),
+    [],
+  )
+  // new buttons take their places without waiting for the scene to move
+  useEffect(() => {
+    if (frame.current) place(buttons.current, frame.current, index, flat)
+  }, [queue, index, flat, loop])
+
+  // one button for each place in the queue, however often a short queue goes round
+  const places = new Set<number>()
+  for (let d = 0; d <= AHEAD; d++) {
+    for (const at of d && d <= BEHIND ? [index + d, index - d] : [index + d]) {
+      if (loop) places.add(((at % queue.length) + queue.length) % queue.length)
+      else if (at >= 0 && at < queue.length) places.add(at)
+    }
+  }
+  return [...places].sort((a, b) => a - b).map((at) => {
+    const song = queue[at]
+    return (
+      <button
+        key={at}
+        ref={(element) => {
+          if (element) buttons.current.set(at, element)
+          return () => void buttons.current.delete(at)
+        }}
+        className="night-queued"
+        hidden
+        data-current={at === index || undefined}
+        aria-hidden={at === index || undefined}
+        tabIndex={at === index ? -1 : undefined}
+        onClick={() => jumpTo(at)}
+        {...menuProps(() => queueTarget(song, at, at === index))}
+        aria-label={`Play ${song.title} by ${displayArtist(song)}`}
+      >
+        {flat && <Cover song={song} large />}
+        {at !== index && (
+          <span className="night-caption">
+            <b>{song.title}</b>
+            {displayArtist(song)}
+          </span>
+        )}
+      </button>
+    )
+  })
+}
+
+const standAbove = (top: number) => stage.setTitleTop(top)
+
+function Title({ song }: { song: Song }) {
+  const words = useRef<HTMLDivElement>(null)
+  useTop(words, standAbove)
+  const album = song.album && song.album !== song.title ? song.album : null
+  const size = song.title.length > 34 ? "xl" : song.title.length > 20 ? "l" : undefined
+  const target = () => queueTarget(song, usePlayerStore.getState().queueIndex, true)
+  return (
+    <div className="night-title has-more" ref={words} {...menuProps(target)}>
+      <h2 data-size={size}>{song.title || "Untitled"}</h2>
+      <p className="relative">
+        <span {...menuProps(() => artistTarget(song.artist))}>{displayArtist(song)}</span>
+        {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
+        <MoreButton target={target} label={`More for ${song.title}`} className="!absolute -top-0.5 left-full ml-1" />
+      </p>
+    </div>
+  )
+}
+
+/** Focus goes to "Back" on opening and returns to where it was on closing. */
+function useFocusInAndBack(open: boolean) {
+  const back = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    back.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+    return () => opener?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+  }, [open])
+  return back
+}
+
+export function NowPlaying() {
+  const lifted = useStage((s) => s.lifted)
+  const flat = useStage((s) => s.flat)
+  const song = usePlayerStore((s) => s.currentSong)
+  const view = useSongStore((s) => s.view)
+  const back = useFocusInAndBack(lifted)
+
+  useEffect(() => {
+    stage.setGlass("back", back.current, { r: 21, frost: 3.4 })
+    return () => stage.setGlass("back", null)
+  }, [back])
+
+  // going anywhere else closes it
+  useEffect(() => stage.lift(false), [view])
+
+  return (
+    <section className="night-now" data-flat={flat || undefined} aria-label="Now playing" inert={!lifted}>
+      <button ref={back} className="night-back" onClick={() => stage.lift(false)}>
+        <ChevronDown size={18} strokeWidth={2} />
+        Back
+      </button>
+      <QueueCovers flat={flat} />
+      {song && <Title key={song.id} song={song} />}
+      {song && <SkyLyrics songId={song.id} />}
+    </section>
+  )
+}

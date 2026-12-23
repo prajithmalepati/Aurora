@@ -1,9 +1,0 @@
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
-python-multipart==0.0.32
-boolean.py==5.0
-mutagen==1.47.0
-miniaudio==1.60
-Pillow==11.2.1
-platformdirs==4.10.0
-httpx==0.28.1

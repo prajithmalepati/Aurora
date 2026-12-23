@@ -41,6 +41,35 @@ const BAR_GAP = 1
 
 type DragHandle = "start" | "end" | null
 
+/** A time that can be typed; it counts once the field is left or Enter is pressed. */
+function TimeField({ label, ms, onChange, onEnter }: {
+  label: string
+  ms: number
+  /** Returns the time as it is taken, which may differ from the one typed. */
+  onChange: (ms: number) => number
+  onEnter: (ms: number) => void
+}) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const take = () => {
+    const parsed = typed === null ? null : parseFormattedTime(typed)
+    setTyped(null)
+    return parsed === null ? ms : onChange(parsed)
+  }
+  return (
+    <label className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-2)]">
+      {label}
+      <input
+        type="text"
+        value={typed ?? formatMs(ms)}
+        onChange={(e) => setTyped(e.target.value)}
+        onBlur={take}
+        onKeyDown={(e) => e.key === "Enter" && onEnter(take())}
+        className="field !min-h-8 !w-20 !px-2 text-center tabular-nums focus:outline-2 focus:outline-[var(--night-lit)]"
+      />
+    </label>
+  )
+}
+
 export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }: WaveformTrimEditorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -59,13 +88,10 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
   const [saving, setSaving] = useState(false)
   const [dragging, setDragging] = useState<DragHandle>(null)
   const [hoveredHandle, setHoveredHandle] = useState<DragHandle>(null)
-  const [editingStart, setEditingStart] = useState(false)
-  const [editingEnd, setEditingEnd] = useState(false)
-  const [startText, setStartText] = useState("")
-  const [endText, setEndText] = useState("")
 
   // Reset state when song changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset trim handles when the song or its bounds change
     setStartMs(song.start_time_ms ?? 0)
     setEndMs(song.end_time_ms && song.end_time_ms > 0 ? song.end_time_ms : durationMs)
   }, [song.id, song.start_time_ms, song.end_time_ms, durationMs])
@@ -132,6 +158,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     ctx.scale(dpr, dpr)
 
     // Clear
+    const lit = getComputedStyle(canvas).color // the accent, see the canvas class
     ctx.clearRect(0, 0, w, h)
 
     const barCount = peaks.length
@@ -151,7 +178,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
 
       const isSelected = barCenterX >= startXPos && barCenterX <= endXPos
       if (isSelected) {
-        ctx.fillStyle = "rgba(94, 234, 212, 0.7)"
+        ctx.fillStyle = lit
       } else {
         ctx.fillStyle = "rgba(255, 255, 255, 0.12)"
       }
@@ -177,9 +204,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
       const hx = xPos - handleW / 2
 
       // Handle body
-      ctx.fillStyle = isHovered
-        ? "rgba(94, 234, 212, 0.9)"
-        : "rgba(94, 234, 212, 0.6)"
+      ctx.fillStyle = isHovered ? "#fff" : lit
       ctx.fillRect(hx, 0, handleW, handleH)
 
       // Grip lines
@@ -341,15 +366,16 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
   const trimDurationMs = endMs - startMs
 
   // Save handler
-  const handleSave = async () => {
-    if (isInvalid) return
+  // Enter in a time field saves with what was just typed, before the state has caught up
+  const handleSave = async (start = startMs, end = endMs) => {
+    if (start >= end) return
     setSaving(true)
     try {
       // Trim is per-playlist (playlist_songs row), not a song attribute —
       // the songs PUT silently ignores these fields.
       const res = await api.patch<{ data: { start_time_ms: number; end_time_ms: number } }>(
         `/playlists/${playlistId}/songs/${song.id}/timing`,
-        { start_time_ms: startMs, end_time_ms: endMs },
+        { start_time_ms: start, end_time_ms: end },
       )
       toast.success("Trim saved")
       onSaved(res.data.start_time_ms, res.data.end_time_ms)
@@ -368,17 +394,17 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-2xl max-w-[calc(100%-2rem)]">
         <DialogHeader>
-          <DialogTitle className="font-display text-[22px]">Trim Waveform</DialogTitle>
+          <DialogTitle>Trim song</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4">
           {/* Song info */}
           <div className="flex items-center gap-3">
             <div className="flex flex-col min-w-0">
-              <span className="text-[14px] font-medium text-[var(--aurora-text)] truncate">
+              <span className="text-[14px] font-medium text-[var(--text)] truncate">
                 {song.title}
               </span>
-              <span className="text-[12px] text-[var(--aurora-text-secondary)] truncate">
+              <span className="text-[13px] text-[var(--text-2)] truncate">
                 {displayArtist(song)}
               </span>
             </div>
@@ -388,7 +414,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           <div ref={containerRef} className="relative w-full" style={{ height: CANVAS_HEIGHT }}>
             <canvas
               ref={canvasRef}
-              className="w-full rounded-lg"
+              className="text-[var(--night-lit)] w-full rounded-lg"
               style={{ height: CANVAS_HEIGHT }}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
@@ -397,7 +423,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             />
             {peaks.length === 0 && (
               <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-[13px] text-[var(--aurora-text-tertiary)]">
+                <span className="text-[13px] text-[var(--text-3)]">
                   No waveform data available
                 </span>
               </div>
@@ -406,83 +432,35 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
 
           {/* Time displays */}
           <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <span className="label-micro text-[10px] text-[var(--aurora-text-tertiary)] w-8">
-                Start
-              </span>
-              {editingStart ? (
-                <input
-                  type="text"
-                  value={startText}
-                  autoFocus
-                  onChange={(e) => setStartText(e.target.value)}
-                  onBlur={() => {
-                    const parsed = parseFormattedTime(startText)
-                    if (parsed !== null) setStartMs(Math.min(parsed, endMs - 1000))
-                    setEditingStart(false)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur()
-                    if (e.key === "Escape") setEditingStart(false)
-                  }}
-                  className="w-14 text-center text-[13px] bg-[var(--aurora-surface-3)] border border-[var(--aurora-rim)] rounded px-1 py-0.5 text-[var(--aurora-text)] outline-none"
-                />
-              ) : (
-                <button
-                  onClick={() => {
-                    setStartText(formatMs(startMs))
-                    setEditingStart(true)
-                  }}
-                  className="w-14 text-center text-[13px] tabular-nums text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors"
-                >
-                  {formatMs(startMs)}
-                </button>
-              )}
-            </div>
+            <TimeField
+              label="Start"
+              ms={startMs}
+              onChange={(ms) => {
+                const next = Math.min(ms, endMs - 1000)
+                setStartMs(next)
+                return next
+              }}
+              onEnter={(start) => void handleSave(start, endMs)}
+            />
 
-            <div className="flex items-center gap-2">
-              <span className="text-[12px] text-[var(--aurora-accent-interactive)] tabular-nums">
-                {formatMs(trimDurationMs)} selected
-              </span>
-            </div>
+            <span className="text-[13px] text-[var(--night-lit)] tabular-nums">
+              {formatMs(trimDurationMs)} selected
+            </span>
 
-            <div className="flex items-center gap-2">
-              <span className="label-micro text-[10px] text-[var(--aurora-text-tertiary)] w-8 text-right">
-                End
-              </span>
-              {editingEnd ? (
-                <input
-                  type="text"
-                  value={endText}
-                  autoFocus
-                  onChange={(e) => setEndText(e.target.value)}
-                  onBlur={() => {
-                    const parsed = parseFormattedTime(endText)
-                    if (parsed !== null) setEndMs(Math.max(parsed, startMs + 1000))
-                    setEditingEnd(false)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur()
-                    if (e.key === "Escape") setEditingEnd(false)
-                  }}
-                  className="w-14 text-center text-[13px] bg-[var(--aurora-surface-3)] border border-[var(--aurora-rim)] rounded px-1 py-0.5 text-[var(--aurora-text)] outline-none"
-                />
-              ) : (
-                <button
-                  onClick={() => {
-                    setEndText(formatMs(endMs))
-                    setEditingEnd(true)
-                  }}
-                  className="w-14 text-center text-[13px] tabular-nums text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] transition-colors"
-                >
-                  {formatMs(endMs)}
-                </button>
-              )}
-            </div>
+            <TimeField
+              label="End"
+              ms={endMs}
+              onChange={(ms) => {
+                const next = Math.max(ms, startMs + 1000)
+                setEndMs(next)
+                return next
+              }}
+              onEnter={(end) => void handleSave(startMs, end)}
+            />
           </div>
 
           {isInvalid && (
-            <p className="text-[11px] text-[var(--aurora-danger)]">
+            <p className="text-[13px] text-[var(--danger)]">
               Start time must be before end time
             </p>
           )}
@@ -493,7 +471,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             <button
               onClick={handlePreview}
               disabled={!song.file_path}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-[var(--aurora-text-secondary)] hover:text-[var(--aurora-text)] hover:bg-white/[0.06] transition-colors duration-150 disabled:opacity-30 disabled:pointer-events-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-medium text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.06] transition-colors duration-150 disabled:opacity-30 disabled:pointer-events-none"
             >
               {isCurrent && isPlaying ? (
                 <Pause className="h-3.5 w-3.5" />
@@ -508,7 +486,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             </Button>
             <Button
               variant="primary"
-              onClick={handleSave}
+              onClick={() => void handleSave()}
               disabled={saving || isInvalid}
             >
               {saving ? "Saving…" : "Save"}

@@ -62,11 +62,17 @@ export const useSmartPlaylistStore = create<SmartPlaylistState>((set) => ({
     try {
       const res = await api.get<ApiResponse<SmartPlaylistDefinition[]>>("/smart-playlists")
       // Discard stale success — a mutation committed after this fetch began
-      if (gen !== _fetchGeneration) return
+      if (gen !== _fetchGeneration) {
+        set({ loading: false })
+        return
+      }
       set({ smartPlaylists: res.data, loading: false, error: null, listReady: "ready" })
     } catch (e: unknown) {
       // Discard stale failure — a mutation committed after this fetch began
-      if (gen !== _fetchGeneration) return
+      if (gen !== _fetchGeneration) {
+        set({ loading: false })
+        return
+      }
       const message = e instanceof Error ? e.message : "Failed to fetch smart playlists"
       set({ smartPlaylists: [], loading: false, error: message, listReady: "error" })
     }

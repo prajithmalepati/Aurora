@@ -5,12 +5,15 @@ import { Check, X } from "lucide-react"
 import type { SuggestionItem } from "./AutocompleteDropdown"
 import type { Tag } from "@/types"
 
+// eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function validateQuery(query: string): boolean {
   const trimmed = query.trim()
   if (!trimmed) return false
 
   let depth = 0
-  const tokens = trimmed.match(/(".*?"|[^\s]+)/g)
+  // A term is a quoted string, or a word that may carry a quoted value
+  // (artist:"aphex twin"), or any run of non-space characters.
+  const tokens = trimmed.match(/(?:[^\s"]*".*?"|[^\s]+)/g)
   if (!tokens) return false
 
   const operators = new Set(["AND", "OR", "NOT"])
@@ -234,6 +237,8 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
       <input
         ref={inputRef}
         type="text"
+        autoFocus
+        aria-label="Query"
         value={query}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
@@ -241,15 +246,15 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
         onFocus={handleFocus}
         onClick={handleClick}
         placeholder="slow AND (rock OR anime) NOT sad"
-        className="aurora-focus w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--aurora-text)] placeholder:text-[var(--aurora-text-tertiary)] placeholder:font-display-italic placeholder:text-[13px]"
+        className="w-full bg-transparent border-0 pl-4 pr-9 py-2.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-3)] placeholder:text-[13px]"
         style={{ fontFamily: "var(--font-mono)" }}
       />
       {showIndicator && (
         <span className="absolute right-2.5 top-1/2 -translate-y-1/2">
           {isValid ? (
-            <Check className="h-3.5 w-3.5 text-[var(--aurora-accent-interactive)]" strokeWidth={2.5} />
+            <Check className="h-3.5 w-3.5 text-[var(--night-lit)]" strokeWidth={2.5} />
           ) : (
-            <X className="h-3.5 w-3.5 text-[var(--aurora-danger)]" strokeWidth={2.5} />
+            <X className="h-3.5 w-3.5 text-[var(--danger)]" strokeWidth={2.5} />
           )}
         </span>
       )}
