@@ -39,10 +39,15 @@ export async function songsByFile() {
   return map
 }
 
-export async function openApp() {
+/** With `gpu`, the machine's graphics card draws: without one there is no 3D scene, and no page shows its covers. */
+export async function openApp({ gpu = false } = {}) {
   const browser = await chromium.launch({
     headless: true,
-    args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+    args: [
+      "--mute-audio",
+      "--autoplay-policy=no-user-gesture-required",
+      ...(gpu ? ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu"] : []),
+    ],
   })
   const page = await browser.newPage()
   await page.addInitScript(

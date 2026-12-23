@@ -922,8 +922,16 @@ async function sortHere({ page }) {
 
 /** The covers stay above a list however far it is scrolled, rows end under the headings, and a press on a cover plays
  *  that song. */
-async function stageStays({ page }) {
-  const before = page.viewportSize()
+async function stageStays() {
+  const { browser, page } = await openApp({ gpu: true })
+  try {
+    await stageChecks(page)
+  } finally {
+    await browser.close()
+  }
+}
+
+async function stageChecks(page) {
   await setCrossfade(page, 0)
   await page.setViewportSize({ width: 1440, height: 900 })
   for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
@@ -935,6 +943,8 @@ async function stageStays({ page }) {
   await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
   const main = page.locator("[data-scroll-main]")
   await main.locator("tbody tr").first().waitFor()
+  await sleep(600)
+  if (!(await page.locator(".shelf-room").count())) return console.log("SKIP stage: no 3D graphics here")
   await main.evaluate((el) => (el.scrollTop = 900))
   await sleep(900)
   const room = () => page.evaluate(() => {
@@ -958,7 +968,10 @@ async function stageStays({ page }) {
   const name = async (locator) => (await locator.getAttribute("aria-label")).replace(/^Play (.*) by .*/, "$1")
   const front = page.locator(".shelf-front")
   const first = await name(front)
-  const row = main.locator("tbody tr[data-at]").nth(8)
+  // the songs with a file are the tones, at the end of the alphabet
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await sleep(600)
+  const row = main.locator("tbody tr[data-at]").filter({ hasText: "Tone " }).first()
   const pointed = (await row.locator('[aria-label^="More for "]').getAttribute("aria-label")).slice(9)
   await row.hover()
   await sleep(900)
@@ -968,7 +981,7 @@ async function stageStays({ page }) {
   await sleep(1200)
   check("stage: a press on the front cover plays its song", (await current()) === pointed, `${await current()}`)
   check("stage: and the page stays", (await page.locator("html[data-night-now]").count()) === 0)
-  await main.locator("tbody tr[data-at]").nth(2).hover()
+  await main.locator("tbody tr[data-at]").last().hover()
   await sleep(600)
   check("stage: something loaded, pointing turns nothing", (await front.getAttribute("aria-label")) === "Open the song page")
   const beside = page.locator(".shelf-cover:visible").nth(1)
@@ -988,7 +1001,6 @@ async function stageStays({ page }) {
   await sleep(1200)
   check("stage: a press on the song that plays opens the song page", (await page.locator("html[data-night-now]").count()) === 1)
   await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
-  await page.setViewportSize(before)
 }
 
 const SCENARIOS = {
