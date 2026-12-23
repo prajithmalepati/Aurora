@@ -4,6 +4,7 @@ import type { SmartPlaylistDefinition, ApiResponse, Song } from "@/types"
 import type { ListReadyState } from "@/stores/smartPlaylistStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
+import { useSorted } from "@/lib/useSorted"
 import { api } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -85,7 +86,8 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
   const setTyping = useFilterStore((s) => s.setTyping)
 
   const [definition, setDefinition] = useState<SmartPlaylistDefinition | null>(null)
-  const [songs, setSongs] = useState<Song[]>([])
+  const [given, setSongs] = useState<Song[]>([])
+  const { songs, sorting } = useSorted(given, playlistId)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -223,6 +225,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
           loading={false}
           error={null}
           onPlay={handlePlaySong}
+          {...sorting}
           columnContext="all-songs"
           showSort={false}
           disableInfiniteScroll

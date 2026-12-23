@@ -305,9 +305,14 @@ const MIGRATIONS: &[Migration] = &[
             "ALTER TABLE watched_folders ADD COLUMN folder_playlists INTEGER NOT NULL DEFAULT 0",
         ],
     },
-    // Version 8: the user's own music servers.
+    // Version 8 (v2.1): a playlist's own shape of the fade; NULL = the one in Settings
     Migration {
         version: 8,
+        stmts: &["ALTER TABLE playlists ADD COLUMN crossfade_curve TEXT"],
+    },
+    // Version 9: the user's own music servers.
+    Migration {
+        version: 9,
         stmts: &[
             "CREATE TABLE IF NOT EXISTS servers (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -875,7 +880,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 8);
+        assert_eq!(CURRENT_VERSION, 9);
     }
 
     #[test]
@@ -991,16 +996,20 @@ mod tests {
              INSERT INTO play_events (id, song_id, started_at, listened_ms) VALUES (1, 1, 10, 20);
              INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
                VALUES (1, 'listenbrainz', 'MySong', 'MyArtist', 'pending');
-             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'x', 'la', 1);",
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'x', 'la', 1);
+             INSERT INTO addons (id, base_url, manifest_json) VALUES ('a', 'https://example.com', '{}');
+             INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at)
+               VALUES (1, 'year > 1990', 'x', 'x');",
         )
         .unwrap();
         assert_eq!(user_version(&conn), 6);
         db_path
     }
 
-    const V6_TABLES: [&str; 10] = [
+    const V6_TABLES: [&str; 12] = [
         "songs", "playlists", "playlist_songs", "tags", "song_tags", "aurora_ext",
-        "watched_folders", "play_events", "scrobble_queue", "lyrics_cache",
+        "watched_folders", "play_events", "scrobble_queue", "lyrics_cache", "addons",
+        "smart_playlist_definitions",
     ];
 
     /// Every row of every table, by the columns `conn` has now.
@@ -1027,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v6_library_is_backed_up_and_upgraded_to_v8_with_everything_in_it() {
+    fn a_v6_library_is_backed_up_and_upgraded_to_v9_with_everything_in_it() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v6_file(tmp.path());
         let old = tmp.path().join("copy-of-v6.db");
@@ -1036,10 +1045,11 @@ mod tests {
 
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
-            assert_eq!(user_version(&conn), 8);
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
             assert!(table_exists(&conn, "servers"));
             assert_eq!(dump(&conn, &old), dump(&old, &old));
             assert!(column_exists(&conn, "playlists", "folder_path"));
+            assert!(column_exists(&conn, "playlists", "crossfade_curve"));
             let flag: i64 = conn
                 .query_row("SELECT folder_playlists FROM watched_folders", [], |r| r.get(0))
                 .unwrap();
@@ -1053,6 +1063,7 @@ mod tests {
         assert!(!crate::db::pre_v6_backup_path(&db_path).exists());
         assert!(!tmp.path().join("aurora.db.pre-v7.2.bak").exists());
         assert!(!tmp.path().join("aurora.db.pre-v8.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v9.bak").exists());
     }
 
     /// A v2.1 library: folder playlists and watched folders in use.
@@ -1072,55 +1083,93 @@ mod tests {
         db_path
     }
 
-    #[test]
-    fn a_v7_library_is_backed_up_and_upgraded_to_v8_with_everything_in_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = v7_file(tmp.path());
-        let old = tmp.path().join("copy-of-v7.db");
-        std::fs::copy(&db_path, &old).unwrap();
-        let old = Connection::open(&old).unwrap();
+    /// A library of the test builds with a fade's shape per playlist.
+    fn v8_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v7_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 8).unwrap();
+        conn.execute_batch("UPDATE playlists SET crossfade_curve = 'lagged' WHERE id = 2")
+            .unwrap();
+        assert_eq!(user_version(&conn), 8);
+        assert!(!table_exists(&conn, "servers"));
+        db_path
+    }
 
-        for _ in 0..2 {
-            let conn = crate::db::open_and_migrate(&db_path).unwrap();
-            assert_eq!(user_version(&conn), 8);
+    /// Upgrade a v7 or v8 file twice; the copy taken first is the file as it was.
+    fn assert_upgrades_to_v9(dir: &std::path::Path, db_path: &std::path::Path) {
+        let was = dir.join("copy.db");
+        std::fs::copy(db_path, &was).unwrap();
+        let old = Connection::open(&was).unwrap();
+        let from = user_version(&old);
+        let bak = dir.join("aurora.db.pre-v9.bak");
+        let mut first_copy = Vec::new();
+
+        for start in 0..2 {
+            let conn = crate::db::open_and_migrate(db_path).unwrap();
+            assert_eq!(user_version(&conn), 9);
             assert!(table_exists(&conn, "servers"));
+            assert!(column_exists(&conn, "playlists", "crossfade_curve"));
             assert_eq!(dump(&conn, &old), dump(&old, &old));
+            assert_eq!(count(&conn, "servers"), 0);
+            if start == 0 {
+                first_copy = std::fs::read(&bak).unwrap();
+            }
         }
 
-        let backup = Connection::open(tmp.path().join("aurora.db.pre-v8.bak")).unwrap();
-        assert_eq!(user_version(&backup), 7);
-        assert!(!table_exists(&backup, "servers"), "written before the step to 8");
+        assert_eq!(std::fs::read(&bak).unwrap(), first_copy, "a second start changes nothing");
+        let backup = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&backup), from);
+        assert!(!table_exists(&backup, "servers"), "written before the step to 9");
         assert_eq!(dump(&backup, &old), dump(&old, &old));
-        assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
-        assert!(!tmp.path().join("aurora.db.pre-v8.2.bak").exists());
+        let copies: Vec<_> = dir_names(dir).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v9.bak"]);
     }
 
     #[test]
-    fn a_v5_library_goes_to_v8_with_the_one_backup() {
+    fn a_v7_library_is_backed_up_and_upgraded_to_v9_with_everything_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v7_file(tmp.path());
+        assert_upgrades_to_v9(tmp.path(), &db_path);
+    }
+
+    #[test]
+    fn a_v8_library_is_backed_up_and_upgraded_to_v9_and_keeps_its_fade_shapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v8_file(tmp.path());
+        assert_upgrades_to_v9(tmp.path(), &db_path);
+        let conn = Connection::open(&db_path).unwrap();
+        let shape: String = conn
+            .query_row("SELECT crossfade_curve FROM playlists WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shape, "lagged");
+    }
+
+    #[test]
+    fn a_v5_library_goes_to_v9_with_the_one_backup() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v5_file(tmp.path());
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
-        assert_eq!(user_version(&conn), 8);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_good_v5_backup(&crate::db::pre_v6_backup_path(&db_path));
         assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
-        assert!(!tmp.path().join("aurora.db.pre-v8.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v9.bak").exists());
     }
 
     #[test]
-    fn a_fresh_database_is_v8_and_takes_no_backup() {
+    fn a_fresh_database_is_v9_and_takes_no_backup() {
         let tmp = tempfile::tempdir().unwrap();
         let fresh = tmp.path().join("aurora.db");
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&fresh).unwrap();
-            assert_eq!(user_version(&conn), 8);
+            assert_eq!(user_version(&conn), 9);
         }
         assert!(!dir_names(tmp.path()).iter().any(|n| n.ends_with(".bak")));
     }
 
     #[test]
-    fn test_v8_adds_the_servers_table_and_never_reuses_an_id() {
+    fn test_v9_adds_the_servers_table_and_never_reuses_an_id() {
         let conn = crate::db::open_memory().unwrap();
-        assert_eq!(user_version(&conn), 8);
+        assert_eq!(user_version(&conn), 9);
         assert!(table_exists(&conn, "servers"));
         assert!(index_exists(&conn, "idx_songs_source_external"));
         let add = "INSERT INTO servers (kind, name, base_url, username, added_at) \
@@ -1133,15 +1182,17 @@ mod tests {
     }
 
     #[test]
-    fn test_no_v8_without_its_backup() {
-        let tmp = tempfile::tempdir().unwrap();
-        let short = v7_file(tmp.path());
-        let long = tmp.path().join(format!("{}.db", "a".repeat(240)));
-        std::fs::rename(short, &long).unwrap();
-        assert!(crate::db::open_and_migrate(&long).is_err());
-        let conn = Connection::open(&long).unwrap();
-        assert_eq!(user_version(&conn), 7);
-        assert!(!table_exists(&conn, "servers"));
+    fn test_no_v9_without_its_backup() {
+        for (make, version) in [(v7_file as fn(&std::path::Path) -> _, 7), (v8_file, 8)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let short = make(tmp.path());
+            let long = tmp.path().join(format!("{}.db", "a".repeat(240)));
+            std::fs::rename(short, &long).unwrap();
+            assert!(crate::db::open_and_migrate(&long).is_err());
+            let conn = Connection::open(&long).unwrap();
+            assert_eq!(user_version(&conn), version);
+            assert!(!table_exists(&conn, "servers"));
+        }
     }
 
     #[test]

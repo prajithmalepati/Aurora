@@ -7,6 +7,7 @@ import { openWith } from "@/components/shelf/openWith"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { shuffled } from "@/lib/shuffled"
+import { useSorted } from "@/lib/useSorted"
 import { duration } from "@/mix/wall"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import type { AlbumInfo, Song } from "@/types"
@@ -37,7 +38,8 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   }, [album])
 
   const here = read?.name === album.album_name ? read : null
-  const songs = useMemo(() => here?.songs ?? [], [here])
+  const given = useMemo(() => here?.songs ?? [], [here])
+  const { songs, sorting } = useSorted(given, album.album_name)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
   const playAll = (list: Song[]) => playSong(list[0], list)
 
@@ -86,6 +88,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
             loading={false}
             error={null}
             onPlay={(song) => playSong(song, songs)}
+            {...sorting}
             showSort={false}
             disableInfiniteScroll
           />

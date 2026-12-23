@@ -152,8 +152,19 @@ async function setup(settings: object = {}) {
     for (let t = 0; t < seconds * 4; t++) await vi.advanceTimersByTimeAsync(250)
   }
   const sounding = () => (h.engines as Engine[]).filter((e) => e.isPlaying())
-  const listens = () => h.post.mock.calls.filter(([path]) => path === "/songs/1/played")
-  return { player, usePlayerStore, run, sounding, listens }
+  const posts = (id = 1) =>
+    h.post.mock.calls
+      .filter(([path]) => path === `/songs/${id}/played`)
+      .map(([, body]) => body as { started_at: number; listened_ms: number; span_s?: number })
+  /** One entry per listen, as the server keeps it: the most that was heard of it. */
+  const listens = (id = 1) => {
+    const rows = new Map<number, number>()
+    for (const p of posts(id)) rows.set(p.started_at, Math.max(rows.get(p.started_at) ?? 0, p.listened_ms))
+    return [...rows].map(([startedAt, ms]) => ({ startedAt, ms }))
+  }
+  /** Listens that reached half of `seconds`: what the server counts. */
+  const counted = (seconds = DURATION, id = 1) => listens(id).filter((l) => l.ms >= seconds * 500)
+  return { player, usePlayerStore, run, sounding, listens, counted, posts }
 }
 
 beforeEach(() => {
@@ -187,7 +198,9 @@ describe("one song on repeat-all keeps looping", () => {
       expect(t.player().isPlaying).toBe(true)
       expect(t.sounding()).toHaveLength(1)
       expect(t.sounding()[0].position()).toBeLessThan(20)
-      expect(t.listens()).toHaveLength(3)
+      // three whole loops and the start of a fourth
+      expect(t.counted(length)).toHaveLength(3)
+      expect(t.listens()).toHaveLength(4)
     })
   }
 })
@@ -205,6 +218,8 @@ describe("replaying the last song after the queue ended", () => {
       await t.run(DURATION + 5)
       expect(t.player().isPlaying).toBe(false)
       expect(t.listens()).toHaveLength(1)
+      // at three seconds, at the threshold, and with all that was heard
+      expect(t.posts()).toHaveLength(3)
 
       if (replay === "playSong") t.player().playSong(song(extra), [song(extra)])
       else t.player().togglePlay()
@@ -212,11 +227,13 @@ describe("replaying the last song after the queue ended", () => {
       t.player().togglePlay()
       await t.run(5)
       t.player().togglePlay()
-      expect(t.listens()).toHaveLength(1)
+      expect(t.listens()).toHaveLength(2)
+      expect(t.counted((extra as { end_time_ms?: number }).end_time_ms ? 40 : DURATION)).toHaveLength(1)
       await t.run(DURATION + 5)
       expect(t.player().isPlaying).toBe(false)
       expect(t.listens()).toHaveLength(2)
-      const [first, second] = t.listens().map(([, body]) => (body as { started_at: number }).started_at)
+      expect(t.counted((extra as { end_time_ms?: number }).end_time_ms ? 40 : DURATION)).toHaveLength(2)
+      const [first, second] = t.listens().map((l) => l.startedAt)
       expect(second).toBeGreaterThan(first)
     })
   }
@@ -233,6 +250,52 @@ describe("replaying the last song after the queue ended", () => {
     }
     await t.run(DURATION)
     expect(t.listens()).toHaveLength(1)
+  })
+})
+
+describe("what is written down", () => {
+  const two = () => [song(), song({ id: 2 })]
+
+  it("says nothing of a song left after two seconds", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(2)
+    t.player().next()
+    await t.run(1)
+    expect(t.posts()).toHaveLength(0)
+  })
+
+  it("writes a song that was only tried, with how much was heard", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(12)
+    t.player().next()
+    await t.run(1)
+    const sent = t.posts()
+    expect(sent).toHaveLength(2)
+    expect(sent[0].listened_ms).toBeLessThan(4000)
+    expect(sent[1].listened_ms).toBeGreaterThan(11_000)
+    expect(sent[1].started_at).toBe(sent[0].started_at)
+    expect(t.counted()).toHaveLength(0)
+  })
+
+  it("tells at once what was heard when paused", async () => {
+    const t = await setup()
+    t.player().playSong(song(), two())
+    await t.run(12)
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.listens()[0].ms).toBeGreaterThan(11_000)
+  })
+
+  it("keeps the two loops of a repeating song apart", async () => {
+    const t = await setup({ crossfadeEnabled: true })
+    t.usePlayerStore.setState({ repeatMode: "one" })
+    t.player().playSong(song(), [song()])
+    await t.run(DURATION)
+    const [first, second] = t.listens()
+    expect(first.ms).toBeGreaterThan(50_000)
+    expect(second.ms).toBeLessThan(10_000)
   })
 })
 

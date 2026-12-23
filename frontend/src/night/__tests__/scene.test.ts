@@ -3,6 +3,7 @@ import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
+import { GROUND, STANDS } from "../shelf"
 import { chooseWindow, type CoverWindow } from "../window"
 
 const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
@@ -406,6 +407,21 @@ describe("Scene", () => {
     expect(early.gpu).toBe(true)
   })
 
+  it("tells the page the colours of a new song once, not with every frame", async () => {
+    const w = world()
+    let read = 0
+    w.host.palette = () => {
+      const c: [number, number, number] = [read++ % 2, 0.5, 0.2]
+      return { ...PLACEHOLDER_PALETTE, c1: c, pal: PLACEHOLDER_PALETTE.pal.map(() => c) }
+    }
+    w.scene.setCovers(covers.map((c) => ({ ...c, thumbUrl: `once-${c.id}` })))
+    await w.run(3)
+    w.seen.length = 0
+    w.scene.setSong(queue, 1)
+    await w.run(3)
+    for (const part of ["key", "land"] as const) expect(new Set(w.seen.map((f) => f[part])).size, part).toBe(1)
+  })
+
   it("still runs without WebGL", async () => {
     const w = world(false)
     w.scene.setPlaying(true)
@@ -601,12 +617,22 @@ describe("Scene", () => {
       })
     })
 
-    it("cost nothing once they have been scrolled away", async () => {
+    it("stay in sight, smaller, as far as the page is scrolled over their room", async () => {
       const w = await shelved()
-      w.scene.setShelfScroll(600)
-      await w.run(0.5)
-      expect(w.last().sprites).toEqual([])
-      expect(w.last().fieldFade).toBe(0)
+      w.scene.setShelfScroll(60)
+      await w.run(0.05)
+      const s = front(w)
+      expect(s.s).toBeCloseTo(PLACE.size - 60 * STANDS, -1)
+      const foot = PLACE.foot - 60 * (1 - GROUND)
+      expect(s.y + s.s / 2).toBeCloseTo(foot, 0)
+      expect(w.seen.at(-1)!.shore).toEqual({ x: 0, y: expect.closeTo(foot + (s.s * GROUND) / STANDS, 0), a: expect.closeTo(1, 2) })
+    })
+
+    it("have no land under them on a page without them", async () => {
+      const w = await shelved()
+      w.scene.setShelf(null)
+      await w.run(3)
+      expect(w.seen.at(-1)!.shore.a).toBeLessThan(0.01)
     })
 
     it("leave when a low window has no room for them, and come back with it", async () => {

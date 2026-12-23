@@ -41,3 +41,17 @@ export function groupByDay(entries: HistoryEntry[], now: Date = new Date()): His
   }
   return groups
 }
+
+/** The loaded plays with the server's newest page laid over them: new ones join, known ones are renewed. */
+export function withNewest(loaded: HistoryEntry[], newest: HistoryEntry[]): HistoryEntry[] {
+  const renewed = new Set(newest.map((e) => e.play_event_id))
+  return [...newest, ...loaded.filter((e) => !renewed.has(e.play_event_id))].sort(
+    (a, b) => b.started_at - a.started_at || b.play_event_id - a.play_event_id,
+  )
+}
+
+/** Was less than half of the song heard (4 minutes of a long one)? Then the list says how much. */
+export function heardLittle(entry: HistoryEntry): boolean {
+  const { duration } = entry.song
+  return !!duration && entry.listened_ms < Math.min(duration * 500, 240_000)
+}

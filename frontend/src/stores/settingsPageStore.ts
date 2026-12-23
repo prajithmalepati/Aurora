@@ -6,7 +6,7 @@ export const GROUPS = [
   { id: "folders", name: "Music folders", line: "Where Aurora finds your songs. Your files are never changed." },
   { id: "playback", name: "Playback", line: "How one song follows another, and how loud." },
   { id: "look", name: "Look and motion", line: "The sky behind this page shows every change at once." },
-  { id: "connections", name: "Connections", line: "Other places Aurora talks to, only once you switch them on." },
+  { id: "connections", name: "Connections", line: "Online extras. Each stays off until you switch it on." },
   { id: "app", name: "App", line: "Updates, size, keys and help." },
 ] as const
 

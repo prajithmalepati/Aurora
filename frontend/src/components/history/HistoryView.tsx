@@ -1,12 +1,13 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { playHistory } from "@/mix/play"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Nothing } from "@/components/ui/Nothing"
 import { api } from "@/lib/api"
 import { usePlayerStore } from "@/stores/playerStore"
 import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
-import { groupByDay, playTime } from "@/lib/historyGroups"
+import { groupByDay, heardLittle, playTime, withNewest } from "@/lib/historyGroups"
+import { onPlaysChanged } from "@/lib/playsChanged"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
@@ -50,6 +51,42 @@ export function HistoryView() {
   useEffect(() => {
     void load(null)
   }, [load])
+
+  // what is played while the page is open joins it at the top
+  const listRef = useRef<HTMLDivElement>(null)
+  const placeRef = useRef<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    let alive = true
+    const refresh = async () => {
+      try {
+        const page = await api.get<HistoryPage>(`/history?limit=${PAGE}`)
+        if (!alive) return
+        const list = listRef.current
+        const box = list?.closest<HTMLElement>("[data-scroll-main]")
+        placeRef.current = list && box ? { top: box.scrollTop, height: list.offsetHeight } : null
+        setEntries((prev) => withNewest(prev, page.data))
+        setError(null)
+      } catch {
+        // what is on the page stays; the next play asks again
+      }
+    }
+    const stop = onPlaysChanged(() => void refresh())
+    return () => {
+      alive = false
+      stop()
+    }
+  }, [])
+
+  // lines that came in above must not move the ones being read
+  useLayoutEffect(() => {
+    const place = placeRef.current
+    const list = listRef.current
+    placeRef.current = null
+    const box = list?.closest<HTMLElement>("[data-scroll-main]")
+    if (!place || !list || !box || place.top <= 0) return
+    const grown = list.offsetHeight - place.height
+    if (grown > 0) box.scrollTop = place.top + grown
+  }, [entries])
 
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
   const lines: Line[] = groupByDay(entries).flatMap((group) => [
@@ -102,7 +139,7 @@ export function HistoryView() {
       ) : entries.length === 0 && !loading ? (
         <Nothing place={{ kind: "history" }} />
       ) : (
-        <div>
+        <div ref={listRef} style={{ overflowAnchor: "none" }}>
           <div ref={start}>
             <div style={{ height: before }} aria-hidden="true" />
             {items.map(({ index, key }) => {
@@ -161,7 +198,8 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
         <p className="text-[13px] text-[var(--text-2)] truncate">{displayArtist(song)}</p>
       </div>
       {isCurrentlyPlaying && <Equalizer playing />}
-      <span className="hidden sm:block text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+      <span className="hidden sm:block text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 text-right">
+        {heardLittle(entry) && `${formatDuration(entry.listened_ms / 1000)} of `}
         {formatDuration(song.duration)}
       </span>
       <span className="text-[13px] text-[var(--text-2)] tabular-nums flex-shrink-0 w-11 text-right">

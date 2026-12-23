@@ -13,6 +13,8 @@ export interface Setting {
   words?: string
   /** stands under "More" */
   more?: boolean
+  /** stands at the end of its group, after "More" */
+  end?: boolean
   control?: ReactNode
   /** what a press anywhere on the row does */
   press?: () => void

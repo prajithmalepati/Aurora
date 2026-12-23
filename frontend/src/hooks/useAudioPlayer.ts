@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from "react"
-import { fadeAt } from '@/lib/fadeCurves'
+import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -10,32 +10,39 @@ import { getBaseUrl, withToken, api } from "@/lib/api"
 import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEngine"
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
+import { playsChanged } from "@/lib/playsChanged"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
-/** Body of POST /songs/{id}/played: one listen that crossed the threshold. */
+/** A listen is written down from here on, counted as a play or not. */
+const HEARD_MS = 3000
+
+/** Body of POST /songs/{id}/played: how much of one listen has been heard. */
 export interface PlayReportBody {
   started_at: number
   listened_ms: number
   span_s?: number
 }
 
-/** Create a fire-once reporter for a single engine-instance play.
- *  Each call to createPlayReport returns a [report, reset] tuple bound to
- *  exactly one engine instance.  The reporter posts once and silently ignores
- *  subsequent calls and network errors.  reset() re-arms the reporter for
- *  the same engine instance (used when a repeat-one loop starts a new play). */
+/** The reporter of one play instance, bound to exactly one engine. It posts
+ *  only what is more than it has posted before, and ignores network errors (a
+ *  later post of the same listen carries the same news). reset() starts the
+ *  next instance on the same engine (repeat-one loop). The server holds one row
+ *  per listen and counts it once, however often it is told. */
 export function createPlayReport(
   post: (path: string, body: unknown) => Promise<unknown>,
-): [(songId: string, body: PlayReportBody) => void, () => void] {
-  let reported = false
-  const report = (songId: string, body: PlayReportBody) => {
-    if (reported) return
-    reported = true
-    post(`/songs/${songId}/played`, body).catch(() => {})
+) {
+  let sent = 0
+  return {
+    report(songId: string, body: PlayReportBody) {
+      if (body.listened_ms <= sent) return
+      sent = body.listened_ms
+      post(`/songs/${songId}/played`, body).then(playsChanged).catch(() => {})
+    },
+    reset() { sent = 0 },
+    /** Has the server heard of this listen? */
+    get begun() { return sent > 0 },
   }
-  const reset = () => { reported = false }
-  return [report, reset]
 }
 
 /** Listening span for the threshold: the trimmed span when the user respects
@@ -59,6 +66,10 @@ function listenSpanSec(
 interface ListenState {
   tracker: ListenTracker
   startedAt: number | null
+  /** Read the position of the sounding engine: count it, and report a new stage. */
+  tick: (positionSec: number) => void
+  /** Report all that was heard of a listen the server already knows. */
+  flush: () => void
   /** Start a new play instance on the same engine (repeat-one loop). */
   rearm: () => void
   /** The play instance is over; the next play event starts another. */
@@ -135,6 +146,9 @@ export function useAudioPlayer() {
   const prevEngineRef = useRef<PlaybackEngine | null>(null)
   // Title of the outgoing song (for crossfade indicator)
   const prevTitleRef = useRef<string | null>(null)
+  const prevSpanRef = useRef<number | null>(null)
+  /** What an engine was last told, for one that is still loading: true to play, false to wait. */
+  const toldToPlayRef = useRef(new WeakMap<PlaybackEngine, boolean>())
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
@@ -208,7 +222,7 @@ export function useAudioPlayer() {
         return {
           enabled: playlist.crossfade_enabled === 1,
           duration: Math.max(1, Math.min(12, playlist.crossfade_duration_s ?? settings.crossfadeDuration)),
-          curve: settings.crossfadeCurve,
+          curve: (playlist.crossfade_enabled === 1 && playlist.crossfade_curve) || settings.crossfadeCurve,
         }
       }
     }
@@ -233,23 +247,39 @@ export function useAudioPlayer() {
   /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
-    const [report, resetReport] = createPlayReport(api.post.bind(api))
+    const reporter = createPlayReport(api.post.bind(api))
     const bound = usePlayerStore.getState().currentSong
     const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
     const listen: ListenState = {
       tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
       startedAt: null,
+      tick: (positionSec) => {
+        const crossed = listen.tracker.onTick(positionSec, Date.now())
+        if (crossed || (!reporter.begun && listen.tracker.listenedMs >= HEARD_MS)) send()
+      },
+      flush: () => {
+        if (reporter.begun) send()
+      },
       rearm: () => {
+        listen.flush()
         listen.tracker.reset()
         // A loop that only seeks back fires no play event: it starts now
         listen.startedAt = Math.floor(Date.now() / 1000)
-        resetReport()
+        reporter.reset()
       },
       finish: () => {
+        listen.flush()
         listen.tracker.reset()
         listen.startedAt = null
-        resetReport()
+        reporter.reset()
       },
+    }
+    function send() {
+      reporter.report(songId, {
+        started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
+        listened_ms: Math.round(listen.tracker.listenedMs),
+        ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
+      })
     }
     listenRef.current.set(engine, listen)
 
@@ -258,7 +288,7 @@ export function useAudioPlayer() {
     })
 
     engine.on("play", () => {
-      // A play is reported from the tick once the listen threshold is crossed.
+      // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
       if (listen.startedAt === null) {
         listen.startedAt = Math.floor(Date.now() / 1000)
@@ -277,15 +307,9 @@ export function useAudioPlayer() {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
 
-          // Count listening only on the active engine; report once on crossing.
+          // Count listening only on the active engine.
           // (During a crossfade the outgoing engine stops accruing here.)
-          if (engineRef.current === engine && listen.tracker.onTick(seekSec, Date.now())) {
-            report(songId, {
-              started_at: listen.startedAt ?? Math.floor(Date.now() / 1000),
-              listened_ms: Math.round(listen.tracker.listenedMs),
-              ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
-            })
-          }
+          if (engineRef.current === engine) listen.tick(seekSec)
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
           if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
@@ -348,8 +372,10 @@ export function useAudioPlayer() {
           // before the EFFECTIVE end (trim-out if set, else file end).
           // Only when something follows: at the end of a non-repeating queue the
           // last song plays to its natural end (and queue-end continuation runs there).
-          const { enabled: xEnabled, duration: xDuration, curve: xCurve } = resolveXfade()
+          const { enabled: xEnabled, duration: xWanted, curve: xCurve } = resolveXfade()
           const { queue: q, queueIndex: qi, repeatMode: rm } = usePlayerStore.getState()
+          const follower = loopsCurrentSong(usePlayerStore.getState()) ? song : (q[qi + 1] ?? q[0])
+          const xDuration = fadeThatFits(xWanted, listenSpanSec(song).durationSec, listenSpanSec(follower).durationSec)
           const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
           if (xEnabled && hasFollower) {
             const engineDuration = engineRef.current.duration()
@@ -369,6 +395,8 @@ export function useAudioPlayer() {
                   const targetVol = resolveVolume()
                   const fadeDurationMs = xDuration * 1000
                   const oldEngine = engineRef.current!
+
+                  listen.finish()
 
                   // --- WD-11 race fix: neutralize old engine BEFORE handoff ---
                   // Strip all event handlers from the old engine so its natural
@@ -496,6 +524,8 @@ export function useAudioPlayer() {
     })
 
     engine.on("pause", () => {
+      // the app may be closed while paused: what was heard is already on record
+      listen.flush()
       if (intervalRef.current) {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
@@ -703,6 +733,7 @@ export function useAudioPlayer() {
   // Cleanup does NOT stop the outgoing engine; it hands it to prevEngineRef so
   // this effect's body can crossfade it instead of hard-cutting.
   useEffect(() => {
+    const listens = listenRef.current
     if (intervalRef.current) {
       window.clearTimeout(intervalRef.current)
       intervalRef.current = null
@@ -736,7 +767,8 @@ export function useAudioPlayer() {
     // own timer) — this transition sets it again if it starts a new fade.
     fadingOutRef.current = null
 
-    const { enabled, duration, curve } = resolveXfade()
+    const { enabled, duration: wanted, curve } = resolveXfade()
+    const duration = fadeThatFits(wanted, prevSpanRef.current, listenSpanSec(currentSong).durationSec)
     const crossfadeIn = enabled && (prev?.isPlaying() ?? false)
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
@@ -874,6 +906,7 @@ export function useAudioPlayer() {
     // For local songs this runs synchronously; for addon songs it's called
     // from doResolve() after engine.load() completes (play() is a no-op before load).
     function startPlayback(engine: PlaybackEngine) {
+      toldToPlayRef.current.set(engine, usePlayerStore.getState().isPlaying)
       if (usePlayerStore.getState().isPlaying) {
         unlockAudioOutput()
 
@@ -1030,9 +1063,12 @@ export function useAudioPlayer() {
       // tick-path crossfade and the gapless self-promote), so the live engine
       // may not be the one this effect created. Hand off whichever is live.
       const live = engineRef.current ?? engine
+      // skipped or replaced: how much of it was heard
+      listens.get(live)?.flush()
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
       prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null
+      prevSpanRef.current = listenSpanSec(currentSong).durationSec
       engineRef.current = null
       // Also push into stale array so rapid transitions don't lose engines —
       // including this effect's original engine and any loop engine still
@@ -1069,13 +1105,15 @@ export function useAudioPlayer() {
   // Pause / resume
   useEffect(() => {
     if (!engineRef.current) return
+    const told = toldToPlayRef.current
     if (isPlaying) {
       // Unlock audio output before play — must happen in the leaf effect closest
       // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()
-      // Guard: don't play an unloaded engine (addon resolve in flight).
-      // Howler queues play-on-load, which conflicts with doResolve's post-load play.
-      if (engineRef.current.isLoaded()) {
+      // An engine that is still loading plays as soon as it can, and must be told so once: startPlayback has done it
+      // unless the song was paused then. One without a source yet (add-on resolve) waits for startPlayback.
+      if (engineRef.current.isLoaded() || told.get(engineRef.current) === false) {
+        told.set(engineRef.current, true)
         engineRef.current.play()
       }
       // Resume a mid-crossfade outgoing engine only if it's still audible —
@@ -1085,6 +1123,7 @@ export function useAudioPlayer() {
         fadingOutRef.current.play()
       }
     } else {
+      if (told.has(engineRef.current)) told.set(engineRef.current, false)
       engineRef.current.pause()
       fadingOutRef.current?.pause()
     }

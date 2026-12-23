@@ -7,7 +7,7 @@ import { duration } from "@/mix/wall"
 type Change = (next: (state: MixState) => MixState) => void
 
 const ARRANGE: [Arrange, string][] = [
-  ["colour", "Colour"],
+  ["colour", "Color"],
   ["year", "Year"],
   ["artist", "Artist"],
 ]

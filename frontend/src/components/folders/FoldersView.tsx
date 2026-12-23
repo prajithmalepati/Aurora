@@ -1,6 +1,7 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { folderTops, folderTrail } from "@/lib/folderTops"
+import { useSorted, type Order } from "@/lib/useSorted"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { api } from "@/lib/api"
@@ -8,12 +9,15 @@ import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { useMenu } from "@/components/menu/store"
-import { folderTarget } from "@/components/menu/targets"
+import { ALL_SONGS, folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Nothing } from "@/components/ui/Nothing"
 import { useImportStore } from "@/stores/importStore"
 import { ChevronRight, ChevronDown, FolderOpen } from "lucide-react"
+
+/** The order the server gives a folder's songs in. */
+const BY_TITLE: Order = { field: "title", order: "asc" }
 
 export function FoldersView() {
   const playSong = usePlayerStore((state) => state.playSong)
@@ -27,7 +31,8 @@ export function FoldersView() {
   const [currentPath, setCurrentPath] = useState<string | null>(null)
 
   // Song listing state
-  const [songs, setSongs] = useState<Song[]>([])
+  const [given, setSongs] = useState<Song[]>([])
+  const { songs, sorting } = useSorted(given, "folders", BY_TITLE)
   const [songsLoading, setSongsLoading] = useState(false)
   const [songsError, setSongsError] = useState<string | null>(null)
   const [recursive, setRecursive] = useState(true)
@@ -71,7 +76,7 @@ export function FoldersView() {
     }
     setSongsLoading(true)
     setSongsError(null)
-    const params = new URLSearchParams({ path: currentPath, limit: "500" })
+    const params = new URLSearchParams({ path: currentPath, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api
       .get<FolderSongsResponse>(`/folders/songs?${params.toString()}`)
@@ -113,7 +118,7 @@ export function FoldersView() {
     readTree().then(setTree, () => {})
     const { currentPath: path, recursive } = shown.current
     if (!path) return
-    const params = new URLSearchParams({ path, limit: "500" })
+    const params = new URLSearchParams({ path, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
       if (shown.current.currentPath === path) setSongs(res.data)
@@ -285,6 +290,7 @@ export function FoldersView() {
               loading={songsLoading}
               error={songsError}
               onPlay={handlePlaySong}
+              {...sorting}
               disableInfiniteScroll
               onRetry={() => setSongsAttempt((n) => n + 1)}
               nothing={{ kind: "folder", inside: !recursive && !!trail.at(-1)?.subfolders?.length }}

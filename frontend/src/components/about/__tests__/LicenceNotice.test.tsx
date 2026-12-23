@@ -12,7 +12,7 @@ describe("LicenceNotice", () => {
       "Aurora © 2026 Prajith Malepati. Free software under the GNU GPL, version 3 or later. No warranty.",
     )
     expect(html).toContain('href="https://github.com/prajithmalepati/Aurora"')
-    expect(html).toContain("Licences of the parts Aurora uses")
+    expect(html).toContain("Licenses of the parts Aurora uses")
   })
 })
 

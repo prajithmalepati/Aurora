@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { readLicences } from "./readLicences"
 
 const SOURCE = "https://github.com/prajithmalepati/Aurora"
-const TITLE = "Licences of the parts Aurora uses"
+const TITLE = "Licenses of the parts Aurora uses"
 const LINK = "w-fit cursor-pointer text-[13px] font-medium"
 const lit = { color: "var(--night-lit)" }
 

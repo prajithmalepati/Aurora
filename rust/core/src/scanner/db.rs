@@ -28,8 +28,6 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
 /// What a scan does beyond bringing files into the library.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ImportOptions {
-    /// Add each imported or updated file's genre as a plain tag.
-    pub genre_tags: bool,
     /// Give every folder that directly holds songs a playlist of its own.
     pub folder_playlists: bool,
 }
@@ -485,7 +483,6 @@ pub fn import_scanned_songs_opts(
                         }
                         Read::Unchanged => continue,
                     };
-                    let touched_before = result.songs.len() + result.replaced_songs.len();
                     let outcome = import_one(
                         conn,
                         &metadata,
@@ -503,14 +500,6 @@ pub fn import_scanned_songs_opts(
                     }
                     if let Some(&song_id) = playlist_song_ids.last() {
                         folders.add(&metadata.file_path, song_id, !matches!(outcome, Outcome::Known));
-                    }
-                    if options.genre_tags
-                        && result.songs.len() + result.replaced_songs.len() > touched_before
-                    {
-                        let genre = metadata.genre.as_deref().map(str::trim).unwrap_or("");
-                        if let (false, Some(&song_id)) = (genre.is_empty(), playlist_song_ids.last()) {
-                            crate::db::queries::assign_tags(conn, song_id, &[genre.to_string()])?;
-                        }
                     }
                 }
                 tx.commit()?;
@@ -1630,53 +1619,27 @@ mod tests {
         assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 1));
     }
 
-    /// Opt-in: the file's genre becomes a plain (normalised) tag for songs the
-    /// scan imports or updates; off by default.
-    const GENRE_TAGS: ImportOptions = ImportOptions { genre_tags: true, folder_playlists: false };
-
+    /// The tags are the user's own: a scan stores the genre and adds none.
     #[test]
-    fn test_scan_genre_as_tags_opt_in() {
+    fn test_scan_adds_no_tags() {
         if !crate::scanner::tests::ffmpeg_available() {
             eprintln!("skipping: ffmpeg not on PATH");
             return;
         }
-        use crate::db::open_memory;
-        let conn = open_memory().unwrap();
+        let conn = crate::db::open_memory().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let ok = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=0.5", "-c:a", "flac"])
-            .args(["-metadata", "genre= \u{c9}lectro "])
+            .args(["-metadata", "genre=Jazz"])
             .arg(tmp.path().join("t.flac"))
             .status()
             .unwrap()
             .success();
         assert!(ok);
-        let p = tmp.path().to_str().unwrap();
-        let tags = |conn: &Connection| -> Vec<String> {
-            let mut s = conn
-                .prepare("SELECT t.name FROM song_tags st JOIN tags t ON t.id = st.tag_id ORDER BY 1")
-                .unwrap();
-            s.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
-        };
-
-        // default off: scan adds no tags
-        import_scanned_songs(&conn, p, None, None, None).unwrap();
-        assert!(tags(&conn).is_empty());
-
-        // unchanged file is skipped, so nothing is added even with the flag on
-        import_scanned_songs_opts(&conn, p, None, None, None, GENRE_TAGS).unwrap();
-        assert!(tags(&conn).is_empty());
-
-        // updated file + flag on: genre tag added, trimmed and lowercased
-        conn.execute("UPDATE songs SET file_mtime=0", []).unwrap();
-        let r = import_scanned_songs_opts(&conn, p, None, None, None, GENRE_TAGS).unwrap();
-        assert_eq!(r.imported, 1);
-        assert_eq!(tags(&conn), vec!["\u{e9}lectro".to_string()]);
-
-        // fresh import path
-        let conn2 = open_memory().unwrap();
-        import_scanned_songs_opts(&conn2, p, None, None, None, GENRE_TAGS).unwrap();
-        assert_eq!(tags(&conn2), vec!["\u{e9}lectro".to_string()]);
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM songs WHERE genre = 'Jazz'"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM tags"), 0);
     }
 
     #[test]

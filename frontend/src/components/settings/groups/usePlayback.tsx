@@ -1,13 +1,11 @@
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
-import { CURVES, fadeAt } from "@/lib/fadeCurves"
+import { CURVES } from "@/lib/fadeCurves"
+import { Curves } from "../Curves"
 import { FadePicture } from "../FadePicture"
 import { differs, type Setting } from "../setting"
 
 const LENGTHS: [number, string][] = [[3, "Short"], [5, "Medium"], [8, "Long"], [12, "Very long"]]
-
-const line = (values: number[]) => values.map((v, i) => `${i ? "L" : "M"}${(i / (values.length - 1)) * 80} ${36 - v * 32}`).join("")
-const POINTS = Array.from({ length: 41 }, (_, i) => i / 40)
 
 export function usePlayback(): Setting[] {
   const s = useSettingsStore()
@@ -17,7 +15,7 @@ export function usePlayback(): Setting[] {
   const settings: Setting[] = [
     {
       id: "fade", group: "playback", section: "From song to song", name: "Fade between songs",
-      line: "The end of one song runs into the start of the next. With Next it takes one second.", words: "crossfade transition blend gap gapless mix",
+      line: "The end of one song runs into the start of the next, also when you press Next.", words: "crossfade transition blend gap gapless mix",
       control: <Switch label="Fade between songs" on={fades} onChange={s.setCrossfadeEnabled} />,
       press: () => s.setCrossfadeEnabled(!fades),
       ...differs(fades, true, s.setCrossfadeEnabled),
@@ -37,36 +35,27 @@ export function usePlayback(): Setting[] {
       ...differs(s.crossfadeDuration, 5, s.setCrossfadeDuration),
     },
     {
-      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",
+      id: "fade-shape", group: "playback", section: "From song to song", name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
+      words: "crossfade curve linear equal power equalpower overlap lagged",
+      ...differs(s.crossfadeCurve, "equalpower", s.setCrossfadeCurve),
+      below: <Curves name="fade-shape" value={s.crossfadeCurve} onChange={s.setCrossfadeCurve} />,
+    },
+    {
+      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs from your library follow.",
       words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },
     {
       id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
-      line: { off: "Every song as it was made.", track: "Quiet and loud songs sound equally loud.", album: "Albums keep their own quiet and loud songs." }[s.replaygainMode],
+      line: {
+        off: "Every song as it was made.",
+        track: "Songs sound equally loud, where their files say how loud they are.",
+        album: "Like “By song”, but an album keeps its own quiet and loud songs.",
+      }[s.replaygainMode],
       words: "replaygain normalize normalise volume level gain loud quiet track album",
       control: <Choice name="loudness" label="Same loudness" value={s.replaygainMode} onChange={s.setReplaygainMode} options={[["off", "Off"], ["track", "By song"], ["album", "By album"]]} />,
       ...differs(s.replaygainMode, "track", s.setReplaygainMode),
-    },
-    {
-      id: "fade-shape", group: "playback", more: true, name: "Shape of the fade", line: shape.line, idle: !fades && "Only with “Fade between songs”.",
-      words: "crossfade curve linear equal power equalpower overlap lagged",
-      ...differs(s.crossfadeCurve, "equalpower", s.setCrossfadeCurve),
-      below: (
-        <div role="radiogroup" aria-label="Shape of the fade" className="curves">
-          {CURVES.map(({ value, name }) => (
-            <label key={value}>
-              <input type="radio" name="fade-shape" checked={s.crossfadeCurve === value} onChange={() => s.setCrossfadeCurve(value)} />
-              <svg viewBox="0 0 80 40" aria-hidden="true">
-                <path d={line(POINTS.map((t) => fadeAt(value, t)[0]))} />
-                <path d={line(POINTS.map((t) => fadeAt(value, t)[1]))} />
-              </svg>
-              <span>{name}</span>
-            </label>
-          ))}
-        </div>
-      ),
     },
     {
       id: "trims", group: "playback", more: true, name: "Use your cuts", line: "In playlists, songs start and end where you cut them.", words: "trim trims start end respect",
@@ -77,7 +66,7 @@ export function usePlayback(): Setting[] {
   ]
   if ("__TAURI_INTERNALS__" in window) {
     settings.push({
-      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine (beta)", line: "Plays FLAC and studio-quality files the usual one cannot.",
+      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine for every song (beta)", line: "Off, Aurora uses it only for songs the usual engine cannot open, such as some FLAC files.",
       words: "native engine hi-res hires flac web audio", control: <Switch label="Aurora's own sound engine" on={native} onChange={(on) => s.setAudioEngine(on ? "native" : "web")} />,
       press: () => s.setAudioEngine(native ? "web" : "native"),
       ...differs(s.audioEngine, "web", s.setAudioEngine),

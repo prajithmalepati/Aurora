@@ -14,7 +14,7 @@
 
 import { Howl } from "howler"
 import { CompositeEngine } from "@/lib/engines/compositeEngine"
-import { resumeAudioContext, resetAudioNodeTime } from "@/lib/howlerCompat"
+import { startWhenPlayable, resumeAudioContext, resetAudioNodeTime } from "@/lib/howlerCompat"
 import type {
   PlaybackEngine,
   PlaybackEvent,
@@ -22,6 +22,8 @@ import type {
   PlaybackEventPayloads,
   PlaybackSource,
 } from "@/types/playback"
+
+startWhenPlayable()
 
 /** MediaError.code values from the HTML5 spec. */
 const MEDIA_ERROR_NAMES: Record<number, string> = {

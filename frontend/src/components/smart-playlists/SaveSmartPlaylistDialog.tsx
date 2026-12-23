@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ColourSwatches } from "@/components/playlists/ColourSwatches"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { toast } from "@/lib/toast"
 
@@ -36,18 +37,6 @@ export function buildUpdatePatch(fields: {
     query: fields.query,
   }
 }
-
-// Preset color swatches — aurora palette, matching CreatePlaylistDialog
-const PRESET_COLORS = [
-  { hex: "#5eead4", name: "teal" },
-  { hex: "#86efac", name: "mint" },
-  { hex: "#a78bfa", name: "violet" },
-  { hex: "#7dd3fc", name: "sky" },
-  { hex: "#fbbf24", name: "amber" },
-  { hex: "#f87171", name: "coral" },
-  { hex: "#f472b6", name: "rose" },
-  { hex: "#c084fc", name: "orchid" },
-]
 
 interface SaveSmartPlaylistDialogProps {
   open: boolean
@@ -134,10 +123,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
     }
   }
 
-  const handlePresetClick = (hex: string) => {
-    setColor(hex)
-  }
-
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent>
@@ -161,34 +146,9 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
 
             {isEditing && (
               <>
-              <div className="space-y-2.5">
-                <label className="dlg-label">Color</label>
-                <div className="flex flex-wrap gap-2">
-                  {PRESET_COLORS.map((preset) => {
-                    const isSelected = color === preset.hex
-                    return (
-                      <button
-                        key={preset.hex}
-                        type="button"
-                        onClick={() => handlePresetClick(preset.hex)}
-                        className="relative w-6 h-6 rounded-full transition-transform duration-150 hover:scale-110"
-                        style={{
-                          backgroundColor: preset.hex,
-                          boxShadow: isSelected
-                            ? `0 0 0 2px var(--ground), 0 0 0 3px ${preset.hex}, 0 0 14px ${preset.hex}80`
-                            : `0 0 8px ${preset.hex}40`,
-                        }}
-                        title={preset.name}
-                      />
-                    )
-                  })}
-                </div>
-                <Input
-                  type="text"
-                  placeholder="Custom hex (e.g. #5eead4)"
-                  value={color}
-                  onChange={(e) => setColor(e.target.value)}
-                />
+              <div className="space-y-1">
+                <span className="dlg-label">Color</span>
+                <ColourSwatches value={color} onChange={setColor} />
               </div>
 
               <div className="space-y-2">

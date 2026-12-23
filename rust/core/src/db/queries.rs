@@ -971,7 +971,7 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
         "SELECT p.id, p.name, p.color, p.emoji, p.image_url, \
          p.crossfade_enabled, p.crossfade_duration_s, \
          COUNT(ps.song_id) AS song_count, \
-         p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at \
+         p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at, p.crossfade_curve \
          FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id \
          WHERE p.id NOT IN (SELECT playlist_id FROM smart_playlist_definitions) \
          GROUP BY p.id ORDER BY p.name ASC",
@@ -990,6 +990,7 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
             row.get::<_, Option<String>>(9)?.as_deref(),
             &row.get::<_, String>(10)?,
             &row.get::<_, String>(11)?,
+            row.get::<_, Option<String>>(12)?.as_deref(),
         ))
     })?;
     let mut data = Vec::new();
@@ -1005,7 +1006,7 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     let meta = conn.query_row(
         "SELECT id, name, color, emoji, image_url, \
          crossfade_enabled, crossfade_duration_s, \
-         dominant_color, dominant_color_2, created_at, updated_at \
+         dominant_color, dominant_color_2, created_at, updated_at, crossfade_curve \
          FROM playlists WHERE id = ?1",
         [playlist_id],
         |row| {
@@ -1021,10 +1022,11 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, String>(9)?,
                 row.get::<_, String>(10)?,
+                row.get::<_, Option<String>>(11)?,
             ))
         },
     );
-    let (id, name, color, emoji, image_url, ce, cd, dc, dc2, created_at, updated_at) = match meta {
+    let (id, name, color, emoji, image_url, ce, cd, dc, dc2, created_at, updated_at, curve) = match meta {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -1051,6 +1053,9 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     map.insert("image_url".into(), serde_json::json!(image_url));
     map.insert("crossfade_enabled".into(), serde_json::json!(ce));
     map.insert("crossfade_duration_s".into(), serde_json::json!(cd));
+    if let Some(curve) = curve {
+        map.insert("crossfade_curve".into(), serde_json::json!(curve));
+    }
     map.insert("song_count".into(), serde_json::json!(song_count));
     map.insert("dominant_color".into(), serde_json::json!(dc));
     map.insert("dominant_color_2".into(), serde_json::json!(dc2));
@@ -1059,6 +1064,9 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     map.insert("updated_at".into(), serde_json::json!(updated_at));
     Ok(Some(serde_json::Value::Object(map)))
 }
+
+/// The shapes a fade can have (the window's `CURVES`).
+pub const FADE_CURVES: [&str; 4] = ["equalpower", "linear", "overlap", "lagged"];
 
 /// Create a playlist. Returns Ok(id) or Err("duplicate_name").
 pub fn create_playlist(
@@ -1092,6 +1100,7 @@ pub fn update_playlist(
     emoji: Option<&str>,
     crossfade_enabled: Option<Option<i64>>,
     crossfade_duration_s: Option<Option<i64>>,
+    crossfade_curve: Option<Option<&str>>,
 ) -> Result<bool, PlaylistError> {
     // Check existence
     let exists: bool = conn.query_row(
@@ -1119,7 +1128,8 @@ pub fn update_playlist(
     }
     if let Some(v) = color {
         sets.push(format!("color = ?{idx}"));
-        params.push(Box::new(v.to_string()));
+        // empty = no colour of its own
+        params.push(Box::new((!v.is_empty()).then(|| v.to_string())));
         idx += 1;
     }
     if let Some(v) = emoji {
@@ -1139,6 +1149,11 @@ pub fn update_playlist(
     if let Some(cd) = crossfade_duration_s {
         sets.push(format!("crossfade_duration_s = ?{idx}"));
         params.push(Box::new(cd));
+        idx += 1;
+    }
+    if let Some(curve) = crossfade_curve {
+        sets.push(format!("crossfade_curve = ?{idx}"));
+        params.push(Box::new(curve.map(str::to_string)));
         idx += 1;
     }
     sets.push(format!("updated_at = ?{idx}"));
@@ -1400,7 +1415,7 @@ pub fn get_playlist_for_export(
     playlist_id: i64,
 ) -> Result<Option<(serde_json::Value, Vec<serde_json::Value>)>> {
     let meta = conn.query_row(
-        "SELECT id, name, color, emoji, crossfade_enabled, crossfade_duration_s FROM playlists WHERE id = ?1",
+        "SELECT id, name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve FROM playlists WHERE id = ?1",
         [playlist_id],
         |row| {
             Ok((
@@ -1409,10 +1424,11 @@ pub fn get_playlist_for_export(
                 row.get::<_, Option<String>>(3)?,  // emoji
                 row.get::<_, Option<i64>>(4)?,  // crossfade_enabled
                 row.get::<_, Option<i64>>(5)?,  // crossfade_duration_s
+                row.get::<_, Option<String>>(6)?,  // crossfade_curve
             ))
         },
     );
-    let (name, color, emoji, ce, cd) = match meta {
+    let (name, color, emoji, ce, cd, curve) = match meta {
         Ok(v) => v,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -1442,17 +1458,21 @@ pub fn get_playlist_for_export(
         songs.push(r?);
     }
 
-    let playlist_meta = serde_json::json!({
+    let mut playlist_meta = serde_json::json!({
         "name": name,
         "color": color,
         "emoji": emoji,
         "crossfade_enabled": ce,
         "crossfade_duration_s": cd,
     });
+    if let Some(curve) = curve {
+        playlist_meta["crossfade_curve"] = curve.into();
+    }
     Ok(Some((playlist_meta, songs)))
 }
 
 /// Import: create a playlist with songs matched by file_path.
+#[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
     conn: &Connection,
     name: &str,
@@ -1460,6 +1480,7 @@ pub fn import_playlist(
     emoji: Option<&str>,
     crossfade_enabled: Option<i64>,
     crossfade_duration_s: Option<i64>,
+    crossfade_curve: Option<&str>,
     file_paths: &[String],
 ) -> Result<(i64, String, usize, Vec<String>)> {
     // Build path → song_id lookup
@@ -1540,9 +1561,9 @@ pub fn import_playlist(
 
     let now = chrono_now();
     conn.execute(
-        "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        rusqlite::params![final_name, color, emoji, crossfade_enabled, crossfade_duration_s, now, now],
+        "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        rusqlite::params![final_name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, now],
     )?;
     let playlist_id = conn.last_insert_rowid();
 

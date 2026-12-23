@@ -38,7 +38,8 @@ interface FilterState {
   removeFieldTerm: (term: string) => void
   executeFilter: () => Promise<void>
   shuffleFilter: () => Promise<void>
-  jamFilter: () => Promise<void>
+  /** `sort` puts the songs in the order the page shows them in. */
+  jamFilter: (sort?: (songs: FilterResult[]) => FilterResult[]) => Promise<void>
   shuffleAndJamFilter: () => Promise<void>
   clearResults: () => void
   setIsQuickTagView: (v: boolean) => void
@@ -172,7 +173,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     }
   },
 
-  jamFilter: async () => {
+  jamFilter: async (sort = (songs) => songs) => {
     const query = get().query.trim()
     if (!query) return
 
@@ -180,7 +181,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     try {
       const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
       set({ results: res.data, loading: false, resultsVersion: get().resultsVersion + 1 })
-      const playable = res.data.filter(isPlayable)
+      const playable = sort(res.data).filter(isPlayable)
       if (playable.length === 0) {
         toast.error("No playable songs in this mix")
         return

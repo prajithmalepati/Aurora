@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useLayoutEffect, useRef } from "react"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
 import { toSceneCover, type CoverSong } from "@/night/covers"
@@ -9,6 +9,9 @@ const SIZE_CLASSES: Record<string, string> = {
   lg: "w-[120px] h-[120px] text-[44px]",
   fill: "w-full h-full text-[28px]",
 }
+
+/** A cover is fetched as small as it is shown: a full one is decoded on the thread that scrolls. */
+const THUMB: Record<AlbumArtProps["size"], number> = { sm: 160, md: 160, lg: 480, fill: 480 }
 
 interface AlbumArtProps {
   song: CoverSong
@@ -26,11 +29,12 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   const sleeve = toSceneCover(song)
   // Base URL read at render time: the sidecar can move to a new port
   const src = song.album_art_path
-    ? withToken(`${getBaseUrl()}/api/album-art/${song.album_art_path}`)
+    ? withToken(`${getBaseUrl()}/api/album-art/${encodeURIComponent(song.album_art_path)}?size=${THUMB[size]}`)
     : remoteArtworkSrc(song.artwork_url, addonIdOf(song.source))
   const showImg = !!src && !error
 
-  useEffect(() => {
+  // before paint, so that a cover already at hand does not fade in again in every row that scrolls up
+  useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset load state when the image source changes
     setError(false)
     if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
@@ -53,6 +57,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
           src={src}
           alt=""
           loading="lazy"
+          decoding="async"
           draggable={false}
           onLoad={() => setLoaded(true)}
           onError={() => setError(true)}

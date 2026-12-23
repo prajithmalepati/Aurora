@@ -20,22 +20,9 @@ export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "alb
 export interface CellCtx {
   isCurrentSong: boolean
   isCurrentlyPlaying: boolean
-  isSelected: boolean
   index: number
-  hasFile: boolean
   isAddon: boolean
-  selectMode: boolean
-  inQueue: boolean
-  // Callbacks
   onPlay: (e?: React.MouseEvent) => void
-  onToggleSelect: (shiftKey: boolean, metaKey?: boolean) => void
-  onDelete: () => void
-  onAddToQueue: (e: React.MouseEvent) => void
-  onEditTags: () => void
-  onEditSong: () => void
-  onPlayNext?: () => void
-  onTrim?: () => void
-  onRemoveFromPlaylist?: () => void
   menuTarget?: () => Target
 }
 

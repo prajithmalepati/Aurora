@@ -25,6 +25,7 @@ interface PlaylistState {
     emoji?: string
     crossfade_enabled?: number | null
     crossfade_duration_s?: number | null
+    crossfade_curve?: Playlist["crossfade_curve"]
   }) => Promise<void>
   deletePlaylist: (id: number) => Promise<void>
   addSongToPlaylist: (playlistId: number, songId: number) => Promise<void>
