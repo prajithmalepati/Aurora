@@ -45,7 +45,7 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
           ) : rejected ? (
             <><span className="set-warn">{name} rejected the saved login.</span> Reconnect to go on sending{status.pending > 0 ? ` (${status.pending} waiting)` : ""}.</>
           ) : (
-            "Sends the title, artist, album and time of songs you finish listening to"
+            "Sends title, artist, album and time of what plays, and keeps it once you have heard half of it or 4 minutes"
           )}
         </div>
       </div>

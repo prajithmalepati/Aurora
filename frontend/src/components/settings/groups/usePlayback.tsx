@@ -15,7 +15,7 @@ export function usePlayback(): Setting[] {
   const settings: Setting[] = [
     {
       id: "fade", group: "playback", section: "From song to song", name: "Fade between songs",
-      line: "The end of one song runs into the start of the next. With Next it takes one second.", words: "crossfade transition blend gap gapless mix",
+      line: "The end of one song runs into the start of the next, also when you press Next.", words: "crossfade transition blend gap gapless mix",
       control: <Switch label="Fade between songs" on={fades} onChange={s.setCrossfadeEnabled} />,
       press: () => s.setCrossfadeEnabled(!fades),
       ...differs(fades, true, s.setCrossfadeEnabled),
@@ -41,14 +41,18 @@ export function usePlayback(): Setting[] {
       below: <Curves name="fade-shape" value={s.crossfadeCurve} onChange={s.setCrossfadeCurve} />,
     },
     {
-      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When an album or playlist ends, songs from your library follow.",
+      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs from your library follow.",
       words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },
     {
       id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
-      line: { off: "Every song as it was made.", track: "Quiet and loud songs sound equally loud.", album: "Albums keep their own quiet and loud songs." }[s.replaygainMode],
+      line: {
+        off: "Every song as it was made.",
+        track: "Songs sound equally loud, where their files say how loud they are.",
+        album: "Like “By song”, but an album keeps its own quiet and loud songs.",
+      }[s.replaygainMode],
       words: "replaygain normalize normalise volume level gain loud quiet track album",
       control: <Choice name="loudness" label="Same loudness" value={s.replaygainMode} onChange={s.setReplaygainMode} options={[["off", "Off"], ["track", "By song"], ["album", "By album"]]} />,
       ...differs(s.replaygainMode, "track", s.setReplaygainMode),
@@ -62,7 +66,7 @@ export function usePlayback(): Setting[] {
   ]
   if ("__TAURI_INTERNALS__" in window) {
     settings.push({
-      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine for every song (beta)", line: "Off, it plays only the songs the usual engine cannot open.",
+      id: "engine", group: "playback", more: true, name: "Aurora's own sound engine for every song (beta)", line: "Off, Aurora uses it only for songs the usual engine cannot open, such as some FLAC files.",
       words: "native engine hi-res hires flac web audio", control: <Switch label="Aurora's own sound engine" on={native} onChange={(on) => s.setAudioEngine(on ? "native" : "web")} />,
       press: () => s.setAudioEngine(native ? "web" : "native"),
       ...differs(s.audioEngine, "web", s.setAudioEngine),

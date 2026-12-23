@@ -23,7 +23,7 @@ describe("ScrobbleRow", () => {
     expect(h).toContain('type="password"')
     expect(h).toMatch(/autocomplete="off"/i)
     expect(h).toContain("Connect")
-    expect(h).toContain("Sends the title, artist, album and time of songs you finish listening to")
+    expect(h).toContain("Sends title, artist, album and time of what plays, and keeps it once you have heard half of it or 4 minutes")
     expect(h).toContain("did not accept that token")
   })
   it("connected: user, pending, last success, Disconnect", () => {
