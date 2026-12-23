@@ -32,7 +32,6 @@ function world() {
     setShelf: () => {},
     setShelfPlace: () => {},
     setTitleTop: () => {},
-    setShelfScroll: () => {},
     turnShelf: () => {},
     setAside: () => {},
     setMode: () => {},

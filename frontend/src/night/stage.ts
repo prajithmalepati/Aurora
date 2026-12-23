@@ -11,7 +11,7 @@ export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
-  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "setShelfScroll" | "turnShelf"
+  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -190,10 +190,6 @@ export class Stage {
   setTitleTop(y: number): void {
     this.titleTop = y
     this.scene?.setTitleTop(y)
-  }
-
-  setShelfScroll(y: number): void {
-    this.scene?.setShelfScroll(y)
   }
 
   /** Draw this element as a pane of glass; null takes it away. */

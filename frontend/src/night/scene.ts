@@ -397,9 +397,8 @@ export class Scene {
   private land = spring(0, 0.72)
   private shelf = new Shelf()
   private place: ShelfPlace = { x: 0, foot: 0, size: 1 }
-  /** the place as it is now: it follows sideways moves softly, and scrolling at once */
+  /** the place as it is now: it follows the page's softly */
   private stands: ShelfPlace | null = null
-  private rolledUp = 0
   private earth: RGB = landOf(OWN_PALETTE.pal)
   private shelfWanted = false
   /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
@@ -698,13 +697,6 @@ export class Scene {
     this.wake()
   }
 
-  /** How far the page has been scrolled over the covers' room, in px: the room has shrunk by as much. */
-  setShelfScroll(y: number): void {
-    if (y === this.rolledUp) return
-    this.rolledUp = y
-    this.wake()
-  }
-
   turnShelf(index: number): void {
     if (this.now.t > 0.5) return
     this.shelf.turn(index)
@@ -715,10 +707,9 @@ export class Scene {
     return this.land.t > 0.5
   }
 
-  /** The page's place as the scroll has left it. */
+  /** The page's place, on its way to where it was last measured. */
   private get standsAt(): ShelfPlace {
-    const at = this.stands ?? this.place
-    return { ...at, foot: at.foot - this.rolledUp * (1 - GROUND), size: at.size - this.rolledUp * STANDS }
+    return this.stands ?? this.place
   }
 
   /** How the song page can be walked into when the page's list has its song at `at`. */

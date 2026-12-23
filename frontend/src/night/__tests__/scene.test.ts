@@ -3,7 +3,6 @@ import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
 import { wallLayout } from "../layout"
-import { GROUND, STANDS } from "../shelf"
 import { chooseWindow, type CoverWindow } from "../window"
 
 const covers: SceneCover[] = Array.from({ length: 30 }, (_, i) => ({
@@ -615,17 +614,6 @@ describe("Scene", () => {
         expect(strides(w)).toBeLessThan(40)
         expect(front(w).s).toBeGreaterThan(380)
       })
-    })
-
-    it("stay in sight, smaller, as far as the page is scrolled over their room", async () => {
-      const w = await shelved()
-      w.scene.setShelfScroll(60)
-      await w.run(0.05)
-      const s = front(w)
-      expect(s.s).toBeCloseTo(PLACE.size - 60 * STANDS, -1)
-      const foot = PLACE.foot - 60 * (1 - GROUND)
-      expect(s.y + s.s / 2).toBeCloseTo(foot, 0)
-      expect(w.seen.at(-1)!.shore).toEqual({ x: 0, y: expect.closeTo(foot + (s.s * GROUND) / STANDS, 0), a: expect.closeTo(1, 2) })
     })
 
     it("have no land under them on a page without them", async () => {
