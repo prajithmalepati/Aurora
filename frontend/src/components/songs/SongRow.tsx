@@ -24,30 +24,37 @@ import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 
+/** What a row asks of its list. */
+export interface RowActions {
+  /** The list's own way to play, when it has one. */
+  play: (song: Song, index: number) => boolean
+  toggleSelect: (songId: number, shiftKey: boolean, metaKey?: boolean) => void
+  menuTarget: (song: Song, index: number) => Target
+  remove: (song: Song) => void
+  trim: (songId: number) => void
+}
+
 interface SongRowProps {
   song: Song
   index: number
   visibleColumns: ColumnDef[]
-  onPlay?: (song: Song, index: number) => void
   isSelected?: boolean
-  onToggleSelect?: (shiftKey: boolean, metaKey?: boolean) => void
-  menuTarget: () => Target
   selectMode?: boolean
-  // Actions from parent (context-menu parity)
-  onPlayNext?: () => void
+  /** The same object for as long as the list stands, so that a row is left alone while the list moves. */
+  actions: RowActions
   // Playlist-mode optional props
-  onRemoveFromPlaylist?: () => void
-  onTrim?: () => void
+  canRemove?: boolean
+  canTrim?: boolean
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, visibleColumns, onPlay, isSelected, onToggleSelect, menuTarget, selectMode,
-  onPlayNext,
-  onRemoveFromPlaylist, onTrim,
+  song, index, visibleColumns, isSelected, selectMode, actions, canRemove, canTrim,
   isDraggable,
 }: SongRowProps) {
+  const menuTarget = () => actions.menuTarget(song, index)
+  const onToggleSelect = (shiftKey: boolean, metaKey?: boolean) => actions.toggleSelect(song.id, shiftKey, metaKey)
   const deleteSong = useSongStore((state) => state.deleteSong)
   const playSong = usePlayerStore((state) => state.playSong)
   const isCurrentSong = usePlayerStore(
@@ -60,9 +67,10 @@ export const SongRow = memo(function SongRow({
     (state) => queueIds(state.queue).has(song.id)
   )
   const addToQueue = usePlayerStore((state) => state.addToQueue)
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [tagEditorOpen, setTagEditorOpen] = useState(false)
-  const [editDialogOpen, setEditDialogOpen] = useState(false)
+  // a row's dialogs are made when first asked for: three in every drawn row is most of what a row costs
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean | null>(null)
+  const [tagEditorOpen, setTagEditorOpen] = useState<boolean | null>(null)
+  const [editDialogOpen, setEditDialogOpen] = useState<boolean | null>(null)
   const rowRef = useRef<HTMLTableRowElement>(null)
 
   // dnd-kit sortable (only active when isDraggable)
@@ -106,14 +114,10 @@ export const SongRow = memo(function SongRow({
     if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
-      if (onToggleSelect) onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
+      onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (onPlay) {
-      onPlay(song, index)
-    } else {
-      playSong(song)
-    }
+    if (!actions.play(song, index)) playSong(song)
   }
 
   const hasFile = !!song.file_path
@@ -131,14 +135,14 @@ export const SongRow = memo(function SongRow({
     selectMode: !!selectMode,
     inQueue,
     onPlay: handlePlay,
-    onToggleSelect: onToggleSelect ?? (() => {}),
+    onToggleSelect,
     onDelete: () => setDeleteDialogOpen(true),
     onAddToQueue: handleAddToQueue,
     onEditTags: () => setTagEditorOpen(true),
     onEditSong: () => setEditDialogOpen(true),
-    onPlayNext,
-    onTrim,
-    onRemoveFromPlaylist,
+    onPlayNext: () => usePlayerStore.getState().playNext(song),
+    onTrim: canTrim ? () => actions.trim(song.id) : undefined,
+    onRemoveFromPlaylist: canRemove ? () => actions.remove(song) : undefined,
     menuTarget,
   }
 
@@ -175,7 +179,7 @@ export const SongRow = memo(function SongRow({
           </td>
         )}
         {/* Checkbox column (select mode only — outside registry) */}
-        {selectMode && onToggleSelect && (
+        {selectMode && (
           <td
             className="relative px-2 py-2 w-10 text-center"
             onClick={(e) => e.stopPropagation()}
@@ -217,7 +221,7 @@ export const SongRow = memo(function SongRow({
       </tr>
 
       {/* Delete confirmation */}
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+      {deleteDialogOpen !== null && <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete "{song.title}"?</AlertDialogTitle>
@@ -235,21 +239,21 @@ export const SongRow = memo(function SongRow({
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>
+      </AlertDialog>}
 
-      <TagEditor
+      {tagEditorOpen !== null && <TagEditor
         songId={song.id}
         songTitle={song.title}
         currentTags={song.tags}
         open={tagEditorOpen}
         onOpenChange={setTagEditorOpen}
-      />
+      />}
 
-      <EditSongDialog
+      {editDialogOpen !== null && <EditSongDialog
         song={song}
         open={editDialogOpen}
         onOpenChange={setEditDialogOpen}
-      />
+      />}
     </>
   )
 })

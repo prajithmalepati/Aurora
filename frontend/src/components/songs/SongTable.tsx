@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -6,7 +6,7 @@ import { isPlayable } from "@/stores/playerStore"
 import { songsTarget } from "@/components/menu/targets"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
 import type { Song } from "@/types"
-import { SongRow } from "./SongRow"
+import { SongRow, type RowActions } from "./SongRow"
 import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
 
 import { Skeleton } from "@/components/ui/skeleton"
@@ -504,6 +504,23 @@ export function SongTable({
     })
   }
 
+  // the rows get these once; what they reach is looked up when a row asks
+  const latest = useRef({ onPlay, toggleSelectOne, menuTarget, onRemoveFromPlaylist, onTrim })
+  useLayoutEffect(() => {
+    latest.current = { onPlay, toggleSelectOne, menuTarget, onRemoveFromPlaylist, onTrim }
+  })
+  const [rowActions] = useState<RowActions>(() => ({
+    play: (song, index) => {
+      latest.current.onPlay?.(song, index)
+      return latest.current.onPlay !== undefined
+    },
+    toggleSelect: (songId, shiftKey, metaKey) => latest.current.toggleSelectOne(songId, shiftKey, metaKey),
+    menuTarget: (song, index) => latest.current.menuTarget(song, index),
+    remove: (song) => latest.current.onRemoveFromPlaylist?.(song),
+    trim: (songId) => latest.current.onTrim?.(songId),
+  }))
+  const songIds = useMemo(() => (isDraggable ? songs.map((s) => s.id) : []), [isDraggable, songs])
+
   function handleColumnSort(field: SortField) {
     if (onSortChange) {
       onSortChange(field)
@@ -785,14 +802,11 @@ export function SongTable({
                     song={song}
                     index={virtualRow.index}
                     visibleColumns={visibleColumns}
-                    onPlay={onPlay}
                     isSelected={selectedIds.has(song.id)}
-                    onToggleSelect={(shiftKey, metaKey) => toggleSelectOne(song.id, shiftKey, metaKey)}
-                    menuTarget={() => menuTarget(song, virtualRow.index)}
                     selectMode={selectMode}
-                    onPlayNext={() => usePlayerStore.getState().playNext(song)}
-                    onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
-                    onTrim={onTrim ? () => onTrim(song.id) : undefined}
+                    actions={rowActions}
+                    canRemove={!!onRemoveFromPlaylist}
+                    canTrim={!!onTrim}
                     isDraggable={isDraggable}
                   />
                 )
@@ -800,7 +814,7 @@ export function SongTable({
 
               if (isDraggable) {
                 return (
-                  <SortableContext items={songs.map(s => s.id)} strategy={verticalListSortingStrategy}>
+                  <SortableContext items={songIds} strategy={verticalListSortingStrategy}>
                     {rowContent}
                   </SortableContext>
                 )
