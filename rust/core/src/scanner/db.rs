@@ -1446,6 +1446,41 @@ mod tests {
         }
     }
 
+    fn server_row_and_file() -> (rusqlite::Connection, tempfile::TempDir, ScannedMetadata) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("song.wav");
+        std::fs::write(&path, create_minimal_wav()).unwrap();
+        let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO songs (title, artist, album, duration, source, external_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'server:1', 'r1', 'x', 'x')",
+            rusqlite::params![meta.title, meta.artist, meta.album, meta.duration],
+        )
+        .unwrap();
+        (conn, tmp, meta)
+    }
+
+    #[test]
+    fn a_server_song_is_nobodys_namesake() {
+        let (conn, _tmp, meta) = server_row_and_file();
+        assert!(namesakes(&conn, &meta.title, &meta.artist).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_server_song_has_moved_nowhere() {
+        let (conn, tmp, meta) = server_row_and_file();
+        let gone = tmp.path().join("gone.wav");
+        conn.execute("UPDATE songs SET source = 'local_scan', file_path = ?1", [gone.to_str().unwrap()])
+            .unwrap();
+        let mut row = namesakes(&conn, &meta.title, &meta.artist).unwrap().remove(0);
+        row.missing = true;
+        let scan_prefix = super::super::missing::folder_prefix(tmp.path().to_str().unwrap());
+        assert!(row.may_have_moved_to(&meta, &scan_prefix), "a local row in its place would move");
+        row.source = "server:1".into();
+        assert!(!row.may_have_moved_to(&meta, &scan_prefix));
+    }
+
     /// D15: a format-tier replacement keeps the song's listening history.
     #[test]
     fn test_replace_song_keeps_play_stats_history_and_lyrics() {
