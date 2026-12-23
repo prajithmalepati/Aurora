@@ -20,6 +20,7 @@ pub fn folder_prefix(folder_path: &str) -> String {
 /// Flag rows under `folder_path` whose file is definitely gone (the file
 /// reports absent while its parent directory is listable), and clear the flag
 /// on rows whose file exists again. Returns how many rows were newly flagged.
+/// Songs of the user's server are marked by its sync only.
 /// Opens its own short IMMEDIATE transaction; call it outside one.
 pub fn mark_missing_under(
     conn: &Connection,
@@ -31,7 +32,7 @@ pub fn mark_missing_under(
     let rows: Vec<(i64, String, Option<String>)> = conn
         .prepare(
             "SELECT id, file_path, missing_since FROM songs
-             WHERE file_path IS NOT NULL
+             WHERE file_path IS NOT NULL AND source NOT LIKE 'server:%'
                AND substr(file_path, 1, length(?1)) = ?1",
         )?
         .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -173,5 +174,34 @@ mod tests {
         assert_eq!(m(in_gone_dir), None, "parent not listable: leave alone");
         assert_eq!(m(returned), None, "file exists again: flag cleared");
         assert_eq!(m(deleted).as_deref(), Some("now"));
+    }
+
+    /// Whether a server's song is gone is for its sync to say, not a folder scan.
+    #[test]
+    fn a_folder_scan_neither_marks_nor_unmarks_a_server_song() {
+        let conn = crate::db::open_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("here.wav");
+        std::fs::write(&here, wav()).unwrap();
+        let prefix = folder_prefix(dir.path().to_str().unwrap());
+        for (file, missing) in [("gone.wav", None), ("here.wav", Some("then"))] {
+            conn.execute(
+                "INSERT INTO songs (title, artist, source, file_path, missing_since, created_at, updated_at)
+                 VALUES (?1, 'A', 'server:1', ?2, ?3, 'x', 'x')",
+                rusqlite::params![file, format!("{prefix}{file}"), missing],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(mark_missing_under(&conn, dir.path().to_str().unwrap(), "now").unwrap(), 0);
+
+        let marks: Vec<Option<String>> = conn
+            .prepare("SELECT missing_since FROM songs ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(marks, [None, Some("then".to_string())]);
     }
 }
