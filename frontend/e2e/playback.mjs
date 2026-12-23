@@ -642,7 +642,8 @@ async function wholeList({ page }) {
   await page.unroute(/\/api\/songs\?limit=/)
 }
 
-/** The queue and lyrics panels lie over the walls of covers, which do not move. In a wide window a list makes room, so that its buttons can be reached. */
+/** The queue and lyrics panels lie over the page, which does not move. Only the head's buttons make way, in a wide
+ *  window, so that they can be reached. */
 async function panelRoom({ page, lib }) {
   const before = page.viewportSize()
   await setCrossfade(page, 0)
@@ -675,11 +676,12 @@ async function panelRoom({ page, lib }) {
         if (view === "All Songs" && width >= 1100) {
           const under = await page.evaluate(() => {
             const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
-            const all = [...document.querySelectorAll("[data-scroll-main] button, [data-scroll-main] input")]
+            const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
             return all.filter((e) => e.offsetWidth && e.getBoundingClientRect().right > edge).map((e) => e.innerText || e.getAttribute("aria-label") || e.placeholder)
           })
-          check(`panel at ${width}, ${view}, ${name}: no button of the list lies under it`, under.length === 0, under.slice(0, 5).join(", "))
-        } else check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
+          check(`panel at ${width}, ${view}, ${name}: no button of the head lies under it`, under.length === 0, under.join(", "))
+        }
+        check(`panel at ${width}, ${view}, ${name}: nothing under it moves`, (await boxes()) === stood)
         await page.keyboard.press("Escape")
         await sleep(400)
         check(`panel at ${width}, ${view}, ${name}: nothing moves on closing`, (await boxes()) === stood)
@@ -1195,7 +1197,92 @@ async function stageChecks(page) {
   await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
 }
 
+/** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
+ *  only the last page is drawn. */
+async function calmPages({ lib }) {
+  const { browser, page } = await openApp({ gpu: true })
+  try {
+    await setCrossfade(page, 0)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+      await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+    }
+    await page.reload()
+    await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+    await page.reload()
+    const side = page.locator(".night-sidebar")
+    const go = (name) => side.getByRole("button", { name, exact: true }).click()
+    await go("All Songs")
+    const main = page.locator("[data-scroll-main]")
+    await main.locator("tbody tr").first().waitFor()
+    // the panels' buttons come with a song
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await page.getByRole("button", { name: "Pause", exact: true }).click()
+    await sleep(1500)
+    if (!(await page.locator(".shelf-room").count())) return console.log("SKIP calm pages: no 3D graphics here")
+    const stand = () => page.evaluate(() =>
+      [...document.querySelectorAll(".shelf-cover, [data-scroll-main] tbody tr")]
+        .filter((e) => !e.hidden)
+        .map((e) => { const r = e.getBoundingClientRect(); return `${r.x},${r.y},${r.width}` })
+        .join(";"))
+    const stood = await stand()
+    for (const name of ["Open queue", "Open lyrics"]) {
+      await page.getByRole("button", { name }).click()
+      await sleep(600)
+      check(`calm pages: ${name.toLowerCase()} moves no cover and no row`, (await stand()) === stood)
+    }
+    await page.keyboard.press("Escape")
+    await sleep(400)
+
+    await page.evaluate(() => {
+      window.__ground = []
+      window.__auroraTest.stage.onFrame((f) => window.__ground.push([performance.now(), f.shore.a]))
+    })
+    const from = await page.evaluate(() => performance.now())
+    await go("Settings")
+    await sleep(900)
+    const half = await page.evaluate((t) => window.__ground.find(([at, a]) => at > t && a < 0.5)?.[0] - t, from)
+    check("calm pages: Settings lets the ground go with the press", half < 350, `half gone after ${Math.round(half)} ms`)
+
+    await go("All Songs")
+    await main.locator("tbody tr").first().waitFor()
+    await sleep(900)
+    await page.evaluate(() => {
+      window.__titles = new Set()
+      new MutationObserver(() => {
+        for (const h of document.querySelectorAll("[data-scroll-main] h1")) window.__titles.add(h.textContent)
+      }).observe(document.querySelector("[data-scroll-main]"), { childList: true, subtree: true })
+      const press = (n) => [...document.querySelectorAll(".night-sidebar button")].find((b) => b.textContent.trim() === n).click()
+      press("History")
+      setTimeout(() => press("Albums"), 30)
+      setTimeout(() => press("Recently Added"), 60)
+    })
+    await sleep(1500)
+    const titles = await page.evaluate(() => [...window.__titles])
+    check("calm pages: three quick presses end on the third page", (await main.locator("h1").textContent()) === "Recently Added", titles.join())
+    check("calm pages: without drawing the others", !titles.includes("History") && !titles.includes("Albums"), titles.join())
+
+    // a wall that rose like the other pages would have no height until it had arrived
+    const heights = await page.evaluate(() => new Promise((done) => {
+      const seen = []
+      const from = performance.now()
+      const look = () => {
+        const wall = document.querySelector(".mix-wall")
+        if (wall) seen.push(wall.clientHeight)
+        if (performance.now() - from < 900) requestAnimationFrame(look)
+        else done(seen)
+      }
+      ;[...document.querySelectorAll(".night-sidebar button")].find((b) => b.textContent.trim() === "Albums").click()
+      look()
+    }))
+    check("calm pages: a wall of covers stands at its full height from its first frame", heights.length > 0 && Math.min(...heights) > 400, `${Math.min(...heights)}px`)
+  } finally {
+    await browser.close()
+  }
+}
+
 const SCENARIOS = {
+  "calm-pages": calmPages,
   "early-play": earlyPlay,
   "late-ready": lateReady,
   "stage": stageStays,
