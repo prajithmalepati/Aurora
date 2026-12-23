@@ -1469,6 +1469,7 @@ pub fn get_playlist_for_export(
 }
 
 /// Import: create a playlist with songs matched by file_path.
+#[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
     conn: &Connection,
     name: &str,
