@@ -203,6 +203,15 @@ describe("Stage", () => {
     expect(w.calls.boxes.at(-1)).toEqual(boxes)
   })
 
+  it("lets go of songs that came for a page already on its way out to one without covers", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.expect("none")
+    w.stage.setShelf(shelf)
+    w.stage.setShelf(null)
+    expect(w.calls.ground.slice(-2)).toEqual(["none", "no songs"])
+  })
+
   it("holds the wall's covers and the queue's nearest, never more than 600", () => {
     const w = world()
     w.stage.attach(w.scene)

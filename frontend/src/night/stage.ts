@@ -67,6 +67,8 @@ export class Stage {
   private shelf: { songs: ShelfSongs; at: number } | null = null
   /** what the page that is here, or on its way, has below it */
   private coming: Ground = "wall"
+  /** what was last said to come: a page on its way out may still find its songs */
+  private said: Ground = "wall"
   private titleTop = Infinity
   private shelfPlace: ShelfPlace | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
@@ -169,7 +171,7 @@ export class Stage {
   /** Which kind of page comes: said by the press that asks for it, and by a page that turns out to have no covers.
    *  Covers stay only for another page that has some; a wall's leave with the press, before its page does. */
   expect(ground: Ground): void {
-    this.coming = ground
+    this.said = this.coming = ground
     this.scene?.setGround(ground)
     if (this.wall) this.scene?.setBoxes(ground === "none" ? [] : this.wall.boxes)
     if (ground !== "covers") this.dropShelf()
@@ -180,12 +182,18 @@ export class Stage {
     if (!songs) {
       this.shelf = null
       // between two pages with covers they stay, and turn to the new songs
-      if (this.coming !== "covers") this.scene?.setShelf(null)
+      if (this.said === "none") this.expect("none")
+      else if (this.coming !== "covers") this.scene?.setShelf(null)
       return
     }
     this.coming = "covers"
     this.shelf = { songs, at }
     this.scene?.setShelf(songs, at)
+  }
+
+  /** Whether the ground of a page is seen: a wall that comes now rises from it. */
+  get groundInSight(): boolean {
+    return (this.last?.shore.a ?? 0) > 0.02
   }
 
   private dropShelf(): void {
