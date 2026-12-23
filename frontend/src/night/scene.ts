@@ -397,11 +397,13 @@ export class Scene {
   private pop = spring(0, 0.22)
   private aside = spring(0, 0.62)
   /** 1 on a page whose songs stand on the ground above their list */
-  private land = spring(0, 0.72)
+  private land = spring(0, 0.56)
   private shelf = new Shelf()
   private place: ShelfPlace = { x: 0, foot: 0, size: 1 }
   /** the place as it is now: it follows the page's softly */
   private stands: ShelfPlace | null = null
+  /** the ground was seen in the frame before */
+  private groundSeen = false
   private earth: RGB = landOf(OWN_PALETTE.pal)
   private shelfWanted = false
   /** what the page that is here, or on its way, has below it */
@@ -1210,7 +1212,9 @@ export class Scene {
     const from: [number, number] = [W / 2, H / 2 + ((Math.sin(TILT) * EYE - Math.cos(TILT) * FOOT) * F) / (FOOT * Math.sin(TILT) + EYE * Math.cos(TILT))]
     const size = Math.min(H * 0.43, W * 0.32)
     const place = this.place.whole ? { x: from[0], foot: Math.min(from[1], this.place.foot), size, whole: true } : this.place
-    if (!this.stands || this.land.v < 0.02) this.stands = { ...place }
+    // not by how high the land is now: one long frame lifts it far
+    if (!this.stands || !this.groundSeen) this.stands = { ...place }
+    this.groundSeen = this.land.v >= 0.02
     const { stands } = this
     const glide = this.reduced ? 1 : 1 - Math.exp(-dt / 0.14)
     // a room that closes takes its covers away as they stand: a world of no size cannot be drawn

@@ -8,7 +8,7 @@
 }
 /* once the covers have come up from the ground */
 .wall-names[data-rises] {
-  animation-delay: 0.45s;
+  animation-delay: 0.5s;
 }
 .wall-names > div {
   position: absolute;
