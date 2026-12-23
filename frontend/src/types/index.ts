@@ -49,6 +49,8 @@ export interface Playlist {
   image_url: string | null
   crossfade_enabled: number | null
   crossfade_duration_s: number | null
+  /** its own shape of the fade; absent: the one in Settings */
+  crossfade_curve?: "linear" | "equalpower" | "overlap" | "lagged" | null
   song_count: number
   dominant_color?: string | null
   dominant_color_2?: string | null

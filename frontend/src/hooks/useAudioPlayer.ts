@@ -220,7 +220,7 @@ export function useAudioPlayer() {
         return {
           enabled: playlist.crossfade_enabled === 1,
           duration: Math.max(1, Math.min(12, playlist.crossfade_duration_s ?? settings.crossfadeDuration)),
-          curve: settings.crossfadeCurve,
+          curve: (playlist.crossfade_enabled === 1 && playlist.crossfade_curve) || settings.crossfadeCurve,
         }
       }
     }
