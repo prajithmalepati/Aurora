@@ -925,15 +925,17 @@ async function wordsInTime({ page, lib }) {
   if (!standIn?.startsWith("http://127.0.0.1:")) return check("words: a stand-in for LRCLIB is set", false, "AURORA_LRCLIB_URL")
   const song = lib.get("len_45s.flac")
   const beside = join(AUDIO_DIR, "len_45s.lrc")
+  const besideNext = join(AUDIO_DIR, "len_20s.lrc")
+  let slow = 0
   const lines = ["paper boats go by", "the kettle hums along", "a window left ajar", "and nobody is late"]
   const asked = []
   const server = createServer((req, res) => {
     asked.push(new URL(req.url, standIn).pathname)
     res.setHeader("content-type", "application/json")
-    res.end(JSON.stringify({ syncedLyrics: lines.map((l, i) => `[00:${String(i * 5).padStart(2, "0")}.00]${l}`).join("\n") }))
+    setTimeout(() => res.end(JSON.stringify({ syncedLyrics: lines.map((l, i) => `[00:${String(i * 5).padStart(2, "0")}.00]${l}`).join("\n") })), slow)
   })
   await new Promise((done) => server.listen(Number(new URL(standIn).port), "127.0.0.1", done))
-  writeFileSync(beside, lines.join("\n"), { flag: "wx" })
+  for (const path of [beside, besideNext]) writeFileSync(path, lines.join("\n"), { flag: "wx" })
   const lookup = (on) => page.evaluate((on) => window.__auroraTest.settings.getState().setLyricsOnlineLookup(on), on)
   const sung = (root) => page.evaluate((root) => document.querySelector(`${root} button[aria-current="true"]`)?.textContent ?? null, root)
   try {
@@ -981,9 +983,15 @@ async function wordsInTime({ page, lib }) {
     await panel.locator("button[aria-current]").waitFor()
     check("words in the panel: the sung line is marked", lines.includes(await sung("[data-side-panel]")))
     check("words: LRCLIB was asked once", asked.length === 1, asked.join(" "))
+
+    slow = 2500
+    await playQueue(page, [lib.get("len_20s.flac")])
+    await panel.getByText("Looking for timed lyrics…").waitFor({ timeout: 2000 })
+    check("words of the file: there while LRCLIB is still asked", (await panel.getByText(lines[0]).count()) === 1 && (await panel.locator("button[aria-current]").count()) === 0)
+    await panel.locator("button[aria-current]").waitFor()
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
   } finally {
-    rmSync(beside, { force: true })
+    for (const path of [beside, besideNext]) rmSync(path, { force: true })
     await lookup(false)
     server.close()
   }
