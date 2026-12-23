@@ -23,6 +23,7 @@ export function coverTarget(index: LibraryIndex, wall: Wall, at: number): Target
     album: cover.album,
     artist: cover.artist,
     local: sourceOf(cover.source).kind === "file",
+    server: wall.songs.subarray(from, wall.starts[at + 1]).some((row) => sourceOf(index.columns.source[row]).kind === "server"),
     play,
   }
 }

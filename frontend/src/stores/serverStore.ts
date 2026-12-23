@@ -41,6 +41,7 @@ export interface Pass {
 }
 
 export const STOPPED = "The sync was cancelled"
+const STALE_MS = 3_600_000
 
 export function problemOf(e: unknown): Problem {
   const message = e instanceof Error ? e.message : "The server could not be added"
@@ -91,10 +92,10 @@ async function sync(id: number, signal: AbortSignal, onCount: (done: number) => 
     rest = lines.pop() ?? ""
     for (const line of lines) {
       if (!line.startsWith("data: ")) continue
-      const step = JSON.parse(line.slice(6)) as Pass & { type: string; done?: number; message?: string }
+      const step = JSON.parse(line.slice(6)) as Pass & { type: string; done?: number; message?: string; code?: string }
       if (step.type === "progress") onCount(step.done ?? 0)
       if (step.type === "done") return step
-      if (step.type === "error") throw new Error(step.message)
+      if (step.type === "error") throw new ApiError(step.message ?? "could not be read", res.status, { code: step.code })
     }
   }
 }
@@ -130,7 +131,10 @@ interface ServerState {
   /** Signs in, keeps the server and starts reading it. */
   connect: (form: SignIn) => Promise<Problem | null>
   signInAgain: (id: number, form: SignIn) => Promise<Problem | null>
-  lookNow: (id: number) => Promise<void>
+  /** `quiet` says nothing when it works, or when the server cannot be reached. */
+  lookNow: (id: number, quiet?: boolean) => Promise<void>
+  /** At the start: reads again what was read over an hour ago. */
+  readStale: () => Promise<void>
   stop: (id: number) => void
   footprint: (id: number) => Promise<Footprint>
   remove: (id: number) => Promise<void>
@@ -168,7 +172,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
     return null
   },
 
-  lookNow: async (id) => {
+  readStale: async () => {
+    await get().fetchServers()
+    const stale = get().servers.filter(
+      (s) => !s.syncing && !s.sign_in_again && !(Date.now() - Date.parse(s.last_sync_at ?? "") < STALE_MS),
+    )
+    await Promise.all(stale.map((s) => get().lookNow(s.id, true)))
+  },
+
+  lookNow: async (id, quiet = false) => {
     if (stops.has(id)) return
     const stop = new AbortController()
     stops.set(id, stop)
@@ -178,12 +190,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
     try {
       const pass = await sync(id, stop.signal, count)
       if (pass.added || pass.updated || pass.restored || pass.missing) reloadLibrary()
-      if (pass.complete) toast.success(passMessage(pass, name()))
+      if (pass.complete) {
+        if (!quiet) toast.success(passMessage(pass, name()))
+      }
       else toast(`Not everything on ${name()} could be read. ${passMessage(pass, name())}.`, { duration: 8000 })
     } catch (e) {
       // what was read before the end stays
       reloadLibrary()
-      if (!stop.signal.aborted) toast.error(`${name()}: ${e instanceof Error ? e.message : "could not be read"}`)
+      const unreachable = e instanceof ApiError && e.body.code === "unreachable"
+      if (!stop.signal.aborted && !(quiet && unreachable)) toast.error(`${name()}: ${e instanceof Error ? e.message : "could not be read"}`)
     } finally {
       await get().fetchServers()
       stops.delete(id)
@@ -208,6 +223,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
     await api.delete(`/servers/${id}?confirm=true`)
     set((s) => ({ servers: s.servers.filter((x) => x.id !== id) }))
     leaveQueue(id)
+    const shown = sourceOf(useSongStore.getState().sourceFilter)
+    if (shown.kind === "server" && shown.id === id) useSongStore.getState().setSourceFilter(null)
     reloadLibrary()
   },
 }))

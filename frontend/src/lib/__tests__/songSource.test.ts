@@ -62,3 +62,13 @@ describe("streamUrl", () => {
     expect(streamUrl({ id: 7, source: "addon:x" })).toBeNull()
   })
 })
+
+describe("an album of a server", () => {
+  it("hands its cover on to the wall and the page", async () => {
+    const { albumSong } = await import("@/components/albums/albumSong")
+    const album = { album_name: "A", album_artist: "B", song_count: 1, total_duration: 1, cover_art_path: null, dominant_color: null }
+    const served = albumSong({ ...album, source: "server:3", artwork_url: "/api/servers/3/cover/al" })
+    expect(coverSrc(served, 160)).toBe("http://127.0.0.1:8001/api/servers/3/cover/al?size=160&token=t")
+    expect(coverSrc(albumSong(album), 160)).toBeUndefined()
+  })
+})

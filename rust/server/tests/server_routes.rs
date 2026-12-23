@@ -492,3 +492,27 @@ async fn a_server_that_no_longer_takes_the_sign_in_asks_for_it_again() {
     aurora_core::db::servers::finish_sync(&*state.conn.lock().await, 1, None).unwrap();
     assert_eq!(asks().await, true, "no sign-in is kept");
 }
+
+#[tokio::test]
+async fn an_album_without_a_file_s_cover_names_the_server_s() {
+    let f = fixture().await;
+    f.state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "UPDATE songs SET album = 'Theirs' WHERE id = 1;
+             INSERT INTO songs (title, artist, album, source, album_art_path, created_at, updated_at) VALUES
+               ('b', 'A', 'Mine', 'manual', 'm.jpg', 'x', 'x');
+             INSERT INTO songs (title, artist, album, source, artwork_url, created_at, updated_at) VALUES
+               ('c', 'A', 'Mine', 'server:1', '/api/servers/1/cover/al-9', 'x', 'x');",
+        )
+        .unwrap();
+    let albums = get(&f.app, "/api/albums").await.json()["data"].clone();
+    let of = |name: &str| albums.as_array().unwrap().iter().find(|a| a["album_name"] == name).unwrap().clone();
+    assert_eq!(of("Theirs")["artwork_url"], "/api/servers/1/cover/al-1");
+    assert_eq!(of("Theirs")["source"], "server:1");
+    // a file's own cover comes first, and nothing is added beside it
+    assert_eq!(of("Mine")["cover_art_path"], "m.jpg");
+    assert_eq!(of("Mine").get("artwork_url"), None);
+}

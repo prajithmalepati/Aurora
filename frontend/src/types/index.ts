@@ -77,6 +77,8 @@ export interface PlaylistSong {
   file_format?: string | null
   album_art_path?: string | null
   source: string
+  /** the cover of a song that has no file's */
+  artwork_url?: string | null
   artists?: string[] | null
   featured_artists?: string[] | null
   start_time_ms?: number
@@ -161,6 +163,9 @@ export interface AlbumInfo {
   total_duration: number
   cover_art_path: string | null
   dominant_color: string | null
+  /** set for an album of a server that has no file's cover */
+  source?: string
+  artwork_url?: string
 }
 
 export interface AlbumDetail {

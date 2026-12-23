@@ -1862,21 +1862,29 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
         "SELECT COALESCE(album, 'Unknown Album') AS album_name, \
          COALESCE(NULLIF(album_artist, ''), artist) AS album_artist, COUNT(*) AS song_count, \
          COALESCE(SUM(duration), 0) AS total_duration, \
-         album_art_path AS cover_art_path, dominant_color \
+         COALESCE(NULLIF(album_art_path, ''), MAX(NULLIF(album_art_path, ''))) AS cover_art_path, dominant_color, \
+         MAX(CASE WHEN source LIKE 'server:%' THEN source || ' ' || artwork_url END) AS served \
          FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), COALESCE(NULLIF(album_artist, ''), artist) \
          ORDER BY album_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
         let cover: Option<String> = row.get(4)?;
         let cover = cover.filter(|c| !c.is_empty());
-        Ok(serde_json::json!({
+        let mut album = serde_json::json!({
             "album_name": row.get::<_, String>(0)?,
             "album_artist": row.get::<_, String>(1)?,
             "song_count": row.get::<_, i64>(2)?,
             "total_duration": row.get::<_, i64>(3)?,
             "cover_art_path": cover,
             "dominant_color": row.get::<_, Option<String>>(5)?,
-        }))
+        });
+        // an album of the user's server without a file's cover has the server's
+        let served: Option<String> = row.get(6)?;
+        if let Some((source, artwork_url)) = served.as_deref().filter(|_| album["cover_art_path"].is_null()).and_then(|s| s.split_once(' ')) {
+            album["source"] = source.into();
+            album["artwork_url"] = artwork_url.into();
+        }
+        Ok(album)
     })?;
     let data: Vec<serde_json::Value> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     let total = data.len() as i64;

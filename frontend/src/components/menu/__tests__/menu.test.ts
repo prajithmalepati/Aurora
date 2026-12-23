@@ -4,8 +4,13 @@ import { folderOf } from "../folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
+import { queueTarget, songsTarget } from "../targets"
 import { closeMenu, openMenu, useMenu } from "../store"
 import type { Music, Target } from "../types"
+
+vi.hoisted(() => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
+})
 
 const music: Music = { load: () => Promise.resolve([] as Song[]) }
 const labels = (t: Target) => itemsFor(t).map((g) => g.map((i) => i.label))
@@ -32,6 +37,21 @@ describe("itemsFor", () => {
     expect(labels(several)).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Delete from library"]])
     expect(headingFor(several)).toBe("3 songs")
     expect(headingFor(one)).toBeNull()
+  })
+
+  it("leaves a server's songs to the server", () => {
+    expect(labels({ ...one, local: false, server: true })).toEqual([
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist"],
+    ])
+    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Delete from library")
+    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Edit details")
+  })
+
+  it("knows a server's song in a selection", () => {
+    const of = (source: string) => ({ id: 1, file_path: null, source }) as unknown as Song
+    expect(songsTarget([of("local_scan"), of("server:2")])).toMatchObject({ server: true })
+    expect(songsTarget([of("local_scan"), of("addon:x")])).toMatchObject({ server: false })
+    expect(queueTarget(of("server:2"), 0, false)).toMatchObject({ server: true })
   })
 
   it("takes a waiting song from the queue, and not the one playing", () => {

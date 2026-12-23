@@ -79,3 +79,58 @@ describe("what is said", () => {
     )
   })
 })
+
+describe("reading again at start", () => {
+  const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
+  const events = (...steps: unknown[]) => new Response(steps.map((s) => `data: ${JSON.stringify(s)}\n\n`).join(""))
+  const done = { type: "done", added: 1, updated: 0, restored: 0, missing: 0, complete: true }
+
+  async function start(servers: unknown[], sync: () => Response) {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const { toast } = await import("@/lib/toast")
+    const said = [vi.spyOn(toast, "success"), vi.spyOn(toast, "error")]
+    useServerStore.setState({ servers: [] })
+    fetching((url) => (url.endsWith("/sync") ? sync() : url.endsWith("/servers") ? answer(200, { data: servers }) : answer(200, { data: [], meta: { total: 0 } })))
+    await useServerStore.getState().readStale()
+    const texts = said.flatMap((s) => s.mock.calls.map((c) => String(c[0])))
+    said.forEach((s) => s.mockRestore())
+    return { texts, read: calls.filter((c) => c.url.endsWith("/sync")).map((c) => c.url) }
+  }
+
+  it("reads those read over an hour ago or never, without a word", async () => {
+    const all = [
+      { ...server, id: 1, last_sync_at: hoursAgo(2) },
+      { ...server, id: 2, last_sync_at: hoursAgo(0.5) },
+      { ...server, id: 3, last_sync_at: null },
+      { ...server, id: 4, last_sync_at: hoursAgo(2), sign_in_again: true },
+      { ...server, id: 5, last_sync_at: hoursAgo(2), syncing: true },
+    ]
+    const { texts, read } = await start(all, () => events(done))
+    expect(read.sort()).toEqual(["/servers/1/sync", "/servers/3/sync"])
+    expect(texts).toEqual([])
+  })
+
+  it("says nothing when the server cannot be reached", async () => {
+    const stale = [{ ...server, last_sync_at: hoursAgo(2) }]
+    const { texts } = await start(stale, () => events({ type: "error", message: "Cannot reach the server", code: "unreachable" }))
+    expect(texts).toEqual([])
+  })
+
+  it("says what else went wrong", async () => {
+    const stale = [{ ...server, last_sync_at: hoursAgo(2) }]
+    const { texts } = await start(stale, () => events({ type: "error", message: "Wrong user name or password", code: "wrong_credentials" }))
+    expect(texts).toEqual(["Home: Wrong user name or password"])
+  })
+})
+
+describe("removing the server whose songs are being shown", () => {
+  it("shows all songs again", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const { useSongStore } = await import("@/stores/songStore")
+    useServerStore.setState({ servers: [server] })
+    fetching(() => answer(200, { data: [], meta: { total: 0 } }))
+    useSongStore.setState({ sourceFilter: "server:1" })
+    await useServerStore.getState().remove(1)
+    expect(useSongStore.getState().sourceFilter).toBeNull()
+  })
+})

@@ -168,7 +168,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const songsWithArt = useMemo(
     () =>
       activePlaylist && !activePlaylist.image_url
-        ? activePlaylist.songs.filter((s) => s.album_art_path)
+        ? activePlaylist.songs.filter((s) => s.album_art_path || s.artwork_url)
         : [],
     [activePlaylist]
   )
