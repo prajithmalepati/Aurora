@@ -1,7 +1,8 @@
 // Real-browser playback checks for the audio orchestrator.
 // Usage: node e2e/playback.mjs [scenario ... | --shard=1/3]   (no args = all). "mix" needs ffmpeg.
 import { execFileSync } from "node:child_process"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -917,6 +918,95 @@ async function settings({ page, lib }) {
     (await page.locator("[data-side-panel]").count()) === 0 && (await page.getByRole("button", { name: "Open lyrics" }).getAttribute("aria-expanded")) === "false")
 }
 
+/** Words without times offer the lookup; with times the sung line is marked and moves on with the song.
+    LRCLIB is a stand-in here: the server must have been started with the same AURORA_LRCLIB_URL. */
+async function wordsInTime({ page, lib }) {
+  const standIn = process.env.AURORA_LRCLIB_URL
+  if (!standIn?.startsWith("http://127.0.0.1:")) return check("words: a stand-in for LRCLIB is set", false, "AURORA_LRCLIB_URL")
+  const song = lib.get("len_45s.flac")
+  const beside = join(AUDIO_DIR, "len_45s.lrc")
+  const lines = ["paper boats go by", "the kettle hums along", "a window left ajar", "and nobody is late"]
+  const asked = []
+  const server = createServer((req, res) => {
+    asked.push(new URL(req.url, standIn).pathname)
+    res.setHeader("content-type", "application/json")
+    res.end(JSON.stringify({ syncedLyrics: lines.map((l, i) => `[00:${String(i * 5).padStart(2, "0")}.00]${l}`).join("\n") }))
+  })
+  await new Promise((done) => server.listen(Number(new URL(standIn).port), "127.0.0.1", done))
+  writeFileSync(beside, lines.join("\n"), { flag: "wx" })
+  const lookup = (on) => page.evaluate((on) => window.__auroraTest.settings.getState().setLyricsOnlineLookup(on), on)
+  const sung = (root) => page.evaluate((root) => document.querySelector(`${root} button[aria-current="true"]`)?.textContent ?? null, root)
+  try {
+    await setCrossfade(page, 0)
+    await lookup(false)
+    await playQueue(page, [song])
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    const words = page.locator(".sky-lyrics")
+    await words.getByRole("button", { name: "Find timed lyrics online" }).waitFor()
+    check("words without times: none is marked", (await words.locator("[aria-current]").count()) === 0)
+    check("words without times: nothing is sent with the lookup off", asked.length === 0, asked.join(" "))
+    await words.getByRole("button", { name: "Find timed lyrics online" }).click()
+    await words.locator(".sky-lines button").first().waitFor()
+    const first = await sung(".sky-lyrics")
+    check("timed words: the sung line is marked", lines.includes(first), String(first))
+    await sleep(5500)
+    const then = await sung(".sky-lyrics")
+    check("timed words: the mark moves on with the song", lines.indexOf(then) > lines.indexOf(first), `${first} → ${then}`)
+
+    await words.getByRole("button", { name: lines[3] }).click()
+    await sleep(900)
+    check("timed words: a press on a line goes there", (await sung(".sky-lyrics")) === lines[3] && (await readState(page)).seek >= 15)
+
+    const list = page.locator(".sky-lines")
+    const top = () => list.evaluate((el) => Math.round(el.scrollTop))
+    const stood = await top()
+    await list.hover()
+    await page.mouse.wheel(0, -200)
+    await sleep(700)
+    const moved = await top()
+    await sleep(1500)
+    check("timed words: a scroll by hand is left alone", moved < stood - 100 && (await top()) === moved, `${stood} → ${moved} → ${await top()}`)
+    await sleep(2800)
+    check("timed words: and the song is followed again after 4 s", Math.abs((await top()) - stood) <= 2, `${await top()} of ${stood}`)
+
+    // the side panel, on any other page
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await lookup(false)
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    const panel = page.locator("[data-side-panel]")
+    await panel.getByRole("button", { name: "Find timed lyrics online" }).click()
+    await panel.locator("button[aria-current]").waitFor()
+    check("words in the panel: the sung line is marked", lines.includes(await sung("[data-side-panel]")))
+    check("words: LRCLIB was asked once", asked.length === 1, asked.join(" "))
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+  } finally {
+    rmSync(beside, { force: true })
+    await lookup(false)
+    server.close()
+  }
+}
+
+/** The chosen playlist, smart playlist and tag each carry the one mark, and no other entry does. */
+async function sideBarMark({ page }) {
+  const made = (await apiCall("POST", "/playlists", { name: `e2e mark ${Date.now()}` })).data
+  try {
+    await page.reload()
+    const side = page.locator(".night-sidebar")
+    const chosen = () => side.locator('[aria-current="page"]')
+    await side.getByRole("button", { name: made.name }).first().click()
+    check("side bar: the open playlist is marked, alone", (await chosen().count()) === 1 && (await chosen().innerText()).includes(made.name))
+    const fill = () => chosen().evaluate((el) => getComputedStyle(el).backgroundColor)
+    const onList = await fill()
+    await side.getByRole("button", { name: "Settings", exact: true }).click()
+    check("side bar: Settings has the same mark", (await chosen().innerText()).trim() === "Settings" && (await fill()) === onList, onList)
+  } finally {
+    await apiCall("DELETE", `/playlists/${made.id}`)
+  }
+}
+
 /** Typing until nothing is found, and back, keeps the field's focus and every letter. */
 async function nothingFound({ page }) {
   const main = page.locator("[data-scroll-main]")
@@ -1201,6 +1291,8 @@ const SCENARIOS = {
   "stage": stageStays,
   "sort-here": sortHere,
   "settings": settings,
+  "words-in-time": wordsInTime,
+  "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
   "right-click": rightClick,
