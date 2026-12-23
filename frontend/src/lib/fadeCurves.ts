@@ -10,6 +10,11 @@ export function fadeAt(curve: CrossfadeCurve, t: number): [number, number] {
   return [1 - t, t]
 }
 
+/** A fade takes at most half of either song: a short one is heard, not skipped. `lengths` in seconds, null when not known. */
+export function fadeThatFits(seconds: number, ...lengths: (number | null)[]): number {
+  return Math.min(seconds, ...lengths.filter((l): l is number => l !== null && l > 0).map((l) => l / 2))
+}
+
 export const CURVES: { value: CrossfadeCurve; name: string; line: string }[] = [
   { value: "equalpower", name: "Even", line: "The sound stays equally loud all the way through." },
   { value: "linear", name: "Straight", line: "Both fade at the same speed, a little quieter in the middle." },

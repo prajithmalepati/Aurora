@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from "react"
-import { fadeAt } from '@/lib/fadeCurves'
+import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -135,6 +135,7 @@ export function useAudioPlayer() {
   const prevEngineRef = useRef<PlaybackEngine | null>(null)
   // Title of the outgoing song (for crossfade indicator)
   const prevTitleRef = useRef<string | null>(null)
+  const prevSpanRef = useRef<number | null>(null)
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
@@ -348,8 +349,10 @@ export function useAudioPlayer() {
           // before the EFFECTIVE end (trim-out if set, else file end).
           // Only when something follows: at the end of a non-repeating queue the
           // last song plays to its natural end (and queue-end continuation runs there).
-          const { enabled: xEnabled, duration: xDuration, curve: xCurve } = resolveXfade()
+          const { enabled: xEnabled, duration: xWanted, curve: xCurve } = resolveXfade()
           const { queue: q, queueIndex: qi, repeatMode: rm } = usePlayerStore.getState()
+          const follower = loopsCurrentSong(usePlayerStore.getState()) ? song : (q[qi + 1] ?? q[0])
+          const xDuration = fadeThatFits(xWanted, listenSpanSec(song).durationSec, listenSpanSec(follower).durationSec)
           const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
           if (xEnabled && hasFollower) {
             const engineDuration = engineRef.current.duration()
@@ -736,7 +739,8 @@ export function useAudioPlayer() {
     // own timer) — this transition sets it again if it starts a new fade.
     fadingOutRef.current = null
 
-    const { enabled, duration, curve } = resolveXfade()
+    const { enabled, duration: wanted, curve } = resolveXfade()
+    const duration = fadeThatFits(wanted, prevSpanRef.current, listenSpanSec(currentSong).durationSec)
     const crossfadeIn = enabled && (prev?.isPlaying() ?? false)
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
@@ -1033,6 +1037,7 @@ export function useAudioPlayer() {
       // Hand off to prevEngineRef — DO NOT stop here, let the next body crossfade
       prevEngineRef.current = live
       prevTitleRef.current = currentSong?.title ?? null
+      prevSpanRef.current = listenSpanSec(currentSong).durationSec
       engineRef.current = null
       // Also push into stale array so rapid transitions don't lose engines —
       // including this effect's original engine and any loop engine still

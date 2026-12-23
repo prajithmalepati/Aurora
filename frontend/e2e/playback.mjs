@@ -45,11 +45,14 @@ async function chain(ctx, xfadeSec, files) {
   const seen = [...new Set(samples.map((s) => s.songId).filter((x) => x != null))]
   const max = maxSeekBySong(samples)
   const last = songs[songs.length - 1]
+  const heard = songs.map((s) => max.get(s.id) ?? 0)
   const tag = `xfade=${xfadeSec}`
   check(`${tag}: every queued song became current`, songs.every((s) => seen.includes(s.id)),
     `seen ${JSON.stringify(seen)} want ${JSON.stringify(songs.map((s) => s.id))}`)
   check(`${tag}: last song played to its end`, (max.get(last.id) ?? 0) >= last.duration - 1,
     `max seek ${(max.get(last.id) ?? 0).toFixed(2)} of ${last.duration.toFixed(2)}`)
+  check(`${tag}: every song is heard up to its fade`,
+    songs.every((s, i) => heard[i] >= Math.max(s.duration - xfadeSec, s.duration / 2) - 1), heard.map((h) => h.toFixed(1)).join(", "))
   const freeze = longestFreeze(samples)
   check(`${tag}: seek never froze while playing`, freeze < 1500, `longest freeze ${freeze} ms`)
   const final = samples[samples.length - 1]
@@ -894,7 +897,31 @@ async function nothingFound({ page }) {
   await page.getByPlaceholder(/^Search titles/).fill("")
 }
 
+/** Sort and headings of a folder order that folder, its Play follows, and All Songs keeps its own order. */
+async function sortHere({ page }) {
+  const side = page.locator(".night-sidebar")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  const titles = () => main.locator("tbody tr").evaluateAll((rows) => rows.slice(0, 5).map((r) => r.querySelector('[aria-label^="More for "]').getAttribute("aria-label").slice(9)))
+  const settle = () => sleep(700)
+  await page.reload()
+  await go("All Songs"); await main.locator("tbody tr").first().waitFor(); await settle()
+  const library = (await titles()).join()
+  await go("Folders"); await main.locator("tbody tr").first().waitFor(); await settle()
+  const up = await titles()
+  await main.locator("thead").getByText("Title", { exact: true }).click(); await settle()
+  const down = await titles()
+  check("sort: a heading turns the folder's list around", down[0] !== up[0] && down[0].localeCompare(up[0]) > 0, `${up[0]} → ${down[0]}`)
+  await page.getByRole("button", { name: "Play Folder" }).click(); await sleep(900)
+  const first = await page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
+  check("sort: and Play starts with its first song", first === down[0], `${first}`)
+  await go("All Songs"); await main.locator("tbody tr").first().waitFor(); await settle()
+  await main.evaluate((el) => (el.scrollTop = 0)); await settle()
+  check("sort: All Songs keeps its own order", (await titles()).join() === library, `${await titles()}`)
+}
+
 const SCENARIOS = {
+  "sort-here": sortHere,
   "settings": settings,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
