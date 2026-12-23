@@ -1339,6 +1339,16 @@ async function calmPages({ lib }) {
     await page.getByRole("button", { name: "Pause", exact: true }).click()
     await sleep(1500)
     if (!(await page.locator(".shelf-room").count())) return console.log("SKIP calm pages: no 3D graphics here")
+    const lit = await page.evaluate(() => {
+      const root = document.documentElement.style
+      const lum = (css) => css.match(/\d+/g).slice(0, 3).map((v) => v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+      const set = root.getPropertyValue("--night-lit")
+      const go = getComputedStyle(document.querySelector("[data-scroll-main] .btn-go")).backgroundColor
+      return { set, go, key: root.getPropertyValue("--night-key"), contrast: set && (lum(set) + 0.05) / (lum("10 11 16") + 0.05) }
+    })
+    check("calm pages: the Play button has the song's colour, light enough to write on",
+      lit.set !== "" && lit.go === lit.set.replaceAll(" ", ", ") && lit.contrast >= 7, `key ${lit.key}, button ${lit.go}, ${lit.contrast?.toFixed?.(1)}:1`)
     const stand = () => page.evaluate(() =>
       [...document.querySelectorAll(".shelf-cover, [data-scroll-main] tbody tr")]
         .filter((e) => !e.hidden)

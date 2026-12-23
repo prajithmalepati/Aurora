@@ -5,7 +5,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import { stage } from "./appStage"
-import { rgb } from "./ink"
+import { litCss, rgb } from "./ink"
 import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
@@ -22,8 +22,13 @@ function paintPage() {
     if (frame.key !== key) {
       key = frame.key
       // with nothing on there is no light to take a colour from: the stylesheet's own stays
-      if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
-      else root.style.setProperty("--night-key", key)
+      if (key === "rgb(0 0 0)") {
+        root.style.removeProperty("--night-key")
+        root.style.removeProperty("--night-lit")
+      } else {
+        root.style.setProperty("--night-key", key)
+        root.style.setProperty("--night-lit", litCss(key))
+      }
     }
     if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
     if (frame.sky !== sky) {

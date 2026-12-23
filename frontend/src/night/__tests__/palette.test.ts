@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { paletteFor, readPalette, type Palette, landOf, type RGB } from "../palette"
+import { paletteFor, readPalette, type Palette, landOf, litOf, type RGB } from "../palette"
+import { rgb } from "../ink"
 
 /** A 48×48 RGBA picture painted by a function of the pixel index. */
 function picture(paint: (i: number) => [number, number, number]): Uint8ClampedArray {
@@ -90,5 +91,62 @@ describe("the land under a list", () => {
     expect(red[0]).toBeGreaterThan(red[2])
     expect(blue[2]).toBeGreaterThan(blue[0])
     expect([...red, ...blue].every(Number.isInteger)).toBe(true)
+  })
+})
+
+describe("the buttons' colour", () => {
+  const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+  const lum = (c: RGB) => luminance(c.map(linear))
+  const contrast = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
+  const oklch = (c: RGB) => {
+    const [r, g, b] = c.map(linear)
+    const [l, m, s] = [
+      Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b),
+      Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b),
+      Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b),
+    ]
+    const A = 1.978 * l - 2.4286 * m + 0.4506 * s
+    const B = 0.0259 * l + 0.7828 * m - 0.8087 * s
+    return { L: 0.2105 * l + 0.7936 * m - 0.0041 * s, C: Math.hypot(A, B), h: (Math.atan2(B, A) * 180) / Math.PI }
+  }
+  const onLit: RGB = [10, 11, 16]
+  const panel: RGB = [20, 22, 29]
+  const plain: [string, RGB][] = [
+    ["red", [255, 0, 0]], ["orange", [255, 122, 0]], ["yellow", [255, 255, 0]], ["green", [0, 255, 0]],
+    ["cyan", [0, 255, 255]], ["blue", [0, 0, 255]], ["magenta", [255, 0, 255]],
+  ]
+
+  for (const [name, key] of plain) {
+    it(`keeps ${name} ${name}, light enough to write on`, () => {
+      const lit = litOf(key)
+      const [was, is] = [oklch(key), oklch(lit)]
+      expect(Math.abs(((is.h - was.h + 540) % 360) - 180)).toBeLessThanOrEqual(6)
+      expect(contrast(lit, onLit)).toBeGreaterThanOrEqual(7)
+      // lighter only if black writing needed it, and far more colour than the old 42 % with white
+      expect(is.L).toBeLessThanOrEqual(Math.max(was.L, 0.71) + 0.02)
+      expect(is.C).toBeGreaterThan(was.C * 0.5)
+      // as words on the dark ground, also on a row tinted with it
+      const tinted = lit.map((v, i) => Math.round(v * 0.1 + panel[i] * 0.9)) as RGB
+      expect(contrast(lit, tinted)).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+  it("leaves grey grey", () => {
+    const grey = litOf([128, 128, 128])
+    expect(Math.max(...grey) - Math.min(...grey)).toBeLessThanOrEqual(1)
+    expect(contrast(grey, onLit)).toBeGreaterThanOrEqual(7)
+  })
+  it("keeps the buttons of a black and white cover silver", () => {
+    const { c1 } = readPalette(picture((i) => [i % 256, i % 256, i % 256]))
+    const lit = litOf(rgb(c1).match(/\d+/g)!.map(Number) as RGB)
+    expect(oklch(lit).C).toBeLessThan(0.035)
+    expect(oklch(lit).L).toBeGreaterThan(0.93)
+  })
+  it("passes from one colour to the next without a leap", () => {
+    let was = litOf([255, 122, 0])
+    for (let i = 1; i <= 100; i++) {
+      const is = litOf([255 - (255 - 0) * (i / 100), 122 + 8 * (i / 100), 255 * (i / 100)].map(Math.round) as RGB)
+      expect(Math.max(...is.map((v, c) => Math.abs(v - was[c])))).toBeLessThan(32)
+      was = is
+    }
   })
 })

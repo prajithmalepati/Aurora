@@ -1,5 +1,5 @@
 /* Five colours of light per cover, read in OKLCH so they keep the cover's hues but all glow equally well. */
-import { clamp } from "./math"
+import { clamp, lerp, smooth } from "./math"
 
 /** Linear-RGB, 0..1. */
 export type RGB = [number, number, number]
@@ -51,12 +51,14 @@ export function skyOver(palette: Palette): RGB[] {
   return [a, b, green, d, violet].sort((p, q) => hueOf(p) - hueOf(q))
 }
 
-function toLab(red: number, green: number, blue: number): RGB {
+/* The covers are read with 0.0815 of blue in the first cone, where OKLab has 0.0514. The light was tuned that way and
+   stays; the buttons' colour must hold its hue, so it asks for OKLab's own. */
+function toLab(red: number, green: number, blue: number, bluePart = 0.0815): RGB {
   const f = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
   const r = f(red)
   const g = f(green)
   const b = f(blue)
-  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0815 * b)
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + bluePart * b)
   const m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b)
   const s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b)
   return [
@@ -86,6 +88,48 @@ function glow(L: number, C: number, deg: number): RGB {
     const v = toLin(L, Math.max(c, 0), h)
     if (c <= 0 || (Math.max(...v) <= 1.02 && Math.min(...v) >= -0.004)) return v.map((x) => clamp(x)) as RGB
   }
+}
+
+const screen = (v: number) => Math.round(255 * (clamp(v) <= 0.0031308 ? 12.92 * clamp(v) : 1.055 * clamp(v) ** (1 / 2.4) - 0.055))
+const luminance = (c: RGB) =>
+  c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0)
+
+/** What --on-lit writing needs under it for 7:1 (tokens.css: #0a0b10). */
+const LIT_LUMINANCE = 7 * (luminance([10, 11, 16]) + 0.05) - 0.05
+
+/** The colour of buttons and lit words, from the colour of the light (both 0..255): its hue, as much of its colour as
+ *  fits the screen, and no lighter than black writing needs. A grey or silver light (black and white covers) is mixed
+ *  with white instead, and stays silver. */
+export function litOf(key: RGB): RGB {
+  const [L0, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255, 0.0514)
+  const C = Math.hypot(a, b)
+  const h = Math.atan2(b, a)
+  // 0 for silver, 1 for a colour, and in between while one fades into the other
+  const colour = smooth(0.06, 0.09, C)
+  const want = C * lerp(0.42, 1, colour)
+  const floor = (0.42 * L0 + 0.58) * (1 - colour)
+  let best: RGB = [255, 255, 255]
+  let most = -1
+  for (let L = Math.max(floor, 0.5); L <= 1; L += 0.004) {
+    const inside = (c: number) => toLin(L, c, h).every((v) => v >= -0.002 && v <= 1.002)
+    let fits = want
+    if (!inside(want)) {
+      let low = 0
+      for (let i = 0; i < 12; i++) {
+        const mid = (low + fits) / 2
+        if (inside(mid)) low = mid
+        else fits = mid
+      }
+      fits = low
+    }
+    if (fits <= most + 0.002) continue
+    const lit = toLin(L, fits, h).map(screen) as RGB
+    if (luminance(lit) < LIT_LUMINANCE) continue
+    best = lit
+    most = fits
+    if (fits === want) break
+  }
+  return best
 }
 
 interface Lamp {

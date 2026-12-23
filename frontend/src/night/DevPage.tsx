@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { DevClock, makeLevels, makeLibrary } from "./devData"
 import { wallLayout, type Box } from "./layout"
 import { PLACEHOLDER_PALETTE, paletteFor, type Palette } from "./palette"
+import { litCss } from "./ink"
 import { Scene, type Mode, type SceneFrame } from "./scene"
 import { SeekString } from "./SeekString"
 import { squircle } from "./shape"
@@ -62,7 +63,7 @@ export function DevPage() {
       counts.frames++
       if (frame.key !== key) {
         key = frame.key
-        root.current!.style.setProperty("--night-lit", `color-mix(in oklab, ${key} 42%, white)`)
+        root.current!.style.setProperty("--night-lit", litCss(key))
       }
       mini.current!.style.visibility = frame.flying ? "hidden" : ""
     }
