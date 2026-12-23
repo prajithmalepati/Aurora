@@ -23,6 +23,9 @@ import type { Box } from "./layout"
 
 export type Mode = "full" | "calm" | "off"
 
+/** what a page has below it: covers standing on the ground above a list, a wall of covers, or the sky alone */
+export type Ground = "covers" | "wall" | "none"
+
 /** what people may turn down or off in the look */
 export interface Look {
   pulse: "off" | "soft" | "strong"
@@ -401,6 +404,12 @@ export class Scene {
   private stands: ShelfPlace | null = null
   private earth: RGB = landOf(OWN_PALETTE.pal)
   private shelfWanted = false
+  /** what the page that is here, or on its way, has below it */
+  private coming: Ground = "wall"
+  /** 1 once the ground and its covers have faded where they stood, for a page without them */
+  private veil = spring(0, 0.4)
+  /** the page has the sky alone: covers come up where they stand, the camera does not travel to them */
+  private bare = false
   /** A cover on its way between its place on a wall and the front of a page's shelf: its middle and size on the wall, in
    *  the window. */
   private flight: { id: string; x: number; y: number; size: number } | null = null
@@ -645,6 +654,13 @@ export class Scene {
   /** The songs of a page that stand above its list, or none. */
   setShelf(songs: ShelfSongs | null, at = 0): void {
     const arrives = this.land.t < 0.5
+    if (songs) {
+      this.coming = "covers"
+      this.veil.t = 0
+    } else if (this.coming === "covers") {
+      // taken away without a word of what comes: as to a wall
+      this.coming = "wall"
+    }
     // nothing of another page is in sight any more: these covers do not turn in, they are there
     if (songs && this.land.v < 0.02) this.shelf.empty()
     if (songs) this.shelf.fill(songs, at)
@@ -685,9 +701,31 @@ export class Scene {
     this.wake()
   }
 
+  /** Said when a page is asked for, before it is drawn, so that the sky leads the way. Between a page with covers and
+   *  one without, ground and covers fade where they stand; a wall is travelled to and from. */
+  setGround(ground: Ground): void {
+    this.coming = ground
+    this.veil.t = ground === "none" && this.land.v > 0.02 ? 1 : 0
+    if (ground === "wall") this.bare = false
+    else if (ground === "none" && !this.veil.t) this.bare = true
+    this.settle()
+    this.wake()
+  }
+
   /** In a low window a page has no room for covers: then it is a page without them. */
   private settle(): void {
-    this.land.t = this.shelfWanted && this.place.size >= 1 ? 1 : 0
+    // fading where it stands: the camera stays as it is until nothing is left to see
+    if (this.veil.t) return
+    const covers = (this.shelfWanted || this.coming === "covers") && this.place.size >= 1
+    this.land.t = covers ? 1 : 0
+    // a room of one px is the place nobody has measured yet
+    if (!covers || !this.bare || this.place.size <= 1 || this.now.t > 0.5) return
+    this.bare = false
+    this.land.v = 1
+    this.land.s = 0
+    this.veil.v = 1
+    this.stands = null
+    this.shelf.empty()
   }
 
   /** Where the words under the current cover begin, in px from the top: the cover stands above them. */
@@ -704,7 +742,7 @@ export class Scene {
   }
 
   private get shelfInSight(): boolean {
-    return this.land.t > 0.5
+    return this.land.t > 0.5 && !this.veil.t
   }
 
   /** The page's place, on its way to where it was last measured. */
@@ -1075,15 +1113,21 @@ export class Scene {
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.aside, this.land]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.aside, this.land, this.veil]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.land)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.land || p === this.veil)) {
         p.v = p.t
         p.s = 0
         continue
       }
       for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    }
+    // nothing of the ground is left to see: now the camera may be where a plain page has it
+    if (this.veil.t && (this.veil.v > 0.997 || this.land.v < 0.02)) {
+      for (const p of [this.veil, this.land]) p.v = p.t = p.s = 0
+      this.bare = true
+      moving = true
     }
     return moving
   }
@@ -1266,7 +1310,7 @@ export class Scene {
     const shelf: QueueSpot[] = []
     const { flight } = this
     if (flight && Math.abs(this.land.t - this.land.v) < 0.004) this.flight = null
-    const there = smooth(0.4, 0.95, this.land.v) * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
+    const there = smooth(0.4, 0.95, this.land.v) * (1 - clamp(this.veil.v)) * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
     if (!flight && (there < 0.01 || view.to[1] <= 0)) return { sprites, shelf }
     for (const { song, cover, place, alpha } of this.shelf.covers()) {
       const layer = this.hero(cover)
@@ -1347,6 +1391,9 @@ export class Scene {
     const H = this.height
     const np = clamp(Math.max(this.now.v, this.land.v), 0, 1.02)
     const own = clamp(this.now.v, 0, 1.02)
+    // how much of the ground has faded away, and how much is left of it for the light
+    const gone = clamp(this.veil.v) * (1 - smooth(0, 0.35, own))
+    const lit = np * (1 - gone)
     const view = this.look3d(dt)
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
@@ -1397,7 +1444,7 @@ export class Scene {
         p[0] -= (g * this.aside.v * W * 0.2 * FOOT) / F
       }
     }
-    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) : 0
+    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * (1 - gone) : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
@@ -1417,15 +1464,15 @@ export class Scene {
       }
     }
     const dk = this.dark.v
-    const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, np)
-    const aur = (lerp(0.42, 1.05, dk) * (1 - np) + 0.62 * np) * lerp(0.45, 1, this.power.v) * this.look.brightness
+    const amb = lerp(this.house.v, 0.13, dk) * lerp(1, 0.1, lit)
+    const aur = (lerp(0.42, 1.05, dk) * (1 - lit) + 0.62 * lit) * lerp(0.45, 1, this.power.v) * this.look.brightness
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
     const open = smooth(0.08, 0.72, np)
     // how much of the window is a page: below its covers lies the land its list stands on
     const page = view.w
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
-    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page }
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page * (1 - gone) }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * view.k + view.to[1])
     const hz = this.pal[0].map(
@@ -1461,19 +1508,22 @@ export class Scene {
         uT: this.t,
         uAmb: amb,
         uAur: Math.max(0, aur * lerp(0, 1, this.show.v)),
-        uTorch: this.torch.v * (1 - np),
+        uTorch: this.torch.v * (1 - lit),
         uBass: this.bass,
         uLoud: this.loud,
         uRing: this.ring,
         uPulse: [pulse.gain, pulse.width, pulse.decay],
-        uR: lerp(lerp(215, 330, dk), 760, np),
+        uR: lerp(lerp(215, 330, dk), 760, lit),
         uCur: [this.cursor[0], this.cursor[1] + this.scroll],
         uRingP: this.ringP,
         uKeyP: [...keyP[0], ...keyP[1]],
         uKeyC: [...k0.c, ...k1.c],
         uPal: this.pal.flat(),
         uHor: hz,
-        uKeyI: [k0.i * amp * lerp(0.95, 0.72, np), k1.i * amp * lerp(0.95, 0.72, np)],
+        uKeyI: [k0.i * amp * lerp(0.95, 0.72, lit), k1.i * amp * lerp(0.95, 0.72, lit)],
+        // for the sky of a page without covers, which the one that fades away goes over into
+        uPlain: gone,
+        uFlatKey: [...k0.p, ...k1.p],
         uC: C,
         uTh: th,
         uF: F,
@@ -1506,8 +1556,8 @@ export class Scene {
       glass: this.glass(np),
       hor,
       head: this.head,
-      bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, np * (1 - 0.4 * page))) * this.show.v,
-      thr: lerp(0.4, 0.24, Math.max(np, dk * 0.55)),
+      bloom: lerp(0.26, 0.46, Math.max(dk * 0.7, lit * (1 - 0.4 * page))) * this.show.v,
+      thr: lerp(0.4, 0.24, Math.max(lit, dk * 0.55)),
       tint,
     })
 
