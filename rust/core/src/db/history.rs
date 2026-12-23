@@ -4,15 +4,20 @@ use rusqlite::{Connection, OptionalExtension};
 
 const MIN_TRACK_SEC: f64 = 30.0;
 const MAX_THRESHOLD_MS: f64 = 240_000.0;
+/// What is heard this long is written down, counted or not.
+const MIN_HEARD_MS: i64 = 3_000;
+/// `play_events.source` of a row that has not been counted as a play. Rows
+/// written before there was such a row are all plays and never carry it.
+const UNCOUNTED: &str = "uncounted";
 const MAX_LISTENED_MS: i64 = 24 * 3600 * 1000;
 const MAX_AGE_S: i64 = 30 * 86_400;
 const MAX_FUTURE_S: i64 = 86_400;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordPlay {
-    /// false = duplicate retry (same song and started_at already recorded).
+    /// true only for the one call with which this listen became a play.
     pub counted: bool,
-    /// Some only when a new play_events row was inserted.
+    /// Some only together with `counted`: what gets scrobbled.
     pub play_event_id: Option<i64>,
     pub play_count: i64,
     pub last_played_at: Option<String>,
@@ -52,9 +57,9 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-/// Record a play in one transaction: re-checks the threshold, inserts the
-/// `play_events` row (idempotent on `(song_id, started_at)`), and bumps
-/// `aurora_ext` only when a row was newly inserted.
+/// Write one listen down in one transaction. There is one `play_events` row per
+/// `(song_id, started_at)`, from `MIN_HEARD_MS` on; its `listened_ms` only
+/// grows. `aurora_ext` is bumped once, when the listen first meets the threshold.
 pub fn record_play(
     conn: &Connection,
     song_id: i64,
@@ -108,17 +113,31 @@ fn record_play_tx(
         (Some(d), Some(s)) if s.is_finite() && s > 0.0 && s <= d + 1.0 => Some(s),
         _ => None,
     };
-    if !meets_threshold(duration, span, listened_ms) {
+    let crosses = meets_threshold(duration, span, listened_ms);
+    if !crosses && listened_ms < MIN_HEARD_MS {
         return Err(PlayError::BelowThreshold);
     }
 
-    let inserted = conn.execute(
+    conn.execute(
         "INSERT OR IGNORE INTO play_events (song_id, started_at, listened_ms, source) \
          VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![song_id, started_at, listened_ms, source],
+        rusqlite::params![song_id, started_at, listened_ms, UNCOUNTED],
     )?;
-    let play_event_id = if inserted == 1 {
-        let id = conn.last_insert_rowid();
+    let (id, uncounted): (i64, bool) = conn.query_row(
+        "SELECT id, source IS ?3 FROM play_events WHERE song_id = ?1 AND started_at = ?2",
+        rusqlite::params![song_id, started_at, UNCOUNTED],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    conn.execute(
+        "UPDATE play_events SET listened_ms = MAX(listened_ms, ?2) WHERE id = ?1",
+        [id, listened_ms],
+    )?;
+    let play_event_id = (uncounted && crosses).then_some(id);
+    if play_event_id.is_some() {
+        conn.execute(
+            "UPDATE play_events SET source = ?2 WHERE id = ?1",
+            rusqlite::params![id, source.filter(|s| *s != UNCOUNTED)],
+        )?;
         conn.execute(
             "INSERT INTO aurora_ext (song_id, play_count, last_played_at) \
              VALUES (?1, 1, ?2) \
@@ -127,10 +146,7 @@ fn record_play_tx(
                last_played_at = ?2",
             rusqlite::params![song_id, super::queries::chrono_now()],
         )?;
-        Some(id)
-    } else {
-        None
-    };
+    }
     let (play_count, last_played_at) = conn
         .query_row(
             "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = ?1",
@@ -228,14 +244,77 @@ mod tests {
     fn threshold_and_errors() {
         let conn = db();
         let t = now_unix() - 100;
-        assert!(matches!(record_play(&conn, 1, t, 22_000, None, None), Err(PlayError::BelowThreshold)));
-        assert!(matches!(record_play(&conn, 3, t, 60_000, None, None), Err(PlayError::BelowThreshold)));
+        assert!(matches!(record_play(&conn, 1, t, 2_999, None, None), Err(PlayError::BelowThreshold)));
         assert!(matches!(record_play(&conn, 9, t, 60_000, None, None), Err(PlayError::SongNotFound)));
-        assert!(matches!(record_play(&conn, 2, t, 239_999, None, None), Err(PlayError::BelowThreshold)));
-        assert!(record_play(&conn, 2, t, 240_000, None, None).is_ok());
+        assert!(!record_play(&conn, 2, t, 239_999, None, None).unwrap().counted);
+        assert!(record_play(&conn, 2, t, 240_000, None, None).unwrap().counted);
         assert!(matches!(record_play(&conn, 1, t, -1, None, None), Err(PlayError::InvalidInput(_))));
         // a failed call leaves no open transaction
         assert!(conn.is_autocommit());
+    }
+
+    fn row(conn: &Connection, song: i64, at: i64) -> (i64, Option<String>) {
+        conn.query_row(
+            "SELECT listened_ms, source FROM play_events WHERE song_id = ?1 AND started_at = ?2",
+            [song, at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listen_is_written_early_and_counted_once_when_it_crosses() {
+        let conn = db();
+        let t = now_unix() - 100;
+        let early = record_play(&conn, 1, t, 3_000, None, None).unwrap();
+        assert!(!early.counted && early.play_event_id.is_none() && early.play_count == 0);
+        assert_eq!(list_history(&conn, None, 5).unwrap()[0].listened_ms, 3_000);
+
+        let crossing = record_play(&conn, 1, t, 22_500, None, Some("x")).unwrap();
+        assert!(crossing.counted && crossing.play_event_id.is_some() && crossing.play_count == 1);
+        assert!(crossing.last_played_at.is_some());
+
+        // the end of the listen, and the two earlier posts arriving again
+        for ms in [44_000, 22_500, 3_000] {
+            let again = record_play(&conn, 1, t, ms, None, None).unwrap();
+            assert!(!again.counted && again.play_event_id.is_none() && again.play_count == 1);
+        }
+        assert_eq!(row(&conn, 1, t), (44_000, Some("x".into())), "never downwards");
+        assert_eq!(list_history(&conn, None, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_song_under_30_s_is_in_the_history_and_never_counted() {
+        let conn = db();
+        let t = now_unix() - 100;
+        let r = record_play(&conn, 3, t, 20_000, None, None).unwrap();
+        assert!(!r.counted && r.play_count == 0 && r.last_played_at.is_none());
+        assert_eq!(list_history(&conn, None, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_row_from_before_is_a_play_already() {
+        let conn = db();
+        let t = now_unix() - 100;
+        conn.execute(
+            "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, ?1, 30000)",
+            [t],
+        )
+        .unwrap();
+        let r = record_play(&conn, 1, t, 40_000, None, None).unwrap();
+        assert!(!r.counted && r.play_count == 0);
+        assert_eq!(row(&conn, 1, t), (40_000, None));
+    }
+
+    #[test]
+    fn a_file_that_moves_mid_listen_keeps_its_one_row() {
+        let conn = db();
+        let t = now_unix() - 100;
+        record_play(&conn, 1, t, 3_000, None, None).unwrap();
+        conn.execute("UPDATE songs SET file_path = '/elsewhere/x1' WHERE id = 1", []).unwrap();
+        assert!(record_play(&conn, 1, t, 22_500, None, None).unwrap().counted);
+        let all = list_history(&conn, None, 5).unwrap();
+        assert_eq!((all.len(), all[0].listened_ms), (1, 22_500));
     }
 
     #[test]
