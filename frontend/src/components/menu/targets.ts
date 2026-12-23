@@ -6,6 +6,8 @@ import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition,
 import type { About, Music, Target } from "./types"
 
 const BATCH = 5000
+/** For lists that are shown and played whole. */
+export const ALL_SONGS = "100000"
 
 /** The songs with these ids as the server has them now, in this order. */
 export async function byIds(ids: number[]): Promise<Song[]> {
@@ -63,7 +65,7 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
 }
 
 export function folderTarget(path: string): Target {
-  const params = new URLSearchParams({ path, recursive: "true", limit: "100000" })
+  const params = new URLSearchParams({ path, recursive: "true", limit: ALL_SONGS })
   return { kind: "folder", path, music: lazy(async () => (await api.get<{ data: Song[] }>(`/folders/songs?${params}`)).data) }
 }
 

@@ -9,6 +9,7 @@ import { AutocompleteDropdown, type SuggestionItem } from "./AutocompleteDropdow
 import { SongTable } from "@/components/songs/SongTable"
 import { X, SlidersHorizontal, Bookmark, ChevronLeft } from "lucide-react"
 import { exampleQueries } from "@/lib/exampleQueries"
+import { useSorted } from "@/lib/useSorted"
 import type { Song } from "@/types"
 import { parseChipStates, isAtomRepresentable } from "@/lib/chipState"
 import { chipClassName } from "./chipClass"
@@ -32,7 +33,8 @@ function BackToCovers() {
 
 export function QueryBuilder() {
   const query = useFilterStore((state) => state.query)
-  const results = useFilterStore((state) => state.results)
+  const found = useFilterStore((state) => state.results)
+  const { songs: results, sort, sorting } = useSorted(found)
   const resultsVersion = useFilterStore((state) => state.resultsVersion)
   const error = useFilterStore((state) => state.error)
   const loading = useFilterStore((state) => state.loading)
@@ -41,7 +43,8 @@ export function QueryBuilder() {
   const appendToQuery = useFilterStore((state) => state.appendToQuery)
   const toggleAtom = useFilterStore((state) => state.toggleAtom)
   const executeFilter = useFilterStore((state) => state.executeFilter)
-  const jamFilter = useFilterStore((state) => state.jamFilter)
+  const jam = useFilterStore((state) => state.jamFilter)
+  const jamFilter = () => void jam(sort)
   const shuffleAndJamFilter = useFilterStore((state) => state.shuffleAndJamFilter)
   const clearResults = useFilterStore((state) => state.clearResults)
   const setQuickTagEditorOpen = useFilterStore((state) => state.setQuickTagEditorOpen)
@@ -139,7 +142,7 @@ export function QueryBuilder() {
           ) : results.length === 0 ? (
             <MixEmptyState />
           ) : (
-            <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} showSort={false} disableInfiniteScroll columnContext="tags" />
+            <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} {...sorting} showSort={false} disableInfiniteScroll columnContext="tags" />
           )}
         </div>
       </div>
@@ -148,20 +151,20 @@ export function QueryBuilder() {
 
   /* ── FULL QUERY BUILDER (manual mode or after "Edit query") ─────────────── */
   const typed = query.trim() !== ""
-  const found = typed && !error ? results : []
+  const here = typed && !error ? results : []
   return (
     <div className="pb-4">
       <ViewHeader
         above={<BackToCovers />}
         title="Mix"
         count={hasSearched && !error && !loading ? `${results.length} ${results.length === 1 ? "song" : "songs"}` : undefined}
-        shelf={{ songs: found, onPlay: handlePlaySong }}
-        onPlay={found.length ? jamFilter : undefined}
-        onShuffle={found.length ? shuffleAndJamFilter : undefined}
+        shelf={{ songs: here, onPlay: handlePlaySong }}
+        onPlay={here.length ? jamFilter : undefined}
+        onShuffle={here.length ? shuffleAndJamFilter : undefined}
         shuffleLabel="Shuffle and play"
         actions={
           <>
-            {(editingSmartPlaylist || found.length > 0) && (
+            {(editingSmartPlaylist || here.length > 0) && (
               <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !typed} className="btn-sec">
                 <Bookmark className="h-4 w-4" strokeWidth={2} />
                 {editingSmartPlaylist ? "Save changes" : "Save mix"}
@@ -271,7 +274,7 @@ export function QueryBuilder() {
           <Examples />
         ) : error || !hasSearched ? null : results.length > 0 ? (
           // the last answer stays while the next is on its way
-          <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} showSort={false} disableInfiniteScroll columnContext="tags" />
+          <SongTable songs={results} loading={false} onPlay={handlePlaySong} animKey={resultsVersion} {...sorting} showSort={false} disableInfiniteScroll columnContext="tags" />
         ) : loading ? (
           <SongTable songs={[]} loading={true} showSort={false} columnContext="tags" />
         ) : (

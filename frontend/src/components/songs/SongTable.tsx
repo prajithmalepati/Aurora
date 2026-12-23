@@ -240,7 +240,11 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "file_format-desc", label: "Type Z–A" },
 ]
 
-function SortDropdown({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+/** Only a playlist has an order of its own, and it does not know when its songs were added. */
+const sortsHere = (value: string, context: ColumnContext) =>
+  value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
+
+function SortDropdown({ value, onChange, context }: { value: string; onChange: (v: string) => void; context: ColumnContext }) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -295,7 +299,7 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (v: string
             boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
           }}
         >
-          {SORT_OPTIONS.map((opt) => (
+          {SORT_OPTIONS.filter((opt) => sortsHere(opt.value, context)).map((opt) => (
             <button
               key={opt.value}
               onClick={() => { onChange(opt.value); setOpen(false) }}
@@ -549,7 +553,7 @@ export function SongTable({
       {showSort && (
       <div className="ml-auto flex items-center gap-2">
         <span className="text-[13px] text-[var(--text-3)]">Sort</span>
-        <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} />
+        <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
         <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
       </div>
       )}
