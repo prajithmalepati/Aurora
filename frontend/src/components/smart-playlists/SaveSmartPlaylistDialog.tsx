@@ -147,7 +147,7 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
             {isEditing && (
               <>
               <div className="space-y-1">
-                <span className="dlg-label">Colour</span>
+                <span className="dlg-label">Color</span>
                 <ColourSwatches value={color} onChange={setColor} />
               </div>
 

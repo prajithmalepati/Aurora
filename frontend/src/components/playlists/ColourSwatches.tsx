@@ -9,9 +9,9 @@ const COLOURS: [string, string][] = [
 export function ColourSwatches({ value, onChange }: { value: string; onChange: (colour: string) => void }) {
   // a colour from before the swatches keeps its place among them
   const own = value && !COLOURS.some(([hex]) => hex === value.toLowerCase())
-  const all: [string, string][] = [["", "No colour"], ...COLOURS, ...(own ? [[value, "The colour it has"] as [string, string]] : [])]
+  const all: [string, string][] = [["", "No color"], ...COLOURS, ...(own ? [[value, "The color it has"] as [string, string]] : [])]
   return (
-    <div role="radiogroup" aria-label="Colour" className="swatches">
+    <div role="radiogroup" aria-label="Color" className="swatches">
       {all.map(([hex, name]) => (
         <label key={hex} title={name}>
           <input type="radio" name="colour" aria-label={name} checked={value.toLowerCase() === hex.toLowerCase()} onChange={() => onChange(hex)} />

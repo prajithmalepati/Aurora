@@ -4,8 +4,7 @@
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   padding: 0 16px; font-size: 13px; font-weight: 560; text-align: center; color: #fff; background: rgb(0 0 0 / 0.55); opacity: 0; transition: opacity 0.15s;
 }
-.pl-cover > button:is(:hover, :focus-visible, [data-over]) > span { opacity: 1; }
-.pl-cover > button[data-over] { outline: 2px solid var(--night-lit); outline-offset: 2px; }
+.pl-cover > button:is(:hover, :focus-visible) > span { opacity: 1; }
 .pl-cover > div { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
 
 .pl-fade { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }

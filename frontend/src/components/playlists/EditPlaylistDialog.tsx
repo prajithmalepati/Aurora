@@ -27,10 +27,9 @@ interface EditPlaylistDialogProps {
 const pictureOf = (p: Playlist) =>
   p.image_url ? withToken(`${getBaseUrl()}${p.image_url}?v=${encodeURIComponent(p.updated_at || "")}`) : null
 
-/** The picture: large, a press or a dropped file changes it. */
+/** The picture: large, a press changes it. */
 function Cover({ image, fallback, onChange }: { image: string | null; fallback: React.ReactNode; onChange: (image: string | null) => void }) {
   const input = useRef<HTMLInputElement>(null)
-  const [over, setOver] = useState(false)
   const take = (file: File | undefined) => {
     if (!file) return
     if (!file.type.startsWith("image/")) return void toast.error("That file is not a picture")
@@ -45,21 +44,10 @@ function Cover({ image, fallback, onChange }: { image: string | null; fallback: 
       <button
         type="button"
         aria-label={image ? "Change the picture" : "Choose a picture"}
-        data-over={over || undefined}
         onClick={choose}
-        onDragOver={(e) => {
-          e.preventDefault()
-          setOver(true)
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setOver(false)
-          take(e.dataTransfer.files[0])
-        }}
       >
         <CoverImage src={image} alt="" className="h-full w-full object-cover" fallback={fallback} />
-        <span><ImagePlus className="h-6 w-6" aria-hidden="true" />{image ? "Change" : "Choose or drop a picture"}</span>
+        <span><ImagePlus className="h-6 w-6" aria-hidden="true" />{image ? "Change" : "Choose a picture"}</span>
       </button>
       <div>
         <button type="button" className="btn-sec btn-sm" onClick={choose}>{image ? "Change" : "Choose a picture"}</button>
@@ -179,7 +167,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
                 <Input id="playlist-name" type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <span className="dlg-label">Colour</span>
+                <span className="dlg-label">Color</span>
                 <ColourSwatches value={colour} onChange={setColour} />
               </div>
               {askEmoji ? (
