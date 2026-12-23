@@ -14,6 +14,7 @@ mod migrations;
 pub mod queries;
 pub mod scrobble;
 pub mod tag_io;
+pub mod tag_tidy;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;

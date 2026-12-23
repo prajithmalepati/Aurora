@@ -186,6 +186,9 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             "/api/tags",
             axum::routing::get(routes::list_tags).post(routes::create_tag),
         )
+        .route("/api/tags/tidy", axum::routing::get(routes::tidy_tags))
+        .route("/api/tags/remove", axum::routing::post(routes::remove_tags))
+        .route("/api/tags/restore", axum::routing::post(routes::restore_tags))
         .route(
             "/api/tags/{tag_id}",
             axum::routing::delete(routes::delete_tag),
