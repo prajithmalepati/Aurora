@@ -931,6 +931,7 @@ async function wordsInTime({ page, lib }) {
   const song = lib.get("len_45s.flac")
   const beside = join(AUDIO_DIR, "len_45s.lrc")
   const besideNext = join(AUDIO_DIR, "len_20s.lrc")
+  const late = join(AUDIO_DIR, "len_300s.lrc")
   let slow = 0
   const lines = ["paper boats go by", "the kettle hums along", "a window left ajar", "and nobody is late"]
   const asked = []
@@ -994,9 +995,25 @@ async function wordsInTime({ page, lib }) {
     await panel.getByText("Looking for timed lyrics…").waitFor({ timeout: 2000 })
     check("words of the file: there while LRCLIB is still asked", (await panel.getByText(lines[0]).count()) === 1 && (await panel.locator("button[aria-current]").count()) === 0)
     await panel.locator("button[aria-current]").waitFor()
+
+    // words that start late, with a break in them
+    writeFileSync(late, "[00:40.00]paper boats go by\n[00:50.00]\n[00:55.00]and nobody is late", { flag: "wx" })
+    await playQueue(page, [lib.get("len_300s.flac")])
+    const notes = panel.getByRole("button", { name: "Music", exact: true })
+    await notes.first().waitFor()
+    await sleep(900)
+    const gap = await panel.locator("button").filter({ hasText: "Music" }).first().evaluate((el) => Math.round(el.getBoundingClientRect().top - el.parentElement.parentElement.getBoundingClientRect().top))
+    check("words in the panel: the wait and the break are note signs", (await notes.count()) === 2 && (await notes.first().getAttribute("aria-current")) === "true", `${await notes.count()}`)
+    check("words in the panel: the first line stands near the top", gap >= 0 && gap < 40, `${gap}px`)
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await words.getByRole("button", { name: "Music", exact: true }).first().waitFor()
+    check("words on the song page: the same note signs", (await words.getByRole("button", { name: "Music", exact: true }).count()) === 2)
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
   } finally {
-    for (const path of [beside, besideNext]) rmSync(path, { force: true })
+    for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)
     server.close()
   }

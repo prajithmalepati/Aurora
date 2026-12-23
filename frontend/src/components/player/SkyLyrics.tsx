@@ -1,9 +1,10 @@
 /* Lyrics on the song page: they stand in the sky, and the cover steps aside for them. */
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
+import { LineWords } from "@/components/lyrics/LineWords"
 import { LyricsOffer } from "@/components/lyrics/LyricsOffer"
 import { useFollow } from "@/components/lyrics/useFollow"
 import { useSongLyrics } from "@/components/lyrics/useSongLyrics"
-import { activeLineIndex } from "@/lib/lyrics"
+import { activeLineIndex, withWaits } from "@/lib/lyrics"
 import { requestSeek } from "@/lib/seekBridge"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
@@ -40,7 +41,8 @@ export function SkyLyrics({ songId }: { songId: number }) {
   )
 }
 
-export function SkyLines({ lines }: { lines: LyricLine[] }) {
+export function SkyLines({ lines: sung }: { lines: LyricLine[] }) {
+  const lines = useMemo(() => withWaits(sung), [sung])
   const box = useRef<HTMLDivElement>(null)
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   // the line being sung stands a little above the middle
@@ -54,7 +56,7 @@ export function SkyLines({ lines }: { lines: LyricLine[] }) {
               release()
               requestSeek(l.t_ms / 1000)
             }}>
-            {l.line || "\u00a0"}
+            <LineWords line={l.line} />
           </button>
         ))}
       </div>

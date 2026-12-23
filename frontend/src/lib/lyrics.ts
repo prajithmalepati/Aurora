@@ -21,3 +21,13 @@ export function activeLineIndex(lines: readonly LyricLine[], positionSec: number
   }
   return ans
 }
+
+/** A wait before the first words from this long on gets a line of its own. */
+export const LONG_WAIT_MS = 8000
+
+export const hasWords = (line: string) => !/^[\s\u2669-\u266c]*$/.test(line)
+
+export function withWaits(lines: LyricLine[]): LyricLine[] {
+  const first = lines[0]
+  return first && hasWords(first.line) && first.t_ms >= LONG_WAIT_MS ? [{ t_ms: 0, line: "" }, ...lines] : lines
+}

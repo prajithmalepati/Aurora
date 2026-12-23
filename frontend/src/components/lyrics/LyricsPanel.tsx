@@ -1,8 +1,9 @@
 import { SidePanel } from "@/components/ui/SidePanel"
-import { useRef } from "react"
+import { useMemo, useRef } from "react"
 import { MicVocal } from "lucide-react"
-import { activeLineIndex } from "@/lib/lyrics"
+import { activeLineIndex, withWaits } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
+import { LineWords } from "./LineWords"
 import { LyricsOffer } from "./LyricsOffer"
 import { useFollow } from "./useFollow"
 import { useSongLyrics } from "./useSongLyrics"
@@ -14,7 +15,8 @@ const SOURCE_LABEL: Record<string, string> = {
   lrclib: "LRCLIB",
 }
 
-function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+export function SyncedLyrics({ lines: sung, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+  const lines = useMemo(() => withWaits(sung), [sung])
   // Re-renders only when the active line changes, not on every seek tick.
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   const box = useRef<HTMLDivElement>(null)
@@ -22,7 +24,8 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
 
   return (
     <div ref={box} className="relative flex-1 min-h-0 overflow-y-auto" {...scrolledByHand}>
-      <div className="px-3 py-[40vh] flex flex-col gap-0.5">
+      {/* the first lines stand at the top; the room below lets the last one come to the middle */}
+      <div className="px-3 pt-2 pb-[50vh] flex flex-col gap-0.5">
         {lines.map((l, i) => (
           <button
             key={i}
@@ -37,7 +40,7 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
                 : "text-[var(--text-3)] border-transparent hover:text-[var(--text-2)]"
             }`}
           >
-            {l.line || "\u00a0"}
+            <LineWords line={l.line} />
           </button>
         ))}
       </div>
