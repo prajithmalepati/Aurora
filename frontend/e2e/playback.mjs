@@ -998,10 +998,11 @@ async function sideBarMark({ page }) {
     const chosen = () => side.locator('[aria-current="page"]')
     await side.getByRole("button", { name: made.name }).first().click()
     check("side bar: the open playlist is marked, alone", (await chosen().count()) === 1 && (await chosen().innerText()).includes(made.name))
-    const fill = () => chosen().evaluate((el) => getComputedStyle(el).backgroundColor)
+    // once the colour has arrived
+    const fill = async () => (await sleep(400), chosen().evaluate((el) => getComputedStyle(el).backgroundColor))
     const onList = await fill()
     await side.getByRole("button", { name: "Settings", exact: true }).click()
-    check("side bar: Settings has the same mark", (await chosen().innerText()).trim() === "Settings" && (await fill()) === onList, onList)
+    check("side bar: Settings has the same mark", (await chosen().innerText()).trim() === "Settings" && (await fill()) === onList && onList !== "rgba(0, 0, 0, 0)", onList)
   } finally {
     await apiCall("DELETE", `/playlists/${made.id}`)
   }
