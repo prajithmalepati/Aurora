@@ -1,6 +1,6 @@
 /* A panel at the side that ends above the player bar. Nothing is dimmed: the view beside it and the bar stay
    usable, and from 1100 px on the view makes room for it. Escape closes it. */
-import { useEffect, useRef, type ReactNode } from "react"
+import { useDeferredValue, useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react-sync"
 import { X } from "lucide-react"
@@ -13,6 +13,11 @@ interface SidePanelProps {
   /** What stands left of the close button. */
   head: ReactNode
   children: ReactNode
+}
+
+/** What a panel holds is drawn after the panel itself, in slices, so that the frame it comes in is not held up. */
+function Body({ children }: { children: ReactNode }) {
+  return useDeferredValue(true, false) ? children : null
 }
 
 export function SidePanel({ open, onClose, label, closeLabel, head, children }: SidePanelProps) {
@@ -70,7 +75,7 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
               <X className="h-4 w-4" />
             </button>
           </div>
-          {children}
+          <Body>{children}</Body>
         </motion.aside>
       )}
     </AnimatePresence>

@@ -15,18 +15,21 @@ export function TagList({ tags }: { tags: string[] }) {
   const names = tags.join()
   const widths = measured?.tags === names ? measured.widths : null
 
+  // read in the observer, which runs after the browser has laid the page out: a read at once would lay it out anew
+  // in every row. A row without tags reads nothing
+  const measuredFor = useRef("")
   useLayoutEffect(() => {
     const element = box.current
-    if (!element) return
-    setRoom(element.clientWidth)
-    const observer = new ResizeObserver(() => setRoom(element.clientWidth))
+    if (!element || !names) return
+    const observer = new ResizeObserver(() => {
+      setRoom(element.clientWidth)
+      if (measuredFor.current === names) return
+      measuredFor.current = names
+      setMeasured({ tags: names, widths: [...element.children].map((chip) => (chip as HTMLElement).offsetWidth) })
+    })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
-  useLayoutEffect(() => {
-    if (widths || !box.current) return
-    setMeasured({ tags: names, widths: [...box.current.children].map((chip) => (chip as HTMLElement).offsetWidth) })
-  }, [names, widths])
+  }, [names])
 
   const fit = widths && room ? chipsThatFit(widths, room, GAP, MORE) : tags.length
   const rest = tags.slice(fit)

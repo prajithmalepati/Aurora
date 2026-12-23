@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -6,7 +6,7 @@ import { isPlayable } from "@/stores/playerStore"
 import { songsTarget } from "@/components/menu/targets"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
 import type { Song } from "@/types"
-import { SongRow } from "./SongRow"
+import { SongRow, type RowActions } from "./SongRow"
 import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
 
 import { Skeleton } from "@/components/ui/skeleton"
@@ -504,6 +504,21 @@ export function SongTable({
     })
   }
 
+  // the rows get these once; what they reach is looked up when a row asks
+  const latest = useRef({ onPlay, toggleSelectOne, menuTarget })
+  useLayoutEffect(() => {
+    latest.current = { onPlay, toggleSelectOne, menuTarget }
+  })
+  const [rowActions] = useState<RowActions>(() => ({
+    play: (song, index) => {
+      latest.current.onPlay?.(song, index)
+      return latest.current.onPlay !== undefined
+    },
+    toggleSelect: (songId, shiftKey, metaKey) => latest.current.toggleSelectOne(songId, shiftKey, metaKey),
+    menuTarget: (song, index) => latest.current.menuTarget(song, index),
+  }))
+  const songIds = useMemo(() => (isDraggable ? songs.map((s) => s.id) : []), [isDraggable, songs])
+
   function handleColumnSort(field: SortField) {
     if (onSortChange) {
       onSortChange(field)
@@ -589,13 +604,13 @@ export function SongTable({
     const timer = setTimeout(() => {
       const shown = rowVirtualizer.range
       if (shown && index >= shown.startIndex && index <= shown.endIndex) return
-      rowVirtualizer.scrollToIndex(index, {
-        align: "center",
-        behavior: prefersReduced ? "auto" : "smooth",
-      })
+      // one scroll of the browser's own, not the list's `scrollToIndex`: that one is held on to for five seconds
+      // when the user scrolls during it, and takes them back to the song as soon as the list moves (a panel opens)
+      const to = rowVirtualizer.getOffsetForIndex(index, "center")
+      if (to) scroller?.scrollTo({ top: to[0], behavior: prefersReduced ? "auto" : "smooth" })
     }, 100)
     return () => clearTimeout(timer)
-  }, [currentSongId, songs, rowVirtualizer])
+  }, [currentSongId, songs, rowVirtualizer, scroller])
 
   // ── Infinite scroll: the next page when the end comes near ──
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
@@ -785,14 +800,9 @@ export function SongTable({
                     song={song}
                     index={virtualRow.index}
                     visibleColumns={visibleColumns}
-                    onPlay={onPlay}
                     isSelected={selectedIds.has(song.id)}
-                    onToggleSelect={(shiftKey, metaKey) => toggleSelectOne(song.id, shiftKey, metaKey)}
-                    menuTarget={() => menuTarget(song, virtualRow.index)}
                     selectMode={selectMode}
-                    onPlayNext={() => usePlayerStore.getState().playNext(song)}
-                    onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(song) : undefined}
-                    onTrim={onTrim ? () => onTrim(song.id) : undefined}
+                    actions={rowActions}
                     isDraggable={isDraggable}
                   />
                 )
@@ -800,7 +810,7 @@ export function SongTable({
 
               if (isDraggable) {
                 return (
-                  <SortableContext items={songs.map(s => s.id)} strategy={verticalListSortingStrategy}>
+                  <SortableContext items={songIds} strategy={verticalListSortingStrategy}>
                     {rowContent}
                   </SortableContext>
                 )

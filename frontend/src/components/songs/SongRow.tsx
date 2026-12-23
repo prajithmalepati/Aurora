@@ -1,54 +1,40 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
-import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
-import { toast } from "@/lib/toast"
-import { queueIds } from "@/lib/queueIds"
-import { useState, useCallback, useRef, memo } from "react"
+import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
 import type { Target } from "@/components/menu/types"
-import { TagEditor } from "@/components/tags/TagEditor"
-import { EditSongDialog } from "@/components/songs/EditSongDialog"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
+
+/** What a row asks of its list. */
+export interface RowActions {
+  /** The list's own way to play, when it has one. */
+  play: (song: Song, index: number) => boolean
+  toggleSelect: (songId: number, shiftKey: boolean, metaKey?: boolean) => void
+  menuTarget: (song: Song, index: number) => Target
+}
 
 interface SongRowProps {
   song: Song
   index: number
   visibleColumns: ColumnDef[]
-  onPlay?: (song: Song, index: number) => void
   isSelected?: boolean
-  onToggleSelect?: (shiftKey: boolean, metaKey?: boolean) => void
-  menuTarget: () => Target
   selectMode?: boolean
-  // Actions from parent (context-menu parity)
-  onPlayNext?: () => void
-  // Playlist-mode optional props
-  onRemoveFromPlaylist?: () => void
-  onTrim?: () => void
+  /** The same object for as long as the list stands, so that a row is left alone while the list moves. */
+  actions: RowActions
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, visibleColumns, onPlay, isSelected, onToggleSelect, menuTarget, selectMode,
-  onPlayNext,
-  onRemoveFromPlaylist, onTrim,
+  song, index, visibleColumns, isSelected, selectMode, actions,
   isDraggable,
 }: SongRowProps) {
-  const deleteSong = useSongStore((state) => state.deleteSong)
+  const menuTarget = () => actions.menuTarget(song, index)
+  const onToggleSelect = (shiftKey: boolean, metaKey?: boolean) => actions.toggleSelect(song.id, shiftKey, metaKey)
   const playSong = usePlayerStore((state) => state.playSong)
   const isCurrentSong = usePlayerStore(
     (state) => state.currentSong?.id === song.id
@@ -56,15 +42,6 @@ export const SongRow = memo(function SongRow({
   const isCurrentlyPlaying = usePlayerStore(
     (state) => state.isPlaying && state.currentSong?.id === song.id
   )
-  const inQueue = usePlayerStore(
-    (state) => queueIds(state.queue).has(song.id)
-  )
-  const addToQueue = usePlayerStore((state) => state.addToQueue)
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [tagEditorOpen, setTagEditorOpen] = useState(false)
-  const [editDialogOpen, setEditDialogOpen] = useState(false)
-  const rowRef = useRef<HTMLTableRowElement>(null)
-
   // dnd-kit sortable (only active when isDraggable)
   const {
     attributes,
@@ -85,38 +62,16 @@ export const SongRow = memo(function SongRow({
       }
     : {}
 
-  const handleDelete = async () => {
-    setDeleteDialogOpen(false)
-    try {
-      await deleteSong(song.id)
-      toast.success(`"${song.title}" deleted`)
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      toast.error(`Failed to delete song: ${message}`)
-    }
-  }
-
-  const handleAddToQueue = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
-    addToQueue(song)
-    toast.success(`"${song.title}" added to queue`)
-  }, [song, addToQueue])
-
   const handlePlay = (e?: React.MouseEvent) => {
     if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
-      if (onToggleSelect) onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
+      onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (onPlay) {
-      onPlay(song, index)
-    } else {
-      playSong(song)
-    }
+    if (!actions.play(song, index)) playSong(song)
   }
 
-  const hasFile = !!song.file_path
   const isAddon = song.source.startsWith("addon:")
   const canPlay = isPlayable(song)
 
@@ -124,32 +79,16 @@ export const SongRow = memo(function SongRow({
   const cellCtx: CellCtx = {
     isCurrentSong,
     isCurrentlyPlaying,
-    isSelected: !!isSelected,
     index,
-    hasFile,
     isAddon,
-    selectMode: !!selectMode,
-    inQueue,
     onPlay: handlePlay,
-    onToggleSelect: onToggleSelect ?? (() => {}),
-    onDelete: () => setDeleteDialogOpen(true),
-    onAddToQueue: handleAddToQueue,
-    onEditTags: () => setTagEditorOpen(true),
-    onEditSong: () => setEditDialogOpen(true),
-    onPlayNext,
-    onTrim,
-    onRemoveFromPlaylist,
     menuTarget,
   }
 
-  // Merge refs (rowRef + sortable ref)
-  const mergedRef = (el: HTMLTableRowElement | null) => {
-    rowRef.current = el
-    if (isDraggable) setSortableRef(el)
-  }
+  // Merge refs (the sortable's own)
+  const mergedRef = isDraggable ? setSortableRef : undefined
 
   return (
-    <>
       <tr
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
@@ -175,7 +114,7 @@ export const SongRow = memo(function SongRow({
           </td>
         )}
         {/* Checkbox column (select mode only — outside registry) */}
-        {selectMode && onToggleSelect && (
+        {selectMode && (
           <td
             className="relative px-2 py-2 w-10 text-center"
             onClick={(e) => e.stopPropagation()}
@@ -215,41 +154,5 @@ export const SongRow = memo(function SongRow({
           </td>
         ))}
       </tr>
-
-      {/* Delete confirmation */}
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete "{song.title}"?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The song leaves your library, playlists and tags. Files on disk are not touched. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={handleDelete}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <TagEditor
-        songId={song.id}
-        songTitle={song.title}
-        currentTags={song.tags}
-        open={tagEditorOpen}
-        onOpenChange={setTagEditorOpen}
-      />
-
-      <EditSongDialog
-        song={song}
-        open={editDialogOpen}
-        onOpenChange={setEditDialogOpen}
-      />
-    </>
   )
 })
