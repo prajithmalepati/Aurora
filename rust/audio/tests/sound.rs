@@ -246,9 +246,9 @@ fn a_lift_never_clips() {
     for (name, gains) in settings {
         let mut loudest = 0f32;
         // full scale all the time: noise, and squares at three pitches
-        for half in [0, 12, 96, 384] {
+        for half in [0u32, 12, 96, 384] {
             let sample = |i: u32| {
-                let up = if half == 0 { noise(i) > 0.0 } else { (i / half).is_multiple_of(2) };
+                let up = i.checked_div(half).map_or(noise(i) > 0.0, |n: u32| n.is_multiple_of(2));
                 if up { 1.0 } else { -1.0 }
             };
             let (engine, mut out, _dir) = start(None, 48_000, sample);
