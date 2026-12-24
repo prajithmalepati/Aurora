@@ -248,8 +248,10 @@ jobs:
           # animations off would ask the window for reduced motion, and the 3D scene is part of the question
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          sdcard-path-or-size: 200M
           script: |
             node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out
+            node scripts/android-try/phone.mjs songs out/phone apk/aurora-x86_64.apk
             node scripts/android-try/pictures.mjs demo out/pictures apk/aurora-arm64.apk
 
       - name: What was heard

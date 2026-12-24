@@ -92,7 +92,7 @@ async function setUp() {
     if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) log("allowed a permission")
     await sleep(2)
   }
-  if (await until("scan dialog", `return !!document.querySelector("#scan-path")`, 20)) {
+  if (await until("scan dialog", `return !!document.querySelector('[aria-label="Folders with music"] input:checked')`, 20)) {
     await sleep(2)
     log("scan pressed:", await click("[role=dialog] button[type=submit]"))
   }

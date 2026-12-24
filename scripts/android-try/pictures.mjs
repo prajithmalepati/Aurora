@@ -78,7 +78,7 @@ async function setUp() {
   await picture("01-first-start")
   await tap(".first-sleeve", "", 3)
   for (let i = 0; i < 2; i++) if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) await sleep(2)
-  if (await until("scan dialog", `return !!document.querySelector("#scan-path")`, 8)) await tap("[role=dialog] button[type=submit]")
+  if (await until("scan dialog", `return !!document.querySelector('[aria-label="Folders with music"] input:checked')`, 8)) await tap("[role=dialog] button[type=submit]")
   await until("the songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 22`, 90)
   await sleep(8)
   const songs = (await call("/songs")) ?? []
@@ -91,6 +91,13 @@ async function setUp() {
   await page(`location.reload(); return true`)
   await sleep(20)
   log("3D scene:", await page(`return !document.querySelector(".night-gl[data-flat]")`))
+}
+
+/** The song page lying down: the words stand under the cover, not on it. */
+async function room(name) {
+  const gap = await page(`const c = document.querySelector(".night-queued[data-current]")?.getBoundingClientRect(), t = document.querySelector(".night-title h2")?.getBoundingClientRect()
+    return c && t && c.height > 40 ? Math.round(t.top - c.bottom) : "no cover"`)
+  check(`${name}: room between cover and title (${gap} px)`, typeof gap === "number" && gap >= 8)
 }
 
 async function upright() {
@@ -162,6 +169,13 @@ async function plain() {
   await tap('[aria-label="Open Now Playing"]', "", 4)
   await tap('.night-float button[aria-label*="yrics"]', "", 3)
   await picture("27-plain-lyrics")
+  await tap('.night-float button[aria-label*="yrics"]')
+  sh("settings put system user_rotation 1")
+  await sleep(6)
+  await room("lying down without 3D")
+  await picture("28-side-plain-song-page")
+  sh("settings put system user_rotation 0")
+  await sleep(5)
   await back()
 }
 
@@ -183,6 +197,7 @@ async function sideways() {
   await keyboard("24-side-keyboard")
   await library("All Songs")
   await tap('[aria-label="Open Now Playing"]', "", 4)
+  await room("lying down")
   await picture("25-side-song-page")
   await tap('[aria-label="Open queue"]', "", 3)
   await picture("26-side-queue")
