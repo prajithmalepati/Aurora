@@ -127,7 +127,7 @@ async function visit(page, side) {
   await cleared
   await row(page).waitFor()
 
-  await playAll(page, side, "Play All", "Play all songs")
+  await playAll(page, side, "Play All", "Play")
 
   for (let i = 0; i < 3; i++) {
     // the words of a song stand in an element of its own: a new one is the next song, whatever its title
