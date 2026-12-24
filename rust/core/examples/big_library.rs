@@ -38,7 +38,7 @@ fn library(dir: &Path, songs: usize, sounds: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// 0.1 s of silence: a header and 4410 samples.
+/// 0.1 s of noise: a header and 4410 samples. Noise, so that the peaks of a scanned row are as long as a song's.
 fn small_wav() -> Vec<u8> {
     let data = 4410u32 * 2;
     let mut wav = Vec::new();
@@ -50,7 +50,13 @@ fn small_wav() -> Vec<u8> {
     }
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data.to_le_bytes());
-    wav.resize(wav.len() + data as usize, 0);
+    let mut x = 0x9E37_79B9u32;
+    for _ in 0..data / 2 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        wav.extend_from_slice(&(x as u16).to_le_bytes());
+    }
     wav
 }
 

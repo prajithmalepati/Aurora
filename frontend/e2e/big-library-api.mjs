@@ -137,9 +137,10 @@ async function timeScan() {
   const firstScan = { name: "First scan", old: [], new: [] }
   for (const side of ["old", "new"]) {
     const server = await startServer(sides[side], `${opts.data}/${side}`)
-    firstScan[side].push((await send("/scan", { folder_path: opts.scan })).ms)
+    const first = await send("/scan", { folder_path: opts.scan })
+    firstScan[side].push(first.ms)
+    firstScan.note = `${firstScan.note ?? ""}${side} answer ${Math.round(first.text.length / 1024)} KB, memory peak ${server.memory().peak} MB. `
     for (let i = 0; i < 15; i++) rows[side].push((await send("/scan", { folder_path: opts.scan })).ms)
-    rows.note = `${rows.note ?? ""}${side} memory peak ${server.memory().peak} MB. `
     await server.stop()
   }
   console.log("second scan", stats(rows.old), stats(rows.new))

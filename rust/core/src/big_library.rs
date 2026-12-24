@@ -233,9 +233,6 @@ fn playlists(conn: &Connection, rng: &mut Rng, ids: &[i64]) -> Result<()> {
             add_to(conn, id, ids[rng.below(ids.len())], at)?;
         }
     }
-    for (name, query) in SMART {
-        queries::create_smart_playlist(conn, name, None, None, query).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    }
     Ok(())
 }
 
@@ -278,5 +275,9 @@ pub fn build(conn: &Connection, opts: &Options) -> Result<Vec<i64>> {
     playlists(&tx, &mut rng, &ids)?;
     history(&tx, &mut rng, &ids)?;
     tx.commit()?;
+    // each takes a transaction of its own
+    for (name, query) in SMART {
+        queries::create_smart_playlist(conn, name, None, None, query).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    }
     Ok(ids)
 }
