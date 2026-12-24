@@ -28,6 +28,20 @@ fn made(dir: &Path, name: &str, codec: &[&str]) -> Option<PathBuf> {
     Some(out)
 }
 
+/// The 128 bytes of an ID3v1.1 tag at the end, which ffmpeg does not write alone.
+fn add_id3v1(path: &Path) {
+    let mut tag = b"TAG".to_vec();
+    for text in ["A Title", "An Artist", "An Album"] {
+        let mut field = text.as_bytes().to_vec();
+        field.resize(30, 0);
+        tag.extend(field);
+    }
+    tag.resize(tag.len() + 4 + 28 + 1, 0);
+    tag.extend([3, 255]);
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(&tag).unwrap();
+}
+
 /// A "JPEG" of `len` bytes: the tag formats do not look inside.
 fn add_cover(path: &Path, len: usize) {
     let mut bytes = vec![0x11; len];
@@ -76,7 +90,7 @@ fn every_format_reads_in_pieces_as_it_does_from_disk() {
     let dir = tempfile::tempdir().unwrap();
     let cases: [(&str, &str, &[&str], usize); 8] = [
         ("MP3, ID3v2 in front", "v2.mp3", &["-c:a", "libmp3lame", "-id3v2_version", "3"], 40_000),
-        ("MP3, ID3v1 at the end only", "v1.mp3", &["-c:a", "libmp3lame", "-id3v2_version", "0", "-write_id3v1", "1"], 0),
+        ("MP3, ID3v1 at the end only", "v1.mp3", &["-c:a", "libmp3lame", "-id3v2_version", "0"], 0),
         ("FLAC", "a.flac", &["-c:a", "flac"], 40_000),
         ("M4A, moov at the end", "a.m4a", &["-c:a", "aac"], 40_000),
         ("Ogg Vorbis", "a.ogg", &["-c:a", "libvorbis"], 40_000),
@@ -88,6 +102,9 @@ fn every_format_reads_in_pieces_as_it_does_from_disk() {
         let Some(path) = made(dir.path(), name, codec) else {
             return eprintln!("skipped: no ffmpeg");
         };
+        if name == "v1.mp3" {
+            add_id3v1(&path);
+        }
         if cover > 0 {
             add_cover(&path, cover);
         }
