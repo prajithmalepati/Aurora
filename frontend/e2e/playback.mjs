@@ -2358,7 +2358,136 @@ async function dialogs({ page, lib }) {
   check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
 }
 
+/** Sorting never takes the rows off the page: every frame is watched, with an answer that comes late, and with none. */
+async function sortRows({ page }) {
+  for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+    await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+  }
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  await main.locator("tbody tr").first().waitFor()
+  await sleep(700)
+  let fail = false
+  await page.route("**/api/songs?*", async (route) => {
+    await sleep(600)
+    if (fail) return route.fulfill({ status: 500, json: { message: "no" } })
+    await route.fallback()
+  })
+  const watch = () => page.evaluate(() => {
+    const seen = (window.__sortSeen = { least: Infinity, frames: 0, dimmed: false, arrowFirst: false, order: "" })
+    const rows = () => [...document.querySelectorAll("[data-scroll-main] tbody tr:not([aria-hidden])")]
+    const state = () => [rows()[0]?.textContent, document.querySelector("th[aria-sort]")?.textContent + document.querySelector("th[aria-sort]")?.ariaSort]
+    const [first, arrow] = state()
+    const look = () => {
+      const [now, mark] = state()
+      seen.least = Math.min(seen.least, rows().length)
+      seen.frames++
+      seen.dimmed ||= Number(getComputedStyle(document.querySelector("[data-scroll-main] tbody") ?? document.body).opacity) < 0.9
+      // the arrow and the rows change in the same frame
+      seen.arrowFirst ||= mark !== arrow && now === first
+      if (window.__sortSeen === seen) requestAnimationFrame(look)
+    }
+    look()
+  })
+  const seen = () => page.evaluate(() => window.__sortSeen)
+  const sorted = () => page.evaluate(() => [...document.querySelectorAll("th[aria-sort]")].map((th) => `${th.textContent} ${th.getAttribute("aria-sort")}`).join())
+  const head = (name) => main.locator("thead").getByRole("button", { name })
+
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await sleep(300)
+  await watch()
+  await head("Artist").click()
+  await sleep(1500)
+  const after = await seen()
+  check("sort rows: the rows never leave the page", after.least > 0 && after.frames > 20, `least ${after.least} of ${after.frames} frames`)
+  check("sort rows: a slow answer dims them", after.dimmed)
+  check("sort rows: the arrow comes with the new order", !after.arrowFirst && (await sorted()) === "Artist ascending", await sorted())
+  const gap = await page.evaluate(() => document.querySelector("[data-scroll-main] tbody tr:not([aria-hidden])").getBoundingClientRect().top
+    - document.querySelector("thead th").getBoundingClientRect().bottom)
+  check("sort rows: a list scrolled past its top begins at the top", Math.abs(gap) < 4, `${Math.round(gap)} px`)
+
+  await head("Title").focus()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await sleep(1500)
+  check("sort rows: two quick presses end in the second", (await sorted()) === "Title descending", await sorted())
+
+  fail = true
+  await watch()
+  await head("Album").click()
+  await sleep(1500)
+  check("sort rows: an error leaves the rows and the arrow", (await seen()).least > 0 && (await sorted()) === "Title descending", await sorted())
+  await page.unroute("**/api/songs?*")
+}
+
+/** Buttons and the seek bar are never white or silver: a grey cover, a coloured one, none, and nothing on. */
+async function controlColours({ lib }) {
+  const dir = mkdtempSync(join(tmpdir(), "aurora-covers-"))
+  const covers = { grey: "gradients=c0=0x202020:c1=0xe0e0e0:s=300x300", red: "color=c=0xd21e1e:s=300x300" }
+  for (const [name, source] of Object.entries(covers)) {
+    execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", source, "-frames:v", "1", join(dir, `${name}.png`)])
+    execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=30", "-i", join(dir, `${name}.png`),
+      "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "-sample_fmt", "s16",
+      "-metadata", `title=${name} cover`, "-metadata", `album=${name} cover`, join(dir, `cover_${name}.flac`)])
+  }
+  await apiCall("POST", "/scan", { folder_path: dir })
+  const all = await songsByFile()
+  const songs = [all.get("cover_grey.flac"), all.get("cover_red.flac"), lib.get("len_20s.flac")]
+  const { browser, page } = await openApp({ gpu: true })
+  try {
+    await setCrossfade(page, 0)
+    await playQueue(page, songs)
+    await sleep(800)
+    if (!(await page.locator(".night-gl:not([data-flat])").count())) return console.log("SKIP control colours: no 3D graphics here")
+    /** --night-lit, and the colour of the seek bar's line */
+    const look = async () => {
+      await page.getByRole("slider", { name: "Seek" }).fill("10")
+      await sleep(1500)
+      return page.evaluate(() => {
+        const canvas = document.querySelector(".night-seek-bar canvas")
+        const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width / 5, canvas.height)
+        const sum = [0, 0, 0, 0]
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 230) [data[i], data[i + 1], data[i + 2], 1].forEach((v, c) => (sum[c] += v))
+        return { lit: document.documentElement.style.getPropertyValue("--night-lit").match(/\d+/g)?.map(Number) ?? [],
+          line: sum.slice(0, 3).map((v) => Math.round(v / (sum[3] || 1))) }
+      })
+    }
+    const spread = (c) => Math.max(...c) - Math.min(...c)
+    const blue = ([r, g, b]) => b > r + 40 && b > g + 30
+    const red = ([r, g, b]) => r > g + 40 && r > b + 30
+    const step = async (name, ok) => {
+      const got = await look()
+      check(`control colours: ${name}`, ok(got.lit) && ok(got.line) && spread(got.line) > 40, `button ${got.lit}, seek bar ${got.line}`)
+    }
+    // the round Play button of the player is the song's colour too, not white
+    const round = () => page.evaluate(() => {
+      const button = document.querySelector(".night-pp")
+      return { is: getComputedStyle(button).backgroundColor, lit: document.documentElement.style.getPropertyValue("--night-lit") }
+    })
+    await page.mouse.move(0, 0)
+    const pp = await round()
+    check("control colours: the player's Play button has it", pp.is.replaceAll(",", "") === pp.lit, `${pp.is}, ${pp.lit}`)
+    await step("a grey cover gives Aurora's blue-violet", blue)
+    await page.evaluate(() => window.__auroraTest.player.getState().next())
+    await step("a coloured cover its own", red)
+    await page.evaluate(() => window.__auroraTest.player.getState().next())
+    await step("no cover, blue-violet again", blue)
+    await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+    await sleep(1000)
+    const idle = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--night-lit").match(/\d+/g)?.map(Number) ?? [])
+    check("control colours: and with nothing on", blue(idle), `${idle}`)
+  } finally {
+    await browser.close()
+    for (const song of songs.slice(0, 2)) await apiCall("DELETE", `/songs/${song.id}`)
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const SCENARIOS = {
+  "sort-rows": sortRows,
+  "control-colours": controlColours,
   "calm-pages": calmPages,
   "early-play": earlyPlay,
   "late-ready": lateReady,
