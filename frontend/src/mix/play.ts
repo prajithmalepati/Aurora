@@ -3,6 +3,7 @@
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
+import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
 import type { HistoryPage } from "@/types/history"
 
@@ -130,6 +131,12 @@ export async function playAllSongs(
   } catch (error) {
     if (!load.stale()) report(error)
   }
+}
+
+/** All Songs as it stands, with its search, source and order. */
+export function playListed(how: Parameters<typeof playAllSongs>[1] = {}): Promise<void> {
+  const { lastSearch, lastSourceFilter, sortField, sortOrder } = useSongStore.getState()
+  return playAllSongs({ search: lastSearch, source: lastSourceFilter, sort: sortField, order: sortOrder }, how)
 }
 
 /** the server's limit for one page of GET /history */

@@ -25,7 +25,7 @@ export type MenuDialog =
   | { kind: "rename-smart" }
 
 /** A place the menu sends a view to, which the view takes once it is there. */
-export type Visit = { album: string } | { folder: string } | { editPlaylist: number }
+export type Visit = { album: string; by?: string | null } | { folder: string } | { editPlaylist: number }
 
 interface MenuState {
   menu: OpenMenu | null

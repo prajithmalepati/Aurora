@@ -1,8 +1,9 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
+import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { loadIndex } from "@/mix/index"
-import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
+import type { ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
 
 const BATCH = 5000
@@ -30,6 +31,7 @@ const lazy = (load: () => Promise<Song[]>, playlistId?: number): Music => ({ loa
 const about = (song: Song): About => ({
   album: song.album,
   artist: song.artist,
+  albumBy: song.album_artist || song.artist,
   local: !!song.file_path && !song.source.startsWith("addon:"),
 })
 
@@ -56,10 +58,9 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
     kind: "album",
     name,
     album: name,
+    albumBy: artist,
     artist: artist === "Various Artists" ? null : artist,
-    music: lazy(
-      load ?? (async () => (await api.get<ApiResponse<AlbumDetail>>(`/albums/${encodeURIComponent(name)}`)).data.songs),
-    ),
+    music: lazy(load ?? (() => fetchAlbum(name, artist))),
     ...rest,
   }
 }
