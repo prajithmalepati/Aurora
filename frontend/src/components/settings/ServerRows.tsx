@@ -6,7 +6,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { travelsUnprotected } from "@/lib/homeNetwork"
 import { toast } from "@/lib/toast"
-import { counted, NO_MUSIC, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
+import { counted, lookEvery, NO_MUSIC, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
 import type { Server } from "@/types"
 import { ago } from "./folderFacts"
 import { Choice } from "./controls"
@@ -167,6 +167,8 @@ function AddRow({ add, storage }: { add: typeof ADD_SERVER; storage?: boolean })
 export const ConnectServerRow = () => <AddRow add={ADD_SERVER} />
 export const ConnectStorageRow = () => <AddRow add={ADD_STORAGE} storage />
 
+const LOOKS = [["15", "Every 15 minutes"], ["60", "Every hour"], ["0", "Only when I ask"]] as const
+
 export function ServerRow({ server }: { server: Server }) {
   const done = useServerStore((s) => s.reading[server.id])
   const tags = useServerStore((s) => s.tags[server.id])
@@ -175,7 +177,8 @@ export function ServerRow({ server }: { server: Server }) {
   const { id, name, base_url, last_error, last_sync_at, sign_in_again } = server
   const reading = done !== undefined
   const busy = reading || server.syncing
-  const { lookNow, stop, footprint, remove } = useServerStore.getState()
+  const held = server.held_back > 0 && !sign_in_again
+  const { lookNow, setLookEvery, stop, footprint, remove } = useServerStore.getState()
 
   const failed = (e: unknown) => void toast.error(e instanceof Error ? e.message : `${name} could not be removed`)
   const ask = () => footprint(id).then(setAsked, failed)
@@ -207,13 +210,32 @@ export function ServerRow({ server }: { server: Server }) {
             <button type="button" className="btn-go btn-sm" aria-expanded={signing} onClick={() => setSigning(!signing)}>
               {signing ? "Cancel" : "Sign in again"}
             </button>
-          ) : <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => void lookNow(id)}>Look now</button>}
+          ) : !held && <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => void lookNow(id)}>Look now</button>}
         <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" disabled={busy} onClick={ask}>
           <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
         </button>
       </div>
       {reading ? <div className="set-below"><div className="set-progress" data-unknown><i /></div></div>
         : signing && sign_in_again && <div className="set-below"><SignInForm server={server} onDone={() => setSigning(false)} /></div>}
+      {!reading && held && (
+        <div className="set-below">
+          <p className="set-line">
+            {server.held_back.toLocaleString()} of {counted(server.present_count, "song")} were not there at the last look. Aurora has kept them.
+          </p>
+          <div className="set-signin-actions mt-2">
+            <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => void lookNow(id)}>Look again</button>
+            <button type="button" className="btn-quiet btn-sm" disabled={busy} onClick={() => void lookNow(id, { markGone: true })}>Mark as unavailable</button>
+          </div>
+        </div>
+      )}
+      {!reading && !sign_in_again && (
+        <div className="set-below flex">
+          <Choice
+            name={`look-every-${id}`} label={`How often Aurora looks for changes on ${name}`} value={String(lookEvery(server)) as "0" | "15" | "60"}
+            options={LOOKS} onChange={(minutes) => void setLookEvery(id, Number(minutes))}
+          />
+        </div>
+      )}
       {asked && (
         <AlertDialog open onOpenChange={(open) => !open && setAsked(null)}>
           <AlertDialogContent>

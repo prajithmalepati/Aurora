@@ -27,6 +27,12 @@ pub struct Server {
     pub last_sync_at: Option<String>,
     pub last_error: Option<String>,
     pub song_count: i64,
+    /// Those of them not marked missing.
+    pub present_count: i64,
+    /// Minutes between two looks while Aurora is open; `None` is an hour, 0 only by hand.
+    pub look_every: Option<i64>,
+    /// Songs the last complete look did not find and did not mark.
+    pub held_back: i64,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -66,7 +72,9 @@ pub fn insert(conn: &Connection, kind: &str, name: &str, base_url: &str, usernam
 }
 
 const SELECT: &str = "SELECT id, kind, name, base_url, username, added_at, last_sync_at, last_error, \
-     (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id) FROM servers";
+     (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id), \
+     (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id AND missing_since IS NULL), \
+     look_every, held_back FROM servers";
 
 fn server(r: &Row) -> rusqlite::Result<Server> {
     Ok(Server {
@@ -79,6 +87,9 @@ fn server(r: &Row) -> rusqlite::Result<Server> {
         last_sync_at: r.get(6)?,
         last_error: r.get(7)?,
         song_count: r.get(8)?,
+        present_count: r.get(9)?,
+        look_every: r.get(10)?,
+        held_back: r.get(11)?,
     })
 }
 
@@ -422,31 +433,70 @@ pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Res
     Ok(())
 }
 
-/// Mark the songs not in `seen`. Call only after a complete pass.
-pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<usize> {
+/// What to do when a complete pass did not find a large part of the songs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    /// Mark none of them until the user has decided.
+    HoldBack,
+    /// The user has said yes.
+    Mark,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Marked {
+    pub missing: usize,
+    pub held_back: usize,
+}
+
+/// Up to this many songs may go at once, however small the library.
+const FEW: usize = 20;
+
+/// More than a few, and more than a fifth of the songs that were there.
+fn too_many(gone: usize, present: usize) -> bool {
+    gone > FEW && gone * 5 > present
+}
+
+/// Mark the songs not in `seen`, or none when they are too many. Call only after
+/// a complete pass.
+pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>, gone: Gone) -> Result<Marked> {
     let tx = write_tx(conn)?;
-    let gone: Vec<i64> = {
+    let (missing, present) = {
         let mut stmt = tx.prepare(
             "SELECT id, external_id FROM songs WHERE source = ?1 AND missing_since IS NULL",
         )?;
         let rows = stmt.query_map([source_of(server_id)], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let present = all.len();
+        let missing: Vec<i64> = all
             .into_iter()
             .filter(|(_, ext)| ext.as_ref().is_none_or(|e| !seen.contains(e)))
             .map(|(id, _)| id)
-            .collect()
+            .collect();
+        (missing, present)
     };
-    {
+    let hold = gone == Gone::HoldBack && too_many(missing.len(), present);
+    let out = if hold {
+        Marked { missing: 0, held_back: missing.len() }
+    } else {
+        Marked { missing: missing.len(), held_back: 0 }
+    };
+    tx.execute("UPDATE servers SET held_back = ?2 WHERE id = ?1", params![server_id, out.held_back as i64])?;
+    if !hold {
         let now = chrono_now();
         let mut mark = tx.prepare("UPDATE songs SET missing_since = ?1 WHERE id = ?2")?;
-        for id in &gone {
+        for id in &missing {
             mark.execute(params![now, id])?;
         }
     }
     tx.commit()?;
-    Ok(gone.len())
+    Ok(out)
+}
+
+/// How often a server is looked at by itself, in minutes; 0 is never.
+pub fn set_look_every(conn: &Connection, id: i64, minutes: i64) -> Result<bool> {
+    Ok(conn.execute("UPDATE servers SET look_every = ?2 WHERE id = ?1", [id, minutes])? > 0)
 }
 
 /// Record the outcome of a sync; `None` is success.
@@ -563,8 +613,8 @@ mod tests {
         )
         .unwrap();
         let seen: HashSet<String> = ["1".to_string()].into();
-        assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 1);
-        assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 0, "marked once");
+        assert_eq!(mark_missing(&conn, id, &seen, Gone::HoldBack).unwrap().missing, 1);
+        assert_eq!(mark_missing(&conn, id, &seen, Gone::HoldBack).unwrap().missing, 0, "marked once");
         assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs WHERE missing_since IS NOT NULL"), "Two");
         assert_eq!(footprint(&conn, id).unwrap(), Footprint { songs: 2, tags: 1, playlist_entries: 1 });
 
@@ -575,6 +625,33 @@ mod tests {
         assert!(!delete(&conn, id).unwrap());
         assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs"), "local");
         assert_eq!(footprint(&conn, id).unwrap(), Footprint::default());
+    }
+
+    #[test]
+    fn a_large_part_that_is_gone_is_held_back() {
+        for (gone, present, held) in
+            [(20, 20, false), (21, 21, true), (21, 104, true), (21, 105, false), (180, 900, false), (181, 900, true)]
+        {
+            assert_eq!(too_many(gone, present), held, "{gone} of {present}");
+        }
+        let (conn, id) = setup();
+        let all: Vec<RemoteSong> = (0..100).map(|n| song(&n.to_string(), "x")).collect();
+        upsert_songs(&conn, id, &all).unwrap();
+        let first = |n: usize| all[..n].iter().map(|s| s.id.clone()).collect::<HashSet<String>>();
+        let record = || {
+            let s = get(&conn, id).unwrap().unwrap();
+            (s.song_count, s.present_count, s.held_back)
+        };
+        let held = mark_missing(&conn, id, &first(60), Gone::HoldBack).unwrap();
+        assert_eq!((held, record()), (Marked { missing: 0, held_back: 40 }, (100, 100, 40)));
+        assert_eq!(mark_missing(&conn, id, &first(100), Gone::HoldBack).unwrap(), Marked::default());
+        assert_eq!(record(), (100, 100, 0), "they are back");
+        mark_missing(&conn, id, &first(60), Gone::HoldBack).unwrap();
+        let few = mark_missing(&conn, id, &first(90), Gone::HoldBack).unwrap();
+        assert_eq!((few, record()), (Marked { missing: 10, held_back: 0 }, (100, 90, 0)));
+        mark_missing(&conn, id, &first(50), Gone::HoldBack).unwrap();
+        let yes = mark_missing(&conn, id, &first(50), Gone::Mark).unwrap();
+        assert_eq!((yes, record()), (Marked { missing: 40, held_back: 0 }, (100, 50, 0)));
     }
 
     fn file(path: &str, size: i64, etag: &str) -> FileSong {

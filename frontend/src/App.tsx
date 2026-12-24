@@ -80,7 +80,6 @@ function App() {
   const addons = useAddonStore((state) => state.addons)
   const fetchAddons = useAddonStore((state) => state.fetchAddons)
   const servers = useServerStore((state) => state.servers)
-  const readServers = useServerStore((state) => state.readStale)
   const fetchSmartPlaylists = useSmartPlaylistStore((state) => state.fetchSmartPlaylists)
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
@@ -97,9 +96,16 @@ function App() {
     fetchPlaylists()
     fetchTags()
     fetchAddons()
-    void readServers()
     fetchSmartPlaylists()
-  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
+  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
+
+  // The user's servers, at the start and then each at its own pace
+  useEffect(() => {
+    const { readStale, lookAtDue } = useServerStore.getState()
+    void readStale()
+    const id = window.setInterval(() => void lookAtDue(), 60_000)
+    return () => window.clearInterval(id)
+  }, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {

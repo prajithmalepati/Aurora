@@ -78,7 +78,11 @@ Both are in **Settings, Connections**. Their songs join your library, and search
 - **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
 - **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. Choose TorBox or Nextcloud, or **Other (WebDAV)** for the rest. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
 
-Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
+While Aurora is open it looks for changes every hour. In the server's row you can choose **Every 15 minutes** or **Only when I ask**, and **Look now** looks at once. When the server cannot be reached, Aurora waits longer each time, up to six hours.
+
+When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way.
+
+Your sign-in stays on this computer, in `secrets.json` in the data folder.
 
 ### TorBox, step by step
 

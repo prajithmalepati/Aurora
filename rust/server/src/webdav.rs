@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use aurora_core::db::servers::{self, Cover, FileSong, Unread};
+use aurora_core::db::servers::{self, Cover, FileSong, Gone, Unread};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::remote::{Art, FileTags, keep_art};
 use aurora_core::subsonic::Error;
@@ -127,10 +127,11 @@ pub enum Step {
 pub async fn run(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     progress: impl FnMut(Step) + Send,
     cancel: impl Future<Output = ()> + Send,
 ) -> Result<Outcome, Failure> {
-    recorded(db, from.key.1, pass(db, from, progress), cancel).await
+    recorded(db, from.key.1, pass(db, from, gone, progress), cancel).await
 }
 
 fn stored<T>(result: anyhow::Result<T>) -> Result<T, Failure> {
@@ -153,6 +154,7 @@ impl Drop for StopOnDrop {
 async fn pass(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     mut progress: impl FnMut(Step) + Send,
 ) -> Result<Outcome, Failure> {
     let server_id = from.key.1;
@@ -190,7 +192,8 @@ async fn pass(
         && stored(servers::get(&*db.lock().await, server_id))?.is_some_and(|s| s.song_count > 0);
     out.complete = walk.complete() && !emptied;
     if out.complete {
-        out.missing = stored(servers::mark_missing(&*db.lock().await, server_id, &seen))?;
+        let marked = stored(servers::mark_missing(&*db.lock().await, server_id, &seen, gone))?;
+        (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     let found = seen.len();
     progress(Step::Listed { found });

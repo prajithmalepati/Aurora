@@ -251,6 +251,12 @@ export interface Server {
   last_sync_at: string | null
   last_error: string | null
   song_count: number
+  /** those of them that were there at the last look */
+  present_count: number
+  /** minutes between two looks by itself; null is an hour, 0 only when asked */
+  look_every: number | null
+  /** songs the last look did not find and Aurora kept, until the user has decided */
+  held_back: number
   syncing: boolean
   /** the saved password or key no longer gets in */
   sign_in_again: boolean

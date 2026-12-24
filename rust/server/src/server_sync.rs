@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex as StdMutex};
 
-use aurora_core::db::servers::{self, Counts};
+use aurora_core::db::servers::{self, Counts, Gone};
 use aurora_core::rusqlite::Connection;
 use aurora_core::subsonic::sync::Pager;
 use aurora_core::subsonic::{Client, Error};
@@ -15,6 +15,8 @@ pub struct Outcome {
     #[serde(flatten)]
     pub counts: Counts,
     pub missing: usize,
+    /// Not found either, but too many to mark without the user's yes.
+    pub held_back: usize,
     /// False when part of the server could not be read, or it gave no songs at
     /// all while the library has some of its; nothing is then marked missing.
     pub complete: bool,
@@ -73,10 +75,11 @@ pub async fn run(
     db: &Mutex<Connection>,
     client: &Client,
     server_id: i64,
+    gone: Gone,
     progress: impl FnMut(usize) + Send,
     cancel: impl Future<Output = ()> + Send,
 ) -> Result<Outcome, Failure> {
-    recorded(db, server_id, pass(db, client, server_id, progress), cancel).await
+    recorded(db, server_id, pass(db, client, server_id, gone, progress), cancel).await
 }
 
 /// A pass, until done or `cancel` resolves, with its outcome kept on the server.
@@ -102,6 +105,7 @@ async fn pass(
     db: &Mutex<Connection>,
     client: &Client,
     server_id: i64,
+    gone: Gone,
     mut progress: impl FnMut(usize) + Send,
 ) -> Result<Outcome, Failure> {
     let mut pager = Pager::new(client);
@@ -122,8 +126,9 @@ async fn pass(
             .is_some_and(|s| s.song_count > 0);
     out.complete = pager.complete() && !emptied;
     if out.complete {
-        out.missing = servers::mark_missing(&*db.lock().await, server_id, pager.seen())
+        let marked = servers::mark_missing(&*db.lock().await, server_id, pager.seen(), gone)
             .map_err(|_| Failure::Storage)?;
+        (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     Ok(out)
 }

@@ -16,7 +16,7 @@ use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use aurora_core::db::servers;
+use aurora_core::db::servers::{self, Gone};
 use aurora_core::scrobble::secrets::{self, ServerSecret};
 use aurora_core::subsonic::{Address, Client, Credential, Error, ServerInfo};
 use aurora_core::webdav;
@@ -41,6 +41,7 @@ pub fn router() -> axum::Router<Arc<AppState>> {
         .route("/api/servers/test", post(test))
         .route("/api/servers/{id}", put(change).delete(remove))
         .route("/api/servers/{id}/sync", post(sync))
+        .route("/api/servers/{id}/look-every", put(look_every))
         .route("/api/servers/{id}/cover/{cover_id}", get(cover))
 }
 
@@ -415,13 +416,45 @@ async fn remove(
 
 // ── Sync ─────────────────────────────────────────────────────────────
 
+/// The minutes offered; 0 is only by hand.
+const LOOK_EVERY: [i64; 3] = [0, 15, 60];
+
+#[derive(Deserialize)]
+struct LookEvery {
+    minutes: i64,
+}
+
+/// PUT /api/servers/{id}/look-every
+async fn look_every(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    body: Result<Json<LookEvery>, JsonRejection>,
+) -> Response {
+    let minutes = match body {
+        Ok(Json(b)) if LOOK_EVERY.contains(&b.minutes) => b.minutes,
+        _ => return envelope::bad_request("minutes must be 0, 15 or 60").into_response(),
+    };
+    match servers::set_look_every(&*state.conn.lock().await, id, minutes) {
+        Ok(true) => envelope::ok(json!({"look_every": minutes}), "ok").into_response(),
+        Ok(false) => envelope::not_found("Server not found").into_response(),
+        Err(_) => broken(),
+    }
+}
+
 fn event(v: Value) -> String {
     format!("data: {v}\n\n")
 }
 
 /// POST /api/servers/{id}/sync — the pass's progress as events, like a scan's.
-/// Closing the connection cancels it.
-async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Response {
+/// Closing the connection cancels it. `?mark_gone=true` is the user's yes to
+/// marking songs that are gone, however many.
+async fn sync(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    let yes = params.get("mark_gone").map(String::as_str) == Some("true");
+    let gone = if yes { Gone::Mark } else { Gone::HoldBack };
     let db_path = match db_path(&state) {
         Ok(p) => p,
         Err(resp) => return resp,
@@ -443,7 +476,7 @@ async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Respon
         let result = match &remote {
             Remote::Music(client) => {
                 let report = move |done: usize| told(json!({"type": "progress", "done": done}));
-                server_sync::run(&state.conn, client, id, report, tx.closed()).await
+                server_sync::run(&state.conn, client, id, gone, report, tx.closed()).await
             }
             Remote::Storage(storage) => {
                 let report = move |step: Step| {
@@ -455,7 +488,7 @@ async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Respon
                         }
                     })
                 };
-                crate::webdav::run(&state.conn, storage, report, tx.closed()).await
+                crate::webdav::run(&state.conn, storage, gone, report, tx.closed()).await
             }
         };
         // Released before the end is told, so another may start at once.
