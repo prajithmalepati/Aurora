@@ -1781,8 +1781,7 @@ fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
 
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
-/// LIKE hygiene: escapes `%`/`_` in path, uses `ESCAPE`, normalizes column
-/// so backslash-stored and leading-slash-less paths match (Python parity).
+/// The column is normalized so that backslash-stored and leading-slash-less paths match (Python parity).
 pub fn list_folder_songs(
     conn: &Connection,
     path: &str,
@@ -1790,59 +1789,29 @@ pub fn list_folder_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    let normalized_path = tree_path(path);
+    let prefix = format!("{}/", tree_path(path));
+    // not LIKE, which ignores case: only Windows takes `Rock` and `rock` for one folder
+    let mut where_clause = format!(
+        "s.missing_since IS NULL AND {OWN_FILE} AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    if !recursive {
+        where_clause += &format!(" AND instr(substr({TREE_PATH_COLUMN}, length(?1) + 1), '/') = 0");
+    }
 
-    // Escape % and _ in the path for LIKE patterns (backslash escape)
-    let escaped_path = normalized_path.replace('%', "\\%").replace('_', "\\_");
-    let like_pattern = format!("{}/%", escaped_path);
+    let total: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM songs s WHERE {where_clause}"),
+        [&prefix],
+        |row| row.get(0),
+    )?;
 
-    let norm_col = TREE_PATH_COLUMN;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT s.id FROM songs s WHERE {where_clause} ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3"
+    ))?;
+    let ids = stmt
+        .query_map(rusqlite::params![prefix, limit, offset], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
 
-    // Count
-    let total: i64 = if recursive {
-        conn.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\'",
-                norm_col
-            ),
-            rusqlite::params![like_pattern],
-            |row| row.get(0),
-        )?
-    } else {
-        let deeper_pattern = format!("{}/%/%", escaped_path);
-        conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
-            rusqlite::params![like_pattern, deeper_pattern],
-            |row| row.get(0),
-        )?
-    };
-
-    // Data query
-    let songs = if recursive {
-        let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
-            list_select(), norm_col
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params![like_pattern, limit, offset], |row| {
-            row_to_song(row, false)
-        })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()?
-    } else {
-        let deeper_pattern = format!("{}/%/%", escaped_path);
-        let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
-            list_select(), norm_col, norm_col
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params![like_pattern, deeper_pattern, limit, offset],
-            |row| row_to_song(row, false),
-        )?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()?
-    };
-
-    Ok((songs, total))
+    Ok((get_songs_by_ids(conn, &ids)?, total))
 }
 
 // ── Album queries ──────────────────────────────────────────────────────
