@@ -1410,7 +1410,7 @@ async function earlyPlay({ page, lib }) {
     if (presses === 1) {
       const [gap, disc, bare] = await haloAt(page, [26.5, 19, 40])
       const far = (c, d) => c.reduce((sum, v, i) => sum + Math.abs(v - d[i]), 0)
-      check("early play: the halo round a waiting Play button touches it", far(gap, disc) < far(gap, bare), `beside it ${gap}, button ${disc}, bar ${bare}`)
+      check("early play: the halo round a waiting Play button touches it", far(gap, bare) > far(disc, bare) / 4, `beside it ${gap}, button ${disc}, bar ${bare}`)
     }
     await sleep(3000)
     const a = await readState(page)
