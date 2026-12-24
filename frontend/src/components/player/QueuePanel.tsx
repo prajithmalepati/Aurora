@@ -115,7 +115,6 @@ function SortableQueueItem({
               style={{
                 background: "var(--fill-soft)",
                 color: "var(--text-2)",
-                border: "1px solid var(--hair)",
               }}
             >
               <Cloud className="h-2.5 w-2.5" />
@@ -342,7 +341,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                 style={{
                                   background: "var(--fill-soft)",
                                   color: "var(--text-2)",
-                                  border: "1px solid var(--hair)",
                                 }}
                               >
                                 <Cloud className="h-2.5 w-2.5" />
@@ -433,7 +431,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             {recentHistory.map((song, i) => (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
                                 onClick={() => playSong(song, queue)}
                                 {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
                               >
@@ -454,7 +452,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                         style={{
                                           background: "var(--fill-soft)",
                                           color: "var(--text-2)",
-                                          border: "1px solid var(--hair)",
                                         }}
                                       >
                                         <Cloud className="h-2.5 w-2.5" />

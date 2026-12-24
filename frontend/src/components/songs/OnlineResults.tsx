@@ -178,7 +178,6 @@ function OnlineTrackRow({
             style={{
               background: "var(--fill-soft)",
               color: "var(--text-2)",
-              border: "1px solid var(--hair)",
             }}
           >
             <Cloud className="h-2.5 w-2.5" />

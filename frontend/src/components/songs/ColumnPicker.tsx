@@ -54,7 +54,7 @@ function SortableColumnItem({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex items-center gap-2 px-3.5 py-1.5 text-[13px] cursor-grab select-none active:cursor-grabbing transition-colors duration-150"
+      className="menu-item !min-h-7 !text-[13px] select-none !cursor-grab active:!cursor-grabbing"
     >
       <button
         type="button"
@@ -69,7 +69,7 @@ function SortableColumnItem({
         role="checkbox"
         aria-checked={!isHidden}
         onClick={onToggle}
-        className="h-3.5 w-3.5 rounded-[2px] flex items-center justify-center transition-[color,background-color,border-color] duration-150 flex-shrink-0"
+        className="h-3.5 w-3.5 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color] duration-150 flex-shrink-0"
         style={{
           background: isHidden ? "transparent" : "var(--night-lit)",
           border: isHidden
@@ -174,10 +174,10 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
           open
             ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
         }`}
       >
         <Columns3 className="h-3.5 w-3.5" />
@@ -187,14 +187,9 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
       {open && (
         <div
           ref={panelRef}
-          className="absolute right-0 top-full mt-1 z-50 min-w-[200px] max-w-[260px] py-1.5 rounded-lg shadow-xl border"
-          style={{
-            background: "var(--panel)",
-            borderColor: "var(--hair)",
-            boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
-          }}
+          className="menu absolute right-0 top-full mt-1 z-50 min-w-[200px] max-w-[260px] max-h-[min(420px,44vh)] overflow-y-auto p-1.5"
         >
-          <div className="px-3.5 py-1.5 border-b border-[var(--hair)] mb-1">
+          <div className="px-3 pb-1 pt-1.5">
             <span className="text-[13px] font-medium text-[var(--text-2)]">
               Columns
             </span>
@@ -225,9 +220,9 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
           <div className="border-t border-[var(--hair)] mt-1 pt-1">
             <button
               onClick={() => { reset(columnContext); setOpen(false) }}
-              className="w-full flex items-center gap-2 px-3.5 py-1.5 text-[13px] text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04] transition-colors"
+              className="menu-item !min-h-[30px] !text-[13px] text-[var(--text-2)]"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3.5 w-3.5" />
               Reset to default
             </button>
           </div>
