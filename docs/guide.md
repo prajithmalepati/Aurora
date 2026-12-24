@@ -57,7 +57,7 @@ Right-click a song, or several selected ones, and choose **Edit details**. What 
 Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection.
 
 - **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
-- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
+- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. Choose TorBox or Nextcloud, or **Other (WebDAV)** for the rest. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
 
 Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
 

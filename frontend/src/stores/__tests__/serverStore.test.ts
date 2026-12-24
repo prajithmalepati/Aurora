@@ -69,6 +69,13 @@ describe("what is said", () => {
     expect(passMessage(none, "Home")).toBe("Nothing new on Home")
   })
 
+  it("of cloud storage with no music in it, that the sign-in worked", async () => {
+    const { passMessage } = await import("@/stores/serverStore")
+    const none = { added: 0, updated: 0, restored: 0, missing: 0, complete: true }
+    expect(passMessage(none, "TorBox", true)).toBe("Signed in, but there are no music files yet.")
+    expect(passMessage({ ...none, added: 2 }, "TorBox", true)).toBe("2 songs added from TorBox")
+  })
+
   it("about removing", async () => {
     const { removalText } = await import("@/stores/serverStore")
     expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3 })).toBe(

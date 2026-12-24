@@ -1874,7 +1874,16 @@ async function cloudStorage({ page }) {
     const add = page.locator('[data-setting="storage-add"]')
     await add.getByRole("button", { name: "Connect", exact: true }).click()
     const password = add.getByLabel("Password", { exact: true })
-    await add.getByLabel("Address of the storage").fill(fake.url)
+    const address = add.getByLabel("Address of the storage")
+    await add.getByText("TorBox", { exact: true }).click()
+    const below = async () => (await address.boundingBox()).y > (await password.boundingBox()).y
+    check("cloud-storage: TorBox fills in its address, which stands last",
+      (await address.inputValue()) === "https://webdav.torbox.app" && (await below()))
+    await add.getByText("Nextcloud", { exact: true }).click()
+    check("cloud-storage: Nextcloud shows the pattern of an address and fills in none",
+      (await address.inputValue()) === "" && (await address.getAttribute("placeholder")).endsWith("/remote.php/dav/files/USERNAME/"))
+    await add.getByText("Other (WebDAV)", { exact: true }).click()
+    await address.fill(fake.url)
     await add.getByLabel("User name").fill(fake.user)
     await password.fill("wrong")
     await password.press("Enter")
@@ -1947,6 +1956,17 @@ async function cloudStorage({ page }) {
     await row.waitFor({ state: "detached" })
     check("cloud-storage: Remove removes it and its songs",
       (await servers()).length === 0 && (await apiCall("GET", `/songs?source=server:${id}&limit=1`)).meta.total === 0)
+
+    // a folder with files and none of them music
+    await add.getByRole("button", { name: "Connect", exact: true }).click()
+    await address.fill(fake.url)
+    await add.getByLabel("User name").fill(fake.user)
+    await password.fill("new horse")
+    await password.press("Enter")
+    await folder.selectOption("Films")
+    await add.getByRole("button", { name: "Add", exact: true }).click()
+    await row.getByText("Signed in, but there are no music files yet.").waitFor()
+    check("cloud-storage: a storage with no music is not an error", (await row.getByRole("button", { name: "Look now" }).count()) === 1)
   } finally {
     // the other scenarios count the library's songs
     for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
