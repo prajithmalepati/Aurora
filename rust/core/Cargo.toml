@@ -14,7 +14,7 @@ anyhow = "1"
 lofty = "0.26"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac"] }
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac", "pcm", "adpcm", "mkv", "all-meta"] }
 dirs = "7"
 sha1 = "0.11"
 reqwest = { version = "0.13", features = ["blocking", "form", "json", "rustls"], default-features = false }

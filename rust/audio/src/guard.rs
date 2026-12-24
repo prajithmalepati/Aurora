@@ -1,7 +1,7 @@
 //! Refuses audio files whose headers ask a decoder for unreasonable memory.
 //! Same check as `aurora_core::scanner::audio_guard`; this crate does not depend on core.
 
-use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_ALAC};
+use symphonia::core::codecs::audio::{well_known::CODEC_ID_ALAC, AudioCodecParameters};
 
 /// Largest packet, in samples per channel, worth decoding. FLAC allows 65 535;
 /// ALAC files use 4096.
@@ -15,16 +15,16 @@ const CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 /// length; values it leaves out pass.
 /// ALAC sizes its buffers from the first field of its header, unchecked, so a
 /// damaged file could ask for tens of gigabytes and abort the process.
-pub(crate) fn header_ok(params: &CodecParameters) -> bool {
+pub(crate) fn header_ok(params: &AudioCodecParameters) -> bool {
     if params.sample_rate.is_some_and(|r| !RATES.contains(&r))
-        || params.channels.is_some_and(|c| !CHANNELS.contains(&c.count()))
+        || params.channels.as_ref().is_some_and(|c| !CHANNELS.contains(&c.count()))
     {
         return false;
     }
     if params.max_frames_per_packet.is_some_and(|n| n > MAX_PACKET_FRAMES) {
         return false;
     }
-    params.codec != CODEC_TYPE_ALAC
+    params.codec != CODEC_ID_ALAC
         || params
             .extra_data
             .as_deref()
@@ -35,13 +35,13 @@ pub(crate) fn header_ok(params: &CodecParameters) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use symphonia::core::codecs::CODEC_TYPE_FLAC;
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC;
 
-    fn alac(frame_length: u32) -> CodecParameters {
+    fn alac(frame_length: u32) -> AudioCodecParameters {
         let mut header = vec![0u8; 24];
         header[..4].copy_from_slice(&frame_length.to_be_bytes());
-        let mut params = CodecParameters::new();
-        params.for_codec(CODEC_TYPE_ALAC).with_extra_data(header.into_boxed_slice());
+        let mut params = AudioCodecParameters::new();
+        params.for_codec(CODEC_ID_ALAC).with_extra_data(header.into_boxed_slice());
         params
     }
 
@@ -49,15 +49,15 @@ mod tests {
     fn alac_with_a_huge_or_missing_frame_length_is_refused() {
         assert!(header_ok(&alac(4096)));
         assert!(!header_ok(&alac(u32::MAX)));
-        let mut bare = CodecParameters::new();
-        bare.for_codec(CODEC_TYPE_ALAC);
+        let mut bare = AudioCodecParameters::new();
+        bare.for_codec(CODEC_ID_ALAC);
         assert!(!header_ok(&bare));
     }
 
     #[test]
     fn unbelievable_sample_rates_are_refused() {
-        let mut flac = CodecParameters::new();
-        flac.for_codec(CODEC_TYPE_FLAC);
+        let mut flac = AudioCodecParameters::new();
+        flac.for_codec(CODEC_ID_FLAC);
         for (rate, ok) in [(0, false), (1, false), (8000, true), (44_100, true), (384_000, true), (u32::MAX, false)] {
             flac.with_sample_rate(rate);
             assert_eq!(header_ok(&flac), ok, "{rate} Hz");
@@ -66,8 +66,8 @@ mod tests {
 
     #[test]
     fn other_codecs_are_judged_by_their_declared_packet_size() {
-        let mut flac = CodecParameters::new();
-        flac.for_codec(CODEC_TYPE_FLAC);
+        let mut flac = AudioCodecParameters::new();
+        flac.for_codec(CODEC_ID_FLAC);
         assert!(header_ok(&flac));
         flac.with_max_frames_per_packet(65_535);
         assert!(header_ok(&flac));

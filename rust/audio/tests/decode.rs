@@ -46,6 +46,21 @@ fn m4a_aac() {
     check("tone.m4a", 44100, None);
 }
 #[test]
+fn m4a_alac() {
+    check("tone_alac.m4a", 44100, Some(16));
+}
+#[test]
+fn alac_with_a_damaged_header_is_refused_not_an_abort() {
+    let mut bytes = std::fs::read(fixture("tone_alac.m4a")).unwrap();
+    // the second "alac" is the decoder's header: the name, four bytes of version, the frame length
+    let header = bytes.windows(4).enumerate().filter(|(_, w)| w == b"alac").nth(1).unwrap().0;
+    bytes[header + 8..header + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.m4a");
+    std::fs::write(&path, bytes).unwrap();
+    assert!(probe_file(&path).is_err());
+}
+#[test]
 fn wav() {
     check("tone.wav", 44100, Some(16));
 }
