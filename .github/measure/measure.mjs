@@ -1,7 +1,6 @@
 // Temporary: times Aurora's start on a Windows runner. Not part of the final tree.
 import { spawn, execFileSync, execSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, openSync, readSync } from "node:fs"
-import net from "node:net"
 import { join, resolve } from "node:path"
 
 const [setup, oldSetup] = process.argv.slice(2).map((p) => resolve(p))
@@ -82,7 +81,6 @@ async function start(exe, data, ready) {
   const env = {
     ...process.env,
     AURORA_DATA_DIR: data, AURORA_DB_PATH: join(data, "aurora.db"), AURORA_PLAYLIST_IMAGES_DIR: join(data, "playlist_images"),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333 --remote-allow-origins=*",
   }
   const pressed = Date.now()
   spawn(exe, [], { env, detached: true, stdio: "ignore" }).unref()
@@ -101,18 +99,23 @@ async function start(exe, data, ready) {
   return { window: seen - pressed, paint: Math.round(page.paint - pressed), list: page.list - pressed }
 }
 
-function refused() {
-  const t = Date.now()
-  return new Promise((done) => net.connect(1, "127.0.0.1").on("error", () => done(Date.now() - t)))
-}
-
-console.log("a connection to a closed port is refused after", await refused(), "ms")
 try { console.log(execSync('powershell -NoProfile -Command "(Get-MpComputerStatus).RealTimeProtectionEnabled"').toString().trim(), "= Defender real-time protection") } catch { /* no Defender */ }
 rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 const old = await makeOldLibrary()
 const dir = join(work, "app"), exe = join(dir, "Aurora.exe")
 const rows = []
+const log = join(LOCAL, "app.aurora.music", "logs", "aurora.log")
+const showLog = () => existsSync(log) && console.log(readFileSync(log, "utf8").split("\n").slice(-40).join("\n"))
+process.on("uncaughtException", async (e) => {
+  console.log(e.message)
+  showLog()
+  try { console.log(await (await fetch("http://127.0.0.1:9333/json/list")).text()) } catch (x) { console.log("no debugging port:", x.message) }
+  quiet('tasklist /V /FI "IMAGENAME eq Aurora.exe"')
+  console.log(execSync("tasklist /V").toString().split("\n").filter((l) => /aurora|webview/i.test(l)).join("\n"))
+  await stopAll()
+  process.exit(1)
+})
 for (let round = 1; round <= 3; round++) {
   await stopAll()
   if (existsSync(exe)) { execFileSync(join(dir, "uninstall.exe"), ["/S"]); await sleep(5000) }
@@ -132,5 +135,4 @@ for (const name of new Set(rows.map((r) => r.case))) {
   const median = (k) => rows.filter((r) => r.case === name).map((r) => r[k]).sort((a, b) => a - b)[1]
   console.log(`RESULT ${name}: ${median("window")} | ${median("paint")} | ${median("list")}`)
 }
-const log = join(LOCAL, "app.aurora.music", "logs", "aurora.log")
-if (existsSync(log)) console.log(readFileSync(log, "utf8").split("\n").slice(-40).join("\n"))
+showLog()
