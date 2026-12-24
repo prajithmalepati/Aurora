@@ -939,7 +939,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 10);
+        assert_eq!(CURRENT_VERSION, 11);
     }
 
     #[test]
