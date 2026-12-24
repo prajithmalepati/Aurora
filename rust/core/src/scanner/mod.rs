@@ -283,7 +283,6 @@ fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
 pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::file::TaggedFileExt;
     use lofty::probe::Probe;
-    use lofty::tag::ItemKey;
 
     let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) else {
         return (None, None, None, None);
