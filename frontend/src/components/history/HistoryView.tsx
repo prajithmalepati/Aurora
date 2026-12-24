@@ -13,6 +13,7 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
+import { useMenu } from "@/components/menu/store"
 import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
 
@@ -48,9 +49,11 @@ export function HistoryView() {
     }
   }, [])
 
+  // read again after the menu has changed songs
+  const revision = useMenu((s) => s.revision)
   useEffect(() => {
     void load(null)
-  }, [load])
+  }, [load, revision])
 
   // what is played while the page is open joins it at the top
   const listRef = useRef<HTMLDivElement>(null)

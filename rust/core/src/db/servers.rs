@@ -10,6 +10,7 @@ use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
 };
 
+use super::edits;
 use super::queries::chrono_now;
 use crate::subsonic::RemoteSong;
 
@@ -171,6 +172,10 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
     let now = chrono_now();
     let n = COLUMNS.split(',').count();
     let marks: Vec<String> = (1..=n).map(|i| format!("?{i}")).collect();
+    let columns: Vec<(&str, &str)> = COLUMNS.split(',').map(str::trim).zip(marks.iter().map(String::as_str)).collect();
+    // what a person typed stays; the rest is taken from the server
+    let owned: Vec<String> = columns.iter().map(|(c, v)| edits::kept(c, v)).collect();
+    let (owned, says) = (owned.join(", "), edits::file_says(columns));
     let marks = marks.join(", ");
     // ?n+1 is the time, ?n+2 the source, ?n+3 the server's song id.
     let (time, src, ext) = (n + 1, n + 2, n + 3);
@@ -181,8 +186,9 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
              WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT NULL",
         )?;
         let mut update = tx.prepare(&format!(
-            "UPDATE songs SET ({COLUMNS}, updated_at) = ({marks}, ?{time}) \
-             WHERE source = ?{src} AND external_id = ?{ext} AND ({COLUMNS}) IS NOT ({marks})"
+            "UPDATE songs SET ({COLUMNS}, user_edits, updated_at) = ({owned}, {says}, ?{time}) \
+             WHERE source = ?{src} AND external_id = ?{ext} \
+             AND (({COLUMNS}) IS NOT ({owned}) OR user_edits IS NOT {says})"
         ))?;
         let mut known =
             tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;

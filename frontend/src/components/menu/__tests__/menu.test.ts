@@ -34,17 +34,19 @@ describe("itemsFor", () => {
 
   it("works on several songs and says how many", () => {
     const several: Target = { ...one, count: 3, trim: () => {} }
-    expect(labels(several)).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Delete from library"]])
+    expect(labels(several)).toEqual([
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Edit details"], ["Delete from library"],
+    ])
     expect(headingFor(several)).toBe("3 songs")
     expect(headingFor(one)).toBeNull()
   })
 
-  it("leaves a server's songs to the server", () => {
+  it("lets the words of a server's song be edited, and nothing about its file", () => {
     expect(labels({ ...one, local: false, server: true })).toEqual([
-      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist"],
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist"], ["Edit details"],
     ])
     expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Delete from library")
-    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Edit details")
+    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).toContain("Edit details")
   })
 
   it("offers no Trim where Aurora has no file", () => {

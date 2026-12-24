@@ -6,6 +6,7 @@
 use rusqlite::Connection;
 
 use super::read_tag_fields;
+use crate::db::edits;
 
 const BATCH_SIZE: i64 = 100;
 const BUSY_RETRIES: u32 = 30;
@@ -106,11 +107,19 @@ fn run_batch(
 
     let tx = conn.unchecked_transaction()?;
     {
-        let mut upd = tx.prepare(
-            "UPDATE songs SET year=?1, genre=?2, track_number=?3, disc_number=?4,
-               album_artist=?5, metadata_version=1
+        let words = [
+            ("year", "?1"),
+            ("genre", "?2"),
+            ("track_number", "?3"),
+            ("disc_number", "?4"),
+            ("album_artist", "?5"),
+        ];
+        let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
+        let mut upd = tx.prepare(&format!(
+            "UPDATE songs SET {sets}user_edits={}, metadata_version=1
              WHERE id=?6 AND metadata_version=0",
-        )?;
+            edits::file_says(words)
+        ))?;
         for (id, fields) in &read {
             match fields {
                 None => absent += 1,

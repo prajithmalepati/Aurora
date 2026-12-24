@@ -157,8 +157,9 @@ async function edit(t: MusicTarget) {
     useSongStore.getState().setView({ kind: "playlist", playlistId: t.id })
     return
   }
-  const [song] = await t.music.load()
-  if (song) useMenu.setState({ dialog: { kind: "edit-song", song } })
+  // asked again: the copy at hand may be old, or hold less than the dialog shows
+  const list = await byIds((await t.music.load()).map((song) => song.id))
+  if (list.length) useMenu.setState({ dialog: { kind: "edit-song", songs: list } })
 }
 
 async function remove(t: MusicTarget) {
