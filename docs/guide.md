@@ -48,6 +48,15 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 - **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
+## Music from your server or cloud storage
+
+Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection.
+
+- **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
+- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
+
+Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
+
 ## Assistants
 
 An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
