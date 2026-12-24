@@ -21,26 +21,23 @@ struct Row {
     refused: Vec<i64>,
 }
 
-/// `playlist_missing.line` is the path the list gave and, after a line break, the ids of the songs the user said it is not.
-/// A path in a list holds no line break.
-fn split_line(line: Option<&str>) -> (Option<String>, Vec<i64>) {
-    let (path, refused) = line.unwrap_or_default().split_once('\n').unwrap_or((line.unwrap_or_default(), ""));
-    (Some(path.to_string()).filter(|p| !p.is_empty()), refused.split(' ').filter_map(|id| id.parse().ok()).collect())
+/// `playlist_missing.refused`: the ids of the songs the user said it is not, with blanks between them.
+fn ids_of(refused: Option<&str>) -> Vec<i64> {
+    refused.unwrap_or_default().split(' ').filter_map(|id| id.parse().ok()).collect()
 }
 
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
-        "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line FROM playlist_missing \
+        "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused FROM playlist_missing \
          WHERE ?1 IS NULL OR playlist_id = ?1 ORDER BY playlist_id, position, id",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
-        let (file_path, refused) = split_line(r.get::<_, Option<String>>(9)?.as_deref());
         Ok(Row {
             id: r.get(0)?,
             playlist_id: r.get(1)?,
             position: r.get(2)?,
             song: ImportSong {
-                file_path,
+                file_path: r.get(9)?,
                 title: r.get(3)?,
                 artist: r.get(4)?,
                 album: r.get(5)?,
@@ -48,7 +45,7 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
                 isrc: r.get(7)?,
                 mbid: r.get(8)?,
             },
-            refused,
+            refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
         })
     })?;
     rows.collect()
@@ -66,8 +63,8 @@ fn name_of(path: &str) -> String {
 }
 
 pub(super) fn add(conn: &Connection, playlist_id: i64, position: i64, song: &ImportSong, now: &str) -> rusqlite::Result<()> {
-    let path = song.file_path.as_deref().map(|p| p.replace('\n', " "));
-    let title = if song.title.is_empty() { path.as_deref().map(name_of).unwrap_or_default() } else { song.title.clone() };
+    let path = song.file_path.as_deref().filter(|p| !p.is_empty());
+    let title = if song.title.is_empty() { path.map(name_of).unwrap_or_default() } else { song.title.clone() };
     conn.prepare_cached(
         "INSERT INTO playlist_missing (playlist_id, position, title, artist, album, duration, isrc, mbid, line, added_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -275,21 +272,20 @@ pub fn take_placed(conn: &Connection) -> usize {
 /// The user's answer to "Is it this one?". False when the playlist has no such row, or the song is gone.
 pub fn answer(conn: &Connection, playlist_id: i64, row: i64, song: i64, yes: bool) -> Result<bool> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let line: Option<Option<String>> = tx
-        .query_row("SELECT line FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2", [row, playlist_id], |r| r.get(0))
+    let refused: Option<Option<String>> = tx
+        .query_row("SELECT refused FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2", [row, playlist_id], |r| r.get(0))
         .optional()?;
     let song_there: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM songs WHERE id = ?1)", [song], |r| r.get(0))?;
-    let (Some(line), true) = (line, song_there) else { return Ok(false) };
+    let (Some(refused), true) = (refused, song_there) else { return Ok(false) };
     if yes {
         place(&tx, row, song, &chrono_now())?;
     } else {
-        let (path, mut refused) = split_line(line.as_deref());
+        let mut refused = ids_of(refused.as_deref());
         if !refused.contains(&song) {
             refused.push(song);
         }
         let ids: Vec<String> = refused.iter().map(i64::to_string).collect();
-        let line = format!("{}\n{}", path.unwrap_or_default(), ids.join(" "));
-        tx.execute("UPDATE playlist_missing SET line = ?2 WHERE id = ?1", params![row, line])?;
+        tx.execute("UPDATE playlist_missing SET refused = ?2 WHERE id = ?1", params![row, ids.join(" ")])?;
     }
     tx.commit()?;
     Ok(true)

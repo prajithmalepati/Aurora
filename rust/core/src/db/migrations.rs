@@ -359,6 +359,7 @@ const MIGRATIONS: &[Migration] = &[
                 isrc         TEXT,
                 mbid         TEXT,
                 line         TEXT,
+                refused      TEXT,
                 added_at     TEXT    NOT NULL
             )",
             "CREATE INDEX IF NOT EXISTS idx_playlist_missing_playlist ON playlist_missing(playlist_id)",
