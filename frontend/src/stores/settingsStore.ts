@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
 
 export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
@@ -19,6 +20,8 @@ interface SettingsState {
   continuePlayback: boolean
   zoomLevel: number
   audioEngine: AudioEngine
+  /** works in Aurora's own engine only */
+  equalizer: Equalizer
   lyricsOnlineLookup: boolean
   /** Under each line of the words, how it sounds in Latin letters. */
   showPronunciation: boolean
@@ -41,6 +44,7 @@ interface SettingsState {
   setRespectTrims: (respect: boolean) => void
   setContinuePlayback: (continuePlayback: boolean) => void
   setAudioEngine: (engine: AudioEngine) => void
+  setEqualizer: (equalizer: Equalizer) => void
   setLyricsOnlineLookup: (on: boolean) => void
   setShowPronunciation: (on: boolean) => void
   setAssistant: (on: boolean) => void
@@ -94,6 +98,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   respectTrims: load("aurora-respect-trims", true),
   continuePlayback: load("aurora-continue-playback", true),
   audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
+  equalizer: toEqualizer(load<unknown>("aurora-equalizer", { on: false, gains: FLAT })),
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
   showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
   assistant: load<boolean>("aurora-assistant", false) === true,
@@ -178,6 +183,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAudioEngine: (engine) => {
     localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
     set({ audioEngine: engine })
+  },
+
+  setEqualizer: (value) => {
+    const equalizer = toEqualizer(value)
+    localStorage.setItem("aurora-equalizer", JSON.stringify(equalizer))
+    set({ equalizer })
   },
 
   setShowPronunciation: (on) => {
