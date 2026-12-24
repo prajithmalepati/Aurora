@@ -33,7 +33,7 @@ describe("a server's row", () => {
 
   it("offers a second address for a music server, not for cloud storage", async () => {
     expect((await drawn({})).text).not.toContain("econd address")
-    expect((await drawn({ kind: "navidrome" })).text).toContain("|Second address|")
+    expect((await drawn({ kind: "navidrome" })).text).toContain("|Add a second address|")
     const { text } = await drawn({ kind: "jellyfin", second_url: "https://music.example.test" })
     expect(text).toContain("Jellyfin · 950 songs")
     expect(text).toContain("|Change second address|")

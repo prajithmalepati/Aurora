@@ -67,7 +67,7 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
           />
           {!lastfm && (
             <input
-              className="field" type="text" inputMode="url" autoComplete="off" placeholder="Server address (only for your own server)" aria-label="Server address"
+              className="field" type="text" inputMode="url" autoComplete="off" placeholder="Your server's address (optional)" aria-label="Server address"
               value={b} onChange={(e) => setTyped(e.target.value)} disabled={busy}
             />
           )}

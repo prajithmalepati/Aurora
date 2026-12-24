@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
+import { flushSync } from "react-dom"
 import { X } from "lucide-react"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -178,11 +179,16 @@ function SecondAddress({ server: { id, name, username, second_url } }: { server:
   const secretName = username ? "Password" : "API key"
   const ready = !busy && url.trim() !== "" && secret !== ""
 
-  const toggle = () => {
+  const show = () => {
     setUrl(second_url ?? "")
     setSecret("")
     setProblem(null)
-    setOpen(!open)
+    setOpen(true)
+  }
+  const close = () => {
+    // the button has to be back before it can take the focus
+    flushSync(() => setOpen(false))
+    button.current?.focus()
   }
   const keep = async (form: SignIn) => {
     setProblem(null)
@@ -190,8 +196,7 @@ function SecondAddress({ server: { id, name, username, second_url } }: { server:
     const wrong = await useServerStore.getState().setSecondAddress(id, form)
     setBusy(false)
     if (wrong) return setProblem(wrong.message)
-    toggle()
-    button.current?.focus()
+    close()
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -200,15 +205,17 @@ function SecondAddress({ server: { id, name, username, second_url } }: { server:
 
   return (
     <div className="set-below">
-      <p className="set-line">
-        <button ref={button} type="button" className="btn-quiet btn-sm" aria-expanded={open} aria-label={`Second address of ${name}`} onClick={toggle}>
-          {open ? "Cancel" : second_url ? "Change second address" : "Second address"}
-        </button>
-        {!open && second_url && <span className="set-path">{second_url}</span>}
-      </p>
+      {!open && (
+        <p className="set-line">
+          <button ref={button} type="button" className="btn-quiet btn-sm -ml-[14px]" aria-label={`Second address of ${name}`} onClick={show}>
+            {second_url ? "Change second address" : "Add a second address"}
+          </button>
+          {second_url && <span className="set-path">{second_url}</span>}
+        </p>
+      )}
       {open && (
         <form className="set-form set-signin mt-2" onSubmit={submit}>
-          <p id={`second-${id}-line`} className="set-line">For a server you reach at home and away. Aurora uses it only when nobody answers at the first address.</p>
+          <p id={`second-${id}-line`} className="set-line">Second address, for a server you reach at home and away. Aurora uses it only when nobody answers at the first one.</p>
           <input
             className="field" type="text" inputMode="url" autoComplete="off" spellCheck={false} autoFocus readOnly={busy}
             placeholder="Such as https://music.example.com" aria-label="Second address" value={url}
@@ -221,6 +228,7 @@ function SecondAddress({ server: { id, name, username, second_url } }: { server:
           {problem && <p id={`second-${id}-says`} className="set-warn" role="alert">{problem}</p>}
           <div className="set-signin-actions">
             <button className="btn-go btn-sm" disabled={!ready}>{busy ? "Checking…" : "Save"}</button>
+            <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={close}>Cancel</button>
             {second_url && <button type="button" className="btn-quiet btn-sm" disabled={busy} onClick={() => void keep({ url: "" })}>Remove second address</button>}
           </div>
         </form>
