@@ -21,6 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, 
 use windows::core::{Result, w};
 
 const TITLE: &str = "Aurora's own test song";
+/// The name and the icon come from the Start menu entry with this id.
+const PROGRAM: &str = "app.aurora.music";
 
 fn ours(manager: &Manager) -> Result<Option<Session>> {
     for session in manager.GetSessions()? {
@@ -44,6 +46,7 @@ fn eventually(what: &str, mut is: impl FnMut() -> Result<bool>) {
 
 #[test]
 fn windows_shows_the_song_while_it_is_shown_and_hands_on_the_buttons() {
+    smtc::name_program(PROGRAM);
     let window = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -79,6 +82,7 @@ fn windows_shows_the_song_while_it_is_shown_and_hands_on_the_buttons() {
     controls.show(&Shown::new(song.clone()), Picture::New(include_bytes!("../icons/32x32.png"))).unwrap();
     eventually("the song is there", || Ok(ours(&manager)?.is_some()));
     let session = ours(&manager).unwrap().unwrap();
+    assert_eq!(session.SourceAppUserModelId().unwrap(), PROGRAM);
     let shown = session.TryGetMediaPropertiesAsync().unwrap().join().unwrap();
     assert_eq!(shown.Artist().unwrap(), "Artist");
     assert_eq!(shown.AlbumTitle().unwrap(), "Album");
@@ -100,8 +104,10 @@ fn windows_shows_the_song_while_it_is_shown_and_hands_on_the_buttons() {
     let at_90 = TimeSpan::from(Duration::from_secs(90)).Duration;
     arrives(Button::Seek { to: 90.0 }, session.TryChangePlaybackPositionAsync(at_90).unwrap().join().unwrap());
 
-    controls.show(&Shown::new(NowPlaying { playing: false, ..song }), Picture::Same).unwrap();
+    controls.show(&Shown::new(NowPlaying { playing: false, ..song.clone() }), Picture::Same).unwrap();
     eventually("it pauses", || Ok(session.GetPlaybackInfo()?.PlaybackStatus()? == Status::Paused));
     controls.hide().unwrap();
     eventually("nothing after it", || Ok(ours(&manager)?.is_none()));
+    controls.show(&Shown::new(song), Picture::None).unwrap();
+    eventually("it comes back", || Ok(ours(&manager)?.is_some()));
 }
