@@ -237,6 +237,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           (cd ../../rust && cargo build -p aurora_server --locked)
-          cp ../../rust/target/debug/aurora_server backend-bin/aurora_server
+          install -m 755 ../../rust/target/debug/aurora_server backend-bin/aurora_server
           cargo test --locked
         working-directory: frontend/src-tauri
