@@ -481,7 +481,9 @@ export function useAudioPlayer() {
           const follower = loopsCurrentSong(usePlayerStore.getState()) ? song : (q[qi + 1] ?? q[0])
           const xDuration = fadeThatFits(xWanted, listenSpanSec(song).durationSec, listenSpanSec(follower).durationSec)
           const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
-          if (xEnabled && hasFollower) {
+          // an add-on song's address is not at hand for a second copy: it starts over at its end instead
+          const unfadeable = loopsCurrentSong(usePlayerStore.getState()) && !!song && !readySource(String(song.id), song)
+          if (xEnabled && hasFollower && !unfadeable) {
             const engineDuration = engineRef.current.duration()
             const effectiveEnd = trimEndSec ?? (engineDuration > 0 ? engineDuration : 0)
             if (effectiveEnd > 0) {
@@ -526,7 +528,7 @@ export function useAudioPlayer() {
                   }
 
                   bindEngineHandlers(newEngine, songId)
-                  newEngine.load(readySource(songId, song, true) ?? streamSource(songId, song.file_path, true))
+                  newEngine.load(readySource(songId, song, true)!)
                   engineRef.current = newEngine
                   fadingOutRef.current = oldEngine
 

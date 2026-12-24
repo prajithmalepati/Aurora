@@ -524,3 +524,18 @@ describe("songs of the user's server", () => {
     expect(t.said()).toEqual(['Failed to load "S1" — FLAC could not be played'])
   })
 })
+
+describe("an add-on song on repeat-one with a crossfade", () => {
+  it("starts over at its end without a fade, from the address it has", async () => {
+    const t = await setup({ crossfadeEnabled: true })
+    const { api } = await import("@/lib/api")
+    vi.mocked(api.get).mockResolvedValue({ data: { type: "stream", url: "http://addon/a" } })
+    const theirs = song({ file_path: null, file_format: "mp3", source: "addon:x" })
+    t.usePlayerStore.setState({ repeatMode: "one" })
+    t.player().playSong(theirs, [theirs])
+    await t.run(DURATION * 2 + 5)
+    expect((h.engines as Engine[]).map((e) => e.source?.url)).toEqual(["http://addon/a"])
+    expect(t.sounding()).toHaveLength(1)
+    expect(t.counted()).toHaveLength(2)
+  })
+})
