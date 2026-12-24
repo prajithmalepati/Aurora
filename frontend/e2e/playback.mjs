@@ -1397,6 +1397,82 @@ async function calmPages({ lib }) {
   }
 }
 
+/** Dialogs start from what they were opened on, not from what stood in them last; a wish from a menu is used up. */
+async function dialogs({ page, lib }) {
+  const run = Date.now()
+  const [first, second] = [lib.get("len_45s.flac"), lib.get("len_20s.flac")]
+  const playlist = `Dialog list ${run}`
+  const { data: list } = await apiCall("POST", "/playlists", { name: playlist })
+  await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: first.id })
+  const smart = [`Dialog smart A ${run}`, `Dialog smart B ${run}`]
+  for (const name of smart) await apiCall("POST", "/smart-playlists", { name, query: 'genre:"E2eRock"' })
+  await genreLibrary()
+  await apiCall("POST", "/watch", { path: AUDIO_DIR })
+  await page.reload()
+  const side = page.locator(".night-sidebar")
+  const main = page.locator("[data-scroll-main]")
+  const dialog = page.getByRole("dialog")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const pick = async (on, item) => {
+    await on.click({ button: "right" })
+    await page.getByRole("menuitem", { name: item, exact: true }).click()
+    await dialog.waitFor()
+  }
+  const close = async () => {
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "hidden" })
+  }
+
+  await go("All Songs")
+  for (const song of [first, second]) {
+    await pick(main.locator("tbody tr").filter({ hasText: song.title }).getByText(song.title, { exact: true }), "Edit details")
+    const title = await page.locator("#edit-title").inputValue()
+    check("dialogs: a song's editor holds that song", title === song.title, title)
+    await page.locator("#edit-title").fill("typed and left")
+    await close()
+  }
+
+  for (const name of smart) {
+    await pick(side.getByText(name, { exact: true }), "Rename")
+    const shown = await page.locator("#mix-name").inputValue()
+    check("dialogs: renaming a smart playlist starts from its name", shown === name, shown)
+    await page.locator("#mix-name").fill("typed and left")
+    await close()
+  }
+
+  await go("Mix")
+  await page.locator('[data-filter="genre"]').click()
+  await page.locator(".mix-panel li").filter({ hasText: "E2eRock" }).locator(".mix-value").click()
+  await page.keyboard.press("Escape")
+  const saveMix = () => page.getByRole("button", { name: "Save mix" }).click()
+  await saveMix()
+  await page.locator("#mix-name").fill(`Dialog saved ${run}`)
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await dialog.waitFor({ state: "hidden" })
+  await saveMix()
+  const again = await page.locator("#mix-name").inputValue()
+  check("dialogs: saving a mix a second time starts with no name", again === "", again)
+  await close()
+  await page.locator(".mix-clear").click()
+
+  await go("All Songs")
+  await pick(side.getByText(playlist, { exact: true }), "Edit details")
+  const named = await dialog.getByLabel("Name").inputValue()
+  check("dialogs: a playlist's menu opens its editor", named === playlist, named)
+  await close()
+  await go("All Songs")
+  await side.getByText(playlist, { exact: true }).click()
+  await page.getByRole("button", { name: "Edit playlist" }).waitFor()
+  await sleep(500)
+  check("dialogs: and does not open it again on the next visit", (await dialog.count()) === 0)
+
+  await go("Settings")
+  await page.getByRole("button", { name: "Remove audio" }).waitFor()
+  const chooser = page.waitForEvent("filechooser", { timeout: 5000 }).then(() => true, () => false)
+  await page.getByText("From another player: an M3U, M3U8 or JSON file.").click()
+  check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
+}
+
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -1435,6 +1511,7 @@ const SCENARIOS = {
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
+  "dialogs": dialogs,
 }
 
 const wanted = process.argv.slice(2)

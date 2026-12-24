@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -63,20 +63,17 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  // Pre-fill when opening for edit
-  useEffect(() => {
-    if (open && isEditing) {
-      setName(editingSmartPlaylist.name)
-      setColor(editingSmartPlaylist.color ?? "")
-      setEmoji(editingSmartPlaylist.emoji ?? "")
-      setError(null)
-    } else if (open && !isEditing) {
-      setName("")
-      setColor("")
-      setEmoji("")
+  // Each opening starts from what is being edited, or empty: set while drawing, so no frame shows old words
+  const [filledFor, setFilledFor] = useState({ open: false, editing: editingSmartPlaylist })
+  if (filledFor.open !== open || filledFor.editing !== editingSmartPlaylist) {
+    setFilledFor({ open, editing: editingSmartPlaylist })
+    if (open) {
+      setName(editingSmartPlaylist?.name ?? "")
+      setColor(editingSmartPlaylist?.color ?? "")
+      setEmoji(editingSmartPlaylist?.emoji ?? "")
       setError(null)
     }
-  }, [open, isEditing, editingSmartPlaylist])
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

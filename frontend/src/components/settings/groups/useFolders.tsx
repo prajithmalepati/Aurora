@@ -97,16 +97,12 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const tagFile = useTagFile()
   const tidy = useTidyTags()
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     void api.get<FolderTreeResponse>("/folders").then((r) => setTree(r.data.folders), () => {})
-    try {
-      const { data } = await api.get<ApiResponse<Watched[]>>("/watch")
-      setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path))))
-      return data
-    } catch {
-      setFolders([])
-      return []
-    }
+    return api.get<ApiResponse<Watched[]>>("/watch").then(
+      ({ data }) => setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path)))),
+      () => setFolders([]),
+    )
   }, [])
   useEffect(() => {
     const running = stops.current
@@ -275,7 +271,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   }
 
   const addFolder = () => useImportStore.getState().openDialog(() => void refresh())
-  rows.push(
+  // a list, not rows.push: a ref's reader may stand in it, but may not be handed to a function while drawing
+  const always: Setting[] = [
     {
       id: "folder-add", group: "folders", section: "Your folders", name: "Add a folder",
       line: "With all folders in it. It can become a playlist too.", words: "scan import music library watch playlist",
@@ -292,10 +289,10 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     },
     ...tagFile.settings,
     ...tidy.settings,
-  )
+  ]
 
   return {
-    settings: rows,
+    settings: [...rows, ...always],
     dialogs: (
       <>
         <input ref={listFile} type="file" accept=".m3u,.m3u8,.json" className="hidden" onChange={importList} />

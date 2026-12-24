@@ -30,27 +30,32 @@ export function HistoryView() {
   const [error, setError] = useState<string | null>(null)
   const loadingRef = useRef(false)
 
-  const load = useCallback(async (before: number | null) => {
+  const fetchPage = useCallback((before: number | null) => {
     if (loadingRef.current) return
     loadingRef.current = true
-    setLoading(true)
-    try {
-      const qs = `limit=${PAGE}${before !== null ? `&before=${before}` : ""}`
-      const page = await api.get<HistoryPage>(`/history?${qs}`)
-      setEntries((prev) => (before === null ? page.data : [...prev, ...page.data]))
-      setNextBefore(page.meta.next_before !== null && page.data.length >= PAGE ? page.meta.next_before : null)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load history")
-    } finally {
-      loadingRef.current = false
-      setLoading(false)
-    }
+    const qs = `limit=${PAGE}${before !== null ? `&before=${before}` : ""}`
+    void api.get<HistoryPage>(`/history?${qs}`)
+      .then((page) => {
+        setEntries((prev) => (before === null ? page.data : [...prev, ...page.data]))
+        setNextBefore(page.meta.next_before !== null && page.data.length >= PAGE ? page.meta.next_before : null)
+        setError(null)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load history"))
+      .finally(() => {
+        loadingRef.current = false
+        setLoading(false)
+      })
   }, [])
 
+  // a page asked for by hand or by scrolling says it is coming; the first one is waiting from the start
+  const load = useCallback((before: number | null) => {
+    setLoading(true)
+    fetchPage(before)
+  }, [fetchPage])
+
   useEffect(() => {
-    void load(null)
-  }, [load])
+    fetchPage(null)
+  }, [fetchPage])
 
   // what is played while the page is open joins it at the top
   const listRef = useRef<HTMLDivElement>(null)
@@ -107,7 +112,7 @@ export function HistoryView() {
     if (!sentinel || !scroller || nextBefore === null) return
     const obs = new IntersectionObserver(
       (hits) => {
-        if (hits.some((h) => h.isIntersecting)) void load(nextBefore)
+        if (hits.some((h) => h.isIntersecting)) load(nextBefore)
       },
       { root: scroller, rootMargin: "0px 0px 600px 0px" },
     )
@@ -136,7 +141,7 @@ export function HistoryView() {
 
       <div className="px-4 md:px-6">
       {error && entries.length === 0 ? (
-        <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => void load(null)} />
+        <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => load(null)} />
       ) : entries.length === 0 && !loading ? (
         <Nothing place={{ kind: "history" }} />
       ) : (
@@ -159,7 +164,7 @@ export function HistoryView() {
           <div ref={setSentinel} className="h-px" />
           {nextBefore !== null && (
             <button
-              onClick={() => void load(nextBefore)}
+              onClick={() => load(nextBefore)}
               disabled={loading}
               className="mx-2 mt-1 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40"
               style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}

@@ -54,6 +54,7 @@ export function useListWindow({ count, estimateSize, getItemKey, overscan = 10, 
     return () => observer.disconnect()
   }, [anchor, scroller])
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual hands out live functions; we do not build with React Compiler
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scroller,

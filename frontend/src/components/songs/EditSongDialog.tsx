@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -20,6 +20,7 @@ interface EditSongDialogProps {
   onEdit?: () => void
 }
 
+/** Mount it to open it, keyed by the song: the fields start from the song as it is then. */
 export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdit }: EditSongDialogProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
@@ -36,18 +37,6 @@ export function EditSongDialog({ song, open: controlledOpen, onOpenChange, onEdi
   const updateSong = useSongStore((state) => state.updateSong)
   const playlists = usePlaylistStore((state) => state.playlists)
   const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
-
-  // Reset form to current song values whenever the dialog opens
-  useEffect(() => {
-    if (open) {
-      setTitle(song.title)
-      setArtist(song.artist)
-      setAlbum(song.album ?? "")
-      setDuration(song.duration?.toString() ?? "")
-      setError(null)
-      setSelectedPlaylistId("")
-    }
-  }, [open, song.title, song.artist, song.album, song.duration])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

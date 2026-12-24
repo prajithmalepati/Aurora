@@ -105,6 +105,7 @@ export function MenuDialogs() {
       )}
       {dialog?.kind === "edit-song" && (
         <EditSongDialog
+          key={dialog.song.id}
           song={dialog.song}
           open
           onOpenChange={(open) => {
