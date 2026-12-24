@@ -157,6 +157,9 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             axum::routing::get(routes::list_songs).post(routes::create_song),
         )
         .route("/api/songs/by-ids", axum::routing::post(routes::songs_by_ids))
+        .route("/api/songs/details", axum::routing::put(routes::edit_details))
+        .route("/api/songs/details/restore", axum::routing::post(routes::restore_details))
+        .route("/api/songs/{song_id}/details/file", axum::routing::post(routes::use_file_details))
         .route(
             "/api/songs/{song_id}",
             axum::routing::get(routes::get_song)
