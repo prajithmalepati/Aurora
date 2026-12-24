@@ -13,7 +13,7 @@ const OPTIONS = [...LIMITS.map((gb) => ({ value: String(gb), label: `Up to ${gb}
 export function KeptLimit({ status }: { status: KeptStatus }) {
   return (
     <Dropdown
-      className="field !w-[168px]" label="Most space for kept songs" value={limitOf(status.limit)} options={OPTIONS}
+      className="field !w-[180px]" label="Most space for kept songs" value={limitOf(status.limit)} options={OPTIONS}
       onChange={(value) => void useKept.getState().setLimit(value === "none" ? null : Number(value))}
     />
   )
