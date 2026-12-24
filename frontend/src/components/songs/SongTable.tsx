@@ -4,6 +4,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 import { songsTarget } from "@/components/menu/targets"
+import { MoreButton } from "@/components/menu/MoreButton"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
 import type { Song } from "@/types"
 import { SongRow, type RowActions } from "./SongRow"
@@ -542,6 +543,9 @@ export function SongTable({
 
   const sortDropdownValue = `${sortField}-${sortOrder}`
 
+  // with several ticked, the menu of any of them is the menu of all
+  const ticked = selectMode ? songs.findIndex((s) => selectedIds.has(s.id)) : -1
+
   const toolbar = (
     (showSort || selectMode) ? (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pb-2 shrink-0">
@@ -564,6 +568,12 @@ export function SongTable({
       >
         {selectMode ? "Done" : "Select"}
       </button>
+      {ticked >= 0 && (
+        <div className="-ml-2 flex items-center gap-1">
+          <span className="text-[13px] tabular-nums text-[var(--text-2)]" aria-live="polite">{selectedIds.size} selected</span>
+          <MoreButton target={() => menuTarget(songs[ticked], ticked)} label="More for the selection" className="!opacity-100" />
+        </div>
+      )}
       {tools && <div className="mr-auto flex items-center gap-4">{tools}</div>}
       {showSort && (
       <div className="ml-auto flex items-center gap-2">
