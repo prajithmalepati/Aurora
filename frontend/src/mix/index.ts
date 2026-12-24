@@ -299,12 +299,30 @@ export function buildIndex(data: LibraryIndexData): LibraryIndex {
   return step.value
 }
 
-export async function loadIndex(): Promise<LibraryIndex> {
+/** How long the index is built before the window gets to answer. */
+const STRETCH = 12
+
+/** Lets the window answer. A message, not a timer: a hidden window stretches timers to a second each. */
+const breathe = () =>
+  new Promise<void>((done) => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      done()
+    }
+    port2.postMessage(null)
+  })
+
+export async function loadIndex(now = () => performance.now(), pause = breathe): Promise<LibraryIndex> {
   const response = await api.get<{ data: LibraryIndexData }>("/library/index")
   const steps = indexSteps(response.data)
+  let since = now()
   let step = steps.next()
   while (!step.done) {
-    await new Promise((done) => setTimeout(done))
+    if (now() - since >= STRETCH) {
+      await pause()
+      since = now()
+    }
     step = steps.next()
   }
   return step.value
