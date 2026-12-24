@@ -64,5 +64,5 @@ export function moveCover(press: KeyPress, at: number, place: number): void {
   if (to === null) return
   reorderQueue(at, to)
   // the button there shows the cover now: the focus goes with it
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-cover-at="${to}"]`)?.focus())
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-cover-at="${to}"]`)?.focus({ preventScroll: true }))
 }
