@@ -1,6 +1,6 @@
 name: Big library
-# How Aurora behaves with 100,000 songs. The old side (BASE) and this branch are built in one job and measured in
-# turns, so that both saw the same machine. Secret-free, like PR Checks.
+# How Aurora behaves with 100,000 songs. The old side (the input `base`) and the branch it is started on are built in
+# one job and measured in turns, so that both saw the same machine. Secret-free, like PR Checks.
 
 on:
   workflow_dispatch:
@@ -8,19 +8,16 @@ on:
       base:
         description: what the branch is measured against
         default: origin/main
-  push:
-    branches: [perf/big-library]
 
 permissions:
   contents: read
 
 concurrency:
-  group: big-library-${{ github.sha }}
+  group: big-library-${{ github.sha }}-${{ inputs.base }}
   cancel-in-progress: true
 
 env:
-  # a push has no input: measured against what this branch started from
-  BASE: ${{ inputs.base || '7d477e2' }}
+  BASE: ${{ inputs.base }}
   REPS: 5
 
 jobs:
