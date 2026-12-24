@@ -199,10 +199,6 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
-    // A scanned row carries its peaks, so a large library is a large file, and every list that reads past them walks
-    // many pages. Mapped, they are read where they lie instead of being copied one by one. The pragma takes its value
-    // as written: 1 GiB, and what lies beyond is read as before.
-    conn.execute_batch("PRAGMA mmap_size = 1073741824;")?;
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
