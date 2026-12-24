@@ -39,6 +39,10 @@ A saved query is a smart playlist. It is worked out again every time you open it
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
 
+## Correcting a song's details
+
+Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
+
 ## Playback
 
 - **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
