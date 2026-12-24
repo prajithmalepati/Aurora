@@ -11,7 +11,7 @@ use aurora_core::db::servers::{self, FileSong, Unread};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::remote::{Art, FileTags, keep_art, read_tags};
 use aurora_core::subsonic::Error;
-use aurora_core::webdav::names::from_path;
+use aurora_core::webdav::names::{cover_rank, from_path};
 use aurora_core::webdav::reader::Pieces;
 use aurora_core::webdav::walk::Walk;
 use aurora_core::webdav::{Client, Got, refusal};
@@ -21,6 +21,8 @@ use tokio::task::JoinSet;
 use crate::routes::addons::{AddonState, fetch_public};
 use crate::server_sync::{Failure, Outcome, recorded};
 
+/// Largest cover picture taken from beside the files.
+const COVER_BYTES: u64 = 10 * 1024 * 1024;
 const TAGS_AT_ONCE: usize = 2;
 /// Files in a row the storage may fail on before the pass gives up.
 const MAX_FAILURES: usize = 10;
@@ -135,6 +137,10 @@ fn stored<T>(result: anyhow::Result<T>) -> Result<T, Failure> {
     result.map_err(|_| Failure::Storage)
 }
 
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// Stops the reading threads of a pass that is dropped.
 struct StopOnDrop(Arc<AtomicBool>);
 
@@ -152,6 +158,8 @@ async fn pass(
     let server_id = from.key.1;
     let mut out = Outcome::default();
     let mut seen = HashSet::new();
+    // by folder, the picture whose name says most that it is the cover
+    let mut covers: HashMap<String, (u8, String)> = HashMap::new();
     let mut walk = Walk::new(from.client.clone());
     while let Some(entries) = walk.next().await? {
         let mut files = Vec::new();
@@ -159,6 +167,11 @@ async fn pass(
             if let Some(named) = from_path(&e.path) {
                 let size = e.size.and_then(|n| i64::try_from(n).ok());
                 files.push(FileSong { named, size, stamp: servers::stamp_of(&e.stamp), path: e.path });
+            } else if let Some(rank) = cover_rank(&e.name) {
+                let folder = folder_of(&e.path).to_string();
+                if covers.get(&folder).is_none_or(|(best, _)| rank < *best) {
+                    covers.insert(folder, (rank, e.path));
+                }
             }
         }
         if files.is_empty() {
@@ -181,8 +194,49 @@ async fn pass(
     }
     let found = seen.len();
     progress(Step::Listed { found });
+    folder_covers(db, from, &covers).await?;
     tags(db, from, |read, of| progress(Step::Tags { found, read, of })).await?;
     Ok(out)
+}
+
+/// Give the songs without a cover the picture beside them.
+async fn folder_covers(
+    db: &Mutex<Connection>,
+    from: &Storage,
+    covers: &HashMap<String, (u8, String)>,
+) -> Result<(), Failure> {
+    let bare = stored(servers::without_art(&*db.lock().await, from.key.1))?;
+    let mut by_folder: HashMap<&str, Vec<i64>> = HashMap::new();
+    for song in &bare {
+        by_folder.entry(folder_of(&song.path)).or_default().push(song.id);
+    }
+    for (folder, songs) in by_folder {
+        let Some((_, path)) = covers.get(folder) else { continue };
+        let Some(art) = picture(from, path).await? else { continue };
+        let conn = db.lock().await;
+        for id in songs {
+            stored(servers::set_art(&conn, id, &art))?;
+        }
+    }
+    Ok(())
+}
+
+/// The picture at `path`, kept; `None` when this one cannot be had.
+async fn picture(from: &Storage, path: &str) -> Result<Option<Art>, Error> {
+    wait_for_songs(&from.key).await;
+    let bytes = match from.client.paced(|| file(&from.addons, &from.client, path, None)).await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+            match first_bytes(resp, COVER_BYTES + 1).await {
+                Ok(bytes) if bytes.len() as u64 <= COVER_BYTES => bytes,
+                Ok(_) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(_) => return Ok(None),
+        Err(e @ (Error::Unreachable(_) | Error::Auth(_))) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    Ok(tokio::task::spawn_blocking(move || keep_art(&bytes)).await.unwrap_or(None))
 }
 
 async fn wait_for_songs(key: &Key) {

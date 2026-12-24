@@ -164,6 +164,7 @@ async fn a_folder_is_added_read_played_and_removed() {
         (json!("Tag title"), json!("Tag artist"), json!("Album"), json!(1)),
         "{tagged}"
     );
+    assert!(tagged["album_art_path"].as_str().is_some_and(|p| p.ends_with(".png")), "{tagged}");
 
     // unchanged files are not read again
     let before = gets(&server).await;
