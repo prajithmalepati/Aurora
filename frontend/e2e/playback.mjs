@@ -1407,6 +1407,11 @@ async function earlyPlay({ page, lib }) {
       await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
       await sleep(120)
     }
+    if (presses === 1) {
+      const [gap, disc, bare] = await haloAt(page, [26.5, 19, 40])
+      const far = (c, d) => c.reduce((sum, v, i) => sum + Math.abs(v - d[i]), 0)
+      check("early play: the halo round a waiting Play button touches it", far(gap, disc) < far(gap, bare), `beside it ${gap}, button ${disc}, bar ${bare}`)
+    }
     await sleep(3000)
     const a = await readState(page)
     await sleep(600)
@@ -1578,6 +1583,32 @@ async function coversChangePlaces(page) {
   check("stage: a moved song's cover goes to its new place", between >= 3 && Math.abs(way.at(-1) - to) < 2,
     `${Math.round(from)} → ${Math.round(to)}, ${between} frames on the way, ends at ${Math.round(way.at(-1))}`)
   check("stage: and the current song stays in front", frames.every((f) => x(f, 0) === undefined || Math.abs(x(f, 0) - front) < 2))
+}
+
+/** The colours at these distances from the middle of the waiting Play button, with its halo at its largest. */
+async function haloAt(page, distances) {
+  const halo = page.locator(".night-pp .star-buffering")
+  await halo.waitFor({ timeout: 2000 })
+  const box = await page.locator(".night-pp").boundingBox()
+  await halo.evaluate((el) => {
+    const [pulse] = el.getAnimations()
+    pulse.pause()
+    pulse.currentTime = 750
+  })
+  const clip = { x: box.x + box.width / 2 - 45, y: box.y + box.height / 2 - 45, width: 90, height: 90 }
+  const png = (await page.screenshot({ clip })).toString("base64")
+  return page.evaluate(async ([data, all]) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${data}`
+    await image.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = image.width
+    canvas.height = image.height
+    const paint = canvas.getContext("2d")
+    paint.drawImage(image, 0, 0)
+    // up and to the left, where no other button is
+    return all.map((d) => [...paint.getImageData(45 - d * Math.SQRT1_2, 45 - d * Math.SQRT1_2, 1, 1).data].slice(0, 3))
+  }, [png, distances])
 }
 
 /** How much of two pictures is not alike, 0..1. */
