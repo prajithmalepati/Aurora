@@ -129,7 +129,10 @@ async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Fou
     let (Some(server), Some(external_id)) = (server, song.external_id.as_deref()) else {
         return Ok(None);
     };
-    let client = super::servers::client_for(state, server).await.map_err(|_| ())?;
+    let super::servers::Remote::Music(client) = super::servers::client_for(state, server).await.map_err(|_| ())?
+    else {
+        return Ok(None);
+    };
     let parsed = client.lyrics(external_id).await.map_err(|_| ())?;
     Ok(parsed.map(|p| Found {
         source: SERVER.into(),

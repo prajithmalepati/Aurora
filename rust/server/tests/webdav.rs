@@ -1,0 +1,207 @@
+//! Cloud storage over WebDAV: adding it, reading it and playing from it, against
+//! a small WebDAV server of our own.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use common::*;
+use serde_json::{Value, json};
+use wiremock::matchers::{header as sent, method};
+use wiremock::{Mock, MockServer, Request as Asked, Respond, ResponseTemplate};
+
+const PASS: &str = "right horse";
+/// base64 of `demo:right horse`
+const AUTH: &str = "Basic ZGVtbzpyaWdodCBob3JzZQ==";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot a real picture";
+
+/// One second of silence with a RIFF `INFO` list.
+fn wav(title: &str, artist: &str) -> Vec<u8> {
+    fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        if data.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+    let mut format = Vec::new();
+    for field in [1u16, 1] {
+        format.extend(field.to_le_bytes());
+    }
+    format.extend(8000u32.to_le_bytes());
+    format.extend(16000u32.to_le_bytes());
+    for field in [2u16, 16] {
+        format.extend(field.to_le_bytes());
+    }
+    let mut info = b"INFO".to_vec();
+    info.extend(chunk(b"INAM", format!("{title}\0").as_bytes()));
+    info.extend(chunk(b"IART", format!("{artist}\0").as_bytes()));
+    let mut body = b"WAVE".to_vec();
+    body.extend(chunk(b"fmt ", &format));
+    body.extend(chunk(b"data", &[0; 16000]));
+    body.extend(chunk(b"LIST", &info));
+    chunk(b"RIFF", &body)
+}
+
+/// Folders and files by their encoded paths.
+#[derive(Clone)]
+struct Storage(Vec<(&'static str, Option<Vec<u8>>)>);
+
+fn storage() -> Storage {
+    Storage(vec![
+        ("/Music/", None),
+        ("/Other/", None),
+        ("/Music/Band/", None),
+        ("/Music/Band/Album/", None),
+        ("/Music/Band/Album/01%20-%20Path%20name.wav", Some(wav("Tag title", "Tag artist"))),
+        ("/Music/Band/Album/cover.png", Some(PNG.to_vec())),
+        ("/Music/Band/Album/notes.txt", Some(b"no song".to_vec())),
+        ("/Music/broken%20%231.flac", Some(b"not audio at all".to_vec())),
+        ("/Other/elsewhere.wav", Some(wav("x", "y"))),
+    ])
+}
+
+impl Respond for Storage {
+    fn respond(&self, asked: &Asked) -> ResponseTemplate {
+        let at = asked.url.path();
+        if asked.method.as_str() == "PROPFIND" {
+            let inside = |p: &str| {
+                p.strip_prefix(at).is_some_and(|rest| !rest.is_empty() && !rest.trim_end_matches('/').contains('/'))
+            };
+            let mut body = String::from("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">");
+            for (path, file) in self.0.iter().filter(|(p, _)| *p == at || inside(p)) {
+                let kind = if file.is_none() { "<d:collection/>" } else { "" };
+                let size = file.as_ref().map_or(0, Vec::len);
+                body += &format!(
+                    "<d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype>\
+                     <d:getcontentlength>{size}</d:getcontentlength><d:getetag>\"{size}\"</d:getetag></d:prop>\
+                     <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+                );
+            }
+            body += "</d:multistatus>";
+            return ResponseTemplate::new(207).set_body_raw(body, "application/xml");
+        }
+        let Some(Some(bytes)) = self.0.iter().find(|(p, _)| *p == at).map(|(_, f)| f) else {
+            return ResponseTemplate::new(404);
+        };
+        let range = asked.headers.get("range").and_then(|v| v.to_str().ok()?.strip_prefix("bytes="));
+        let Some((from, to)) = range.and_then(|r| r.split_once('-')) else {
+            return ResponseTemplate::new(200).set_body_bytes(bytes.clone());
+        };
+        let from: usize = from.parse().unwrap();
+        let to = to.parse::<usize>().map_or(bytes.len() - 1, |t| t.min(bytes.len() - 1));
+        ResponseTemplate::new(206)
+            .insert_header("Content-Range", format!("bytes {from}-{to}/{}", bytes.len()).as_str())
+            .set_body_bytes(bytes[from..=to].to_vec())
+    }
+}
+
+async fn serving(storage: Storage) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(sent("Authorization", AUTH)).respond_with(storage).with_priority(1).mount(&server).await;
+    Mock::given(method("PROPFIND")).respond_with(ResponseTemplate::new(401)).mount(&server).await;
+    server
+}
+
+fn request(verb: &str, uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method(verb)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn form(server: &MockServer, password: &str) -> Value {
+    json!({"kind": "webdav", "url": server.uri(), "username": "demo", "password": password})
+}
+
+/// The events of one pass.
+async fn pass(app: &axum::Router) -> Vec<Value> {
+    let answer = send(app, request("POST", "/api/servers/1/sync", json!({}))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    String::from_utf8_lossy(&answer.body).lines().filter_map(|l| l.strip_prefix("data: ")).map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+async fn gets(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().iter().filter(|r| r.method.as_str() == "GET").count()
+}
+
+#[tokio::test]
+async fn a_folder_is_added_read_played_and_removed() {
+    let server = serving(storage()).await;
+    let (app, _state, dir) = app_with(None);
+
+    let wrong = send(&app, request("POST", "/api/servers/test", form(&server, "nope"))).await;
+    assert_eq!((wrong.status, wrong.json()["code"].clone()), (StatusCode::BAD_REQUEST, json!("wrong_credentials")));
+    assert!(!wrong.text().contains("nope"));
+    let tested = send(&app, request("POST", "/api/servers/test", form(&server, PASS))).await;
+    let folders = tested.json()["data"]["folders"].clone();
+    assert_eq!(folders, json!([{"path": "Music", "name": "Music"}, {"path": "Other", "name": "Other"}]));
+
+    let mut chosen = form(&server, PASS);
+    chosen["folder"] = json!("Music");
+    let added = send(&app, request("POST", "/api/servers", chosen)).await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text());
+    let data = added.json()["data"].clone();
+    assert_eq!((data["kind"].clone(), data["base_url"].clone()), (json!("webdav"), json!(format!("{}/Music", server.uri()))));
+
+    let events = pass(&app).await;
+    let done = events.last().unwrap();
+    assert_eq!((done["type"].clone(), done["added"].clone(), done["complete"].clone()), (json!("done"), json!(2), json!(true)), "{events:?}");
+    assert!(events.iter().any(|e| e["type"] == "listed"));
+    assert!(events.iter().any(|e| e["read"] == 2 && e["of"] == 2), "{events:?}");
+
+    let songs = get(&app, "/api/songs?source=server:1&sort=title").await;
+    assert!(!songs.text().contains(PASS));
+    let songs = songs.json()["data"].clone();
+    let (broken, tagged) = (&songs[0], &songs[1]);
+    assert_eq!((broken["title"].clone(), broken["artist"].clone()), (json!("broken #1"), json!("Unknown Artist")));
+    assert_eq!(
+        (tagged["title"].clone(), tagged["artist"].clone(), tagged["album"].clone(), tagged["duration"].clone()),
+        (json!("Tag title"), json!("Tag artist"), json!("Album"), json!(1)),
+        "{tagged}"
+    );
+
+    // unchanged files are not read again
+    let before = gets(&server).await;
+    let again = pass(&app).await;
+    assert_eq!(again.last().unwrap()["unchanged"], 2, "{again:?}");
+    assert_eq!(gets(&server).await, before);
+
+    let uri = format!("/api/songs/{}/remote-stream", tagged["id"]);
+    let part = send(&app, Request::builder().uri(uri.as_str()).header(header::RANGE, "bytes=0-3").body(Body::empty()).unwrap()).await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.body, b"RIFF");
+
+    for name in ["aurora.db", "aurora.db-wal"] {
+        let bytes = std::fs::read(dir.path().join(name)).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&bytes).contains(PASS), "{name}");
+    }
+
+    let removed = send(&app, request("DELETE", "/api/servers/1?confirm=true", json!({}))).await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.text());
+    assert_eq!(get(&app, "/api/songs").await.json()["data"], json!([]));
+}
+
+#[tokio::test]
+async fn a_file_that_is_gone_is_marked_and_a_folder_cannot_climb_out() {
+    let server = serving(storage()).await;
+    let (app, _state, _dir) = app_with(None);
+    let mut climbing = form(&server, PASS);
+    climbing["folder"] = json!("Music/%2e%2e");
+    let refused = send(&app, request("POST", "/api/servers", climbing)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text());
+
+    let added = send(&app, request("POST", "/api/servers", form(&server, PASS))).await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text());
+    assert_eq!(pass(&app).await.last().unwrap()["added"], 3);
+    server.reset().await;
+    let mut fewer = storage();
+    fewer.0.retain(|(p, _)| *p != "/Other/elsewhere.wav");
+    Mock::given(sent("Authorization", AUTH)).respond_with(fewer).mount(&server).await;
+    let last = pass(&app).await.pop().unwrap();
+    assert_eq!((last["missing"].clone(), last["unchanged"].clone()), (json!(1), json!(2)), "{last}");
+}

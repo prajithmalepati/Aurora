@@ -6,6 +6,8 @@
 //! answer or address can leak through one.
 
 pub mod listing;
+pub mod names;
+pub mod reader;
 pub mod walk;
 #[cfg(test)]
 mod tests;
@@ -19,7 +21,7 @@ use tokio::time::Instant;
 
 pub use listing::Entry;
 
-use crate::subsonic::client::{NO_ANSWER, transport};
+use crate::subsonic::client::transport;
 use crate::subsonic::{Address, Error};
 
 const MAX_REDIRECTS: usize = 3;

@@ -942,7 +942,7 @@ fn import_one(
 /// Returns the saved filename or None.
 /// Uses real SHA-1 (matching Python hashlib.sha1) for content-addressed dedup.
 /// Extension matches Python: "png" if PNG magic bytes, else "jpg".
-fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
+pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let art_bytes = art_bytes?;
 
     let art_dir = paths::ALBUM_ART_DIR.clone();

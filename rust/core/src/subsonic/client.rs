@@ -13,7 +13,7 @@ use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 const MAX_REDIRECTS: usize = 3;
 /// Longest song, album or cover id taken from a server, in bytes.
 const MAX_ID_LEN: usize = 512;
-pub(crate) const NO_ANSWER: &str = "it did not answer in time";
+const NO_ANSWER: &str = "it did not answer in time";
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
