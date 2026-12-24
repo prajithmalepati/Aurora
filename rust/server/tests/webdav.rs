@@ -2,18 +2,20 @@
 //! a small WebDAV server of our own.
 
 mod common;
+#[path = "common/cut.rs"]
+mod cut;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use aurora_core::db::servers;
+use aurora_core::db::servers::{self, Gone};
 use aurora_server::AppState;
 use aurora_server::webdav::{Loading, Step, Storage as Cloud, run};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::*;
 use serde_json::{Value, json};
-use wiremock::matchers::{header as sent, method};
+use wiremock::matchers::{header as sent, method, path};
 use wiremock::{Mock, MockServer, Request as Asked, Respond, ResponseTemplate};
 
 const PASS: &str = "right horse";
@@ -254,14 +256,14 @@ async fn a_stopped_reading_goes_on_with_what_is_left() {
     let cancel = async move {
         let _ = stopped.await;
     };
-    assert!(run(&state.conn, &from, progress, cancel).await.is_err());
+    assert!(run(&state.conn, &from, Gone::HoldBack, progress, cancel).await.is_err());
     // a request already under way may still arrive
     tokio::time::sleep(Duration::from_secs(1)).await;
     let left = unread(&state).await;
     assert!((1..=4).contains(&left.len()), "{left:?}");
 
     let before = asked_for(&server).await.len();
-    run(&state.conn, &from, |_| {}, std::future::pending()).await.unwrap();
+    run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap();
     let mut after = asked_for(&server).await.split_off(before);
     after.sort();
     assert_eq!(after, left, "only the rest is read");
@@ -274,7 +276,7 @@ async fn no_tags_are_asked_for_while_a_song_loads() {
     let song = Loading::begin(from.key.clone());
     let pass = tokio::spawn({
         let (state, from) = (state.clone(), from.clone());
-        async move { run(&state.conn, &from, |_| {}, std::future::pending()).await }
+        async move { run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await }
     });
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(unread(&state).await.len(), 6, "listed");
@@ -282,4 +284,86 @@ async fn no_tags_are_asked_for_while_a_song_loads() {
     drop(song);
     pass.await.unwrap().unwrap();
     assert_eq!(asked_for(&server).await.len(), 6);
+}
+
+/// Three songs, all in the library, and the pass over them.
+async fn folders() -> (MockServer, Arc<AppState>, Cloud, tempfile::TempDir) {
+    let mut all = storage();
+    all.0.insert(0, ("/", None));
+    let server = serving(all).await;
+    let (_, state, dir) = app_with(None);
+    servers::insert(&*state.conn.lock().await, "webdav", "Cloud", &server.uri(), "demo").unwrap();
+    let from = cloud(&server.uri(), &state);
+    assert_eq!(run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap().counts.added, 3);
+    (server, state, from, dir)
+}
+
+fn cloud(address: &str, state: &AppState) -> Cloud {
+    let client = aurora_core::webdav::Client::new(address, "demo", PASS).unwrap();
+    Cloud {
+        client: Arc::new(client),
+        addons: state.addon_state.clone(),
+        key: (state.db_path.clone().unwrap(), 1),
+    }
+}
+
+/// Songs in all, and those marked missing.
+async fn marked(state: &AppState) -> (i64, i64) {
+    let s = servers::get(&*state.conn.lock().await, 1).unwrap().unwrap();
+    (s.song_count, s.song_count - s.present_count)
+}
+
+/// Whatever the storage answers for its first folder or for one inside, with the
+/// user's yes or without: only a listing says that a song is gone.
+#[tokio::test]
+async fn no_refusal_empty_folder_or_strange_page_marks_a_song_missing() {
+    let (server, state, from, _dir) = folders().await;
+    let login = || ResponseTemplate::new(200).set_body_raw("<html><form>Sign in</form></html>", "text/html");
+    let nothing = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype>
+        <d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+    let status = ResponseTemplate::new;
+    let answers = [
+        ("/", "401", status(401), Some("wrong_credentials")),
+        ("/", "403", status(403), Some("server_error")),
+        ("/", "404", status(404), Some("not_found")),
+        ("/", "500", status(500), Some("server_error")),
+        ("/", "a login page", login(), Some("not_webdav")),
+        ("/", "an empty root", status(207).set_body_raw(nothing, "application/xml"), None),
+        ("/Music/Band/", "401", status(401), Some("wrong_credentials")),
+        ("/Music/Band/", "403", status(403), None),
+        ("/Music/Band/", "404", status(404), None),
+        ("/Music/Band/", "500", status(500), Some("server_error")),
+        ("/Music/Band/", "a login page", login(), Some("not_webdav")),
+    ];
+    let mut all = storage();
+    all.0.insert(0, ("/", None));
+    for (at, name, answer, error) in answers {
+        server.reset().await;
+        Mock::given(method("PROPFIND")).and(path(at)).respond_with(answer).with_priority(1).mount(&server).await;
+        Mock::given(sent("Authorization", AUTH)).respond_with(all.clone()).with_priority(2).mount(&server).await;
+        for gone in [Gone::HoldBack, Gone::Mark] {
+            let out = run(&state.conn, &from, gone, |_| {}, std::future::pending()).await;
+            match (&out, error) {
+                (Err(e), Some(kind)) => assert_eq!(e.kind(), kind, "{at}: {name}"),
+                (Ok(o), None) => assert!(!o.complete, "{at}: {name}"),
+                _ => panic!("{at}: {name}: {out:?}"),
+            }
+            assert_eq!(marked(&state).await, (3, 0), "{at}: {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_connection_cut_in_mid_pass_marks_no_song_missing() {
+    let (_server, state, _from, _dir) = folders().await;
+    let folder = |p: &str| format!("<d:response><d:href>{p}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/>\
+        </d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
+    let first = format!("<d:multistatus xmlns:d=\"DAV:\">{}{}</d:multistatus>", folder("/"), folder("/Music/"));
+    let start = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/Music/</d:href></d:response>";
+    for sized in [true, false] {
+        let from = cloud(&cut::cutting("207 Multi-Status", first.clone(), start, sized).await, &state);
+        let out = run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await;
+        assert!(out.is_err(), "{out:?}");
+        assert_eq!(marked(&state).await, (3, 0));
+    }
 }
