@@ -75,6 +75,20 @@ Both are in **Settings, Connections**. Their songs join your library, and search
 
 Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
 
+### TorBox, step by step
+
+You need a TorBox account with music files in it. Aurora only reads them.
+
+1. In Aurora, open **Settings**, then **Connections**. Beside **Connect cloud storage**, press **Connect**.
+2. Choose **TorBox**. The address, `https://webdav.torbox.app`, is filled in for you.
+3. Type the email of your TorBox account and its password. If you signed up with Google or Apple, type `torbox` as the user name and your TorBox API key as the password.
+4. Press **Connect**. If TorBox shows folders, choose the one with your music, or **All folders**, and press **Add**.
+5. Wait while Aurora reads the files. The songs join your library.
+
+A file you have just added to TorBox can take up to 15 minutes to appear. To skip the wait, open `https://webdav.torbox.app/refresh/` in your browser and sign in, then press **Look now** in Aurora.
+
+This follows [TorBox's own page about WebDAV](https://support.torbox.app/en/articles/14662867-torbox-webdav).
+
 ## Assistants
 
 An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
