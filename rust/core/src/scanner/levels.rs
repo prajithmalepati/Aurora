@@ -48,6 +48,9 @@ pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
+    if aurora_opus::is_opus(path) {
+        return extract_opus(path, limits);
+    }
     let start = Instant::now();
     let (mut format, mut decoder, track_id) = open(path)?;
     let mut meter: Option<Meter> = None;
@@ -87,7 +90,31 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
         }
     }
 
-    let frames = meter?.finish();
+    finish(meter?, limits)
+}
+
+/// The same for Opus, which symphonia cannot decode.
+fn extract_opus(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
+    let start = Instant::now();
+    let mut file = aurora_opus::OpusFile::open(path).ok()?;
+    let channels = usize::from(file.channels());
+    let mut meter = Meter::new(aurora_opus::RATE);
+    while let Some(block) = file.next_block() {
+        if start.elapsed() >= limits.time {
+            return None;
+        }
+        for frame in block.chunks_exact(channels) {
+            meter.push(frame.iter().sum::<f32>() / channels as f32);
+        }
+        if meter.frames.len() > limits.max_frames {
+            return None;
+        }
+    }
+    finish(meter, limits)
+}
+
+fn finish(meter: Meter, limits: &Limits) -> Option<Vec<u8>> {
+    let frames = meter.finish();
     (!frames.is_empty() && frames.len() <= limits.max_frames).then(|| quantise(&frames))
 }
 

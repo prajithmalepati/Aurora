@@ -2,6 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
+use aurora_core::scanner::peaks::opus_peaks;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -93,12 +94,33 @@ pub async fn get_song(
     State(state): State<Arc<AppState>>,
     Path(song_id): Path<i64>,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_song(&conn, song_id) {
-        Ok(Some(song)) => envelope::ok(song, "ok").into_response(),
+    let found = aurora_core::db::queries::get_song(&*state.conn.lock().await, song_id);
+    match found {
+        Ok(Some(mut song)) => {
+            if song["waveform_peaks"].is_null()
+                && let Some(peaks) = missing_opus_peaks(&state, song_id).await
+            {
+                song["waveform_peaks"] = peaks;
+            }
+            envelope::ok(song, "ok").into_response()
+        }
         Ok(None) => envelope::not_found("Song not found").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
+}
+
+/// An Opus song scanned before Opus could be decoded has no peaks: they are
+/// made when first asked for, and stored.
+async fn missing_opus_peaks(state: &AppState, song_id: i64) -> Option<Value> {
+    let (path, _) = song_audio_file(state, song_id).await.ok()?;
+    let peaks = gated_blocking(&LEVELS_GATE, move || opus_peaks(&path)).await?;
+    let stored = serde_json::to_string(&peaks).ok()?;
+    // a failed write only costs a recompute next time
+    let _ = state.conn.lock().await.execute(
+        "UPDATE songs SET waveform_peaks = ?1 WHERE id = ?2 AND waveform_peaks IS NULL",
+        aurora_core::rusqlite::params![stored, song_id],
+    );
+    serde_json::to_value(peaks).ok()
 }
 
 const MAX_BY_IDS: usize = 5000;

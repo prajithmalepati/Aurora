@@ -271,8 +271,22 @@ fn determine_format(path: &Path) -> String {
 // ReplayGain extraction
 // ---------------------------------------------------------------------------
 
+/// The track and album gain an Opus file states in its own tags (R128, RFC 7845
+/// §5.2.1), as ReplayGain values: those aim 5 dB louder than R128 does.
+pub(crate) fn opus_gains(path: &Path) -> (Option<f64>, Option<f64>) {
+    let file = aurora_opus::is_opus(path)
+        .then(|| std::panic::catch_unwind(|| aurora_opus::OpusFile::open(path).ok()).ok()?)
+        .flatten();
+    let gain = |name| {
+        // in 256ths of a decibel, in 16 bits
+        let q8: i16 = file.as_ref()?.tag(name)?.trim().parse().ok()?;
+        Some(f64::from(q8) / 256.0 + 5.0)
+    };
+    (gain("R128_TRACK_GAIN"), gain("R128_ALBUM_GAIN"))
+}
+
 /// Extract ReplayGain tags from an audio file.
-/// Supports MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
+/// Supports MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms), and Opus's R128 tags.
 pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::file::TaggedFileExt;
     use lofty::probe::Probe;
@@ -312,6 +326,10 @@ pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>
                 }
             }
         }
+    }
+
+    if track_gain.is_none() && album_gain.is_none() {
+        (track_gain, album_gain) = opus_gains(path);
     }
 
     (track_gain, track_peak, album_gain, album_peak)

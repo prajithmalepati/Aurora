@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
+aurora_opus = { path = "../opus" }
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

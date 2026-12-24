@@ -120,6 +120,11 @@ impl Resampler {
 /// Decode a file packet by packet, mix each frame to mono and feed `out`.
 /// Returns None when the file cannot be opened or decoded at all.
 fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
+    if aurora_opus::is_opus(path) {
+        // the decoder's faults end here, not in the scan
+        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_opus(path, out)))
+            .ok()?;
+    }
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -186,6 +191,29 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
 
     resampler.finish(out);
     Some(())
+}
+
+/// The same for Opus, which symphonia cannot decode.
+fn decode_opus(path: &Path, out: &mut Envelope) -> Option<()> {
+    let mut file = aurora_opus::OpusFile::open(path).ok()?;
+    let channels = usize::from(file.channels());
+    let mut resampler = Resampler::new(aurora_opus::RATE);
+    while let Some(block) = file.next_block() {
+        for frame in block.chunks_exact(channels) {
+            resampler.push(frame.iter().sum::<f32>() / channels as f32, out);
+        }
+    }
+    resampler.finish(out);
+    Some(())
+}
+
+/// Peaks for a song that has none stored because Opus could not be decoded when
+/// it was scanned. None for any other kind of file.
+pub fn opus_peaks(path: &Path) -> Option<Vec<f32>> {
+    if !aurora_opus::is_opus(path) {
+        return None;
+    }
+    extract_peaks(path.to_str()?, 1000)
 }
 
 /// Extract waveform peaks from an audio file.
