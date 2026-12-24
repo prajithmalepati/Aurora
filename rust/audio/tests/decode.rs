@@ -47,7 +47,8 @@ fn m4a_aac() {
 }
 #[test]
 fn m4a_alac() {
-    check("tone_alac.m4a", 44100, Some(16));
+    // symphonia 0.5 states no bit depth for ALAC
+    check("tone_alac.m4a", 44100, None);
 }
 /// The fixture with the frame length in its ALAC header replaced, as a damaged file has it.
 fn with_alac_frame_length(name: &str, frames: u32) -> (tempfile::TempDir, PathBuf) {
