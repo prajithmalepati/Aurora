@@ -105,10 +105,8 @@ export function MenuDialogs() {
       )}
       {dialog?.kind === "edit-song" && (
         <EditSongDialog
-          song={dialog.song}
-          open
-          onOpenChange={(open) => {
-            if (open) return
+          songs={dialog.songs}
+          onClose={() => {
             close()
             void refresh()
           }}

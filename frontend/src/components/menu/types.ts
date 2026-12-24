@@ -14,7 +14,7 @@ export interface About {
   artist?: string | null
   /** has a file, so there is a folder to show */
   local?: boolean
-  /** of the user's server, which decides what its songs say and whether they stay */
+  /** of the user's server, which decides whether its songs stay */
   server?: boolean
 }
 
