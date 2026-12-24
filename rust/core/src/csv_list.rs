@@ -178,7 +178,7 @@ const PIECE_ENDS: [char; 4] = [';', '\t', '\n', '\r'];
 
 /// Whether a spreadsheet could run this piece of a text. "=", "+44" and "@ Home" are only titles.
 fn is_formula(piece: &str) -> bool {
-    let piece = piece.trim_start().trim_end_matches(PIECE_ENDS);
+    let piece = piece.trim_start_matches(|c: char| c == '"' || c.is_whitespace()).trim_end_matches(PIECE_ENDS);
     piece.strip_prefix(['=', '+', '-', '@']).is_some_and(|rest| !rest.chars().all(|c| c.is_alphanumeric() || c == ' '))
 }
 
@@ -295,6 +295,8 @@ mod tests {
             ("=HYPERLINK(\"http://x\",\"y\")", "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\""),
             ("=cmd|'/C calc'!A0", "\"'=cmd|'/C calc'!A0\""),
             ("x;=cmd|'/C calc'!A0;y", "\"x;'=cmd|'/C calc'!A0;y\""),
+            ("x;\"=cmd|'/C calc'!A0;y", "\"x;'\"\"=cmd|'/C calc'!A0;y\""),
+            ("x\t\"=cmd|'/C calc'!A0\ty", "\"x\t'\"\"=cmd|'/C calc'!A0\ty\""),
             ("a\t +B1#", "\"a\t' +B1#\""),
             ("a\n@B1#\nb", "\"a\n'@B1#\nb\""),
             ("=A1#", "\"'=A1#\""),
