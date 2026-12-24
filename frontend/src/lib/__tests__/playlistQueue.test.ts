@@ -33,6 +33,12 @@ function makePlaylistSong(overrides: Partial<PlaylistSong> & { id: number; title
 }
 
 describe("buildPlaylistQueue", () => {
+  it("leaves every song where it comes from, so that its sound and cover are asked for there", () => {
+    const sources = ["local", "server:1", "addon:radio"]
+    const songs = sources.map((source, i) => makePlaylistSong({ id: i + 1, title: source, source, file_path: i ? null : "/music/a.mp3" }))
+    expect(buildPlaylistQueue(songs).map((s) => s.source)).toEqual(sources)
+  })
+
   it("returns songs in display order (sorted by title ascending)", () => {
     const sortedSongs: PlaylistSong[] = [
       makePlaylistSong({ id: 3, title: "Alpha" }),
