@@ -148,14 +148,10 @@ jobs:
         working-directory: frontend/src-tauri
 
   emulator:
-    name: Emulator (${{ matrix.way }})
+    name: Emulator
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [web, rust, media3, web-awake, rust-awake]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -204,7 +200,7 @@ jobs:
           # animations off would ask the window for reduced motion, and the 3D scene is part of the question
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: node scripts/android-try/drive.mjs ${{ matrix.way }} apk/aurora-x86_64.apk songs out
+          script: node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out
 
       - name: What was heard
         if: always()
@@ -221,5 +217,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: emulator-${{ matrix.way }}
+          name: emulator
           path: out/

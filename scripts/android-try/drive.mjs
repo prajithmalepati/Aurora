@@ -1,11 +1,9 @@
-// drive.mjs <way> <apk> <songs> <out>: on a running emulator, install Aurora, take the pictures, and let it play with
-// the screen off. way: web (the web view's sound), rust (our engine) or media3 (Android's player); with -awake the web
-// view's pause is undone while music plays.
+// drive.mjs <apk> <songs> <out>: on a running emulator, install Aurora and let Android's player work through the
+// window's queue with the screen off; each time the screen wakes, say what window, player and library hold.
 import { execFileSync } from "node:child_process"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 
-const [variant, apk, songsDir, out] = process.argv.slice(2)
-const [way, awake] = variant.split("-")
+const [apk, songsDir, out] = process.argv.slice(2)
 const APP = "app.aurora.music"
 mkdirSync(out, { recursive: true })
 
@@ -98,220 +96,316 @@ async function tapSystem(ids) {
   return false
 }
 
-// ── what the phone says about the sound ──
+// ── what window, player, phone and library say ──
 function uid() {
   return sh(`dumpsys package ${APP}`).match(/(?:userId|appId)=(\d+)/)?.[1]
 }
 function sessionState() {
   const all = sh("dumpsys media_session")
-  const mine = all.split(/\n(?=\s{4}\S)/).filter((block) => block.includes(APP))
-  const state = mine.join("\n").match(/state=PlaybackState \{state=(\w+)\(?(\d*)\)?, position=(\d+)/)
-  return state ? `session state=${state[1]}${state[2] ? `(${state[2]})` : ""} at ${(state[3] / 1000).toFixed(0)}s` : "no session"
+  const mine = all.split(/\n(?=\s{4}\S)/).filter((block) => block.includes(APP)).join("\n")
+  const state = mine.match(/state=PlaybackState \{state=(\w+)\(?(\d*)\)?, position=(\d+)/)
+  const title = mine.match(/description=([^,\n]*)/)?.[1]
+  return state ? `${state[1]} ${title ?? ""} at ${(state[3] / 1000).toFixed(0)}s` : "no session"
 }
-function players(app) {
+function sounding(app) {
   const lines = sh("dumpsys audio").split("\n").filter((l) => l.includes("AudioPlaybackConfiguration") && l.includes(`u/pid:${app}/`))
-  return lines.map((l) => `${l.match(/type:(\S+)/)?.[1]}:${l.match(/state:(\w+)/)?.[1]}`).join(" ") || "no players"
+  return lines.some((l) => l.includes("state:started")) ? "sounding" : "silent"
 }
-function cpu() {
-  return sh("top -b -n 1 -q -o PID,%CPU,NAME")
-    .split("\n")
-    .filter((l) => /aurora|webview|sandboxed|audioserver|media\.swcodec/.test(l))
-    .map((l) => l.trim().split(/\s+/).slice(1).join(" "))
-    .join(" | ")
+const win = () =>
+  page(`const p = window.__auroraAndroid.player.getState(); return { song: p.currentSong?.title ?? null, at: Math.round(p.seek), playing: p.isPlaying, index: p.queueIndex, queue: p.queue.map((s) => s.title.slice(-1)).join(""), sleep: p.sleepTimer?.mode ?? null }`)
+const player = () =>
+  page(`const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); return { key: s.key, at: Math.round(s.positionMs / 1000), playing: s.playing, ended: s.ended, slept: s.slept, volume: Math.round(s.volume * 1000) / 1000, waiting: s.listens.filter((l) => !l.done).length + "+" + s.listens.filter((l) => l.done).length }`)
+async function counts() {
+  const songs = (await api("/songs")) ?? []
+  return [...songs].sort((a, b) => a.title.localeCompare(b.title)).map((s) => s.play_count ?? 0)
 }
-async function where() {
-  if (way === "media3") return page(`return JSON.stringify(await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|media3_state"))`)
-  return page(`const p = window.__auroraAndroid.player.getState(); return JSON.stringify({ song: p.currentSong?.title, at: Math.round(p.seek), playing: p.isPlaying, visible: document.visibilityState })`)
+let app
+let failures = 0
+async function look(label) {
+  const state = { window: await win(), player: await player(), counts: await counts() }
+  log(label, "|", JSON.stringify(state.window), "|", JSON.stringify(state.player), "| phone:", sessionState(), sounding(app), "| counted", state.counts.join(","))
+  return state
 }
-async function sample(app, label) {
-  log(label, "|", await where(), "|", sessionState(), "|", players(app))
+function check(what, good) {
+  if (!good) failures++
+  log(good ? "  ok  " : "  FAIL", what)
+}
+/** Window and player on the same song, at the same place. */
+function together({ window: w, player: p }, title) {
+  check(`window and player on ${title}`, w.song === title && p.key?.startsWith(window_ids[title] + "#"))
+  check(`same place (window ${w.at}s, player ${p.at}s) and both ${p.playing ? "playing" : "waiting"}`, Math.abs(w.at - p.at) <= 3 && w.playing === p.playing)
+}
+const window_ids = {}
+
+async function dark(seconds, what) {
+  key("KEYCODE_SLEEP")
+  log(`SCREEN OFF ${seconds} s: ${what}`)
+  await sleep(seconds)
+}
+async function wake() {
+  key("KEYCODE_WAKEUP")
+  sh("wm dismiss-keyguard")
+  await sleep(4)
+  log("awake")
+}
+const store = (body) => page(`const P = window.__auroraAndroid.player; const p = () => P.getState(); const S = window.__auroraAndroid.settings.getState(); const songs = window.__songs; ${body}; return true`)
+const press = async (command) => {
+  sh(`cmd media_session dispatch ${command}`)
+  log("lock screen button:", command)
+  await sleep(4)
 }
 
-/** Note in the console what every audio element of the page is told and what it says back. */
-const watchElements = () =>
-  page(`localStorage.setItem("aurora-debug-audio", "1")
-    const proto = HTMLMediaElement.prototype, play = proto.play
-    const state = (a) => "ready " + a.readyState + " net " + a.networkState + " at " + a.currentTime.toFixed(1) + " " + document.visibilityState
-    proto.play = function () {
-      if (!this.__watched) { this.__watched = true; for (const e of ["loadstart", "canplay", "playing", "pause", "stalled", "suspend", "error", "ended"]) this.addEventListener(e, () => console.log("[element]", e, state(this))) }
-      console.log("[element] play asked", state(this))
-      return play.call(this).catch((e) => { console.log("[element] play refused", e.name, e.message); throw e })
-    }
-    return true`)
-
-/** Start the five songs from `from`, the way under trial. */
-async function play(from) {
-  if (way === "media3") {
-    return page(`const songs = window.__songs.slice(${from})
-      const items = songs.map((s) => ({ url: window.__AURORA_BASE_URL__ + "/api/songs/" + s.id + "/stream?token=" + window.__AURORA_TOKEN__,
-        title: s.title, artist: s.artist, gain: Math.min(1, Math.pow(10, (s.replaygain_track_gain ?? 0) / 20)) }))
-      await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|media3_play", { items }); return "given"`)
-  }
-  return page(`window.__auroraAndroid.player.getState().playSong(window.__songs[${from}], window.__songs); return "asked"`)
-}
-
-async function main() {
-  log("way", variant, "| Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"))
-  log("web view:", sh("dumpsys webviewupdate").match(/Current WebView package[^\n]*/)?.[0] ?? "?")
-  log("screen", sh("wm size"), sh("wm density"))
+async function setUp() {
+  log("Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"))
   log("install:", adb("install", "-r", apk))
   log("push:", adb("push", `${songsDir}/.`, "/sdcard/Music/"))
   sh("content call --uri content://media --method scan_volume --arg external_primary")
+  sh("logcat -G 16M")
   sh("logcat -c")
-  // Android 17 silences apps that have no right to be heard; make it say so
-  // a lock screen to look at, and music loud enough for the recording
   sh("locksettings set-disabled false")
   sh("cmd media_session volume --stream 3 --set 15")
-  log("audio hardening:", sh("cmd audio set-enable-hardening enable") || "on")
-
-  for (const run of ["first ever", "second"]) {
-    sh(`am force-stop ${APP}`)
-    await sleep(2)
-    const begun = Date.now()
-    log(`start (${run}):`, sh(`am start -W -n ${APP}/.MainActivity`).match(/(TotalTime|Error)[^\n]*/)?.[0] ?? "?")
-    await connect()
-    await until("window", `return !!window.__auroraAndroid && !!document.querySelector(".first-sleeve, .night-bar, main")`)
-    log(`window usable after about ${Date.now() - begun} ms (${run}; includes the debugger's connecting)`)
-    log("page timing:", await page(`const n = performance.getEntriesByType("navigation")[0]; return "DOM ready " + Math.round(n.domContentLoadedEventEnd) + " ms, now " + Math.round(performance.now())`))
-  }
+  sh(`am start -W -n ${APP}/.MainActivity`)
+  await connect()
+  await until("window", `return !!window.__auroraAndroid && !!document.querySelector(".first-sleeve, .night-bar, main")`)
   await sleep(4)
   shot("1-first-start")
-  log("window:", await page(`return innerWidth + "x" + innerHeight + " css px, ratio " + devicePixelRatio + ", " + location.origin + ", " + navigator.userAgent`))
   log("health:", await page(`return await (await fetch(window.__AURORA_BASE_URL__ + "/api/health")).text()`))
-  log("3D:", await page(`const c = [...document.querySelectorAll("canvas")].map((c) => c.width + "x" + c.height)
-    const gl = document.createElement("canvas").getContext("webgl2"); const info = gl?.getExtension("WEBGL_debug_renderer_info")
-    let frames = 0; const t = performance.now(); await new Promise((done) => { const f = () => { frames++; performance.now() - t < 3000 ? requestAnimationFrame(f) : done() }; f() })
-    return "canvases " + (c.join(",") || "none") + " | webgl2 " + (gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "no") + " | " + (frames / 3).toFixed(0) + " frames/s"`))
-
-  // ── find the music, by the button a person would press ──
   log("chose folder:", await click(".first-sleeve"))
   await sleep(3)
-  shot("2-permission")
   for (let i = 0; i < 3; i++) {
     if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) log("allowed a permission")
     await sleep(2)
   }
-  for (const call of ['"check_permissions"', '"music_dir"']) {
-    log(call, await page(`try { return JSON.stringify(await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|" + ${call})) } catch (e) { return "refused: " + (e?.message ?? JSON.stringify(e) ?? e) }`))
-  }
-  const offered = await until("scan dialog", `return !!document.querySelector("#scan-path")`, 15)
-  if (offered) {
-    log("folder offered:", await page(`return document.querySelector("#scan-path").value`))
+  if (await until("scan dialog", `return !!document.querySelector("#scan-path")`, 20)) {
     await sleep(2)
-    shot("3-scan-dialog")
     log("scan pressed:", await click("[role=dialog] button[type=submit]"))
-  } else {
-    // go on without the window's button, so that the rest is still tried
-    log("scan asked over the API:", await page(`const r = await fetch(window.__AURORA_BASE_URL__ + "/api/scan", { method: "POST", headers: { "X-Aurora-Token": window.__AURORA_TOKEN__, "Content-Type": "application/json" }, body: JSON.stringify({ folder_path: "/storage/emulated/0/Music" }) }); return r.status + " " + (await r.text()).slice(0, 300)`))
-    await page(`localStorage.setItem("aurora-welcome-dismissed", "1"); location.reload(); return true`)
-    await sleep(5)
-    await until("window again", `return !!window.__auroraAndroid`)
   }
   await until("five songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 5`)
-  const songs = (await api("/songs")) ?? []
-  log("songs:", JSON.stringify(songs.map((s) => ({ title: s.title, path: s.file_path, art: s.album_art ?? s.album_art_path ?? null, rg: s.replaygain_track_gain, s: s.duration }))))
-  log("words beside song 2:", JSON.stringify(await api(`/songs/${songs.find((s) => s.title === "Tone 2")?.id}/lyrics`))?.slice(0, 300))
-  await page(`window.__songs = ${JSON.stringify([...songs].sort((a, b) => a.title.localeCompare(b.title)))}; return true`)
-  await sleep(8)
-  shot("4-after-scan")
-  log("all songs view:", await click("button, a, [role=button]", "All Songs"))
-  await sleep(4)
-  shot("5-list")
-
-  // ── play on with the screen off ──
-  const app = uid()
-  await page(`const s = window.__auroraAndroid.settings.getState(); s.setCrossfadeEnabled(false); s.setCrossfadeDuration(3); s.setReplaygainMode("track")
-    s.setAudioEngine(${JSON.stringify(way === "rust" ? "native" : "web")}); window.__auroraAndroid.mirror = ${way !== "media3"}; window.__auroraAndroid.awake = ${awake === "awake"}; return true`)
-  await watchElements()
-  log("play:", await play(0))
+  const songs = [...((await api("/songs")) ?? [])].sort((a, b) => a.title.localeCompare(b.title))
+  for (const s of songs) window_ids[s.title] = s.id
+  log("songs:", JSON.stringify(songs.map((s) => ({ id: s.id, title: s.title, art: s.album_art_path ?? null, rg: s.replaygain_track_gain, s: s.duration }))))
+  await page(`window.__songs = ${JSON.stringify(songs)}; return true`)
   await sleep(6)
-  await sample(app, "screen on ")
-  shot("6-playing")
-  log("now playing page:", await click('[aria-label="Open Now Playing"]'))
-  await sleep(5)
-  shot("7-song-page")
-  log("3D on the song page:", await page(`return [...document.querySelectorAll("canvas")].map((c) => c.width + "x" + c.height + " shown " + getComputedStyle(c).display + "/" + getComputedStyle(c).visibility).join(", ") + " | reduced motion " + matchMedia("(prefers-reduced-motion: reduce)").matches`))
+  log("all songs view:", await click("button, a, [role=button]", "All Songs"))
+  await sleep(3)
+  shot("2-list")
+  app = uid()
+}
+
+async function wakeTest() {
+  log("── two songs pass in the dark")
+  await store(`S.setReplaygainMode("track"); S.setContinuePlayback(false); p().playSong(songs[0], songs)`)
+  await sleep(6)
+  await look("screen on ")
+  shot("3-playing")
+  await click('[aria-label="Open Now Playing"]')
+  await sleep(3)
+  shot("4-song-page")
   key("KEYCODE_SLEEP")
   await sleep(2)
   key("KEYCODE_WAKEUP")
   await sleep(3)
-  shot("8-lock-screen")
+  shot("5-lock-screen-picture")
   sh("wm dismiss-keyguard")
   await sleep(2)
-  key("KEYCODE_SLEEP")
-  log("SCREEN OFF")
-  const off = Date.now()
-  let fading = false
-  let doze = false
-  while (Date.now() - off < 390_000) {
-    await sleep(15)
-    const t = Math.round((Date.now() - off) / 1000)
-    await sample(app, `off ${String(t).padStart(3)} s`)
-    if (!fading && t > 160 && way !== "media3") {
-      fading = true
-      log("crossfade on (3 s):", await page(`window.__auroraAndroid.settings.getState().setCrossfadeEnabled(true); return "yes"`))
-    }
-    if (!doze && t > 230) {
-      doze = true
-      sh("dumpsys battery unplug")
-      log("forced deep idle:", sh("dumpsys deviceidle force-idle"))
-      log("cpu:", cpu())
-    }
-  }
-  log("awake?", sh("dumpsys power").match(/mWakefulness=\w+/)?.[0])
+  await dark(100, "first join")
+  sh("dumpsys battery unplug")
+  log("forced deep idle:", sh("dumpsys deviceidle force-idle"))
+  await dark(60, "deep idle, second join")
   sh("dumpsys deviceidle unforce")
   sh("dumpsys battery reset")
-
-  // ── another song asked for in the dark, then a headset's buttons ──
-  log("another song, screen off:", await play(2))
-  await sleep(10)
-  await sample(app, "other song ")
-  for (const command of ["pause", "play", "next", "previous"]) {
-    log("headset", command, sh(`cmd media_session dispatch ${command}`))
-    await sleep(6)
-    await sample(app, `after ${command}`)
-  }
-  key("KEYCODE_WAKEUP")
-  sh("wm dismiss-keyguard")
-  await sleep(3)
+  await wake()
+  const after = await look("woken     ")
+  together(after, "Tone 3")
+  check(`songs 1 and 2 counted once each: ${after.counts}`, after.counts.join() === "1,1,0,0,0")
+  check(`song 3 is played at its loudness (${after.player.volume})`, Math.abs(after.player.volume - 0.7 * 0.501) < 0.01)
   sh("cmd statusbar expand-notifications")
-  await sleep(3)
-  shot("9-notifications")
-  sh("cmd statusbar collapse")
   await sleep(2)
+  shot("6-notification")
+  sh("cmd statusbar collapse")
+}
 
-  // ── a call, with the screen off; then once more asking Android for the sound ──
-  for (const focus of way === "media3" ? [false] : [false, true]) {
-    await page(`window.__auroraAndroid.focus = ${focus}; return true`)
-    log("call test, audio focus asked by us:", String(focus), "| play:", await play(focus ? 4 : 3))
-    await sleep(8)
-    key("KEYCODE_SLEEP")
-    await sleep(3)
-    await sample(app, "before call")
-    log("focus held by:", sh("dumpsys audio").split("Audio Focus stack entries")[1]?.split("\n").slice(1, 4).join(" ").slice(0, 400) || "nobody")
-    adb("emu", "gsm", "call", "5551234")
-    await sleep(8)
-    await sample(app, "ringing    ")
-    adb("emu", "gsm", "accept", "5551234")
-    await sleep(6)
-    await sample(app, "in call    ")
-    adb("emu", "gsm", "cancel", "5551234")
-    await sleep(8)
-    await sample(app, "call over  ")
-    key("KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
-    await sleep(3)
+async function buttons() {
+  log("── the lock screen's buttons, then wake")
+  await dark(3, "pause")
+  await press("pause")
+  await wake()
+  let now = await look("after pause")
+  together(now, "Tone 3")
+  check("paused", !now.window.playing)
+  await dark(3, "next, previous, next, play")
+  await press("next")
+  await press("play")
+  await press("next")
+  await press("previous")
+  await wake()
+  now = await look("after next, play, next, previous")
+  // previous within the first seconds goes back a song
+  together(now, "Tone 4")
+  await dark(3, "call")
+  adb("emu", "gsm", "call", "5551234")
+  await sleep(6)
+  log("ringing:", sessionState(), sounding(app))
+  check("silent while it rings", sounding(app) === "silent")
+  adb("emu", "gsm", "accept", "5551234")
+  await sleep(4)
+  adb("emu", "gsm", "cancel", "5551234")
+  await sleep(6)
+  log("call over:", sessionState(), sounding(app))
+  check("sounds again after the call", sounding(app) === "sounding")
+  await wake()
+}
+
+async function edits() {
+  log("── the queue edited, then dark")
+  await store(`p().playSong(songs[0], songs)`)
+  await sleep(4)
+  // song 2 taken out, song 5 moved up behind the first
+  await store(`p().removeFromQueue(1, { quiet: true }); p().reorderQueue(3, 1)`)
+  await sleep(2)
+  let now = await look("edited    ")
+  check("queue is 1,5,3,4 and song 1 goes on", now.window.queue === "1534" && now.window.at >= 4)
+  await dark(75, "into what follows the first")
+  await wake()
+  now = await look("woken     ")
+  together(now, "Tone 5")
+
+  log("── shuffle")
+  await store(`p().playSong(songs[0], songs); p().toggleShuffle(); p().jumpTo(0)`)
+  await sleep(3)
+  const order = (await win()).queue
+  await dark(78, `shuffled order ${order}`)
+  await wake()
+  now = await look("woken     ")
+  together(now, `Tone ${order[1]}`)
+}
+
+async function repeats() {
+  log("── repeat one")
+  const before = await counts()
+  await store(`p().playSong(songs[3], songs); P.setState({ repeatMode: "one" })`)
+  await dark(160, "one song twice and a bit")
+  await wake()
+  let now = await look("woken     ")
+  together(now, "Tone 4")
+  check(`counted twice more: ${before} → ${now.counts}`, now.counts[3] - before[3] === 2)
+
+  log("── repeat all")
+  await store(`P.setState({ repeatMode: "all" }); p().jumpTo(4)`)
+  await dark(80, "over the end of the queue")
+  await wake()
+  now = await look("woken     ")
+  together(now, "Tone 1")
+  await store(`P.setState({ repeatMode: "none" })`)
+}
+
+async function cuts() {
+  log("── a cut song")
+  const before = await counts()
+  await store(`const cut = { ...songs[1], start_time_ms: 30000, end_time_ms: 62000 }; p().playSong(cut, [cut, songs[2]])`)
+  await sleep(5)
+  let now = await look("screen on ")
+  check(`starts at its cut (window ${now.window.at}s)`, now.window.at >= 30 && now.window.at < 42)
+  await dark(36, "past the cut end")
+  await wake()
+  now = await look("woken     ")
+  together(now, "Tone 3")
+  check(`the cut song counted by its length: ${before} → ${now.counts}`, now.counts[1] - before[1] === 1)
+}
+
+async function sleepTimers() {
+  log("── sleep timer: end of track")
+  await store(`p().playSong(songs[1], songs); p().setSleepTimer({ mode: "end-of-track" })`)
+  await dark(90, "the song ends in the dark")
+  await wake()
+  let now = await look("woken     ")
+  check("stopped at the end of the same song, timer gone", now.window.song === "Tone 2" && !now.window.playing && !now.player.playing && now.window.sleep === null && now.window.at >= 74)
+
+  log("── sleep timer: minutes")
+  await store(`p().playSong(songs[0], songs); p().setSleepTimer({ mode: "minutes", endsAt: Date.now() + 30000 })`)
+  await dark(55, "the timer runs out in the dark")
+  log("in the dark:", sessionState(), sounding(app))
+  await wake()
+  now = await look("woken     ")
+  check(`stopped near 30 s (window ${now.window.at}s), timer gone`, !now.window.playing && !now.player.playing && now.window.sleep === null && now.window.at >= 27 && now.window.at <= 36)
+}
+
+/** The server's key must be nowhere another app or a log reader can see it. */
+async function secrets() {
+  log("── the server's key")
+  await store(`p().playSong(songs[0], songs)`)
+  await sleep(8)
+  const { token, port } = await page(`return { token: window.__AURORA_TOKEN__, port: new URL(window.__AURORA_BASE_URL__).port }`)
+  for (const [name, command] of [
+    ["logcat, all of it", "logcat -d"],
+    ["media session", "dumpsys media_session"],
+    ["notifications", "dumpsys notification --noredact"],
+    ["services", "dumpsys activity services"],
+    ["activities and intents", "dumpsys activity"],
+    ["audio", "dumpsys audio"],
+  ]) {
+    const text = sh(command)
+    check(`no key in ${name} (${text.length} characters, ${text.split(APP).length - 1} lines of ours)`, token.length > 20 && !text.includes(token))
   }
-  log("hardening said:", sh("dumpsys audio | grep -i hardening | head -20") || "nothing")
+  // the adb shell stands for any other program on the phone
+  const ask = (path) => sh(`printf 'GET ${path} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' | toybox nc -w 3 127.0.0.1 ${port}`).replace(/\r/g, "").split("\n").filter((l) => /^HTTP|^\{/.test(l)).join(" ").slice(0, 120)
+  for (const path of ["/api/health", "/api/songs", `/api/songs/${window_ids["Tone 1"]}/stream`]) log("another program asks", path, "→", ask(path))
+  log("another program starts the player:", sh(`am startservice -n ${APP}/app.aurora.mobile.Media3Service 2>&1`).split("\n").at(-1).slice(0, 200))
+}
+
+async function reloadAndKill() {
+  log("── the page reloads while music plays")
+  await store(`p().playSong(songs[0], songs)`)
+  await sleep(12)
+  await page(`location.reload(); return true`)
+  await sleep(8)
+  await until("window again", `return !!window.__auroraAndroid?.player.getState().currentSong`)
+  await page(`window.__songs = [...(await (await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()).data].sort((a, b) => a.title.localeCompare(b.title)); return true`)
+  const now = await look("reloaded  ")
+  together(now, "Tone 1")
+  check("still sounding, and further on", now.window.at >= 15 && sounding(app) === "sounding")
+
+  log("── the page's process is killed")
+  log("root:", adb("root"))
+  await sleep(3)
+  const processes = () => sh(`ps -A -o PID,NAME | grep -E "${APP}|sandboxed_process|webview" | tr -s ' '`)
+  log("before:", processes().replace(/\n/g, " | "))
+  const renderer = processes().match(/(\d+) com\.google\.android\.webview:sandboxed_process\S*/)?.[1]
+  const main = sh(`pidof ${APP}`)
+  log("kill the page's process", renderer, sh(`kill -9 ${renderer}`))
+  await sleep(10)
+  log("after:", processes().replace(/\n/g, " | "))
+  log("the app's process:", sh(`pidof ${APP}`) === main ? "same" : "gone or new", "|", sessionState(), sounding(app))
+  shot("7-page-killed")
+  socket.close()
+  sh(`am force-stop ${APP}`)
+  await sleep(2)
+  sh(`am start -W -n ${APP}/.MainActivity`)
+  await connect()
+  await until("window after the kill", `return !!window.__auroraAndroid`)
+  await sleep(10)
+  await look("opened again")
+  shot("8-opened-again")
 }
 
 try {
-  await main()
+  await setUp()
+  for (const part of [wakeTest, buttons, edits, repeats, cuts, sleepTimers, secrets, reloadAndKill]) {
+    try {
+      await part()
+    } catch (e) {
+      failures++
+      log("  FAIL part", part.name, e.stack)
+      shot(`failed-${part.name}`)
+      await wake()
+    }
+  }
+  log("FAILED CHECKS:", failures)
 } catch (e) {
   log("DRIVER FAILED:", e.stack)
   shot("failed")
   process.exitCode = 1
 }
-writeFileSync(`${out}/logcat.txt`, adb("logcat", "-d", "-v", "time").split("\n").filter((l) => /aurora|Aurora|chromium|Tauri|AudioHardening|ForegroundService|AndroidRuntime|DEBUG|media3|ExoPlayer|AAudio|RustStdout|server:/i.test(l)).slice(-4000).join("\n"))
+writeFileSync(`${out}/logcat.txt`, adb("logcat", "-d", "-v", "time").split("\n").filter((l) => /aurora|Aurora|chromium|Tauri|AudioHardening|ForegroundService|AndroidRuntime|DEBUG|media3|ExoPlayer|RustStdout|server:/i.test(l)).slice(-6000).join("\n"))
 socket?.close()
 process.exit(process.exitCode ?? 0)
