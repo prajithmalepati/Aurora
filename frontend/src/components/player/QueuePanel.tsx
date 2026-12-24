@@ -8,7 +8,7 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { X, GripVertical, ListMusic, ChevronDown, Trash2, Cloud, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
-import { useState, useCallback, useEffect } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { useAddonStore } from "@/stores/addonStore"
 import { addonName } from "@/lib/addonName"
 import { useListWindow } from "@/lib/listWindow"
@@ -190,38 +190,51 @@ function SleepTimerControl() {
   const timer = usePlayerStore((state) => state.sleepTimer)
   const setSleepTimer = usePlayerStore((state) => state.setSleepTimer)
   const clearSleepTimer = usePlayerStore((state) => state.clearSleepTimer)
+  const [open, setOpen] = useState(false)
+  const line = useRef<HTMLButtonElement>(null)
   // Active minutes chip = the one whose duration matches the armed timer
-  const [, rerender] = useState(0)
   const activeMinutes = timer?.mode === "minutes" ? lastArmedMinutes : null
+  const now = timer === null ? "Off" : timer.mode === "end-of-track" ? "End of track" : `${activeMinutes} min`
+  const choose = (set: () => void) => {
+    set()
+    setOpen(false)
+    line.current?.focus()
+  }
   return (
-    <div
-      className="px-5 py-3 flex-shrink-0"
-      style={{ borderTop: "1px solid var(--hair)" }}
-    >
-      <div className="flex items-center gap-1.5 mb-2">
+    <div className="px-5 py-2 flex-shrink-0" style={{ borderTop: "1px solid var(--hair)" }}>
+      <button
+        ref={line}
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 py-1 text-[13px] font-medium"
+      >
         <Moon className="h-3 w-3 text-[var(--text-3)]" strokeWidth={1.5} />
-        <span className="text-[13px] font-medium">Sleep timer</span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        <SleepChip label="Off" active={timer === null} onClick={clearSleepTimer} />
-        {SLEEP_MINUTES.map((m) => (
+        <span>Sleep timer · {now}</span>
+        <ChevronDown className={`ml-auto h-3.5 w-3.5 text-[var(--text-3)] ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="flex flex-wrap gap-1.5 pt-1.5 pb-1">
+          <SleepChip label="Off" active={timer === null} onClick={() => choose(clearSleepTimer)} />
+          {SLEEP_MINUTES.map((m) => (
+            <SleepChip
+              key={m}
+              label={`${m} min`}
+              active={activeMinutes === m}
+              onClick={() =>
+                choose(() => {
+                  lastArmedMinutes = m
+                  setSleepTimer({ mode: "minutes", endsAt: Date.now() + m * 60_000 })
+                })
+              }
+            />
+          ))}
           <SleepChip
-            key={m}
-            label={`${m} min`}
-            active={activeMinutes === m}
-            onClick={() => {
-              lastArmedMinutes = m
-              rerender((n) => n + 1)
-              setSleepTimer({ mode: "minutes", endsAt: Date.now() + m * 60_000 })
-            }}
+            label="End of track"
+            active={timer?.mode === "end-of-track"}
+            onClick={() => choose(() => setSleepTimer({ mode: "end-of-track" }))}
           />
-        ))}
-        <SleepChip
-          label="End of track"
-          active={timer?.mode === "end-of-track"}
-          onClick={() => setSleepTimer({ mode: "end-of-track" })}
-        />
-      </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -289,6 +302,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             <span className="text-[13px] text-[var(--text-3)] tabular-nums">
               {queue.length} {queue.length === 1 ? "song" : "songs"}
             </span>
+          )}
+          {queue.length > 1 && (
+            <button onClick={clearQueue} className="btn-quiet btn-icon !h-7 !w-7 flex-none hover:!text-[var(--danger)]" aria-label="Clear Queue" title="Clear Queue">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           )}
         </>
       }
@@ -477,21 +495,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             </div>
 
             <SleepTimerControl />
-            {/* Footer */}
-            {queue.length > 1 && (
-              <div
-                className="px-5 py-3 flex-shrink-0"
-                style={{ borderTop: "1px solid var(--hair)" }}
-              >
-                <button
-                  onClick={clearQueue}
-                  className="btn-quiet btn-sm w-full justify-center hover:!text-[var(--danger)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear Queue
-                </button>
-              </div>
-            )}
     </SidePanel>
   )
 }
