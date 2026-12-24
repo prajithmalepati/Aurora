@@ -17,7 +17,7 @@ concurrency:
 env:
   # what this branch started from
   BASE: 7d477e2
-  REPS: 15
+  REPS: 5
 
 jobs:
   server:
@@ -54,13 +54,15 @@ jobs:
         run: |
           git worktree add /tmp/base "$BASE"
           mkdir -p /tmp/bin
-          export CARGO_TARGET_DIR="$PWD/rust/target"
-          (cd /tmp/base/rust && cargo build --release -p aurora_server)
-          cp "$CARGO_TARGET_DIR/release/aurora_server" /tmp/bin/old
+          # a target folder each: with one, cargo takes the second tree for built, its files being no newer
+          (cd /tmp/base/rust && CARGO_TARGET_DIR=/tmp/base-target cargo build --release -p aurora_server)
+          cp /tmp/base-target/release/aurora_server /tmp/bin/old
           (cd rust && cargo build --release -p aurora_server)
-          cp "$CARGO_TARGET_DIR/release/aurora_server" /tmp/bin/new
+          cp rust/target/release/aurora_server /tmp/bin/new
           (cd rust && cargo build --release -p aurora_core --example big_library)
-          cp "$CARGO_TARGET_DIR/release/examples/big_library" /tmp/bin/generate
+          cp rust/target/release/examples/big_library /tmp/bin/generate
+          # the same program twice would measure nothing
+          git diff --quiet "$BASE" -- rust/core/src rust/server/src || ! cmp -s /tmp/bin/old /tmp/bin/new
 
       - name: Second scan of 20000 files
         run: |

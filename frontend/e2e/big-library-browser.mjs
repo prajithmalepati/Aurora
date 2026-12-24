@@ -127,11 +127,11 @@ async function visit(page, side) {
 
   await playAll(page, side, "Play All", "Play")
 
-  const title = page.locator(".night-who .night-tx b")
   for (let i = 0; i < 3; i++) {
-    const was = await title.getAttribute("title")
+    // the words of a song stand in an element of its own: a new one is the next song, whatever its title
+    await page.locator(".night-who .night-tx").evaluate((el) => (el.dataset.seen = "1"))
     await timed(page, side, "Skip", () => page.getByRole("button", { name: "Next", exact: true }).click(), () =>
-      page.waitForFunction((was) => document.querySelector(".night-who .night-tx b")?.title !== was, was, { timeout: LIMIT }))
+      page.locator(".night-who .night-tx:not([data-seen])").waitFor({ timeout: LIMIT }))
     await sleep(300)
   }
 
