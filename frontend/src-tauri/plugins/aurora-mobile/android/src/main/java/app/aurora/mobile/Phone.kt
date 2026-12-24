@@ -64,8 +64,8 @@ object Phone {
         // what shows beside a tablet's page, under the bars
         content.setBackgroundColor(Color.rgb(5, 6, 9))
         // the sizes are not known before the first layout, and change when the phone is turned
-        content.addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
-            if (r - l != or - ol || b - t != ob - ot) v.post { v.requestApplyInsets() }
+        content.addOnLayoutChangeListener { v, l, t, r, b, wasL, wasT, wasR, wasB ->
+            if (r - l != wasR - wasL || b - t != wasB - wasT) v.post { v.requestApplyInsets() }
         }
         ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
             val system = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
