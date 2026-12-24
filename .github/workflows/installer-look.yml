@@ -1,4 +1,5 @@
-# Trial only: puts the installer around the program of the last release, runs it and photographs its pages.
+# Trial only, for this branch: puts the installer around the program of the last release, runs it every way
+# it is run, and photographs its pages. Leaves the branch before the pull request is ready.
 name: installer look
 on:
   push:
@@ -8,7 +9,7 @@ permissions:
 jobs:
   look:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -20,13 +21,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo ${{ github.repository }} --pattern '*-setup.exe' --dir old
+          gh release download v2.1.0 --repo ${{ github.repository }} --pattern '*-setup.exe' --dir old
           Start-Process -Wait (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'
-          $from = "$env:LOCALAPPDATA\Aurora"; Get-ChildItem -Recurse $from | ForEach-Object { "$($_.FullName) $($_.Length)" }
-          $exe = (Get-ChildItem $from -Filter *.exe | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1).FullName; "program: $exe"
+          $from = "$env:LOCALAPPDATA\Aurora"
           New-Item -ItemType Directory -Force frontend/src-tauri/target/release, frontend/src-tauri/backend-bin, frontend/dist | Out-Null
-          Copy-Item $exe frontend/src-tauri/target/release/Aurora.exe
-          Copy-Item $exe frontend/src-tauri/target/release/app.exe
+          Copy-Item "$from\app.exe" frontend/src-tauri/target/release/Aurora.exe
           Copy-Item "$from\backend\*" frontend/src-tauri/backend-bin/
           Copy-Item "$from\THIRD-PARTY-LICENSES.txt" frontend/public/
           Start-Process -Wait "$from\uninstall.exe" -ArgumentList '/S'
@@ -35,11 +34,24 @@ jobs:
         shell: bash
         run: |
           cd frontend && echo '{"bundle":{"createUpdaterArtifacts":false}}' > plain.json
-          npx tauri bundle --bundles nsis --config plain.json --verbose 2>&1 | tail -60
+          npx tauri bundle --bundles nsis --config plain.json --verbose > bundle.log 2>&1 || { tail -80 bundle.log; exit 1; }
+          grep -E 'warning|Total size' bundle.log || true
           ls -la src-tauri/target/release/bundle/nsis
+      - name: Make one more for 150 %
+        shell: pwsh
+        run: |
+          Copy-Item (Get-ChildItem frontend/src-tauri/target/release/bundle/nsis/*.exe).FullName new-setup.exe
+          $look = 'frontend/src-tauri/installer/look.nsh'
+          $text = (Get-Content $look -Raw) -replace "(?m)^  System::Call 'user32::GetDpiForWindow.*\r?\n  Pop \`$A_Dpi", '  StrCpy $$A_Dpi 144'
+          if ($text -notmatch 'StrCpy \$A_Dpi 144') { throw 'the line to change was not found' }
+          Set-Content $look $text
+          Push-Location frontend/src-tauri/target/release/nsis/x64
+          & (Get-ChildItem "$env:LOCALAPPDATA\tauri\NSIS*\makensis.exe").FullName -INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V2 installer.nsi
+          Pop-Location
+          Copy-Item frontend/src-tauri/target/release/nsis/x64/nsis-output.exe big-setup.exe
       - name: Run it and look
         shell: pwsh
-        run: ./.github/installer-look.ps1
+        run: ./.github/installer-look.ps1 -New "$pwd\new-setup.exe" -Old (Get-ChildItem old/*.exe).FullName -Big "$pwd\big-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
