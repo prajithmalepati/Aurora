@@ -1097,7 +1097,9 @@ fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_js
         "sample_rate": metadata.sample_rate,
         "bit_depth": metadata.bit_depth,
         "file_size": metadata.file_size,
-        "waveform_peaks": metadata.waveform_peaks,
+        // in the library, and `GET /songs/{id}` gives them: in the answer of a first scan they were ten kilobytes a
+        // song, and a large folder's answer took gigabytes
+        "waveform_peaks": null,
         "dominant_color": metadata.dominant_color,
         "dominant_color_2": metadata.dominant_color_2,
         "replaygain_track_gain": metadata.replaygain_track_gain,
