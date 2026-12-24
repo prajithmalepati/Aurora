@@ -181,6 +181,23 @@ async fn answers_are_capped_in_size_and_time() {
     assert!(matches!(c.cover_art("al-1", None).await, Err(Error::NotSubsonic(_))));
 }
 
+/// A server that says nothing is given up on long before the silence allowed inside a running stream.
+#[tokio::test]
+async fn audio_that_does_not_begin_is_given_up_on() {
+    let limits = Limits::default();
+    assert_eq!(
+        [limits.first_byte, limits.idle, limits.timeout].map(|d| d.as_secs()),
+        [10, 30, 30]
+    );
+    let server = MockServer::start().await;
+    on(&server, "stream", ResponseTemplate::new(200).set_body_raw(vec![1u8; 10], "audio/flac").set_delay(Duration::from_secs(5))).await;
+    let soon = Limits { first_byte: Duration::from_millis(300), ..limits };
+    let c = Client::with_limits(&server.uri(), password(), soon).unwrap();
+    let started = std::time::Instant::now();
+    assert!(matches!(c.stream("s1", None).await, Err(Error::Unreachable("it did not answer in time"))));
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
 #[tokio::test]
 async fn songs_are_read_from_search_and_albums() {
     let server = MockServer::start().await;

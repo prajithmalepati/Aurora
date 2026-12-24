@@ -13,6 +13,7 @@ use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 const MAX_REDIRECTS: usize = 3;
 /// Longest song, album or cover id taken from a server, in bytes.
 const MAX_ID_LEN: usize = 512;
+const NO_ANSWER: &str = "it did not answer in time";
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
@@ -23,6 +24,8 @@ pub struct Limits {
     pub connect: Duration,
     /// Whole request, except audio.
     pub timeout: Duration,
+    /// Longest wait for audio to begin to be answered.
+    pub first_byte: Duration,
     /// Longest silence inside an audio body.
     pub idle: Duration,
 }
@@ -35,6 +38,7 @@ impl Default for Limits {
             stream_bytes: 4 * 1024 * 1024 * 1024,
             connect: Duration::from_secs(10),
             timeout: Duration::from_secs(30),
+            first_byte: Duration::from_secs(10),
             idle: Duration::from_secs(30),
         }
     }
@@ -69,7 +73,7 @@ fn fresh_salt() -> Result<String, Error> {
 /// the request address.
 fn transport(e: &reqwest::Error) -> Error {
     Error::Unreachable(if e.is_timeout() {
-        "it did not answer in time"
+        NO_ANSWER
     } else if e.is_connect() {
         "the connection failed"
     } else {
@@ -396,7 +400,9 @@ impl Client {
     /// reads the body and stops at `limits.stream_bytes`.
     pub async fn stream(&self, song_id: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
         let url = self.url("stream", &[("id", song_id), ("format", "raw")], true)?;
-        let resp = self.send(&self.audio, url, range).await?;
+        let resp = tokio::time::timeout(self.limits.first_byte, self.send(&self.audio, url, range))
+            .await
+            .map_err(|_| Error::Unreachable(NO_ANSWER))??;
         let status = resp.status().as_u16();
         if status == 416 {
             return Ok(resp);
