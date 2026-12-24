@@ -153,7 +153,7 @@ vec3 tone(vec3 c){c=c/(1.+max(c-.72,0.)*.85);return pow(max(c,0.),vec3(1./2.2));
 void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec3 c=textureLod(uS,uv,0.).rgb;
   c+=textureLod(uB,uv,0.).rgb*uBloom; c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
   float on=uShore.w*smoothstep(uShore.x,uShore.y,y);
-  if(on>.001){ float t=clamp((y-uShore.y)/(uRes.y-uShore.y),0.,1.),dock=smoothstep(uShore.z-150.*uK,uShore.z+40.*uK,y); dock*=dock;
+  if(on>.001){ float t=clamp((y-uShore.y)/(uRes.y-uShore.y),0.,1.),dock=smoothstep(uShore.z-24.*uK,uShore.z+40.*uK,y); dock*=dock;
     vec3 g=uLand+c*mix(.10+.32*exp(-t*3.2),.70,smoothstep(uShore.z,uShore.z+50.*uK,y));
     if(dock>0.) g+=soft(vec2(gl_FragCoord.x,uShore.y*.1),6.)*.62*dock;
     float l=dot(g,vec3(.2126,.7152,.0722)),cap=mix(.0155,.11,dock); c=mix(c,g*cap/(cap+max(l-cap*.45,0.)),on); }
