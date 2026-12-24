@@ -3,11 +3,11 @@ import type { Song } from "@/types"
 import type { MenuDialog } from "./store"
 
 /** A file stays where it is, and the next look at its folder finds it again. */
-function files(songs: Song[]): string {
-  if (!songs.some((s) => s.file_path && !s.source.startsWith("addon:"))) return "Files on disk are not touched."
+function rest(songs: Song[]): string {
+  if (!songs.some((s) => s.file_path && !s.source.startsWith("addon:"))) return "Files on disk are not touched. This cannot be undone."
   return songs.length === 1
-    ? "Its file stays on disk, so it comes back with the next look at its folder."
-    : "Songs whose files stay on disk come back with the next look at their folders."
+    ? "Its file stays on disk, so the next look at its folder brings it back as a new song."
+    : "Files stay on disk, so the next look at their folders brings them back as new songs."
 }
 
 export type Question = Exclude<MenuDialog, { kind: "edit-song" | "rename-smart" }>
@@ -17,7 +17,7 @@ export function wording(q: Question): { title: string; text: string } {
     case "delete-songs":
       return {
         title: q.songs.length === 1 ? `Delete "${q.songs[0].title}"?` : `Delete ${q.songs.length} songs?`,
-        text: `${q.songs.length === 1 ? "The song leaves" : "The songs leave"} your library, playlists and tags. ${files(q.songs)} This cannot be undone.`,
+        text: `${q.songs.length === 1 ? "The song leaves" : "The songs leave"} your library, playlists and tags. ${rest(q.songs)}`,
       }
     case "delete-playlist":
       return { title: `Delete playlist "${q.name}"?`, text: "Its songs stay in your library. This cannot be undone." }

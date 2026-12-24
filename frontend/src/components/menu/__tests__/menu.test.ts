@@ -159,14 +159,18 @@ describe("the question before deleting", () => {
   const ask = (...songs: Partial<Song>[]) => wording({ kind: "delete-songs", songs: songs as Song[] }).text
   const file = { file_path: "/m/a.flac", source: "local" }
 
-  it("says that a song whose file stays comes back", () => {
+  it("says that a song whose file stays comes back, and not that it is gone for good", () => {
     expect(ask(file)).toBe(
-      "The song leaves your library, playlists and tags. Its file stays on disk, so it comes back with the next look at its folder. This cannot be undone.",
+      "The song leaves your library, playlists and tags. Its file stays on disk, so the next look at its folder brings it back as a new song.",
     )
-    expect(ask(file, file)).toContain("Songs whose files stay on disk come back with the next look at their folders.")
+    expect(ask(file, file)).toBe(
+      "The songs leave your library, playlists and tags. Files stay on disk, so the next look at their folders brings them back as new songs.",
+    )
   })
 
   it("does not say so of a song without a file", () => {
-    expect(ask({ file_path: null, source: "addon:x" })).not.toContain("comes back")
+    expect(ask({ file_path: null, source: "addon:x" })).toBe(
+      "The song leaves your library, playlists and tags. Files on disk are not touched. This cannot be undone.",
+    )
   })
 })
