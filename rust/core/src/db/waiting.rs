@@ -251,15 +251,20 @@ pub fn settle(conn: &Connection) -> Result<usize> {
 static PLACED: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
 
 /// [`settle`] after songs came in or their tags were read. What brought them in has worked, so nothing here fails it.
-pub fn settle_after_change(conn: &Connection) {
+/// Returns how many found their place.
+pub fn settle_after_change(conn: &Connection) -> usize {
     match settle(conn) {
-        Ok(0) => {}
+        Ok(0) => 0,
         Ok(n) => {
             println!("Playlists: {n} waiting songs found their place");
             let library = conn.path().unwrap_or_default().to_string();
             *PLACED.lock().unwrap_or_else(PoisonError::into_inner).entry(library).or_default() += n;
+            n
         }
-        Err(e) => eprintln!("Playlists: waiting songs could not be looked for: {e}"),
+        Err(e) => {
+            eprintln!("Playlists: waiting songs could not be looked for: {e}");
+            0
+        }
     }
 }
 

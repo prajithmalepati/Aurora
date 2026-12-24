@@ -2084,7 +2084,14 @@ fn row_to_addon(row: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
         "fail_count": row.get::<_, i64>(5)?,
         "last_ok_at": row.get::<_, Option<String>>(6)?,
         "last_fail_at": row.get::<_, Option<String>>(7)?,
+        "at_home": row.get::<_, i64>(8)? != 0,
     }))
+}
+
+/// The user said yes to this add-on's address on the home network.
+pub fn set_addon_at_home(conn: &Connection, addon_id: &str) -> Result<()> {
+    conn.execute("UPDATE addons SET at_home = 1 WHERE id = ?1", [addon_id])?;
+    Ok(())
 }
 
 /// Insert a new addon. Returns Ok(()) or Err on duplicate.
@@ -2108,7 +2115,7 @@ pub fn insert_addon(
 /// List all addons. Returns JSON array.
 pub fn list_addons(conn: &Connection) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at \
+        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at, at_home \
          FROM addons ORDER BY added_at DESC",
     )?;
     let rows = stmt.query_map([], row_to_addon)?;
@@ -2122,7 +2129,7 @@ pub fn list_addons(conn: &Connection) -> Result<Vec<serde_json::Value>> {
 /// Get a single addon by ID.
 pub fn get_addon(conn: &Connection, addon_id: &str) -> Result<Option<serde_json::Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at \
+        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at, at_home \
          FROM addons WHERE id = ?1",
     )?;
     let mut rows = stmt.query_map([addon_id], row_to_addon)?;
@@ -2138,7 +2145,7 @@ pub fn get_addon_by_base_url(
     base_url: &str,
 ) -> Result<Option<serde_json::Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at \
+        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at, at_home \
          FROM addons WHERE base_url = ?1",
     )?;
     let mut rows = stmt.query_map([base_url], row_to_addon)?;
@@ -2154,12 +2161,12 @@ pub fn get_addon_full(
     addon_id: &str,
 ) -> Result<Option<(serde_json::Value, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at, manifest_json \
+        "SELECT id, base_url, name, version, enabled, fail_count, last_ok_at, last_fail_at, at_home, manifest_json \
          FROM addons WHERE id = ?1",
     )?;
     let mut rows = stmt.query_map([addon_id], |row| {
         let addon = row_to_addon(row)?;
-        let manifest: String = row.get(8)?;
+        let manifest: String = row.get(9)?;
         Ok((addon, manifest))
     })?;
     match rows.next() {

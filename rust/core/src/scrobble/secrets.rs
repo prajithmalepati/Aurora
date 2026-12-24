@@ -29,6 +29,15 @@ pub struct ServerSecret {
     pub secret: String,
 }
 
+/// A header the user gave one add-on. No `Debug`, as above.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AddonKey {
+    /// The address this was entered for; it is never sent to another.
+    pub base_url: String,
+    pub name: String,
+    pub value: String,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Secrets {
     #[serde(default)]
@@ -36,6 +45,9 @@ pub struct Secrets {
     /// By server id.
     #[serde(default)]
     pub servers: HashMap<String, ServerSecret>,
+    /// By add-on id.
+    #[serde(default)]
+    pub addons: HashMap<String, AddonKey>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());

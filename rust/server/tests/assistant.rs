@@ -111,7 +111,8 @@ impl Stream {
 }
 
 fn request(method: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Request<Body> {
-    let mut request = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    let mut request =
+        Request::builder().method(method).uri(path).header("content-type", "application/json").header("host", "127.0.0.1:4321");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -175,6 +176,10 @@ async fn the_key_opens_the_tools_and_nothing_else() {
     assert_eq!(app.send(call(&[("x-aurora-token", TOKEN)])).await.0, StatusCode::UNAUTHORIZED);
     // a web page, key or not
     let page = call(&[("x-aurora-assistant", &key), ("origin", "http://localhost:5173")]);
+    assert_eq!(app.send(page).await.0, StatusCode::FORBIDDEN);
+    // a page whose own name was made to point here
+    let mut page = call(&[("x-aurora-assistant", &key)]);
+    page.headers_mut().insert("host", "evil.example:4321".parse().unwrap());
     assert_eq!(app.send(page).await.0, StatusCode::FORBIDDEN);
     for tool in ["delete_songs", "settings", "scan"] {
         assert!(app.tool(tool, json!({})).await["error"].is_string(), "{tool}");
