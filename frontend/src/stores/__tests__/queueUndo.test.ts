@@ -96,3 +96,26 @@ describe("a press that replaces the queue", () => {
   })
 })
 
+describe("clearing the queue", () => {
+  it("can be undone, with the song that plays still in its place", async () => {
+    const s = await store()
+    s.getState().playSong(b, [a, b, c])
+    s.getState().toggleShuffle()
+    const before = s.getState()
+    s.getState().clearQueue()
+    expect(undos.map((u) => u.message)).toEqual(["Queue cleared"])
+    undos[0].undo()
+    expect(s.getState().queue).toEqual(before.queue)
+    expect(s.getState().originalQueue).toEqual(before.originalQueue)
+    expect(s.getState()).toMatchObject({ queueIndex: before.queueIndex, isShuffled: true })
+    expect(s.getState().currentSong).toBe(before.currentSong)
+  })
+
+  it("says nothing when there was nothing to clear", async () => {
+    const s = await store()
+    s.getState().playSong(a, [a])
+    s.getState().clearQueue()
+    expect(undos).toEqual([])
+  })
+})
+
