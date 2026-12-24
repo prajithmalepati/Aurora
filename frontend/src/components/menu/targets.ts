@@ -1,8 +1,11 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
+import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { sourceOf } from "@/lib/songSource"
+import { usePlayerStore } from "@/stores/playerStore"
 import { loadIndex } from "@/mix/index"
-import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
+import type { ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
 
 const BATCH = 5000
@@ -27,20 +30,29 @@ const known = (songs: Song[], playlistId?: number): Music => ({
 
 const lazy = (load: () => Promise<Song[]>, playlistId?: number): Music => ({ load, playlistId })
 
+const served = (song: Song) => sourceOf(song.source).kind === "server"
+
 const about = (song: Song): About => ({
   album: song.album,
   artist: song.artist,
-  local: !!song.file_path && !song.source.startsWith("addon:"),
+  albumBy: song.album_artist || song.artist,
+  local: !!song.file_path && sourceOf(song.source).kind === "file",
+  server: served(song),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>
 
 export function songsTarget(songs: Song[], extra: SongsExtra = {}): Target {
-  return { kind: "songs", music: known(songs), count: songs.length, ...(songs.length === 1 ? about(songs[0]) : {}), ...extra }
+  const facts = songs.length === 1 ? about(songs[0]) : { server: songs.some(served) }
+  return { kind: "songs", music: known(songs), count: songs.length, ...facts, ...extra }
 }
 
 export function queueTarget(song: Song, index: number, current: boolean): Target {
-  return { kind: "queue", music: known([song]), index, current, ...about(song) }
+  const { queue, queueIndex } = usePlayerStore.getState()
+  // a waiting song moves among those that wait
+  const up = !current && index > queueIndex + 1
+  const down = !current && index > queueIndex && index < queue.length - 1
+  return { kind: "queue", music: known([song]), index, current, up, down, ...about(song) }
 }
 
 interface AlbumOf {
@@ -56,10 +68,9 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
     kind: "album",
     name,
     album: name,
+    albumBy: artist,
     artist: artist === "Various Artists" ? null : artist,
-    music: lazy(
-      load ?? (async () => (await api.get<ApiResponse<AlbumDetail>>(`/albums/${encodeURIComponent(name)}`)).data.songs),
-    ),
+    music: lazy(load ?? (() => fetchAlbum(name, artist))),
     ...rest,
   }
 }

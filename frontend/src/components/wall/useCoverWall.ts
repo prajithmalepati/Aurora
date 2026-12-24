@@ -113,7 +113,6 @@ export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory
       restored.current = true
       element.scrollTop = memory.read()
     } else if (element.scrollTop > layout.height - frame.height) element.scrollTop = 0
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- which covers are held follows from the measured layout
     choose()
   }, [layout, frame, view, choose, memory])
 

@@ -17,7 +17,7 @@ import {
 import { rgb } from "./ink"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
-import { GROUND, Shelf, STANDS, type ShelfSongs } from "./shelf"
+import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
 import { spring, step, type Spring } from "./spring"
 import type { Box } from "./layout"
 
@@ -399,6 +399,9 @@ export class Scene {
   /** 1 on a page whose songs stand on the ground above their list */
   private land = spring(0, 0.56)
   private shelf = new Shelf()
+  /** standing covers on their way after a song was moved in the queue, by the song's place in it: `d` counts from the
+   *  current song */
+  private moves = new Map<number, { d: number; off: Spring }>()
   private place: ShelfPlace = { x: 0, foot: 0, size: 1 }
   /** the place as it is now: it follows the page's softly */
   private stands: ShelfPlace | null = null
@@ -568,6 +571,10 @@ export class Scene {
   setSong(queue: SceneSong[], index: number, loop = false): void {
     const changed = queue[index]?.id !== this.queue[this.index]?.id
     const n = queue.length
+    const move = n === this.queue.length ? oneMove(n, (i) => this.queue[i].id, (i) => queue[i].id) : null
+    // one song was moved: the current one stays where it is, and the others change places
+    if (move && move.from(index) === this.index) this.changePlaces(move, queue, index, loop)
+    else if (this.queue.length !== n || queue.some((s, i) => s.id !== this.queue[i].id)) this.moves.clear()
     // the same queue going past an end: carry the carousel on, not back through the whole queue
     if (loop && this.cueId !== null && n > 1 && n === this.queue.length && queue.every((s, i) => s.id === this.queue[i].id)) {
       const on = (((index - this.index) % n) + n) % n
@@ -586,6 +593,26 @@ export class Scene {
       if (first) this.ring = -1
     }
     this.wake()
+  }
+
+  private changePlaces(move: NonNullable<ReturnType<typeof oneMove>>, queue: SceneSong[], index: number, loop: boolean): void {
+    const n = queue.length
+    const place = (i: number, from: number) => {
+      const on = (((i - from) % n) + n) % n
+      if (!loop || n < 2) return i - from
+      return on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
+    }
+    const moves = new Map<number, { d: number; off: Spring }>()
+    for (let i = 0; i < n; i++) {
+      const was = move.from(i)
+      const on = this.moves.get(was)
+      const from = on ? on.d + on.off.v : inSight(place(was, this.index))
+      const d = inSight(place(i, index))
+      if (Math.abs(from - d) > 1e-3) moves.set(i, { d, off: { ...changing(from - d), s: on?.off.s ?? 0 } })
+    }
+    this.moves = moves
+    this.slide.v += index - this.index
+    this.index = index
   }
 
   setPlaying(playing: boolean): void {
@@ -1125,6 +1152,10 @@ export class Scene {
       }
       for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
     }
+    for (const [i, { off }] of this.moves) {
+      if (!(this.reduced || off.v === 0)) for (let k = 0; k < 2; k++) moving = step(off, dt / 2) || moving
+      if (this.reduced || (!off.v && !off.s) || this.mode === "off") this.moves.delete(i)
+    }
     // nothing of the ground is left to see: now the camera may be where a plain page has it
     if (this.veil.t && (this.veil.v > 0.997 || this.land.v < 0.02)) {
       for (const p of [this.veil, this.land]) p.v = p.t = p.s = 0
@@ -1258,11 +1289,19 @@ export class Scene {
     const bar = this.mini
     const n = this.queue.length
     const loop = this.loop && n > 1
+    const places: { d: number; i: number; off: number }[] = []
     for (let d = AHEAD; d >= -BEHIND; d--) {
       const at = this.index + d
       if (!loop && (at < 0 || at >= n)) continue
       const i = ((at % n) + n) % n
-      const q = at - this.slide.v
+      const move = this.moves.get(i)
+      places.push({ d, i, off: move?.d === d ? move.off.v : 0 })
+    }
+    // those on their way to a place out of sight
+    for (const [i, { d, off }] of this.moves) if (d < -BEHIND || d > AHEAD) places.push({ d, i, off: off.v })
+    for (const { d, i, off } of places) {
+      const rest = this.index + d - this.slide.v
+      const q = rest + off
       if (q < -2.6 || q > 5.4) continue
       const e = this.sleeveAt(i)
       if (e === this.nobody) continue
@@ -1288,7 +1327,7 @@ export class Scene {
       // only the song itself stands beside its words
       alpha *= 1 - smooth(0, 0.42, this.aside.v) * smooth(0.15, 0.7, a)
       const f = 1 - Math.min(1, a)
-      sprites.push(this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, a))
+      sprites.push(this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, depth(q, rest)))
       queue.push({ index: i, away: Math.abs(d), x, y, size, alpha })
     }
     sprites.sort((a, b) => b.z - a.z)
@@ -1319,7 +1358,7 @@ export class Scene {
     if (flight && Math.abs(this.land.t - this.land.v) < 0.004) this.flight = null
     const there = smooth(0.4, 0.95, this.land.v) * (1 - clamp(this.veil.v)) * (this.walks === "row" ? Number(own <= 0.015) : 1 - smooth(0, 0.35, own))
     if (!flight && (there < 0.01 || view.to[1] <= 0)) return { sprites, shelf }
-    for (const { song, cover, place, alpha } of this.shelf.covers()) {
+    for (const { song, cover, place, z, alpha } of this.shelf.covers()) {
       const layer = this.hero(cover)
       if (layer < 0) continue
       const a = Math.abs(place)
@@ -1334,7 +1373,7 @@ export class Scene {
         seen = 1
       }
       if (seen < 0.004) continue
-      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, a), wide })
+      sprites.push({ ...this.sprite(x, y, size, seen, 1 - Math.min(1, a), layer, tint, still, 1, z), wide })
       if (seen > 0.5) shelf.push({ index: song, away: a, x, y, size, alpha: seen })
     }
     // a cover that changes is drawn over the one it was: the order of equals stays

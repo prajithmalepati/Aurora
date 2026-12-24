@@ -27,9 +27,40 @@ describe("the groups of Settings", () => {
 
   it("keep the lyrics lookup under Connections, found by “lyrics” and by “words”", async () => {
     const lyrics = await rows(async () => (await import("../groups/useLyrics")).useLyrics)
-    expect(lyrics).toMatchObject([{ group: "connections", section: "Lyrics", name: "Look up lyrics online" }])
+    expect(lyrics).toMatchObject([
+      { group: "connections", section: "Lyrics", name: "Look up lyrics online" },
+      { group: "connections", section: "Lyrics", name: "Show pronunciation" },
+    ])
     const { findSettings } = await import("../setting")
-    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(1)
+    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(2)
+  })
+
+  it("keep assistants off until asked, under Connections, found by “mcp”", async () => {
+    const assistants = await rows(async () => (await import("../groups/useAssistants")).useAssistants)
+    expect(assistants).toMatchObject([{ group: "connections", section: "Assistants", name: "Let an assistant control Aurora" }])
+    expect(assistants[0].below).toBeUndefined()
+    const { findSettings } = await import("../setting")
+    expect(findSettings(assistants, "mcp", () => "Connections")).toHaveLength(1)
+    const { config } = await import("@/lib/assistantConfig")
+    expect(JSON.parse(config({ command: "/opt/aurora", args: ["mcp"] }))).toEqual({
+      mcpServers: { aurora: { command: "/opt/aurora", args: ["mcp"] } },
+    })
+  })
+
+  it("offer a music server of one's own, found by “navidrome”", async () => {
+    const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
+    expect(server).toMatchObject([
+      { group: "connections", section: "Your music server", name: "Connect a server" },
+      { group: "connections", section: "Cloud storage", name: "Connect cloud storage" },
+    ])
+    const { findSettings } = await import("../setting")
+    expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
+  })
+
+  it("find the sleep timer, which is in the queue panel", async () => {
+    const playback = await rows(async () => (await import("../groups/usePlayback")).usePlayback)
+    const { findSettings } = await import("../setting")
+    expect(findSettings(playback, "sleep timer", () => "Playback").map((s) => s.id)).toEqual(["sleep"])
   })
 
   it("show each heading of Look and motion once: the sky, the song page, lists", async () => {

@@ -1,6 +1,7 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
+import { sourceOf } from "@/lib/songSource"
 import { isPlayable } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
@@ -72,7 +73,7 @@ export const SongRow = memo(function SongRow({
     if (!actions.play(song, index)) playSong(song)
   }
 
-  const isAddon = song.source.startsWith("addon:")
+  const isRemote = sourceOf(song.source).kind !== "file"
   const canPlay = isPlayable(song)
 
   // Build cell context for registry render functions
@@ -80,7 +81,7 @@ export const SongRow = memo(function SongRow({
     isCurrentSong,
     isCurrentlyPlaying,
     index,
-    isAddon,
+    isRemote,
     onPlay: handlePlay,
     menuTarget,
   }
@@ -109,6 +110,7 @@ export const SongRow = memo(function SongRow({
             className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
+            aria-label={`Move ${song.title}`}
           >
             <GripVertical className="h-3.5 w-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
           </td>

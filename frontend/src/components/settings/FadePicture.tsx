@@ -30,8 +30,9 @@ function useTwoSongs(): [Song, Song] | null {
   }, [enough])
   return useMemo(() => {
     if (fits(current ?? undefined) && fits(next)) return [current!, next]
-    const a = fits(current ?? undefined) ? current! : others.find((s) => s.album_art_path)
-    const b = others.find((s) => s.album_art_path && a && s.id !== a.id && s.album_art_path !== a.album_art_path)
+    const art = (s: Song) => s.album_art_path || s.artwork_url
+    const a = fits(current ?? undefined) ? current! : others.find(art)
+    const b = others.find((s) => art(s) && a && s.id !== a.id && art(s) !== art(a))
     return a && b ? [a, b] : null
   }, [current, next, others])
 }

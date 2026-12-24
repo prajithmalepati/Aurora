@@ -6,10 +6,12 @@ import { toast } from "@/lib/toast"
 import { GROUPS, useSettingsPage, type GroupId } from "@/stores/settingsPageStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useApp } from "./groups/useApp"
+import { useAssistants } from "./groups/useAssistants"
 import { useConnections, type DrawnSetting } from "./groups/useConnections"
 import { useFolders } from "./groups/useFolders"
 import { useLook } from "./groups/useLook"
 import { useLyrics } from "./groups/useLyrics"
+import { useMusicServer } from "./groups/useMusicServer"
 import { usePlayback } from "./groups/usePlayback"
 import { findSettings, resetAll } from "./setting"
 import { SettingRow } from "./SettingRow"
@@ -83,7 +85,7 @@ export function SettingsView() {
   const updateReady = useUpdateStore((s) => s.status === "available")
   const folders = useFolders()
   const app = useApp()
-  const settings: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useLyrics(), ...useConnections(), ...app.settings]
+  const settings: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useMusicServer(), ...useLyrics(), ...useConnections(), ...useAssistants(), ...app.settings]
   const page = useRef<HTMLDivElement>(null)
   const searching = query.trim() !== ""
 

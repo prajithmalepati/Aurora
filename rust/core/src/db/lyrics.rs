@@ -29,12 +29,14 @@ pub struct SongLookup {
     pub album: Option<String>,
     pub duration: Option<f64>,
     pub file_path: Option<String>,
+    pub source: Option<String>,
+    pub external_id: Option<String>,
 }
 
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
     Ok(conn
         .query_row(
-            "SELECT title, artist, album, duration, file_path FROM songs WHERE id = ?1",
+            "SELECT title, artist, album, duration, file_path, source, external_id FROM songs WHERE id = ?1",
             params![song_id],
             |r| {
                 Ok(SongLookup {
@@ -43,6 +45,8 @@ pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>
                     album: r.get(2)?,
                     duration: r.get(3)?,
                     file_path: r.get(4)?,
+                    source: r.get(5)?,
+                    external_id: r.get(6)?,
                 })
             },
         )
@@ -77,6 +81,21 @@ pub fn put_cached(conn: &Connection, song_id: i64, c: &CachedLyrics) -> Result<(
 
 pub fn delete_cached(conn: &Connection, song_id: i64) -> Result<()> {
     conn.execute("DELETE FROM lyrics_cache WHERE song_id = ?1", params![song_id])?;
+    Ok(())
+}
+
+/// A song is called something else now: what was looked up under the old words
+/// is forgotten, so that it is asked for again. Words from the file, an .lrc or
+/// the user's server stay; only "asked, none with times" is taken off them.
+pub fn forget_looked_up(conn: &Connection, song_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM lyrics_cache WHERE song_id = ?1 AND source IN ('lrclib', ?2)",
+        params![song_id, SOURCE_NONE],
+    )?;
+    conn.execute(
+        "UPDATE lyrics_cache SET synced = NULL WHERE song_id = ?1 AND synced = ?2",
+        params![song_id, NONE_TIMED],
+    )?;
     Ok(())
 }
 

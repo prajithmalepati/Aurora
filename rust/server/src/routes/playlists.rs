@@ -13,7 +13,7 @@ use image::ImageFormat;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aurora_core::db::queries::PlaylistError;
+use aurora_core::db::queries::{ImportSong, PlaylistError};
 use crate::AppState;
 use super::envelope;
 
@@ -601,7 +601,8 @@ pub async fn export_playlist(
             } else {
                 // M3U / M3U8 — return raw text (Python parity)
                 let mut lines = vec!["#EXTM3U".to_string()];
-                for s in &songs {
+                // a list of paths has no place for a song without a file: left out, and the window says how many
+                for s in songs.iter().filter(|s| s["file_path"].as_str().is_some_and(|p| !p.is_empty())) {
                     let duration = s.get("duration").and_then(|v| v.as_i64()).unwrap_or(-1);
                     let artist = s.get("artist").and_then(|v| v.as_str()).unwrap_or("");
                     let title = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -697,14 +698,23 @@ pub async fn import_playlist(
         }
     };
 
-    let file_paths: Vec<String> = songs.iter()
-        .filter_map(|s| s.get("file_path").and_then(|v| v.as_str()).map(|s| s.to_string()))
+    let wanted: Vec<ImportSong> = songs.iter()
+        .map(|s| {
+            let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            ImportSong {
+                file_path: text("file_path"),
+                title: text("title").unwrap_or_default(),
+                artist: text("artist").unwrap_or_default(),
+                album: text("album"),
+                duration: s.get("duration").and_then(Value::as_f64),
+            }
+        })
         .collect();
 
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::import_playlist(
         &conn, &name, color.as_deref(), emoji.as_deref(),
-        crossfade_enabled, crossfade_duration_s, crossfade_curve, &file_paths,
+        crossfade_enabled, crossfade_duration_s, crossfade_curve, &wanted,
     ) {
         Ok((playlist_id, final_name, matched_count, unmatched_paths)) => {
             envelope::ok(serde_json::json!({
@@ -717,7 +727,7 @@ pub async fn import_playlist(
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("no_matches") {
-                (StatusCode::NOT_FOUND, Json(serde_json::json!({"detail": format!("No songs matched from the library. {} file(s) not found.", file_paths.len())}))).into_response()
+                (StatusCode::NOT_FOUND, Json(serde_json::json!({"detail": format!("No songs matched from the library. {} song(s) not found.", wanted.len())}))).into_response()
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
             }

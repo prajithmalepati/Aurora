@@ -1,6 +1,6 @@
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
-import { useSongStore } from "@/stores/songStore"
+import { playListed } from "@/mix/play"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
@@ -16,7 +16,8 @@ import { registerSeek } from "@/lib/seekBridge"
 import { formatFileSize, formatLabel, qualityLabel } from "@/lib/utils"
 import type { Song } from "@/types"
 import { displayArtist } from "@/lib/displayArtist"
-import { addonName } from "@/lib/addonName"
+import { sourceName } from "@/lib/songSource"
+import { useServerStore } from "@/stores/serverStore"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import { menuProps } from "@/components/menu/menuProps"
@@ -83,6 +84,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
   const crossfadeFromTitle = usePlayerStore((s) => s.crossfadeFromTitle)
   const addons = useAddonStore((s) => s.addons)
+  const servers = useServerStore((s) => s.servers)
   const target = () => queueTarget(song, usePlayerStore.getState().queueIndex, true)
 
   return (
@@ -106,7 +108,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
               </span>
             </small>
           ) : (
-            <AudioMetadataLine song={song} from={song.source.startsWith("addon:") ? addonName(song.source, addons) : null} />
+            <AudioMetadataLine song={song} from={sourceName(song.source, addons, servers)} />
           )}
         </span>
       ) : (
@@ -154,13 +156,6 @@ function Volume() {
   )
 }
 
-function shuffleLibrary() {
-  const playable = useSongStore.getState().songs.filter(isPlayable)
-  if (playable.length === 0) return
-  const shuffled = [...playable].sort(() => Math.random() - 0.5)
-  usePlayerStore.getState().playSong(shuffled[0], shuffled)
-}
-
 /** Before the first song of the session. */
 function IdleBar() {
   return (
@@ -168,7 +163,7 @@ function IdleBar() {
       <span className="night-idle">
         Nothing playing<small>Pick a song or press Play</small>
       </span>
-      <button className="night-shuffle-all" onClick={shuffleLibrary}>
+      <button className="night-shuffle-all" onClick={() => void playListed({ shuffle: true })}>
         Shuffle library
       </button>
     </>

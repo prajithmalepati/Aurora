@@ -34,6 +34,10 @@ const BIN: &str = if cfg!(target_os = "windows") {
 };
 
 fn resolve_backend_bin(app: &tauri::AppHandle) -> std::path::PathBuf {
+    backend_bin(|| app.path().resource_dir().expect("resource_dir"))
+}
+
+fn backend_bin(resource_dir: impl FnOnce() -> std::path::PathBuf) -> std::path::PathBuf {
     if cfg!(debug_assertions) {
         // Dev: repo-relative path from src-tauri/
         // Requires: cargo build --release -p aurora_server
@@ -41,8 +45,40 @@ fn resolve_backend_bin(app: &tauri::AppHandle) -> std::path::PathBuf {
         manifest_dir.join("../../rust/target/release").join(BIN)
     } else {
         // Bundled under resource_dir/backend/ (see resource map in tauri.conf.json).
-        let resource_dir = app.path().resource_dir().expect("resource_dir");
-        resource_dir.join("backend").join(BIN)
+        resource_dir().join("backend").join(BIN)
+    }
+}
+
+/// `aurora mcp` is what an assistant starts when Aurora is an AppImage, whose
+/// insides move at every start: the server program takes over this process's
+/// input and output, and no window is made.
+fn run_bridge(package: &tauri::PackageInfo) -> ! {
+    let bin = backend_bin(|| {
+        tauri::utils::platform::resource_dir(package, &tauri::Env::default()).unwrap_or_default()
+    });
+    let mut cmd = Command::new(bin);
+    cmd.arg("mcp");
+    #[cfg(unix)]
+    let failed = std::os::unix::process::CommandExt::exec(&mut cmd);
+    #[cfg(not(unix))]
+    let failed = match cmd.status() {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(e) => e,
+    };
+    eprintln!("Aurora could not start its server program: {failed}");
+    std::process::exit(1)
+}
+
+/// Switch the assistant's door off, so that its key's file does not outlive the
+/// app: the server is killed, not asked to end.
+fn close_door(port: u16, token: &str) {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .no_proxy()
+        .build();
+    if let Ok(client) = client {
+        let url = format!("http://127.0.0.1:{port}/api/assistant/off");
+        let _ = client.post(url).header("X-Aurora-Token", token).send();
     }
 }
 
@@ -134,8 +170,8 @@ fn spawn_backend(
 
 /// Validate that an HTTP response matches the Aurora health contract.
 ///
-/// The Rust server returns at minimum `{"status": "ok", "database": "connected"}`.
-/// A 2xx response with a different body (e.g. plain text, missing fields) is not
+/// Asked without the token, the server answers `{"status": "ok"}`.
+/// A 2xx response with a different body (e.g. plain text, no status) is not
 /// considered healthy — the server may still be starting up or misconfigured.
 fn is_valid_health_response(status: reqwest::StatusCode, body: &str) -> bool {
     if !status.is_success() {
@@ -146,7 +182,7 @@ fn is_valid_health_response(status: reqwest::StatusCode, body: &str) -> bool {
         Err(_) => return false,
     };
     v.get("status").and_then(|s| s.as_str()) == Some("ok")
-        && v.get("database").and_then(|d| d.as_str()) == Some("connected")
+        && v.get("database").is_none_or(|d| d == "connected")
 }
 
 /// Format an actionable diagnostic message for an alive-but-unhealthy sidecar.
@@ -392,6 +428,13 @@ fn restart_sidecar(handle: &tauri::AppHandle, mut code: Option<i32>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // a phone has no assistant beside it to start the bridge
+    #[cfg(desktop)]
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        run_bridge(context.package_info());
+    }
+
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder
@@ -543,7 +586,7 @@ pub fn run() {
 
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error building tauri application");
 
     app.run(|app_handle, event| {
@@ -551,6 +594,10 @@ pub fn run() {
             let state = app_handle.state::<SidecarState>();
             // Signal monitor thread to stop BEFORE killing the child
             state.shutting_down.store(true, Ordering::Release);
+            close_door(
+                *state.port.lock().unwrap_or_else(|e| e.into_inner()),
+                &state.token.lock().unwrap_or_else(|e| e.into_inner()),
+            );
             let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref mut child) = *guard {
                 log::info!("sidecar: killing backend on exit");
@@ -580,9 +627,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_database_rejected() {
-        let body = r#"{"status":"ok","song_count":0}"#;
-        assert!(!is_valid_health_response(StatusCode::OK, body));
+    fn the_short_answer_without_a_token_is_accepted() {
+        assert!(is_valid_health_response(StatusCode::OK, r#"{"status":"ok"}"#));
     }
 
     #[test]

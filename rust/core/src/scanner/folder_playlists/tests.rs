@@ -331,3 +331,22 @@ fn a_better_copy_new_to_a_folder_joins_that_folders_playlist() {
 
     assert_eq!(sorted_members(&lib), ["Anime: x", "FLAC: other, x"]);
 }
+
+/// A file whose only twin in the library is a server's song stands for no song
+/// here, so it puts nothing into its folder's playlist.
+#[test]
+fn a_server_song_joins_no_folder_playlist() {
+    let lib = Library::new(&["Album/one.wav"]);
+    let file = lib.music().join("Album/one.wav");
+    let meta = crate::scanner::extract_metadata(&file.to_string_lossy()).unwrap();
+    lib.conn
+        .execute(
+            "INSERT INTO songs (title, artist, album, duration, source, external_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'server:1', 'r1', 'x', 'x')",
+            rusqlite::params![meta.title, meta.artist, meta.album, meta.duration],
+        )
+        .unwrap();
+
+    assert_eq!(lib.make("Album"), 0);
+    assert!(lib.playlists().is_empty());
+}

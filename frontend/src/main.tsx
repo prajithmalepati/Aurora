@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
 import { installAndroid, onAndroid } from '@/lib/android'
+import { installAssistant } from '@/lib/assistant'
 
 if (onAndroid) installAndroid()
 
@@ -31,6 +32,8 @@ if (import.meta.env.PROD) {
     }
   })
 }
+
+installAssistant()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

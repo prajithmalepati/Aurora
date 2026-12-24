@@ -19,10 +19,23 @@ pub struct Connection {
     pub last_success_at: Option<i64>,
 }
 
+/// The sign-in for one of the user's music servers. No `Debug`, as above.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ServerSecret {
+    /// The address this was entered for; it is never used for another.
+    pub base_url: String,
+    /// `secret` is an API key, otherwise a password.
+    pub api_key: bool,
+    pub secret: String,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Secrets {
     #[serde(default)]
     pub connections: HashMap<String, Connection>,
+    /// By server id.
+    #[serde(default)]
+    pub servers: HashMap<String, ServerSecret>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -69,8 +82,9 @@ pub fn update<R>(path: &Path, f: impl FnOnce(&mut Secrets) -> R) -> std::io::Res
     Ok(r)
 }
 
+/// A new file that only the user can read.
 #[cfg(unix)]
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
@@ -80,7 +94,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(bytes)?;
@@ -90,6 +104,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_store_from_before_servers_keeps_its_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("secrets.json");
+        let old = r#"{"connections":{"lastfm":{"credential":"sk","user_name":"u","valid":true,"last_success_at":5}}}"#;
+        std::fs::write(&p, old).unwrap();
+        update(&p, |s| {
+            let secret = ServerSecret { base_url: "http://h".into(), api_key: false, secret: "pw".into() };
+            s.servers.insert("1".into(), secret);
+        })
+        .unwrap();
+        let s = load(&p);
+        assert_eq!(s.connections["lastfm"].credential, "sk");
+        assert_eq!(s.servers["1"].secret, "pw");
+    }
 
     #[test]
     fn unreadable_store_is_never_overwritten() {

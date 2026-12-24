@@ -16,6 +16,7 @@ pub mod levels;
 pub mod missing;
 pub mod moved_folder;
 pub mod peaks;
+pub mod remote;
 
 use regex::Regex;
 use std::path::Path;
@@ -267,6 +268,12 @@ fn determine_format(path: &Path) -> String {
     }
 }
 
+/// Every track artist of a tag as one text.
+fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
+    let artists = tag.map(|t| t.get_strings(lofty::tag::ItemKey::TrackArtist).collect::<Vec<_>>());
+    artists.unwrap_or_default().join("; ")
+}
+
 // ---------------------------------------------------------------------------
 // ReplayGain extraction
 // ---------------------------------------------------------------------------
@@ -276,15 +283,19 @@ fn determine_format(path: &Path) -> String {
 pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::file::TaggedFileExt;
     use lofty::probe::Probe;
-    use lofty::tag::ItemKey;
 
     let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) else {
         return (None, None, None, None);
     };
 
-    let tag = match tagged.primary_tag().or_else(|| tagged.first_tag()) {
-        Some(t) => t,
-        None => return (None, None, None, None),
+    replaygain_of(tagged.primary_tag().or_else(|| tagged.first_tag()))
+}
+
+fn replaygain_of(tag: Option<&lofty::tag::Tag>) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
+    use lofty::tag::ItemKey;
+
+    let Some(tag) = tag else {
+        return (None, None, None, None);
     };
 
     let mut track_gain: Option<f64> = None;
@@ -343,7 +354,7 @@ pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
 pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMetadata> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::probe::Probe;
-    use lofty::tag::{Accessor, ItemKey};
+    use lofty::tag::Accessor;
     use std::fs;
 
     let path = Path::new(file_path);
@@ -397,21 +408,7 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         .filter(|s| !s.is_empty());
 
     // Artist — join multiple values with "; " then parse
-    let raw_artist = if let Some(t) = tag {
-        let artists: Vec<String> = t
-            .get_strings(ItemKey::TrackArtist)
-            .map(|s| s.to_string())
-            .collect();
-        if artists.is_empty() {
-            String::new()
-        } else if artists.len() == 1 {
-            artists[0].clone()
-        } else {
-            artists.join("; ")
-        }
-    } else {
-        String::new()
-    };
+    let raw_artist = raw_artist(tag);
 
     let tag_fields = tag_fields_from_tag(tag);
 

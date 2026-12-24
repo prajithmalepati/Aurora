@@ -157,8 +157,9 @@ async function edit(t: MusicTarget) {
     useSongStore.getState().setView({ kind: "playlist", playlistId: t.id })
     return
   }
-  const [song] = await t.music.load()
-  if (song) useMenu.setState({ dialog: { kind: "edit-song", song } })
+  // asked again: the copy at hand may be old, or hold less than the dialog shows
+  const list = await byIds((await t.music.load()).map((song) => song.id))
+  if (list.length) useMenu.setState({ dialog: { kind: "edit-song", songs: list } })
 }
 
 async function remove(t: MusicTarget) {
@@ -184,7 +185,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return addToQueue(t)
     case "album":
       if ("album" in t && t.album) {
-        useMenu.setState({ visit: { album: t.album } })
+        useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
         useSongStore.getState().setView({ kind: "albums" })
       }
       return
@@ -223,6 +224,10 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
         t.removeFromPlaylist?.(await t.music.load())
         t.done?.()
       }
+      return
+    case "moveUp":
+    case "moveDown":
+      if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
       return
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)

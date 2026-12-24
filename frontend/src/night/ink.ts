@@ -1,11 +1,14 @@
 /* Colours from a palette, for CSS, SVG and canvas. */
-import type { Palette, RGB } from "./palette"
+import { litOf, type Palette, type RGB } from "./palette"
 import { clamp } from "./math"
 
 const bytes = (c: RGB) => c.map((v) => Math.round(255 * Math.pow(clamp(v), 1 / 2.2)))
 
 /** A linear-RGB colour as a CSS colour. */
 export const rgb = (c: RGB) => `rgb(${bytes(c).join(" ")})`
+
+/** The buttons' colour under a light given as `rgb(r g b)`. */
+export const litCss = (key: string) => `rgb(${litOf(key.match(/\d+/g)!.map(Number) as RGB).join(" ")})`
 
 /** `percent` of the colour, the rest white, mixed in OKLab. */
 export const whitened = (c: RGB, percent: number) => `color-mix(in oklab, ${rgb(c)} ${percent}%, white)`

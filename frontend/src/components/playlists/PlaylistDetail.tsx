@@ -3,6 +3,7 @@ import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import type { PlaylistSong, PlaylistDetail as PlaylistDetailType, Song } from "@/types"
 import { findSongs } from "@/lib/findSongs"
+import { leftOutOfList } from "@/lib/leftOut"
 import { errorMessage } from "@/lib/errorMessage"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { stage } from "@/night/appStage"
@@ -58,7 +59,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const setView = useSongStore((state) => state.setView)
   const fetchPlaylistDetail = usePlaylistStore((state) => state.fetchPlaylistDetail)
   const deletePlaylist = usePlaylistStore((state) => state.deletePlaylist)
-  const removeSongFromPlaylist = usePlaylistStore((state) => state.removeSongFromPlaylist)
+  const removeSongsFromPlaylist = usePlaylistStore((state) => state.removeSongsFromPlaylist)
   const reorderSongs = usePlaylistStore((state) => state.reorderSongs)
   const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
 
@@ -168,7 +169,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const songsWithArt = useMemo(
     () =>
       activePlaylist && !activePlaylist.image_url
-        ? activePlaylist.songs.filter((s) => s.album_art_path)
+        ? activePlaylist.songs.filter((s) => s.album_art_path || s.artwork_url)
         : [],
     [activePlaylist]
   )
@@ -193,6 +194,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
+      const left = leftOutOfList(format, activePlaylist.songs)
+      if (left) toast(left, { duration: 6000 })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Export failed'
       toast.error(message)
@@ -204,11 +207,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const visit = useMenu((s) => s.visit)
+  // "Edit" picked in a menu: the dialog opens once the playlist is there, and the wish is used up
+  const asked = !!visit && "editPlaylist" in visit && !loading && activePlaylist?.id === visit.editPlaylist
+  if (asked && !editDialogOpen) setEditDialogOpen(true)
   useEffect(() => {
-    if (!visit || !("editPlaylist" in visit) || loading || activePlaylist?.id !== visit.editPlaylist) return
-    useMenu.setState({ visit: null })
-    handleEdit()
-  })
+    if (asked) useMenu.setState({ visit: null })
+  }, [asked])
 
   const handleDelete = async () => {
     if (!activePlaylist) return
@@ -224,16 +228,14 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
-  // ── Single song remove ──
+  // ── Remove songs ──
 
-  const handleRemoveSong = async (song: PlaylistSong) => {
+  const handleRemoveSongs = async (songs: Song[]) => {
     if (!activePlaylist) return
     try {
-      await removeSongFromPlaylist(activePlaylist.id, song.id)
-      toast.success("Song removed from playlist")
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to remove song"
-      toast.error(message)
+      await removeSongsFromPlaylist(activePlaylist.id, songs.map((s) => s.id))
+    } catch {
+      // toast is already in store
     }
   }
 
@@ -519,10 +521,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             const ps = sortedSongs[index]
             if (ps) handlePlaySong(ps)
           }}
-          onRemoveFromPlaylist={(song) => {
-            const ps = activePlaylist?.songs.find((s) => s.id === song.id)
-            if (ps) handleRemoveSong(ps)
-          }}
+          onRemoveFromPlaylist={(songs) => void handleRemoveSongs(songs)}
           onTrim={(songId) => setOpenTrimId(openTrimId === songId ? null : songId)}
           isDraggable={isDragEnabled}
           onReorder={handleReorder}

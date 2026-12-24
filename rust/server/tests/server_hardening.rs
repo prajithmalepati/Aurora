@@ -483,9 +483,9 @@ async fn albums_group_by_album_artist() {
             ("Y", None, "Greatest"),
         ].iter().enumerate() {
             conn.execute(
-                "INSERT INTO songs (id, title, artist, album, album_artist, source, created_at, updated_at) \
-                 VALUES (?1, 't', ?2, ?3, ?4, 'manual', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
-                aurora_core::rusqlite::params![i as i64 + 1, artist, album, album_artist],
+                "INSERT INTO songs (id, title, artist, album, album_artist, file_path, source, created_at, updated_at) \
+                 VALUES (?1, 't', ?2, ?3, ?4, ?5, 'local', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+                aurora_core::rusqlite::params![i as i64 + 1, artist, album, album_artist, format!("/m/{artist}/{i}.flac")],
             ).unwrap();
         }
     }
@@ -498,6 +498,199 @@ async fn albums_group_by_album_artist() {
     assert_eq!(comp[0]["song_count"], 2);
     // same-named albums by different artists (no album_artist) stay separate
     assert_eq!(rows.iter().filter(|r| r["album_name"] == "Greatest").count(), 2);
+}
+
+// ── Which songs are one album ─────────────────────────────────────────
+
+/// (title, artist, album_artist, album, file_path, source)
+type Filed<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, Option<&'a str>, &'a str);
+
+async fn app_with_filed(songs: &[Filed<'_>]) -> axum::Router {
+    let (app, state) = app_with(None);
+    let conn = state.conn.lock().await;
+    for (title, artist, album_artist, album, file_path, source) in songs {
+        conn.execute(
+            "INSERT INTO songs (title, artist, album_artist, album, file_path, source, duration, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 60, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+            aurora_core::rusqlite::params![title, artist, album_artist, album, file_path, source],
+        )
+        .unwrap();
+    }
+    app
+}
+
+/// The wall: (album, artist, how many songs).
+async fn wall(app: &axum::Router) -> Vec<(String, String, i64)> {
+    let (_, _, b) = send(app, get("/api/albums")).await;
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            let text = |key: &str| a[key].as_str().unwrap().to_string();
+            (text("album_name"), text("album_artist"), a["song_count"].as_i64().unwrap())
+        })
+        .collect()
+}
+
+fn tile(album: &str, artist: &str, songs: i64) -> (String, String, i64) {
+    (album.to_string(), artist.to_string(), songs)
+}
+
+/// The titles of an album and the artist the wall names it with.
+async fn opened(app: &axum::Router, album: &str, artist: &str) -> (Vec<String>, String) {
+    let uri = format!("/api/albums/{}?artist={}", enc(album), enc(artist));
+    let (s, _, b) = send(app, get(&uri)).await;
+    assert_eq!(s, StatusCode::OK, "{uri}");
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    let titles = v["data"]["songs"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect();
+    (titles, v["data"]["album_artist"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn a_compilation_in_one_folder_is_one_album() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Hits", Some("/m/hits/a.flac"), "local"),
+        ("b", "Ben", None, "Hits", Some("/m/hits/b.flac"), "local"),
+        ("c", "Cy", Some(""), "Hits", Some("/m/hits/c.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Hits", "Various Artists", 3)]);
+    // asked by the wall's name for it, or by the artist of one of its songs
+    for by in ["Various Artists", "Ben"] {
+        let (titles, artist) = opened(&app, "Hits", by).await;
+        assert_eq!((titles.join(""), artist.as_str()), ("abc".to_string(), "Various Artists"));
+    }
+}
+
+#[tokio::test]
+async fn featured_artists_do_not_make_a_compilation() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Solo", Some("/m/solo/a.flac"), "local"),
+        ("b", "Ann feat. Ben", None, "Solo", Some("/m/solo/b.flac"), "local"),
+        ("c", "Ann (FT. Cy)", None, "Solo", Some("/m/solo/c.flac"), "local"),
+        ("d", "Ann [Featuring Di] & Ed", None, "Solo", Some("/m/solo/d.flac"), "local"),
+        ("e", "Daft. Punk", None, "Other", Some("/m/other/e.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Other", "Daft. Punk", 1), tile("Solo", "Ann", 4)]);
+    assert_eq!(opened(&app, "Solo", "Ann feat. Ben").await.1, "Ann");
+}
+
+#[tokio::test]
+async fn folders_of_one_album_name_by_different_artists_stay_apart() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Live", Some("/m/ann/a.flac"), "local"),
+        ("b", "Ben", None, "Live", Some("/m/ben/b.flac"), "local"),
+        ("c", "Ann", None, "Live", Some("/m/ann 2/c.flac"), "local"),
+    ])
+    .await;
+    // two folders of one artist are one album, as they were
+    assert_eq!(wall(&app).await, [tile("Live", "Ann", 2), tile("Live", "Ben", 1)]);
+    assert_eq!(opened(&app, "Live", "Ben").await.0, ["b"]);
+}
+
+#[tokio::test]
+async fn songs_without_an_album_artist_join_the_folders_only_one() {
+    let app = app_with_filed(&[
+        ("a", "Ann", Some("The Band"), "Mixed", Some("/m/x/a.flac"), "local"),
+        ("b", "Ben", None, "Mixed", Some("/m/x/b.flac"), "local"),
+        ("c", "Cy", Some("One"), "Two", Some("/m/y/c.flac"), "local"),
+        ("d", "Di", Some("Other"), "Two", Some("/m/y/d.flac"), "local"),
+        ("e", "Ed", None, "Two", Some("/m/y/e.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(
+        wall(&app).await,
+        [tile("Mixed", "The Band", 2), tile("Two", "Ed", 1), tile("Two", "One", 1), tile("Two", "Other", 1)]
+    );
+    assert_eq!(opened(&app, "Mixed", "Ben").await, (vec!["a".to_string(), "b".to_string()], "The Band".to_string()));
+}
+
+#[tokio::test]
+async fn folders_with_backslashes_are_folders() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Hits", Some(r"C:\Music\hits\a.flac"), "local"),
+        ("b", "Ben", None, "Hits", Some(r"C:\Music\hits\b.flac"), "local"),
+        ("c", "Cy", None, "Hits", Some(r"C:\Music\more\c.flac"), "local"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Hits", "Cy", 1), tile("Hits", "Various Artists", 2)]);
+}
+
+#[tokio::test]
+async fn songs_without_a_file_are_an_album_by_their_source() {
+    let app = app_with_filed(&[
+        ("a", "Ann", None, "Far", None, "addon:one"),
+        ("b", "Ben", None, "Far", None, "addon:one"),
+        ("c", "Cy", None, "Far", None, "server:2"),
+        ("d", "Cy", None, "Far", None, "server:2"),
+    ])
+    .await;
+    assert_eq!(wall(&app).await, [tile("Far", "Cy", 2), tile("Far", "Various Artists", 2)]);
+}
+
+#[tokio::test]
+async fn songs_of_cloud_storage_are_an_album_by_their_folder() {
+    let (app, state) = app_with(None);
+    {
+        let conn = state.conn.lock().await;
+        for (title, artist, path) in [("a", "Ann", "Hits/a.mp3"), ("b", "Ben", "Hits/b.mp3"), ("c", "Cy", "More/Hits/c.mp3")] {
+            conn.execute(
+                "INSERT INTO songs (title, artist, album, source, external_id, artwork_url, created_at, updated_at) \
+                 VALUES (?1, ?2, 'Hits', 'server:3', ?3, ?1, '2025', '2025')",
+                aurora_core::rusqlite::params![title, artist, path],
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(wall(&app).await, [tile("Hits", "Cy", 1), tile("Hits", "Various Artists", 2)]);
+    let (_, _, b) = send(&app, get("/api/albums")).await;
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    // their covers are the server's
+    assert_eq!((v["data"][1]["source"].as_str(), v["data"][1]["artwork_url"].as_str()), (Some("server:3"), Some("a")));
+}
+
+/// Prints what the wall of a big library costs. Written past the test harness, which keeps `println!` to itself.
+#[tokio::test]
+async fn the_wall_of_twenty_thousand_songs() {
+    use std::io::Write;
+    let (_, state) = app_with(None);
+    let conn = state.conn.lock().await;
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..20_000 {
+        // 2,000 albums of ten songs, every fourth without an album artist
+        conn.execute(
+            "INSERT INTO songs (title, artist, album, album_artist, file_path, source, created_at, updated_at) \
+             VALUES ('t', ?1, ?2, ?3, ?4, 'local', '2025', '2025')",
+            aurora_core::rusqlite::params![
+                format!("artist {}", i % 700),
+                format!("album {}", i / 10),
+                (i % 4 != 0).then(|| format!("artist {}", (i / 10) % 700)),
+                format!("/music/{}/{i}.flac", i / 10),
+            ],
+        )
+        .unwrap();
+    }
+    conn.execute_batch("COMMIT").unwrap();
+
+    let start = std::time::Instant::now();
+    let before: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM (SELECT COALESCE(album, 'Unknown Album'), COALESCE(NULLIF(album_artist, ''), artist), \
+             COUNT(*), SUM(duration), album_art_path, dominant_color FROM songs WHERE missing_since IS NULL \
+             GROUP BY 1, 2 ORDER BY 1 COLLATE NOCASE)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let took_before = start.elapsed();
+    let start = std::time::Instant::now();
+    let (albums, total) = aurora_core::db::queries::list_albums(&conn).unwrap();
+    let took = start.elapsed();
+    writeln!(std::io::stderr(), "list_albums, 20000 songs: before {before} tiles in {took_before:?}, now {total} in {took:?}").unwrap();
+    assert_eq!(albums.len(), 2000);
 }
 
 // ── Cross-site writes without a token ────────────────────────────────
@@ -568,4 +761,72 @@ async fn a_configured_token_is_the_only_write_guard() {
         .body(Body::empty())
         .unwrap();
     assert!(send(&app, req).await.0.is_success());
+}
+
+// ── One album: by name and artist, in track order ─────────────────────
+
+/// (title, artist, album_artist, album, disc, track)
+type Placed<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, Option<i64>, Option<i64>);
+
+async fn app_with_placed(songs: &[Placed<'_>]) -> axum::Router {
+    let (app, state) = app_with(None);
+    let conn = state.conn.lock().await;
+    for (i, (title, artist, album_artist, album, disc, track)) in songs.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, album_artist, album, disc_number, track_number, file_path, source, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'local', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+            aurora_core::rusqlite::params![
+                i as i64 + 1, title, artist, album_artist, album, disc, track,
+                format!("/m/{}/{i}.flac", album_artist.filter(|a| !a.is_empty()).unwrap_or(artist)),
+            ],
+        )
+        .unwrap();
+    }
+    app
+}
+
+async fn album_titles(app: &axum::Router, uri: &str) -> Vec<String> {
+    let (s, _, b) = send(app, get(uri)).await;
+    assert_eq!(s, StatusCode::OK, "{uri}");
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    v["data"]["songs"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_album_is_listed_by_disc_then_track_then_title() {
+    let app = app_with_placed(&[
+        ("Coda", "Q", None, "Suite", None, None),
+        ("aria", "Q", None, "Suite", Some(1), None),
+        ("Bells", "Q", None, "Suite", Some(1), Some(0)),
+        ("Zebra", "Q", None, "Suite", Some(1), Some(1)),
+        ("Yarn", "Q", None, "Suite", Some(1), Some(10)),
+        ("Xylem", "Q", None, "Suite", Some(1), Some(2)),
+        ("Apple", "Q", None, "Suite", Some(2), Some(1)),
+    ])
+    .await;
+    assert_eq!(
+        album_titles(&app, "/api/albums/Suite?artist=Q").await,
+        ["Zebra", "Xylem", "Yarn", "aria", "Bells", "Apple", "Coda"]
+    );
+}
+
+#[tokio::test]
+async fn albums_of_one_name_stay_apart_when_asked_by_artist() {
+    let app = app_with_placed(&[
+        ("m1", "Orchestra", Some("Mahler"), "Symphony No. 5", None, Some(1)),
+        ("b1", "Beethoven", Some(""), "Symphony No. 5", None, Some(1)),
+        ("m2", "Soloist", Some("Mahler"), "Symphony No. 5", None, Some(2)),
+        ("low", "beethoven", None, "Symphony No. 5", None, Some(1)),
+        ("spaced", "Beethoven ", None, "Symphony No. 5", None, Some(1)),
+    ])
+    .await;
+    let of = |artist: &str| format!("/api/albums/Symphony%20No.%205?artist={}", enc(artist));
+    assert_eq!(album_titles(&app, &of("Mahler")).await, ["m1", "m2"]);
+    assert_eq!(album_titles(&app, &of("Beethoven")).await, ["b1"]);
+    assert_eq!(album_titles(&app, &of("beethoven")).await, ["low"]);
+    assert_eq!(album_titles(&app, &of("Beethoven ")).await, ["spaced"]);
+    // the old address, without an artist, still lists every song of the name
+    assert_eq!(album_titles(&app, "/api/albums/Symphony%20No.%205").await.len(), 5);
+    let (s, _, _) = send(&app, get(&of("Nobody"))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }

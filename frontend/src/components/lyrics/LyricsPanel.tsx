@@ -1,8 +1,10 @@
 import { SidePanel } from "@/components/ui/SidePanel"
-import { useRef } from "react"
+import { useMemo, useRef } from "react"
 import { MicVocal } from "lucide-react"
-import { activeLineIndex } from "@/lib/lyrics"
+import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
+import { PlainLines, PronunciationButton, Sung } from "./Pronunciation"
 import { LyricsOffer } from "./LyricsOffer"
 import { useFollow } from "./useFollow"
 import { useSongLyrics } from "./useSongLyrics"
@@ -14,7 +16,9 @@ const SOURCE_LABEL: Record<string, string> = {
   lrclib: "LRCLIB",
 }
 
-function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+export function SyncedLyrics({ lines: sung, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+  const lines = useMemo(() => withWaits(sung), [sung])
+  const japanese = useMemo(() => sung.some((l) => hasKana(l.line)), [sung])
   // Re-renders only when the active line changes, not on every seek tick.
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   const box = useRef<HTMLDivElement>(null)
@@ -22,7 +26,8 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
 
   return (
     <div ref={box} className="relative flex-1 min-h-0 overflow-y-auto" {...scrolledByHand}>
-      <div className="px-3 py-[40vh] flex flex-col gap-0.5">
+      {/* the first lines stand at the top; the room below lets the last one come to the middle */}
+      <div className="px-3 pt-2 pb-[50vh] flex flex-col gap-0.5">
         {lines.map((l, i) => (
           <button
             key={i}
@@ -37,7 +42,7 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
                 : "text-[var(--text-3)] border-transparent hover:text-[var(--text-2)]"
             }`}
           >
-            {l.line || "\u00a0"}
+            <Sung line={l.line} latin={l.latin} japanese={japanese} />
           </button>
         ))}
       </div>
@@ -70,7 +75,9 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
   const songId = usePlayerStore((s) => s.currentSong?.id)
   const title = usePlayerStore((s) => s.currentSong?.title)
   const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
-  const lines = lyrics?.synced ?? []
+  const shown = useSettingsStore((s) => s.showPronunciation)
+  const lines = useMemo(() => withLatin(lyrics?.synced ?? [], lyrics?.latin, shown), [lyrics, shown])
+  const sounds = lines.length > 0 ? lyrics?.latin : lyrics?.latin_plain
   const offer = <LyricsOffer lyrics={lyrics} online={online} looking={looking} />
 
   return (
@@ -90,6 +97,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
         </>
       }
     >
+      {sounds && <PronunciationButton className="btn-sm self-start mx-3 mb-1" />}
       {lines.length > 0 ? (
         <SyncedLyrics lines={lines} seekTo={seekTo} />
       ) : (
@@ -103,7 +111,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
               <p className="text-[15px] text-[var(--text-3)] text-center py-20">Could not load lyrics</p>
             ) : lyrics.plain ? (
               <pre className="px-5 py-5 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-[var(--text-2)]">
-                {lyrics.plain}
+                {shown && lyrics.latin_plain ? <PlainLines text={lyrics.plain} latin={lyrics.latin_plain} /> : lyrics.plain}
               </pre>
             ) : (
               <EmptyState>{offer}</EmptyState>

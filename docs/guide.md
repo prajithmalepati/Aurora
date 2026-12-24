@@ -39,13 +39,36 @@ A saved query is a smart playlist. It is worked out again every time you open it
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
 
+## Correcting a song's details
+
+Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
+
 ## Playback
 
 - **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
 - **ReplayGain:** per song or per album, from the values in your files.
 - **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on.
+- **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
+
+## Music from your server or cloud storage
+
+Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection.
+
+- **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
+- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
+
+Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
+
+## Assistants
+
+An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
+
+- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists, add songs to them, add tags, and read lyrics already on your computer.
+- **It cannot:** delete anything, remove tags, change settings, scan folders, or see file paths or sign-ins.
+- Aurora sends nothing anywhere for this. What the assistant reads, song titles included, goes wherever your assistant sends it.
+- While the setting is on, a file named `assistant.json` in the data folder holds a key that only your user account can read. Any program running as you could use it.
 
 ## Keyboard
 

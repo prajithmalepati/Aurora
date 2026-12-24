@@ -498,6 +498,11 @@
   cursor: pointer;
 }
 
+/* beside an open panel, not over it */
+body:has(.side-panel[data-open]) [data-sonner-toaster][data-x-position=right] {
+  --offset-right: calc(min(384px, 100vw - 32px) + 32px) !important;
+}
+
 /* Slide in from right (200ms) */
 [data-sonner-toaster][data-y-position=bottom][data-x-position=right] [data-sonner-toast] {
   --y: translateX(calc(100% + 24px));
