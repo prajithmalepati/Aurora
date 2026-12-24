@@ -226,14 +226,30 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
     push()
   }
 
-  const offPlayer = usePlayerStore.subscribe(() => (ready ? push() : join()))
+  // the place on screen is asked for only while it moves and is seen: a sleeping page is not woken for it
+  let timer: number | undefined
+  function watch() {
+    const moving = document.visibilityState === "visible" && usePlayerStore.getState().isPlaying
+    if (moving) timer ??= window.setInterval(() => void look(), LOOK_MS)
+    else {
+      window.clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  const offPlayer = usePlayerStore.subscribe(() => {
+    if (ready) push()
+    else join()
+    watch()
+  })
   const offSettings = useSettingsStore.subscribe(() => void (ready && push()))
-  const seen = () => void (document.visibilityState === "visible" && look())
+  const seen = () => {
+    watch()
+    if (document.visibilityState === "visible") void look()
+  }
   document.addEventListener("visibilitychange", seen)
   link.onChanged(() => void look())
-  const timer = window.setInterval(() => {
-    if (document.visibilityState === "visible" && usePlayerStore.getState().isPlaying) void look()
-  }, LOOK_MS)
+  watch()
 
   void inTurn(() => link.state()).then((report) => {
     count(report)

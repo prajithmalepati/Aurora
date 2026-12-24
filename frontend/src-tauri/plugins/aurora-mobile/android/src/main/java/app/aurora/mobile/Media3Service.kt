@@ -110,8 +110,15 @@ class Media3Service : MediaSessionService() {
                 }
             }
 
+            // not for loading, which starts and ends all through a song and would wake the page each time
             override fun onEvents(player: Player, events: Player.Events) {
-                AuroraPlugin.tell()
+                if (events.containsAny(
+                        Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_PLAYER_ERROR,
+                    )
+                ) AuroraPlugin.tell()
             }
         })
         player = exo

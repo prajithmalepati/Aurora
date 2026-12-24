@@ -62,7 +62,7 @@ async function measure(what) {
   for (const r of rows.filter((r) => r.times > 0).sort((a, b) => b.times - a.times).slice(0, 30))
     log(`${what} |   ${short(r.process)} / ${r.thread}: ${r.times} times, ${(r.ran / 1e6).toFixed(0)} ms`)
   for (const line of stats.split("\n").filter((l) => /Total cpu time|Proc |Wake lock|wakeup|Foreground service|CPU: /i.test(l)).slice(0, 60)) log(`${what} | battery: ${line.trim()}`)
-  return all
+  return { all, page: rows.filter((r) => r.thread === "CrRendererMain").reduce((n, r) => n + r.times, 0) }
 }
 
 try {
@@ -91,7 +91,7 @@ try {
   await sleep(10)
   // the debugger itself would keep the page busy
   socket.close()
-  const sounding = () => sh("dumpsys audio").split("\n").some((l) => l.includes("AudioPlaybackConfiguration") && l.includes(`/${sh(`dumpsys package ${APP}`).match(/(?:userId|appId)=(\d+)/)?.[1]}/`) && l.includes("state:started"))
+  const sounding = () => sh("dumpsys audio").split("\n").some((l) => l.includes("AudioPlaybackConfiguration") && l.includes(`u/pid:${sh(`dumpsys package ${APP}`).match(/(?:userId|appId)=(\d+)/)?.[1]}/`) && l.includes("state:started"))
   key("KEYCODE_SLEEP")
   log("playing, screen off; sounding:", sounding())
   const playing = await measure("playing")
@@ -106,7 +106,13 @@ try {
   key("KEYCODE_SLEEP")
   log("paused, out of sight; sounding:", sounding())
   const paused = await measure("paused")
-  log("SUMMARY playing", playing, "paused", paused, "| sounded at the end of the playing time:", stillPlaying)
+  log("SUMMARY playing", playing.all, `(page ${playing.page})`, "paused", paused.all, `(page ${paused.page})`, "| sounded at the end of the playing time:", stillPlaying)
+  // the songs change eight times in ten minutes: a page that runs every second is being woken by a clock
+  for (const [what, ran] of [["playing", playing.page], ["paused", paused.page]]) {
+    const good = ran < 400
+    log(good ? "  ok  " : "  FAIL", `${what}: the sleeping page ran ${ran} times`)
+    if (!good) process.exitCode = 1
+  }
   if (!stillPlaying) {
     log("  FAIL the music was not playing at the end of the first ten minutes")
     process.exitCode = 1
