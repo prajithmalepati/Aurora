@@ -1,7 +1,7 @@
 ; Aurora's pages for installer.nsi: one window of 720x450 (at 100 %), the app's sky and floor over the top 300,
 ; the app's ground under it, and the window's own buttons in the strip at the bottom. Sizes below are at 96 DPI.
 ; With Windows' high contrast on, the same pages come in the system's plain colors, without the picture.
-; The words over the picture are drawn into it, so that they stay readable; the picture carries them as its name.
+; The words over the picture are drawn into it, so that they stay readable; a tiny label repeats them for readers.
 
 !include nsDialogs.nsh
 !include LogicLib.nsh
@@ -233,7 +233,9 @@ Function ${UN}AuroraHeading
   ; SS_BITMAP
   !insertmacro A_Control $A_Picture STATIC 0x5000000E 0 "" 0 0 720 300
   SendMessage $A_Picture 0x172 0 $3
-  !insertmacro A_SetText $A_Picture "$A_Title. $A_Sub"
+  ; Readers do not hear a picture's name: the words once more, in a label one pixel large, in the ground's color
+  !insertmacro A_Control $0 STATIC 0x50000000 0 "$A_Title. $A_Sub" 0 377 1 1
+  SetCtlColors $0 ${A_GROUND} ${A_GROUND}
 FunctionEnd
 
 ; The working page, installing and removing: the picture, the bar and NSIS's status line under it, which also
