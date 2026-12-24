@@ -5,6 +5,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Dropdown } from "@/components/ui/Dropdown"
 import { travelsUnprotected } from "@/lib/homeNetwork"
 import { toast } from "@/lib/toast"
 import { counted, lookEvery, NO_MUSIC, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
@@ -128,10 +129,10 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
       {folders && (
         <>
           <label htmlFor={`${ids}-folder`}>Signed in. Which folder holds your music?</label>
-          <select id={`${ids}-folder`} className="field" value={folder} autoFocus onChange={(e) => setFolder(e.target.value)}>
-            <option value="">All folders</option>
-            {folders.map((f) => <option key={f.path} value={f.path}>{f.name}</option>)}
-          </select>
+          <Dropdown
+            id={`${ids}-folder`} className="field" value={folder} autoFocus onChange={setFolder}
+            options={[{ value: "", label: "All folders" }, ...folders.map((f) => ({ value: f.path, label: f.name }))]}
+          />
         </>
       )}
       <div className="set-signin-actions">

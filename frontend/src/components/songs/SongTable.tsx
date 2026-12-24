@@ -12,6 +12,7 @@ import { SongRow, type RowActions } from "./SongRow"
 import { WaitingRow, type WaitingActions } from "./WaitingRow"
 import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
 
+import { Dropdown } from "@/components/ui/Dropdown"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/lib/utils"
 import { ColumnPicker } from "./ColumnPicker"
@@ -216,68 +217,20 @@ const sortsHere = (value: string, context: ColumnContext) =>
   value.startsWith("position") ? context === "playlist" : !value.startsWith("created_at") || context !== "playlist"
 
 function SortDropdown({ value, onChange, context }: { value: string; onChange: (v: string) => void; context: ColumnContext }) {
-  const [open, setOpen] = useState(false)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (
-        panelRef.current && !panelRef.current.contains(e.target as Node) &&
-        buttonRef.current && !buttonRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", handler)
-    return () => document.removeEventListener("mousedown", handler)
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
-    }
-    document.addEventListener("keydown", handler)
-    return () => document.removeEventListener("keydown", handler)
-  }, [open])
-
-  const currentLabel = SORT_OPTIONS.find((o) => o.value === value)?.label ?? value
-
   return (
-    <div className="relative">
-      <button
-        ref={buttonRef}
-        onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
-          open
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
-        }`}
-      >
-        {currentLabel}
-        <ChevronDown className="h-3.5 w-3.5" />
-      </button>
-
-      {open && (
-        <div
-          ref={panelRef}
-          className="menu absolute right-0 top-full mt-1 z-50 min-w-[180px] max-h-[min(420px,44vh)] overflow-y-auto p-1.5"
-        >
-          {SORT_OPTIONS.filter((opt) => sortsHere(opt.value, context)).map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => { onChange(opt.value); setOpen(false) }}
-              className="menu-item !min-h-[30px] !text-[13px]"
-              data-on={value === opt.value || undefined}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Dropdown
+      label="Sort"
+      value={value}
+      onChange={onChange}
+      options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context))}
+      shown={SORT_OPTIONS.find((o) => o.value === value)?.label}
+      align="end"
+      className={
+        "px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none " +
+        "text-[var(--text-3)] not-aria-expanded:hover:text-[var(--text-2)] not-aria-expanded:hover:bg-[var(--fill-soft)] " +
+        "aria-expanded:text-[var(--night-lit)] aria-expanded:bg-[var(--night-lit)]/10"
+      }
+    />
   )
 }
 

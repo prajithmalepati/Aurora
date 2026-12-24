@@ -19,6 +19,14 @@ function check(name, ok, detail) {
   if (!ok) failures.push(name)
 }
 
+/** The open list of a dropdown, and one of its options taken with the pointer. */
+const openList = (page) => page.locator('.menu[role="listbox"]')
+async function choose(page, control, name) {
+  await control.click()
+  await openList(page).getByRole("option", { name, exact: true }).click()
+  await openList(page).waitFor({ state: "detached" })
+}
+
 /** Longest stretch (ms) during which a song was playing but its seek did not move. */
 function longestFreeze(samples) {
   let worst = 0
@@ -2165,9 +2173,14 @@ async function cloudStorage({ page }) {
     await password.press("Enter")
     const folder = add.getByLabel("Signed in. Which folder holds your music?")
     await folder.waitFor()
+    await folder.click()
+    await openList(page).waitFor()
+    const offered = (await openList(page).getByRole("option").allInnerTexts()).join()
     check("cloud-storage: after signing in, a folder is asked for, all of it first",
-      (await folder.locator("option").allInnerTexts()).join() === "All folders,Films,Music")
-    await folder.selectOption("Music")
+      offered === "All folders,Films,Music" && (await folder.innerText()) === "All folders", offered)
+    await page.keyboard.press("Escape")
+    await openList(page).waitFor({ state: "detached" })
+    await choose(page, folder, "Music")
     await add.getByRole("button", { name: "Add", exact: true }).click()
     const row = page.locator('.set-row[data-setting^="server-"]:not([data-setting="server-add"])')
     await row.getByText("2 songs, read").waitFor()
@@ -2233,7 +2246,7 @@ async function cloudStorage({ page }) {
     await add.getByLabel("User name").fill(fake.user)
     await password.fill("new horse")
     await password.press("Enter")
-    await folder.selectOption("Films")
+    await choose(page, folder, "Films")
     await add.getByRole("button", { name: "Add", exact: true }).click()
     await row.getByText("Signed in, but there are no music files yet.").waitFor()
     check("cloud-storage: a storage with no music is not an error", (await row.getByRole("button", { name: "Look now" }).count()) === 1)
@@ -2350,7 +2363,7 @@ async function keepOffline({ page }) {
     await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
     const row = page.locator('[data-setting="kept"]')
     check("keep-offline: Settings says how much room they take", /\d MB of 10 GB/.test(await row.innerText()), await row.innerText())
-    await row.getByLabel("Most space for kept songs").selectOption("25")
+    await choose(page, row.getByLabel("Most space for kept songs"), "Up to 25 GB")
     await row.getByText("of 25 GB").waitFor()
 
     await pick("Stop keeping")
@@ -3129,6 +3142,105 @@ async function columnWidths({ page, lib }) {
   }
 }
 
+/** The app's dropdown by keyboard and pointer: in a dialog, in a popover, and over a list of songs. */
+async function dropdowns({ page }) {
+  const before = page.viewportSize()
+  const made = []
+  const list = openList(page)
+  const gone = () => list.waitFor({ state: "detached" })
+  const focused = () => page.evaluate(() => document.activeElement?.textContent)
+  const focusOn = (text) => page.waitForFunction((t) => document.activeElement?.role === "option" && document.activeElement.textContent === t, text, { timeout: 5000 })
+    .then(() => true, () => false)
+  const inWindow = async (name) => {
+    await list.waitFor()
+    await sleep(200)
+    const { width, height } = page.viewportSize()
+    const box = await list.boundingBox()
+    const top = await list.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    })
+    check(`dropdowns: the list ${name} lies within the window, over everything`,
+      top && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box))
+  }
+  try {
+    await page.setViewportSize({ width: 1000, height: 640 })
+    const long = `e2e drop 00 ${"a very long name ".repeat(8).trim()}`
+    for (const name of [long, ...Array.from({ length: 24 }, (_, i) => `e2e drop ${String(i + 1).padStart(2, "0")}`), "Zebra e2e drop"]) {
+      made.push((await apiCall("POST", "/playlists", { name })).data.id)
+    }
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    const main = page.locator("[data-scroll-main]")
+    await main.locator("tbody tr").first().click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Edit details" }).click()
+    const dialog = page.getByRole("dialog")
+    const playlist = dialog.getByRole("combobox", { name: "Add to playlist", exact: true })
+    await playlist.focus()
+    await page.keyboard.press("Enter")
+    check("dropdowns: Enter opens the list at the chosen option", await focusOn("Select a playlist…"), await focused())
+    await inWindow("in a dialog")
+    const names = await list.getByRole("option").allTextContents()
+    const cut = await list.getByRole("option", { name: long, exact: true }).locator("span").evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")
+    check("dropdowns: a long list scrolls inside, and a long name ends in an ellipsis", cut && await list.evaluate((el) => el.scrollHeight > el.clientHeight))
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[1])
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[2])
+    await page.keyboard.press("Enter")
+    await gone()
+    check("dropdowns: the arrows and Enter choose", (await playlist.innerText()) === names[2] && await dialog.isVisible(), `${await playlist.innerText()} of ${names[2]}`)
+    check("dropdowns: the focus is back on the control", await playlist.evaluate((el) => el === document.activeElement))
+
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[2])
+    await page.keyboard.press("z")
+    check("dropdowns: a letter jumps to what begins with it", await focusOn("Zebra e2e drop"), await focused())
+    await page.keyboard.press("Escape")
+    await gone()
+    await sleep(300)
+    check("dropdowns: Escape closes the list, not the dialog, and chooses nothing", await dialog.isVisible() && (await playlist.innerText()) === names[2])
+
+    await playlist.click()
+    await list.waitFor()
+    await page.mouse.click(4, 4)
+    await gone()
+    await sleep(300)
+    check("dropdowns: so does a press beside the dialog", await dialog.isVisible())
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    check("dropdowns: a second Escape closes the dialog", true)
+
+    await main.getByRole("combobox", { name: "Sort", exact: true }).click()
+    await inWindow("of Sort")
+    await list.getByRole("option", { name: "Title Z–A", exact: true }).click()
+    await gone()
+    await page.locator('th[aria-sort="descending"]').filter({ hasText: "Title" }).waitFor()
+    check("dropdowns: Sort sorts", (await main.getByRole("combobox", { name: "Sort", exact: true }).innerText()) === "Title Z–A")
+    await choose(page, main.getByRole("combobox", { name: "Sort", exact: true }), "Title A–Z")
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+    await page.locator(".mix-write").click()
+    await page.getByRole("button", { name: "Add filter", exact: true }).click()
+    await dialog.getByRole("option", { name: "Last played", exact: true }).click()
+    await dialog.getByRole("option", { name: "in the last", exact: true }).click()
+    const unit = dialog.getByRole("combobox", { name: "Custom unit", exact: true })
+    await unit.focus()
+    await page.keyboard.press("ArrowDown")
+    await focusOn("days")
+    await inWindow("in a popover")
+    await page.keyboard.press("Escape")
+    await gone()
+    await sleep(300)
+    check("dropdowns: Escape leaves the popover as it is", await unit.isVisible() && (await unit.innerText()) === "days")
+    await choose(page, unit, "weeks")
+    check("dropdowns: and a pick leaves it open", await unit.isVisible() && (await unit.innerText()) === "weeks")
+  } finally {
+    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
+    await page.setViewportSize(before)
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -3185,6 +3297,7 @@ const SCENARIOS = {
   "playlist-to-playlist": playlistToPlaylist,
   "keep-offline": keepOffline,
   "waiting-rows": waitingRows,
+  "dropdowns": dropdowns,
 }
 
 const wanted = process.argv.slice(2)
