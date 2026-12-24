@@ -371,8 +371,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         count={
           <>
             {`${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
-              (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "") +
-              (missing > 0 ? ` · ${missing} not in your library` : "")}
+              (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")}
+            {missing > 0 && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
             <KeptCount of={{ playlist: activePlaylist.id }} />
           </>
         }

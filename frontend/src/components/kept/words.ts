@@ -19,7 +19,7 @@ const WHY: Record<KeptStop, string> = {
 
 /** In the head of a kept list. */
 export function listWords({ songs, kept }: KeptList, stopped: KeptStop | null): string {
-  const said = `${kept.toLocaleString()} of ${songs.toLocaleString()} ${songs === 1 ? "song" : "songs"} kept`
+  const said = `${kept.toLocaleString()} of ${songs.toLocaleString()} kept`
   return stopped && kept < songs ? `${said} (${WHY[stopped]})` : said
 }
 

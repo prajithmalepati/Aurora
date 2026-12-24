@@ -12,10 +12,10 @@ describe("the words about kept songs", () => {
   })
 
   it("say how far a list is, and what stands in the way", () => {
-    expect(listWords(list, null)).toBe("12 of 24 songs kept")
-    expect(listWords(list, "limit")).toBe("12 of 24 songs kept (the limit is reached)")
-    expect(listWords({ ...list, kept: 24 }, "limit")).toBe("24 of 24 songs kept")
-    expect(listWords({ ...list, songs: 1, kept: 0 }, null)).toBe("0 of 1 song kept")
+    expect(listWords(list, null)).toBe("12 of 24 kept")
+    expect(listWords(list, "limit")).toBe("12 of 24 kept (the limit is reached)")
+    expect(listWords({ ...list, kept: 24 }, "limit")).toBe("24 of 24 kept")
+    expect(listWords({ ...list, songs: 1, kept: 0 }, null)).toBe("0 of 1 kept")
   })
 
   it("say how much room is used, and warn from 90 % on", () => {

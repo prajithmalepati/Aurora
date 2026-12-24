@@ -3,14 +3,14 @@ import { keptList, useKept, type Which } from "@/stores/keptStore"
 import { listWords } from "./words"
 import "./kept.css"
 
-/** "12 of 24 songs kept" in the head of a kept list, with a line that grows while they come. */
+/** "12 of 24 kept" in the head of a kept list, with a line that grows while they come. */
 export function KeptCount({ of }: { of: Which }) {
   const { status, offer } = useKept()
   const list = keptList(status, offer, of)
   if (!status || !list) return null
   const words = listWords(list, status.stopped)
   return (
-    <span className="kept-count" title={words}>
+    <span className="count-more" title={words}>
       {" · "}
       {words}
       {list.kept < list.songs && !status.stopped && (
