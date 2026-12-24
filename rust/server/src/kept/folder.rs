@@ -59,7 +59,14 @@ impl Folder {
     }
 
     pub fn make(&self) -> Result<()> {
-        if self.is_there()? { Ok(()) } else { fs::create_dir(&self.0) }
+        if self.is_there()? {
+            return Ok(());
+        }
+        match fs::create_dir(&self.0) {
+            // the song fetched beside this one was quicker
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => self.is_there().map(drop),
+            made => made,
+        }
     }
 
     /// Removes one file. The only place that does, and it refuses
@@ -152,6 +159,19 @@ mod tests {
         let folder = Folder::new(data.path());
         folder.make().unwrap();
         (data, folder)
+    }
+
+    #[test]
+    fn two_songs_at_once_can_both_need_the_folder() {
+        for _ in 0..200 {
+            let data = tempfile::tempdir().unwrap();
+            let folder = Folder::new(data.path());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..8).map(|_| s.spawn(|| { start.wait(); folder.make() })).collect();
+                all.into_iter().for_each(|one| one.join().unwrap().unwrap());
+            });
+        }
     }
 
     #[cfg(unix)]
