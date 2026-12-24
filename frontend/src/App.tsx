@@ -101,6 +101,19 @@ function App() {
     fetchSmartPlaylists()
   }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
 
+  // a watched folder brings songs without a word to the window: while a playlist waits for some, it asks
+  const waits = usePlaylistStore((state) => state.playlists.some((p) => p.waiting_count))
+  useEffect(() => {
+    if (!waits) return
+    const ask = () => void (document.visibilityState === "visible" && fetchPlaylists())
+    const timer = setInterval(ask, 60_000)
+    window.addEventListener("focus", ask)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener("focus", ask)
+    }
+  }, [waits, fetchPlaylists])
+
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
     restoreQueueFromServer()

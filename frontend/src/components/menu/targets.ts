@@ -6,7 +6,7 @@ import { sourceOf } from "@/lib/songSource"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
 import { loadIndex } from "@/mix/index"
-import type { ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
+import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
 
 const BATCH = 5000
@@ -83,9 +83,9 @@ export function folderTarget(path: string): Target {
   return { kind: "folder", path, music: { ...lazy(load), from: { kind: "folder", path } } }
 }
 
-export function playlistTarget({ id, name, song_count }: { id: number; name: string; song_count: number }): Target {
+export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Playlist, "id" | "name" | "song_count" | "waiting_count">): Target {
   const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
-  return { kind: "playlist", id, name, count: song_count, music: lazy(load, id) }
+  return { kind: "playlist", id, name, count: song_count, missing: waiting_count, music: lazy(load, id) }
 }
 
 export function smartTarget(sp: SmartPlaylistDefinition): Target {

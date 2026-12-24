@@ -1,6 +1,7 @@
 /* What the menu's entries do. */
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
+import { savePlaylist } from "@/lib/savePlaylist"
 import { toast } from "@/lib/toast"
 import { emptyState, setPick } from "@/mix/model"
 import { showCovers } from "@/mix/showCovers"
@@ -208,6 +209,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     }
     case "edit":
       return edit(t)
+    case "saveMissing":
+      if (t.kind === "playlist") await savePlaylist(t, "missing")
+      return
     case "editInMix":
       if (t.kind === "smart") editInMix(t)
       return

@@ -1,13 +1,16 @@
 /* A song taken off a playlist comes back to its place. */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/lib/api"
+import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import type { PlaylistDetail, PlaylistSong } from "@/types"
 
 const undos: { message: string; undo: () => Promise<void> }[] = []
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
 vi.mock("@/lib/toast", () => ({
-  toast: { error: vi.fn(), success: vi.fn(), undo: (message: string, undo: () => Promise<void>) => undos.push({ message, undo }) },
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(), success: vi.fn(), undo: (message: string, undo: () => Promise<void>) => undos.push({ message, undo }),
+  }),
 }))
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
 
@@ -48,5 +51,29 @@ describe("removing from a playlist", () => {
     expect(undos.map((u) => u.message)).toEqual(["3 songs removed from playlist"])
     await undos[0].undo()
     expect(ids()).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe("waiting rows", () => {
+  const row = (id: number, position: number) => ({ id, position, title: `w${id}`, artist: "", album: null, duration: null, maybe: null })
+
+  it("stay where they are when a song beside them comes back", async () => {
+    songs = [1, 2, 3].map((id) => ({ ...song(id), position: id === 1 ? 0 : id }))
+    const waiting = [row(7, 1)]
+    vi.mocked(api.get).mockImplementation(async (path) => ({
+      data: path === "/playlists" ? [] : { id: 5, songs: songs.map((s, i) => ({ ...s, position: s.position ?? 10 + i })), waiting },
+    }))
+    await usePlaylistStore.getState().fetchPlaylistDetail(5)
+    await usePlaylistStore.getState().removeSongsFromPlaylist(5, [2])
+    await undos[0].undo()
+    expect(vi.mocked(api.put).mock.lastCall?.[1]).toEqual({ song_ids: [1, 2, 3], waiting: [[7, 1]] })
+  })
+
+  it("tell once that songs found their place, and the open list is read again", async () => {
+    vi.mocked(api.get).mockImplementation(async (path) =>
+      path === "/playlists" ? { data: [], meta: { placed: 2 } } : { data: { id: 5, songs: [song(9)] } })
+    await usePlaylistStore.getState().fetchPlaylists()
+    expect(toast).toHaveBeenCalledExactlyOnceWith("2 songs found their place in your playlists")
+    await vi.waitFor(() => expect(ids()).toEqual([9]))
   })
 })

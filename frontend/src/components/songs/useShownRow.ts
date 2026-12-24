@@ -22,6 +22,8 @@ function mark(box: HTMLElement, songId: number, tries = 30): void {
 
 interface ShownRow {
   songs: Song[]
+  /** the row a song stands in */
+  rowOf: (index: number) => number
   loading: boolean
   /** the library's list, of which only a part is loaded and a search may hide songs */
   paged: boolean
@@ -30,7 +32,7 @@ interface ShownRow {
   anchor: HTMLElement | null
 }
 
-export function useShownRow({ songs, loading, paged, virtualizer, scroller, anchor }: ShownRow): void {
+export function useShownRow({ songs, rowOf, loading, paged, virtualizer, scroller, anchor }: ShownRow): void {
   const reveal = useReveal((s) => s.reveal)
   const view = useSongStore((s) => s.view)
   const searched = useSongStore((s) => s.lastSearch)
@@ -49,12 +51,12 @@ export function useShownRow({ songs, loading, paged, virtualizer, scroller, anch
       if (anchor.closest("[inert]")) return
       clearReveal(reveal.n)
       if (index < 0) return void toast("That song is not in this list")
-      const row = virtualizer.measurementsCache[index]
+      const row = virtualizer.measurementsCache[rowOf(index)]
       if (!row) return
       const covered = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0
       scroller.scrollTo({ top: middleOf(row, { height: scroller.clientHeight, covered }), behavior: "auto" })
       mark(scroller, reveal.songId)
     }, index < 0 ? NOT_THERE : SETTLES)
     return () => clearTimeout(timer)
-  }, [reveal, view, searched, hasMore, songs, loading, paged, virtualizer, scroller, anchor])
+  }, [reveal, view, searched, hasMore, songs, rowOf, loading, paged, virtualizer, scroller, anchor])
 }

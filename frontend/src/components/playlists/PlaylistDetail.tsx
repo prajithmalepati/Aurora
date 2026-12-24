@@ -35,8 +35,11 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
-import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
+import { getBaseUrl, withToken } from "@/lib/api"
+import { savePlaylist } from "@/lib/savePlaylist"
+import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
 import { SongTable } from "@/components/songs/SongTable"
+import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useMenu } from "@/components/menu/store"
@@ -62,6 +65,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const deletePlaylist = usePlaylistStore((state) => state.deletePlaylist)
   const removeSongsFromPlaylist = usePlaylistStore((state) => state.removeSongsFromPlaylist)
   const reorderSongs = usePlaylistStore((state) => state.reorderSongs)
+  const answerWaiting = usePlaylistStore((state) => state.answerWaiting)
+  const removeWaiting = usePlaylistStore((state) => state.removeWaiting)
   const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
 
   const playSong = usePlayerStore((state) => state.playSong)
@@ -106,21 +111,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     if (!detailLoading && !activePlaylist) stage.expect("none")
   }, [loading, activePlaylist])
 
-  const filteredSongs = useMemo(() => {
+  const lines = useMemo(() => {
     if (!activePlaylist) return []
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return activePlaylist.songs
-    return activePlaylist.songs.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        (s.artist ?? "").toLowerCase().includes(q)
-    )
-  }, [activePlaylist, searchQuery])
-
-  const sortedSongs = useMemo(
-    () => sortPlaylistSongs(filteredSongs, sortField, sortOrder),
-    [filteredSongs, sortField, sortOrder],
-  )
+    const all = linesOf(activePlaylist)
+    const found = q ? all.filter((s) => s.title.toLowerCase().includes(q) || (s.artist ?? "").toLowerCase().includes(q)) : all
+    return sortPlaylistSongs(found, sortField, sortOrder)
+  }, [activePlaylist, searchQuery, sortField, sortOrder])
+  const sortedSongs = useMemo(() => lines.filter((line): line is PlaylistSong => !isWaiting(line)), [lines])
+  const waiting = useMemo(() => waitingAt(lines), [lines])
 
   const songsForTable = useMemo(() => sortedSongs.map(playlistSongToSong), [sortedSongs])
 
@@ -179,30 +178,10 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const showArtGrid = songsWithArt.length >= 4
   const gridSongs = showArtGrid ? songsWithArt.slice(0, 4) : []
 
-  const handleExport = async (format: 'm3u' | 'm3u8' | 'json') => {
-    if (!activePlaylist) return
-    try {
-      const response = await fetch(`${BASE_URL()}/playlists/${activePlaylist.id}/export?format=${format}`, { headers: { "X-Aurora-Token": getAuroraToken() ?? "" } })
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({ detail: 'Export failed' }))
-        throw new Error(err.detail || 'Export failed')
-      }
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      const ext = format === 'json' ? 'aurora.json' : format
-      a.href = url
-      a.download = `${activePlaylist.name.replace(/[\\/*?:"<>|]/g, '_')}.${ext}`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-      const left = leftOutOfList(format, activePlaylist.songs)
-      if (left) toast(left, { duration: 6000 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Export failed'
-      toast.error(message)
-    }
+  const handleExport = async (format: 'm3u' | 'm3u8' | 'json' | 'missing') => {
+    if (!activePlaylist || !(await savePlaylist(activePlaylist, format)) || format === 'missing') return
+    const left = leftOutOfList(format, linesOf(activePlaylist))
+    if (left) toast(left, { duration: 6000 })
   }
 
   const handleEdit = () => {
@@ -249,24 +228,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const handleReorder = useCallback(async (fromId: number, toId: number) => {
     if (!activePlaylist || fromId === toId || !isDragEnabled) return
 
-    const songs = activePlaylist.songs
-    const fromIndex = songs.findIndex(s => s.id === fromId)
-    const toIndex = songs.findIndex(s => s.id === toId)
-    if (fromIndex === -1 || toIndex === -1) return
-
-    // Compute new order
-    const newSongs = [...songs]
-    const [moved] = newSongs.splice(fromIndex, 1)
-    newSongs.splice(toIndex, 0, moved)
-    const newOrderedIds = newSongs.map(s => s.id)
+    const moved = moveLine(linesOf(activePlaylist), fromId, toId)
+    if (!moved) return
 
     // Optimistic update
-    usePlaylistStore.setState({
-      activePlaylist: { ...activePlaylist, songs: newSongs }
-    })
+    usePlaylistStore.setState({ activePlaylist: { ...activePlaylist, ...heldAs(moved) } })
 
     try {
-      await reorderSongs(activePlaylist.id, newOrderedIds)
+      const order = orderOf(moved.map(lineId))
+      await reorderSongs(activePlaylist.id, order.songIds, order.waiting)
     } catch (err: unknown) {
       // Revert on failure
       const message = err instanceof Error ? err.message : "Failed to reorder songs"
@@ -274,6 +244,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       fetchPlaylistDetail(activePlaylist.id)
     }
   }, [activePlaylist, isDragEnabled, reorderSongs, fetchPlaylistDetail])
+
+  const waitingActions = useMemo<WaitingActions>(() => ({
+    answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
+    remove: (row) => void removeWaiting(playlistId, row.id),
+  }), [playlistId, answerWaiting, removeWaiting])
 
   const handlePlaySong = (song: PlaylistSong) => {
     if (!isPlayable(song) || !activePlaylist) return
@@ -338,6 +313,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     )
   }
 
+  const missing = activePlaylist.waiting?.length ?? 0
+
   const formatTotal = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
     const hours = Math.floor(mins / 60)
@@ -389,10 +366,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           },
         }}
         title={activePlaylist.name}
-        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length })}
+        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing })}
         count={
           `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
-          (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")
+          (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "") +
+          (missing > 0 ? ` · ${missing} not in your library` : "")
         }
         onPlay={playable.length > 0 ? () => playSong(playable[0], playable, activePlaylist.id) : undefined}
         onShuffle={
@@ -414,11 +392,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               >
                 <Download className="h-4 w-4" />
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-44 p-1">
+              <PopoverContent align="end" className={missing > 0 ? "w-60 p-1" : "w-44 p-1"}>
                 {([
                   { format: 'm3u8', label: 'M3U8 (UTF-8)' },
                   { format: 'm3u', label: 'M3U' },
                   { format: 'json', label: 'Aurora JSON' },
+                  ...(missing > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
                 ] as const).map(({ format, label }) => (
                   <button
                     key={format}
@@ -500,7 +479,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         }
         search={
-          activePlaylist.songs.length > 0
+          activePlaylist.songs.length + missing > 0
             ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search in playlist..." }
             : undefined
         }
@@ -510,11 +489,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         <SongTable
             columnContext="playlist"
           songs={songsForTable}
+          waiting={waiting}
+          waitingActions={waitingActions}
           loading={false}
           error={null}
           disableInfiniteScroll
           showSort
-          {...(activePlaylist.songs.length
+          {...(activePlaylist.songs.length + missing
             ? { nothing: { kind: "search", query: searchQuery } as const, onNothing: () => setSearchQuery("") }
             : { nothing: { kind: "playlist" } as const, onNothing: () => setAddSongOpen(true) })}
           sortField={sortField}

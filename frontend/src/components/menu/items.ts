@@ -10,6 +10,7 @@ const LABELS: Record<ItemId, string> = {
   artist: "Go to artist",
   folder: "Show folder",
   edit: "Edit details",
+  saveMissing: "Save missing songs as a list",
   editInMix: "Edit in Mix",
   rename: "Rename",
   trim: "Trim",
@@ -69,7 +70,7 @@ function groups(t: Target): Wanted[][] {
     case "folder":
       return [PLAY, COLLECT, ["folder"]]
     case "playlist":
-      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit"], ["delete"]]
+      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit", !!t.missing && "saveMissing"], ["delete"]]
     case "smart":
       return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
     case "tag":
