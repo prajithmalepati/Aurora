@@ -3,6 +3,12 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use aurora_core::db::servers;
+use aurora_server::AppState;
+use aurora_server::webdav::{Loading, Step, Storage as Cloud, run};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::*;
@@ -205,4 +211,75 @@ async fn a_file_that_is_gone_is_marked_and_a_folder_cannot_climb_out() {
     Mock::given(sent("Authorization", AUTH)).respond_with(fewer).mount(&server).await;
     let last = pass(&app).await.pop().unwrap();
     assert_eq!((last["missing"].clone(), last["unchanged"].clone()), (json!(1), json!(2)), "{last}");
+}
+
+/// Six songs, and the pass over them that the tests drive themselves.
+async fn six() -> (MockServer, Arc<AppState>, Cloud, tempfile::TempDir) {
+    const PATHS: [&str; 6] = ["/a.wav", "/b.wav", "/c.wav", "/d.wav", "/e.wav", "/f.wav"];
+    let files = PATHS.iter().map(|p| (*p, Some(wav(p, "Band"))));
+    let server = serving(Storage(std::iter::once(("/", None)).chain(files).collect())).await;
+    let (_, state, dir) = app_with(None);
+    servers::insert(&*state.conn.lock().await, "webdav", "Cloud", &server.uri(), "demo").unwrap();
+    let client = aurora_core::webdav::Client::new(&server.uri(), "demo", PASS).unwrap();
+    let from = Cloud {
+        client: Arc::new(client),
+        addons: state.addon_state.clone(),
+        key: (state.db_path.clone().unwrap(), 1),
+    };
+    (server, state, from, dir)
+}
+
+async fn asked_for(server: &MockServer) -> Vec<String> {
+    let all = server.received_requests().await.unwrap();
+    all.iter().filter(|r| r.method.as_str() == "GET").map(|r| r.url.path().to_string()).collect()
+}
+
+async fn unread(state: &AppState) -> Vec<String> {
+    let rows = servers::unread(&*state.conn.lock().await, 1).unwrap();
+    rows.into_iter().map(|r| format!("/{}", r.path)).collect()
+}
+
+#[tokio::test]
+async fn a_stopped_reading_goes_on_with_what_is_left() {
+    let (server, state, from, _dir) = six().await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut stop = Some(stop);
+    let progress = move |step: Step| {
+        if matches!(step, Step::Tags { read: 2, .. })
+            && let Some(stop) = stop.take()
+        {
+            let _ = stop.send(());
+        }
+    };
+    let cancel = async move {
+        let _ = stopped.await;
+    };
+    assert!(run(&state.conn, &from, progress, cancel).await.is_err());
+    // a request already under way may still arrive
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let left = unread(&state).await;
+    assert!((1..=4).contains(&left.len()), "{left:?}");
+
+    let before = asked_for(&server).await.len();
+    run(&state.conn, &from, |_| {}, std::future::pending()).await.unwrap();
+    let mut after = asked_for(&server).await.split_off(before);
+    after.sort();
+    assert_eq!(after, left, "only the rest is read");
+    assert!(unread(&state).await.is_empty());
+}
+
+#[tokio::test]
+async fn no_tags_are_asked_for_while_a_song_loads() {
+    let (server, state, from, _dir) = six().await;
+    let song = Loading::begin(from.key.clone());
+    let pass = tokio::spawn({
+        let (state, from) = (state.clone(), from.clone());
+        async move { run(&state.conn, &from, |_| {}, std::future::pending()).await }
+    });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(unread(&state).await.len(), 6, "listed");
+    assert!(asked_for(&server).await.is_empty());
+    drop(song);
+    pass.await.unwrap().unwrap();
+    assert_eq!(asked_for(&server).await.len(), 6);
 }
