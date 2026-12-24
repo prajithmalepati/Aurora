@@ -2358,6 +2358,42 @@ async function dialogs({ page, lib }) {
   check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
 }
 
+/** The desktop app's window opens before its server answers: here a stand-in shell says "no port yet" for 3 s. */
+async function startWindow({ page }) {
+  const late = await page.context().browser().newPage()
+  const asked = []
+  let born = 0
+  late.on("request", (r) => {
+    if (new URL(r.url()).pathname.startsWith("/api/")) asked.push({ after: Date.now() - born, url: r.url() })
+  })
+  await late.addInitScript(({ port, token }) => {
+    const at = Date.now()
+    if (token) window.__AURORA_TOKEN__ = token
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      convertFileSrc: (path) => path,
+      invoke: async (cmd) => (cmd !== "sidecar_endpoint" ? null : Date.now() - at < 3000 ? 0 : port),
+    }
+  }, { port: Number(new URL(API).port), token: TOKEN })
+  born = Date.now()
+  await late.goto(APP)
+  await sleep(2400 - (Date.now() - born))
+  const waiting = await late.evaluate(() => ({
+    line: Number(getComputedStyle(document.querySelector("#boot p")).opacity),
+    said: document.querySelector("#boot").textContent,
+    other: document.querySelectorAll("[data-sonner-toast], .first-start, tr[data-at]").length,
+  }))
+  check("start: the sky says it is opening the library", waiting.line > 0.5 && waiting.said === "Opening your library…", JSON.stringify(waiting))
+  check("start: no toast, no empty library while it waits", waiting.other === 0, JSON.stringify(waiting))
+  check("start: nothing is asked before the server answers", asked.length === 0, JSON.stringify(asked.slice(0, 3)))
+  await late.locator("tr[data-at]").first().waitFor({ timeout: 30_000 })
+  await late.locator("#boot").waitFor({ state: "detached" })
+  check("start: then only the named port is asked", asked.length > 0 && asked.every((a) => a.url.startsWith(`${API}/`)), JSON.stringify(asked.slice(0, 3)))
+  await late.close()
+}
+
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -2405,6 +2441,7 @@ const SCENARIOS = {
   "cloud-storage": cloudStorage,
   "assistants": assistants,
   "dialogs": dialogs,
+  "start-window": startWindow,
 }
 
 const wanted = process.argv.slice(2)

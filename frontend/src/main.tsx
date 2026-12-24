@@ -1,21 +1,5 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from '@/App.tsx'
-import { usePlayerStore } from '@/stores/playerStore'
-import { useSettingsStore } from '@/stores/settingsStore'
-import { stage } from '@/night/appStage'
-import '@/lib/sidecarEvents'
-import { installAssistant } from '@/lib/assistant'
-
-// Dev-only handle for the browser playback checks in frontend/e2e/.
-if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__auroraTest = {
-    player: usePlayerStore,
-    settings: useSettingsStore,
-    stage,
-  }
-}
+import { waitForSidecar } from '@/lib/sidecarEvents'
 
 // Suppress the default browser context menu globally in production builds.
 // Exempt editable targets so right-click → paste works in inputs/textareas.
@@ -30,10 +14,8 @@ if (import.meta.env.PROD) {
   })
 }
 
-installAssistant()
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+// The window is there before the server is. Nothing that might ask the server is
+// loaded until it answers; index.html shows the sky meanwhile.
+void waitForSidecar()
+  .then(() => import('./start'))
+  .then(({ start }) => start())
