@@ -5,7 +5,7 @@ const post = vi.fn()
 const error = vi.fn()
 const get = vi.fn()
 vi.mock("@/lib/api", () => ({ api: { post: (...args: unknown[]) => post(...args), get: (...args: unknown[]) => get(...args) } }))
-vi.mock("@/lib/toast", () => ({ toast: { error: (m: string) => error(m), success: vi.fn() } }))
+vi.mock("@/lib/toast", () => ({ toast: { error: (m: string) => error(m), success: vi.fn(), undo: vi.fn() } }))
 
 beforeEach(() => {
   vi.resetModules()
