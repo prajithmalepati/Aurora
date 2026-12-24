@@ -30,11 +30,11 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         this.props.fallback ?? (
-          <div className="flex flex-col items-center justify-center gap-3 p-8 text-zinc-400">
+          <div className="flex flex-col items-center justify-center gap-3 p-8 text-[var(--text-2)]">
             <p className="text-sm">Something went wrong</p>
             <button
               onClick={() => this.setState({ hasError: false, error: null })}
-              className="rounded-md bg-zinc-800 px-3 py-1.5 text-[13px] text-zinc-300 hover:bg-zinc-700 transition-colors"
+              className="btn-sec btn-sm"
             >
               Try again
             </button>

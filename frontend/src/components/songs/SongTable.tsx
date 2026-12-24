@@ -138,6 +138,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
 
   // Resize state
+  const [pulled, setPulled] = useState<ColumnId | null>(null)
   const resizingRef = useRef<{ id: ColumnId; startX: number; startWidth: number } | null>(null)
 
   const handleResizeStart = useCallback((e: React.MouseEvent, col: ColumnDef) => {
@@ -145,6 +146,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
     e.stopPropagation()
     const startWidth = columnWidths?.[col.id] ?? col.defaultWidth ?? 100
     resizingRef.current = { id: col.id, startX: e.clientX, startWidth }
+    setPulled(col.id)
 
     const handleMouseMove = (ev: MouseEvent) => {
       if (!resizingRef.current) return
@@ -155,6 +157,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
 
     const handleMouseUp = () => {
       resizingRef.current = null
+      setPulled(null)
       document.removeEventListener("mousemove", handleMouseMove)
       document.removeEventListener("mouseup", handleMouseUp)
       document.body.style.cursor = ""
@@ -174,7 +177,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
 
   return (
     <thead>
-      <tr>
+      <tr className="group/head">
         {isDraggable && (
           <th className="song-head sticky top-0 z-[25] py-2 w-4" />
         )}
@@ -189,32 +192,41 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
           </th>
         )}
         {visibleColumns.map((col) => {
-          const active = col.sortable && sortField === col.sortable
-          const isSortable = !!col.sortable
+          const active = !!col.sortable && sortField === col.sortable
           const isResizable = !!onResize && !col.fixed
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25] group/th`}
-              onClick={isSortable ? () => onSort(col.sortable!) : undefined}
+              className={`${HEADER_CLASS} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25]`}
+              aria-sort={active ? (sortOrder === "asc" ? "ascending" : "descending") : undefined}
             >
-              {isSortable ? (
-                <span className="inline-flex items-center gap-0.5">
+              {col.sortable ? (
+                /* the arrow has its place right behind the word, shown or not, so that nothing shifts */
+                <button
+                  type="button"
+                  onClick={() => onSort(col.sortable!)}
+                  className={`group/sort relative -my-1 -ml-2 cursor-pointer select-none rounded-[10px] py-1 pl-2 pr-[18px] font-medium transition-colors duration-150 hover:bg-[var(--fill-soft)] focus-visible:bg-[var(--fill-soft)] ${active ? "text-[var(--text)]" : "hover:text-[var(--text-2)]"}`}
+                >
                   {col.label}
-                  <SortArrow className={`h-2.5 w-2.5 transition-opacity duration-200 ${active ? "opacity-100" : "opacity-0"}`} />
-                </span>
+                  <SortArrow
+                    aria-hidden="true"
+                    className={`absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 ${active ? "" : "opacity-0 group-hover/sort:opacity-50 group-focus-visible/sort:opacity-50"}`}
+                  />
+                </button>
               ) : (
                 col.label
               )}
-              {/* Resize handle */}
+              {/* The width's grip: a hairline, with more room than that to take hold of */}
               {isResizable && (
                 <div
-                  className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize opacity-0 pointer-events-none group-hover/th:opacity-60 group-hover/th:pointer-events-auto hover:!opacity-100 transition-opacity z-10"
-                  style={{ background: "var(--night-lit)" }}
+                  data-grip
+                  data-pulled={pulled === col.id || undefined}
+                  className="group/grip absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize justify-center opacity-0 group-hover/head:opacity-100 data-[pulled]:opacity-100"
                   onMouseDown={(e) => handleResizeStart(e, col)}
                   onDoubleClick={() => handleDoubleClick(col)}
-                  onClick={(e) => e.stopPropagation()}
-                />
+                >
+                  <span className="h-3.5 w-px self-center bg-[var(--hair-2)] group-data-[pulled]/grip:bg-[var(--night-lit)]" />
+                </div>
               )}
             </th>
           )
@@ -280,10 +292,10 @@ function SortDropdown({ value, onChange, context }: { value: string; onChange: (
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
           open
             ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
         }`}
       >
         {currentLabel}
@@ -293,22 +305,14 @@ function SortDropdown({ value, onChange, context }: { value: string; onChange: (
       {open && (
         <div
           ref={panelRef}
-          className="absolute right-0 top-full mt-1 z-50 min-w-[180px] py-1.5 rounded-lg shadow-xl border"
-          style={{
-            background: "var(--panel)",
-            borderColor: "var(--hair)",
-            boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
-          }}
+          className="menu absolute right-0 top-full mt-1 z-50 min-w-[180px] max-h-[min(420px,44vh)] overflow-y-auto p-1.5"
         >
           {SORT_OPTIONS.filter((opt) => sortsHere(opt.value, context)).map((opt) => (
             <button
               key={opt.value}
               onClick={() => { onChange(opt.value); setOpen(false) }}
-              className={`w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 ${
-                value === opt.value
-                  ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-                  : "text-[var(--text-2)] hover:bg-white/[0.04] hover:text-[var(--text)]"
-              }`}
+              className="menu-item !min-h-[30px] !text-[13px]"
+              data-on={value === opt.value || undefined}
             >
               {opt.label}
             </button>
@@ -334,6 +338,10 @@ export function SongTable({
   const storeSortField = useSongStore((state) => state.sortField)
   const storeSortOrder = useSongStore((state) => state.sortOrder)
   const sortSongs = useSongStore((state) => state.sortSongs)
+  const askedSort = useSongStore((state) => state.asked)
+  const storeOffset = useSongStore((state) => state.offset)
+  // the library's list is being read again (not its next page)
+  const rereading = useSongStore((state) => state.loading && state.offset === 0) && !disableInfiniteScroll
   // Use external sort when provided (playlist mode), otherwise store
   const sortField = (externalSortField ?? storeSortField) as SortField
   const sortOrder = externalSortOrder ?? storeSortOrder
@@ -523,8 +531,9 @@ export function SongTable({
   function handleColumnSort(field: SortField) {
     if (onSortChange) {
       onSortChange(field)
-    } else if (field === sortField) {
-      sortSongs(field, sortOrder === "asc" ? "desc" : "asc")
+    } else if (field === (askedSort?.field ?? sortField)) {
+      // a second press before the answer is about the order asked for
+      sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
     } else {
       sortSongs(field, "asc")
     }
@@ -560,10 +569,10 @@ export function SongTable({
             setSelectMode(true)
           }
         }}
-        className={`-ml-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+        className={`-ml-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
           selectMode
             ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
+            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
         }`}
       >
         {selectMode ? "Done" : "Select"}
@@ -660,6 +669,19 @@ export function SongTable({
     return () => observer.disconnect()
   }, [headEdge])
 
+  // A new order in a list that was scrolled past its top begins at the top: before it is painted
+  const sortedBy = `${sortField} ${sortOrder}`
+  const wasSortedBy = useRef(sortedBy)
+  useLayoutEffect(() => {
+    if (sortedBy === wasSortedBy.current) return
+    wasSortedBy.current = sortedBy
+    const scroll = headEdge?.closest("[data-scroll-main]")
+    const head = headEdge?.parentElement?.querySelector("thead th")
+    if (!scroll || !head) return
+    const past = head.getBoundingClientRect().top - headEdge!.getBoundingClientRect().top
+    if (past > 1) scroll.scrollTop -= past
+  }, [sortedBy, headEdge])
+
   // ── Loading state ──
   if (loading && songs.length === 0) {
     return (
@@ -678,35 +700,25 @@ export function SongTable({
             isDraggable={isDraggable}
           />
           <tbody>
+            {/* in the shape of the rows to come: the cover and two lines under the title, a short line elsewhere */}
             {[...Array(6)].map((_, i) => (
-              <tr key={i}>
-                <td className="px-4 py-3">
-                  <Skeleton className="h-4 w-4 mx-auto" />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="space-y-2">
-                    <Skeleton className="h-4 w-48" />
-                    <Skeleton className="h-3 w-32" />
-                  </div>
-                </td>
-                <td className="px-4 py-3 hidden @xl:table-cell">
-                  <Skeleton className="h-3 w-10" />
-                </td>
-                <td className="px-4 py-3 hidden @xl:table-cell">
-                  <Skeleton className="h-3 w-20" />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-1.5">
-                    <Skeleton className="h-5 w-14 rounded-full" />
-                    <Skeleton className="h-5 w-10 rounded-full" />
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-1 justify-end">
-                    <Skeleton className="h-7 w-7 rounded-md" />
-                    <Skeleton className="h-7 w-7 rounded-md" />
-                  </div>
-                </td>
+              <tr key={i} className="h-14">
+                {isDraggable && <td />}
+                {visibleColumns.map((col) => (
+                  <td key={col.id} className="px-4 py-2">
+                    {col.id === "title" ? (
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="h-10 w-10 flex-none rounded-md" />
+                        <div className="space-y-2">
+                          <Skeleton className="h-3.5 w-48 max-w-full" />
+                          <Skeleton className="h-3 w-32 max-w-full" />
+                        </div>
+                      </div>
+                    ) : (
+                      <Skeleton className={`h-3 ${col.id === "index" ? "mx-auto w-3" : "w-3/5"}`} />
+                    )}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -730,7 +742,7 @@ export function SongTable({
   }
 
   // ── Virtualized render ──
-  const isLoadingMore = loading && songs.length > 0
+  const isLoadingMore = loading && songs.length > 0 && storeOffset > 0
 
   return (
     <div ref={listRef}>
@@ -793,7 +805,8 @@ export function SongTable({
             onResize={handleResize}
             columnWidths={columnConfig.widths}
           />
-          <tbody key={animKey} ref={rowsStart}>
+          {/* the same rows until the new ones are here; a slow answer dims them */}
+          <tbody key={animKey} ref={rowsStart} data-waiting={rereading || undefined}>
             {/* Top spacer */}
             {topSpacerHeight > 0 && (
               <tr aria-hidden="true">

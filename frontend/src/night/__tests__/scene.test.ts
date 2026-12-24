@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { rgb } from "../ink"
 import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
@@ -30,6 +31,7 @@ function world(gpu = true) {
   const floorRows: number[][] = []
   const capacities: number[] = []
   const scales: number[] = []
+  let restore = () => {}
   const room: Room = {
     layers: 30,
     size: (_w, _h, d) => void scales.push(d),
@@ -51,7 +53,8 @@ function world(gpu = true) {
     cancelFrame: () => (frames = []),
     later: (run, ms) => timers.push({ at: clock + ms, run }),
     cancelLater: () => (timers = []),
-    createRoom: (_canvas, count) => {
+    createRoom: (_canvas, count, _layers, options) => {
+      restore = () => options?.onRestore?.()
       capacities.push(count)
       return gpu ? room : null
     },
@@ -98,11 +101,81 @@ function world(gpu = true) {
     pending: () => frames.length + timers.length,
     disposals: () => disposed,
     capacities,
+    /** the graphics context went and came back: nothing made before is left */
+    restoreContext: () => restore(),
     last: () => drawn[drawn.length - 1],
   }
 }
 
 describe("Scene", () => {
+  it("has the current song's colour for the controls after 200 things done in any order", async () => {
+    const w = world()
+    const lit = (url: string) => [1, (Number(url.slice(1)) % 10) / 10, (Number(url.slice(1)) % 7) / 7] as [number, number, number]
+    const broken = new Set(["t3", "t11", "t19"])
+    w.host.loadCover = async (url) => {
+      if (broken.has(url)) throw new Error("no picture")
+      return { url } as unknown as CanvasImageSource
+    }
+    w.host.picture = (_size, image) => ({ ...(image as object | null) }) as HTMLCanvasElement
+    w.host.palette = (picture) => {
+      const url = (picture as unknown as { url?: string }).url
+      return url ? { ...PLACEHOLDER_PALETTE, lit: lit(url) } : PLACEHOLDER_PALETTE
+    }
+    let seed = 7
+    const any = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    let held = covers
+    let list = queue
+    let at = 0
+    const boxes = wallLayout(covers.length, 1440, 900, 190).boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+    // from nothing, so that every cover is read by the stand-ins above
+    w.scene.setCovers([])
+    w.scene.setCovers(held)
+    for (let i = 0; i < 200; i++) {
+      const what = any(8)
+      if (what === 0) at = (at + 1) % list.length
+      else if (what === 1) at = (at + list.length - 1) % list.length
+      else if (what === 2) {
+        const from = any(queue.length)
+        list = [...queue.slice(from), ...queue.slice(0, from)].slice(0, 1 + any(12))
+        at = any(list.length)
+      } else if (what === 3) w.scene.setBoxes(boxes)
+      else if (what === 4) w.scene.setBoxes([])
+      else if (what === 5) w.scene.lift(any(2) === 0)
+      else if (what === 6) w.restoreContext()
+      else {
+        // covers leave and come back; those of the queue are always held
+        const needed = new Set(list.map((s) => s.coverId))
+        held = covers.filter((c) => needed.has(c.id) || any(2) === 0)
+        w.scene.setCovers(held)
+      }
+      if (!list.every((s) => held.some((c) => c.id === s.coverId))) w.scene.setCovers((held = covers))
+      w.scene.setSong(list, at)
+      // often before the pictures are back
+      await w.run(any(3) / 20)
+    }
+    await w.run(2)
+    const url = `t${list[at].coverId.slice(1)}`
+    expect(w.seen[w.seen.length - 1].key).toBe(rgb(broken.has(url) ? PLACEHOLDER_PALETTE.lit : lit(url)))
+  })
+
+  it("gives the controls a cover's colour, and Aurora's own without a cover and after stop", async () => {
+    const w = world()
+    const coloured = { ...PLACEHOLDER_PALETTE, lit: [1, 0.2, 0.1] as [number, number, number] }
+    const own = rgb(PLACEHOLDER_PALETTE.lit)
+    w.host.palette = () => coloured
+    const key = () => w.seen[w.seen.length - 1].key
+    w.scene.setCovers([{ ...covers[0], id: "read" }, { ...covers[1], id: "bare", thumbUrl: null }])
+    w.scene.setSong([{ id: 101, coverId: "read", duration: 200 }, { id: 102, coverId: "bare", duration: 200 }], 0)
+    await w.run(0.5)
+    expect(key()).toBe(rgb(coloured.lit))
+    w.scene.setSong([{ id: 101, coverId: "read", duration: 200 }, { id: 102, coverId: "bare", duration: 200 }], 1)
+    await w.run(0.5)
+    expect(key()).toBe(own)
+    w.scene.setSong([], -1)
+    await w.run(0.5)
+    expect(key()).toBe(own)
+  })
+
   it("gives the renderer room for the next 64, so that one more cover does not rebuild it", () => {
     const w = world()
     w.scene.setCovers([...covers, { ...covers[0], id: "one more" }])

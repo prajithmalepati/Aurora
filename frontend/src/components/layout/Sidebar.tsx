@@ -29,7 +29,7 @@ import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server, Hash } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -361,7 +361,7 @@ function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItem
   return (
     <div className="has-more relative" {...menuProps(() => tagTarget(name))}>
       <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-8 gap-3 ${entry(active)}`}>
-        <span className={`h-1 w-1 flex-shrink-0 rounded-full ${active ? "bg-[var(--night-lit)]" : "bg-[var(--text-3)]"}`} aria-hidden="true" />
+        <Hash className="h-4 w-4 flex-none" strokeWidth={1.5} aria-hidden="true" />
         <span className="flex-1 min-w-0 truncate">{name}</span>
         <span className={`more-under text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
       </button>

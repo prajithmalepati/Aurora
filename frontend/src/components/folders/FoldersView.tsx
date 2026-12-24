@@ -175,7 +175,7 @@ export function FoldersView() {
             setCurrentPath(node.path)
           }}
           title={node.path.replace(/^\/(?=[a-z]:)/i, "")}
-          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
+          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-[10px] text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
               ? "text-[var(--text)] bg-white/[0.05]"
               : ""
@@ -183,7 +183,7 @@ export function FoldersView() {
           style={{ paddingLeft: `${4 + depth * 10}px` }}
         >
           <span
-            className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
+            className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
             style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />

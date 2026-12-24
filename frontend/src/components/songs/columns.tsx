@@ -102,7 +102,6 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
                   style={{
                     background: "var(--fill-soft)",
                     color: "var(--text-2)",
-                    border: "1px solid var(--hair)",
                   }}
                 >
                   <Cloud className="h-2.5 w-2.5" />
@@ -132,12 +131,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[12px] font-medium"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-                border: "1px solid var(--hair)",
-              }}
+              className="text-[var(--text-2)]"
             >
               {formatLabel(song.file_format)}
             </span>

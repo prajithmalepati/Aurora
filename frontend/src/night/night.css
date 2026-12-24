@@ -1,7 +1,8 @@
 /* The night field's own parts: the canvas, the floating player bar and Now Playing. Numbers are the prototype's. */
 :root {
   --night-key: rgb(120 150 255);
-  --night-lit: color-mix(in oklab, var(--night-key) 42%, white);
+  /* what litOf makes of the key: a control is never white or silver, also with nothing playing */
+  --night-lit: rgb(119 149 254);
   --night-t2: #d2d4dc;
   /* the land under a list; the scene tints it by its sky (palette.ts landOf) */
   --night-land: rgb(10 15 21);
@@ -240,8 +241,18 @@
   width: 50px;
   height: 50px;
   margin: 0 4px;
-  background: #fff;
-  color: #0a0b10;
+  /* the cover's colour, as every button of the song has it; it changes with the light, not after it */
+  background: var(--night-lit);
+  color: var(--on-lit);
+  transition: transform 0.12s ease-out;
+}
+.night-pp:active {
+  background: color-mix(in oklab, var(--night-lit), black 10%);
+}
+/* busy: a halo of the same colour, outside the button, which has the ring's own colour already */
+.night-pp .star-buffering {
+  background: none;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--night-lit) 60%, transparent);
 }
 .night-ib:active,
 .night-pp:active,
@@ -479,6 +490,9 @@
 }
 
 @media (hover: hover) {
+  .night-pp:hover:not(:active) {
+    background: color-mix(in oklab, var(--night-lit), white 20%);
+  }
   .night-ib:hover {
     background: rgb(255 255 255 / 0.12);
   }
@@ -674,6 +688,10 @@ html:not([data-shelf]) .song-list { container-type: inline-size; }
 .song-row > td:first-child { border-radius: 12px 0 0 12px; }
 .song-row > td:last-child { border-radius: 0 12px 12px 0; }
 .song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }
+/* an open menu of the line above the list lies over the column headings (33), not under them */
+.song-tools:has(.menu) { z-index: 35; }
+.song-list tbody { transition: opacity 0.12s; }
+.song-list tbody[data-waiting] { opacity: 0.55; transition-delay: 0.3s; }
 
 /* rows end cleanly under the column headings once these stick */
 .song-head:first-child::before {
