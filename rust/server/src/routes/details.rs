@@ -102,7 +102,7 @@ pub async fn use_file_details(State(state): State<Arc<AppState>>, Path(song_id):
             return fail(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the song");
         }
     };
-    // a server's words come with the next sync; a file is read now, off the lock
+    // a server's words are noted in the library; a file is read now, off the lock
     let file = if servers::id_of(&source).is_some() {
         None
     } else {

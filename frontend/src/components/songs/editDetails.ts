@@ -72,9 +72,9 @@ export async function saveDetails(ids: number[], fields: Fields) {
   await show(res.data)
 }
 
-/** Forget what was typed for this song. A server's song changes at its next sync. */
+/** Forget what was typed for this song. */
 export async function forgetTyped(id: number, ofServer: boolean) {
   const res = await api.post<ApiResponse<Changed>>(`/songs/${id}/details/file`, {})
-  sayDone(ofServer ? "The server's details come back at the next sync" : "The file's details are back", res.data.before)
+  sayDone(ofServer ? "The server's details are back" : "The file's details are back", res.data.before)
   await show(res.data)
 }

@@ -187,6 +187,11 @@ impl Row {
         .ok_or(EditError::NotFound)
     }
 
+    /// The typed fields, each with what the file or the server says.
+    fn marks(&self) -> Map<String, Json> {
+        self.edits.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default()
+    }
+
     fn before(&self, id: i64, columns: impl IntoIterator<Item = &'static str>) -> Before {
         let values = columns
             .into_iter()
@@ -258,11 +263,7 @@ pub fn edit(conn: &Connection, ids: &[i64], fields: &Map<String, Json>) -> Resul
         if changes.is_empty() {
             continue;
         }
-        let mut marks: Map<String, Json> = row
-            .edits
-            .as_deref()
-            .and_then(|e| serde_json::from_str(e).ok())
-            .unwrap_or_default();
+        let mut marks = row.marks();
         for (field, _) in &changes {
             let file = row.words.get(field).map_or(Json::Null, to_json);
             marks.entry(*field).or_insert(file);
@@ -321,12 +322,17 @@ pub fn read_file(path: &str) -> Option<ScannedMetadata> {
     crate::scanner::read_metadata(path, false)
 }
 
-/// Forget what was typed. With `file`, its words take the place of the typed
-/// ones at once; without it (a server's song) the next sync brings them.
+/// Forget what was typed. The words of `file` take the place of the typed ones;
+/// without it (a server's song) those noted in the marks do, and only the
+/// artist lists wait for the next sync.
 pub fn take_file(conn: &Connection, id: i64, file: Option<&ScannedMetadata>) -> Result<Before, EditError> {
     let tx = write_tx(conn)?;
     let row = Row::read(&tx, id)?;
-    let columns: Vec<(&'static str, Value)> = file.map_or_else(Vec::new, |m| {
+    let noted = || {
+        let marks = row.marks();
+        FIELDS.into_iter().filter_map(|f| Some((f, from_json(marks.get(f)?).ok()?))).collect()
+    };
+    let columns: Vec<(&'static str, Value)> = file.map_or_else(noted, |m| {
         let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
         let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
         let list = |v: Option<&Vec<String>>| {

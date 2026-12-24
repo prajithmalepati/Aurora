@@ -234,11 +234,19 @@ fn a_sync_leaves_typed_words_and_takes_the_rest() {
     let again = servers::upsert_songs(&lib.conn, server, &[song(2)]).unwrap();
     assert_eq!((again.updated, again.unchanged), (0, 1));
 
-    // forgotten: the next sync brings the server's words back
+    // forgotten: the server's words, as last heard, are back at once; its artist list with the next sync
+    let before = edits::take_file(&lib.conn, 1, None).unwrap();
+    let server_words = (json!("Title 2"), json!("Server Artist"), json!("Album 2"));
+    let row = lib.words().remove(0);
+    assert_eq!((&row[0], &row[1], &row[2]), (&server_words.0, &server_words.1, &server_words.2));
+    edits::restore(&lib.conn, &[before]).unwrap();
+    assert_eq!(lib.words()[0][..3], typed()[..3]);
+
     edits::take_file(&lib.conn, 1, None).unwrap();
     servers::upsert_songs(&lib.conn, server, &[song(2)]).unwrap();
     let row = lib.words().remove(0);
-    assert_eq!((&row[0], &row[1], &row[2]), (&json!("Title 2"), &json!("Server Artist"), &json!("Album 2")));
+    assert_eq!((&row[0], &row[1], &row[2]), (&server_words.0, &server_words.1, &server_words.2));
+    assert_ne!(row[8], Value::Null);
 }
 
 #[test]
