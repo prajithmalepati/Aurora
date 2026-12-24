@@ -1692,10 +1692,10 @@ async function usabilityLooks({ page, lib }) {
   await page.reload()
   await page.waitForFunction(() => window.__auroraTest !== undefined)
   await page.locator(".night-sidebar").getByText("e2e looks", { exact: true }).click()
-  const line = page.getByText(/^4 songs/)
+  const line = page.locator(".night-main header").getByText(/^4 songs/)
   await line.waitFor({ timeout: 5000 }).catch(() => {})
   const [under, name, head] = await Promise.all(
-    [line, page.getByRole("heading", { name: "e2e looks" }), page.locator("header", { has: line })].map((l) => l.boundingBox()))
+    [line, page.getByRole("heading", { name: "e2e looks" }), page.locator(".night-main header", { has: page.getByRole("heading", { name: "e2e looks" }) })].map((l) => l.boundingBox()))
   check("looks: at 1280x800 the count stands under the name, inside the head",
     under && under.y >= name.y + name.height - 2 && under.y + under.height <= head.y + head.height, JSON.stringify({ under, name, head }))
 
