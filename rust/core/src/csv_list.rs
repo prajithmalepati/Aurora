@@ -152,7 +152,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     let (heading, rows) = table.split_first().ok_or(Error::NoTitles)?;
     let columns = Columns::of(heading).ok_or(Error::NoTitles)?;
     let cell = |row: &[String], at: Option<usize>| -> String {
-        at.and_then(|i| row.get(i)).map(|v| v.trim().to_string()).unwrap_or_default()
+        let text = at.and_then(|i| row.get(i)).map(|v| v.trim()).unwrap_or_default();
+        text.strip_prefix('\'').filter(|t| is_formula(t)).unwrap_or(text).to_string()
     };
     let lengths: Vec<&str> = rows.iter().filter_map(|r| r.get(columns.length?)).map(|v| v.trim()).collect();
     let in_ms = columns.in_ms || looks_like_ms(&lengths);
@@ -174,8 +175,21 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     Ok(entries.collect())
 }
 
+/// Whether a spreadsheet would run the text. Real titles start with these signs too, but a formula that does anything
+/// also needs one of the others.
+fn is_formula(text: &str) -> bool {
+    text.trim_start_matches(' ').starts_with(['=', '+', '-', '@', '\t', '\r']) && text.contains(['(', '|', '!'])
+}
+
 fn quoted(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) { format!("\"{}\"", value.replace('"', "\"\"")) } else { value.to_string() }
+    if is_formula(value) {
+        // the first quote makes it text; `read` takes it away again
+        format!("\"'{}\"", value.replace('"', "\"\""))
+    } else if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
 }
 
 /// A table that [`read`] and the usual programs understand; the mark at its start tells Excel that it is UTF-8.
@@ -265,6 +279,18 @@ mod tests {
         assert_eq!(read(b"artist,album\na,b\n"), Err(Error::NoTitles));
         assert_eq!(read(b"title,artist\n\"a,b\nc,d\n"), Err(Error::OpenQuote));
         assert_eq!(read(format!("title\n{}", "a\n".repeat(MAX_LINES + 1)).as_bytes()), Err(Error::TooLong));
+    }
+
+    #[test]
+    fn a_title_that_a_spreadsheet_would_run_is_written_as_text() {
+        let titles = ["=HYPERLINK(\"http://x\",\"y\")", "=cmd|'/C calc'!A0", "=", "+44", "-", "@home", "'Til (Live)"];
+        let list = titles.map(|t| entry(t, t, t, None, ""));
+        let file = write(&list);
+        let rows: Vec<&str> = file.split("\r\n").skip(1).map(|r| r.trim_end_matches(',')).collect();
+        assert!(rows[0].starts_with("\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",\"'="), "{file}");
+        assert!(rows[1].starts_with("\"'=cmd|'/C calc'!A0\",\"'="), "{file}");
+        assert_eq!(rows[2..7], ["=,=,=", "+44,+44,+44", "-,-,-", "@home,@home,@home", "'Til (Live),'Til (Live),'Til (Live)"]);
+        assert_eq!(read(file.as_bytes()).unwrap(), list);
     }
 
     #[test]
