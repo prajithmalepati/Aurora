@@ -70,6 +70,7 @@ Playing music never needs a connection. This is everything that uses one:
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
+| Your music server | Only after you connect it, then also at start | Your sign-in and requests for its songs, covers and lyrics, to that server |
 
 ## More
 

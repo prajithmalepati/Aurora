@@ -245,3 +245,9 @@
 .set-tags input { flex: none; width: 15px; height: 15px; accent-color: var(--night-lit); }
 .set-tags span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .set-tags small { flex: none; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* ---------- signing in to a music server: one field to a line, what went wrong under it ---------- */
+.set-signin { display: grid; max-width: 420px; }
+.set-signin .field { width: 100%; }
+.set-signin .set-warn { margin: -2px 0 0; }
+.set-signin-actions { display: flex; flex-wrap: wrap; gap: 8px; }

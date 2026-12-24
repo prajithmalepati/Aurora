@@ -1,6 +1,6 @@
 /* Which picture a song has, and which pictures the scene should hold. */
 import { getBaseUrl, withToken } from "@/lib/api"
-import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
+import { coverSrc } from "@/lib/songSource"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -38,8 +38,7 @@ export function coverUrls(song: CoverSong): CoverUrls {
     const url = `${getBaseUrl()}/api/album-art/${encodeURIComponent(song.album_art_path)}`
     return { id, thumbUrl: withToken(`${url}?size=160`), heroUrl: withToken(`${url}?size=480`) }
   }
-  const remote = remoteArtworkSrc(song.artwork_url, addonIdOf(song.source)) ?? null
-  return { id, thumbUrl: remote, heroUrl: remote }
+  return { id, thumbUrl: coverSrc(song, 160) ?? null, heroUrl: coverSrc(song, 480) ?? null }
 }
 
 /** hue of a lettered sleeve: any, but always the same one */

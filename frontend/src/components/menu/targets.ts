@@ -1,6 +1,7 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { sourceOf } from "@/lib/songSource"
 import { loadIndex } from "@/mix/index"
 import type { AlbumDetail, ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
@@ -27,16 +28,20 @@ const known = (songs: Song[], playlistId?: number): Music => ({
 
 const lazy = (load: () => Promise<Song[]>, playlistId?: number): Music => ({ load, playlistId })
 
+const served = (song: Song) => sourceOf(song.source).kind === "server"
+
 const about = (song: Song): About => ({
   album: song.album,
   artist: song.artist,
-  local: !!song.file_path && !song.source.startsWith("addon:"),
+  local: !!song.file_path && sourceOf(song.source).kind === "file",
+  server: served(song),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>
 
 export function songsTarget(songs: Song[], extra: SongsExtra = {}): Target {
-  return { kind: "songs", music: known(songs), count: songs.length, ...(songs.length === 1 ? about(songs[0]) : {}), ...extra }
+  const facts = songs.length === 1 ? about(songs[0]) : { server: songs.some(served) }
+  return { kind: "songs", music: known(songs), count: songs.length, ...facts, ...extra }
 }
 
 export function queueTarget(song: Song, index: number, current: boolean): Target {

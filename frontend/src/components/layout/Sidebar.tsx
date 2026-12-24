@@ -14,6 +14,7 @@ import { useFilterStore } from "@/stores/filterStore"
 import { showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useServerStore } from "@/stores/serverStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
@@ -28,7 +29,7 @@ import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -53,6 +54,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const sourceFilter = useSongStore((state) => state.sourceFilter)
   const enabledAddons = addons.filter((a) => a.enabled)
+  const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
 
@@ -75,7 +77,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
     }
     return currentView.kind === view.kind
   }
-  const addonShown = currentView.kind === "all-songs" && enabledAddons.some((a) => sourceFilter === `addon:${a.id}`)
+  // the add-ons and the user's servers: each shows its own songs in All Songs
+  const sources = [
+    ...enabledAddons.map((a) => ({ id: `addon:${a.id}`, name: a.name ?? a.id, Icon: Cloud })),
+    ...servers.map((s) => ({ id: `server:${s.id}`, name: s.name, Icon: Server })),
+  ]
+  const sourceShown = currentView.kind === "all-songs" && sources.some((s) => sourceFilter === s.id)
 
   // a playlist or tag chosen out of sight is brought into it, without moving anything but this list
   const lists = useRef<HTMLDivElement>(null)
@@ -103,7 +110,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <NavItem
             icon={<Library className="h-4 w-4" strokeWidth={1.5} />}
             label="All Songs"
-            active={isActive({ kind: "all-songs" }) && !addonShown}
+            active={isActive({ kind: "all-songs" }) && !sourceShown}
             onClick={() => onViewChange({ kind: "all-songs" })}
           />
           <NavItem
@@ -141,19 +148,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           />
         </nav>
 
-        {/* Online section — visible only when ≥1 addon is enabled */}
-        {enabledAddons.length > 0 && (
+        {/* Online section — visible only with an enabled add-on or a server */}
+        {sources.length > 0 && (
           <>
             <div className="px-3 pt-5 space-y-0.5">
               <SectionHead label="Online" className="px-3" />
-              {enabledAddons.map((addon) => (
+              {sources.map(({ id, name, Icon }) => (
                 <NavItem
-                  key={addon.id}
-                  icon={<Cloud className="h-4 w-4" strokeWidth={1.5} />}
-                  label={addon.name ?? addon.id}
-                  active={currentView.kind === "all-songs" && sourceFilter === `addon:${addon.id}`}
+                  key={id}
+                  icon={<Icon className="h-4 w-4" strokeWidth={1.5} />}
+                  label={name}
+                  active={currentView.kind === "all-songs" && sourceFilter === id}
                   onClick={() => {
-                    setSourceFilter(`addon:${addon.id}`)
+                    setSourceFilter(id)
                     onViewChange({ kind: "all-songs" })
                   }}
                 />

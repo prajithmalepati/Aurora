@@ -11,6 +11,10 @@ use tower::ServiceExt;
 use aurora_server::AppState;
 
 fn build_app() -> axum::Router {
+    build_state().1
+}
+
+fn build_state() -> (Arc<AppState>, axum::Router) {
     let conn = aurora_core::db::open_memory().expect("open_memory failed");
     for (id, title, dur, path) in [
         (1, "One", 100, "/m/1.mp3"),
@@ -32,7 +36,21 @@ fn build_app() -> axum::Router {
         watcher_handle: None,
         aurora_token: None,
     });
-    aurora_server::build_router(state)
+    (state.clone(), aurora_server::build_router(state))
+}
+
+/// A song without a file, as a server or an add-on gives them.
+async fn unfiled(state: &AppState, id: i64, title: &str, album: &str, source: &str) {
+    state
+        .conn
+        .lock()
+        .await
+        .execute(
+            "INSERT INTO songs (id, title, artist, album, duration, source, external_id, created_at, updated_at) \
+             VALUES (?1,?2,'Art',?3,150,?4,'x' || ?1,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z')",
+            aurora_core::rusqlite::params![id, title, album, source],
+        )
+        .unwrap();
 }
 
 async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
@@ -174,4 +192,89 @@ async fn bad_format_and_version_are_400() {
     }
     let (st, _, _) = call(&app, req("POST", "/api/tags/import", Some("not json".into()))).await;
     assert_eq!(st, 400);
+}
+
+/// The same library read again elsewhere: other ids, no paths to go by.
+async fn read_again(state: &AppState) {
+    state.conn.lock().await.execute_batch("DELETE FROM songs WHERE file_path IS NULL").unwrap();
+    unfiled(state, 20, "Far", "Alb", "server:2").await;
+    unfiled(state, 21, "Far", "Other", "server:2").await;
+    // a file of the same song does not stand in the way
+    state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO songs (id, title, artist, album, duration, file_path, source, created_at, updated_at) \
+             VALUES (22,'Far','Art','Alb',150,'/m/far.mp3','manual','2025-01-01T00:00:00Z','2025-01-01T00:00:00Z')",
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn tags_of_songs_without_a_file_are_found_again_by_what_they_are() {
+    let (state, app) = build_state();
+    unfiled(&state, 10, "Far", "Alb", "server:1").await;
+    unfiled(&state, 11, "Far", "Other", "server:1").await;
+    tag(&app, 10, &["one"]).await;
+    tag(&app, 11, &["two"]).await;
+    tag(&app, 1, &["filed"]).await;
+    let (_, doc) = export(&app).await;
+    let songs = doc["songs"].as_array().unwrap();
+    assert_eq!(songs.len(), 3, "{doc}");
+    assert_eq!(songs[0], json!({"path": "", "title": "Far", "artist": "Art", "album": "Alb", "duration": 150, "tags": ["one"]}));
+    assert_eq!(songs[1]["album"], "Other");
+    // a file's entry is as it was
+    assert!(songs[2].get("album").is_none());
+    assert!(!doc.to_string().contains("server:"));
+
+    wipe(&app).await;
+    read_again(&state).await;
+    let (st, done) = import(&app, &doc, false).await;
+    assert_eq!(st, 200, "{done}");
+    assert_eq!(done["unmatched"], json!([]));
+    let (_, after) = export(&app).await;
+    let tags: Vec<Value> = after["songs"].as_array().unwrap().iter().map(|s| json!([s["path"], s["album"], s["tags"]])).collect();
+    assert_eq!(tags, [json!(["", "Alb", ["one"]]), json!(["", "Other", ["two"]]), json!(["/m/1.mp3", null, ["filed"]])]);
+}
+
+#[tokio::test]
+async fn a_playlist_keeps_its_songs_without_a_file_through_json_and_leaves_them_out_of_m3u() {
+    let (state, app) = build_state();
+    unfiled(&state, 10, "Far", "Other", "server:1").await;
+    let (st, _, b) = call(&app, req("POST", "/api/playlists", Some(json!({"name": "Both"}).to_string()))).await;
+    assert!(st.is_success(), "{b}");
+    let id = serde_json::from_str::<Value>(&b).unwrap()["data"]["id"].as_i64().unwrap();
+    for song in [10, 1] {
+        let body = json!({"song_id": song}).to_string();
+        let (st, _, b) = call(&app, req("POST", &format!("/api/playlists/{id}/songs"), Some(body))).await;
+        assert!(st.is_success(), "{b}");
+    }
+    let export = |format: &'static str| req("GET", &format!("/api/playlists/{id}/export?format={format}"), None);
+
+    let (_, _, m3u) = call(&app, export("m3u8")).await;
+    assert_eq!(m3u, "#EXTM3U\n#EXTINF:100,Art - One\n/m/1.mp3\n");
+
+    let (_, _, file) = call(&app, export("json")).await;
+    assert!(!file.contains("server:") && !file.contains("http"), "{file}");
+    read_again(&state).await;
+    let boundary = "----b";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p.aurora.json\"\r\n\r\n{file}\r\n--{boundary}--\r\n"
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/playlists/import")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+    let (st, _, b) = call(&app, request).await;
+    assert_eq!(st, 200, "{b}");
+    let done: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(done["data"]["matched_count"], 2, "{b}");
+    let new = done["data"]["playlist_id"].as_i64().unwrap();
+    let (_, _, b) = call(&app, req("GET", &format!("/api/playlists/{new}"), None)).await;
+    let songs = serde_json::from_str::<Value>(&b).unwrap();
+    let ids: Vec<i64> = songs["data"]["songs"].as_array().unwrap().iter().map(|s| s["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, [21, 1], "{b}");
 }

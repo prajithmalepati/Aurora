@@ -9,6 +9,7 @@ import { useTagStore } from "@/stores/tagStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useServerStore } from "@/stores/serverStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
@@ -24,7 +25,7 @@ import { ToastClickDismiss } from "@/components/ui/ToastClickDismiss"
 import { Page } from "@/components/layout/PageSwap"
 import { useShownView } from "@/components/layout/useShownView"
 import { WelcomeOverlay, dismissWelcome, isWelcomeDismissed } from "@/components/welcome/WelcomeOverlay"
-import { Cloud, HardDrive } from "lucide-react"
+import { Cloud, HardDrive, Server } from "lucide-react"
 import type { Song } from "@/types"
 import type { Place } from "@/lib/emptyPlace"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
@@ -74,6 +75,8 @@ function App() {
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const addons = useAddonStore((state) => state.addons)
   const fetchAddons = useAddonStore((state) => state.fetchAddons)
+  const servers = useServerStore((state) => state.servers)
+  const readServers = useServerStore((state) => state.readStale)
   const fetchSmartPlaylists = useSmartPlaylistStore((state) => state.fetchSmartPlaylists)
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
@@ -90,8 +93,9 @@ function App() {
     fetchPlaylists()
     fetchTags()
     fetchAddons()
+    void readServers()
     fetchSmartPlaylists()
-  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
+  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
@@ -215,8 +219,8 @@ function App() {
             search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
           />
           <div className="px-4 md:px-4">
-          {/* Source filter chips — visible when addons exist or filter is active */}
-          {(addons.length > 0 || sourceFilter !== null) && (
+          {/* Source filter chips — visible when there is another source or a filter is active */}
+          {(addons.length > 0 || servers.length > 0 || sourceFilter !== null) && (
             <div className="flex items-center gap-2 px-4 mb-4 flex-wrap">
               <SourceFilterChip
                 label="All Sources"
@@ -236,6 +240,15 @@ function App() {
                   icon={<Cloud className="h-3 w-3" />}
                   active={sourceFilter === `addon:${addon.id}`}
                   onClick={() => setSourceFilter(`addon:${addon.id}`)}
+                />
+              ))}
+              {servers.map((server) => (
+                <SourceFilterChip
+                  key={server.id}
+                  label={server.name}
+                  icon={<Server className="h-3 w-3" />}
+                  active={sourceFilter === `server:${server.id}`}
+                  onClick={() => setSourceFilter(`server:${server.id}`)}
                 />
               ))}
             </div>

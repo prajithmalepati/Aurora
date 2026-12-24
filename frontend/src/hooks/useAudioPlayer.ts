@@ -11,11 +11,18 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
+import { serverFault } from "@/lib/serverFault"
+import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
 /** A listen is written down from here on, counted as a play or not. */
 const HEARD_MS = 3000
+/** A server's song that broke off is asked for again after this. */
+const RETRY_MS = 5000
+/** It gets another such try once it has played this far past the last one. */
+const RETRY_PAST_S = 10
 
 /** Body of POST /songs/{id}/played: how much of one listen has been heard. */
 export interface PlayReportBody {
@@ -74,6 +81,8 @@ interface ListenState {
   rearm: () => void
   /** The play instance is over; the next play event starts another. */
   finish: () => void
+  /** The second this listen was last asked for anew at, after it broke off. */
+  retriedAt: number | null
 }
 
 /** Build the PlaybackSource for a library song. URL resolution lives here —
@@ -92,6 +101,14 @@ function streamSource(
     songId,
     local: !!filePath,
   }
+}
+
+/** A song whose address is known without asking: a file, or a song of the user's server. */
+function readySource(songId: string, song: Song, gapless = false): PlaybackSource | null {
+  if (song.file_path) return streamSource(songId, song.file_path, gapless)
+  if (sourceOf(song.source).kind !== "server") return null
+  // the address has no ending, so the engine is told the format; it reads the real one from the answer
+  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
 }
 
 interface EngineFailure {
@@ -120,6 +137,14 @@ async function reportFailure(
     if (res?.status === 404) hint = missingFileHint(song.file_path)
   }
   toast.error(`${lead} "${song?.title ?? "Unknown song"}"${hint}`)
+}
+
+/** A server that does not answer is named, in one message however many of its songs fail. */
+async function reportServerFailure(songId: string, song: Song, failure: EngineFailure, context: "load" | "play") {
+  const name = sourceName(song.source, [], useServerStore.getState().servers)!
+  const fault = await serverFault(streamUrl(song)!, name)
+  if (fault) toast.error(fault, { id: "server-fault" })
+  else void reportFailure(songId, song, failure, context)
 }
 
 /** Fetch random songs from the library for queue-end continuation.
@@ -169,6 +194,11 @@ export function useAudioPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
+  // Songs of the user's server that failed one after the other, and the engine of the last one
+  const serverFailsRef = useRef(0)
+  const deadEngineRef = useRef<PlaybackEngine | null>(null)
+  // The engine of a broken-off song that waits to be asked for again; `due` once the wait is over
+  const retryRef = useRef<{ engine: PlaybackEngine; due: boolean; run: () => void } | null>(null)
   // Listen tracking per engine instance (threshold-based play counting)
   const listenRef = useRef(new WeakMap<PlaybackEngine, ListenState>())
 
@@ -244,15 +274,33 @@ export function useAudioPlayer() {
     }
   }
 
-  /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
-   *  engine. Used for both newly created and promoted preloaded engines. */
-  function bindEngineHandlers(engine: PlaybackEngine, songId: string) {
+  /** Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue. */
+  function serverSongFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
+    deadEngineRef.current = engine
+    const player = usePlayerStore.getState()
+    player.setIsBuffering(false)
+    // a song brought back at the start, or one failing while paused, is no news
+    if (!player.isPlaying) return
+    void reportServerFailure(String(song.id), song, failure, context)
+    if (++serverFailsRef.current >= 2) {
+      serverFailsRef.current = 0
+      player.togglePlay()
+      return
+    }
+    setTimeout(() => {
+      if (engineRef.current === engine && usePlayerStore.getState().isPlaying) usePlayerStore.getState().next()
+    }, 1500)
+  }
+
+  /** The listening state of one play instance of the song. */
+  function newListen(songId: string): ListenState {
     const reporter = createPlayReport(api.post.bind(api))
     const bound = usePlayerStore.getState().currentSong
     const span = listenSpanSec(bound && String(bound.id) === songId ? bound : null)
     const listen: ListenState = {
       tracker: createListenTracker({ durationSec: span.durationSec, trackSec: span.trackSec }),
       startedAt: null,
+      retriedAt: null,
       tick: (positionSec) => {
         const crossed = listen.tracker.onTick(positionSec, Date.now())
         if (crossed || (!reporter.begun && listen.tracker.listenedMs >= HEARD_MS)) send()
@@ -262,6 +310,7 @@ export function useAudioPlayer() {
       },
       rearm: () => {
         listen.flush()
+        listen.retriedAt = null
         listen.tracker.reset()
         // A loop that only seeks back fires no play event: it starts now
         listen.startedAt = Math.floor(Date.now() / 1000)
@@ -269,6 +318,7 @@ export function useAudioPlayer() {
       },
       finish: () => {
         listen.flush()
+        listen.retriedAt = null
         listen.tracker.reset()
         listen.startedAt = null
         reporter.reset()
@@ -281,6 +331,58 @@ export function useAudioPlayer() {
         ...(span.trimmed && span.durationSec !== null ? { span_s: span.durationSec } : {}),
       })
     }
+    return listen
+  }
+
+  /** A server's song that breaks off is asked for once more from the same second, in a moment and without a word.
+   *  Not again until it has played well past there, so one that always breaks off cannot go round. */
+  function askOnceMore(failed: PlaybackEngine, songId: string, song: Song, listen: ListenState): boolean {
+    const at = usePlayerStore.getState().seek
+    if (listen.retriedAt !== null && at < listen.retriedAt + RETRY_PAST_S) return false
+    listen.retriedAt = at
+    for (const ev of ["buffering", "play", "pause", "end", "load", "loaderror", "playerror"] as const) failed.off(ev)
+    failed.unload()
+    if (intervalRef.current) {
+      window.clearTimeout(intervalRef.current)
+      intervalRef.current = null
+    }
+    listen.flush()
+    usePlayerStore.getState().setIsBuffering(usePlayerStore.getState().isPlaying)
+
+    const run = () => {
+      retryRef.current = null
+      if (engineRef.current !== failed) return
+      const again = createPlaybackEngine()
+      bindEngineHandlers(again, songId, listen)
+      again.on("load", () => {
+        if (engineRef.current !== again) return
+        // where it broke off, or where the seek bar was put since
+        again.seek(usePlayerStore.getState().seek)
+        listen.tracker.onSeek()
+        if (!usePlayerStore.getState().isPlaying) return
+        again.setVolume(resolveVolume())
+        again.play()
+      })
+      engineRef.current = again
+      again.load(readySource(songId, song)!)
+    }
+    retryRef.current = { engine: failed, due: false, run }
+    window.setTimeout(() => {
+      const waiting = retryRef.current
+      if (waiting?.engine !== failed) return
+      // paused meanwhile: Play asks then
+      if (usePlayerStore.getState().isPlaying) waiting.run()
+      else waiting.due = true
+    }, RETRY_MS)
+    return true
+  }
+
+  /** Attach all event handlers (play, pause, end, load, errors, buffering) to an
+   *  engine. Used for both newly created and promoted preloaded engines. */
+  function bindEngineHandlers(engine: PlaybackEngine, songId: string, carried?: ListenState) {
+    const listen = carried ?? newListen(songId)
+    // has this engine made a sound yet
+    let heard = false
     listenRef.current.set(engine, listen)
 
     engine.on("buffering", (buffering) => {
@@ -288,6 +390,8 @@ export function useAudioPlayer() {
     })
 
     engine.on("play", () => {
+      heard = true
+      serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
       if (listen.startedAt === null) {
@@ -377,7 +481,9 @@ export function useAudioPlayer() {
           const follower = loopsCurrentSong(usePlayerStore.getState()) ? song : (q[qi + 1] ?? q[0])
           const xDuration = fadeThatFits(xWanted, listenSpanSec(song).durationSec, listenSpanSec(follower).durationSec)
           const hasFollower = !sleepAtTrackEnd() && (rm !== "none" || qi < q.length - 1)
-          if (xEnabled && hasFollower) {
+          // an add-on song's address is not at hand for a second copy: it starts over at its end instead
+          const unfadeable = loopsCurrentSong(usePlayerStore.getState()) && !!song && !readySource(String(song.id), song)
+          if (xEnabled && hasFollower && !unfadeable) {
             const engineDuration = engineRef.current.duration()
             const effectiveEnd = trimEndSec ?? (engineDuration > 0 ? engineDuration : 0)
             if (effectiveEnd > 0) {
@@ -422,7 +528,7 @@ export function useAudioPlayer() {
                   }
 
                   bindEngineHandlers(newEngine, songId)
-                  newEngine.load(streamSource(songId, song.file_path, true))
+                  newEngine.load(readySource(songId, song, true)!)
                   engineRef.current = newEngine
                   fadingOutRef.current = oldEngine
 
@@ -631,6 +737,13 @@ export function useAudioPlayer() {
       engine.on(event, (error) => {
         const failure = error as EngineFailure
         console.error(`[Aurora] ${event} song ${songId}:`, failure)
+        const song = usePlayerStore.getState().currentSong
+        if (song && String(song.id) === songId && sourceOf(song.source).kind === "server") {
+          if (engineRef.current !== engine || deadEngineRef.current === engine) return
+          if (heard && askOnceMore(engine, songId, song, listen)) return
+          serverSongFailed(engine, song, failure, context)
+          return
+        }
         void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
         setTimeout(() => {
           const { currentSong } = usePlayerStore.getState()
@@ -671,7 +784,8 @@ export function useAudioPlayer() {
       nextSong = queue[0]
     }
 
-    if (!nextSong?.file_path) {
+    const source = nextSong && readySource(String(nextSong.id), nextSong, true)
+    if (!nextSong || !source) {
       // No next song — destroy any existing preload
       if (nextEngineRef.current) {
         nextEngineRef.current.engine.unload()
@@ -699,13 +813,18 @@ export function useAudioPlayer() {
     preEngine.on("loaderror", (error) => {
       const diag = error as { code: number | null; name: string; format?: string }
       console.error(`[Aurora] gapless preload failed song ${preId}: code=${diag.code} (${diag.name}) fmt=${diag.format ?? "unknown"}`)
+      // a server is not asked again with every tick: the unready engine stays until the song is due
+      if (sourceOf(nextSong.source).kind === "server") {
+        if (nextEngineRef.current?.engine === preEngine) preloadReadyRef.current = false
+        return
+      }
       if (nextEngineRef.current?.songId === preId) {
         nextEngineRef.current.engine.unload()
         nextEngineRef.current = null
         preloadReadyRef.current = false
       }
     })
-    preEngine.load(streamSource(preId, nextSong.file_path, true))
+    preEngine.load(source)
     nextEngineRef.current = { engine: preEngine, songId: preId }
   }
 
@@ -812,6 +931,7 @@ export function useAudioPlayer() {
 
     const songId = String(currentSong.id)
     currentSongRef.current = songId
+    const ready = readySource(songId, currentSong)
 
     // --- Check for preloaded engine (gapless: only promote when fully decoded) ---
     const preloaded = nextEngineRef.current
@@ -841,9 +961,9 @@ export function useAudioPlayer() {
       engine = createPlaybackEngine()
       bindEngineHandlers(engine, songId)
 
-      // Addon songs need async URL resolution; local songs load synchronously
-      if (currentSong.file_path) {
-        engine.load(streamSource(songId, currentSong.file_path))
+      // Addon songs need async URL resolution; files and a server's songs load synchronously
+      if (ready) {
+        engine.load(ready)
         engineRef.current = engine
       } else {
         // Addon resolve-then-load (§2b: guarded async inside the effect)
@@ -1053,8 +1173,8 @@ export function useAudioPlayer() {
       }
     }
 
-    // For local songs, start playback synchronously; addon songs call startPlayback from doResolve()
-    if (currentSong.file_path) {
+    // Start playback synchronously; addon songs call startPlayback from doResolve()
+    if (ready) {
       startPlayback(engine)
     }
 
@@ -1107,9 +1227,21 @@ export function useAudioPlayer() {
     if (!engineRef.current) return
     const told = toldToPlayRef.current
     if (isPlaying) {
+      // a server's song that did not come is asked for anew
+      if (deadEngineRef.current === engineRef.current) {
+        deadEngineRef.current = null
+        serverFailsRef.current = 0
+        usePlayerStore.setState((s) => ({ songStarts: s.songStarts + 1 }))
+        return
+      }
       // Unlock audio output before play — must happen in the leaf effect closest
       // to the user gesture: an effect higher up can miss the browser's activation window.
       unlockAudioOutput()
+      // a broken-off song whose wait is over is asked for now; one still waiting will be
+      if (retryRef.current?.engine === engineRef.current) {
+        if (retryRef.current.due) retryRef.current.run()
+        return
+      }
       // An engine that is still loading plays as soon as it can, and must be told so once: startPlayback has done it
       // unless the song was paused then. One without a source yet (add-on resolve) waits for startPlayback.
       if (engineRef.current.isLoaded() || told.get(engineRef.current) === false) {
@@ -1123,6 +1255,7 @@ export function useAudioPlayer() {
         fadingOutRef.current.play()
       }
     } else {
+      if (retryRef.current?.engine === engineRef.current) usePlayerStore.getState().setIsBuffering(false)
       if (told.has(engineRef.current)) told.set(engineRef.current, false)
       engineRef.current.pause()
       fadingOutRef.current?.pause()

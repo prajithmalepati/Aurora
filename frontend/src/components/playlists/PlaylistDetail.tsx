@@ -3,6 +3,7 @@ import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import type { PlaylistSong, PlaylistDetail as PlaylistDetailType, Song } from "@/types"
 import { findSongs } from "@/lib/findSongs"
+import { leftOutOfList } from "@/lib/leftOut"
 import { errorMessage } from "@/lib/errorMessage"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { stage } from "@/night/appStage"
@@ -168,7 +169,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const songsWithArt = useMemo(
     () =>
       activePlaylist && !activePlaylist.image_url
-        ? activePlaylist.songs.filter((s) => s.album_art_path)
+        ? activePlaylist.songs.filter((s) => s.album_art_path || s.artwork_url)
         : [],
     [activePlaylist]
   )
@@ -193,6 +194,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
+      const left = leftOutOfList(format, activePlaylist.songs)
+      if (left) toast(left, { duration: 6000 })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Export failed'
       toast.error(message)

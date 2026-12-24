@@ -9,6 +9,6 @@ export const albumSong = (album: AlbumInfo): CoverSong => ({
   album: album.album_name,
   album_artist: album.album_artist,
   album_art_path: album.cover_art_path,
-  artwork_url: null,
-  source: "local",
+  artwork_url: album.artwork_url ?? null,
+  source: album.source ?? "local",
 })
