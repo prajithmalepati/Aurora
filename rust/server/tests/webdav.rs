@@ -51,8 +51,8 @@ struct Storage(Vec<(&'static str, Option<Vec<u8>>)>);
 
 fn storage() -> Storage {
     Storage(vec![
-        ("/Music/", None),
         ("/Other/", None),
+        ("/Music/", None),
         ("/Music/Band/", None),
         ("/Music/Band/Album/", None),
         ("/Music/Band/Album/01%20-%20Path%20name.wav", Some(wav("Tag title", "Tag artist"))),

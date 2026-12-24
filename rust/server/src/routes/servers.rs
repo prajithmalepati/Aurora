@@ -171,7 +171,10 @@ async fn sign_in(form: SignIn) -> Result<SignedIn, Response> {
     let name = form.name;
     if let (true, Credential::Password { username, password }) = (storage, &cred) {
         let client = webdav::Client::new(&form.url, username, password).map_err(refused)?;
-        let folders = client.connect().await.map_err(refused)?.into_iter().filter(|e| e.dir).collect();
+        let mut folders = client.connect().await.map_err(refused)?;
+        folders.retain(|e| e.dir);
+        // a server lists them in no particular order
+        folders.sort_by_cached_key(|e| e.name.to_lowercase());
         let url = folder_address(client.base_url(), form.folder).map_err(refused)?;
         let info = ServerInfo { kind: WEBDAV.into(), ..ServerInfo::default() };
         return Ok(SignedIn { url, cred, kind: WEBDAV.into(), name, info, folders });
