@@ -120,10 +120,12 @@ impl Resampler {
 /// Decode a file packet by packet, mix each frame to mono and feed `out`.
 /// Returns None when the file cannot be opened or decoded at all.
 fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
-    use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::formats::probe::Hint;
-    use symphonia::core::formats::TrackType;
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
 
     let file = std::fs::File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -133,36 +135,47 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
         hint.with_extension(ext);
     }
 
-    let mut format = symphonia::default::get_probe()
-        .probe(&hint, mss, Default::default(), Default::default())
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .ok()?;
 
-    let track = format.first_track_known_codec(TrackType::Audio)?;
+    let mut format = probed.format;
+    let track = format.default_track()?;
     let track_id = track.id;
-    let codec_params = track.codec_params.as_ref()?.audio()?.clone();
-    if !crate::scanner::audio_guard::header_ok(&codec_params) {
+    let codec_params = &track.codec_params;
+    if !crate::scanner::audio_guard::header_ok(codec_params) {
         return None;
     }
 
-    // Encoder delay and padding stay in, as symphonia 0.5 left them here.
     let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default().gapless(false))
+        .make(codec_params, &DecoderOptions::default())
         .ok()?;
 
     let mut resampler = Resampler::new(codec_params.sample_rate.unwrap_or(44100));
-    let mut interleaved: Vec<f32> = Vec::new();
+    let mut interleaved: Option<SampleBuffer<f32>> = None;
 
     // The end of the stream and a damaged packet both end the read.
-    while let Ok(Some(packet)) = format.next_packet() {
-        if packet.track_id != track_id {
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != track_id {
             continue;
         }
 
         match decoder.decode(&packet) {
             Ok(decoded) => {
-                let channels = decoded.spec().channels().count().max(1);
-                decoded.copy_to_vec_interleaved(&mut interleaved);
-                for frame in interleaved.chunks_exact(channels) {
+                let channels = decoded.spec().channels.count().max(1);
+                let needed = decoded.capacity() * channels;
+                if interleaved.as_ref().is_none_or(|b| b.capacity() < needed) {
+                    let frames = decoded.capacity() as u64;
+                    interleaved = Some(SampleBuffer::new(frames, *decoded.spec()));
+                }
+                let buffer = interleaved.as_mut()?;
+                buffer.copy_interleaved_ref(decoded);
+                for frame in buffer.samples().chunks_exact(channels) {
                     resampler.push(frame.iter().sum::<f32>() / channels as f32, out);
                 }
             }

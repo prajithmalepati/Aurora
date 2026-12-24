@@ -8,11 +8,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::scanner::audio_guard::{header_ok, CHANNELS, RATES};
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 
 /// Frames per second.
 pub const HZ: u64 = 25;
@@ -49,13 +51,13 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
     let start = Instant::now();
     let (mut format, mut decoder, track_id) = open(path)?;
     let mut meter: Option<Meter> = None;
-    let mut samples: Vec<f32> = Vec::new();
+    let mut buf: Option<SampleBuffer<f32>> = None;
 
-    while let Ok(Some(packet)) = format.next_packet() {
+    while let Ok(packet) = format.next_packet() {
         if start.elapsed() >= limits.time {
             return None;
         }
-        if packet.track_id != track_id {
+        if packet.track_id() != track_id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
@@ -63,15 +65,21 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
             Err(Error::DecodeError(_)) => continue,
             Err(_) => break,
         };
-        let (rate, channels) = (decoded.spec().rate(), decoded.spec().channels().count());
+        let spec = *decoded.spec();
         // what the decoder reports can differ from the header
-        if !RATES.contains(&rate) || !CHANNELS.contains(&channels) {
+        if !RATES.contains(&spec.rate) || !CHANNELS.contains(&spec.channels.count()) {
             return None;
         }
-        decoded.copy_to_vec_interleaved(&mut samples);
+        let needed = decoded.capacity() * spec.channels.count();
+        if buf.as_ref().is_none_or(|b| b.capacity() < needed) {
+            buf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let samples = buf.as_mut()?;
+        samples.copy_interleaved_ref(decoded);
 
-        let m = meter.get_or_insert_with(|| Meter::new(rate));
-        for frame in samples.chunks_exact(channels) {
+        let channels = spec.channels.count();
+        let m = meter.get_or_insert_with(|| Meter::new(spec.rate));
+        for frame in samples.samples().chunks_exact(channels) {
             m.push(frame.iter().sum::<f32>() / channels as f32);
         }
         if m.frames.len() > limits.max_frames {
@@ -84,7 +92,7 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
 }
 
 /// The container, the decoder for its default track, and that track's id.
-type Opened = (Box<dyn FormatReader>, Box<dyn AudioDecoder>, u32);
+type Opened = (Box<dyn FormatReader>, Box<dyn Decoder>, u32);
 
 fn open(path: &Path) -> Option<Opened> {
     let file = std::fs::File::open(path).ok()?;
@@ -94,16 +102,16 @@ fn open(path: &Path) -> Option<Opened> {
         hint.with_extension(ext);
     }
     let format = symphonia::default::get_probe()
-        .probe(&hint, stream, Default::default(), Default::default())
-        .ok()?;
-    let track = format.first_track_known_codec(TrackType::Audio)?;
-    let params = track.codec_params.as_ref()?.audio()?;
+        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?
+        .format;
+    let track = format.default_track()?;
+    let params = &track.codec_params;
     if !header_ok(params) {
         return None;
     }
-    // Encoder delay and padding stay in, as symphonia 0.5 left them here.
     let decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
+        .make(&track.codec_params, &DecoderOptions::default())
         .ok()?;
     let track_id = track.id;
     Some((format, decoder, track_id))
