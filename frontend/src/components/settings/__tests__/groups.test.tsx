@@ -38,7 +38,7 @@ describe("the groups of Settings", () => {
     expect(assistants[0].below).toBeUndefined()
     const { findSettings } = await import("../setting")
     expect(findSettings(assistants, "mcp", () => "Connections")).toHaveLength(1)
-    const { config } = await import("../groups/useAssistants")
+    const { config } = await import("@/lib/assistantConfig")
     expect(JSON.parse(config({ command: "/opt/aurora", args: ["mcp"] }))).toEqual({
       mcpServers: { aurora: { command: "/opt/aurora", args: ["mcp"] } },
     })

@@ -1,22 +1,15 @@
 import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
+import { config, type StartLine } from "@/lib/assistantConfig"
 import { toast } from "@/lib/toast"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Switch } from "../controls"
 import { differs, type Setting } from "../setting"
 
-interface Command {
-  command: string
-  args: string[]
-}
-
-/** What an assistant is given: the usual shape of an MCP client's configuration. */
-export const config = ({ command, args }: Command) => JSON.stringify({ mcpServers: { aurora: { command, args } } }, null, 2)
-
 function Paste() {
   const [text, setText] = useState("")
   useEffect(() => {
-    api.get<Command>("/assistant/command").then((c) => setText(config(c)), () => {})
+    api.get<StartLine>("/assistant/command").then((c) => setText(config(c)), () => {})
   }, [])
   if (!text) return null
   const copy = () =>
