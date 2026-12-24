@@ -552,6 +552,10 @@ FunctionEnd
 
 Function AuroraDoneLeave
   Call AuroraShortcutIfTicked
+  ; the installer is gone with the press. Hidden, it is no longer in front, so it
+  ; first lets the program it starts come to the front (-1: ASFW_ANY)
+  System::Call 'user32::AllowSetForegroundWindow(i -1)'
+  HideWindow
   Call RunMainBinary
 FunctionEnd
 
