@@ -471,6 +471,16 @@ Function AuroraStartLeave
     ${EndIf}
     StrCpy $INSTDIR $0
   ${EndIf}
+  ; as MUI's folder page did: no installing onto a drive without the room
+  ${If} $A_Installed = 0
+    ${GetRoot} $INSTDIR $1
+    ${DriveSpace} "$1\" "/D=F /S=K" $2
+    ${If} $2 != ""
+    ${AndIf} $2 < ${ESTIMATEDSIZE}
+      MessageBox MB_ICONEXCLAMATION "There is not enough space on that drive."
+      Abort
+    ${EndIf}
+  ${EndIf}
   ${If} $A_Installed = 1
     Call PageLeaveReinstall
   ${EndIf}
