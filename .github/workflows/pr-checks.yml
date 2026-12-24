@@ -240,3 +240,11 @@ jobs:
           install -m 755 ../../rust/target/debug/aurora_server backend-bin/aurora_server
           cargo test --locked
         working-directory: frontend/src-tauri
+
+      # What the shell tells Windows about a song, read back as the volume flyout does
+      - name: Read "now playing" back from Windows
+        if: runner.os == 'Windows'
+        run: cargo test --locked --test media_windows
+        working-directory: frontend/src-tauri
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 'none'

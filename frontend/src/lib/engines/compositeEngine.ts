@@ -221,6 +221,10 @@ export class CompositeEngine implements PlaybackEngine {
     return this.inner?.isLoaded() ?? false
   }
 
+  fromShell(): boolean {
+    return this.isNative
+  }
+
   resetToStart(): void {
     this.inner?.resetToStart()
   }

@@ -12,6 +12,7 @@ import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHint
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
 import { serverFault } from "@/lib/serverFault"
+import { heardFrom } from "@/lib/shellMedia"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
@@ -391,6 +392,7 @@ export function useAudioPlayer() {
 
     engine.on("play", () => {
       heard = true
+      heardFrom(songId, engine.fromShell?.() ?? false)
       serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
