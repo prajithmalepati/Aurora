@@ -1185,9 +1185,7 @@ mod tests {
     fn test_no_v9_without_its_backup() {
         for (make, version) in [(v7_file as fn(&std::path::Path) -> _, 7), (v8_file, 8)] {
             let tmp = tempfile::tempdir().unwrap();
-            let short = make(tmp.path());
-            let long = tmp.path().join(format!("{}.db", "a".repeat(240)));
-            std::fs::rename(short, &long).unwrap();
+            let long = unbackupable(tmp.path(), make(tmp.path()));
             assert!(crate::db::open_and_migrate(&long).is_err());
             let conn = Connection::open(&long).unwrap();
             assert_eq!(user_version(&conn), version);
@@ -1232,10 +1230,14 @@ mod tests {
     /// and its -wal fit, the temporary backup name does not. The limit is 255
     /// bytes a name, and for SQLite on Windows 259 characters a path.
     fn v5_file_unbackupable(dir: &std::path::Path) -> std::path::PathBuf {
-        let short = v5_file(dir);
+        unbackupable(dir, v5_file(dir))
+    }
+
+    /// `db` renamed so that it still opens and no backup can be written beside it.
+    fn unbackupable(dir: &std::path::Path, db: std::path::PathBuf) -> std::path::PathBuf {
         let len = if cfg!(windows) { 244 - dir.as_os_str().len() } else { 240 };
         let long = dir.join(format!("{}.db", "a".repeat(len)));
-        std::fs::rename(short, &long).unwrap();
+        std::fs::rename(db, &long).unwrap();
         long
     }
 
