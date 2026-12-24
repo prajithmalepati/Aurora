@@ -17,6 +17,8 @@ function showBars({ keyboard, ...sides }: Bars): void {
   const root = document.documentElement
   for (const [side, size] of Object.entries(sides)) root.style.setProperty(`--bar-${side}`, `${size}px`)
   root.toggleAttribute("data-keyboard", !!keyboard)
+  // what stands on the bars moves with them without changing its size: whoever measured it measures again
+  requestAnimationFrame(() => window.dispatchEvent(new Event("resize")))
 }
 
 /** The system's bars and Back. */

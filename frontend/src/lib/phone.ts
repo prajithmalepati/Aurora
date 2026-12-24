@@ -2,8 +2,8 @@
    Styles hang on `html[data-phone]` (phone.css), components ask `usePhone`. */
 import { useSyncExternalStore } from "react"
 
-// a large phone on its side is wider than that, and still a phone: on Android the height says so
-const LYING = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent) ? ", (pointer: coarse) and (max-height: 500px)" : ""
+// a large phone on its side is wider than that, and still a phone: on Android the height of its screen says so
+const LYING = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent) ? ", (pointer: coarse) and (max-device-height: 500px)" : ""
 export const PHONE_QUERY = `(pointer: coarse) and (max-width: 959px)${LYING}`
 export const UPRIGHT_QUERY = "(orientation: portrait)"
 

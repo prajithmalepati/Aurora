@@ -1,5 +1,6 @@
 /* Now Playing, laid over the stage: the covers are drawn by the scene; this holds the title, the way back and the
    places where the queue's covers can be pressed. */
+import { phoneShape } from "@/lib/phone"
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
@@ -98,7 +99,8 @@ function QueueCovers({ flat }: { flat: boolean }) {
   })
 }
 
-const standAbove = (top: number) => stage.setTitleTop(top)
+// on a phone lying down the cover comes right to the words: room between them
+const standAbove = (top: number) => stage.setTitleTop(phoneShape() === "wide" ? top - 10 : top)
 
 function Title({ song }: { song: Song }) {
   const words = useRef<HTMLDivElement>(null)
