@@ -40,6 +40,12 @@ LEFT JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN playlists p ON ps.playlist_id = p.id
 "#;
 
+/// `SONG_SELECT` for lists, which do not send the peaks: without them a row is small, and a long list does not carry
+/// ten kilobytes a song through SQLite and into memory to throw it away.
+fn list_select() -> String {
+    SONG_SELECT.replacen("s.waveform_peaks,", "NULL,", 1)
+}
+
 const COUNT_SONGS: &str = "SELECT COUNT(*) AS total FROM songs s";
 
 /// Allowed sort fields → SQL expressions.
@@ -257,7 +263,8 @@ pub fn list_songs(
 
     // Data query
     let data_sql = format!(
-        "{SONG_SELECT}{where_clause} GROUP BY s.id ORDER BY {sort_col} {order_str}, s.id ASC LIMIT ? OFFSET ?",
+        "{}{where_clause} GROUP BY s.id ORDER BY {sort_col} {order_str}, s.id ASC LIMIT ? OFFSET ?",
+        list_select(),
     );
     let mut all_params = params;
     all_params.push(Box::new(limit));
@@ -295,7 +302,7 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
         std::collections::HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(900) {
         let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!("{SONG_SELECT} WHERE s.id IN ({placeholders}) GROUP BY s.id");
+        let sql = format!("{} WHERE s.id IN ({placeholders}) GROUP BY s.id", list_select());
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
             Ok((row.get::<_, i64>(col::ID)?, row_to_song(row, false)?))
@@ -579,19 +586,7 @@ pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Va
 
     // Order is part of the contract when no paging is requested: lowercased
     // title with Unicode rules, stable over id order.
-    results.sort_by(|a, b| {
-        let ta = a
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_lowercase();
-        let tb = b
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_lowercase();
-        ta.cmp(&tb)
-    });
+    results.sort_by_cached_key(|song| song.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase());
 
     Ok(results)
 }
@@ -662,7 +657,7 @@ const FILTER_JOINS: &str = " LEFT JOIN aurora_ext ae ON ae.song_id = s.id";
 /// terms reading `ae` are resolved before the song x tag x playlist fan-out
 /// rather than inside it. The row set is identical (aurora_ext is 1:1 per song).
 fn filter_select() -> String {
-    SONG_SELECT.replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
+    list_select().replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
 }
 
 /// Replace a song's `tags` with the sorted union of its tag names and
@@ -846,7 +841,7 @@ SELECT
     s.id, s.title, s.artist, s.album, s.duration,
     s.file_path, s.file_format, s.album_art_path, s.source,
     s.bitrate, s.sample_rate, s.bit_depth, s.file_size,
-    s.waveform_peaks, s.dominant_color, s.dominant_color_2,
+    NULL, s.dominant_color, s.dominant_color_2,
     s.replaygain_track_gain, s.replaygain_track_peak,
     s.replaygain_album_gain, s.replaygain_album_peak,
     s.artists, s.featured_artists,
@@ -1831,7 +1826,7 @@ pub fn list_folder_songs(
     let songs = if recursive {
         let sql = format!(
             "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
-            SONG_SELECT, norm_col
+            list_select(), norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params![like_pattern, limit, offset], |row| {
@@ -1842,7 +1837,7 @@ pub fn list_folder_songs(
         let deeper_pattern = format!("{}/%/%", escaped_path);
         let sql = format!(
             "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
-            SONG_SELECT, norm_col, norm_col
+            list_select(), norm_col, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
