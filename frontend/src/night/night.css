@@ -334,7 +334,8 @@
 .night-now {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* under the queue (.side-well), or a press on one of its rows would play the cover behind it */
+  z-index: 18;
   pointer-events: none;
   visibility: hidden;
   font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
