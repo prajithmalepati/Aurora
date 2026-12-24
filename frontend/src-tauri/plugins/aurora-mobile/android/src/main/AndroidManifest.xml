@@ -9,10 +9,6 @@
 
     <!-- the window and the players talk to the app's own server over plain http -->
     <application android:networkSecurityConfig="@xml/aurora_network">
-        <service
-            android:name=".KeepAliveService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
         <!-- not exported: no other app may bind it. The lock screen, the notification and headsets go through the
              system's session, not through this door; the filter is for our own SessionToken -->
         <service

@@ -4,11 +4,9 @@ const COMMANDS: &[&str] = &[
     "register_listener",
     "remove_listener",
     "music_dir",
-    "session",
-    "session_end",
-    "media3_play",
-    "media3_state",
-    "media3_stop",
+    "player_set",
+    "player_state",
+    "player_ack",
 ];
 
 fn main() {

@@ -3,12 +3,12 @@ package app.aurora.mobile
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
-import android.content.Intent
+import android.os.Build
 import android.os.Environment
-import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.tauri.annotation.Command
@@ -16,34 +16,45 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.common.util.concurrent.ListenableFuture
-
-@InvokeArg
-class SessionArgs {
-    var playing: Boolean = false
-    var title: String = ""
-    var artist: String = ""
-    var position: Double = 0.0
-    var duration: Double = 0.0
-    /** Ask Android for the sound, so that a call or another player stops ours. */
-    var focus: Boolean = false
-    /** Trial: undo the web view's onPause, which Tauri's activity calls when the screen goes off. */
-    var awake: Boolean = false
-}
+import org.json.JSONObject
 
 @InvokeArg
 class Item {
+    lateinit var key: String
+    var songId: Long = 0
     lateinit var url: String
     var title: String = ""
     var artist: String = ""
+    var album: String = ""
+    var art: String = ""
     var gain: Float = 1f
+    var startMs: Long = 0
+    var endMs: Long = 0
+    var spanS: Double = 0.0
+}
+
+/** What the window wants of the player; `items` only when the list changed. */
+@InvokeArg
+class Order {
+    var token: String = ""
+    var items: List<Item>? = null
+    var index: Int = 0
+    var jump: Boolean = false
+    var positionMs: Long = -1
+    var play: Boolean? = null
+    var repeat: String = "none"
+    var volume: Float = 1f
+    var pauseAtEnd: Boolean = false
+    var sleepAt: Long = 0
 }
 
 @InvokeArg
-class QueueArgs {
-    var items: List<Item> = listOf()
+class Seqs {
+    var seqs: List<Long> = listOf()
 }
 
 @TauriPlugin(
@@ -55,21 +66,13 @@ class QueueArgs {
 )
 class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
     private var controller: ListenableFuture<MediaController>? = null
-    private var web: WebView? = null
-
-    override fun load(webView: WebView) {
-        web = webView
-    }
 
     companion object {
         private var current: AuroraPlugin? = null
 
-        /** A button on the lock screen or a headset, or a call: the window decides. */
-        fun tell(action: String, position: Double = 0.0) {
-            val event = JSObject()
-            event.put("action", action)
-            event.put("position", position)
-            current?.trigger("media", event)
+        /** Something changed in the player: the window asks what, if it is awake. */
+        fun tell() {
+            current?.trigger("changed", JSObject())
         }
     }
 
@@ -81,77 +84,128 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
     fun musicDir(invoke: Invoke) {
         val ret = JSObject()
         ret.put("path", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath)
+        // Android 13 split the right to read files; asking for one this version does not know is refused
+        val ask = if (Build.VERSION.SDK_INT >= 33) listOf("audio", "notifications") else listOf("storage")
+        ret.put("ask", JSArray().also { list -> ask.forEach { list.put(it) } })
         invoke.resolve(ret)
     }
 
-    @Command
-    fun session(invoke: Invoke) {
-        val args = invoke.parseArgs(SessionArgs::class.java)
-        if (args.awake && args.playing) web?.let { it.post { it.onResume() } }
-        val service = KeepAliveService.running
-        if (service != null) {
-            service.show(args)
-        } else if (args.playing) {
-            // only ever from a visible window: Android 17 gives a service started there the right to be heard
-            KeepAliveService.first = args
-            ContextCompat.startForegroundService(activity, Intent(activity, KeepAliveService::class.java))
-        }
-        invoke.resolve()
-    }
-
-    @Command
-    fun sessionEnd(invoke: Invoke) {
-        activity.stopService(Intent(activity, KeepAliveService::class.java))
-        invoke.resolve()
-    }
-
-    @Command
-    fun media3Play(invoke: Invoke) {
-        val items = invoke.parseArgs(QueueArgs::class.java).items.map { item ->
-            val extras = android.os.Bundle()
-            extras.putFloat("gain", item.gain)
-            MediaItem.Builder()
-                .setUri(item.url)
-                .setMediaMetadata(
-                    MediaMetadata.Builder().setTitle(item.title).setArtist(item.artist).setExtras(extras).build()
-                )
-                .build()
-        }
+    /** Run on the main thread once the player is there; the first call starts it, from a visible window. */
+    private fun withPlayer(invoke: Invoke, job: (ExoPlayer) -> Unit) {
+        // the service may have gone since: then join the new one
+        if (Media3Service.player == null) controller = null
         val token = SessionToken(activity, ComponentName(activity, Media3Service::class.java))
         val future = controller ?: MediaController.Builder(activity, token).buildAsync().also { controller = it }
         future.addListener({
             val player = Media3Service.player
             if (player == null) {
+                controller = null
                 invoke.reject("no player")
             } else {
-                player.setMediaItems(items)
-                player.prepare()
-                player.play()
-                invoke.resolve()
+                try {
+                    job(player)
+                } catch (e: IllegalArgumentException) {
+                    invoke.reject(e.message)
+                }
             }
         }, ContextCompat.getMainExecutor(activity))
     }
 
     @Command
-    fun media3State(invoke: Invoke) {
+    fun playerSet(invoke: Invoke) {
+        val order = invoke.parseArgs(Order::class.java)
+        // nothing to play and nothing yet: do not start the player for that
+        if (order.items?.isEmpty() == true && controller == null) return invoke.resolve()
+        withPlayer(invoke) { player ->
+            apply(player, order)
+            invoke.resolve()
+        }
+    }
+
+    private fun apply(player: ExoPlayer, order: Order) {
+        if (order.token.isNotEmpty()) Media3Service.server.setDefaultRequestProperties(mapOf("X-Aurora-Token" to order.token))
+        val items = order.items?.map { Media3Service.media(it) }
+        if (items != null) {
+            val playing = player.currentMediaItem?.mediaId
+            val keep = if (order.jump) -1 else items.indexOfFirst { it.mediaId == playing }
+            if (items.isEmpty()) {
+                player.clearMediaItems()
+            } else if (keep >= 0) {
+                swapAround(player, items, keep)
+            } else {
+                val item = order.items!![order.index]
+                player.setMediaItems(items, order.index, (order.positionMs - item.startMs).coerceAtLeast(0))
+                player.prepare()
+            }
+        } else if (order.positionMs >= 0) {
+            val start = player.currentMediaItem?.mediaMetadata?.extras?.getLong("startMs") ?: 0
+            player.seekTo((order.positionMs - start).coerceAtLeast(0))
+        }
+        player.repeatMode = when (order.repeat) {
+            "one" -> Player.REPEAT_MODE_ONE
+            "all" -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+        player.pauseAtEndOfMediaItems = order.pauseAtEnd
+        Media3Service.volume = order.volume
+        Media3Service.sleepTimer(order.sleepAt)
+        Media3Service.level()
+        when (order.play) {
+            true -> {
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                player.play()
+            }
+            false -> player.pause()
+            null -> {}
+        }
+    }
+
+    /** A new list around the song that sounds, which is left as it is. */
+    private fun swapAround(player: ExoPlayer, items: List<MediaItem>, keep: Int) {
+        val at = player.currentMediaItemIndex
+        if (at + 1 < player.mediaItemCount) player.removeMediaItems(at + 1, player.mediaItemCount)
+        if (at > 0) player.removeMediaItems(0, at)
+        player.addMediaItems(0, items.subList(0, keep))
+        player.addMediaItems(items.subList(keep + 1, items.size))
+        // another loudness mode: only the song's factor changes, the sound goes on
+        val now = player.currentMediaItem!!
+        val gain = items[keep].mediaMetadata.extras?.getFloat("gain", 1f)
+        if (now.mediaMetadata.extras?.getFloat("gain", 1f) != gain && now.clippingConfiguration == items[keep].clippingConfiguration) {
+            player.replaceMediaItem(keep, items[keep])
+        }
+    }
+
+    @Command
+    fun playerState(invoke: Invoke) {
         activity.runOnUiThread {
             val player = Media3Service.player
+            val item = player?.currentMediaItem
             val ret = JSObject()
-            ret.put("index", player?.currentMediaItemIndex ?: -1)
-            ret.put("position", (player?.currentPosition ?: 0) / 1000.0)
-            ret.put("playing", player?.isPlaying ?: false)
+            ret.put("key", item?.mediaId ?: JSONObject.NULL)
+            val start = item?.mediaMetadata?.extras?.getLong("startMs") ?: 0
+            ret.put("positionMs", start + (player?.currentPosition ?: 0))
+            // a call or another player holds it back for a while: that is not playing
+            ret.put("playing", player != null && player.playWhenReady && player.playbackState != Player.STATE_ENDED &&
+                player.playbackState != Player.STATE_IDLE && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+            ret.put("ended", player?.playbackState == Player.STATE_ENDED)
+            ret.put("slept", Media3Service.slept)
             ret.put("volume", (player?.volume ?: 0f).toDouble())
+            val listens = Listens.of(activity)
+            val heard = JSArray()
+            for (l in listens.all()) heard.put(listens.json(l))
+            ret.put("listens", heard)
+            if (Media3Service.failed > 0) ret.put("failed", Media3Service.failed)
+            Media3Service.failed = 0
             invoke.resolve(ret)
         }
     }
 
     @Command
-    fun media3Stop(invoke: Invoke) {
+    fun playerAck(invoke: Invoke) {
+        val seqs = invoke.parseArgs(Seqs::class.java).seqs.toSet()
         activity.runOnUiThread {
-            Media3Service.player?.run { stop(); clearMediaItems() }
-            controller?.let { MediaController.releaseFuture(it) }
-            controller = null
-            activity.stopService(Intent(activity, Media3Service::class.java))
+            Listens.of(activity).forget(seqs)
             invoke.resolve()
         }
     }
