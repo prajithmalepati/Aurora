@@ -296,8 +296,7 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
     let mut by_id: std::collections::HashMap<i64, serde_json::Value> =
         std::collections::HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(900) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!("{} WHERE s.id IN ({placeholders}) GROUP BY s.id", list_select());
+        let sql = by_ids_sql(chunk.len());
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
             Ok((row.get::<_, i64>(col::ID)?, row_to_song(row, false)?))
@@ -308,6 +307,11 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
         }
     }
     Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
+}
+
+fn by_ids_sql(count: usize) -> String {
+    let placeholders = vec!["?"; count].join(",");
+    format!("{} WHERE s.id IN ({placeholders}) GROUP BY s.id", list_select())
 }
 
 /// Get just the file_path for a song (for stream/bleed-thumb).
@@ -2734,6 +2738,9 @@ fn is_smart_playlist(conn: &Connection, playlist_id: i64) -> rusqlite::Result<bo
     )?;
     Ok(count > 0)
 }
+
+#[cfg(test)]
+mod same_answers;
 
 #[cfg(test)]
 mod tests {

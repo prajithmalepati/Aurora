@@ -30,7 +30,7 @@ fn library(dir: &Path, songs: usize, sounds: &[PathBuf]) -> Result<()> {
     let root = dir.join("music");
     let root = root.to_str().context("a path that is not text")?;
     let art = dir.join("album-art");
-    build(&conn, &Options { songs, root, art_dir: Some(&art) })?;
+    build(&conn, &Options { songs, root, peaks: 1000, art_dir: Some(&art) })?;
     if !sounds.is_empty() {
         link_songs(&conn, sounds)?;
     }

@@ -72,6 +72,8 @@ pub struct Options<'a> {
     pub songs: usize,
     /// The folder the songs' files are said to be in.
     pub root: &'a str,
+    /// Waveform peaks a row holds; a scanned song has 1000. Tests that do not time anything make fewer.
+    pub peaks: usize,
     /// Where covers are written; none without it.
     pub art_dir: Option<&'a Path>,
 }
@@ -187,8 +189,8 @@ fn added_at(rng: &mut Rng) -> String {
 fn insert_songs(conn: &Connection, rng: &mut Rng, opts: &Options) -> Result<Vec<i64>> {
     let artists: Vec<String> = (0..(opts.songs / 40).max(1)).map(|i| format!("{} {i}", words(rng, 2))).collect();
     let albums = albums(rng, opts, &artists)?;
-    // 1000 peaks of seven digits, as a scanned row has them
-    let peaks: Vec<f32> = (0..1000).map(|_| rng.below(1_000_000) as f32 / 1_000_000.0).collect();
+    // peaks of seven digits, as a scanned row has them
+    let peaks: Vec<f32> = (0..opts.peaks).map(|_| rng.below(1_000_000) as f32 / 1_000_000.0).collect();
     let mut ids = Vec::with_capacity(opts.songs);
     for at in 0..opts.songs {
         let album = &albums[rng.below(albums.len())];
