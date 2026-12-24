@@ -16,7 +16,7 @@ import { useSongStore } from "@/stores/songStore"
 import type { AlbumInfo, ApiResponse } from "@/types"
 import { AlbumPage } from "./AlbumPage"
 import { albumSong } from "./albumSong"
-import { fetchAlbum } from "./fetchAlbum"
+import { askAlbum, fetchAlbum } from "./fetchAlbum"
 
 /** How far the wall was scrolled: it is there again when coming back. */
 let scrolled = 0
@@ -53,8 +53,15 @@ export function AlbumsView() {
   useEffect(() => {
     if (!visit || !("album" in visit)) return
     useMenu.setState({ visit: null })
+    const asked = { name: visit.album, by: visit.by }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this album
-    setOpen({ name: visit.album, by: visit.by })
+    setOpen(asked)
+    // the menu knows a song's artist; the wall may name its album with another, as "Various Artists"
+    if (asked.by != null)
+      void askAlbum(asked.name, asked.by).then(
+        ({ album_artist }) => setOpen((now) => (now === asked ? { name: asked.name, by: album_artist } : now)),
+        () => {},
+      )
   }, [visit])
 
   // "Albums" in the side bar leads back to the wall
