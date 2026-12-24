@@ -1,3 +1,4 @@
+import { onAndroid } from "@/lib/android"
 import { toast } from "@/lib/toast"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore } from "@/stores/updateStore"
@@ -118,7 +119,8 @@ function showUpdateToast(version: string, onInstall: () => void) {
  * Delays 4s to avoid competing with cold-start I/O.
  */
 export function scheduleStartupUpdateCheck(): void {
-  if (startupCheckDone) return
+  // the releases there are for computers
+  if (startupCheckDone || onAndroid) return
   startupCheckDone = true
   setTimeout(() => {
     checkForUpdates(false)

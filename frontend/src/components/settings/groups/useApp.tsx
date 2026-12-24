@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { resetWelcome } from "@/components/welcome/WelcomeOverlay"
+import { device, onAndroid } from "@/lib/android"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { checkForUpdates } from "@/lib/updater"
@@ -58,7 +59,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   const folder = health ? health.data_dir : HOME
   const log = `${folder}${windows ? "\\" : "/"}aurora.log`
   const details = () => {
-    const system = windows ? "Windows" : /Mac/.test(navigator.platform) ? "macOS" : "Linux"
+    const system = onAndroid ? "Android" : windows ? "Windows" : /Mac/.test(navigator.platform) ? "macOS" : "Linux"
     copy([`Aurora ${version || "unknown"}`, `Backend: ${state}`, `Songs: ${health ? health.song_count : "not known"}`, `OS: ${system}`,
       `DB: ${health ? health.db_path : `${HOME}/aurora.db`}`, `Data dir: ${folder}`].join("\n"), "Details")
   }
@@ -76,8 +77,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
     control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></a>,
   })
 
-  return {
-    settings: [
+  const all: Setting[] = [
       {
         id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
         control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
@@ -85,7 +85,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
           : <Action busy={asking} onClick={() => void check()}>Look now</Action>,
       },
       {
-        id: "zoom", group: "app", section: "This app", name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",
+        id: "zoom", group: "app", section: "This app", name: "Size of everything", line: onAndroid ? "Text, covers and buttons together." : "Text, covers and buttons together. Ctrl with + and − does the same.",
         words: "zoom scale interface text font big small larger size ui",
         control: (
           <div className="set-step" role="group" aria-label="Size of everything">
@@ -119,7 +119,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
       },
       {
         id: "about", group: "app", end: true, section: "About Aurora", name: version ? `Aurora ${version}` : "Aurora",
-        line: "A music player for the songs on your own computer. No account, and it plays without the internet.",
+        line: `A music player for the songs on your own ${device}. No account, and it plays without the internet.`,
         words: "about licence license gpl source code github author version credits parts",
         below: <LicenceNotice />,
       },
@@ -132,7 +132,11 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "details", group: "app", end: true, section: "About Aurora", name: "Details for a report", line: "Version, system and folders, ready to paste.", words: "diagnostics copy clipboard debug support bug",
         control: <Action onClick={details}>Copy</Action>, press: details,
       },
-    ],
+  ]
+  // a phone gets no updates from here, has no keys, and no folder to open a path in
+  const notOnPhone = ["update", "keys", "log", "data"]
+  return {
+    settings: onAndroid ? all.filter((s) => !notOnPhone.includes(s.id)) : all,
     dialogs: <KeyboardShortcutsOverlay open={keysOpen} onOpenChange={setKeysOpen} />,
   }
 }

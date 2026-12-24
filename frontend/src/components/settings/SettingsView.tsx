@@ -1,6 +1,7 @@
 /* Settings: five groups at the left, one column of rows, one search over all of them. */
 import { Fragment, useEffect, useRef } from "react"
 import { ChevronDown, Search, X } from "lucide-react"
+import { onAndroid } from "@/lib/android"
 import { MOD } from "@/lib/shortcuts"
 import { toast } from "@/lib/toast"
 import { GROUPS, useSettingsPage, type GroupId } from "@/stores/settingsPageStore"
@@ -114,7 +115,7 @@ export function SettingsView() {
         />
         {query ? (
           <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X className="h-[18px] w-[18px]" /></button>
-        ) : (
+        ) : !onAndroid && (
           <kbd>{MOD} ,</kbd>
         )}
       </label>

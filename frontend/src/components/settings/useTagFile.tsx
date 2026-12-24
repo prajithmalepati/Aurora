@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { TagImportDialog, type TagImportPreview } from "@/components/tags/TagImportDialog"
+import { onAndroid } from "@/lib/android"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { useSongStore } from "@/stores/songStore"
@@ -65,10 +66,11 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
 
   return {
     settings: [
-      {
-        id: "tags-save", group: "folders", more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
+      // the window of a phone saves no files
+      ...(onAndroid ? [] : [{
+        id: "tags-save", group: "folders" as const, more: true, name: "Save your tags to a file", line: "For a new computer, or to be safe.", words: "export backup portable",
         control: <Action busy={busy} onClick={() => void save()}>Save</Action>, press: () => void save(),
-      },
+      }]),
       {
         id: "tags-read", group: "folders", more: true, name: "Bring tags back from a file", line: "You see what would be added before anything changes.",
         words: "import restore portable", control: <Action busy={busy} onClick={() => input.current?.click()}>Choose a file</Action>, press: () => input.current?.click(),

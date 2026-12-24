@@ -1,3 +1,4 @@
+import { device } from "@/lib/android"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Switch } from "../controls"
 import { differs, type Setting } from "../setting"
@@ -18,7 +19,7 @@ export function useLyrics(): Setting[] {
     },
     {
       id: "lyrics-pronunciation", group: "connections", section: "Lyrics", name: "Show pronunciation",
-      line: "Under each line, how it sounds in Latin letters. Made on this computer; not a translation.",
+      line: `Under each line, how it sounds in Latin letters. Made on this ${device}; not a translation.`,
       words: "lyrics words romaji pinyin romanization transliteration latin japanese chinese korean hindi telugu tamil russian",
       control: <Switch label="Show pronunciation" on={sound} onChange={setSound} />,
       press: () => setSound(!sound),

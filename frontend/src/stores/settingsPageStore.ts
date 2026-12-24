@@ -1,4 +1,5 @@
 /* Where the Settings page stands: its group, what is searched for, which "More" is open. */
+import { onAndroid } from "@/lib/android"
 import { create } from "zustand"
 import { useSongStore } from "@/stores/songStore"
 
@@ -7,7 +8,7 @@ export const GROUPS = [
   { id: "playback", name: "Playback", line: "How one song follows another, and how loud." },
   { id: "look", name: "Look and motion", line: "The sky behind this page shows every change at once." },
   { id: "connections", name: "Connections", line: "Your music server, cloud storage and online extras. Each stays off until you set it up." },
-  { id: "app", name: "App", line: "Updates, size, keys and help." },
+  { id: "app", name: "App", line: onAndroid ? "Size and help." : "Updates, size, keys and help." },
 ] as const
 
 export type GroupId = (typeof GROUPS)[number]["id"]

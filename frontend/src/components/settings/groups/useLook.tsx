@@ -1,3 +1,4 @@
+import { device, onAndroid } from "@/lib/android"
 import { useSyncExternalStore } from "react"
 import { BRIGHTNESS, useSettingsStore, type Pulse } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
@@ -26,7 +27,7 @@ export function useLook(): Setting[] {
   return [
     {
       id: "light-show", group: "look", section: "The sky", name: "Light show",
-      line: calmSystem ? "Your computer asks for less motion, so the sky keeps calm." : "How the sky follows what you hear.",
+      line: calmSystem ? `Your ${device} asks for less motion, so the sky keeps calm.` : "How the sky follows what you hear.",
       words: "aurora animation motion background visualizer visualiser full calm off dark still battery reduce",
       ...differs(lightShow, "full", setLightShow),
       below: <SkyChoice />,
@@ -45,7 +46,7 @@ export function useLook(): Setting[] {
     },
     toggle("covers-move", s.coverBass, s.setCoverBass, "Covers move with the bass", "They lift a little with every beat.", "beat bounce animation motion", calm),
     toggle("covers-ground", s.floorCovers, s.setFloorCovers, "Covers on the ground", "Your library lies under the song that plays.", "floor carpet field library", false),
-    toggle("dim", s.dimWhenIdle, s.setDimWhenIdle, "Darker when you are away", "After a while without mouse or keys the room goes dim, the sky stays.", "dim idle screensaver dark night", dark),
+    toggle("dim", s.dimWhenIdle, s.setDimWhenIdle, "Darker when you are away", onAndroid ? "After a while without a touch the room goes dim, the sky stays." : "After a while without mouse or keys the room goes dim, the sky stays.", "dim idle screensaver dark night", dark),
     toggle("covers-above", s.coversAbove, s.setCoversAbove, "Covers above lists", "Above a list: what is playing, or else the list’s own songs. Press a cover to play it.", "carousel stage shelf header top banner", false, "Lists"),
   ]
 }
