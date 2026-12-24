@@ -1,9 +1,11 @@
-/* Now Playing, laid over the stage: the covers are drawn by the scene; this holds the title, the way back and the
-   places where the queue's covers can be pressed. */
+/* Now Playing, laid over the stage: the covers are drawn by the scene; this holds the title, the way back, the light
+   switch and the places where the queue's covers can be pressed. */
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
 import { SkyLyrics } from "@/components/player/SkyLyrics"
+import { Choice } from "@/components/settings/controls"
+import "@/components/settings/settings.css"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
@@ -12,7 +14,9 @@ import { useStage } from "@/night/stage"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { artistTarget, queueTarget } from "@/components/menu/targets"
+import { usePanelStore } from "@/stores/panelStore"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
 
@@ -118,6 +122,28 @@ function Title({ song }: { song: Song }) {
   )
 }
 
+const LIGHT = [["full", "Full"], ["calm", "Calm"], ["off", "Off"]] as const
+
+/** Chosen with the pointer, the switch keeps no focus: Space goes on playing and pausing. */
+const keepNoFocus = () => {
+  setTimeout(() => {
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+  })
+}
+
+/** The light show of Settings > Look, where it can be judged. */
+function LightSwitch() {
+  const lightShow = useSettingsStore((s) => s.lightShow)
+  const setLightShow = useSettingsStore((s) => s.setLightShow)
+  const queueOpen = usePanelStore((s) => s.open === "queue")
+  return (
+    <div className="night-light" data-beside={queueOpen || undefined} onPointerUp={keepNoFocus}>
+      <span aria-hidden="true">Light show</span>
+      <Choice name="light-show-here" label="Light show" value={lightShow} options={LIGHT} onChange={setLightShow} />
+    </div>
+  )
+}
+
 /** Focus goes to "Back" on opening and returns to where it was on closing. */
 function useFocusInAndBack(open: boolean) {
   const back = useRef<HTMLButtonElement>(null)
@@ -151,6 +177,7 @@ export function NowPlaying() {
         <ChevronDown size={18} strokeWidth={2} />
         Back
       </button>
+      <LightSwitch />
       <QueueCovers flat={flat} />
       {song && <Title key={song.id} song={song} />}
       {song && <SkyLyrics songId={song.id} />}

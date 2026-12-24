@@ -369,6 +369,35 @@
   opacity: 1;
   transition-delay: 0.15s, 0s;
 }
+/* on the line of "Back" */
+.night-light {
+  position: absolute;
+  right: 24px;
+  top: 19px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  pointer-events: auto;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    translate 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-night-now] .night-light {
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+/* beside the queue */
+.night-light[data-beside] {
+  translate: -392px 0;
+}
+.night-light .set-choice {
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  text-shadow: none;
+}
 .night-title {
   position: absolute;
   left: 32px;
@@ -521,6 +550,12 @@
   }
 }
 @media (max-width: 859px) {
+  .night-light > span {
+    display: none;
+  }
+  .night-light[data-beside] {
+    visibility: hidden;
+  }
   .night-bar {
     height: auto;
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -569,6 +604,9 @@
   .night-shuffle-all {
     display: none;
   }
+  .night-light {
+    right: 16px;
+  }
   .night-title {
     bottom: 200px;
     left: 16px;
@@ -578,6 +616,7 @@
 @media (prefers-reduced-motion: reduce) {
   .night-behind,
   .night-back,
+  .night-light,
   .night-title,
   .night-mini,
   .night-ib,
