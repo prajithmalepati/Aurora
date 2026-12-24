@@ -45,6 +45,7 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 - **ReplayGain:** per song or per album, from the values in your files.
 - **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on.
+- **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
 ## Keyboard

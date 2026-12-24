@@ -1122,6 +1122,64 @@ async function wordsInTime({ page, lib }) {
   }
 }
 
+/** How the words sound: offered only where the song needs it, lit with its line, and the choice is kept. */
+async function pronunciation({ page, lib }) {
+  const beside = join(AUDIO_DIR, "len_300s.lrc")
+  const lines = ["これは紙の舟です", "paper boats go by", "Ветер поёт в саду", "今日はいい天気ですね"]
+  const sounds = "kore wa kami no fune desu"
+  const words = page.locator(".sky-lyrics")
+  const show = (root) => root.getByRole("button", { name: "Show pronunciation" })
+  // where the middle of the sung line stands in its list
+  const middle = (root) => page.locator(`${root} button[aria-current="true"]`).evaluate((el) => {
+    const list = el.parentElement.closest(".overflow-y-auto, .sky-lines")
+    return Math.round(el.getBoundingClientRect().top + el.offsetHeight / 2 - list.getBoundingClientRect().top)
+  })
+  writeFileSync(beside, lines.map((l, i) => `[0${i}:00.00]${l}`).join("\n"), { flag: "wx" })
+  try {
+    await playQueue(page, [lib.get("len_300s.flac")])
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await show(words).waitFor()
+    check("pronunciation: not shown until asked for", (await page.locator(".latin-line").count()) === 0)
+    await words.getByRole("button", { name: lines[2] }).click()
+    await sleep(900)
+    const stood = await middle(".sky-lyrics")
+    const button = await show(words).boundingBox()
+    await show(words).click()
+    await sleep(900)
+    const under = await words.locator(".latin-line").allTextContents()
+    check("pronunciation: under each line that needs it", under.length === 3 && under[0] === sounds, under.join(" | "))
+    check("pronunciation: a screen reader gets the words alone",
+      (await words.getByRole("button", { name: lines[0], exact: true }).count()) === 1
+        && (await words.locator(`.sky-lines [lang="ja"]`).first().textContent()) === lines[0])
+    check("pronunciation: the sung line still stands at its place", Math.abs((await middle(".sky-lyrics")) - stood) <= 2, `${await middle(".sky-lyrics")} of ${stood}`)
+    const hide = await words.getByRole("button", { name: "Hide pronunciation" }).boundingBox()
+    check("pronunciation: and the button has not moved", hide.x === button.x && hide.y === button.y, `${button.x},${button.y} → ${hide.x},${hide.y}`)
+
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    const panel = page.locator("[data-side-panel]")
+    await panel.getByRole("button", { name: "Hide pronunciation" }).waitFor()
+    check("pronunciation: the choice holds in the panel", (await panel.locator(".latin-line").count()) === 3)
+    check("pronunciation: nothing is cut off in the panel",
+      await panel.locator(".latin-line, button").evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth + 1)))
+    await panel.getByRole("button", { name: "Hide pronunciation" }).click()
+    check("pronunciation: and can be hidden again", (await panel.locator(".latin-line").count()) === 0)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+
+    await playQueue(page, [lib.get("len_20s.flac")])
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await panel.getByText("No lyrics found").or(panel.locator("button[aria-current]").first()).waitFor()
+    check("pronunciation: no button where no song needs it", (await show(panel).count()) === 0)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+  } finally {
+    rmSync(beside, { force: true })
+    await page.evaluate(() => window.__auroraTest.settings.getState().setShowPronunciation(false))
+  }
+}
+
 /** The chosen playlist, smart playlist and tag each carry the one mark, and no other entry does. */
 async function sideBarMark({ page }) {
   const made = (await apiCall("POST", "/playlists", { name: `e2e mark ${Date.now()}` })).data
@@ -1570,6 +1628,7 @@ const SCENARIOS = {
   "sort-here": sortHere,
   "settings": settings,
   "words-in-time": wordsInTime,
+  "pronunciation": pronunciation,
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,

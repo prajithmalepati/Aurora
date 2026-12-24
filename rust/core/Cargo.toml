@@ -19,6 +19,10 @@ dirs = "7"
 sha1 = "0.11"
 reqwest = { version = "0.13", features = ["blocking", "form", "json", "rustls"], default-features = false }
 md-5 = "0.11"
+# how words sound in Latin letters; lindera carries its Japanese dictionary (IPADIC) inside
+lindera = { version = "7.4.2", default-features = false, features = ["embed-ipadic"] }
+pinyin = "0.11"
+any_ascii = "0.3"
 
 [features]
 test-utils = []

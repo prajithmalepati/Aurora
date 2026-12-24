@@ -1,15 +1,16 @@
 /* Lyrics on the song page: they stand in the sky, and the cover steps aside for them. */
 import { useEffect, useMemo, useRef } from "react"
-import { LineWords } from "@/components/lyrics/LineWords"
 import { LyricsOffer } from "@/components/lyrics/LyricsOffer"
+import { PlainLines, PronunciationButton, Sung } from "@/components/lyrics/Pronunciation"
 import { useFollow } from "@/components/lyrics/useFollow"
 import { useSongLyrics } from "@/components/lyrics/useSongLyrics"
-import { activeLineIndex, withWaits } from "@/lib/lyrics"
+import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"
 import { requestSeek } from "@/lib/seekBridge"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
 import type { LyricLine } from "@/types/lyrics"
 
 const NO_LINES: LyricLine[] = []
@@ -18,7 +19,9 @@ export function SkyLyrics({ songId }: { songId: number }) {
   const lifted = useStage((s) => s.lifted)
   const open = usePanelStore((s) => s.open === "lyrics") && lifted
   const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
-  const lines = lyrics?.synced || NO_LINES
+  const shown = useSettingsStore((s) => s.showPronunciation)
+  const lines = useMemo(() => withLatin(lyrics?.synced || NO_LINES, lyrics?.latin, shown), [lyrics, shown])
+  const sounds = lines.length > 0 ? lyrics?.latin : lyrics?.latin_plain
 
   useEffect(() => stage.setAside(open), [open])
 
@@ -31,18 +34,20 @@ export function SkyLyrics({ songId }: { songId: number }) {
           <SkyLines lines={lines} />
         ) : (
           <div className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
-            {words ? <p>{words}</p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
+            {words ? <p>{shown && lyrics?.latin_plain ? <PlainLines text={words} latin={lyrics.latin_plain} /> : words}</p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
             {loaded && !words && offer}
           </div>
         )}
       </div>
       {words && lines.length === 0 && offer}
+      {sounds && <PronunciationButton className="sky-sound" />}
     </div>
   )
 }
 
 export function SkyLines({ lines: sung }: { lines: LyricLine[] }) {
   const lines = useMemo(() => withWaits(sung), [sung])
+  const japanese = useMemo(() => sung.some((l) => hasKana(l.line)), [sung])
   const box = useRef<HTMLDivElement>(null)
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   // the line being sung stands a little above the middle
@@ -56,7 +61,7 @@ export function SkyLines({ lines: sung }: { lines: LyricLine[] }) {
               release()
               requestSeek(l.t_ms / 1000)
             }}>
-            <LineWords line={l.line} />
+            <Sung line={l.line} latin={l.latin} japanese={japanese} />
           </button>
         ))}
       </div>

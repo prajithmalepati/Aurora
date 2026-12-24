@@ -27,9 +27,12 @@ describe("the groups of Settings", () => {
 
   it("keep the lyrics lookup under Connections, found by “lyrics” and by “words”", async () => {
     const lyrics = await rows(async () => (await import("../groups/useLyrics")).useLyrics)
-    expect(lyrics).toMatchObject([{ group: "connections", section: "Lyrics", name: "Look up lyrics online" }])
+    expect(lyrics).toMatchObject([
+      { group: "connections", section: "Lyrics", name: "Look up lyrics online" },
+      { group: "connections", section: "Lyrics", name: "Show pronunciation" },
+    ])
     const { findSettings } = await import("../setting")
-    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(1)
+    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(2)
   })
 
   it("show each heading of Look and motion once: the sky, the song page, lists", async () => {
