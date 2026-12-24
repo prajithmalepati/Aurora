@@ -8,6 +8,7 @@
 
 !define A_GROUND 050609
 !define A_TEXT F5F5F7
+!define A_SOFT CFCFDA
 ; GDI takes colors as BGR
 !define A_GROUND_BGR 0x00090605
 !define A_TEXT_BGR 0x00F7F5F5
@@ -230,9 +231,10 @@ Function ${UN}AuroraHeading
   !insertmacro A_SetText $A_Picture "$A_Title. $A_Sub"
 FunctionEnd
 
-; The working page, installing and removing: the picture, one line and a bar.
-; The list of details stays away unless something fails.
+; The working page, installing and removing: the picture, the bar and NSIS's status line under it, which also
+; says why when something fails. A successful run goes on to the last page by itself.
 Function ${UN}AuroraWorking
+  SetAutoClose true
   FindWindow $A_Dialog "#32770" "" $HWNDPARENT
   Call ${UN}AuroraChrome
   GetDlgItem $0 $HWNDPARENT 1
@@ -240,7 +242,11 @@ Function ${UN}AuroraWorking
   StrCpy $A_TitleFont $A_MidFont
   Call ${UN}AuroraHeading
   GetDlgItem $0 $A_Dialog 1006
-  ShowWindow $0 0
+  !insertmacro A_Place $0 40 342 640 22
+  SendMessage $0 ${WM_SETFONT} $A_Font 1
+  ${If} $A_HighContrast = 0
+    SetCtlColors $0 ${A_SOFT} ${A_GROUND}
+  ${EndIf}
   GetDlgItem $0 $A_Dialog 1027
   ShowWindow $0 0
   GetDlgItem $0 $A_Dialog 1016
@@ -252,15 +258,6 @@ Function ${UN}AuroraWorking
     SendMessage $0 0x409 0 ${A_LIT_BGR}
     SendMessage $0 0x2001 0 0x00302A2A
   ${EndIf}
-FunctionEnd
-
-Function ${UN}AuroraShowDetails
-  ShowWindow $A_Picture 0
-  GetDlgItem $0 $A_Dialog 1004
-  ShowWindow $0 0
-  GetDlgItem $0 $A_Dialog 1016
-  !insertmacro A_Place $0 24 24 672 340
-  ShowWindow $0 5
 FunctionEnd
 
 ; The main button, filled with the light the app marks things with: its words are drawn into a picture
@@ -481,17 +478,15 @@ Function AuroraStartLeave
 FunctionEnd
 
 Function AuroraInstShow
+  StrCpy $A_Title "Installing ${PRODUCTNAME}"
   ${If} $UpdateMode = 1
     StrCpy $A_Title "Updating ${PRODUCTNAME}"
-  ${Else}
-    StrCpy $A_Title "Installing ${PRODUCTNAME}"
+  ${ElseIf} $A_Installed = 1
+  ${AndIf} $VersionCompareResult = 1
+    StrCpy $A_Title "Updating ${PRODUCTNAME}"
   ${EndIf}
   StrCpy $A_Sub ""
   Call AuroraWorking
-FunctionEnd
-
-Function .onInstFailed
-  Call AuroraShowDetails
 FunctionEnd
 
 Function AuroraDone
@@ -581,10 +576,6 @@ Function un.AuroraInstShow
   StrCpy $A_Title "Removing ${PRODUCTNAME}"
   StrCpy $A_Sub ""
   Call un.AuroraWorking
-FunctionEnd
-
-Function un.onUninstFailed
-  Call un.AuroraShowDetails
 FunctionEnd
 
 Function un.AuroraRemoved

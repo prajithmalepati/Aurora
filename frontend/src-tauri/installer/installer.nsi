@@ -8,11 +8,11 @@
 ;
 ; Changed for Aurora, each change between "; AURORA" and "; AURORA END" so that a newer template can be
 ; laid beside it. Only pages and looks, and the leftovers of the old program name; the rest is Tauri's:
-;   1. AutoCloseWindow: a successful run goes on to the last page by itself.
-;   2. Pages: welcome, reinstall, folder and finish are Aurora's own (installer\look.nsh), and so are the
+;   1. Pages: welcome, reinstall, folder and finish are Aurora's own (installer\look.nsh), and so are the
 ;      uninstaller's. Tauri's files in pages\ are still included, for FindWixInstall, PageReinstall (passive
-;      mode) and PageLeaveReinstall.
-;   3. Install section: 2.1.0 and older call the program app.exe: close it if it runs, and move a taskbar pin.
+;      mode) and PageLeaveReinstall. MUI_FINISHPAGE_NOAUTOCLOSE goes with MUI's finish page: the working page
+;      goes on by itself after a success and stays after a failure.
+;   2. Install section: 2.1.0 and older call the program app.exe: close it if it runs, and move a taskbar pin.
 ; When the CLI is updated: take the new template and these pages' counterparts, and redo the marked changes.
 
 Target {{installer_target}}
@@ -150,9 +150,6 @@ Var VersionCompareResult
 ; Functions built on top of the macros above
 !include "shortcuts.nsh"
 
-; AURORA
-AutoCloseWindow true
-; AURORA END
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
