@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react"
-import type { PlaylistSong } from "@/types"
+import type { ApiResponse, PlaylistSong, Song } from "@/types"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { displayArtist } from "@/lib/displayArtist"
@@ -96,16 +96,19 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     setEndMs(song.end_time_ms && song.end_time_ms > 0 ? song.end_time_ms : durationMs)
   }, [song.id, song.start_time_ms, song.end_time_ms, durationMs])
 
-  // Parse waveform peaks
-  const peaks = useCallback((): number[] => {
-    if (!song.waveform_peaks) return []
-    if (Array.isArray(song.waveform_peaks)) return song.waveform_peaks
-    try {
-      return JSON.parse(song.waveform_peaks as unknown as string)
-    } catch {
-      return []
+  // The songs of a playlist come without their waveform. Null until it is known.
+  const [found, setFound] = useState<{ id: number; peaks: number[] } | null>(null)
+  useEffect(() => {
+    let gone = false
+    const give = (peaks: number[]) => {
+      if (!gone) setFound({ id: song.id, peaks })
     }
-  }, [song.waveform_peaks])()
+    api.get<ApiResponse<Song>>(`/songs/${song.id}`).then((r) => give(r.data.waveform_peaks ?? []), () => give([]))
+    return () => {
+      gone = true
+    }
+  }, [song.id])
+  const peaks = found?.id === song.id ? found.peaks : null
 
   // Convert ms to x position
   const msToX = useCallback(
@@ -161,9 +164,10 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     const lit = getComputedStyle(canvas).color // the accent, see the canvas class
     ctx.clearRect(0, 0, w, h)
 
-    const barCount = peaks.length
-    if (barCount === 0 || w <= 0) return
+    if (w <= 0) return
 
+    const bars = peaks ?? []
+    const barCount = bars.length
     const barWidth = Math.max(1, (w / barCount) - BAR_GAP)
     const startXPos = msToX(startMs, w)
     const endXPos = msToX(endMs, w)
@@ -172,7 +176,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     for (let i = 0; i < barCount; i++) {
       const x = (i / barCount) * w
       const barCenterX = x + barWidth / 2
-      const amplitude = peaks[i] ?? 0
+      const amplitude = bars[i] ?? 0
       const barH = Math.max(2, amplitude * (h * 0.85))
       const y = (h - barH) / 2
 
@@ -421,10 +425,10 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseLeave}
             />
-            {peaks.length === 0 && (
-              <div className="absolute inset-0 flex items-center justify-center">
+            {peaks?.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <span className="text-[13px] text-[var(--text-3)]">
-                  No waveform data available
+                  No waveform for this song
                 </span>
               </div>
             )}

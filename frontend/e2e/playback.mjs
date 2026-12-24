@@ -116,6 +116,38 @@ async function trimRepeatOne(ctx) {
   await apiCall("DELETE", `/playlists/${id}`)
 }
 
+/** Trim shows the song's waveform, and dragging its start is what gets saved. */
+async function trimEditor({ page, lib }) {
+  const name = `Trim ${Date.now()}`
+  const { data } = await apiCall("POST", "/playlists", { name })
+  const song = lib.get("len_45s.flac")
+  await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: song.id })
+  await page.reload()
+  await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+  await page.locator("[data-scroll-main] tbody tr").first().click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Trim", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  const canvas = dialog.locator("canvas")
+  await canvas.waitFor()
+  await sleep(1000)
+  // away from both handles, so only the waveform can be there
+  const drawn = await canvas.evaluate((c) => {
+    const { data } = c.getContext("2d").getImageData(c.width / 4, c.height / 2, c.width / 2, 1)
+    return data.filter((v, i) => i % 4 === 3 && v > 0).length / (data.length / 4)
+  })
+  check("trim: the waveform is there", drawn > 0.5, `${Math.round(drawn * 100)} % of the middle`)
+  const box = await canvas.boundingBox()
+  await page.mouse.move(box.x + 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await dialog.getByRole("button", { name: /^Save/ }).click()
+  await dialog.waitFor({ state: "hidden" })
+  const [entry] = (await apiCall("GET", `/playlists/${data.id}`)).data.songs
+  check("trim: the dragged start is saved", Math.abs(entry.start_time_ms - 15_000) <= 1000, `${entry.start_time_ms} ms`)
+  await apiCall("DELETE", `/playlists/${data.id}`)
+}
+
 /** A saved 250-song queue comes back whole after a reload (not just page 1). */
 async function queueRestore250(ctx) {
   const { page } = ctx
@@ -2329,6 +2361,7 @@ const SCENARIOS = {
   "usability-looks": usabilityLooks,
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
+  "trim-editor": trimEditor,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
   "gapless-3": (ctx) => chain(ctx, 3, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
