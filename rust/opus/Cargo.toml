@@ -1,0 +1,19 @@
+[package]
+name = "aurora_opus"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.100"
+
+[dependencies]
+# symphonia reads the container and has no Opus decoder. This one is in Rust and
+# needs no C compiler; `unsafe` is only in its SIMD parts.
+opus-pure = "0.2.6"
+thiserror = "2"
+
+[features]
+test-utils = []
+
+[dev-dependencies]
+aurora_opus = { path = ".", features = ["test-utils"] }
+tempfile = "3"

@@ -4,6 +4,7 @@
 mod engine;
 mod error;
 mod guard;
+mod opus;
 mod output;
 mod path;
 mod probe;

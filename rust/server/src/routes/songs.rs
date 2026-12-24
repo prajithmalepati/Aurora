@@ -1,7 +1,8 @@
 //! Songs router — ported from the Python backend.
 
 use aurora_core::rusqlite::Connection;
-use aurora_core::scanner::levels::{extract_levels, HZ};
+use aurora_core::scanner::is_opus;
+use aurora_core::scanner::levels::{measure, Measured, HZ};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -16,11 +17,11 @@ use image::{ImageFormat, ImageReader};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Cursor, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
@@ -599,7 +600,9 @@ pub async fn song_levels(
     };
     let dir = aurora_core::paths::DATA_DIR.join("cache").join("levels");
     let cache = dir.join(format!("{song_id}-{}.bin", source_key(&metadata)));
-    match cached_or_extract(path, cache).await {
+    let key = (path.clone(), source_key(&metadata));
+    let library = state.clone();
+    match cached_or_extract(path, cache, key, move |found| store_missing(&library, song_id, found)).await {
         Some(levels) => envelope::ok(
             serde_json::json!({
                 "hz": HZ,
@@ -630,24 +633,93 @@ async fn gated_blocking<T: Send + 'static>(
     .flatten()
 }
 
-/// The cached levels, else decode the file and cache the result.
-async fn cached_or_extract(path: PathBuf, cache: PathBuf) -> Option<Vec<u8>> {
+/// Opus files that gave no levels since the server started, so that a damaged
+/// one is not decoded again at every request.
+static FAILED: Mutex<Failed> = Mutex::new(Failed(VecDeque::new()));
+
+/// A path with the [`source_key`] it had: a changed file is another one.
+type FileKey = (PathBuf, String);
+
+/// The newest failures, no more than [`Failed::KEEP`].
+struct Failed(VecDeque<FileKey>);
+
+impl Failed {
+    const KEEP: usize = 256;
+
+    fn has(&self, key: &FileKey) -> bool {
+        self.0.contains(key)
+    }
+
+    fn add(&mut self, key: FileKey) {
+        if self.has(&key) {
+            return;
+        }
+        if self.0.len() == Self::KEEP {
+            self.0.pop_front();
+        }
+        self.0.push_back(key);
+    }
+}
+
+fn failed() -> MutexGuard<'static, Failed> {
+    // only ever held to look or add, so a poisoned list is still whole
+    FAILED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keep the waveform and the gains an Opus song did not have yet. A failed write
+/// only costs them until the levels are made again.
+fn store_missing(state: &AppState, song_id: i64, found: &Measured) {
+    let Some(peaks) = found.peaks.as_ref().and_then(|p| serde_json::to_string(p).ok()) else {
+        return;
+    };
+    let conn = state.conn.blocking_lock();
+    let _ = conn.execute(
+        "UPDATE songs SET waveform_peaks = ?1 WHERE id = ?2 AND waveform_peaks IS NULL",
+        aurora_core::rusqlite::params![peaks, song_id],
+    );
+    let _ = conn.execute(
+        "UPDATE songs SET replaygain_track_gain = ?1, replaygain_album_gain = ?2 \
+         WHERE id = ?3 AND replaygain_track_gain IS NULL AND replaygain_album_gain IS NULL",
+        aurora_core::rusqlite::params![found.gains.0, found.gains.1, song_id],
+    );
+}
+
+/// The cached levels, else decode the file and cache the result. `store` gets
+/// what that decode found.
+async fn cached_or_extract(
+    path: PathBuf,
+    cache: PathBuf,
+    key: FileKey,
+    store: impl FnOnce(&Measured) + Send + 'static,
+) -> Option<Vec<u8>> {
     if let Some(levels) = tokio::fs::read(&cache).await.ok().filter(|b| is_levels(b)) {
         return Some(levels);
     }
+    if failed().has(&key) {
+        return None;
+    }
     gated_blocking(&LEVELS_GATE, move || {
-        // Another request may have written it while this one waited.
+        // Another request may have written it, or given up, while this one waited.
         if let Some(levels) = std::fs::read(&cache).ok().filter(|b| is_levels(b)) {
             return Some(levels);
         }
-        let levels = extract_levels(&path)?;
+        if failed().has(&key) {
+            return None;
+        }
+        let Some(measured) = measure(&path) else {
+            if is_opus(&path) {
+                failed().add(key);
+            }
+            return None;
+        };
+        store(&measured);
         // A failed write only costs a recompute next time.
-        if write_atomic(&cache, &levels).is_ok()
+        if write_atomic(&cache, &measured.levels).is_ok()
             && let Some(dir) = cache.parent()
         {
             prune_levels(dir, LEVELS_CACHE_KEEP);
         }
-        Some(levels)
+        Some(measured.levels)
     })
     .await
 }
@@ -927,6 +999,20 @@ fn shrink_within(source: &[u8], size: u32, max_pixels: u64) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_files_are_told_apart_by_their_state_and_the_list_is_bounded() {
+        let key = |i: usize, state: &str| (PathBuf::from(format!("{i}.opus")), state.to_string());
+        let mut failed = Failed(VecDeque::new());
+        failed.add(key(0, "a"));
+        failed.add(key(0, "a"));
+        assert!(failed.has(&key(0, "a")) && !failed.has(&key(0, "changed")));
+        for i in 1..=Failed::KEEP {
+            failed.add(key(i, "a"));
+        }
+        assert_eq!(failed.0.len(), Failed::KEEP);
+        assert!(!failed.has(&key(0, "a")) && failed.has(&key(Failed::KEEP, "a")));
+    }
 
     /// F4: Verify etag_and_lm produces correct ETag format on a real file.
     #[test]

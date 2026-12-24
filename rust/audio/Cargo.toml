@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
+aurora_opus = { path = "../opus" }
 rodio = { version = "=0.22.2", default-features = false, features = ["flac", "mp3", "mp4", "vorbis", "wav"] }
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac"] }
 thiserror = "2"
@@ -16,5 +17,6 @@ serde = { version = "1", features = ["derive"] }
 device = ["rodio/playback"]
 
 [dev-dependencies]
+aurora_opus = { path = "../opus", features = ["test-utils"] }
 serde_json = "1"
 tempfile = "3"

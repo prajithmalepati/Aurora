@@ -1,4 +1,5 @@
 use crate::{AudioError, validate_audio_path};
+use aurora_opus::{OpusFile, RATE};
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::codecs::DecoderOptions;
@@ -23,6 +24,9 @@ pub struct TrackInfo {
 /// durations summed (no decoding).
 pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
     let path = validate_audio_path(path)?;
+    if aurora_opus::is_opus(&path) {
+        return probe_opus(&path);
+    }
     let file = File::open(&path).map_err(|e| AudioError::Decode(e.to_string()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -104,6 +108,27 @@ pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
         channels,
         duration_secs,
     })
+}
+
+/// symphonia reads these containers but cannot decode them.
+fn probe_opus(path: &Path) -> Result<TrackInfo, AudioError> {
+    let file = OpusFile::open(path).map_err(map_opus_err)?;
+    let channels = file.channels();
+    let frames = file.count_frames().map_err(map_opus_err)?;
+    Ok(TrackInfo {
+        codec: "opus".into(),
+        sample_rate: RATE,
+        bit_depth: None,
+        channels,
+        duration_secs: frames as f64 / f64::from(RATE),
+    })
+}
+
+fn map_opus_err(e: aurora_opus::Error) -> AudioError {
+    match e {
+        aurora_opus::Error::Unsupported(m) => AudioError::Unsupported(m.into()),
+        other => AudioError::Decode(other.to_string()),
+    }
 }
 
 fn map_err(e: symphonia::core::errors::Error) -> AudioError {

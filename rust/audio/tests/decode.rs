@@ -57,15 +57,23 @@ fn seek_fixture_is_three_seconds() {
 }
 
 #[test]
-fn opus_is_a_clean_error_not_a_panic() {
-    let r = probe_file(&fixture("tone.opus"));
-    assert!(
-        matches!(
-            r,
-            Err(AudioError::Unsupported(_)) | Err(AudioError::Decode(_))
-        ),
-        "{r:?}"
-    );
+fn ogg_opus() {
+    check("tone.opus", 48000, None);
+}
+
+#[test]
+fn a_damaged_opus_header_is_an_error_not_a_panic() {
+    let mut bytes = std::fs::read(fixture("tone.opus")).unwrap();
+    let head = bytes.windows(8).position(|w| w == b"OpusHead").unwrap();
+    // 200 channels, and the page's checksum no longer fits either
+    bytes[head + 9] = 200;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("damaged.opus");
+    std::fs::write(&p, bytes).unwrap();
+    assert!(matches!(
+        probe_file(&p),
+        Err(AudioError::Unsupported(_)) | Err(AudioError::Decode(_))
+    ));
 }
 
 #[test]
