@@ -15,6 +15,25 @@
   z-index: 30;
   height: var(--stage);
 }
+/* the scene once more, over the rows that pass under it (night/echo.ts) */
+.shelf-over {
+  position: sticky;
+  left: 0;
+  top: 0;
+  z-index: 31;
+  height: 0;
+  pointer-events: none;
+}
+.shelf-over canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--night-land);
+  visibility: hidden;
+}
+[data-under] .shelf-over canvas {
+  visibility: inherit;
+}
 .shelf-cover,
 .shelf-front {
   position: absolute;
@@ -69,25 +88,12 @@
   position: sticky;
   left: 0;
   top: var(--stage);
-  z-index: 31;
+  z-index: 34;
   height: var(--head);
   display: flex;
   align-items: center;
   gap: 20px;
   padding: 0 32px;
-}
-/* rows pass under it */
-.shelf-head::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--night-land);
-  mask-image: linear-gradient(90deg, transparent, #000 16px);
-  opacity: 0;
-}
-:is([data-stage], [data-under]) .shelf-head::before {
-  opacity: 1;
 }
 .shelf-back {
   flex: none;
@@ -254,30 +260,17 @@ header[data-tight] .shelf-title p {
 }
 [data-shelf] .song-head {
   top: calc(var(--stage) + var(--head));
+  z-index: 33;
 }
-:is([data-stage], [data-under]) .song-head:first-child::before {
-  opacity: 1;
+[data-shelf] .song-head:first-child::before {
+  display: none;
 }
 [data-shelf] .night-main {
   scroll-padding-top: calc(var(--stage) + var(--head) + 40px);
 }
-/* Rows never show above the head: once the page is scrolled, the canvas lies over it down to the head's upper edge, and
-   over the dock as before. The side bar stays over it. Nothing here moves with the scroll */
-[data-stage-stuck]:not([data-night-now], [data-night-flying]) .night-gl {
-  --cut: calc(var(--stage) + var(--stage-pad));
-  --dock-top: calc(100% - var(--night-dock, 108px) + 8px);
-  z-index: 11;
-  clip-path: polygon(0 0, 100% 0, 100% var(--cut), var(--stage-left) var(--cut), var(--stage-left) var(--dock-top), 100% var(--dock-top), 100% 100%, 0 100%);
-}
-[data-stage-stuck] .night-sidebar {
-  z-index: 12;
-}
-[data-stage-stuck]:not([data-night-now], [data-night-flying]) .night-main {
-  background: linear-gradient(transparent calc(var(--stage) + var(--stage-pad)), var(--night-land) 0);
-}
-/* while the song page's cover comes back the canvas is below again */
-[data-stage-stuck][data-night-flying] .night-main {
-  clip-path: inset(calc(var(--stage) + var(--stage-pad)) 0 0);
+/* the scene does not sink when the song page opens, so neither may its copy */
+[data-under][data-night-now] .night-main {
+  transform: none;
 }
 /* the scrollbar begins below the covers, which would lie over it */
 @supports selector(::-webkit-scrollbar) {

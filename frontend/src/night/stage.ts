@@ -11,7 +11,7 @@ export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
-  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
+  | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -73,6 +73,7 @@ export class Stage {
   private shelfPlace: ShelfPlace | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
+  private copies = new Set<(scene: HTMLCanvasElement) => void>()
   private last: SceneFrame | null = null
   private observer: ResizeObserver | null = null
 
@@ -263,6 +264,22 @@ export class Stage {
   emit(frame: SceneFrame): void {
     this.last = frame
     for (const listener of this.listeners) listener(frame)
+  }
+
+  /** `copy` is called in every frame while the scene's picture can be read. */
+  onPicture(copy: (scene: HTMLCanvasElement) => void): () => void {
+    this.copies.add(copy)
+    this.redraw()
+    return () => void this.copies.delete(copy)
+  }
+
+  picture(scene: HTMLCanvasElement): void {
+    for (const copy of this.copies) copy(scene)
+  }
+
+  /** The next frame is drawn whatever it was left out for. */
+  redraw(): void {
+    this.scene?.redraw()
   }
 
   private watch(element: Element): void {

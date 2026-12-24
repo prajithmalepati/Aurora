@@ -1579,6 +1579,24 @@ async function coversChangePlaces(page) {
   check("stage: and the current song stays in front", frames.every((f) => x(f, 0) === undefined || Math.abs(x(f, 0) - front) < 2))
 }
 
+/** How much of two pictures is not alike, 0..1. */
+const differing = (page, ...pictures) => page.evaluate(async (all) => {
+  const [one, two] = await Promise.all(all.map(async (png) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = image.width
+    canvas.height = image.height
+    const paint = canvas.getContext("2d")
+    paint.drawImage(image, 0, 0)
+    return paint.getImageData(0, 0, image.width, image.height).data
+  }))
+  let other = 0
+  for (let i = 0; i < one.length; i += 4) if (Math.abs(one[i] - two[i]) + Math.abs(one[i + 1] - two[i + 1]) + Math.abs(one[i + 2] - two[i + 2]) > 60) other++
+  return other / (one.length / 4)
+}, pictures.map((b) => b.toString("base64")))
+
 async function stageChecks(page) {
   await setCrossfade(page, 0)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -1610,6 +1628,22 @@ async function stageChecks(page) {
     return !!document.elementFromPoint(box.left + 200, 40)?.closest("tbody")
   })
   check("stage: no row can be pressed above the head", !hidden)
+  // the same place with the rows and without them: right after the headings have come to rest, and far down
+  for (const top of [120, 900]) {
+    await main.evaluate((el, to) => (el.scrollTop = to), top)
+    await sleep(900)
+    const over = await page.evaluate(() => {
+      const box = document.querySelector("[data-scroll-main]").getBoundingClientRect()
+      return { x: box.x, y: 0, width: box.width - 12, height: document.querySelector("thead th.song-head").getBoundingClientRect().bottom }
+    })
+    const withRows = await page.screenshot({ clip: over })
+    await page.evaluate(() => (document.querySelector("tbody").style.opacity = "0"))
+    await sleep(100)
+    const without = await page.screenshot({ clip: over })
+    await page.evaluate(() => (document.querySelector("tbody").style.opacity = ""))
+    const other = await differing(page, withRows, without)
+    check(`stage: scrolled by ${top}, no row shows above the column headings`, other < 0.002, `${(other * 100).toFixed(2)} % differs`)
+  }
   await main.evaluate((el) => (el.scrollTop = 1400))
   await sleep(600)
   check("stage: scrolling on moves nothing of it", JSON.stringify(await room()) === JSON.stringify(stuck))
