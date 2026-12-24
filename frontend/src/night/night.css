@@ -570,7 +570,8 @@
 }
 /* the quality line shows only where there is room for it */
 @media (max-width: 1179px) {
-  .night-quality {
+  .night-quality,
+  .night-fade {
     display: none;
   }
 }

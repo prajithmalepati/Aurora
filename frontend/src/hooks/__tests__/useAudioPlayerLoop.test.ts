@@ -46,7 +46,7 @@ vi.mock("@/lib/api", () => ({
   getBaseUrl: () => "http://sidecar",
   withToken: (url: string) => url,
 }))
-vi.mock("@/lib/toast", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
+vi.mock("@/lib/toast", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }) }))
 vi.mock("@/stores/playlistStore", () => ({ usePlaylistStore: { getState: () => ({ playlists: [] }) } }))
 
 const DURATION = 60
@@ -338,6 +338,152 @@ describe("a song that does not load", () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       'Failed to load "T" — FLAC is not supported by Aurora\'s audio engine yet',
     )
+  })
+})
+
+describe("a song that fails", () => {
+  const failure = { code: null, name: "x", message: "", bothFailed: true }
+  const engines = () => h.engines as Engine[]
+  const two = () => [song(), song({ id: 2 })]
+
+  /** The first of two songs fails after ten seconds. */
+  async function failing(reason?: string) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 206 }))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup()
+    const { toast } = await import("@/lib/toast")
+    vi.mocked(toast.error).mockClear()
+    t.player().playSong(two()[0], two())
+    await t.run(10)
+    const fail = () => {
+      engines()[0].playing = false
+      engines()[0].emit("playerror", { ...failure, reason })
+    }
+    return { ...t, fail, toast }
+  }
+
+  it("is passed over after a moment", async () => {
+    const t = await failing()
+    t.fail()
+    await t.run(1)
+    expect(t.player().currentSong!.id).toBe(1)
+    await t.run(1)
+    expect(t.player().currentSong!.id).toBe(2)
+    expect(t.toast.error).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["device", 'Playback error for "T" — your speakers or headphones could not be used'],
+    ["engine", 'Playback error for "T" — Aurora\'s sound engine stopped'],
+  ])("says so in plain words when it is the %s", async (reason, words) => {
+    const t = await failing(reason)
+    t.fail()
+    await t.run(1)
+    expect(t.toast.error).toHaveBeenCalledExactlyOnceWith(words)
+  })
+
+  it("stays when it is paused before that, and Play starts it anew", async () => {
+    const t = await failing()
+    t.fail()
+    await t.run(0.5)
+    t.player().togglePlay()
+    await t.run(5)
+    expect(t.player().currentSong!.id).toBe(1)
+    t.player().togglePlay()
+    await t.run(5)
+    expect(t.player().currentSong!.id).toBe(1)
+    expect(t.sounding()).toEqual([engines()[1]])
+  })
+
+  it("is not passed over once it was started again", async () => {
+    const t = await failing()
+    t.fail()
+    await t.run(0.5)
+    t.player().playSong(two()[0], two(), null, 0)
+    await t.run(5)
+    expect(t.player().currentSong!.id).toBe(1)
+    expect(t.sounding()).toEqual([engines()[1]])
+  })
+
+  it("is no news while nothing is meant to play", async () => {
+    const t = await failing()
+    t.player().togglePlay()
+    await t.run(1)
+    t.fail()
+    await t.run(5)
+    expect(t.player().currentSong!.id).toBe(1)
+    expect(t.toast.error).not.toHaveBeenCalled()
+  })
+
+  it("adds nothing to the time listened", async () => {
+    const t = await failing()
+    t.usePlayerStore.setState({ queue: [song()], queueIndex: 0 })
+    t.fail()
+    await t.run(1.25)
+    expect(t.listens()[0].ms).toBeLessThan(10_500)
+  })
+})
+
+describe("a sound device that is gone", () => {
+  const engines = () => h.engines as Engine[]
+
+  /** The device goes after ten seconds of the first of two songs. */
+  async function losing(atPlay = false) {
+    const t = await setup()
+    const { toast } = await import("@/lib/toast")
+    vi.mocked(toast.warning).mockClear()
+    t.player().playSong(song(), [song(), song({ id: 2 })])
+    await t.run(10)
+    const lose = () => {
+      const e = engines()[0]
+      e.from = e.position()
+      e.playing = false
+      clearTimeout(e.endTimer!)
+      e.emit("devicelost", { atPlay })
+    }
+    return { ...t, lose, toast }
+  }
+
+  it("pauses the song at its place, and Play goes on from there", async () => {
+    const t = await losing()
+    t.lose()
+    await t.run(30)
+    expect(t.player().isPlaying).toBe(false)
+    expect(t.player().currentSong!.id).toBe(1)
+    expect(t.player().seek).toBeCloseTo(10, 0)
+    expect(t.listens()).toHaveLength(1)
+    expect(t.listens()[0].ms).toBeLessThan(10_500)
+    expect(t.toast.warning).toHaveBeenCalledExactlyOnceWith(
+      "Paused: your headphones or speakers are gone. Press Play to go on.",
+      { id: "sound-device", duration: 6000 },
+    )
+
+    t.player().togglePlay()
+    await t.run(5)
+    expect(t.sounding()).toEqual([engines()[0]])
+    expect(engines()[0].position()).toBeCloseTo(15, 0)
+    expect(t.listens()).toHaveLength(1)
+  })
+
+  it("is named when there is none to play on", async () => {
+    const t = await losing(true)
+    t.lose()
+    await t.run(1)
+    expect(t.player().isPlaying).toBe(false)
+    expect(t.toast.warning).toHaveBeenCalledExactlyOnceWith(
+      "No headphones or speakers found. Connect some and press Play.",
+      { id: "sound-device", duration: 6000 },
+    )
+  })
+
+  it("is no news when it was the song before that lost it", async () => {
+    const t = await losing()
+    t.player().next()
+    await t.run(1)
+    t.lose()
+    await t.run(1)
+    expect(t.player().isPlaying).toBe(true)
+    expect(t.toast.warning).not.toHaveBeenCalled()
   })
 })
 

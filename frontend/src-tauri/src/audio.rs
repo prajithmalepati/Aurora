@@ -1,35 +1,29 @@
 //! Tauri commands over the native playback engine.
 //!
-//! The engine is created lazily on the first audio command. The webview only
+//! The engine is created when the first song is loaded. The webview only
 //! ever names a song by id; the file path is resolved here, from the sidecar,
 //! and checked before the engine sees it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use aurora_audio::{AudioError, BANDS, Engine, Event, Gains, MAX_GAIN};
+use aurora_audio::{AudioError, BANDS, DeviceWatch, Engine, Event, Gains, MAX_GAIN, Reason};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::SidecarState;
 
 const EVENT_NAME: &str = "aurora-audio";
-
-const RETRY_AFTER: Duration = Duration::from_secs(5);
-
-#[derive(Default)]
-struct Slot {
-    engine: Option<(u64, Arc<Engine>)>,
-    next_gen: u64,
-    failed: Option<(Instant, String)>,
-}
+const DEVICE_LOST: &str = "aurora-device-lost";
+const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub struct AudioState {
-    slot: Mutex<Slot>,
-    /// Serialises engine creation so the slot lock is never held while the
+    engine: Mutex<Option<Arc<Engine>>>,
+    /// Serialises engine creation so the engine's lock is never held while the
     /// output device opens.
     creating: Mutex<()>,
     /// Voice ids the webview has loaded and not yet unloaded, so a reloaded
@@ -38,15 +32,9 @@ pub struct AudioState {
     /// Kept here so that an engine made later starts with it. Held while it is
     /// handed over, so that the newest setting is the one that stays.
     equalizer: Mutex<Option<Gains>>,
-}
-
-/// True for events that say the output device is gone for good.
-fn output_is_dead(event: &Event) -> bool {
-    match event {
-        Event::LoadError { message, .. } => message.starts_with("audio output error:"),
-        Event::PlayError { message, .. } => message.starts_with("audio output failed:"),
-        _ => false,
-    }
+    /// Raised with every start and stop of the watch over the sound device; a watch of an earlier
+    /// number ends.
+    watch: Arc<AtomicU64>,
 }
 
 impl AudioState {
@@ -66,14 +54,13 @@ impl AudioState {
         }
     }
 
-    fn current(&self) -> Result<Option<Arc<Engine>>, String> {
-        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, engine)) = &slot.engine {
-            return Ok(Some(engine.clone()));
-        }
-        match &slot.failed {
-            Some((at, msg)) if at.elapsed() < RETRY_AFTER => Err(msg.clone()),
-            _ => Ok(None),
+    fn current(&self) -> Option<Arc<Engine>> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn running(&self, tell: impl Fn(&Engine)) {
+        if let Some(engine) = self.current() {
+            tell(&engine);
         }
     }
 
@@ -81,62 +68,47 @@ impl AudioState {
     fn set_equalizer(&self, gains: Option<Gains>) {
         let mut kept = self.equalizer.lock().unwrap_or_else(|e| e.into_inner());
         *kept = gains;
-        if let Ok(Some(engine)) = self.current() {
-            engine.set_equalizer(gains);
-        }
+        self.running(|engine| engine.set_equalizer(gains));
     }
 
-    /// Forget the engine of generation `generation` (its output died); the next
-    /// command creates a fresh one. The old engine is dropped outside the lock.
-    fn discard(&self, generation: u64) {
-        let old = {
-            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-            match &slot.engine {
-                Some((g, _)) if *g == generation => slot.engine.take(),
-                _ => None,
-            }
-        };
-        drop(old);
+    /// The engine's thread is gone (a crash). Forgets it, so that the next song gets a new one, and
+    /// returns what the webview has to hear: none of its voices sounds any more.
+    fn engine_is_over(&self) -> Vec<Event> {
+        let over = self.engine.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(over);
+        let voices = std::mem::take(&mut *self.voices.lock().unwrap_or_else(|e| e.into_inner()));
+        let error = AudioError::Closed;
+        voices
+            .into_iter()
+            .map(|voice| Event::PlayError { voice, reason: error.reason(), message: error.to_string() })
+            .collect()
     }
 
     fn engine(&self, app: &AppHandle) -> Result<Arc<Engine>, String> {
-        if let Some(engine) = self.current()? {
+        if let Some(engine) = self.current() {
             return Ok(engine);
         }
         let _creating = self.creating.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(engine) = self.current()? {
+        if let Some(engine) = self.current() {
             return Ok(engine);
         }
-        let created = Engine::new(aurora_audio::from_env()).map_err(|e| format!("audio engine: {e}"));
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        let (engine, events) = match created {
-            Ok(pair) => pair,
-            Err(msg) => {
-                slot.failed = Some((Instant::now(), msg.clone()));
-                return Err(msg);
-            }
-        };
-        slot.failed = None;
-        let generation = slot.next_gen;
-        slot.next_gen += 1;
+        let (engine, events) = Engine::new(aurora_audio::from_env()).map_err(|e| format!("audio engine: {e}"))?;
         let engine = Arc::new(engine);
-        slot.engine = Some((generation, engine.clone()));
-        drop(slot);
+        *self.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine.clone());
         engine.set_equalizer(*self.equalizer.lock().unwrap_or_else(|e| e.into_inner()));
         let app = app.clone();
         let spawned = std::thread::Builder::new()
             .name("aurora-audio-events".into())
             .spawn(move || {
                 for event in events {
-                    let dead = output_is_dead(&event);
                     let _ = app.emit(EVENT_NAME, event);
-                    if dead {
-                        app.state::<AudioState>().discard(generation);
-                    }
+                }
+                for event in app.state::<AudioState>().engine_is_over() {
+                    let _ = app.emit(EVENT_NAME, event);
                 }
             });
         if let Err(e) = spawned {
-            self.discard(generation);
+            self.engine_is_over();
             return Err(format!("audio event thread: {e}"));
         }
         Ok(engine)
@@ -197,11 +169,12 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_else(|| "file".into())
 }
 
-fn load_error(app: &AppHandle, voice: &str, message: String) {
+fn load_error(app: &AppHandle, voice: &str, reason: Reason, message: String) {
     let _ = app.emit(
         EVENT_NAME,
         Event::LoadError {
             voice: voice.to_string(),
+            reason,
             message,
         },
     );
@@ -226,7 +199,7 @@ pub async fn audio_load(
     let engine = match audio.engine(&app) {
         Ok(e) => e,
         Err(msg) => {
-            load_error(&app, &voice, msg.clone());
+            load_error(&app, &voice, Reason::Engine, msg.clone());
             return Err(msg);
         }
     };
@@ -239,95 +212,86 @@ pub async fn audio_load(
     };
     // Blocking HTTP runs off the async runtime and the main thread, but the
     // command only returns once the load is enqueued (see `enqueue_load`).
-    let voice_name = voice.clone();
+    let (asked, voice_name) = (engine.clone(), voice.clone());
     let result = tauri::async_runtime::spawn_blocking(move || {
-        enqueue_load(&engine, &voice_name, || resolve_song_path(port, &token, song_id))
+        enqueue_load(&asked, &voice_name, || resolve_song_path(port, &token, song_id))
     })
     .await
     .map_err(|e| format!("load task: {e}"))
     .and_then(|r| r);
     if let Err(msg) = result {
-        load_error(&app, &voice, msg);
+        load_error(&app, &voice, Reason::File, msg);
+    } else if engine.is_over() {
+        load_error(&app, &voice, Reason::Engine, AudioError::Closed.to_string());
     }
     Ok(())
 }
 
-macro_rules! voice_command {
-    ($name:ident, $method:ident) => {
-        #[tauri::command]
-        pub async fn $name(
-            app: AppHandle,
-            audio: State<'_, AudioState>,
-            voice: String,
-        ) -> Result<(), String> {
-            audio.engine(&app)?.$method(&voice);
-            Ok(())
-        }
-    };
+/// The only command that answers when there is no engine: the others have nothing to do then, and
+/// making one for them would open the sound device.
+#[tauri::command]
+pub async fn audio_play(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+    let engine = audio.current().ok_or_else(|| AudioError::Closed.to_string())?;
+    engine.play(&voice);
+    Ok(())
 }
 
-voice_command!(audio_play, play);
-voice_command!(audio_pause, pause);
-voice_command!(audio_stop, stop);
+#[tauri::command]
+pub async fn audio_pause(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+    audio.running(|engine| engine.pause(&voice));
+    Ok(())
+}
 
 #[tauri::command]
-pub async fn audio_unload(
-    app: AppHandle,
-    audio: State<'_, AudioState>,
-    voice: String,
-) -> Result<(), String> {
-    let engine = audio.engine(&app)?;
+pub async fn audio_stop(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
+    audio.running(|engine| engine.stop(&voice));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn audio_unload(audio: State<'_, AudioState>, voice: String) -> Result<(), String> {
     audio.untrack_voice(&voice);
-    engine.unload(&voice);
+    audio.running(|engine| engine.unload(&voice));
     Ok(())
 }
 
 /// Unload every voice this shell has loaded. Called when the webview starts
-/// afresh and no longer holds the ids of voices still playing here. Never
-/// creates the engine: with none running there is nothing to unload.
+/// afresh and no longer holds the ids of voices still playing here.
 #[tauri::command]
 pub async fn audio_reset(audio: State<'_, AudioState>) -> Result<(), String> {
-    let engine = audio.current()?;
-    audio.reset_voices(|voice| {
-        if let Some(engine) = &engine {
-            engine.unload(voice);
-        }
-    });
+    audio.reset_voices(|voice| audio.running(|engine| engine.unload(voice)));
     Ok(())
 }
 
 #[tauri::command]
 pub async fn audio_seek(
-    app: AppHandle,
     audio: State<'_, AudioState>,
     voice: String,
     secs: f64,
 ) -> Result<(), String> {
-    audio.engine(&app)?.seek(&voice, secs);
+    audio.running(|engine| engine.seek(&voice, secs));
     Ok(())
 }
 
 #[tauri::command]
 pub async fn audio_set_volume(
-    app: AppHandle,
     audio: State<'_, AudioState>,
     voice: String,
     volume: f32,
 ) -> Result<(), String> {
-    audio.engine(&app)?.set_volume(&voice, volume);
+    audio.running(|engine| engine.set_volume(&voice, volume));
     Ok(())
 }
 
 #[tauri::command]
 pub async fn audio_fade(
-    app: AppHandle,
     audio: State<'_, AudioState>,
     voice: String,
     from: f32,
     to: f32,
     ms: u32,
 ) -> Result<(), String> {
-    audio.engine(&app)?.fade(&voice, from, to, ms);
+    audio.running(|engine| engine.fade(&voice, from, to, ms));
     Ok(())
 }
 
@@ -347,13 +311,37 @@ pub async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec
     Ok(())
 }
 
+/// Watches the sound device while a song plays, whichever engine plays it: the web view goes on
+/// over the speakers when the headphones are gone, and does not say so.
+#[tauri::command]
+pub async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on: bool) -> Result<(), String> {
+    let number = audio.watch.fetch_add(1, Ordering::SeqCst) + 1;
+    if !on {
+        return Ok(());
+    }
+    let watch = audio.watch.clone();
+    std::thread::Builder::new()
+        .name("aurora-device-watch".into())
+        .spawn(move || {
+            let mut device = DeviceWatch::new(aurora_audio::from_env().into());
+            while watch.load(Ordering::SeqCst) == number {
+                if device.is_lost() {
+                    let _ = app.emit(DEVICE_LOST, ());
+                }
+                std::thread::sleep(WATCH_EVERY);
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("device watch: {e}"))
+}
+
 #[tauri::command]
 pub async fn audio_state(
-    app: AppHandle,
     audio: State<'_, AudioState>,
     voice: String,
 ) -> Result<VoiceStateDto, String> {
-    let s = audio.engine(&app)?.state(&voice);
+    let engine = audio.current().ok_or_else(|| AudioError::Closed.to_string())?;
+    let s = engine.state(&voice);
     Ok(VoiceStateDto {
         position: s.position,
         duration: s.duration,
@@ -398,7 +386,7 @@ mod tests {
         let audio = AudioState::default();
         audio.set_equalizer(Some([3.0; BANDS]));
         assert_eq!(*audio.equalizer.lock().unwrap(), Some([3.0; BANDS]));
-        assert!(audio.current().unwrap().is_none(), "no engine is made for it");
+        assert!(audio.current().is_none(), "no engine is made for it");
     }
 
     struct TempDir(PathBuf);
@@ -505,14 +493,37 @@ mod tests {
     }
 
     #[test]
-    fn dead_output_events_are_recognised() {
-        let load = Event::LoadError { voice: "a".into(), message: AudioError::Output("x".into()).to_string() };
-        let play = Event::PlayError { voice: "a".into(), message: "audio output failed: x".into() };
-        let other = Event::LoadError { voice: "a".into(), message: "decode error: x".into() };
-        assert!(output_is_dead(&load));
-        assert!(output_is_dead(&play));
-        assert!(!output_is_dead(&other));
-        assert!(!output_is_dead(&Event::End { voice: "a".into() }));
+    fn an_engine_that_is_over_is_forgotten_and_every_voice_hears_of_it() {
+        let audio = AudioState::default();
+        let (engine, _events) = Engine::new(Box::new(aurora_audio::NullOutput::new(1.0))).unwrap();
+        *audio.engine.lock().unwrap() = Some(Arc::new(engine));
+        audio.track_voice("a");
+        audio.track_voice("b");
+        let mut told: Vec<String> = audio
+            .engine_is_over()
+            .into_iter()
+            .map(|event| match event {
+                Event::PlayError { voice, reason: Reason::Engine, .. } => voice,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        told.sort();
+        assert_eq!(told, ["a", "b"]);
+        assert!(audio.current().is_none(), "the next song gets a new one");
+        assert!(audio.engine_is_over().is_empty(), "once");
+    }
+
+    #[test]
+    fn events_have_the_names_the_window_expects() {
+        let json = |event| serde_json::to_value::<Event>(event).unwrap();
+        assert_eq!(
+            json(Event::DeviceLost { voice: "a".into(), at_play: true, message: "m".into() }),
+            serde_json::json!({"type": "devicelost", "voice": "a", "at_play": true, "message": "m"})
+        );
+        assert_eq!(
+            json(Event::PlayError { voice: "a".into(), reason: Reason::Device, message: "m".into() }),
+            serde_json::json!({"type": "playerror", "voice": "a", "reason": "device", "message": "m"})
+        );
     }
 
     #[test]

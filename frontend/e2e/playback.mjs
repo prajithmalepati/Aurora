@@ -1279,14 +1279,23 @@ async function songPage({ page, lib }) {
     check("song page: the next cover says that it is next", (await next.innerText()).replace(/\s+/g, " ") === `Up next ${songs[1].title}`, await next.innerText())
     for (const [width, height] of [[1100, 700], [1280, 800], [1920, 1080]]) {
       await page.setViewportSize({ width, height })
-      await sleep(900)
-      const [under, title] = await page.evaluate(() => {
+      await sleep(400)
+      const [under, title] = await page.evaluate(async () => {
+        // a slow computer takes its time: measured once the cover stands still
+        const caption = document.querySelector('.night-queued[data-away="1"] .night-caption')
+        const until = performance.now() + 10_000
+        for (let before = NaN, still = 0; still < 10 && performance.now() < until; ) {
+          await new Promise(requestAnimationFrame)
+          const { bottom } = caption.getBoundingClientRect()
+          still = Math.abs(bottom - before) < 0.05 ? still + 1 : 0
+          before = bottom
+        }
         const box = (el) => {
           const range = document.createRange()
           range.selectNodeContents(el)
           return range.getBoundingClientRect().toJSON()
         }
-        return [document.querySelector('.night-queued[data-away="1"] .night-caption').getBoundingClientRect().toJSON(), box(document.querySelector(".night-title h2"))]
+        return [caption.getBoundingClientRect().toJSON(), box(document.querySelector(".night-title h2"))]
       })
       check(`song page at ${width}x${height}: “Up next” ends above the title`, under.bottom <= title.top && under.right <= width, `${under.bottom.toFixed(1)}, title from ${title.top.toFixed(1)}`)
     }

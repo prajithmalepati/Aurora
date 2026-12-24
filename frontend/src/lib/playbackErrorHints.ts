@@ -8,17 +8,21 @@
  * "HTML5". Aurora is a desktop app — the audio engine is the relevant concept.
  */
 
+import type { FailureReason } from "@/types/playback"
+
 /** Descriptive hint for a media error code, appended to a toast message.
  *  @param code  — HTML MediaError.code (1–4) or null
  *  @param format — file extension or codec hint (e.g. "flac", "mp3")
  *  @param context — whether this is a load-time or play-time error
  *  @param bothFailed — whether the web and the native engine both refused it
+ *  @param reason — what the native engine says it is about
  */
 export function buildPlaybackErrorHint(
   code: number | null,
   format: string,
   context: "load" | "play",
   bothFailed = false,
+  reason?: FailureReason,
 ): string {
   const fmt = format.toUpperCase()
   if (code === 4) {
@@ -34,6 +38,8 @@ export function buildPlaybackErrorHint(
   if (code === 2 && context === "load") {
     return " — network error"
   }
+  if (reason === "device") return " — your speakers or headphones could not be used"
+  if (reason === "engine") return " — Aurora's sound engine stopped"
   return ""
 }
 
