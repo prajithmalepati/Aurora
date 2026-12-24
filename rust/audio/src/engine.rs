@@ -1,3 +1,4 @@
+use crate::opus::OpusSource;
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
 use crate::source::{BoxedDecoder, SeekRequest, Shared, VoiceSource};
@@ -592,6 +593,9 @@ impl Control {
         paused: bool,
     ) -> Result<Loaded, AudioError> {
         let dec: BoxedDecoder = contain(|| {
+            if info.codec == "opus" {
+                return open_opus(path);
+            }
             let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
             let len = file
                 .metadata()
@@ -779,6 +783,15 @@ impl Control {
         };
         self.play_error(id, format!("seek failed: {err}"));
     }
+}
+
+fn open_opus(path: &Path) -> Result<BoxedDecoder, AudioError> {
+    aurora_opus::OpusFile::open(path)
+        .map_err(|e| AudioError::Decode(e.to_string()))
+        .and_then(|f| {
+            OpusSource::new(f).ok_or_else(|| AudioError::Decode("unknown channel layout".into()))
+        })
+        .map(|s| Box::new(s) as BoxedDecoder)
 }
 
 fn position_of(v: &Voice) -> f64 {

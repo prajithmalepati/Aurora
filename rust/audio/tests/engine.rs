@@ -100,6 +100,7 @@ fn every_decodable_format_loads_plays_and_ends() {
         "tone_24_192.flac",
         "tone.mp3",
         "tone.ogg",
+        "tone.opus",
         "tone.m4a",
         "tone.wav",
     ] {
@@ -120,18 +121,32 @@ fn every_decodable_format_loads_plays_and_ends() {
 }
 
 #[test]
-fn opus_load_is_a_load_error_event_not_a_panic() {
+fn opus_seek_lands_within_50ms_measured_from_decoded_audio() {
     let h = harness(FAST);
-    assert!(h.engine.load("a", &fixture("tone.opus")).is_err());
-    let evs = h.collect(0.1);
-    assert!(
-        evs.iter()
-            .any(|e| matches!(e, Event::LoadError { voice, .. } if voice == "a")),
-        "{evs:?}"
-    );
-    assert!(!h.engine.is_loaded("a"));
-    h.engine.play("a"); // no-op, must not panic or hang
-    assert!(!h.engine.is_playing("a"));
+    h.engine.load("a", &fixture("step_3s.opus")).unwrap();
+    for (target, expect) in [(2.5, 0.5), (2.1, 0.9), (0.5, 1.0), (2.8, 0.2)] {
+        let heard = heard_after_seek(&h, target);
+        assert!(
+            (heard - expect).abs() <= 0.05,
+            "seek {target}: heard {heard}, want {expect}"
+        );
+        let p = h.engine.position("a");
+        assert!((p - 3.0).abs() <= 0.05, "{p}");
+    }
+    assert_eq!(h.ends("a", 0.2), 0, "no second End");
+}
+
+#[test]
+fn opus_seek_during_playback_lands_in_decoded_audio() {
+    let h = harness(5.0);
+    h.engine.load("a", &fixture("step_3s.opus")).unwrap();
+    h.engine.play("a");
+    std::thread::sleep(Duration::from_millis(40));
+    h.engine.seek("a", 2.4);
+    h.meter.reset();
+    assert!(h.wait(10.0, is_end("a")).is_some());
+    let heard = h.meter.active_seconds();
+    assert!((heard - 0.6).abs() <= 0.1, "{heard}");
 }
 
 #[test]
