@@ -13,6 +13,9 @@
 !define A_TEXT_BGR 0x00F7F5F5
 !define A_SOFT_BGR 0x00DACFCF
 !define A_LIT_BGR 0x00C4E89A
+; CreateFont's quality: ClearType for the controls, grey smoothing for what is drawn into a picture
+!define A_CLEARTYPE 5
+!define A_SMOOTH 4
 
 Var A_Dpi
 Var A_HighContrast
@@ -23,6 +26,7 @@ Var A_Title
 Var A_Sub
 Var A_TitleFont
 Var A_Font
+Var A_ButtonFont
 Var A_BigFont
 Var A_MidFont
 Var A_SubFont
@@ -48,10 +52,10 @@ Var A_Space
   System::Call 'user32::SetWindowPos(p ${HWND}, p 0, i $R1, i $R2, i $R3, i $R4, i 0x14)'
 !macroend
 
-!macro A_Font OUT SIZE WEIGHT
+!macro A_Font OUT SIZE WEIGHT QUALITY
   !insertmacro A_Px ${SIZE} $R1
   IntOp $R1 0 - $R1
-  System::Call 'gdi32::CreateFontW(i $R1, i 0, i 0, i 0, i ${WEIGHT}, i 0, i 0, i 0, i 1, i 0, i 0, i 5, i 0, w "Segoe UI") p.s'
+  System::Call 'gdi32::CreateFontW(i $R1, i 0, i 0, i 0, i ${WEIGHT}, i 0, i 0, i 0, i 1, i 0, i 0, i ${QUALITY}, i 0, w "Segoe UI") p.s'
   Pop ${OUT}
 !macroend
 
@@ -108,10 +112,11 @@ Function ${UN}AuroraGuiInit
   ${If} $A_Dpi < 96
     StrCpy $A_Dpi 96
   ${EndIf}
-  !insertmacro A_Font $A_Font 13 400
-  !insertmacro A_Font $A_BigFont 48 600
-  !insertmacro A_Font $A_MidFont 28 600
-  !insertmacro A_Font $A_SubFont 17 400
+  !insertmacro A_Font $A_Font 13 400 ${A_CLEARTYPE}
+  !insertmacro A_Font $A_ButtonFont 14 600 ${A_SMOOTH}
+  !insertmacro A_Font $A_BigFont 48 600 ${A_SMOOTH}
+  !insertmacro A_Font $A_MidFont 28 600 ${A_SMOOTH}
+  !insertmacro A_Font $A_SubFont 17 400 ${A_SMOOTH}
 
   ; the window: 720x450 inside its frame, in the middle of the work area
   System::Call '*(i, i, i, i) p.r1'
@@ -186,6 +191,9 @@ Function ${UN}AuroraChrome
   ${If} $A_HighContrast = 0
     System::Call 'uxtheme::SetWindowTheme(p r0, w "DarkMode_Explorer", p 0)'
     System::Call 'uxtheme::SetWindowTheme(p r1, w "DarkMode_Explorer", p 0)'
+    ; the ground behind their rounded corners
+    SetCtlColors $0 ${A_TEXT} ${A_GROUND}
+    SetCtlColors $1 ${A_TEXT} ${A_GROUND}
     SetCtlColors $A_Dialog ${A_TEXT} ${A_GROUND}
   ${EndIf}
 FunctionEnd
@@ -255,7 +263,41 @@ Function ${UN}AuroraShowDetails
   ShowWindow $0 5
 FunctionEnd
 
+; The main button, filled with the light the app marks things with: its words are drawn into a picture
+; the button shows inside its own frame. It keeps its text, for Enter, the focus ring and readers.
+Function ${UN}AuroraMainLook
+  ${IfThen} $A_HighContrast = 1 ${|} Return ${|}
+  GetDlgItem $0 $HWNDPARENT 1
+  System::Call 'user32::GetWindowTextW(p r0, w .r9, i 80)'
+  !insertmacro A_Px 142 $R3
+  !insertmacro A_Px 28 $R4
+  System::Call 'user32::GetDC(p 0) p.r1'
+  System::Call 'gdi32::CreateCompatibleDC(p r1) p.r2'
+  System::Call 'gdi32::CreateCompatibleBitmap(p r1, i $R3, i $R4) p.r3'
+  System::Call 'user32::ReleaseDC(p 0, p r1)'
+  System::Call 'gdi32::SelectObject(p r2, p r3) p.r4'
+  System::Call '*(i 0, i 0, i $R3, i $R4) p.r6'
+  System::Call 'gdi32::CreateSolidBrush(i ${A_LIT_BGR}) p.r5'
+  System::Call 'user32::FillRect(p r2, p r6, p r5)'
+  System::Call 'gdi32::DeleteObject(p r5)'
+  System::Call 'gdi32::SetBkMode(p r2, i 1)'
+  System::Call 'gdi32::SetTextColor(p r2, i ${A_GROUND_BGR})'
+  System::Call 'gdi32::SelectObject(p r2, p $A_ButtonFont) p.r7'
+  ; centered both ways, one line
+  System::Call 'user32::DrawTextW(p r2, w r9, i -1, p r6, i 0x825)'
+  System::Call 'gdi32::SelectObject(p r2, p r7)'
+  System::Call 'gdi32::SelectObject(p r2, p r4)'
+  System::Call 'gdi32::DeleteDC(p r2)'
+  System::Free $6
+  ; GWL_STYLE, BS_BITMAP, BM_SETIMAGE
+  System::Call 'user32::GetWindowLongW(p r0, i -16) i.r8'
+  IntOp $8 $8 | 0x80
+  System::Call 'user32::SetWindowLongW(p r0, i -16, i r8)'
+  SendMessage $0 0xF7 0 $3
+FunctionEnd
+
 Function ${UN}AuroraFocusMain
+  Call ${UN}AuroraMainLook
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $HWNDPARENT ${WM_NEXTDLGCTL} $0 1
 FunctionEnd
@@ -347,6 +389,7 @@ Function AuroraStart
     SendMessage $A_Space ${WM_SETFONT} $A_Font 1
     ${If} $A_HighContrast = 0
       System::Call 'uxtheme::SetWindowTheme(p $A_Browse, w "DarkMode_Explorer", p 0)'
+      SetCtlColors $A_Browse ${A_TEXT} ${A_GROUND}
       SetCtlColors $A_PathEdit ${A_TEXT} 14161B
       SetCtlColors $A_Space ${A_TEXT} ${A_GROUND}
     ${EndIf}
