@@ -1,5 +1,5 @@
 /* Five colours of light per cover, read in OKLCH so they keep the cover's hues but all glow equally well. */
-import { clamp, lerp, smooth } from "./math"
+import { clamp } from "./math"
 
 /** Linear-RGB, 0..1. */
 export type RGB = [number, number, number]
@@ -13,6 +13,17 @@ export interface Palette {
   /** coarse hue (0..17) used to sort covers by colour; 99 for black and white */
   hue: number
   grey: boolean
+  /** what the buttons and lit words take their colour from: never silver (the light in the room may be) */
+  lit: RGB
+  /** the five colours of the seek bar */
+  string: RGB[]
+}
+
+/** Aurora's own blue-violet, for the controls where no cover gives a colour. In screen colours, 0..255. */
+const OWN_KEY: RGB = [120, 150, 255]
+const OWN_CONTROLS = {
+  lit: OWN_KEY.map((v) => (v / 255) ** 2.2) as RGB,
+  string: [[0.19, 0.31, 1], [0.36, 0.2, 0.95], [0.12, 0.3, 0.9], [0.25, 0.25, 1], [0.42, 0.16, 0.9]] as RGB[],
 }
 
 /** The light used until a cover has been read. */
@@ -22,6 +33,7 @@ export const PLACEHOLDER_PALETTE: Palette = {
   c2: [0.5, 2 / 3, 1],
   hue: 0,
   grey: false,
+  ...OWN_CONTROLS,
 }
 
 /** The aurora's own colours, while nothing plays: green low down, violet above it. */
@@ -31,6 +43,7 @@ export const OWN_PALETTE: Palette = {
   c2: [0.55, 0.45, 1],
   hue: 0,
   grey: false,
+  ...OWN_CONTROLS,
 }
 
 /** The land under a list: nearly black, with a little of the sky's colours in it. In screen colours, 0..255, so that
@@ -96,19 +109,16 @@ const luminance = (c: RGB) =>
 const LIT_LUMINANCE = 7 * (luminance([10, 11, 16]) + 0.05) - 0.05
 
 /** The colour of buttons and lit words, from the colour of the light (both 0..255): its hue, as much of its colour as
- *  fits the screen, and no lighter than black writing needs. A grey or silver light (black and white covers) is mixed
- *  with white instead, and stays silver. */
+ *  fits the screen, and no lighter than black writing needs. A grey or silver light gives Aurora's own blue-violet:
+ *  a control is never white or silver. */
 export function litOf(key: RGB): RGB {
-  const [L0, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255)
-  const C = Math.hypot(a, b)
+  const [, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255)
+  const want = Math.hypot(a, b)
+  if (want < 0.06) return litOf(OWN_KEY)
   const h = Math.atan2(b, a)
-  // 0 for silver, 1 for a colour, and in between while one fades into the other
-  const colour = smooth(0.06, 0.09, C)
-  const want = C * lerp(0.42, 1, colour)
-  const floor = (0.42 * L0 + 0.58) * (1 - colour)
   let best: RGB = [255, 255, 255]
   let most = -1
-  for (let L = Math.max(floor, 0.5); L <= 1; L += 0.004) {
+  for (let L = 0.5; L <= 1; L += 0.004) {
     const inside = (c: number) => toLin(L, c, h).every((v) => v >= -0.002 && v <= 1.002)
     let fits = want
     if (!inside(want)) {
@@ -139,6 +149,14 @@ interface Lamp {
 
 const lamp = (o: Lamp, dh = 0, dl = 0, k = 1): RGB =>
   glow(clamp(o.L * 0.35 + 0.47 + dl, 0.58, 0.84), clamp(o.C * 1.35, 0.105, 0.21) * k, o.h + dh)
+
+/** A grey cover's controls take its one accent, if it is more than a few stray pixels. */
+function accentControls(accent: Lamp | undefined, vivid: number): Pick<Palette, "lit" | "string"> {
+  if (!accent || vivid < 24) return OWN_CONTROLS
+  const string = [lamp(accent), lamp(accent, 16), lamp(accent, -16), lamp(accent, 0, 0.05), lamp(accent, 28)]
+  const most = Math.max(...string[0])
+  return { lit: string[0].map((v) => v / most) as RGB, string }
+}
 
 /** Read the light of a cover from its pixels (RGBA, meant for a 48×48 picture). */
 export function readPalette(pixels: Uint8ClampedArray): Palette {
@@ -224,7 +242,14 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
     const m = Math.max(...v)
     return v.map((x) => x / m) as RGB
   }
-  return { pal, c1: bright(pal[0]), c2: bright(pal[1]), hue, grey }
+  const c1 = bright(pal[0])
+  return { pal, c1, c2: bright(pal[1]), hue, grey, ...(grey ? accentControls(got[0], vivid) : { lit: c1, string: pal }) }
+}
+
+/** What the seek bar is drawn with for the cover at `url`, given what was read last (null: that one could not be
+ *  read). While the next cover is read the one before stays; without one there is nothing of it to keep. */
+export function paletteShown(url: string | null, held: { url: string; palette: Palette | null } | null): Palette {
+  return (url && held?.palette) || PLACEHOLDER_PALETTE
 }
 
 /** Palette of an already-loaded picture. Throws if the picture is from another origin without CORS. */

@@ -54,7 +54,7 @@ class Painter {
   private tick = 0
   private last = 0
   private width = 0
-  private inks: CanvasGradient[] | null = null
+  private inks: (string | CanvasGradient)[] | null = null
   private drawn = ""
   private second = -1
   private canvas: HTMLCanvasElement

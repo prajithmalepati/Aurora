@@ -118,7 +118,7 @@ export interface SceneFrame {
   lifted: number
   flying: boolean
   idle: boolean
-  /** the light of the current song as a CSS colour */
+  /** what the controls take their colour from for the current song, as a CSS colour: never silver */
   key: string
   /** the colours of the sky from left to right; the same array until they change */
   sky: RGB[]
@@ -941,7 +941,9 @@ export class Scene {
     // it may have left, or been given another picture, in the meantime
     if (this.byId.get(e.cover.id) !== e || e.cover.thumbUrl !== url) return
     thumb ??= this.host.picture(144, null, e.cover)
-    e.palette = palette ?? this.host.palette(thumb)
+    // a lettered sleeve is no cover: its light is in the room, the controls stay Aurora's own
+    const { lit, string } = PLACEHOLDER_PALETTE
+    e.palette = palette ?? { ...this.host.palette(thumb), lit, string }
     if (this.gpu) {
       this.room.thumb(e.i, thumb)
       this.uploaded.push(e)
@@ -1625,7 +1627,7 @@ export class Scene {
       lifted: clamp(this.now.v, 0, 1.02),
       flying: this.now.v > 0.02,
       idle,
-      key: rgb(k1.c),
+      key: rgb(current.palette.lit),
       sky: this.sky,
       queue,
       shelf: own < 0.1 ? above.shelf : [],
