@@ -1,9 +1,9 @@
 /* "Listen": the last seconds of one song into the next, with the fade as it is set. Its own two players: the queue stays. */
-import { getBaseUrl, withToken } from "@/lib/api"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import type { Song } from "@/types"
 import { fadeAt } from "@/lib/fadeCurves"
+import { streamUrl } from "@/lib/songSource"
 
 /** seconds heard before the fade starts and after it has ended */
 export const AROUND = 3
@@ -15,7 +15,8 @@ interface Watcher {
 }
 
 function player(song: Song, at: number): Promise<HTMLAudioElement> {
-  const audio = new Audio(withToken(`${getBaseUrl()}/api/songs/${song.id}/stream`))
+  // an add-on song has no address of its own yet, and fails as any song that cannot play
+  const audio = new Audio(streamUrl(song) ?? "")
   audio.preload = "auto"
   audio.volume = 0
   return new Promise((resolve, reject) => {

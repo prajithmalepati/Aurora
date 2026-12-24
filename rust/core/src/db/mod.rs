@@ -5,7 +5,7 @@
 //! v2.0.0 or by the Python backend. Before upgrading a v1–v5 file,
 //! `open_and_migrate` writes a `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if
 //! that name is taken), which is the way back; a v6 file is copied to
-//! `<db>.pre-v7.bak` the same way.
+//! `<db>.pre-v7.bak` the same way, and a v7 or v8 file to `<db>.pre-v9.bak`.
 
 pub mod history;
 pub mod library_index;
@@ -13,6 +13,7 @@ pub mod lyrics;
 mod migrations;
 pub mod queries;
 pub mod scrobble;
+pub mod servers;
 pub mod tag_io;
 pub mod tag_tidy;
 
@@ -76,7 +77,7 @@ fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
     check().unwrap_or(false)
 }
 
-/// Before an existing older database (v1–v6, or an unversioned file that
+/// Before an existing older database (v1–v8, or an unversioned file that
 /// already has tables) is upgraded, make sure a backup of it exists. A failed
 /// backup aborts the open: no backup, no migration.
 fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
@@ -84,6 +85,7 @@ fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
     let before = match version {
         1..=5 => 6,
         6 => 7,
+        7 | 8 => 9,
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;

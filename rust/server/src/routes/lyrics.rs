@@ -1,5 +1,6 @@
-//! Lyrics routes: words with times before words without, the user's own before
-//! LRCLIB's, and LRCLIB only when the request opts in.
+//! Lyrics routes: words with times before words without, the user's own (files,
+//! or the song's own server) before LRCLIB's, and LRCLIB only when the request
+//! opts in.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use crate::AppState;
 
 const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
 const LRCLIB: &str = "lrclib";
+const SERVER: &str = "server";
 /// A search hit is this song only if their lengths differ by no more.
 const SAME_LENGTH_SECS: f64 = 2.0;
 
@@ -92,6 +94,8 @@ fn cached_answer(c: &CachedLyrics, online: bool) -> Option<Option<Found>> {
     let answers = match c.source.as_str() {
         SOURCE_NONE => online && fresh,
         LRCLIB => online && (timed || (asked && fresh)),
+        // no file to read again: without the lookup the stored words are the answer
+        SERVER => timed || !online || (asked && fresh),
         _ => timed || (asked && (fresh || !online)),
     };
     answers.then(|| from_cache(c))
@@ -116,6 +120,22 @@ enum Online {
     Untimed(Option<Found>),
     /// Network error or 5xx: nothing is remembered.
     Failed(Option<Found>),
+}
+
+/// The lyrics of a song of the user's server: `Ok(None)` for other songs and
+/// songs without any, `Err` when the server could not say.
+async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Found>, ()> {
+    let server = song.source.as_deref().and_then(aurora_core::db::servers::id_of);
+    let (Some(server), Some(external_id)) = (server, song.external_id.as_deref()) else {
+        return Ok(None);
+    };
+    let client = super::servers::client_for(state, server).await.map_err(|_| ())?;
+    let parsed = client.lyrics(external_id).await.map_err(|_| ())?;
+    Ok(parsed.map(|p| Found {
+        source: SERVER.into(),
+        synced: (!p.synced.is_empty()).then_some(p.synced),
+        plain: p.plain,
+    }))
 }
 
 fn client() -> Option<reqwest::Client> {
@@ -275,15 +295,28 @@ async fn get_lyrics(
     if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
         return reply(found.as_ref());
     }
-    // words fetched before: shown when the files hold none, lookup on or off
-    let earlier = cached.as_ref().filter(|c| c.source == LRCLIB).and_then(from_cache);
+    // a song of the user's server has no file: its words are what the server holds
+    let server = server_lookup(&state, &song).await;
+    let unheard = server.is_err();
+    // words fetched before: shown when nothing else holds any, lookup on or off
+    let earlier = cached
+        .as_ref()
+        .filter(|c| c.source == LRCLIB || (unheard && c.source == SERVER))
+        .and_then(from_cache);
 
-    let own = own_words(audio).await;
+    let own = match server {
+        Ok(Some(found)) => Some(found),
+        _ => own_words(audio).await,
+    };
     if let Some(found) = own.as_ref().filter(|f| f.synced.is_some()) {
         keep(&state, song_id, Some(found), false).await;
         return reply(Some(found));
     }
     if !online {
+        // the server's words are kept, or a server that is off would take them along
+        if let Some(found) = own.as_ref().filter(|f| f.source == SERVER) {
+            keep(&state, song_id, Some(found), false).await;
+        }
         return reply(own.or(earlier).as_ref());
     }
 
@@ -294,7 +327,10 @@ async fn get_lyrics(
         }
         Online::Untimed(theirs) => {
             let found = own.or(theirs).or(earlier);
-            keep(&state, song_id, found.as_ref(), true).await;
+            // Not remembered while the song's server is still unheard.
+            if !unheard {
+                keep(&state, song_id, found.as_ref(), true).await;
+            }
             reply(found.as_ref())
         }
         Online::Failed(theirs) => {

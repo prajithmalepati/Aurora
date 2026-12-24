@@ -118,8 +118,10 @@ dependencies = [
  "anyhow",
  "aurora_core",
  "dirs",
+ "getrandom 0.4.4",
  "image",
  "lofty",
+ "log",
  "md-5",
  "regex",
  "reqwest",
@@ -130,6 +132,8 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
@@ -145,6 +149,7 @@ dependencies = [
  "dirs",
  "http-body-util",
  "image",
+ "log",
  "md-5",
  "notify",
  "notify-debouncer-mini",
@@ -153,6 +158,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tower",

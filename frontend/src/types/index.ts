@@ -77,6 +77,8 @@ export interface PlaylistSong {
   file_format?: string | null
   album_art_path?: string | null
   source: string
+  /** the cover of a song that has no file's */
+  artwork_url?: string | null
   artists?: string[] | null
   featured_artists?: string[] | null
   start_time_ms?: number
@@ -161,6 +163,9 @@ export interface AlbumInfo {
   total_duration: number
   cover_art_path: string | null
   dominant_color: string | null
+  /** set for an album of a server that has no file's cover */
+  source?: string
+  artwork_url?: string
 }
 
 export interface AlbumDetail {
@@ -227,6 +232,24 @@ export interface Addon {
   fail_count: number
   last_ok_at: string | null
   last_fail_at?: string | null
+}
+
+/** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
+export interface Server {
+  id: number
+  /** what it says it is: "navidrome", "gonic", "subsonic" */
+  kind: string
+  name: string
+  base_url: string
+  /** empty when it was added with an API key */
+  username: string
+  added_at: string
+  last_sync_at: string | null
+  last_error: string | null
+  song_count: number
+  syncing: boolean
+  /** the saved password or key no longer gets in */
+  sign_in_again: boolean
 }
 
 export interface AddonSearchTrack {

@@ -178,6 +178,9 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
         } else if let Some(addon_id) = src.strip_prefix("addon:") {
             conditions.push("s.source = ?".to_string());
             params.push(Box::new(format!("addon:{}", addon_id)));
+        } else if src.starts_with("server:") {
+            conditions.push("s.source = ?".to_string());
+            params.push(Box::new(src.to_string()));
         }
     }
 
@@ -221,7 +224,7 @@ pub fn list_song_ids(
 ///
 /// `source` filter values:
 /// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
-/// - `"addon:<id>"` => exact source match
+/// - `"addon:<id>"`, `"server:<id>"` => exact source match
 /// - `None` => no source filter (all songs)
 pub fn list_songs(
     conn: &Connection,
@@ -1468,7 +1471,17 @@ pub fn get_playlist_for_export(
     Ok(Some((playlist_meta, songs)))
 }
 
-/// Import: create a playlist with songs matched by file_path.
+/// One song as a playlist file names it.
+pub struct ImportSong {
+    /// None for a song without a file: it is found by the rest.
+    pub file_path: Option<String>,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: Option<f64>,
+}
+
+/// Import: create a playlist with songs matched by file_path, and those without one by what they are.
 #[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
     conn: &Connection,
@@ -1478,7 +1491,7 @@ pub fn import_playlist(
     crossfade_enabled: Option<i64>,
     crossfade_duration_s: Option<i64>,
     crossfade_curve: Option<&str>,
-    file_paths: &[String],
+    songs: &[ImportSong],
 ) -> Result<(i64, String, usize, Vec<String>)> {
     // Build path → song_id lookup
     let mut stmt = conn.prepare(
@@ -1501,7 +1514,19 @@ pub fn import_playlist(
     let mut matched_ids = Vec::new();
     let mut unmatched_paths = Vec::new();
 
-    for fp in file_paths {
+    let library = super::tag_io::Library::read(conn)?;
+    for song in songs {
+        let Some(fp) = &song.file_path else {
+            if song.title.is_empty() {
+                continue;
+            }
+            // two songs alike in all four are one to the listener: the older is taken
+            match library.find(&song.title, &song.artist, song.album.as_deref(), song.duration, false).first() {
+                Some(&id) => matched_ids.push(id),
+                None => unmatched_paths.push(format!("{} - {}", song.artist, song.title)),
+            }
+            continue;
+        };
         let norm = fp.replace('\\', "/").trim().to_string();
         if let Some(&id) = path_to_id.get(&norm) {
             matched_ids.push(id);
@@ -1645,10 +1670,10 @@ fn build_folder_json(
 
 /// List the folder tree built from songs' file_path directories.
 /// Returns `(tree_array_value, total_folders, total_songs)`.
-/// Songs with `file_path = NULL` are excluded.
+/// Songs with `file_path = NULL` and songs of the user's server are excluded.
 pub fn list_folder_tree(conn: &Connection) -> Result<(serde_json::Value, i64, i64)> {
     let mut stmt = conn
-        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL")?;
+        .prepare("SELECT file_path FROM songs WHERE file_path IS NOT NULL AND file_path != '' AND missing_since IS NULL AND source NOT LIKE 'server:%'")?;
     let rows: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1771,12 +1796,15 @@ pub fn playlist_folders_below(conn: &Connection, folder: &str) -> rusqlite::Resu
     rows.collect()
 }
 
+/// A song of the user's server belongs to no folder here.
+const OWN_FILE: &str = "s.source NOT LIKE 'server:%'";
+
 /// How many songs have their file in `folder` or below it.
 fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
     let prefix = format!("{}/", tree_path(folder).trim_end_matches('/'));
     // not LIKE: it ignores case, and only Windows takes `Rock` and `rock` for one folder
     let sql = format!(
-        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL \
+        "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} \
          AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
     );
     conn.prepare_cached(&sql)?.query_row([prefix], |row| row.get(0))
@@ -1805,7 +1833,7 @@ pub fn list_folder_songs(
     let total: i64 = if recursive {
         conn.query_row(
             &format!(
-                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\'",
+                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\'",
                 norm_col
             ),
             rusqlite::params![like_pattern],
@@ -1814,7 +1842,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
+            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
             rusqlite::params![like_pattern, deeper_pattern],
             |row| row.get(0),
         )?
@@ -1823,7 +1851,7 @@ pub fn list_folder_songs(
     // Data query
     let songs = if recursive {
         let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
+            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
             SONG_SELECT, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1834,7 +1862,7 @@ pub fn list_folder_songs(
     } else {
         let deeper_pattern = format!("{}/%/%", escaped_path);
         let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
+            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
             SONG_SELECT, norm_col, norm_col
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -1856,21 +1884,29 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
         "SELECT COALESCE(album, 'Unknown Album') AS album_name, \
          COALESCE(NULLIF(album_artist, ''), artist) AS album_artist, COUNT(*) AS song_count, \
          COALESCE(SUM(duration), 0) AS total_duration, \
-         album_art_path AS cover_art_path, dominant_color \
+         COALESCE(NULLIF(album_art_path, ''), MAX(NULLIF(album_art_path, ''))) AS cover_art_path, dominant_color, \
+         MAX(CASE WHEN source LIKE 'server:%' THEN source || ' ' || artwork_url END) AS served \
          FROM songs WHERE missing_since IS NULL GROUP BY COALESCE(album, 'Unknown Album'), COALESCE(NULLIF(album_artist, ''), artist) \
          ORDER BY album_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
         let cover: Option<String> = row.get(4)?;
         let cover = cover.filter(|c| !c.is_empty());
-        Ok(serde_json::json!({
+        let mut album = serde_json::json!({
             "album_name": row.get::<_, String>(0)?,
             "album_artist": row.get::<_, String>(1)?,
             "song_count": row.get::<_, i64>(2)?,
             "total_duration": row.get::<_, i64>(3)?,
             "cover_art_path": cover,
             "dominant_color": row.get::<_, Option<String>>(5)?,
-        }))
+        });
+        // an album of the user's server without a file's cover has the server's
+        let served: Option<String> = row.get(6)?;
+        if let Some((source, artwork_url)) = served.as_deref().filter(|_| album["cover_art_path"].is_null()).and_then(|s| s.split_once(' ')) {
+            album["source"] = source.into();
+            album["artwork_url"] = artwork_url.into();
+        }
+        Ok(album)
     })?;
     let data: Vec<serde_json::Value> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     let total = data.len() as i64;
@@ -2919,5 +2955,25 @@ mod tests {
             .unwrap();
         assert_eq!(pc, 1, "play_count must be 1");
         assert!(lpa.is_some(), "last_played_at must be set");
+    }
+
+    /// A server's song has no file. A row that names one all the same is still
+    /// not part of any folder.
+    #[test]
+    fn server_songs_stay_out_of_the_folder_tree_and_its_counts() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/music/a.mp3");
+        insert_song(&conn, 2, "/music/b.mp3");
+        insert_song(&conn, 3, "/music/sub/c.mp3");
+        conn.execute("UPDATE songs SET source = 'server:1' WHERE id > 1", []).unwrap();
+        conn.execute("INSERT INTO watched_folders (folder_path) VALUES ('/music')", []).unwrap();
+
+        let (tree, folders, songs) = list_folder_tree(&conn).unwrap();
+        assert_eq!((folders, songs), (1, 1), "{tree}");
+        for recursive in [true, false] {
+            let (data, total) = list_folder_songs(&conn, "/music", recursive, 10, 0).unwrap();
+            assert_eq!((total, data.len()), (1, 1), "recursive: {recursive}");
+        }
+        assert_eq!(list_watched_folders(&conn).unwrap()[0]["song_count"], 1);
     }
 }

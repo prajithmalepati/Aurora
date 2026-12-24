@@ -628,12 +628,13 @@ pub(super) struct Namesake {
     track: Option<i64>,
 }
 
-/// All rows with this title and artist, the flagged ones first.
+/// All rows with this title and artist, the flagged ones first. A song of the
+/// user's server has no file, so no file on disk can stand for it.
 pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, file_path, file_format, source, missing_since, duration,
                 album, disc_number, track_number
-         FROM songs WHERE title = ?1 AND artist = ?2
+         FROM songs WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
          ORDER BY missing_since IS NULL, id",
     )?;
     let rows = stmt.query_map([title, artist], |row| {
@@ -1404,6 +1405,69 @@ mod tests {
         assert_eq!(result2.imported, 1, "mtime-changed update should count as imported");
         assert_eq!(result2.songs.len(), 1);
         assert_eq!(result2.songs[0]["id"].as_i64().unwrap(), original_id, "Should keep same id");
+    }
+
+    /// A song of the user's server has no file: a local file of the same title
+    /// and artist is imported beside it and never takes over or removes its row.
+    #[test]
+    fn test_scan_leaves_server_songs_alone() {
+        for server_format in [None, Some("flac")] {
+            let conn = crate::db::open_memory().unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("song.wav");
+            std::fs::write(&path, create_minimal_wav()).unwrap();
+            let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, source, external_id, file_format, created_at, updated_at)
+                 VALUES (50, ?1, ?2, 'server:1', 'r1', ?3, 'x', 'x')",
+                rusqlite::params![meta.title, meta.artist, server_format],
+            )
+            .unwrap();
+
+            let result =
+                import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+
+            assert_eq!((result.imported, result.replaced, result.skipped), (1, 0, 0), "{server_format:?}");
+            let server_row: i64 = conn
+                .query_row("SELECT COUNT(*) FROM songs WHERE id = 50 AND file_path IS NULL", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(server_row, 1, "{server_format:?}");
+        }
+    }
+
+    fn server_row_and_file() -> (rusqlite::Connection, tempfile::TempDir, ScannedMetadata) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("song.wav");
+        std::fs::write(&path, create_minimal_wav()).unwrap();
+        let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO songs (title, artist, album, duration, source, external_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'server:1', 'r1', 'x', 'x')",
+            rusqlite::params![meta.title, meta.artist, meta.album, meta.duration],
+        )
+        .unwrap();
+        (conn, tmp, meta)
+    }
+
+    #[test]
+    fn a_server_song_is_nobodys_namesake() {
+        let (conn, _tmp, meta) = server_row_and_file();
+        assert!(namesakes(&conn, &meta.title, &meta.artist).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_server_song_has_moved_nowhere() {
+        let (conn, tmp, meta) = server_row_and_file();
+        let gone = tmp.path().join("gone.wav");
+        conn.execute("UPDATE songs SET source = 'local_scan', file_path = ?1", [gone.to_str().unwrap()])
+            .unwrap();
+        let mut row = namesakes(&conn, &meta.title, &meta.artist).unwrap().remove(0);
+        row.missing = true;
+        let scan_prefix = super::super::missing::folder_prefix(tmp.path().to_str().unwrap());
+        assert!(row.may_have_moved_to(&meta, &scan_prefix), "a local row in its place would move");
+        row.source = "server:1".into();
+        assert!(!row.may_have_moved_to(&meta, &scan_prefix));
     }
 
     /// D15: a format-tier replacement keeps the song's listening history.
