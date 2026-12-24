@@ -612,7 +612,8 @@ async function mixHeaderStill({ page }) {
       JSON.stringify([empty.sort, ...seen.map((m) => m.sort)]))
     check(`mix header at ${width}: two names can be read to their end`, two.seen === 2 && two.names === 2, JSON.stringify(two))
     const between = rows.filter((y) => y > stood + 1 && y < stood + grown - 1).length
-    check(`mix header at ${width}: it makes room by degrees`, between >= 2, `${between} frames on the way`)
+    // a jump has none; how many there are is the speed of the machine
+    check(`mix header at ${width}: it makes room by degrees`, between >= 1, `${between} frames on the way`)
     await page.locator(".mix-clear").click()
     await sleep(400)
     const cleared = await measure()
