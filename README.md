@@ -67,8 +67,8 @@ Playing music never needs a connection. This is everything that uses one:
 | What | When | What is sent |
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
-| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
-| ListenBrainz | Only after you connect it | The songs you listened to, and when |
+| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
+| ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
 | Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |
 | Your cloud storage | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its files, to that storage |
