@@ -10,6 +10,7 @@
 
 pub mod edits;
 pub mod history;
+pub mod kept;
 pub mod library_index;
 pub mod lyrics;
 mod migrations;

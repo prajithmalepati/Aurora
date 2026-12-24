@@ -97,10 +97,11 @@ async fn main() -> anyhow::Result<()> {
     // the file of an earlier run that did not end well; its port may be anybody's now
     let _ = std::fs::remove_file(&door_file);
     let door = Arc::new(aurora_server::assistant::Door::new(Some(&db_path), listener.local_addr()?.port()));
-    let app = aurora_server::build_router_with(state, door);
+    let app = aurora_server::build_router_with(state.clone(), door);
     // Only a process that owns the port sends scrobbles.
     let _scrobble_sender =
         aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
+    aurora_server::kept::start(state);
     axum::serve(listener, app).await?;
 
     Ok(())

@@ -6,6 +6,7 @@ use tower_http::cors::CorsLayer;
 
 pub mod assistant;
 pub mod background_watcher;
+pub mod kept;
 pub mod routes;
 pub mod server_sync;
 pub mod webdav;
@@ -372,6 +373,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::facets::router())
         .merge(routes::library::router())
         .merge(routes::servers::router())
+        .merge(routes::kept::router())
         .merge(assistant::window_routes(door.clone()));
 
     // Apply token-auth middleware around all /api routes.
@@ -382,6 +384,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
     // With a token configured any origin is reflected (the token protects
     // the API). Without one (web-dev mode) only local origins are allowed.
     api_routes
+        .layer(axum::middleware::from_fn_with_state(state.clone(), kept::follow_changes))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             local_write_guard,

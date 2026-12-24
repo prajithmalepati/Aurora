@@ -36,10 +36,21 @@ pub async fn file(
     path: &str,
     range: Option<&str>,
 ) -> Result<reqwest::Response, Error> {
+    file_if(addons, client, path, range, None).await
+}
+
+/// Like [`file`]; the range is only given out while the file still has the ETag `if_range`.
+pub async fn file_if(
+    addons: &AddonState,
+    client: &Client,
+    path: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Result<reqwest::Response, Error> {
     let asked = async {
-        match client.get(path, range).await? {
+        match client.get_if(path, range, if_range).await? {
             Got::Answer(resp) => Ok(resp),
-            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range)
+            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range, if_range)
                 .await
                 .ok_or(Error::Unreachable("the address it sends the file on to cannot be used")),
         }
@@ -239,7 +250,7 @@ async fn picture(from: &Storage, path: &str) -> Result<Option<Art>, Error> {
     Ok(tokio::task::spawn_blocking(move || keep_art(&bytes)).await.unwrap_or(None))
 }
 
-async fn wait_for_songs(key: &Key) {
+pub(crate) async fn wait_for_songs(key: &Key) {
     while Loading::busy(key) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }

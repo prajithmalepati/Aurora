@@ -324,10 +324,10 @@ async fn safe_get(
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
-    safe_get_ranged(clients, owner, url, params, max_body_bytes, None).await
+    safe_get_ranged(clients, owner, url, params, max_body_bytes, None, None).await
 }
 
-/// `safe_get` with an optional `Range` header forwarded on every hop.
+/// `safe_get` with an optional `Range` header, and its `If-Range`, forwarded on every hop.
 async fn safe_get_ranged(
     clients: &Clients,
     owner: Option<&LoopbackOrigin>,
@@ -335,6 +335,7 @@ async fn safe_get_ranged(
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
     range: Option<&str>,
+    if_range: Option<&str>,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
     let mut current_url = url.to_string();
     let mut current_params = params;
@@ -348,6 +349,9 @@ async fn safe_get_ranged(
         let mut req = client.get(&current_url);
         if let Some(r) = range {
             req = req.header(reqwest::header::RANGE, r);
+        }
+        if let Some(etag) = if_range {
+            req = req.header(reqwest::header::IF_RANGE, etag);
         }
         if let Some(p) = current_params {
             req = req.query(p);
@@ -394,8 +398,13 @@ async fn safe_get_ranged(
 /// A file another service passes on: fetched under the rules for remote add-ons
 /// (https, no private addresses, every redirect checked), with nothing of the
 /// user's sign-in. The error is dropped, as it would carry the address.
-pub(crate) async fn fetch_public(state: &AddonState, url: &str, range: Option<&str>) -> Option<reqwest::Response> {
-    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range).await.ok()
+pub(crate) async fn fetch_public(
+    state: &AddonState,
+    url: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Option<reqwest::Response> {
+    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range, if_range).await.ok()
 }
 
 // ── Circuit Breaker ───────────────────────────────────────────────────
@@ -1093,7 +1102,17 @@ pub async fn song_remote_stream(
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     if let (Some(server_id), Some(external_id)) = (aurora_core::db::servers::id_of(&source), &external_id) {
         drop(conn);
-        return super::servers::stream(&state, server_id, external_id, range).await;
+        if let Some((path, facts)) = crate::kept::copy_of(&state, song_id, false).await {
+            return super::songs::serve_audio(&path, facts, &req_headers).await;
+        }
+        let answer = super::servers::stream(&state, server_id, external_id, range).await;
+        // the server cannot be reached or does not let us in: what was kept of an earlier version is better than nothing
+        if (answer.status().is_server_error() || answer.status() == StatusCode::CONFLICT)
+            && let Some((path, facts)) = crate::kept::copy_of(&state, song_id, true).await
+        {
+            return super::songs::serve_audio(&path, facts, &req_headers).await;
+        }
+        return answer;
     }
     // Only the song's own addon can vouch for a loopback stream.
     let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));
@@ -1103,7 +1122,7 @@ pub async fn song_remote_stream(
         _ => return envelope::not_found("No remote stream for this song").into_response(),
     };
 
-    let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range).await {
+    let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range, None).await {
         Ok(r) => r,
         Err((s, m)) => return detail(s, m),
     };
