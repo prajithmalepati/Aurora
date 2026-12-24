@@ -21,6 +21,10 @@ reqwest = { version = "0.13", features = ["blocking", "form", "json", "rustls"],
 md-5 = "0.11"
 getrandom = "0.4"
 tokio = { version = "1", features = ["time"] }
+# how words sound in Latin letters; lindera carries its Japanese dictionary (IPADIC) inside
+lindera = { version = "7.4.2", default-features = false, features = ["embed-ipadic"] }
+pinyin = "0.11"
+any_ascii = "0.3"
 
 [features]
 test-utils = []

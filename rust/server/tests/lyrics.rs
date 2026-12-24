@@ -427,3 +427,22 @@ async fn a_lookup_that_fails_is_said_and_not_remembered() {
     }
     assert_eq!(asked(&server).await.len(), 4);
 }
+
+#[tokio::test]
+async fn words_in_other_letters_come_with_how_they_sound() {
+    let f = fixture();
+    std::fs::write(f.dir.path().join("song.lrc"), "[00:01.00]это бумага\n[00:02.00]paper boats").unwrap();
+    let (_, body) = get(&f.app, "/api/songs/1/lyrics").await;
+    assert_eq!(body["data"]["latin"], serde_json::json!(["eto bumaga", null]));
+    assert_eq!(body["data"]["latin_plain"], Value::Null);
+}
+
+#[tokio::test]
+async fn words_in_latin_letters_come_with_nothing_more() {
+    let f = fixture();
+    std::fs::write(f.dir.path().join("song.lrc"), "paper boats").unwrap();
+    let (_, body) = get(&f.app, "/api/songs/1/lyrics").await;
+    assert_eq!(body["data"]["plain"], "paper boats");
+    assert_eq!(body["data"]["latin"], Value::Null);
+    assert_eq!(body["data"]["latin_plain"], Value::Null);
+}

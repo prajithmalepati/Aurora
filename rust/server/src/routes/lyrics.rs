@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use aurora_core::db::lyrics::{
     self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
+use aurora_core::lyrics::latin::latin_lines;
 use aurora_core::lyrics::local::resolve_local;
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
 
@@ -62,15 +63,30 @@ fn local_files_newer(audio: &Path, fetched_at: i64) -> bool {
             .is_some_and(|p| mtime_secs(&p) > fetched_at)
 }
 
-fn to_json(f: Option<&Found>) -> Value {
-    match f {
-        Some(f) => json!({ "source": f.source, "synced": f.synced, "plain": f.plain }),
-        None => json!({ "source": null, "synced": null, "plain": null }),
-    }
+/// How each line sounds in Latin letters, or null for words that need none.
+fn latin<S: AsRef<str>>(lines: &[S]) -> Option<Vec<Option<String>>> {
+    Some(latin_lines(lines)).filter(|all| all.iter().any(Option::is_some))
 }
 
-fn reply(f: Option<&Found>) -> Response {
-    envelope::ok(to_json(f), "ok").into_response()
+fn to_json(f: Option<&Found>) -> Value {
+    let Some(f) = f else {
+        return json!({ "source": null, "synced": null, "plain": null, "latin": null, "latin_plain": null });
+    };
+    let synced = f.synced.as_ref().and_then(|s| latin(&s.iter().map(|l| l.line.as_str()).collect::<Vec<_>>()));
+    let plain = f.plain.as_ref().and_then(|p| latin(&p.split('\n').collect::<Vec<_>>()));
+    json!({ "source": f.source, "synced": f.synced, "plain": f.plain, "latin": synced, "latin_plain": plain })
+}
+
+/// The answer's body. A dictionary may have to be unpacked for it: off the request thread.
+async fn body(f: Option<Found>) -> Result<Value, Response> {
+    tokio::task::spawn_blocking(move || to_json(f.as_ref())).await.map_err(internal)
+}
+
+async fn reply(f: Option<Found>) -> Response {
+    match body(f).await {
+        Ok(data) => envelope::ok(data, "ok").into_response(),
+        Err(e) => e,
+    }
 }
 
 fn from_cache(c: &CachedLyrics) -> Option<Found> {
@@ -293,7 +309,7 @@ async fn get_lyrics(
         None => true,
     });
     if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
-        return reply(found.as_ref());
+        return reply(found).await;
     }
     // a song of the user's server has no file: its words are what the server holds
     let server = server_lookup(&state, &song).await;
@@ -310,20 +326,20 @@ async fn get_lyrics(
     };
     if let Some(found) = own.as_ref().filter(|f| f.synced.is_some()) {
         keep(&state, song_id, Some(found), false).await;
-        return reply(Some(found));
+        return reply(own).await;
     }
     if !online {
         // the server's words are kept, or a server that is off would take them along
         if let Some(found) = own.as_ref().filter(|f| f.source == SERVER) {
             keep(&state, song_id, Some(found), false).await;
         }
-        return reply(own.or(earlier).as_ref());
+        return reply(own.or(earlier)).await;
     }
 
     match lrclib_lookup(&song).await {
         Online::Timed(found) => {
             keep(&state, song_id, Some(&found), true).await;
-            reply(Some(&found))
+            reply(Some(found)).await
         }
         Online::Untimed(theirs) => {
             let found = own.or(theirs).or(earlier);
@@ -331,12 +347,16 @@ async fn get_lyrics(
             if !unheard {
                 keep(&state, song_id, found.as_ref(), true).await;
             }
-            reply(found.as_ref())
+            reply(found).await
         }
         Online::Failed(theirs) => {
-            let mut data = to_json(own.or(theirs).or(earlier).as_ref());
-            data["failed"] = json!(true);
-            envelope::ok(data, "ok").into_response()
+            match body(own.or(theirs).or(earlier)).await {
+                Ok(mut data) => {
+                    data["failed"] = json!(true);
+                    envelope::ok(data, "ok").into_response()
+                }
+                Err(e) => e,
+            }
         }
     }
 }
