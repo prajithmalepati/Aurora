@@ -1707,7 +1707,8 @@ async function usabilityLooks({ page, lib }) {
   await rows.first().hover()
   const boxes = await rows.first().getByRole("button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
   check("looks: a queue row's buttons are 28 px or more, 4 px apart",
-    boxes.length === 2 && boxes.every((b) => b.width >= 28 && b.height >= 28) && boxes[1].x - boxes[0].right >= 4, JSON.stringify(boxes))
+    // the grip, Remove and More
+    boxes.length === 3 && boxes.every((b) => b.width >= 28 && b.height >= 28) && boxes[2].x - boxes[1].right >= 4, JSON.stringify(boxes))
   await rows.first().focus()
   await page.keyboard.press("Alt+ArrowDown")
   await sleep(300)

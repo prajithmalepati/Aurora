@@ -93,7 +93,7 @@ function SortableQueueItem({
     >
       {/* Drag handle */}
       <span
-        className="absolute -left-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+        className="absolute -left-5 grid h-7 w-7 place-items-center text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
         aria-label="Drag to reorder"
         {...attributes}
         {...listeners}
