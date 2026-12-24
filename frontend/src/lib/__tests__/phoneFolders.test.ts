@@ -10,7 +10,7 @@ describe("phoneName", () => {
     expect(phoneName(PHONE)).toBe("Phone storage")
     expect(phoneName(`${CARD}/Music`)).toBe("SD card/Music")
     expect(phoneName(CARD)).toBe("SD card")
-    expect(phoneName("/home/you/Music")).toBe("/home/you/Music")
+    expect(phoneName("/media/Music")).toBe("/media/Music")
   })
 })
 
