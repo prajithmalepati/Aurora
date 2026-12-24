@@ -1,6 +1,7 @@
 package app.aurora.mobile
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -53,25 +54,40 @@ object Phone {
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     }
 
-    /** The sky goes under the bars; the page is told what to leave free. The keyboard makes the page lower. */
+    /** The sky goes under the bars; the page is told what to leave free. The keyboard makes the page lower. A tablet
+     *  keeps the computer's layout, which knows of no bars: there the whole page stays clear of them. */
     private fun keepClear(activity: Activity, view: WebView) {
         @Suppress("DEPRECATION")
         activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val content = activity.findViewById<View>(android.R.id.content)
         val density = activity.resources.displayMetrics.density
+        // what shows beside a tablet's page, under the bars
+        content.setBackgroundColor(Color.rgb(5, 6, 9))
+        // the sizes are not known before the first layout, and change when the phone is turned
+        content.addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) v.post { v.requestApplyInsets() }
+        }
         ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
             val system = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            v.setPadding(0, 0, 0, keyboard)
+            // the same sizes as PHONE_QUERY in lib/phone.ts, of the room left between the bars
+            val tablet = (v.width - system.left - system.right) / density >= 960 &&
+                (v.height - system.top - system.bottom) / density > 500
+            if (tablet) v.setPadding(system.left, system.top, system.right, maxOf(system.bottom, keyboard))
+            else v.setPadding(0, 0, 0, keyboard)
+            val free = if (tablet) Insets.NONE else system
             bars = JSObject().apply {
-                put("top", system.top / density)
-                put("right", system.right / density)
-                put("bottom", if (keyboard > 0) 0f else system.bottom / density)
-                put("left", system.left / density)
+                put("top", free.top / density)
+                put("right", free.right / density)
+                put("bottom", if (keyboard > 0) 0f else free.bottom / density)
+                put("left", free.left / density)
                 put("keyboard", keyboard > 0)
             }
             AuroraPlugin.tell("bars", bars)
-            WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
+            val rest = WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+            if (tablet) rest.setInsets(WindowInsetsCompat.Type.systemBars(), Insets.NONE)
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.NONE)
+            rest.build()
         }
         content.requestApplyInsets()
     }

@@ -20,7 +20,8 @@ interface ImportState {
   progress: { done: number; total: number; current: string } | null
   result: ScanResult | null
   error: string | null
-  start: (request: ScanRequest, watch: boolean) => Promise<void>
+  /** One folder, or several read one after the other (a phone ticks them). */
+  start: (request: ScanRequest | ScanRequest[], watch: boolean) => Promise<void>
   stop: () => void
   /** Forgets the outcome of a finished import. */
   clear: () => void
@@ -71,10 +72,21 @@ async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
-    toast.success("Folder added to watch list")
+    toast.success("Folder added to watch list", { id: "watched" })
   } catch {
     toast.error("Failed to add folder to watch list")
   }
+}
+
+/** What two folders brought, as one. */
+function together(a: ScanResult, b: ScanResult): ScanResult {
+  const sum = { ...a } as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(b)) {
+    const had = sum[key]
+    if (typeof value === "number") sum[key] = ((had as number) ?? 0) + value
+    else if (Array.isArray(value)) sum[key] = [...((had as unknown[]) ?? []), ...value]
+  }
+  return sum as unknown as ScanResult
 }
 
 function announce(result: ScanResult) {
@@ -104,12 +116,14 @@ export const useImportStore = create<ImportState>((set, get) => ({
 
   start: async (request, watch) => {
     if (get().running) return
+    const requests = [request].flat()
     const controller = new AbortController()
     abort = controller
-    set({ running: true, folderPath: request.folder_path, progress: null, result: null, error: null })
+    set({ running: true, folderPath: requests[0].folder_path, progress: null, result: null, error: null })
     if (get().welcoming) get().closeDialog()
     let refreshed = Date.now()
-    try {
+    /** One folder, to its end. */
+    const read = async (request: ScanRequest): Promise<ScanResult> => {
       const token = getAuroraToken()
       const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
         method: "POST",
@@ -121,6 +135,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
         const err = await res.json().catch(() => ({ detail: "Unknown error" }))
         throw new Error(err.detail || res.statusText)
       }
+      let result: ScanResult | null = null
       for await (const event of events(res)) {
         if (event.type === "total") {
           set({ progress: { done: 0, total: event.total as number, current: "" } })
@@ -132,17 +147,26 @@ export const useImportStore = create<ImportState>((set, get) => ({
             showNewSongs()
           }
         } else if (event.type === "done") {
-          const result = event as unknown as ScanResult
-          set({ running: false, progress: null, result })
-          showNewSongs()
-          announce(result)
-          if (watch) await watchFolder(request)
+          result = event as unknown as ScanResult
         } else if (event.type === "error") {
           throw new Error(event.message as string)
         }
       }
       // A stream that ends without saying how it went
-      if (get().running) throw new Error("The scan was interrupted")
+      if (!result) throw new Error("The scan was interrupted")
+      return result
+    }
+    try {
+      let all: ScanResult | null = null
+      for (const one of requests) {
+        set({ folderPath: one.folder_path })
+        const result = await read(one)
+        all = all ? together(all, result) : result
+      }
+      set({ running: false, progress: null, result: all })
+      showNewSongs()
+      announce(all!)
+      if (watch) for (const one of requests) await watchFolder(one)
     } catch (err: unknown) {
       if (controller.signal.aborted) {
         set({ running: false, progress: null, error: "Scan cancelled." })

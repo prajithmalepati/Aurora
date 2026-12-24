@@ -4,7 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
 import android.os.Build
-import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -96,14 +96,44 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** Which rights there are to ask for before the phone's music can be listed. */
     @Command
-    fun musicDir(invoke: Invoke) {
+    fun musicAccess(invoke: Invoke) {
         val ret = JSObject()
-        ret.put("path", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath)
         // Android 13 split the right to read files; asking for one this version does not know is refused
         val ask = if (Build.VERSION.SDK_INT >= 33) listOf("audio", "notifications") else listOf("storage")
         ret.put("ask", JSArray().also { list -> ask.forEach { list.put(it) } })
         invoke.resolve(ret)
+    }
+
+    /** Android's own list of music, by folder: each with the number of songs that lie in it directly. */
+    @Command
+    fun musicFolders(invoke: Invoke) {
+        Thread {
+            // the kinds of file the server reads (SUPPORTED_EXTENSIONS)
+            val kinds = setOf("mp3", "flac", "m4a", "ogg", "opus", "wav", "wma", "aac", "aiff", "ape", "wv")
+            val songs = HashMap<String, Int>()
+            try {
+                activity.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media.DATA),
+                    // not ringtones, alarms or recordings
+                    "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, null,
+                )?.use { rows ->
+                    while (rows.moveToNext()) {
+                        val file = rows.getString(0) ?: continue
+                        if (file.substringAfterLast('.').lowercase() in kinds) songs.merge(file.substringBeforeLast('/'), 1, Int::plus)
+                    }
+                }
+                val folders = JSArray()
+                for ((path, count) in songs) folders.put(JSObject().apply {
+                    put("path", path)
+                    put("songs", count)
+                })
+                invoke.resolve(JSObject().apply { put("folders", folders) })
+            } catch (e: RuntimeException) {
+                invoke.reject(e.message)
+            }
+        }.start()
     }
 
     /** Run on the main thread once the player is there; the first call starts it, from a visible window. */

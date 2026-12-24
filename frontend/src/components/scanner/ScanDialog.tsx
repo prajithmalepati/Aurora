@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
+import { onAndroid } from "@/lib/android"
+import { outermost } from "@/lib/phoneFolders"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,6 +15,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useImportStore } from "@/stores/importStore"
 import { api, ApiError } from "@/lib/api"
+import { PhoneFolders } from "./PhoneFolders"
 import { PlaylistChoice } from "./PlaylistChoice"
 import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
 
@@ -20,6 +23,8 @@ const isTauri = "__TAURI_INTERNALS__" in window
 
 interface FormState {
   folderPath: string
+  /** on a phone, the ticked folders take the typed path's place */
+  ticked: string[]
   playlistName: string
   chosenPlaylists: PlaylistMode | null
   /** Folders under folderPath that directly hold songs; null while unknown. */
@@ -31,6 +36,7 @@ interface FormState {
 
 const INITIAL_STATE: FormState = {
   folderPath: "",
+  ticked: [],
   playlistName: "",
   chosenPlaylists: null,
   folders: null,
@@ -49,6 +55,13 @@ async function countSongFolders(folderPath: string): Promise<number | null | "no
   }
 }
 
+/** Of all the folders together; null when one of them cannot be counted. */
+async function countAll(paths: string[]): Promise<number | null | "no-folder"> {
+  const counts = await Promise.all(paths.map(countSongFolders))
+  if (counts.includes("no-folder")) return "no-folder"
+  return counts.every((n) => typeof n === "number") ? (counts as number[]).reduce((a, b) => a + b, 0) : null
+}
+
 /** Mounted once, beside the pages; open it with openDialog of the import store. */
 export function ScanDialog() {
   const [state, setState] = useState<FormState>(INITIAL_STATE)
@@ -63,7 +76,9 @@ export function ScanDialog() {
   const refetchSongs = useSongStore((s) => s.refetchSongs)
   const fetchPlaylists = usePlaylistStore((s) => s.fetchPlaylists)
 
-  const folderPath = state.folderPath.trim()
+  const typed = state.folderPath.trim()
+  const paths = useMemo(() => (onAndroid ? outermost(state.ticked) : typed ? [typed] : []), [state.ticked, typed])
+  const tick = useCallback((ticked: string[]) => setState((s) => ({ ...s, ticked, folders: null, error: null })), [])
   // a folder was chosen or dropped before the dialog opened
   const chosen = useImportStore((s) => s.chosen)
   const [taken, setTaken] = useState("")
@@ -75,10 +90,10 @@ export function ScanDialog() {
 
   // How many folders hold songs, asked once the path stops changing
   useEffect(() => {
-    if (!folderPath) return
+    if (!paths.length) return
     let stale = false
     const timer = window.setTimeout(async () => {
-      const folders = await countSongFolders(folderPath)
+      const folders = await countAll(paths)
       // a path still being typed is not yet wrong
       if (!stale) setState((s) => ({ ...s, folders: folders === "no-folder" ? null : folders }))
     }, 400)
@@ -86,24 +101,25 @@ export function ScanDialog() {
       stale = true
       window.clearTimeout(timer)
     }
-  }, [folderPath])
+  }, [paths])
   const mode = playlistMode(state.chosenPlaylists, state.folders)
 
   const handleScan = async () => {
-    if (!folderPath) {
+    if (!paths.length) {
       setState((s) => ({ ...s, error: "Folder path is required" }))
       return
     }
     setState((s) => ({ ...s, starting: true, error: null }))
     // Scan pressed before the count arrived: the preselection needs it
-    const folders = state.folders ?? (await countSongFolders(folderPath))
+    const folders = state.folders ?? (await countAll(paths))
     if (folders === "no-folder") {
       setState((s) => ({ ...s, starting: false, error: "There is no folder at that place." }))
       return
     }
     const playlists = playlistMode(state.chosenPlaylists, folders)
     setState((s) => ({ ...s, folders, chosenPlaylists: playlists, starting: false }))
-    void useImportStore.getState().start(scanRequest(state, playlists), state.watchFolder)
+    const requests = paths.map((folderPath) => scanRequest({ ...state, folderPath }, playlists))
+    void useImportStore.getState().start(requests, state.watchFolder)
   }
 
   const handleDone = () => {
@@ -147,42 +163,49 @@ export function ScanDialog() {
           onSubmit={(e) => {
             e.preventDefault()
             if (results) handleDone()
-            else if (folderPath && !loading) void handleScan()
+            else if (paths.length && !loading) void handleScan()
           }}
         >
         <div className="space-y-4 pt-4">
-          <div className="space-y-2">
-            <label htmlFor="scan-path" className="dlg-label">
-              Folder path <span className="text-[var(--danger)]">*</span>
-            </label>
-            <div className="flex gap-2">
-              <Input
-                id="scan-path"
-                autoFocus
-                type="text"
-                placeholder={musicFolderExample(navigator.platform)}
-                value={running ? scanning : state.folderPath}
-                onChange={(e) => setState((s) => ({ ...s, folderPath: e.target.value, folders: null, error: null }))}
-                disabled={loading}
-                className="flex-1"
-              />
-              {isTauri && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={handleBrowse}
-                  disabled={loading}
-                  className="shrink-0"
-                >
-                  Browse…
-                </Button>
-              )}
+          {onAndroid ? (
+            <div className="space-y-2">
+              <p className="dlg-label">Folders with music</p>
+              <PhoneFolders ticked={state.ticked} disabled={loading} onTick={tick} />
             </div>
-          </div>
+          ) : (
+            <div className="space-y-2">
+              <label htmlFor="scan-path" className="dlg-label">
+                Folder path <span className="text-[var(--danger)]">*</span>
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="scan-path"
+                  autoFocus
+                  type="text"
+                  placeholder={musicFolderExample(navigator.platform)}
+                  value={running ? scanning : state.folderPath}
+                  onChange={(e) => setState((s) => ({ ...s, folderPath: e.target.value, folders: null, error: null }))}
+                  disabled={loading}
+                  className="flex-1"
+                />
+                {isTauri && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={handleBrowse}
+                    disabled={loading}
+                    className="shrink-0"
+                  >
+                    Browse…
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
 
           <PlaylistChoice
             mode={mode}
-            folders={folderPath ? state.folders : null}
+            folders={paths.length ? state.folders : null}
             name={state.playlistName}
             disabled={loading}
             onMode={(chosenPlaylists) => setState((s) => ({ ...s, chosenPlaylists }))}
@@ -199,7 +222,7 @@ export function ScanDialog() {
               className="w-3.5 h-3.5 rounded border-[var(--hair)] accent-[var(--night-lit)]"
             />
             <span className="text-[13px] text-[var(--text-2)]">
-              Auto-watch this folder for new music
+              {paths.length > 1 ? "Auto-watch these folders for new music" : "Auto-watch this folder for new music"}
             </span>
           </label>
 
@@ -314,7 +337,7 @@ export function ScanDialog() {
               </Button>
               <Button
                 type="submit"
-                disabled={!folderPath || loading}
+                disabled={!paths.length || loading}
                 variant="primary"
               >
                 {loading ? "Adding…" : "Add"}
