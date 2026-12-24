@@ -26,6 +26,8 @@ public class W {
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUI g);
   [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] public static extern bool Contrast(int action, int size, ref HC hc, int flags);
   public static string Text(IntPtr h) { var s = new StringBuilder(512); SendMessage(h, 0x0D, (IntPtr)512, s); return s.ToString(); }
+  [DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr Send(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static bool Ticked(IntPtr h) { return Send(h, 0xF0, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1; }
   public static string Class(IntPtr h) { var s = new StringBuilder(128); GetClassName(h, s, 128); return s.ToString(); }
   public static List<IntPtr> Tops(string title) {
     var all = new List<IntPtr>();
@@ -99,6 +101,13 @@ function Run($exe, $argList) {
   $p = Start-Process $exe -ArgumentList $argList -PassThru
   if ($p.WaitForExit(120000)) { Write-Host "  '$argList' exit code $($p.ExitCode)"; $p.ExitCode } else { Check $false "'$argList' ended by itself"; $p.Kill(); -1 }
 }
+# the last page: its line, and whether "Shortcut on the desktop" is ticked
+function CheckDone($h, $label, $line, $ticked) {
+  $all = [W]::Children($h) | ForEach-Object { $_; [W]::Children($_) }
+  Check ([bool]($all | Where-Object { [W]::Text($_) -match $line })) "$label : the last page says '$line'"
+  $box = $all | Where-Object { [W]::Text($_) -eq 'Shortcut on the desktop' } | Select-Object -First 1
+  Check ($box -and ([W]::Ticked($box) -eq $ticked)) "$label : shortcut box ticked: $ticked"
+}
 function CheckInstalled($label) {
   Check (Test-Path "$local\Aurora.exe") "$label : Aurora.exe is there"
   Check (!(Test-Path "$local\app.exe")) "$label : no app.exe"
@@ -129,6 +138,7 @@ Key $h ' '; Shot '02-folder' $h
 foreach ($i in 1..6) { if ((Focused $h) -match "'Install'") { break }; Key $h '{TAB}' }
 Key $h '{ENTER}'; Shot '03-working' (Window)
 $h = Page 'Open Aurora' 120; Shot '04-done' $h; Names $h; Tabs $h 3
+CheckDone $h 'fresh' 'choose your music folder' $true
 foreach ($i in 1..4) { if ((Focused $h) -match 'Open Aurora') { break }; Key $h '{TAB}' }
 Key $h '{ENTER}'
 Check (Gone 20) 'Enter on the last page leaves'
@@ -149,9 +159,10 @@ foreach ($case in @('2.2.0', 'Install again'), @('2.0.0', 'Update'), @('9.0.0', 
 Set-ItemProperty $uninstKey DisplayVersion '2.2.0'
 Remove-Item $desktop
 Start-Process $New; $h = Page 'Install again'; Key $h '{ENTER}'
-$h = Page 'Open Aurora' 120; Key $h '{ESC}'; Check (Gone 15) 'Escape leaves the last page'
+$h = Page 'Open Aurora' 120; CheckDone $h 'install again, shortcut removed' 'as you left it' $false
+Key $h '{ESC}'; Check (Gone 15) 'Escape leaves the last page'
 State 'after install again, then Escape'
-Check ((Target $desktop) -eq "$local\Aurora.exe") 'Escape on the last page still makes the ticked shortcut'
+Check (!(Test-Path $desktop)) 'install again: a removed desktop shortcut stays removed'
 CheckInstalled 'install again'
 StopAll
 
@@ -204,12 +215,25 @@ Start-Process $New
 $h = Page 'Update'; Key $h '{ENTER}'
 $q = Question; if ($q) { Key $q '{ENTER}' }
 $h = Page 'Open Aurora' 120; Shot '12-updated' $h
+CheckDone $h 'update by hand, shortcut there' 'as you left it' $true
 $b = [W]::GetDlgItem($h, 2); [W]::PostMessage($b, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Check (Gone 15) 'Close leaves'
 State 'after'; CheckInstalled '2.1.0 updated by hand'
 Check ((Get-ItemProperty $uninstKey).DisplayVersion -eq '2.2.0') 'by hand: registry says 2.2.0'
 Check ((Target $desktop) -eq "$local\Aurora.exe") 'by hand: desktop shortcut points at Aurora.exe'
 Check ((Target $pin) -eq "$local\Aurora.exe") 'by hand: taskbar pin points at Aurora.exe'
 Check (Test-Path "$library\library.db") 'by hand: library stays'
+StopAll; Run "$local\uninstall.exe" '/S' | Out-Null; Start-Sleep 5
+
+Write-Host '==== 5b. 2.1.0 whose desktop shortcut was removed, this one over it by hand'
+Run $Old '/S' | Out-Null
+Remove-Item $desktop
+Start-Process $New; $h = Page 'Update'; Key $h '{ENTER}'
+$h = Page 'Open Aurora' 120; Shot '12b-updated-no-shortcut' $h
+CheckDone $h 'update by hand, shortcut removed' 'as you left it' $false
+$b = [W]::GetDlgItem($h, 1); [W]::PostMessage($b, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Gone 15 | Out-Null
+Start-Sleep 3
+CheckInstalled 'update by hand, shortcut removed'
+Check (!(Test-Path $desktop)) 'update by hand: a removed desktop shortcut stays removed'
 StopAll; Run "$local\uninstall.exe" '/S' | Out-Null; Start-Sleep 5
 
 Write-Host '==== 6. and 7. the in-app update from 2.1.0: passive and silent'
@@ -253,6 +277,7 @@ foreach ($i in 1..4) { if ((Focused $h) -match 'Choose the folder') { break }; K
 Key $h ' '; Key $h '^a'; Key $h $own; Shot '13b-own-folder' $h; Key $h '{ENTER}'
 $h = Page 'Open Aurora' 120; Key $h '{ESC}'; Gone 15 | Out-Null
 Check ((Test-Path "$own\Aurora.exe") -and (Target $menu) -eq "$own\Aurora.exe") "own folder: installed there ($(Target $menu))"
+Check ((Target $desktop) -eq "$own\Aurora.exe") 'first install: Escape on the last page still makes the ticked shortcut'
 StopAll; Run "$own\uninstall.exe" '/S' | Out-Null; Start-Sleep 5
 Check (!(Test-Path "$own\Aurora.exe")) 'own folder: uninstalled'
 
