@@ -1349,6 +1349,17 @@ async function playOwnServer(page, fake, id, name) {
   const sought = await readState(page)
   check("own-server: seeking goes on from there", sought.isPlaying && sought.seek > 11, `seek ${sought.seek.toFixed(1)}`)
 
+  const middle = songs.find((s) => s.title === "Server song 2")
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+  fake.cutNext(3000)
+  await playQueue(page, [middle, short])
+  // the third that came is fifteen seconds of it
+  const through = await sample(page, 32_000)
+  const last = through.at(-1)
+  check("own-server: after a short loss of the network the song goes on", last.songId === middle.id && last.isPlaying && last.seek > 20, JSON.stringify(last))
+  check("own-server: from where it was, not from its start", through.every((s, i) => !i || s.seek >= through[i - 1].seek - 1), `longest stand ${longestFreeze(through)} ms`)
+  check("own-server: without a word", (await page.getByText(`Cannot reach "${name}"`).count()) === 0 && (await page.getByText("Failed to load").count()) === 0)
+
   await page.evaluate(() => window.__auroraTest.player.getState().stop())
   await fake.gone()
   await playQueue(page, [long, short, long])

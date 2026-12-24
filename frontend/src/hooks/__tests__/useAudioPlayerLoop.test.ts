@@ -427,6 +427,89 @@ describe("songs of the user's server", () => {
     expect(t.player().currentSong!.id).toBe(1)
   })
 
+  /** The network goes while the song at `address(1)` is at about its 20th second. */
+  async function breakOff(settings: object = {}) {
+    const t = await start([], settings)
+    t.player().playSong(three()[0], three())
+    await t.run(20)
+    const cut = () => engines().findLast((e) => e.source?.url === address(1))!.emit("loaderror", { code: 2, name: "x", message: "" })
+    return { ...t, cut, asked: () => sent().filter((url) => url === address(1)).length }
+  }
+
+  it("that breaks off is asked for once more from the same second, without a word", async () => {
+    const t = await breakOff()
+    t.cut()
+    await t.run(2)
+    expect(t.asked()).toBe(1)
+    await t.run(5)
+    expect(t.asked()).toBe(2)
+    expect(t.sounding()).toEqual([engines()[1]])
+    expect(t.sounding()[0].position()).toBeGreaterThan(19)
+    expect(t.sounding()[0].position()).toBeLessThan(24)
+    expect(t.player().currentSong!.id).toBe(1)
+    expect(t.said()).toEqual([])
+    // the same listen goes on, it is not a second one
+    await t.run(15)
+    expect(t.listens()).toHaveLength(1)
+  })
+
+  it("names the server only when that fails too", async () => {
+    const t = await breakOff()
+    h.dead.add(address(1))
+    t.cut()
+    await t.run(10)
+    expect(t.asked()).toBe(2)
+    expect(t.said()).toEqual(['Cannot reach "Attic"'])
+    expect(t.player().currentSong!.id).toBe(2)
+  })
+
+  it("is not asked for over and over when it breaks off at the same place", async () => {
+    const t = await breakOff()
+    t.cut()
+    await t.run(6)
+    t.cut()
+    await t.run(10)
+    expect(t.asked()).toBe(2)
+    expect(t.player().currentSong!.id).toBe(2)
+  })
+
+  it("has another quiet try when it has played on well past the first", async () => {
+    const t = await breakOff()
+    t.cut()
+    await t.run(20)
+    t.cut()
+    await t.run(6)
+    expect(t.asked()).toBe(3)
+    expect(t.said()).toEqual([])
+    expect(t.player().currentSong!.id).toBe(1)
+  })
+
+  it("stays paused when pause is pressed during the wait, and goes on from there on Play", async () => {
+    const t = await breakOff()
+    t.cut()
+    await t.run(1)
+    t.player().togglePlay()
+    await t.run(30)
+    expect(t.asked()).toBe(1)
+    expect(t.sounding()).toEqual([])
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.asked()).toBe(2)
+    expect(t.sounding()[0].position()).toBeGreaterThan(19)
+    expect(t.player().currentSong!.id).toBe(1)
+  })
+
+  it("is let go when Next is pressed during the wait", async () => {
+    const t = await breakOff()
+    t.cut()
+    await t.run(1)
+    t.player().next()
+    await t.run(10)
+    expect(t.asked()).toBe(1)
+    expect(t.player().currentSong!.id).toBe(2)
+    expect(t.sounding()).toHaveLength(1)
+  })
+
   it("say what to do when the sign-in no longer works", async () => {
     const t = await start([1], {}, answering("wrong_credentials"))
     t.player().playSong(three()[0], three())

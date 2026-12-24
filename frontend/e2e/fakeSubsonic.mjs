@@ -8,7 +8,7 @@ import { join } from "node:path"
 const COVER = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGO4Y6z3HwAFNgJQeW2b1QAAAABJRU5ErkJggg==", "base64")
 
 export async function fakeSubsonic({ audioDir, user = "demo", password = "right horse" }) {
-  const state = { password, files: ["len_20s.flac", "len_45s.flac", "tone.mp3"] }
+  const state = { password, files: ["len_20s.flac", "len_45s.flac", "tone.mp3"], cut: 0 }
   const songs = () => state.files.map((file, i) => ({
     id: `s${i + 1}`, title: `Server song ${i + 1}`, artist: "Server Artist", album: "Server Album",
     duration: file === "len_20s.flac" ? 20 : file === "len_45s.flac" ? 45 : 5,
@@ -31,7 +31,14 @@ export async function fakeSubsonic({ audioDir, user = "demo", password = "right 
       "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": to - from + 1,
       ...(range ? { "Content-Range": `bytes ${from}-${to}/${bytes.length}` } : {}),
     })
-    res.end(bytes.subarray(from, to + 1))
+    if (!state.cut) return res.end(bytes.subarray(from, to + 1))
+    // the network goes with a third of it sent, and comes back a little later
+    const down = state.cut
+    state.cut = 0
+    res.write(bytes.subarray(from, from + Math.floor((to - from) / 3)), () => setTimeout(async () => {
+      await gone()
+      setTimeout(() => listen(port), down)
+    }, 500))
   }
 
   const server = createServer((req, res) => {
@@ -57,6 +64,7 @@ export async function fakeSubsonic({ audioDir, user = "demo", password = "right 
   })
 
   const listen = (port) => new Promise((done) => server.listen(port, "127.0.0.1", done))
+  const gone = () => new Promise((done) => { server.close(done); server.closeAllConnections() })
   await listen(0)
   const { port } = server.address()
 
@@ -65,8 +73,10 @@ export async function fakeSubsonic({ audioDir, user = "demo", password = "right 
     user,
     add: (file) => state.files.push(file),
     changePassword: (next) => { state.password = next },
+    /** The next audio breaks off a third of the way, and nothing answers for `downMs`. */
+    cutNext: (downMs) => { state.cut = downMs },
     /** Nothing answers at the address until `back`. */
-    gone: () => new Promise((done) => { server.close(done); server.closeAllConnections() }),
+    gone,
     back: () => listen(port),
   }
 }
