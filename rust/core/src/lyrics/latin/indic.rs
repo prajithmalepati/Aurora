@@ -135,6 +135,27 @@ fn tamil(units: &[Unit], i: usize) -> Option<&'static str> {
     })
 }
 
+/// The consonant as it is typed by those who sing along.
+fn sound(units: &[Unit], i: usize, block: u32) -> &'static str {
+    let unit = &units[i];
+    // the four southern languages write their dentals "th" and "dh", which keeps them apart from "t" and "d"
+    let written = match unit.at {
+        0x24 if block >= TAMIL => "th",
+        0x26 if block >= TAMIL => "dh",
+        _ => unit.onset,
+    };
+    if block == TAMIL {
+        tamil(units, i).unwrap_or(written)
+    } else {
+        written
+    }
+}
+
+/// "cch", "tth", "ddh": a doubled sound of two letters repeats only its first.
+fn doubles(first: &str, second: &str) -> bool {
+    first.len() > 1 && second.starts_with(first)
+}
+
 fn word(chars: &[char]) -> String {
     let block = chars[0] as u32 & !0x7f;
     let mut units = units(chars, block);
@@ -143,13 +164,18 @@ fn word(chars: &[char]) -> String {
     for i in 0..units.len() {
         let unit = &units[i];
         let next = units.get(i + 1);
-        let mut onset = unit.onset;
-        if block == TAMIL {
-            onset = tamil(&units, i).unwrap_or(onset);
+        let mut onset = sound(&units, i, block);
+        let held = i.checked_sub(1).filter(|&j| units[j].vowel.is_none()).map(|j| sound(&units, j, block));
+        // च्छ is "cch"
+        if onset == "chh" && (unit.doubled || held == Some("ch")) {
+            onset = "ch";
         }
         // ங்க and ஞ்ச are one nasal: "nga" is not said "ngga"
         if unit.vowel.is_none() && next.is_some_and(|n| matches!((onset, n.at), ("ng", 0x15..=0x18) | ("ny", 0x1a..=0x1d))) {
             onset = "n";
+        }
+        if unit.vowel.is_none() && next.is_some_and(|_| doubles(onset, sound(&units, i + 1, block))) {
+            onset = &onset[..1];
         }
         if unit.doubled {
             out.push_str(&onset[..onset.len().min(1)]);

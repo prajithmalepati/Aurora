@@ -153,6 +153,19 @@ mod tests {
     }
 
     #[test]
+    fn southern_dentals_are_th_and_dh() {
+        assert_eq!(read(&["ఇది కొత్త పుస్తకం", "వచ్చి పెద్ద సంగీతం"]), ["idhi kottha pusthakam", "vacchi peddha sangeetham"]);
+        assert_eq!(read(&["வந்தான் முத்து தமிழ்"]), ["vandhaan mutthu thamizh"]);
+        assert_eq!(read(&["ಇದು ಹೊಸ ಪುಸ್ತಕ ಸಂತೋಷ"]), ["idhu hosa pusthaka santhosha"]);
+        assert_eq!(read(&["ഇത് പുതിയ പുസ്തകം അച്ഛൻ"]), ["ith puthiya pusthakam acchan"]);
+    }
+
+    #[test]
+    fn a_doubled_sound_repeats_its_first_letter() {
+        assert_eq!(read(&["तुम अच्छा दिल बुद्ध मक्खन"]), ["tum accha dil buddh makkhan"]);
+    }
+
+    #[test]
     fn other_alphabets() {
         assert_eq!(read(&["Добрый вечер, объясни мне"]), ["Dobryy vecher, obyasni mne"]);
         assert_eq!(read(&["Καλημέρα"]), ["Kalimera"]);
