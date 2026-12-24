@@ -137,11 +137,8 @@ function Title({ song }: { song: Song }) {
 const LIGHT = [["full", "Full"], ["calm", "Calm"], ["off", "Off"]] as const
 
 /** Chosen with the pointer, the switch keeps no focus: Space goes on playing and pausing. */
-const keepNoFocus = (click: { detail: number }) => {
-  // the arrow keys make a click too, which counts none
-  if (click.detail) setTimeout(() => {
-    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
-  })
+const keysOnly = ({ target }: { target: HTMLElement }) => {
+  if (!target.matches(":focus-visible")) target.blur()
 }
 
 /** The light show of Settings > Look, where it can be judged. */
@@ -150,7 +147,7 @@ function LightSwitch() {
   const setLightShow = useSettingsStore((s) => s.setLightShow)
   const queueOpen = usePanelStore((s) => s.open === "queue")
   return (
-    <div className="night-light" data-beside={queueOpen || undefined} onClick={keepNoFocus}>
+    <div className="night-light" data-beside={queueOpen || undefined} onFocus={keysOnly}>
       <span aria-hidden="true">Light show</span>
       <Choice name="light-show-here" label="Light show" value={lightShow} options={LIGHT} onChange={setLightShow} />
     </div>
