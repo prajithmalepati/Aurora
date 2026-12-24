@@ -7,7 +7,7 @@ beforeAll(() => {
   vi.stubGlobal("window", globalThis)
 })
 
-const server = { id: 1, kind: "navidrome", name: "Home", base_url: "http://nas", username: "demo", added_at: "", last_sync_at: null, last_error: null, song_count: 2, present_count: 2, look_every: null, held_back: 0, syncing: false, sign_in_again: false }
+const server = { id: 1, kind: "navidrome", name: "Home", base_url: "http://nas", second_url: null as string | null, username: "demo", added_at: "", last_sync_at: null, last_error: null, song_count: 2, present_count: 2, look_every: null, held_back: 0, syncing: false, sign_in_again: false }
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 const calls: { url: string; method: string }[] = []
 
@@ -57,6 +57,21 @@ describe("footprint and remove", () => {
     await useServerStore.getState().remove(1)
     expect(useServerStore.getState().servers).toHaveLength(0)
     expect(calls).toContainEqual({ url: "/servers/1?confirm=true", method: "DELETE" })
+  })
+})
+
+describe("a second address", () => {
+  it("is kept once the server has said yes, and what went wrong is told", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    useServerStore.setState({ servers: [server] })
+    const second = () => useServerStore.getState().servers[0].second_url
+    fetching(() => answer(400, { detail: "Another server answers at this address", code: "bad_address" }))
+    expect((await useServerStore.getState().setSecondAddress(1, "https://a.test"))?.message).toBe("Another server answers at this address")
+    expect(second()).toBeNull()
+    fetching(() => answer(200, { data: { ...server, second_url: "https://b.test" } }))
+    expect(await useServerStore.getState().setSecondAddress(1, "https://b.test/")).toBeNull()
+    expect(second()).toBe("https://b.test")
+    expect(calls).toContainEqual({ url: "/servers/1/second-address", method: "PUT" })
   })
 })
 

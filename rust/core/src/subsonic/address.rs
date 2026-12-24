@@ -37,12 +37,12 @@ impl Address {
         self.0.host_str().map(str::to_string)
     }
 
-    /// `<address>/rest/<name>`, without a query.
-    pub(super) fn endpoint(&self, name: &str) -> Url {
+    /// `<address>/<parts>`, without a query.
+    pub(crate) fn endpoint(&self, parts: &[&str]) -> Url {
         let mut url = self.0.clone();
         // http(s) addresses always have path segments.
         if let Ok(mut path) = url.path_segments_mut() {
-            path.pop_if_empty().extend(["rest", name]);
+            path.pop_if_empty().extend(parts);
         }
         url
     }

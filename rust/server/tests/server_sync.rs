@@ -6,6 +6,7 @@ mod cut;
 use std::time::{Duration, Instant};
 
 use aurora_core::db::servers::{self, Gone};
+use aurora_core::music::Music;
 use aurora_core::rusqlite::Connection;
 use aurora_core::subsonic::{Client, Credential, Error};
 use aurora_server::server_sync::{Claim, Failure, Outcome, run};
@@ -41,7 +42,7 @@ async fn at(server: &MockServer, offset: usize, answer: ResponseTemplate) {
 struct Fixture {
     server: MockServer,
     db: Mutex<Connection>,
-    client: Client,
+    client: Music,
     id: i64,
 }
 
@@ -50,7 +51,7 @@ async fn fixture() -> Fixture {
     let conn = aurora_core::db::open_memory().unwrap();
     let id = servers::insert(&conn, "subsonic", "S", &server.uri(), "demo").unwrap();
     let cred = Credential::Password { username: "demo".into(), password: "pw-SECRET-77".into() };
-    let client = Client::new(&server.uri(), cred).unwrap();
+    let client = Client::new(&server.uri(), cred).unwrap().into();
     Fixture { server, db: Mutex::new(conn), client, id }
 }
 
@@ -305,7 +306,7 @@ async fn a_connection_cut_in_mid_pass_marks_nothing_missing() {
     for sized in [true, false] {
         let address = cut::cutting("200 OK", first.to_string(), "{\"subsonic-response\": {\"status\": \"ok\"", sized).await;
         let cred = Credential::Password { username: "demo".into(), password: "pw-SECRET-77".into() };
-        let client = Client::new(&address, cred).unwrap();
+        let client = Client::new(&address, cred).unwrap().into();
         let out = run(&f.db, &client, f.id, Gone::HoldBack, |_| {}, std::future::pending()).await;
         assert!(matches!(out, Err(Failure::Remote(_))), "{out:?}");
         assert_eq!((f.count(MISSING).await, f.count(SONGS).await), (0, 5));

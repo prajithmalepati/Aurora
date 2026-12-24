@@ -257,10 +257,12 @@ export interface Addon {
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
 export interface Server {
   id: number
-  /** what it says it is: "navidrome", "gonic", "subsonic" */
+  /** what it says it is: "navidrome", "gonic", "subsonic", "jellyfin" */
   kind: string
   name: string
   base_url: string
+  /** asked when nobody answers at the first */
+  second_url: string | null
   /** empty when it was added with an API key */
   username: string
   added_at: string

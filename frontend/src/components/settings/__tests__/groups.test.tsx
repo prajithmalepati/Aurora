@@ -55,6 +55,7 @@ describe("the groups of Settings", () => {
     ])
     const { findSettings } = await import("../setting")
     expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
+    expect(findSettings(server, "jellyfin", () => "Connections")).toHaveLength(1)
   })
 
   it("find the sleep timer, which is in the queue panel", async () => {

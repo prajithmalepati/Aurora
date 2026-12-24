@@ -6,7 +6,7 @@ vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
 vi.stubGlobal("window", globalThis)
 
 const server: Server = {
-  id: 1, kind: "webdav", name: "Cloud", base_url: "https://dav.example.test", username: "demo", added_at: "", last_sync_at: "2026-01-01T00:00:00Z",
+  id: 1, kind: "webdav", name: "Cloud", base_url: "https://dav.example.test", second_url: null, username: "demo", added_at: "", last_sync_at: "2026-01-01T00:00:00Z",
   last_error: null, song_count: 950, present_count: 900, look_every: null, held_back: 0, syncing: false, sign_in_again: false,
 }
 
@@ -29,6 +29,16 @@ describe("a server's row", () => {
     const { text } = await drawn({})
     expect(text).not.toContain("kept them")
     expect(text).toContain("|Look now|")
+  })
+
+  it("offers a second address for a music server, not for cloud storage", async () => {
+    expect((await drawn({})).text).not.toContain("econd address")
+    expect((await drawn({ kind: "navidrome" })).text).toContain("|Second address|")
+    const { text } = await drawn({ kind: "jellyfin", second_url: "https://music.example.test" })
+    expect(text).toContain("Jellyfin · 950 songs")
+    expect(text).toContain("|Change second address|")
+    expect(text).toContain("|https://music.example.test|")
+    expect((await drawn({ kind: "jellyfin", sign_in_again: true })).text).not.toContain("econd address")
   })
 
   it("shows how often it is looked at, every hour if nothing was chosen", async () => {
