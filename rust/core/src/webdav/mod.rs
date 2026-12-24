@@ -123,7 +123,7 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 }
 
 /// What a status that is not the awaited one says.
-fn refusal(status: u16) -> Error {
+pub fn refusal(status: u16) -> Error {
     match status {
         401 => Error::Auth("Wrong user name or password"),
         404 | 410 => Error::NotFound,
@@ -244,6 +244,34 @@ impl Client {
         Err(Error::Unreachable("it redirects too many times"))
     }
 
+    /// A file, or its `range`, following redirects on the typed host.
+    pub async fn get(&self, path: &str, range: Option<&str>) -> Result<Got, Error> {
+        let base = Url::parse(self.base_url()).map_err(|_| Error::BadAddress("That is not a web address"))?;
+        let mut url = self.url_of(path, false)?;
+        let mut left = false;
+        for _ in 0..=MAX_REDIRECTS {
+            let mut req = self.audio.get(url.clone());
+            if !left {
+                req = req.basic_auth(&self.username, Some(&self.password));
+            }
+            if let Some(r) = range {
+                req = req.header(header::RANGE, r);
+            }
+            let resp = req.send().await.map_err(|e| transport(&e))?;
+            if !resp.status().is_redirection() {
+                return Ok(Got::Answer(resp));
+            }
+            let next = url.join(location(&resp)?).map_err(|_| Error::NotWebdav("it sent an unreadable redirect"))?;
+            match hop(&base, &next, left)? {
+                Hop::Signed => {}
+                Hop::Anonymous => left = true,
+                Hop::Elsewhere => return Ok(Got::Elsewhere(next)),
+            }
+            url = next;
+        }
+        Err(Error::Unreachable("it redirects too many times"))
+    }
+
     /// Sign in: the folder typed has to be there and readable.
     pub async fn connect(&self) -> Result<Vec<Entry>, Error> {
         self.list("").await.map_err(|e| match e {
@@ -252,6 +280,39 @@ impl Client {
             other => other,
         })
     }
+}
+
+/// Where a redirect of a file leads.
+#[derive(Debug, PartialEq, Eq)]
+enum Hop {
+    /// The typed origin: the login goes along.
+    Signed,
+    /// The typed host on another port or with https: asked without the login.
+    Anonymous,
+    /// Another host, which the add-on address rules have to pass.
+    Elsewhere,
+}
+
+/// Once a chain has left the typed origin, the login stays behind.
+fn hop(base: &Url, next: &Url, left: bool) -> Result<Hop, Error> {
+    if next.origin() == base.origin() {
+        Ok(if left { Hop::Anonymous } else { Hop::Signed })
+    } else if next.host_str() != base.host_str() {
+        Ok(Hop::Elsewhere)
+    } else if next.scheme() == "https" || next.scheme() == base.scheme() {
+        Ok(Hop::Anonymous)
+    } else {
+        Err(Error::Unreachable("it sends the file on without https"))
+    }
+}
+
+/// The answer to a file request. No `Debug`: a passed-on address often holds a
+/// signature.
+pub enum Got {
+    Answer(reqwest::Response),
+    /// Passed on to another host. The caller fetches it under its own address
+    /// rules, without the login.
+    Elsewhere(Url),
 }
 
 /// An answer that may ask to be asked again later; `Some(None)` names no wait.
@@ -270,4 +331,25 @@ fn location(resp: &reqwest::Response) -> Result<&str, Error> {
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .ok_or(Error::NotWebdav("it sent an unreadable redirect"))
+}
+
+#[cfg(test)]
+mod hop_tests {
+    use super::*;
+
+    fn at(base: &str, next: &str, left: bool) -> Result<Hop, Error> {
+        hop(&Url::parse(base).unwrap(), &Url::parse(next).unwrap(), left)
+    }
+
+    #[test]
+    fn the_login_goes_only_to_the_typed_origin() {
+        let base = "https://dav.example.test/x/";
+        assert_eq!(at(base, "https://dav.example.test/y", false), Ok(Hop::Signed));
+        assert_eq!(at(base, "https://dav.example.test/y", true), Ok(Hop::Anonymous));
+        assert_eq!(at(base, "https://dav.example.test:8443/y", false), Ok(Hop::Anonymous));
+        assert_eq!(at(base, "https://cdn.example.test/y", false), Ok(Hop::Elsewhere));
+        assert!(at(base, "http://dav.example.test/y", false).is_err(), "never down to http");
+        assert_eq!(at("http://nas:5005/", "https://nas:5006/y", false), Ok(Hop::Anonymous));
+        assert_eq!(at("http://nas:5005/", "http://nas:8080/y", false), Ok(Hop::Anonymous));
+    }
 }
