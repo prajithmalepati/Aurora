@@ -132,6 +132,15 @@ describe("taking one song out of the queue", () => {
     expect(s.getState().queueIndex).toBe(1)
   })
 
+  it("keeps the place of the song that plays when a queue holds a song twice", async () => {
+    const s = await store()
+    s.getState().playSong(b, [a, b, a, c])
+    s.getState().removeFromQueue(2)
+    undos[0].undo()
+    expect(ids(s.getState().queue)).toEqual([1, 2, 1, 3])
+    expect(s.getState().queueIndex).toBe(1)
+  })
+
   it("leaves a queue that came after alone", async () => {
     const s = await store()
     s.getState().playSong(a, [a, b, c])

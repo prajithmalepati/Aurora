@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
-import { putBack } from "@/lib/putBack"
+import { placeBack, putBack } from "@/lib/putBack"
 import { toast } from "@/lib/toast"
 
 const MAX_HISTORY = 100
@@ -597,11 +597,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         const now = get()
         // another queue has come since: the song was not taken from that one
         if (now.queueSeq !== queueSeq) return
-        const back = putBack(now.queue, queue, index)
+        const place = placeBack(now.queue, queue, index)
         const at = originalQueue.findIndex((s) => s.id === removed.id)
         set({
-          queue: back,
-          queueIndex: back.indexOf(removed) <= now.queueIndex ? now.queueIndex + 1 : now.queueIndex,
+          queue: putBack(now.queue, queue, index),
+          queueIndex: place <= now.queueIndex ? now.queueIndex + 1 : now.queueIndex,
           originalQueue: isShuffled && at >= 0 ? putBack(now.originalQueue, originalQueue, at) : now.originalQueue,
         })
         saveQueueToStorage(get)
