@@ -6,24 +6,29 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string) => invoke(cmd) })
 import { waitForSidecar } from "@/lib/sidecarEvents"
 import { leaveBoot } from "@/lib/leaveBoot"
 
-type W = Window & { __AURORA_BASE_URL__?: string; __TAURI_INTERNALS__?: unknown }
-const w = window as W
+type W = { __AURORA_BASE_URL__?: string; __TAURI_INTERNALS__?: unknown }
 
 afterEach(() => {
-  delete w.__TAURI_INTERNALS__
-  delete w.__AURORA_BASE_URL__
+  vi.unstubAllGlobals()
   invoke.mockReset()
   vi.useRealTimers()
 })
 
 describe("waitForSidecar", () => {
+  const shell = () => {
+    const w: W = { __TAURI_INTERNALS__: {} }
+    vi.stubGlobal("window", w)
+    return w
+  }
+
   it("ends at once outside the desktop app", async () => {
+    vi.stubGlobal("window", {})
     await waitForSidecar()
     expect(invoke).not.toHaveBeenCalled()
   })
 
   it("holds back until the shell names a port", async () => {
-    w.__TAURI_INTERNALS__ = {}
+    const w = shell()
     invoke.mockResolvedValueOnce(0).mockResolvedValueOnce(0).mockResolvedValue(4321)
     let ended = false
     const wait = waitForSidecar(1).then(() => (ended = true))
@@ -34,7 +39,7 @@ describe("waitForSidecar", () => {
   })
 
   it("does not hang in a shell without the command", async () => {
-    w.__TAURI_INTERNALS__ = {}
+    const w = shell()
     invoke.mockRejectedValue(new Error("unknown command"))
     await waitForSidecar(1)
     expect(w.__AURORA_BASE_URL__).toBeUndefined()
@@ -47,11 +52,13 @@ describe("leaveBoot", () => {
     getState: () => ({ loading: false }),
     subscribe: (l: typeof listener) => ((listener = l), () => {}),
   }
-  const shown = () => document.getElementById("boot") !== null
+  const remove = vi.fn()
 
   beforeEach(() => {
+    remove.mockReset()
     vi.useFakeTimers()
-    document.body.innerHTML = '<div id="boot"></div>'
+    vi.stubGlobal("document", { getElementById: () => ({ remove }) })
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => setTimeout(f, 16))
   })
 
   it("stays until the first songs are answered", () => {
@@ -59,15 +66,15 @@ describe("leaveBoot", () => {
     listener({ loading: false })
     listener({ loading: true })
     vi.advanceTimersByTime(100)
-    expect(shown()).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
     listener({ loading: false })
     vi.advanceTimersByTime(100)
-    expect(shown()).toBe(false)
+    expect(remove).toHaveBeenCalledTimes(1)
   })
 
   it("never stays for good", () => {
     leaveBoot(songs, 1000)
     vi.advanceTimersByTime(1100)
-    expect(shown()).toBe(false)
+    expect(remove).toHaveBeenCalledTimes(1)
   })
 })

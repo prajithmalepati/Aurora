@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
-  sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
+  sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
 import { fakeWebdav } from "./fakeWebdav.mjs"

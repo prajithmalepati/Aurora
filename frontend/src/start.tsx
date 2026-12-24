@@ -8,7 +8,7 @@ import { stage } from '@/night/appStage'
 import { installAssistant } from '@/lib/assistant'
 import { leaveBoot } from '@/lib/leaveBoot'
 
-/** The app itself. Loaded by main.tsx once the server answers. */
+/** Shows the app. Called by main.tsx once the server answers. */
 export function start(): void {
   // Dev-only handle for the browser playback checks in frontend/e2e/.
   if (import.meta.env.DEV) {
@@ -26,5 +26,7 @@ export function start(): void {
       <App />
     </StrictMode>,
   )
-  leaveBoot(useSongStore)
+  // only the desktop app has a wait to cover
+  if ('__TAURI_INTERNALS__' in window) leaveBoot(useSongStore)
+  else document.getElementById('boot')?.remove()
 }
