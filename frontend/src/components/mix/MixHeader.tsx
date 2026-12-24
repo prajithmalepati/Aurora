@@ -99,6 +99,8 @@ interface MixHeaderProps {
   onShuffle: () => void
   onSave: () => void
   onWrite: () => void
+  /** a smart playlist is being chosen */
+  making?: boolean
 }
 
 export function MixHeader(props: MixHeaderProps) {
@@ -125,6 +127,8 @@ export function MixHeader(props: MixHeaderProps) {
           <span>Write a query</span>
         </button>
       </div>
+
+      {props.making && <p className="mix-row mix-making">Choose what belongs in it, then press Save mix</p>}
 
       <div className="mix-row mix-mid">
         <div className="mix-say">

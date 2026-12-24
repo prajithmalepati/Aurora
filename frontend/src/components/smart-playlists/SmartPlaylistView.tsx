@@ -194,6 +194,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
             {!loading && !error && `${songs.length} ${songs.length === 1 ? "song" : "songs"}`}
             {definition && !loading && !error && " · "}
             {definition && (words ?? <code className="font-mono text-[13px]">{definition.query}</code>)}
+            {definition && " · Updates by itself"}
           </>
         }
         onPlay={!loading && !error && playable.length > 0 ? handlePlay : undefined}

@@ -11,7 +11,7 @@ type View =
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"
-import { showCovers } from "@/mix/showCovers"
+import { chooseSmartPlaylist, showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
@@ -57,6 +57,20 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
+
+  const newSmartPlaylist = (
+    <button
+      onClick={() => {
+        chooseSmartPlaylist()
+        onViewChange({ kind: "filter" })
+      }}
+      className="btn-quiet btn-icon !h-7 !w-7"
+      aria-label="New smart playlist"
+      title="New smart playlist"
+    >
+      <Plus className="h-4 w-4" />
+    </button>
+  )
 
   const handleTagClick = (tagName: string) => {
     const term = `"${tagName}"`
@@ -212,14 +226,17 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           </div>
 
           {smartListReady && smartPlaylists.length === 0 && (
-            <SectionHead label="Smart playlists" count={0} className="px-6">
+            <SectionHead label="Smart playlists" title={SMART_PLAYLISTS} count={0} className="px-6">
               <StarterSmartPlaylistsButton compact />
+              {newSmartPlaylist}
             </SectionHead>
           )}
 
           {smartPlaylists.length > 0 && (
             <div>
-              <SectionHead label="Smart playlists" count={smartPlaylists.length} className="px-6" />
+              <SectionHead label="Smart playlists" title={SMART_PLAYLISTS} count={smartPlaylists.length} className="px-6">
+                {newSmartPlaylist}
+              </SectionHead>
               <div className="px-3 pb-1">
                 <div className="space-y-0.5">
                   {smartPlaylists.map((sp) => (
@@ -301,15 +318,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   )
 }
 
-function SectionHead({ label, count, className, children }: {
+const SMART_PLAYLISTS = "Fill themselves by a rule, such as added this month"
+
+function SectionHead({ label, title, count, className, children }: {
   label: string
+  /** said over the name */
+  title?: string
   count?: number
   className?: string
   children?: React.ReactNode
 }) {
   return (
     <div className={`flex h-8 flex-none items-center gap-2 ${className ?? ""}`}>
-      <span className="text-[13px] font-semibold text-[var(--text-2)]">{label}</span>
+      <span title={title} className="text-[13px] font-semibold text-[var(--text-2)]">{label}</span>
       {count !== undefined && <span className="text-[13px] tabular-nums text-[var(--text-3)]">{count}</span>}
       {children && <span className="-mr-3 ml-auto flex">{children}</span>}
     </div>

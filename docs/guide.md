@@ -35,6 +35,16 @@ played:>5 AND NOT "gym"
 
 A saved query is a smart playlist. It is worked out again every time you open it.
 
+## Smart playlists
+
+A smart playlist fills itself by a rule, so you never add songs to it by hand. Press **+** beside **Smart playlists** in the side bar, choose what belongs in it, then press **Save mix**.
+
+| Rule | What it holds |
+|---|---|
+| `added:<1m` | what you added in the last month |
+| `played:0` | songs you have never played |
+| `genre:jazz AND year:1990..1999` | jazz from the 1990s |
+
 ## What counts as a play
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
