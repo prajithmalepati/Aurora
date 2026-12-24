@@ -21,8 +21,8 @@ pub struct AppState {
     pub addon_state: Arc<routes::addons::AddonState>,
     /// Background file watcher handle — endpoints signal reconfiguration.
     pub watcher_handle: Option<background_watcher::WatcherHandle>,
-    /// Sidecar auth token. When `Some`, all `/api/*` except `/api/health`
-    /// and `OPTIONS` require a matching `X-Aurora-Token` header or `?token=`
+    /// Sidecar auth token. When `Some`, all `/api/*` except `OPTIONS` and a bare
+    /// `/api/health` require a matching `X-Aurora-Token` header or `?token=`
     /// query parameter. When `None`, auth is fully disabled (web-dev mode).
     pub aurora_token: Option<String>,
 }
@@ -65,9 +65,27 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+/// The token a request brings: the `X-Aurora-Token` header first, then the
+/// `?token=` query parameter.
+fn provided_token(headers: &axum::http::HeaderMap, uri: &axum::http::Uri) -> Option<String> {
+    if let Some(token) = headers.get("X-Aurora-Token").and_then(|v| v.to_str().ok()) {
+        return Some(token.to_string());
+    }
+    url::form_urlencoded::parse(uri.query()?.as_bytes())
+        .find(|(k, _)| k == "token")
+        .map(|(_, v)| v.into_owned())
+}
+
+/// Whether the request may read what only the app may: it brings the token, or
+/// none is configured.
+pub(crate) fn has_token(state: &AppState, headers: &axum::http::HeaderMap, uri: &axum::http::Uri) -> bool {
+    state.aurora_token.as_deref().is_none_or(|expected| {
+        provided_token(headers, uri).is_some_and(|t| constant_time_eq(&t, expected))
+    })
+}
+
 /// Token-auth middleware.  Reads the configured token from AppState.
 /// Exempts `/api/health` (all methods) and `OPTIONS` (CORS preflight).
-/// Token source: `X-Aurora-Token` header first, then `?token=` query param.
 /// Returns 401 "Unauthorized" when token is missing or mismatched.
 async fn token_auth_middleware(
     State(state): State<Arc<AppState>>,
@@ -83,7 +101,8 @@ async fn token_auth_middleware(
     let path = request.uri().path();
     let method = request.method();
 
-    // Exempt /api/health (all methods) — Tauri health gate polls pre-token
+    // /api/health answers anyone, the shell's health gate included; the handler
+    // says more than "ok" only to a request with the token
     if path == "/api/health" {
         return next.run(request).await;
     }
@@ -93,26 +112,8 @@ async fn token_auth_middleware(
         return next.run(request).await;
     }
 
-    // Token source: header first, then query param
-    let token_from_header = request
-        .headers()
-        .get("X-Aurora-Token")
-        .and_then(|v| v.to_str().ok());
-
-    let token_from_query = if token_from_header.is_none() {
-        request.uri().query().and_then(|q| {
-            url::form_urlencoded::parse(q.as_bytes())
-                .find(|(k, _)| k == "token")
-                .map(|(_, v)| v.into_owned())
-        })
-    } else {
-        None
-    };
-
-    let provided = token_from_header.or(token_from_query.as_deref());
-
-    match provided {
-        Some(t) if constant_time_eq(t, expected) => next.run(request).await,
+    match provided_token(request.headers(), request.uri()) {
+        Some(t) if constant_time_eq(&t, expected) => next.run(request).await,
         _ => axum::response::Response::builder()
             .status(axum::http::StatusCode::UNAUTHORIZED)
             .body(axum::body::Body::from("Unauthorized"))

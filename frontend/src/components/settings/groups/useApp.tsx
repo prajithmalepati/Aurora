@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { resetWelcome } from "@/components/welcome/WelcomeOverlay"
-import { getBaseUrl } from "@/lib/api"
+import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { checkForUpdates } from "@/lib/updater"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -36,7 +36,7 @@ function useFacts() {
   const [health, setHealth] = useState<Health | false | null>(null)
   useEffect(() => {
     void import("@tauri-apps/api/app").then((m) => m.getVersion()).then(setVersion, () => setVersion(String(import.meta.env.VITE_APP_VERSION || "dev")))
-    void fetch(`${getBaseUrl()}/api/health`).then((r) => (r.ok ? r.json() : Promise.reject(new Error()))).then(setHealth, () => setHealth(false))
+    void api.get<Health>("/health").then(setHealth, () => setHealth(false))
   }, [])
   return { version, health }
 }
