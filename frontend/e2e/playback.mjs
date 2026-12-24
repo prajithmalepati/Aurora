@@ -1637,7 +1637,9 @@ async function usability({ page, lib }) {
   // an album's page, opened from a song: its songs in track order, and Escape or Alt+Left leave it
   for (const key of ["Escape", "Alt+ArrowLeft"]) {
     await page.getByRole("button", { name: "All Songs", exact: true }).click()
-    await page.locator(".song-row", { hasText: "Tone len_20s" }).click({ button: "right" })
+    // only the rows near the view are drawn: the search brings the one that is wanted
+    await page.locator(".view-search input").fill("len_20s")
+    await page.locator(".song-row", { hasText: "len_20s" }).click({ button: "right" })
     await page.getByRole("menuitem", { name: "Go to album" }).click()
     await page.locator(".album-page .song-row").first().waitFor()
     if (key === "Escape") {
