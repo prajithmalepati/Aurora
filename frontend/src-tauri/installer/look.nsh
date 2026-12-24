@@ -14,9 +14,6 @@
 !define A_TEXT_BGR 0x00F7F5F5
 !define A_SOFT_BGR 0x00DACFCF
 !define A_LIT_BGR 0x00C4E89A
-; CreateFont's quality: ClearType for the controls, grey smoothing for what is drawn into a picture
-!define A_CLEARTYPE 5
-!define A_SMOOTH 4
 
 Var A_Dpi
 Var A_HighContrast
@@ -53,10 +50,11 @@ Var A_Space
   System::Call 'user32::SetWindowPos(p ${HWND}, p 0, i $R1, i $R2, i $R3, i $R4, i 0x14)'
 !macroend
 
-!macro A_Font OUT SIZE WEIGHT QUALITY
+; quality 5, ClearType: smooth where Windows' own smoothing setting is off, too
+!macro A_Font OUT SIZE WEIGHT
   !insertmacro A_Px ${SIZE} $R1
   IntOp $R1 0 - $R1
-  System::Call 'gdi32::CreateFontW(i $R1, i 0, i 0, i 0, i ${WEIGHT}, i 0, i 0, i 0, i 1, i 0, i 0, i ${QUALITY}, i 0, w "Segoe UI") p.s'
+  System::Call 'gdi32::CreateFontW(i $R1, i 0, i 0, i 0, i ${WEIGHT}, i 0, i 0, i 0, i 1, i 0, i 0, i 5, i 0, w "Segoe UI") p.s'
   Pop ${OUT}
 !macroend
 
@@ -113,11 +111,11 @@ Function ${UN}AuroraGuiInit
   ${If} $A_Dpi < 96
     StrCpy $A_Dpi 96
   ${EndIf}
-  !insertmacro A_Font $A_Font 13 400 ${A_CLEARTYPE}
-  !insertmacro A_Font $A_ButtonFont 14 600 ${A_SMOOTH}
-  !insertmacro A_Font $A_BigFont 48 600 ${A_SMOOTH}
-  !insertmacro A_Font $A_MidFont 28 600 ${A_SMOOTH}
-  !insertmacro A_Font $A_SubFont 17 400 ${A_SMOOTH}
+  !insertmacro A_Font $A_Font 13 400
+  !insertmacro A_Font $A_ButtonFont 14 600
+  !insertmacro A_Font $A_BigFont 48 600
+  !insertmacro A_Font $A_MidFont 28 600
+  !insertmacro A_Font $A_SubFont 17 400
 
   ; the window: 720x450 inside its frame, in the middle of the work area
   System::Call '*(i, i, i, i) p.r1'
@@ -216,7 +214,8 @@ Function ${UN}AuroraHeading
   System::Call 'user32::ReleaseDC(p 0, p r1)'
   System::Call 'gdi32::SelectObject(p r2, p r3) p.r4'
   System::Call 'gdiplus::GdipCreateFromHDC(p r2, *p .r5)'
-  System::Call 'gdiplus::GdipSetInterpolationMode(p r5, i 7)'
+  ; high quality bilinear: bicubic overshoots in the near black of the floor and leaves white specks
+  System::Call 'gdiplus::GdipSetInterpolationMode(p r5, i 6)'
   System::Call 'gdiplus::GdipDrawImageRectI(p r5, p $A_Scene, i 0, i 0, i $R5, i $R6)'
   System::Call 'gdiplus::GdipDeleteGraphics(p r5)'
   System::Call 'gdi32::SetBkMode(p r2, i 1)'
