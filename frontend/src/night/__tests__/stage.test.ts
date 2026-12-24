@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Song } from "@/types"
 import { Stage, useStage, type StageScene } from "../stage"
-import type { Chrome, SceneCover, SceneFrame, SceneSong, TargetBox } from "../scene"
+import type { Chrome, Held, SceneCover, SceneFrame, SceneSong, TargetBox } from "../scene"
 
 const song = (id: number, album = `al${id}`) =>
   ({ id, title: `T${id}`, artist: "A", album, album_art_path: `${album}.jpg`, source: "local", duration: 100 }) as Song
@@ -15,6 +15,7 @@ function world() {
     levels: [] as number[],
     lifts: [] as boolean[],
     ground: [] as string[],
+    held: [] as (Held | null)[],
   }
   const scene: StageScene = {
     gpu: true,
@@ -36,6 +37,9 @@ function world() {
     setTitleTop: () => {},
     turnShelf: () => {},
     setAside: () => {},
+    setHeld: (held) => void calls.held.push(held),
+    // a place every 100 px, the current song at 0
+    placeAt: (x) => Math.round(x / 100),
     setMode: () => {},
     setReducedMotion: () => {},
     setViewport: () => {},
@@ -53,7 +57,7 @@ const element = (x: number) =>
 
 const settle = () => new Promise((resolve) => setTimeout(resolve))
 
-beforeEach(() => useStage.setState({ lifted: false, flat: false }))
+beforeEach(() => useStage.setState({ lifted: false, flat: false, held: null }))
 
 describe("Stage", () => {
   it("hands the scene the queue's covers and songs", () => {
@@ -222,5 +226,87 @@ describe("Stage", () => {
     const held = w.calls.covers.at(-1)!
     expect(held).toHaveLength(600)
     expect(held.slice(0, 10).map((c) => c.id)).toContain("album:A\u0000al401")
+  })
+
+  describe("a cover of the queue in the hand", () => {
+    const songs = [1, 2, 3, 4, 5].map((id) => song(id))
+    /** the song page with song 2 playing, its covers 100 px apart */
+    const open = () => {
+      const w = world()
+      w.stage.attach(w.scene)
+      w.stage.setQueue(songs, 1)
+      const queue = songs.map((_, index) => ({ index, away: Math.abs(index - 1), x: (index - 1) * 100, y: 50, size: 80, alpha: 1 }))
+      w.stage.emit({ queue } as unknown as SceneFrame)
+      w.calls.songs.length = 0
+      return w
+    }
+    const shown = (w: ReturnType<typeof open>) => {
+      const [queue, index] = w.calls.songs.at(-1)!
+      return [queue.map((s) => s.id), index]
+    }
+
+    it("shows the queue as it would be, and tells the way only when it is let go", () => {
+      const w = open()
+      expect(w.stage.take(2, 110, 60)).toBe(true)
+      expect(w.calls.held.at(-1)).toEqual({ index: 2, place: 1, x: 100, y: 50, size: 80 })
+      w.stage.carry(290, 40)
+      expect(shown(w)).toEqual([[1, 2, 4, 5, 3], 1])
+      // the pointer holds it where it took it
+      expect(w.calls.held.at(-1)).toEqual({ index: 4, place: 3, x: 280, y: 30, size: 80 })
+      const said = w.calls.songs.length
+      w.stage.carry(300, 40)
+      expect(w.calls.songs).toHaveLength(said)
+      expect(w.stage.letGo()).toEqual({ from: 2, to: 4 })
+      expect(w.calls.held.at(-1)).toBeNull()
+      expect(useStage.getState().held).toBeNull()
+      expect(w.stage.letGo()).toBeNull()
+    })
+
+    it("puts it back, also when the song page closes", () => {
+      const w = open()
+      for (const back of [() => w.stage.putBack(), () => w.stage.lift(false)]) {
+        w.stage.take(0, -100, 50)
+        w.stage.carry(200, 50)
+        expect(shown(w)).toEqual([[2, 3, 1, 4, 5], 0])
+        back()
+        expect(shown(w)).toEqual([[1, 2, 3, 4, 5], 1])
+        expect(w.calls.held.at(-1)).toBeNull()
+        expect(w.stage.letGo()).toBeNull()
+      }
+    })
+
+    it("does not take the current song, nor a second cover", () => {
+      const w = open()
+      expect(w.stage.take(1, 0, 50)).toBe(false)
+      expect(w.stage.take(2, 100, 50)).toBe(true)
+      expect(w.stage.take(3, 200, 50)).toBe(false)
+    })
+
+    it("works its place out anew when another song starts", () => {
+      const w = open()
+      w.stage.take(4, 300, 50)
+      w.stage.carry(100, 50)
+      expect(shown(w)).toEqual([[1, 2, 5, 3, 4], 1])
+      w.stage.setQueue(songs, 2)
+      // still right after the song that plays, which is another one now
+      expect(shown(w)).toEqual([[1, 2, 3, 5, 4], 2])
+      expect(w.calls.held.at(-1)).toMatchObject({ index: 3, place: 1, x: 100 })
+      expect(w.stage.letGo()).toEqual({ from: 4, to: 3 })
+    })
+
+    it("follows its song when the queue changes, and lets go of one that starts or is gone", () => {
+      const w = open()
+      w.stage.take(3, 200, 50)
+      w.stage.setQueue(songs.slice(1), 0)
+      expect(useStage.getState().held).toEqual({ from: 2, to: 2 })
+      w.stage.setQueue(songs.slice(1), 2)
+      expect(useStage.getState().held).toBeNull()
+      expect(w.calls.held.at(-1)).toBeNull()
+      expect(shown(w)).toEqual([[2, 3, 4, 5], 2])
+      w.stage.setQueue(songs, 1)
+      w.stage.take(3, 200, 50)
+      w.stage.setQueue([songs[0], songs[1]], 1)
+      expect(w.stage.letGo()).toBeNull()
+    })
   })
 })

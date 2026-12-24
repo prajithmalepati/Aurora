@@ -3,10 +3,12 @@
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
+import { moveCover, pressCover } from "@/components/player/carryCover"
 import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { Choice } from "@/components/settings/controls"
 import "@/components/settings/settings.css"
 import { stage } from "@/night/appStage"
+import { indexAfter, standingPlaces } from "@/night/carry"
 import { Cover } from "@/night/Cover"
 import type { SceneFrame } from "@/night/scene"
 import { useTop } from "@/night/useTop"
@@ -20,34 +22,36 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
 
-/** queue places around the current one that the scene can stand up */
-const BEHIND = 2
-const AHEAD = 5
-
 /** Move each button to where the scene drew its cover. Styles only: this runs with every frame. The current cover
  *  has its button only where it has to be shown as a plain picture. */
 function place(buttons: Map<number, HTMLButtonElement>, frame: SceneFrame, current: number, flat: boolean) {
+  const { held } = useStage.getState()
   for (const [index, button] of buttons) {
-    // a short queue on repeat stands a song more than once: the button goes on the nearest
-    const spot = frame.queue.filter((q) => q.index === index).sort((a, b) => a.away - b.away)[0]
+    // with a cover in the hand the scene has the queue as it would be
+    const at = held ? indexAfter(index, held) : index
+    // a short queue on repeat stands a song more than once: the button goes on the one in the hand, or the nearest
+    const spot = frame.queue.filter((q) => q.index === at).sort((a, b) => (b.up ?? 0) - (a.up ?? 0) || a.away - b.away)[0]
     const hidden = !spot || spot.alpha < 0.5 || (index === current && !flat)
     if (button.hidden !== hidden) button.hidden = hidden
     if (hidden || !spot) continue
-    button.style.zIndex = String(10 - Math.round(spot.away))
-    const at = `translate(${(spot.x - spot.size / 2).toFixed(1)}px, ${(spot.y - spot.size / 2).toFixed(1)}px)`
-    if (button.style.transform === at) continue
-    button.style.transform = at
+    button.style.zIndex = String((spot.up ?? 0) > 0.4 ? 20 : 10 - Math.round(spot.away))
+    const seen = spot.alpha > 0.995 ? "" : spot.alpha.toFixed(2)
+    if (button.style.opacity !== seen) button.style.opacity = seen
+    const box = `translate(${(spot.x - spot.size / 2).toFixed(1)}px, ${(spot.y - spot.size / 2).toFixed(1)}px)`
+    if (button.style.transform === box) continue
+    button.style.transform = box
     button.style.width = button.style.height = `${spot.size}px`
   }
 }
 
-/** The covers of the queue, each a button that plays it. */
+/** The covers of the queue, each a button that plays it, and that can be carried to another place. */
 function QueueCovers({ flat }: { flat: boolean }) {
   const queue = usePlayerStore((s) => s.queue)
   const index = usePlayerStore((s) => s.queueIndex)
   // repeat-all: the queue has no ends, so neither do the standing covers
   const loop = usePlayerStore((s) => s.repeatMode === "all" && s.queue.length > 1)
   const jumpTo = usePlayerStore((s) => s.jumpTo)
+  const held = useStage((s) => s.held)
   const buttons = useRef(new Map<number, HTMLButtonElement>())
   const frame = useRef<SceneFrame | null>(null)
 
@@ -62,18 +66,13 @@ function QueueCovers({ flat }: { flat: boolean }) {
   // new buttons take their places without waiting for the scene to move
   useEffect(() => {
     if (frame.current) place(buttons.current, frame.current, index, flat)
-  }, [queue, index, flat, loop])
+  }, [queue, index, flat, loop, held])
 
-  // one button for each place in the queue, however often a short queue goes round
-  const places = new Set<number>()
-  for (let d = 0; d <= AHEAD; d++) {
-    for (const at of d && d <= BEHIND ? [index + d, index - d] : [index + d]) {
-      if (loop) places.add(((at % queue.length) + queue.length) % queue.length)
-      else if (at >= 0 && at < queue.length) places.add(at)
-    }
-  }
-  return [...places].sort((a, b) => a - b).map((at) => {
+  // one button for each song, however often a short queue goes round
+  const places = standingPlaces(queue.length, index, loop, held)
+  return [...places].sort(([a], [b]) => a - b).map(([at, away]) => {
     const song = queue[at]
+    const menu = menuProps(() => queueTarget(song, at, at === index))
     return (
       <button
         key={at}
@@ -83,11 +82,22 @@ function QueueCovers({ flat }: { flat: boolean }) {
         }}
         className="night-queued"
         hidden
+        data-cover-at={at}
         data-current={at === index || undefined}
+        data-held={held?.from === at || undefined}
         aria-hidden={at === index || undefined}
         tabIndex={at === index ? -1 : undefined}
         onClick={() => jumpTo(at)}
-        {...menuProps(() => queueTarget(song, at, at === index))}
+        {...menu}
+        onPointerDown={(e) => {
+          menu.onPointerDown(e)
+          pressCover(e, at)
+        }}
+        onKeyDown={(e) => {
+          menu.onKeyDown(e)
+          moveCover(e, at, away)
+        }}
+        aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
         aria-label={`Play ${song.title} by ${displayArtist(song)}`}
       >
         {flat && <Cover song={song} large />}

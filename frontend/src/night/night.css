@@ -450,6 +450,15 @@
 .night-queued[hidden] {
   display: none;
 }
+.night-queued:not([data-current]) {
+  touch-action: none;
+}
+.night-queued[data-held] {
+  cursor: grabbing;
+}
+.night-queued[data-held]:not([data-next]) > .night-caption {
+  opacity: 0;
+}
 .night-caption {
   position: absolute;
   left: 50%;
