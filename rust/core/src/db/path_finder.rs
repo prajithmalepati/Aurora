@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn twenty_thousand_songs_and_five_thousand_lines_in_under_a_second() {
+    fn twenty_thousand_songs_and_five_thousand_lines_stay_fast() {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::db::open_and_migrate(&dir.path().join("big.db")).unwrap();
         let path = |i: i64| match i % 20 {
@@ -243,6 +243,7 @@ mod tests {
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "20,000 songs, 5,000 lines: {took:?}");
         assert_eq!((matched, missing.len()), (5_000, 0));
-        assert!(took.as_secs_f64() < 1.0, "{took:?}");
+        // 0.7 to 0.9 s unoptimized on GitHub; a walk through the library for every line is far over this
+        assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }
 }
