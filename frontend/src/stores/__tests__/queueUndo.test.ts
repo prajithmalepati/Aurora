@@ -119,3 +119,32 @@ describe("clearing the queue", () => {
   })
 })
 
+describe("taking one song out of the queue", () => {
+  it("puts it back where it was", async () => {
+    const s = await store()
+    s.getState().playSong(b, [a, b, c, d])
+    s.getState().removeFromQueue(2)
+    s.getState().removeFromQueue(0)
+    expect(undos.map((u) => u.message)).toEqual(["Removed from the queue", "Removed from the queue"])
+    undos[0].undo()
+    undos[1].undo()
+    expect(ids(s.getState().queue)).toEqual([1, 2, 3, 4])
+    expect(s.getState().queueIndex).toBe(1)
+  })
+
+  it("leaves a queue that came after alone", async () => {
+    const s = await store()
+    s.getState().playSong(a, [a, b, c])
+    s.getState().removeFromQueue(2)
+    s.getState().playSong(x, [x, y])
+    undos[0].undo()
+    expect(ids(s.getState().queue)).toEqual([8, 9])
+  })
+
+  it("says nothing when the app takes out a deleted song", async () => {
+    const s = await store()
+    s.getState().playSong(a, [a, b])
+    s.getState().removeFromQueue(1, { quiet: true })
+    expect(undos).toEqual([])
+  })
+})

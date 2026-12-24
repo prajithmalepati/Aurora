@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
+import { putBack } from "@/lib/putBack"
 import { toast } from "@/lib/toast"
 
 const MAX_HISTORY = 100
@@ -179,7 +180,8 @@ interface PlayerState {
   playNext: (songs: Song | Song[]) => void
   addToQueue: (songs: Song | Song[]) => void
   reorderQueue: (fromIndex: number, toIndex: number) => void
-  removeFromQueue: (index: number) => void
+  /** `quiet` where the app takes the song out, so there is nothing to undo. */
+  removeFromQueue: (index: number, options?: { quiet?: boolean }) => void
   clearQueue: () => void
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => void
   restoreQueueFromServer: () => Promise<void>
@@ -558,7 +560,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     saveQueueToStorage(get)
   },
 
-  removeFromQueue: (index) => {
+  removeFromQueue: (index, { quiet = false } = {}) => {
     const { queue, queueIndex, currentSong, isShuffled, originalQueue } = get()
     if (index < 0 || index >= queue.length) return
     if (index === queueIndex && currentSong) {
@@ -589,15 +591,32 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const newOrig = isShuffled ? removeOneById(originalQueue, removed.id) : originalQueue
       set({ queue: newQueue, queueIndex: newIndex, originalQueue: newOrig })
       saveQueueToStorage(get)
+      if (quiet) return
+      const { queueSeq } = get()
+      toast.undo("Removed from the queue", () => {
+        const now = get()
+        // another queue has come since: the song was not taken from that one
+        if (now.queueSeq !== queueSeq) return
+        const back = putBack(now.queue, queue, index)
+        const at = originalQueue.findIndex((s) => s.id === removed.id)
+        set({
+          queue: back,
+          queueIndex: back.indexOf(removed) <= now.queueIndex ? now.queueIndex + 1 : now.queueIndex,
+          originalQueue: isShuffled && at >= 0 ? putBack(now.originalQueue, originalQueue, at) : now.originalQueue,
+        })
+        saveQueueToStorage(get)
+      })
     }
   },
 
   clearQueue: () => {
+    const old = keptQueue(get())
     set({ queueSeq: get().queueSeq + 1 })
     const current = get().currentSong
     if (current) {
-      set({ queue: [current], queueIndex: 0 })
+      set({ queue: [current], queueIndex: 0, queueByHand: [] })
       saveQueueToStorage(get)
+      if (old.queue.length > 1) toast.undo("Queue cleared", () => bringBack(old))
     } else {
       get().stop()
     }
