@@ -11,5 +11,9 @@ rust-version = "1.100"
 opus-pure = "0.2.6"
 thiserror = "2"
 
+[features]
+test-utils = []
+
 [dev-dependencies]
+aurora_opus = { path = ".", features = ["test-utils"] }
 tempfile = "3"

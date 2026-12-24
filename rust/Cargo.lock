@@ -138,6 +138,7 @@ dependencies = [
 name = "aurora_opus"
 version = "0.1.0"
 dependencies = [
+ "aurora_opus",
  "opus-pure",
  "tempfile",
  "thiserror 2.0.21",

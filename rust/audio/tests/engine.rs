@@ -136,6 +136,21 @@ fn opus_seek_lands_within_50ms_measured_from_decoded_audio() {
     assert_eq!(h.ends("a", 0.2), 0, "no second End");
 }
 
+/// The page positions say one second, and hours of packets follow.
+#[test]
+fn opus_that_says_it_is_over_ends_once() {
+    let file = std::fs::read(fixture("tone.opus")).unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("over.opus");
+    std::fs::write(&path, aurora_opus::testing::silent_pages(&file, 1500, |_| 48_312)).unwrap();
+    let h = harness(FAST);
+    let secs = h.engine.load("a", &path).unwrap();
+    assert!((secs - 1.0).abs() < 0.01, "{secs}");
+    h.engine.play("a");
+    assert!(h.wait(10.0, is_end("a")).is_some(), "no End");
+    assert_eq!(h.ends("a", 0.2), 0, "no second End");
+}
+
 #[test]
 fn opus_seek_during_playback_lands_in_decoded_audio() {
     let h = harness(5.0);

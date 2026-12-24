@@ -1,6 +1,7 @@
 //! Files made by ffmpeg from tones, checked against what ffmpeg's libopus reads
 //! from them. Needs ffmpeg.
 
+use aurora_opus::testing::{page_len, sign, silent_pages};
 use aurora_opus::{Error, OpusFile, RATE, is_opus};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -164,40 +165,12 @@ fn a_seek_gives_what_reading_through_gives_there() {
         file.seek(frame).unwrap();
         let got = rest(&mut file);
         let db = closeness(&got, &whole[frame as usize * 2..], 2);
-        assert!(db > 30.0, "at {frame}: {db} dB");
+        // a decoder started in the middle only comes near (RFC 7845 §4.6); a
+        // place wrong by a single sample would give about 21 dB
+        assert!(db > 24.0, "at {frame}: {db} dB");
     }
     file.seek(10_000_000).unwrap();
     assert!(file.next_block().is_none());
-}
-
-/// Ogg's page checksum.
-fn crc(page: &[u8]) -> u32 {
-    page.iter().fold(0u32, |mut c, &b| {
-        c ^= u32::from(b) << 24;
-        for _ in 0..8 {
-            c = if c & 0x8000_0000 != 0 {
-                (c << 1) ^ 0x04c1_1db7
-            } else {
-                c << 1
-            };
-        }
-        c
-    })
-}
-
-fn page_len(bytes: &[u8]) -> usize {
-    let segments = usize::from(bytes[26]);
-    27 + segments
-        + bytes[27..27 + segments]
-            .iter()
-            .map(|&s| usize::from(s))
-            .sum::<usize>()
-}
-
-fn sign(page: &mut [u8]) {
-    page[22..26].fill(0);
-    let sum = crc(page).to_le_bytes();
-    page[22..26].copy_from_slice(&sum);
 }
 
 /// The file with its OpusHead changed and the first page's checksum made to fit.
@@ -324,26 +297,33 @@ fn garbled_packets_end_and_do_not_grow() {
 fn a_file_claiming_more_than_twelve_hours_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = encode(dir.path(), "s.opus", STEREO, "stereo", 48000, 0.2);
-    let mut bytes = std::fs::read(path).unwrap();
-    let headers = page_len(&bytes) + page_len(&bytes[page_len(&bytes)..]);
-    let serial: [u8; 4] = bytes[14..18].try_into().unwrap();
-    bytes.truncate(headers);
-    // 120 ms in two bytes: six empty frames of 20 ms
-    let packet = [0xfbu8, 0x06];
-    for page in 0..1500u32 {
-        let mut out = b"OggS\0\0".to_vec();
-        out.extend((u64::from(page + 1) * 255 * 5760).to_le_bytes());
-        out.extend(serial);
-        out.extend((page + 2).to_le_bytes());
-        out.extend([0; 4]);
-        out.push(255);
-        out.extend([packet.len() as u8; 255]);
-        out.extend(packet.repeat(255));
-        sign(&mut out);
-        bytes.extend(out);
-    }
+    let header = std::fs::read(path).unwrap();
     let long = dir.path().join("long.opus");
-    std::fs::write(&long, bytes).unwrap();
+    std::fs::write(
+        &long,
+        silent_pages(&header, 1500, |p| u64::from(p + 1) * 255 * 5760),
+    )
+    .unwrap();
     let refused = OpusFile::open(&long).unwrap().count_frames();
     assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+}
+
+/// The page positions say one second, and hours of packets follow.
+#[test]
+fn audio_ends_where_the_page_positions_say_whatever_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = encode(dir.path(), "s.opus", STEREO, "stereo", 48000, 0.2);
+    let header = std::fs::read(&path).unwrap();
+    let over = dir.path().join("over.opus");
+    std::fs::write(&over, silent_pages(&header, 1500, |_| 48_312)).unwrap();
+    let want = 48_312 - u64::from(u16::from_le_bytes(header[38..40].try_into().unwrap()));
+    assert_eq!(frames(&over), want);
+    let mut file = OpusFile::open(&over).unwrap();
+    let (mut calls, mut got) = (0, 0);
+    while let Some(block) = file.next_block() {
+        calls += 1;
+        got += block.len() as u64 / 2;
+    }
+    // one packet a call: nine of 120 ms reach the end of the first second
+    assert_eq!((got, calls), (want, 9));
 }

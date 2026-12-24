@@ -4,6 +4,9 @@
 //! page cuts off are gone, and the header's output gain is applied. Damaged
 //! pages and packets are passed over.
 
+#[cfg(feature = "test-utils")]
+pub mod testing;
+
 use opus_pure::{ChannelLayout, OggOpusReader, OggPacket, OpusDecoder, OpusHead, OpusMSDecoder};
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -165,7 +168,11 @@ impl OpusFile {
     /// A stream cut out of a longer one does not start counting at zero.
     fn first_granule(&mut self) -> Result<u64, Error> {
         let (mut granule, mut samples) = (None, 0);
-        while self.read() {
+        // one page ends no more than 255 packets
+        for _ in 0..256 {
+            if !self.read() {
+                break;
+            }
             if *granule.get_or_insert(self.packet.page_granule) != self.packet.page_granule {
                 break;
             }
@@ -202,7 +209,8 @@ impl OpusFile {
     }
 
     /// The next packet's place in the stream: its first sample, and the one
-    /// after its last that is to be heard.
+    /// after its last that is to be heard. None at the end of the file, and as
+    /// soon as the page positions say the audio is over, whatever follows.
     fn next_span(&mut self) -> Option<(u64, u64)> {
         loop {
             if self.at >= MAX_FRAMES || !self.read() {
@@ -215,12 +223,15 @@ impl OpusFile {
             self.at += samples as u64;
             let limit = u64::try_from(self.packet.page_granule)
                 .map_or(u64::MAX, |g| g.saturating_sub(self.origin));
+            if limit <= start {
+                return None;
+            }
             return Some((start, self.at.min(limit)));
         }
     }
 
-    /// Frames of audio from start to end, found by reading the whole file
-    /// without decoding it.
+    /// Frames of audio from start to end, found by reading the file without
+    /// decoding it: no further than its end, its size, or twelve hours.
     pub fn count_frames(mut self) -> Result<u64, Error> {
         let mut end = 0;
         while let Some((_, last)) = self.next_span() {
@@ -235,32 +246,34 @@ impl OpusFile {
         }
     }
 
-    /// The next stretch of audio, interleaved. None at the end.
+    /// What the next packet adds, interleaved: empty when none of it is to be
+    /// heard. None at the end. One packet is decoded a call at most, so that a
+    /// caller can stop at any time.
     pub fn next_block(&mut self) -> Option<&[f32]> {
-        loop {
-            let (start, end) = self.next_span()?;
-            if self.at + PRE_ROLL <= self.from {
-                continue;
+        let (start, end) = loop {
+            let span = self.next_span()?;
+            // still before the pre-roll of a seek: only passed over
+            if self.at + PRE_ROLL > self.from {
+                break span;
             }
-            let Ok(decoded) = self.decoder.decode(&self.packet.data, &mut self.pcm) else {
-                continue;
-            };
-            let first = self.from.max(start);
-            let end = end.min(start + decoded as u64);
-            if first >= end {
-                continue;
-            }
+        };
+        self.block.clear();
+        let Ok(decoded) = self.decoder.decode(&self.packet.data, &mut self.pcm) else {
+            return Some(&self.block);
+        };
+        let first = self.from.max(start);
+        let end = end.min(start + decoded as u64);
+        if first < end {
             let channels = self.sources.len();
             let frames = (first - start) as usize..(end - start) as usize;
-            self.block.clear();
             for frame in
                 self.pcm[frames.start * channels..frames.end * channels].chunks_exact(channels)
             {
                 self.block
                     .extend(self.sources.iter().map(|s| s.map_or(0.0, |i| frame[i])));
             }
-            return Some(&self.block);
         }
+        Some(&self.block)
     }
 
     /// Make the next block start at `frame`.

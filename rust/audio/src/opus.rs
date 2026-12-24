@@ -30,7 +30,8 @@ impl Iterator for OpusSource {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        if self.at == self.block.len() {
+        // a packet may have nothing to be heard
+        while self.at == self.block.len() {
             let next = self.file.next_block()?;
             self.block.clear();
             self.block.extend_from_slice(next);
