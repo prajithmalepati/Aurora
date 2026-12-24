@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from "react"
+import { useState, useRef, useCallback, useEffect, useMemo } from "react"
 import { GripVertical, RotateCcw, Columns3 } from "lucide-react"
 import {
   DndContext,
@@ -139,11 +139,11 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
   )
 
   // Build ordered toggleable list: start from canonical set, order by config.order
-  const orderedIds = (() => {
+  const orderedIds = useMemo(() => {
     const inOrder = config.order.filter((id) => TOGGLEABLE_COLUMN_IDS.includes(id as ColumnId)) as ColumnId[]
     const missing = TOGGLEABLE_COLUMN_IDS.filter((id) => !inOrder.includes(id))
     return [...inOrder, ...missing]
-  })()
+  }, [config.order])
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -164,7 +164,7 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
       ) as ColumnId[]
       setOrder(columnContext, fullOrder)
     },
-    [orderedIds, config.order, columnContext, setOrder]
+    [orderedIds, columnContext, setOrder]
   )
 
   const hiddenSet = new Set(config.hidden)

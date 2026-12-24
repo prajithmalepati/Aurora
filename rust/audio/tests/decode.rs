@@ -46,6 +46,45 @@ fn m4a_aac() {
     check("tone.m4a", 44100, None);
 }
 #[test]
+fn m4a_alac() {
+    // symphonia 0.5 states no bit depth for ALAC
+    check("tone_alac.m4a", 44100, None);
+}
+/// The fixture with the frame length in its ALAC header replaced, as a damaged file has it.
+fn with_alac_frame_length(name: &str, frames: u32) -> (tempfile::TempDir, PathBuf) {
+    let mut bytes = std::fs::read(fixture(name)).unwrap();
+    // the second "alac" is the decoder's header: the name, four bytes of version, the frame length
+    let header = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, w)| w == b"alac")
+        .nth(1)
+        .unwrap()
+        .0;
+    bytes[header + 8..header + 12].copy_from_slice(&frames.to_be_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.m4a");
+    std::fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+#[test]
+fn alac_with_a_damaged_header_is_refused_not_an_abort() {
+    let (_dir, path) = with_alac_frame_length("tone_alac.m4a", u32::MAX);
+    assert!(probe_file(&path).is_err());
+}
+/// The player takes the first track whose codec it knows, here the second one: the guard
+/// must not be satisfied by looking at the first.
+#[test]
+fn a_damaged_alac_track_behind_an_unknown_one_is_refused() {
+    const TWO: &str = "two_tracks_unknown_then_alac.m4a";
+    // the player does reach the second track of this file
+    let file = std::fs::File::open(fixture(TWO)).unwrap();
+    let player = rodio::Decoder::try_from(file).unwrap();
+    assert!(player.count() > 0);
+    let (_dir, path) = with_alac_frame_length(TWO, u32::MAX);
+    assert!(probe_file(&path).is_err());
+}
+#[test]
 fn wav() {
     check("tone.wav", 44100, Some(16));
 }

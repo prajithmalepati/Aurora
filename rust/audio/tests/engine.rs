@@ -101,6 +101,7 @@ fn every_decodable_format_loads_plays_and_ends() {
         "tone.mp3",
         "tone.ogg",
         "tone.m4a",
+        "tone_alac.m4a",
         "tone.wav",
     ] {
         let h = harness(FAST);
