@@ -21,7 +21,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: APKs built from these files before
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out
+          key: android-apk-${{ hashFiles('frontend/src/**', 'frontend/src-tauri/**', 'frontend/package-lock.json', 'rust/**') }}
+
       - name: Set up Node
+        if: steps.built.outputs.cache-hit != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
@@ -29,19 +37,23 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
+        if: steps.built.outputs.cache-hit != 'true'
         run: npm ci
         working-directory: frontend
 
       # The version and components come from rust-toolchain.toml
       - name: Set up Rust
+        if: steps.built.outputs.cache-hit != 'true'
         run: rustup toolchain install && rustup target add aarch64-linux-android x86_64-linux-android
 
       - name: Cache cargo
+        if: steps.built.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: frontend/src-tauri
 
       - name: Cache gradle
+        if: steps.built.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -51,6 +63,7 @@ jobs:
 
       # adds what is new to the lock file and changes nothing else; the result goes out with the APKs
       - name: Bring the lock file up to date
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: frontend/src-tauri
         run: |
           cargo metadata --format-version 1 > /dev/null
@@ -58,6 +71,7 @@ jobs:
           git diff --stat Cargo.lock
 
       - name: Build the APKs
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: frontend
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -66,6 +80,7 @@ jobs:
           npx tauri android build --apk --split-per-abi --target aarch64 x86_64 --features tauri/devtools
 
       - name: Sign with a throwaway key and report
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           mkdir -p out
           keytool -genkeypair -keystore throwaway.jks -storepass android -keypass android -alias t -keyalg RSA -keysize 2048 -validity 2 -dname CN=trial
@@ -87,6 +102,7 @@ jobs:
           rm throwaway.jks aligned.apk
 
       - name: No package released in the last week
+        if: steps.built.outputs.cache-hit != 'true'
         run: node scripts/release-age.mjs
 
       - name: Keep the APKs
@@ -158,6 +174,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+
+      # The runner's old command line tools write "android-0" into a 37.0 device, and its screen then crashes
+      # (ReactiveCircus/android-emulator-runner issues 482 and 494)
+      - name: Newer command line tools
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools"
+          yes | "$sdk/latest/bin/sdkmanager" --install "cmdline-tools;latest" > /dev/null
+          if [ -d "$sdk/latest-2" ]; then rm -rf "$sdk/latest" && mv "$sdk/latest-2" "$sdk/latest"; fi
+          grep Pkg.Revision "$sdk/latest/source.properties"
 
       - name: Try it
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
