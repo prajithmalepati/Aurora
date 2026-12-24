@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
+use aurora_core::db::lyrics::{self, CachedLyrics};
 use aurora_core::db::{edits, open_and_migrate, queries, servers};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::backfill::backfill_tag_fields;
@@ -95,6 +96,48 @@ fn typed() -> Vec<Value> {
     let mut row: Vec<Value> = TYPED.iter().map(|(_, v)| serde_json::from_str(v).unwrap()).collect();
     row.extend([Value::Null, Value::Null]);
     row
+}
+
+#[test]
+fn another_name_forgets_the_looked_up_lyrics_and_keeps_the_files_own() {
+    let lib = Library::new();
+    for name in ["a.flac", "b.flac", "c.flac"] {
+        tone(&lib.file(name), if name == "a.flac" { 1 } else if name == "b.flac" { 2 } else { 3 }, 100);
+    }
+    lib.scan();
+    let held = |id: i64| lyrics::get_cached(&lib.conn, id).unwrap().map(|c| (c.source, c.synced));
+    let keep = |id: i64, source: &str, synced: Option<&str>| {
+        let row = CachedLyrics { source: source.into(), synced: synced.map(Into::into), plain: None, fetched_at: 1 };
+        lyrics::put_cached(&lib.conn, id, &row).unwrap();
+    };
+    let fill = || {
+        keep(1, "lrclib", None);
+        keep(2, "none", None);
+        keep(3, "embedded", Some("[]"));
+    };
+
+    fill();
+    for id in 1..=3 {
+        lib.type_words(id, &["year", "genre", "track_number", "disc_number"]);
+    }
+    assert!(held(1).is_some() && held(2).is_some(), "lyrics are not asked for by these");
+
+    for field in ["title", "artist", "album", "album_artist"] {
+        fill();
+        let before: Vec<_> = (1..=3).flat_map(|id| lib.type_words(id, &[field])).collect();
+        assert_eq!((held(1), held(2)), (None, None), "{field}");
+        assert_eq!(held(3), Some(("embedded".into(), None)), "the file's words stay, the lookup is asked again");
+
+        fill();
+        edits::restore(&lib.conn, &before).unwrap();
+        assert_eq!(held(1), None, "Undo of {field} renames too");
+    }
+
+    lib.type_words(1, &["title"]);
+    fill();
+    let words = edits::read_file(lib.file("a.flac").to_str().unwrap()).unwrap();
+    edits::take_file(&lib.conn, 1, Some(&words)).unwrap();
+    assert_eq!(held(1), None);
 }
 
 #[test]

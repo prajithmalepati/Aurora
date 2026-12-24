@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
+use super::lyrics::forget_looked_up;
 use super::queries::chrono_now;
 use crate::scanner::ScannedMetadata;
 
@@ -118,6 +119,9 @@ pub struct Before {
 
 const LIMIT: i64 = 9999;
 
+/// The words lyrics are asked for by.
+const ASKED_BY: [&str; 4] = ["title", "artist", "album", "album_artist"];
+
 /// One field as typed. Empty clears it, except title and artist.
 fn typed(field: &str, value: &Json) -> Result<Value, EditError> {
     let empty = value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty());
@@ -192,6 +196,18 @@ impl Row {
     }
 }
 
+/// Whether writing `columns` gives the song other words to ask for lyrics by.
+fn renames(conn: &Connection, id: i64, columns: &[(&str, Value)]) -> rusqlite::Result<bool> {
+    let asked: Vec<&(&str, Value)> = columns.iter().filter(|(c, _)| ASKED_BY.contains(c)).collect();
+    if asked.is_empty() {
+        return Ok(false);
+    }
+    let differs: Vec<String> = asked.iter().map(|(c, _)| format!("{c} IS NOT ?")).collect();
+    let sql = format!("SELECT EXISTS(SELECT 1 FROM songs WHERE id = ? AND ({}))", differs.join(" OR "));
+    let values = std::iter::once(Value::Integer(id)).chain(asked.iter().map(|(_, v)| v.clone()));
+    conn.query_row(&sql, params_from_iter(values), |r| r.get(0))
+}
+
 /// Write columns and marks of one song. Column names come from this module only.
 fn write(
     conn: &Connection,
@@ -200,6 +216,9 @@ fn write(
     edits: Option<String>,
     now: &str,
 ) -> rusqlite::Result<()> {
+    if renames(conn, id, columns)? {
+        forget_looked_up(conn, id)?;
+    }
     let sets: String = columns.iter().map(|(c, _)| format!("{c} = ?, ")).collect();
     let mut values: Vec<Value> = columns.iter().map(|(_, v)| v.clone()).collect();
     values.push(edits.map_or(Value::Null, Value::Text));

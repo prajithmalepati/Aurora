@@ -84,6 +84,21 @@ pub fn delete_cached(conn: &Connection, song_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// A song is called something else now: what was looked up under the old words
+/// is forgotten, so that it is asked for again. Words from the file, an .lrc or
+/// the user's server stay; only "asked, none with times" is taken off them.
+pub fn forget_looked_up(conn: &Connection, song_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM lyrics_cache WHERE song_id = ?1 AND source IN ('lrclib', ?2)",
+        params![song_id, SOURCE_NONE],
+    )?;
+    conn.execute(
+        "UPDATE lyrics_cache SET synced = NULL WHERE song_id = ?1 AND synced = ?2",
+        params![song_id, NONE_TIMED],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
