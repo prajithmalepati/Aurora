@@ -22,10 +22,11 @@ jobs:
         run: |
           gh release download --repo ${{ github.repository }} --pattern '*-setup.exe' --dir old
           Start-Process -Wait (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'
-          $from = "$env:LOCALAPPDATA\Aurora"; Get-ChildItem -Recurse $from | Select-Object FullName, Length
+          $from = "$env:LOCALAPPDATA\Aurora"; Get-ChildItem -Recurse $from | ForEach-Object { "$($_.FullName) $($_.Length)" }
+          $exe = (Get-ChildItem $from -Filter *.exe | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1).FullName; "program: $exe"
           New-Item -ItemType Directory -Force frontend/src-tauri/target/release, frontend/src-tauri/backend-bin, frontend/dist | Out-Null
-          Copy-Item "$from\Aurora.exe" frontend/src-tauri/target/release/Aurora.exe
-          Copy-Item "$from\Aurora.exe" frontend/src-tauri/target/release/app.exe
+          Copy-Item $exe frontend/src-tauri/target/release/Aurora.exe
+          Copy-Item $exe frontend/src-tauri/target/release/app.exe
           Copy-Item "$from\backend\*" frontend/src-tauri/backend-bin/
           Copy-Item "$from\THIRD-PARTY-LICENSES.txt" frontend/public/
           Start-Process -Wait "$from\uninstall.exe" -ArgumentList '/S'
