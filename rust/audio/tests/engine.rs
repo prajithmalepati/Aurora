@@ -781,7 +781,7 @@ impl aurora_audio::Output for Hand {
         let (mixer, source) = rodio::mixer::mixer(two, rate);
         mixer.add(rodio::source::Zero::new(two, rate));
         self.0.send(source).unwrap();
-        Ok(aurora_audio::OpenOutput::new(mixer, rate, "hand", Box::new(())))
+        Ok(aurora_audio::OpenOutput::new(mixer, two, rate, "hand", Box::new(())))
     }
 }
 

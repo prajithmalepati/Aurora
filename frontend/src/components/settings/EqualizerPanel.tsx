@@ -29,7 +29,7 @@ export function EqualizerPanel({ gains, onChange }: { gains: readonly number[]; 
           )
         })}
       </div>
-      <p className="set-line">Low notes on the left, high notes on the right. Raising a band makes the rest quieter, so that nothing distorts.</p>
+      <p className="set-line">Low notes on the left, high notes on the right.</p>
     </div>
   )
 }
