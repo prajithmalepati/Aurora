@@ -64,7 +64,7 @@ function MakeLibrary {
   New-Item -ItemType Directory -Force "$library\covers", $web | Out-Null
   Set-Content "$library\library.db" 'made up'; Set-Content "$library\covers\one.jpg" 'made up'; Set-Content "$web\made-up.txt" 'made up'
 }
-function StopAll { Get-Process app, Aurora, aurora_server, *setup*, Un_A, Au_ -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
+function StopAll { Get-Process app, Aurora, aurora_server, *setup*, Un, Un_*, Au_ -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 
 $title = 'Aurora Setup'
 function Window { $all = [W]::Tops($title); if ($all.Count) { $all[0] } else { [IntPtr]::Zero } }
@@ -162,6 +162,7 @@ foreach ($i in 1..4) { if ((Focused $h) -match "'Remove'") { break }; Key $h '{T
 Key $h '{ENTER}'
 $h = Page 'Close' 90; Shot '07-removed' $h; Key $h '{ENTER}'; Check (Gone 15) 'uninstaller closes'
 State 'after'; CheckRemoved 'uninstall, box empty' $true
+StopAll
 
 Write-Host '==== 4. uninstall, box ticked'
 Run $New '/S' | Out-Null
@@ -174,6 +175,7 @@ foreach ($i in 1..4) { if ((Focused $h) -match "'Remove'") { break }; Key $h '{T
 Key $h '{ENTER}'
 $h = Page 'Close' 90; Shot '09-removed-library' $h; Key $h '{ENTER}'; Gone 15 | Out-Null
 State 'after'; CheckRemoved 'uninstall, box ticked' $false
+StopAll
 
 Write-Host '==== 5. 2.1.0 installed and running, this one over it by hand'
 $title = 'Aurora Setup'
@@ -191,6 +193,8 @@ $q = Question
 Check ([bool]$q) 'by hand: asks before closing the running 2.1.0'
 if ($q) { Shot '11-running' $q; Key $q '{ESC}' }
 Start-Sleep 3; Shot '11-stopped' (Window)
+$said = [W]::Children((Window)) | ForEach-Object { [W]::Children($_) } | Where-Object { [W]::IsWindowVisible($_) } | ForEach-Object { [W]::Text($_) }
+Check ([bool]($said -match 'is running')) "by hand, saying no: the page says why ($($said -join ' | '))"
 Check ((Test-Path "$local\app.exe") -and [bool](Get-Process app -ErrorAction SilentlyContinue)) 'by hand, saying no: 2.1.0 is still there and running'
 Key (Window) '{ESC}'; Check (Gone 15) 'Escape leaves the stopped installer'
 Get-Process *setup* -ErrorAction SilentlyContinue | Stop-Process -Force
