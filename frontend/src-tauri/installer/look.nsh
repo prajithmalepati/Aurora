@@ -515,6 +515,9 @@ Function AuroraDone
   StrCpy $A_TitleFont $A_BigFont
   StrCpy $A_Title "${PRODUCTNAME} is ready"
   StrCpy $A_Sub "Open it and choose your music folder."
+  ${If} $A_Installed = 1
+    StrCpy $A_Sub "Your library is as you left it."
+  ${EndIf}
   Call AuroraHeading
 
   ${NSD_CreateCheckbox} 0 0 0 0 "Shortcut on the desktop"
@@ -522,7 +525,12 @@ Function AuroraDone
   !insertmacro A_Place $A_Check 40 322 300 24
   SendMessage $A_Check ${WM_SETFONT} $A_Font 1
   !insertmacro A_Colors $A_Check
-  ${NSD_Check} $A_Check
+  ; ticked on a first install; over an installed Aurora only if the shortcut is there, so that one that was
+  ; removed does not come back
+  ${If} $A_Installed <> 1
+  ${OrIf} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+    ${NSD_Check} $A_Check
+  ${EndIf}
   StrCpy $A_OnDone 1
 
   GetDlgItem $0 $HWNDPARENT 1

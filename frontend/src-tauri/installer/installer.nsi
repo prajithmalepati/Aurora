@@ -12,7 +12,8 @@
 ;      uninstaller's. Tauri's files in pages\ are still included, for FindWixInstall, PageReinstall (passive
 ;      mode) and PageLeaveReinstall. MUI_FINISHPAGE_NOAUTOCLOSE goes with MUI's finish page: the working page
 ;      goes on by itself after a success and stays after a failure.
-;   2. Install section: 2.1.0 and older call the program app.exe: close it if it runs, and move a taskbar pin.
+;   2. Install section: 2.1.0 and older call the program app.exe: close it if it runs, and move the desktop
+;      shortcut (whatever is ticked on the last page) and a taskbar pin.
 ; When the CLI is updated: take the new template and these pages' counterparts, and redo the marked changes.
 
 Target {{installer_target}}
@@ -512,9 +513,15 @@ Section Install
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
-  ; AURORA: Tauri moves the Start menu and desktop shortcuts to a new program name, not a taskbar pin
+  ; AURORA: Tauri moves the Start menu shortcut to a new program name here, the desktop one only if the last
+  ; page makes it, and a taskbar pin never
   ${If} $OldMainBinaryName != ""
   ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
+    Pop $ShortcutTargetMatches
+    ${If} $ShortcutTargetMatches = 1
+      !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
     !insertmacro IsShortcutTarget "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\${PRODUCTNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
     Pop $ShortcutTargetMatches
     ${If} $ShortcutTargetMatches = 1
