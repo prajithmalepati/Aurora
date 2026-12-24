@@ -11,7 +11,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, playlistSongToSong } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
@@ -41,16 +41,6 @@ import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useMenu } from "@/components/menu/store"
 import { playlistTarget } from "@/components/menu/targets"
-
-function playlistSongToSong(ps: PlaylistSong): Song {
-  return {
-    ...ps,
-    source: "local",
-    playlists: [],
-    created_at: "",
-    updated_at: "",
-  }
-}
 
 interface PlaylistDetailProps {
   playlistId: number

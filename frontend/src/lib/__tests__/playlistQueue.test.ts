@@ -8,12 +8,7 @@
  * Bug report: after sorting a playlist by Type, clicking the first visible
  * song starts it, but Next follows the playlist's default/manual order.
  */
-import { describe, it, expect, vi } from "vitest"
-
-// Mock isPlayable — all test songs are playable
-vi.mock("@/stores/playerStore", () => ({
-  isPlayable: (song: { file_path?: string | null }) => !!song.file_path,
-}))
+import { describe, it, expect } from "vitest"
 
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import type { PlaylistSong } from "@/types"
