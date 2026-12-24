@@ -95,6 +95,9 @@ export interface PlaybackEngine {
 
   isPlaying(): boolean
   isLoaded(): boolean
+  /** True while the shell makes the sound and not the page: the web view then
+   *  has no media keys and no "now playing" for it (see `lib/shellMedia.ts`). */
+  fromShell?(): boolean
 
   /** Sample-precise reset to position 0, called just before a gapless start.
    *  Engines without that capability no-op. */

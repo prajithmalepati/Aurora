@@ -95,6 +95,14 @@ describe("CompositeEngine routing", () => {
 })
 
 describe("CompositeEngine forwarding", () => {
+  it("says whether the shell makes the sound, also after the other engine took over", () => {
+    const e = make()
+    e.load(local)
+    expect(e.fromShell()).toBe(true)
+    natives[0].fire("loaderror", "x")
+    expect(e.fromShell()).toBe(false)
+  })
+
   it("delivers handlers registered before load, and forwards calls and getters", () => {
     const e = make()
     const onLoad = vi.fn()
