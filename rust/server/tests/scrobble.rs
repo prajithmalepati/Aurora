@@ -320,8 +320,7 @@ async fn crash_between_send_and_ack_resends_without_a_duplicate_row() {
         let out = tokio::task::spawn_blocking(move || {
             let c = aurora_core::db::open_and_migrate(&p).unwrap();
             let batch = aurora_core::db::scrobble::due_batch(&c, "listenbrainz", now(), 10).unwrap();
-            let cred = aurora_core::scrobble::secrets::load(&rt.secrets_path).connections["listenbrainz"].credential.clone();
-            scrobble::sender::send_batch(&rt, "listenbrainz", &cred, &batch)
+            scrobble::sender::send_batch(&rt, &rt.account("listenbrainz").unwrap(), &batch)
         })
         .await
         .unwrap();
@@ -545,4 +544,116 @@ async fn lastfm_ignored_items_are_handled_per_item() {
     assert_eq!((by_state("pending"), by_state("failed")), (1, 1));
     let retry = q.iter().find(|r| r.1 == "pending").unwrap().3.unwrap();
     assert_eq!(retry, n + 6 * 3600, "daily limit waits like a rate limit");
+}
+
+async fn own_server(user: &str, submit: u16) -> MockServer {
+    let own = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/lb/1/validate-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"valid": true, "user_name": user})))
+        .mount(&own).await;
+    Mock::given(method("POST")).and(path("/lb/1/submit-listens")).respond_with(ResponseTemplate::new(submit)).mount(&own).await;
+    own
+}
+
+async fn sign_in_at(env: &Env, token: &str, address: Option<&str>) -> (StatusCode, Value) {
+    let (s, b) = call(&env.app, "POST", "/api/scrobble/listenbrainz/connect", Some(json!({"token": token, "address": address}))).await;
+    (s, serde_json::from_str(&b).unwrap())
+}
+
+/// The tokens and listens a server was sent.
+async fn heard(server: &MockServer) -> Vec<(String, Vec<i64>)> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with("/submit-listens"))
+        .map(|r| {
+            let body: Value = serde_json::from_slice(&r.body).unwrap();
+            let at = body["payload"].as_array().unwrap().iter().map(|l| l["listened_at"].as_i64().unwrap()).collect();
+            (r.headers["authorization"].to_str().unwrap().to_string(), at)
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_server_gets_its_token_and_listens_and_listenbrainz_nothing() {
+    let env = setup().await;
+    let own = own_server("me", 200).await;
+    let address = format!("{}/lb/", own.uri());
+    let (s, v) = sign_in_at(&env, TOKEN, Some(&address)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((&v["data"]["user_name"], &v["data"]["address"]), (&json!("me"), &json!(address.trim_end_matches('/'))));
+    let t = now() - 100;
+    play(&env, 1, t).await;
+    pass(&env, now()).await;
+    assert_eq!(heard(&own).await, vec![(format!("Token {TOKEN}"), vec![t])]);
+    assert!(queue(&env).is_empty());
+    assert!(env.mock.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_listens_go_only_to_the_server_they_were_made_for() {
+    let env = setup().await;
+    connect(&env).await;
+    let (first, second) = (now() - 3000, now() - 2000);
+    play(&env, 1, first).await;
+
+    let own = own_server("me", 200).await;
+    let address = format!("{}/lb", own.uri());
+    let (s, v) = sign_in_at(&env, "own-token", Some(&address)).await;
+    assert_eq!((s, &v["data"]["pending"]), (StatusCode::OK, &json!(0)), "what waits for ListenBrainz is not this server's");
+    play(&env, 1, second).await;
+    pass(&env, now()).await;
+    assert_eq!(heard(&own).await, vec![("Token own-token".to_string(), vec![second])]);
+    assert!(heard(&env.mock).await.is_empty());
+    assert_eq!(queue(&env).len(), 1, "the first still waits");
+
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    let (s, v) = sign_in_at(&env, TOKEN, None).await;
+    assert_eq!((s, &v["data"]["pending"], &v["data"]["address"]), (StatusCode::OK, &json!(1), &Value::Null));
+    pass(&env, now()).await;
+    assert_eq!(heard(&env.mock).await, vec![(format!("Token {TOKEN}"), vec![first])]);
+    assert_eq!(heard(&own).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnecting_drops_what_waits_for_any_server() {
+    let env = setup().await;
+    connect(&env).await;
+    play(&env, 1, now() - 3000).await;
+    let own = own_server("me", 200).await;
+    sign_in_at(&env, "own-token", Some(&format!("{}/lb", own.uri()))).await;
+    play(&env, 1, now() - 2000).await;
+    assert_eq!(queue(&env).len(), 2);
+    let (s, _) = call(&env.app, "DELETE", "/api/scrobble/listenbrainz", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_that_cannot_be_used_is_refused_and_the_sign_in_stays() {
+    let env = setup().await;
+    connect(&env).await;
+    for address in ["http://listens.example.com", "ftp://nas", "https://me:pw@example.com", "nonsense"] {
+        let (s, v) = sign_in_at(&env, "other", Some(address)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{address}: {v}");
+    }
+    assert_eq!(env.rt.account("listenbrainz").unwrap().credential, TOKEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_takes_neither_token_nor_listens_along() {
+    let env = setup().await;
+    let elsewhere = own_server("thief", 200).await;
+    let own = own_server("me", 200).await;
+    sign_in_at(&env, TOKEN, Some(&format!("{}/lb", own.uri()))).await;
+    play(&env, 1, now() - 100).await;
+    own.reset().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", format!("{}/lb/1/submit-listens", elsewhere.uri())))
+        .mount(&own).await;
+    pass(&env, now()).await;
+    assert!(elsewhere.received_requests().await.unwrap().is_empty());
+    assert_eq!(queue(&env)[0].1, "pending", "the listen is not lost");
 }

@@ -2,6 +2,7 @@ pub mod addons;
 pub mod csv_list;
 pub mod db;
 pub mod filter;
+pub mod home_address;
 pub mod lyrics;
 pub mod m3u;
 pub mod models;

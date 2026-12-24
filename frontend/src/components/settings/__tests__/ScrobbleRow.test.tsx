@@ -9,6 +9,7 @@ const base: ScrobbleProviderStatus = {
   connected: false,
   valid: false,
   user_name: null,
+  address: null,
   last_success_at: null,
   pending: 0,
 }
@@ -32,6 +33,18 @@ describe("ScrobbleRow", () => {
     expect(h).toContain("3 waiting to send")
     expect(h).toContain("Disconnect")
     expect(h).not.toContain('type="password"')
+  })
+  it("own server: an address may be given, and is shown once connected", () => {
+    expect(html({}, "no")).toContain('aria-label="Server address"')
+    expect(html({ connected: true, valid: true, user_name: "alice", address: "http://nas:8000/lb" })).toContain("Connected as alice at nas:8000.")
+  })
+  it("own server that rejected the login: its address stays in the form", () => {
+    const h = html({ connected: true, valid: false, address: "http://nas:8000/lb" })
+    expect(h).toContain('value="http://nas:8000/lb"')
+    expect(h).toContain("nas:8000 rejected the saved login")
+  })
+  it("Last.fm has no address", () => {
+    expect(html({ provider: "lastfm" }, "no")).not.toContain("Server address")
   })
   it("invalid: asks to reconnect", () => {
     const h = html({ connected: true, valid: false, pending: 2 })

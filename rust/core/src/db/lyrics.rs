@@ -99,6 +99,14 @@ pub fn forget_looked_up(conn: &Connection, song_id: i64) -> rusqlite::Result<()>
     Ok(())
 }
 
+/// Lyrics are looked up elsewhere now: what was not found is asked for again.
+/// Words that were found stay.
+pub fn forget_misses(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lyrics_cache WHERE source = ?1", [SOURCE_NONE])?;
+    conn.execute("UPDATE lyrics_cache SET synced = NULL WHERE synced = ?1", [NONE_TIMED])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
