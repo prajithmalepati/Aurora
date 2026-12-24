@@ -1,0 +1,270 @@
+//! The door for an assistant: what its key may do, the file that holds it, and
+//! how a command reaches the window.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, BodyDataStream};
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use tower::ServiceExt;
+
+use aurora_server::AppState;
+use aurora_server::assistant::Door;
+
+const TOKEN: &str = "app-token";
+const NOT_OPEN: &str = "Aurora is not open";
+
+struct App {
+    router: Router,
+    door: Arc<Door>,
+    dir: tempfile::TempDir,
+}
+
+fn app() -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("aurora.db");
+    let conn = aurora_core::db::open_and_migrate(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO songs (id, title, artist, album, duration, source, file_path, file_format, created_at, updated_at) VALUES
+         (1, 'Alpha', 'Ann', 'First', 100, 'manual', '/music/secret/a.mp3', 'mp3', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'),
+         (2, 'Beta', 'Ben', 'First', 200, 'manual', '/music/secret/b.mp3', 'mp3', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z');",
+    )
+    .unwrap();
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: Some(db.clone()),
+        addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
+        watcher_handle: None,
+        aurora_token: Some(TOKEN.into()),
+    });
+    let door = Arc::new(Door::new(Some(&db), 4321).waiting(Duration::from_millis(400)));
+    let router = aurora_server::build_router_with(state.clone(), door.clone());
+    App { router, door, dir }
+}
+
+impl App {
+    fn file(&self) -> PathBuf {
+        self.dir.path().join("assistant.json")
+    }
+
+    fn key(&self) -> String {
+        let text = std::fs::read_to_string(self.file()).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["key"].as_str().unwrap().into()
+    }
+
+    async fn send(&self, request: Request<Body>) -> (StatusCode, String) {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    async fn ours(&self, method: &str, path: &str, body: Value) -> (StatusCode, String) {
+        self.send(request(method, path, &[("x-aurora-token", TOKEN)], body)).await
+    }
+
+    async fn tool(&self, tool: &str, args: Value) -> Value {
+        let key = self.key();
+        let body = json!({"tool": tool, "args": args});
+        let (status, text) = self
+            .send(request("POST", "/api/assistant/tool", &[("x-aurora-assistant", &key)], body))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// Open a window's stream; returns the window's number and the stream.
+    async fn window(&self) -> (u64, Stream) {
+        let request = request("POST", "/api/assistant/window", &[("x-aurora-token", TOKEN)], json!({}));
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = Stream(response.into_body().into_data_stream());
+        let number = stream.next().await["window"].as_u64().unwrap();
+        (number, stream)
+    }
+
+    async fn state_of(&self, window: u64, playing: bool) {
+        let state = json!({"window": window, "song": 1, "playing": playing, "position": 10.0, "duration": 100.0,
+            "volume": 0.5, "repeat": "none", "shuffle": false, "index": 0, "queue": [1, 2]});
+        let (status, text) = self.ours("POST", "/api/assistant/state", state).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+    }
+}
+
+struct Stream(BodyDataStream);
+
+impl Stream {
+    async fn next(&mut self) -> Value {
+        use futures_util::StreamExt;
+        loop {
+            let chunk = tokio::time::timeout(Duration::from_secs(5), self.0.next()).await.unwrap().unwrap().unwrap();
+            if let Some(data) = std::str::from_utf8(&chunk).unwrap().strip_prefix("data: ") {
+                return serde_json::from_str(data.trim()).unwrap();
+            }
+        }
+    }
+}
+
+fn request(method: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Request<Body> {
+    let mut request = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    request.body(Body::from(body.to_string())).unwrap()
+}
+
+#[tokio::test]
+async fn the_file_is_there_only_while_the_setting_is_on() {
+    let app = app();
+    assert!(!app.file().exists());
+    let (_, _stream) = app.window().await;
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(app.file()).unwrap()).unwrap();
+    assert_eq!(file["port"], 4321);
+    assert!(file["key"].as_str().unwrap().len() >= 32);
+    assert!(!file.to_string().contains(TOKEN));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(app.file()).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let old = app.key();
+    assert_eq!(app.ours("POST", "/api/assistant/off", json!({})).await.0, StatusCode::OK);
+    assert!(!app.file().exists());
+    let call = request("POST", "/api/assistant/tool", &[("x-aurora-assistant", &old)], json!({"tool": "list_tags"}));
+    assert_eq!(app.send(call).await.0, StatusCode::UNAUTHORIZED);
+    let (_, _again) = app.window().await;
+    assert_ne!(app.key(), old);
+    app.door.close();
+    assert!(!app.file().exists());
+}
+
+#[tokio::test]
+async fn the_key_opens_the_tools_and_nothing_else() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    let key = app.key();
+    for (method, path) in [
+        ("GET", "/api/songs"),
+        ("GET", "/api/songs/1"),
+        ("DELETE", "/api/songs/1"),
+        ("PUT", "/api/songs/1"),
+        ("GET", "/api/songs/1/stream"),
+        ("DELETE", "/api/playlists/1"),
+        ("POST", "/api/scan"),
+        ("GET", "/api/watch"),
+        ("GET", "/api/scrobble/status"),
+        ("GET", "/api/servers"),
+        ("POST", "/api/assistant/window"),
+        ("POST", "/api/assistant/off"),
+        ("POST", "/api/assistant/state"),
+        ("GET", "/api/assistant/command"),
+    ] {
+        for headers in [[("x-aurora-assistant", key.as_str())], [("x-aurora-token", key.as_str())]] {
+            let (status, _) = app.send(request(method, path, &headers, json!({}))).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+    }
+    let call = |headers: &[(&str, &str)]| request("POST", "/api/assistant/tool", headers, json!({"tool": "list_tags"}));
+    assert_eq!(app.send(call(&[])).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.send(call(&[("x-aurora-assistant", "wrong")])).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.send(call(&[("x-aurora-token", TOKEN)])).await.0, StatusCode::UNAUTHORIZED);
+    // a web page, key or not
+    let page = call(&[("x-aurora-assistant", &key), ("origin", "http://localhost:5173")]);
+    assert_eq!(app.send(page).await.0, StatusCode::FORBIDDEN);
+    for tool in ["delete_songs", "settings", "scan"] {
+        assert!(app.tool(tool, json!({})).await["error"].is_string(), "{tool}");
+    }
+    assert!(app.tool("search_songs", json!({"query": "a", "file_path": "/etc"})).await["error"].is_string());
+}
+
+#[tokio::test]
+async fn answers_hold_no_paths() {
+    let app = app();
+    let (window, _stream) = app.window().await;
+    app.state_of(window, false).await;
+    let found = app.tool("search_songs", json!({"query": "alpha"})).await;
+    assert_eq!(found["data"]["total"], 1);
+    assert_eq!(found["data"]["songs"][0]["title"], "Alpha");
+    let filtered = app.tool("search_songs", json!({"query": "artist:ben", "language": "filter"})).await;
+    assert_eq!(filtered["data"]["songs"][0]["id"], 2);
+    let now = app.tool("now_playing", json!({})).await;
+    assert_eq!(now["data"]["song"]["title"], "Alpha");
+    assert_eq!(now["data"]["queue"]["total"], 2);
+    assert_eq!(now["data"]["volume"], 50);
+    for answer in [found, filtered, now] {
+        assert!(!answer.to_string().contains("secret"), "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_command_waits_for_the_newest_window() {
+    let app = app();
+    let (first, mut old) = app.window().await;
+    let (second, mut new) = app.window().await;
+    assert_ne!(first, second);
+    let answer = async {
+        let command = new.next().await;
+        assert_eq!(command["do"], "play");
+        assert_eq!(command["ids"], json!([2, 1]));
+        let reply = json!({"window": second, "id": command["id"]});
+        assert_eq!(app.ours("POST", "/api/assistant/reply", reply).await.0, StatusCode::OK);
+    };
+    let (played, ()) = tokio::join!(app.tool("play", json!({"song_ids": [2, 1]})), answer);
+    assert!(played["data"].is_object(), "{played}");
+    assert!(tokio::time::timeout(Duration::from_millis(100), old.next()).await.is_err());
+
+    // the newest one leaves: the one before counts again
+    drop(new);
+    let answer = async {
+        let command = old.next().await;
+        let reply = json!({"window": first, "id": command["id"], "error": "No playable files"});
+        app.ours("POST", "/api/assistant/reply", reply).await;
+    };
+    let (refused, ()) = tokio::join!(app.tool("control", json!({"action": "pause"})), answer);
+    assert_eq!(refused["error"], "No playable files");
+}
+
+#[tokio::test]
+async fn no_window_and_a_slow_window_are_said_plainly() {
+    let app = app();
+    let (_, stream) = app.window().await;
+    let slow = app.tool("control", json!({"action": "pause"})).await;
+    assert_eq!(slow["error"], "Aurora did not answer in time");
+    drop(stream);
+    for (tool, args) in [
+        ("control", json!({"action": "pause"})),
+        ("now_playing", json!({})),
+        ("make_playlist", json!({"name": "x", "song_ids": [1]})),
+    ] {
+        assert_eq!(app.tool(tool, args).await["error"], NOT_OPEN, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
+    let app = app();
+    let (_, mut window) = app.window().await;
+    let made = app.tool("make_playlist", json!({"name": "Night", "song_ids": [2, 1]})).await;
+    assert_eq!(made["data"]["added"], 2);
+    let told = window.next().await;
+    assert_eq!((told["do"].as_str(), told["name"].as_str()), (Some("made"), Some("Night")));
+    let id = made["data"]["playlist_id"].as_i64().unwrap();
+    let again = app.tool("add_to_playlist", json!({"playlist_id": id, "song_ids": [1]})).await;
+    assert_eq!(again["data"]["added"], 0);
+    let told = window.next().await;
+    assert_eq!((told["do"].as_str(), told["playlist"].as_str(), told["added"].as_i64()), (Some("changed"), Some("Night"), Some(0)));
+    let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    assert_eq!(tagged["data"]["tagged"], 1);
+    assert_eq!(window.next().await["tagged"], 1);
+    let tags = app.tool("list_tags", json!({})).await;
+    assert_eq!(tags["data"]["tags"][0]["name"], "calm");
+    let unknown = app.tool("make_playlist", json!({"name": "Ghost", "song_ids": [99]})).await;
+    assert!(unknown["error"].is_string());
+    let lists = app.tool("list_playlists", json!({})).await;
+    assert_eq!(lists["data"]["total"], 1);
+}

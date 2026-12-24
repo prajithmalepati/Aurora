@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 
+pub mod assistant;
 pub mod background_watcher;
 pub mod routes;
 pub mod server_sync;
@@ -149,8 +150,13 @@ async fn local_write_guard(
 
 /// Build the axum Router with all API routes mounted.
 ///
-/// Shared by `main()` and the golden test harness.
+/// Used by the test harnesses; `main()` knows its port and passes its own door.
 pub fn build_router(state: Arc<AppState>) -> axum::Router {
+    let door = Arc::new(assistant::Door::new(state.db_path.as_deref(), 0));
+    build_router_with(state, door)
+}
+
+pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> axum::Router {
     let api_routes = axum::Router::new()
         .route("/api/health", axum::routing::get(routes::health))
         .route(
@@ -354,7 +360,8 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
         .merge(routes::tag_io::router())
         .merge(routes::facets::router())
         .merge(routes::library::router())
-        .merge(routes::servers::router());
+        .merge(routes::servers::router())
+        .merge(assistant::window_routes(door.clone()));
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.
@@ -373,5 +380,7 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
             state.clone(),
             token_auth_middleware,
         ))
+        // after the layers: this one request has its own key and no CORS
+        .merge(assistant::tool_routes(door))
         .with_state(state)
 }
