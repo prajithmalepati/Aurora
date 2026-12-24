@@ -2388,8 +2388,9 @@ async function startWindow({ page }) {
   check("start: the sky says it is opening the library", waiting.line > 0.5 && waiting.said === "Opening your library…", JSON.stringify(waiting))
   check("start: no toast, no empty library while it waits", waiting.other === 0, JSON.stringify(waiting))
   check("start: nothing is asked before the server answers", asked.length === 0, JSON.stringify(asked.slice(0, 3)))
-  await late.locator("tr[data-at]").first().waitFor({ timeout: 30_000 })
   await late.locator("#boot").waitFor({ state: "detached" })
+  await late.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await late.locator("tr[data-at]").first().waitFor()
   check("start: then only the named port is asked", asked.length > 0 && asked.every((a) => a.url.startsWith(`${API}/`)), JSON.stringify(asked.slice(0, 3)))
   await late.close()
 }
