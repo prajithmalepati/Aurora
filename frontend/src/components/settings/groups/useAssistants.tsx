@@ -1,27 +1,7 @@
-import { useEffect, useState } from "react"
-import { api } from "@/lib/api"
-import { config, type StartLine } from "@/lib/assistantConfig"
-import { toast } from "@/lib/toast"
 import { useSettingsStore } from "@/stores/settingsStore"
+import { AssistantPaste } from "../AssistantPaste"
 import { Switch } from "../controls"
 import { differs, type Setting } from "../setting"
-
-function Paste() {
-  const [text, setText] = useState("")
-  useEffect(() => {
-    api.get<StartLine>("/assistant/command").then((c) => setText(config(c)), () => {})
-  }, [])
-  if (!text) return null
-  const copy = () =>
-    void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Copying is not allowed here"))
-  return (
-    <div className="set-paste">
-      <p className="set-line">Add this to your assistant, and keep Aurora open.</p>
-      <pre>{text}</pre>
-      <button type="button" className="btn-sec btn-sm" onClick={copy}>Copy</button>
-    </div>
-  )
-}
 
 export function useAssistants(): Setting[] {
   const on = useSettingsStore((s) => s.assistant)
@@ -33,7 +13,7 @@ export function useAssistants(): Setting[] {
       words: "assistant ai agent mcp claude control automation",
       control: <Switch label="Let an assistant control Aurora" on={on} onChange={set} />,
       press: () => set(!on),
-      below: on ? <Paste /> : undefined,
+      below: on ? <AssistantPaste /> : undefined,
       ...differs(on, false, set),
     },
   ]
