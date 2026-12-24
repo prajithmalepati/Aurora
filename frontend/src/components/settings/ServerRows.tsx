@@ -6,17 +6,21 @@ import {
 } from "@/components/ui/alert-dialog"
 import { travelsUnprotected } from "@/lib/homeNetwork"
 import { toast } from "@/lib/toast"
-import { counted, removalText, STOPPED, useServerStore, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
+import { counted, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
 import type { Server } from "@/types"
 import { ago } from "./folderFacts"
+import { ADD_SERVER, ADD_STORAGE } from "./serverAdd"
 
-const KINDS: Record<string, string> = { navidrome: "Navidrome", gonic: "gonic", airsonic: "Airsonic", subsonic: "Subsonic" }
-/** The sign-in, for a new server or again for `server`. What was typed stays until it has worked. */
-function SignInForm({ server, onDone }: { server?: Server; onDone: () => void }) {
+const KINDS: Record<string, string> = { navidrome: "Navidrome", gonic: "gonic", airsonic: "Airsonic", subsonic: "Subsonic", webdav: "WebDAV" }
+/** The sign-in, for a new server or again for `server`. What was typed stays until it has worked.
+ *  New cloud storage is signed in to first, to choose a folder from what is there. */
+function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { server?: Server; storage?: boolean; onDone: () => void }) {
   const [url, setUrl] = useState(server?.base_url ?? "")
   const [username, setUsername] = useState(server?.username ?? "")
   const [secret, setSecret] = useState("")
-  const [byKey, setByKey] = useState(!!server && server.username === "")
+  const [byKey, setByKey] = useState(!!server && !storage && server.username === "")
+  const [folders, setFolders] = useState<Folder[] | null>(null)
+  const [folder, setFolder] = useState("")
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
   const [warned, setWarned] = useState<string | null>(null)
@@ -34,26 +38,46 @@ function SignInForm({ server, onDone }: { server?: Server; onDone: () => void })
     setProblem(null)
     if (!server && travelsUnprotected(url) && !warning) return setWarned(url)
     const form: SignIn = byKey ? { url: url.trim(), api_key: secret } : { url: url.trim(), username, password: secret }
+    if (storage) form.kind = "webdav"
     setBusy(true)
-    const { connect, signInAgain } = useServerStore.getState()
+    const { connect, signInAgain, testStorage } = useServerStore.getState()
+    if (storage && !server && !folders) {
+      const found = await testStorage(form)
+      if ("folders" in found && found.folders.length > 0) {
+        setBusy(false)
+        return setFolders(found.folders)
+      }
+      if ("field" in found) {
+        setBusy(false)
+        return refused(found)
+      }
+    }
+    if (folder) form.folder = folder
     const wrong = await (server ? signInAgain(server.id, form) : connect(form))
     setBusy(false)
     if (!wrong) return onDone()
+    refused(wrong)
+  }
+
+  const refused = (wrong: Problem) => {
     setProblem(wrong)
     ;(wrong.field === "url" && !server ? address : password).current?.focus()
   }
+  // another sign-in has other folders
+  const typed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setFolders(null); setFolder("") }
 
   const says = (id: string, text: string | null) => text && <p id={id} className="set-warn" role="alert">{text}</p>
-  const ids = server ? `server-${server.id}` : "server-new"
+  const ids = server ? `server-${server.id}` : storage ? "storage-new" : "server-new"
   return (
     <form className="set-form set-signin" onSubmit={submit}>
       {!server && (
         <>
           <input
             ref={address} className="field" type="text" inputMode="url" autoComplete="off" spellCheck={false} autoFocus readOnly={busy}
-            placeholder="Address, such as http://192.168.1.20:4533" aria-label="Address of the server" value={url}
+            placeholder={storage ? "Address of your WebDAV folder, starting with https://" : "Address, such as http://192.168.1.20:4533"}
+            aria-label={storage ? "Address of the storage" : "Address of the server"} value={url}
             aria-invalid={!!under("url")} aria-describedby={under("url") || warning ? `${ids}-url` : undefined}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => typed(setUrl)(e.target.value)}
           />
           {says(`${ids}-url`, under("url") ?? (warning
             ? `This address is outside your home network and starts with http://, so your ${byKey ? "API key" : "password"} travels unprotected.`
@@ -63,47 +87,59 @@ function SignInForm({ server, onDone }: { server?: Server; onDone: () => void })
       {!byKey && (
         <input
           className="field" type="text" autoComplete="off" spellCheck={false} readOnly={busy} autoFocus={!!server}
-          placeholder="User name" aria-label="User name" value={username} onChange={(e) => setUsername(e.target.value)}
+          placeholder="User name" aria-label="User name" value={username} onChange={(e) => typed(setUsername)(e.target.value)}
         />
       )}
       <input
         ref={password} className="field" type="password" autoComplete="off" readOnly={busy} autoFocus={!!server && byKey}
         placeholder={secretName} aria-label={secretName} value={secret}
         aria-invalid={!!under("secret")} aria-describedby={under("secret") ? `${ids}-secret` : undefined}
-        onChange={(e) => setSecret(e.target.value)}
+        onChange={(e) => typed(setSecret)(e.target.value)}
       />
       {says(`${ids}-secret`, under("secret"))}
+      {folders && (
+        <select className="field" aria-label="Folder to look in" value={folder} autoFocus onChange={(e) => setFolder(e.target.value)}>
+          <option value="">Look in all of it</option>
+          {folders.map((f) => <option key={f.path} value={f.path}>Look in {f.name}</option>)}
+        </select>
+      )}
       <div className="set-signin-actions">
-        <button className="btn-go btn-sm" disabled={!ready}>{busy ? "Signing in…" : warning ? "Connect anyway" : server ? "Sign in" : "Connect"}</button>
-        <button type="button" className="btn-quiet btn-sm" onClick={() => { setByKey(!byKey); setSecret(""); setProblem(null) }}>
-          {byKey ? "Use a password instead" : "Use an API key instead"}
-        </button>
+        <button className="btn-go btn-sm" disabled={!ready}>{busy ? "Signing in…" : warning ? "Connect anyway" : server ? "Sign in" : folders ? "Add" : "Connect"}</button>
+        {!storage && (
+          <button type="button" className="btn-quiet btn-sm" onClick={() => { setByKey(!byKey); setSecret(""); setProblem(null) }}>
+            {byKey ? "Use a password instead" : "Use an API key instead"}
+          </button>
+        )}
       </div>
     </form>
   )
 }
 
-export function ConnectServerRow() {
+function AddRow({ add, storage }: { add: typeof ADD_SERVER; storage?: boolean }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   return (
-    <div className="set-row" data-setting="server-add">
+    <div className="set-row" data-setting={add.id}>
       <div className="set-text">
-        <p className="set-name">Connect a server</p>
-        <div className="set-line">Navidrome, gonic, Airsonic and others. Its songs join your library.</div>
+        <p className="set-name">{add.name}</p>
+        <div className="set-line">{add.line}</div>
       </div>
       <div className="set-side">
         <button ref={button} type="button" className="btn-sec btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Cancel" : "Connect"}
         </button>
       </div>
-      {open && <div className="set-below"><SignInForm onDone={() => { setOpen(false); button.current?.focus() }} /></div>}
+      {open && <div className="set-below"><SignInForm storage={!!storage} onDone={() => { setOpen(false); button.current?.focus() }} /></div>}
     </div>
   )
 }
 
+export const ConnectServerRow = () => <AddRow add={ADD_SERVER} />
+export const ConnectStorageRow = () => <AddRow add={ADD_STORAGE} storage />
+
 export function ServerRow({ server }: { server: Server }) {
   const done = useServerStore((s) => s.reading[server.id])
+  const tags = useServerStore((s) => s.tags[server.id])
   const [signing, setSigning] = useState(false)
   const [asked, setAsked] = useState<Footprint | null>(null)
   const { id, name, base_url, last_error, last_sync_at, sign_in_again } = server
@@ -120,7 +156,9 @@ export function ServerRow({ server }: { server: Server }) {
         <p className="set-name">{name}</p>
         <div className="set-line">
           {busy ? (
-            <span role="status">{done ? `Reading: ${counted(done, "song")} so far` : "Reading its songs…"}</span>
+            <span role="status">
+              {tags ? `Reading tags: ${tags.read.toLocaleString()} of ${tags.of.toLocaleString()}` : done ? `Reading: ${counted(done, "song")} so far` : "Reading its songs…"}
+            </span>
           ) : (
             <>
               {KINDS[server.kind] ?? server.kind} · {counted(server.song_count, "song")}, {last_sync_at ? `read ${ago(last_sync_at)}` : "not read to the end yet"}.{" "}
