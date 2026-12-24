@@ -1,4 +1,4 @@
-//! HTTP tests for bringing in M3U playlists.
+//! HTTP tests for bringing in playlists, and for the lines of them that wait for their song.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -122,8 +122,102 @@ async fn what_cannot_be_read_gets_a_plain_answer() {
         let (status, answer) = import(&app, filename, file).await;
         assert_eq!((status, answer["detail"].as_str()), (StatusCode::BAD_REQUEST, Some(detail)), "{filename}");
     }
-    let (status, _) = import(&app, "none.m3u", b"nowhere.mp3\n").await;
+    let (status, answer) = import(&app, "none.csv", b"artist,album\na,b\n").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["detail"], "Aurora found no column with the song titles in this list.");
+}
+
+async fn get(app: &axum::Router, uri: &str) -> Value {
+    let (status, answer) = call(app, "GET", uri, "application/json", Vec::new()).await;
+    assert_eq!(status, 200, "{answer}");
+    serde_json::from_str(&answer).unwrap()
+}
+
+async fn send(app: &axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let (status, answer) = call(app, method, uri, "application/json", body.to_string().into_bytes()).await;
+    (status, serde_json::from_str(&answer).unwrap_or(Value::String(answer)))
+}
+
+const TABLE: &str = "Title,Artist,Album,Length,ISRC\nCafé - Live,Art,Alb,1:41,\nFar Away,Art,Alb,3:00,USABC1100001\n\
+                     Intro (Remastered),Art,Alb,1:40,\nNowhere,Art,,,\n";
+
+#[tokio::test]
+async fn a_table_makes_a_list_whose_missing_songs_wait_at_their_places() {
+    let app = build_app();
+    let (status, done) = import(&app, "Trip.csv", TABLE.as_bytes()).await;
+    assert_eq!(status, 200, "{done}");
+    let done = &done["data"];
+    assert_eq!((&done["name"], &done["matched_count"], &done["unsure_count"]), (&json!("Trip"), &json!(1), &json!(1)));
+    let uri = format!("/api/playlists/{}", done["playlist_id"]);
+
+    let list = get(&app, &uri).await["data"].clone();
+    let waiting: Vec<Value> = list["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| json!([w["position"], w["title"], w["duration"], w["maybe"]["id"]]))
+        .collect();
+    assert_eq!(waiting, [json!([1, "Far Away", 180, null]), json!([2, "Intro (Remastered)", 100, 1]), json!([3, "Nowhere", null, null])]);
+    let all = get(&app, "/api/playlists").await;
+    assert_eq!((&all["data"][0]["song_count"], &all["data"][0]["waiting_count"]), (&json!(1), &json!(3)));
+
+    // an answer, a removal and a move
+    let row = |i: usize| format!("{uri}/waiting/{}", list["waiting"][i]["id"]);
+    let (status, after) = send(&app, "POST", &row(1), json!({"song_id": 1, "same": true})).await;
+    assert_eq!((status, after["data"]["waiting"].as_array().unwrap().len()), (StatusCode::OK, 2), "{after}");
+    let (status, _) = send(&app, "POST", &row(1), json!({"song_id": 1, "same": false})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&app, "DELETE", &row(2), Value::Null).await;
+    assert_eq!(status, 200);
+    let order = json!({"song_ids": [1, 3], "waiting": [[list["waiting"][0]["id"], 0]]});
+    let (status, after) = send(&app, "PUT", &format!("{uri}/songs/reorder"), order).await;
+    assert_eq!((status, &after["data"]["waiting"][0]["position"]), (StatusCode::OK, &json!(0)), "{after}");
+    assert_eq!(songs_of(&app, &done["playlist_id"]).await, [1, 3]);
+
+    // a song made by hand is one that comes in
+    let (status, made) = send(&app, "POST", "/api/songs", json!({"title": "Far Away", "artist": "Art", "duration": 181})).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let new = made["data"]["id"].as_i64().unwrap();
+    assert_eq!(songs_of(&app, &done["playlist_id"]).await, [new, 1, 3]);
+    let list = get(&app, &uri).await;
+    assert!(list["data"].get("waiting").is_none(), "{list}");
+}
+
+#[tokio::test]
+async fn missing_songs_are_saved_as_a_list_and_come_back() {
+    let app = build_app();
+    let (_, done) = import(&app, "Trip.csv", TABLE.as_bytes()).await;
+    let export = |format: &str| format!("/api/playlists/{}/export?format={format}", done["data"]["playlist_id"]);
+
+    let (status, table) = call(&app, "GET", &export("missing"), "application/json", Vec::new()).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        table,
+        "\u{FEFF}Title,Artist,Album,Length,ISRC,MusicBrainz ID\r\nFar Away,Art,Alb,3:00,USABC1100001,\r\n\
+         Intro (Remastered),Art,Alb,1:40,,\r\nNowhere,Art,,,,\r\n"
+    );
+    let (_, m3u) = call(&app, "GET", &export("m3u8"), "application/json", Vec::new()).await;
+    assert!(m3u.contains("02 Café.flac") && !m3u.contains("Far Away"), "{m3u}");
+
+    let (_, file) = call(&app, "GET", &export("json"), "application/json", Vec::new()).await;
+    let (status, again) = import(&app, "Trip.aurora.json", file.as_bytes()).await;
+    assert_eq!(status, 200, "{again}");
+    let list = get(&app, &format!("/api/playlists/{}", again["data"]["playlist_id"])).await;
+    let places: Vec<&Value> = list["data"]["waiting"].as_array().unwrap().iter().map(|w| &w["position"]).collect();
+    assert_eq!(places, [1, 2, 3]);
+
+    let (_, whole) = import(&app, "whole.m3u", b"Art/First/01 Intro.flac\n").await;
+    let uri = format!("/api/playlists/{}/export?format=missing", whole["data"]["playlist_id"]);
+    assert_eq!(call(&app, "GET", &uri, "application/json", Vec::new()).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_list_of_which_nothing_is_there_is_still_made() {
+    let app = build_app();
+    let (status, done) = import(&app, "none.m3u", b"Old/nowhere.mp3\n").await;
+    assert_eq!((status, &done["data"]["matched_count"]), (StatusCode::OK, &json!(0)), "{done}");
+    let list = get(&app, &format!("/api/playlists/{}", done["data"]["playlist_id"])).await;
+    assert_eq!(list["data"]["waiting"][0]["title"], "nowhere");
 }
 
 #[tokio::test]

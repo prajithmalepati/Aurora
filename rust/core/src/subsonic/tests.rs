@@ -206,7 +206,8 @@ async fn songs_are_read_from_search_and_albums() {
         "genre": "Hip-Hop", "coverArt": "mf-082f435a", "size": 19866778, "contentType": "audio/flac",
         "suffix": "FLAC", "duration": 147, "bitRate": 1054, "samplingRate": 44100, "bitDepth": 16,
         "discNumber": 1, "artists": [{"id": "a1", "name": "Kanye"}, {"id": "a2", "name": "Rihanna"}],
-        "displayAlbumArtist": "Various", "replayGain": {"trackGain": -7.5, "trackPeak": 0.98}});
+        "displayAlbumArtist": "Various", "replayGain": {"trackGain": -7.5, "trackPeak": 0.98},
+        "isrc": ["us-abc-11-00001"], "musicBrainzId": "0A1B2C3D-0000-4000-8000-00000000000F"});
     Mock::given(path("/rest/search3"))
         .and(query_param("query", ""))
         .and(query_param("songCount", "500"))
@@ -230,6 +231,8 @@ async fn songs_are_read_from_search_and_albums() {
     assert_eq!((s.duration, s.year, s.track_number, s.sample_rate), (Some(147), Some(2016), Some(1), Some(44100)));
     assert_eq!(s.cover_id.as_deref(), Some("mf-082f435a"));
     assert_eq!(s.replaygain_track_gain, Some(-7.5));
+    assert_eq!(s.isrc.as_deref(), Some("USABC1100001"));
+    assert_eq!(s.mbid.as_deref(), Some("0a1b2c3d-0000-4000-8000-00000000000f"));
     assert_eq!(c.album_ids(0, 500).await.unwrap(), ["al-1"]);
     assert_eq!(c.album_songs("al-1").await.unwrap(), songs);
 }

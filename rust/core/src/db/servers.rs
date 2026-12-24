@@ -198,6 +198,11 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
             "INSERT INTO songs ({COLUMNS}, created_at, updated_at, source, external_id, metadata_version) \
              VALUES ({marks}, ?{time}, ?{time}, ?{src}, ?{ext}, 1)"
         ))?;
+        // apart from the rest: a server that begins to name them has not changed its songs
+        let mut known_by = tx.prepare(
+            "UPDATE songs SET (isrc, mbid) = (?3, ?4) \
+             WHERE source = ?1 AND external_id = ?2 AND (isrc, mbid) IS NOT (?3, ?4)",
+        )?;
         for song in songs {
             counts.restored += restore.execute(params![source, song.id])?;
             let mut row = values(server_id, song);
@@ -210,6 +215,7 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
                 insert.execute(params_from_iter(&row))?;
                 counts.added += 1;
             }
+            known_by.execute(params![source, song.id, song.isrc, song.mbid])?;
         }
     }
     tx.commit()?;
@@ -390,7 +396,7 @@ pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Res
                 "UPDATE songs SET {sets}user_edits = {says}, duration = ?8, bitrate = ?13, sample_rate = ?14, \
                  bit_depth = ?15, file_format = COALESCE(?16, file_format), replaygain_track_gain = ?17, \
                  replaygain_track_peak = ?18, replaygain_album_gain = ?19, replaygain_album_peak = ?20, \
-                 updated_at = ?21 WHERE id = ?1"
+                 updated_at = ?21, isrc = ?22, mbid = ?23 WHERE id = ?1"
             ),
             params![
                 song_id,
@@ -413,7 +419,9 @@ pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Res
                 track_peak,
                 album_gain,
                 album_peak,
-                chrono_now()
+                chrono_now(),
+                t.isrc,
+                t.mbid
             ],
         )?;
     }
@@ -534,6 +542,15 @@ mod tests {
             crate::db::queries::list_songs(&conn, None, Some(&source_of(id)), "title", "asc", 10, 0).unwrap();
         assert_eq!((total, songs.len()), (2, 2));
         assert_eq!(get(&conn, id).unwrap().unwrap().song_count, 2);
+    }
+
+    #[test]
+    fn what_a_recording_is_known_by_is_kept_and_counts_as_no_change() {
+        let (conn, id) = setup();
+        upsert_songs(&conn, id, &[song("1", "One")]).unwrap();
+        let known = RemoteSong { isrc: Some("USABC1100001".into()), mbid: Some("m".into()), ..song("1", "One") };
+        assert_eq!(upsert_songs(&conn, id, &[known]).unwrap(), Counts { unchanged: 1, ..Counts::default() });
+        assert_eq!(text(&conn, "SELECT isrc || mbid FROM songs"), "USABC1100001m");
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod edits;
 pub mod history;
 pub mod library_index;
 pub mod lyrics;
+mod matching;
 mod migrations;
 mod path_finder;
 pub mod queries;
@@ -19,6 +20,7 @@ pub mod scrobble;
 pub mod servers;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod waiting;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;

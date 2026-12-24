@@ -124,4 +124,7 @@ pub struct RemoteSong {
     pub replaygain_track_peak: Option<f64>,
     pub replaygain_album_gain: Option<f64>,
     pub replaygain_album_peak: Option<f64>,
+    pub isrc: Option<String>,
+    /// MusicBrainz' id of the recording.
+    pub mbid: Option<String>,
 }

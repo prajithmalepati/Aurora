@@ -242,6 +242,7 @@ pub fn replace_song(
         }
 
         crate::db::edits::carry_over(conn, old_id, new_id)?;
+        set_recording(conn, new_id, metadata)?;
 
         // Delete old song
         conn.execute("DELETE FROM songs WHERE id = ?1", [old_id])?;
@@ -572,22 +573,20 @@ pub fn import_scanned_songs_opts(
                 conn.last_insert_rowid()
             };
 
-            let max_pos: i64 = conn.query_row(
-                "SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlist_id = ?1",
-                [playlist_id],
-                |row| row.get(0),
-            )?;
+            let end = crate::db::waiting::end_of(conn, playlist_id)?;
 
             for (i, song_id) in ordered_ids.iter().enumerate() {
                 conn.execute(
                     "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![playlist_id, song_id, max_pos + 1 + i as i64, now],
+                    rusqlite::params![playlist_id, song_id, end + i as i64, now],
                 )?;
             }
             tx.commit()?;
             }
         }
     }
+
+    crate::db::waiting::settle_after_change(conn);
 
     // Send done event (after commit, matching Python order)
     if let Some(cb) = progress_cb {
@@ -945,6 +944,7 @@ fn import_one(
         ],
     )?;
     let song_id = conn.last_insert_rowid();
+    set_recording(conn, song_id, metadata)?;
 
     result.imported += 1;
     result.new_songs += 1;
@@ -1070,6 +1070,14 @@ fn update_song_in_place(
         metadata.file_path,
         ],
     )?;
+    set_recording(conn, id, metadata)?;
+    Ok(())
+}
+
+/// What the recording is known by. With it, everything Aurora takes from the tags is read.
+fn set_recording(conn: &Connection, id: i64, metadata: &ScannedMetadata) -> rusqlite::Result<()> {
+    conn.prepare_cached("UPDATE songs SET isrc = ?2, mbid = ?3, metadata_version = ?4 WHERE id = ?1")?
+        .execute(rusqlite::params![id, metadata.isrc, metadata.mbid, super::backfill::ALL_READ])?;
     Ok(())
 }
 
@@ -1550,6 +1558,8 @@ mod tests {
             track_number: None,
             disc_number: None,
             album_artist: None,
+            isrc: None,
+            mbid: None,
         };
         let new_id = replace_song(&conn, 1, &meta, None, "now").unwrap();
         assert_ne!(new_id, 1);
@@ -1620,7 +1630,7 @@ mod tests {
             Some(3),
             Some(1),
             Some("AA".to_string()),
-            1,
+            3,
         );
 
         // new-song INSERT
@@ -1644,7 +1654,7 @@ mod tests {
         let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
         replace_song(&conn, old_id, &meta, None, "now").unwrap();
         let (y, g, _, _, _, v) = q(&conn);
-        assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 1));
+        assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 3));
     }
 
     /// The tags are the user's own: a scan stores the genre and adds none.

@@ -3,11 +3,6 @@
 
 use std::collections::HashMap;
 
-use anyhow::Result;
-use rusqlite::Connection;
-
-use super::queries::ImportSong;
-use super::tag_io::Library;
 use crate::m3u;
 
 struct Filed {
@@ -16,11 +11,30 @@ struct Filed {
     lower: Vec<String>,
 }
 
-pub(super) struct PathFinder<'a> {
-    library: &'a Library,
+#[derive(Default)]
+pub(super) struct PathFinder {
     by_path: HashMap<String, i64>,
     /// By file name in lower case.
     by_name: HashMap<String, Vec<Filed>>,
+}
+
+/// The songs a path fits best, more than one where they fit equally well.
+pub(super) struct Hit {
+    pub(super) ids: Vec<i64>,
+    /// How many names agree, from the file's upward.
+    pub(super) agreeing: usize,
+    /// The very path.
+    pub(super) whole: bool,
+}
+
+/// The name a stored path is filed under.
+pub(super) fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase()
+}
+
+/// The file name a line of a list asks for.
+pub(super) fn wanted_name(line: &str) -> Option<String> {
+    Some(parts(&m3u::local_path(line)?).last()?.to_lowercase())
 }
 
 /// The names in a path, the file's last.
@@ -46,29 +60,22 @@ fn agreeing(a: &[String], b: &[String]) -> usize {
     a.iter().rev().zip(b.iter().rev()).take_while(|(a, b)| a == b).count()
 }
 
-impl<'a> PathFinder<'a> {
-    pub(super) fn new(conn: &Connection, library: &'a Library) -> Result<Self> {
-        let mut finder = PathFinder { library, by_path: HashMap::new(), by_name: HashMap::new() };
-        let mut stmt = conn.prepare("SELECT id, file_path FROM songs WHERE file_path != '' ORDER BY id")?;
-        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-            let (id, path) = row?;
-            let path = path.replace('\\', "/");
-            let parts = parts(&path);
-            let lower = lower(&parts);
-            if let Some(name) = lower.last() {
-                finder.by_name.entry(name.clone()).or_default().push(Filed { id, parts, lower });
-            }
-            finder.by_path.insert(path, id);
+impl PathFinder {
+    pub(super) fn add(&mut self, id: i64, path: &str) {
+        let path = path.replace('\\', "/");
+        let parts = parts(&path);
+        let lower = lower(&parts);
+        if let Some(name) = lower.last() {
+            self.by_name.entry(name.clone()).or_default().push(Filed { id, parts, lower });
         }
-        Ok(finder)
+        self.by_path.insert(path, id);
     }
 
-    /// None where no song has this file name, or where several fit equally well
-    /// and the song's words do not say which.
-    pub(super) fn find(&self, line: &str, song: &ImportSong) -> Option<i64> {
+    /// None where no song has this file name.
+    pub(super) fn find(&self, line: &str) -> Option<Hit> {
         let path = m3u::local_path(line)?;
         if let Some(&id) = self.by_path.get(&path) {
-            return Some(id);
+            return Some(Hit { ids: vec![id], agreeing: parts(&path).len(), whole: true });
         }
         let wanted = parts(&path);
         let wanted_lower = lower(&wanted);
@@ -88,36 +95,18 @@ impl<'a> PathFinder<'a> {
             })
             .collect();
         let best = *ranks.iter().max()?;
-        let tied: Vec<i64> = named.iter().zip(ranks).filter(|(_, r)| *r == best).map(|(f, _)| f.id).collect();
-        match tied[..] {
-            [only] => Some(only),
-            _ => self.by_words(&tied, song),
-        }
-    }
-
-    fn by_words(&self, tied: &[i64], song: &ImportSong) -> Option<i64> {
-        if song.title.is_empty() {
-            return None;
-        }
-        let album = song.album.as_deref();
-        let mut found = self.library.find(&song.title, &song.artist, album, song.duration, true);
-        // a title with " - " in it and no artist reads like both
-        if found.is_empty() && !song.artist.is_empty() {
-            let whole = format!("{} - {}", song.artist, song.title);
-            found = self.library.find(&whole, "", album, song.duration, true);
-        }
-        found.retain(|id| tied.contains(id));
-        match found[..] {
-            [only] => Some(only),
-            _ => None,
-        }
+        let ids = named.iter().zip(ranks).filter(|(_, r)| *r == best).map(|(f, _)| f.id).collect();
+        Some(Hit { ids, agreeing: best.0, whole: false })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
-    use crate::db::queries::import_playlist;
+    use crate::db::matching::{Found, Matcher};
+    use crate::db::queries::{ImportSong, import_playlist};
 
     fn add(conn: &Connection, id: i64, path: &str, title: &str, artist: &str, duration: i64) {
         conn.execute(
@@ -129,7 +118,7 @@ mod tests {
     }
 
     fn song(title: &str, artist: &str, duration: Option<f64>) -> ImportSong {
-        ImportSong { file_path: None, title: title.into(), artist: artist.into(), album: None, duration }
+        ImportSong { title: title.into(), artist: artist.into(), duration, ..ImportSong::default() }
     }
 
     fn library(paths: &[&str]) -> Connection {
@@ -141,8 +130,11 @@ mod tests {
     }
 
     fn find(conn: &Connection, line: &str, words: &ImportSong) -> Option<i64> {
-        let library = Library::read(conn).unwrap();
-        PathFinder::new(conn, &library).unwrap().find(line, words)
+        let line = ImportSong { file_path: Some(line.into()), ..words.clone() };
+        match Matcher::new(conn, std::slice::from_ref(&line)).unwrap().by_path(&line, true) {
+            Found::Certain(id) => Some(id),
+            _ => None,
+        }
     }
 
     fn by_path(conn: &Connection, line: &str) -> Option<i64> {
@@ -236,13 +228,13 @@ mod tests {
             .collect();
 
         let start = std::time::Instant::now();
-        let (_, _, matched, missing) = import_playlist(&conn, "Big", None, None, None, None, None, &lines).unwrap();
+        let done = import_playlist(&conn, "Big", None, None, None, None, None, &lines).unwrap();
         let took = start.elapsed();
 
         // past the capture of the test harness, so that the log says how long it took
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "20,000 songs, 5,000 lines: {took:?}");
-        assert_eq!((matched, missing.len()), (5_000, 0));
+        assert_eq!((done.matched, done.unmatched.len()), (5_000, 0));
         // 0.7 to 0.9 s unoptimized on GitHub; a walk through the library for every line is far over this
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }

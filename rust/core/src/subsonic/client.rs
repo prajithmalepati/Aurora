@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::{Address, Credential, Error, RemoteSong, ServerInfo};
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
+use crate::recording;
 
 const MAX_REDIRECTS: usize = 3;
 /// Longest song, album or cover id taken from a server, in bytes.
@@ -152,6 +153,14 @@ fn names(v: &Value, key: &str) -> Vec<String> {
     list.into_iter().flatten().filter_map(|a| text(a, "name")).collect()
 }
 
+/// A list by the protocol; some servers give one text.
+fn isrc(v: &Value) -> Option<String> {
+    match v.get("isrc")? {
+        Value::Array(list) => list.iter().filter_map(Value::as_str).find_map(recording::isrc),
+        one => one.as_str().and_then(recording::isrc),
+    }
+}
+
 /// One `Child`; `None` for folders, videos and entries without an id.
 fn song(v: &Value) -> Result<Option<RemoteSong>, Error> {
     if v["isDir"].as_bool() == Some(true) || v["isVideo"].as_bool() == Some(true) {
@@ -183,6 +192,8 @@ fn song(v: &Value) -> Result<Option<RemoteSong>, Error> {
         replaygain_track_peak: gain("trackPeak"),
         replaygain_album_gain: gain("albumGain"),
         replaygain_album_peak: gain("albumPeak"),
+        isrc: isrc(v),
+        mbid: text(v, "musicBrainzId").and_then(|id| recording::mbid(&id)),
     }))
 }
 
