@@ -657,7 +657,7 @@
 }
 
 /* ---------- lists on the night ---------- */
-.song-list { container-type: inline-size; }
+html:not([data-shelf]) .song-list { container-type: inline-size; }
 .song-row > td:first-child { border-radius: 12px 0 0 12px; }
 .song-row > td:last-child { border-radius: 0 12px 12px 0; }
 .song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }

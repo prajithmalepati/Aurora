@@ -41,6 +41,7 @@ function world() {
     setViewport: () => {},
     wake: () => {},
     touch: () => {},
+    redraw: () => {},
     dispose: () => {},
   }
   const stage = new Stage({ position: () => 0, loadLevels: async () => null })
