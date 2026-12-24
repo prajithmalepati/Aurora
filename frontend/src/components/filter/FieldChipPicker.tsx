@@ -2,6 +2,7 @@ import { forwardRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { ChevronLeft, Minus, Plus } from "lucide-react"
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
+import { Dropdown } from "@/components/ui/Dropdown"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   FIELDS, fieldMeta, operatorsFor, buildTerm, minutesToSeconds, isTextRepresentable,
@@ -49,6 +50,13 @@ const PRESETS: Array<{ label: string; n: number; unit: AgoUnit }> = [
   { label: "30 days", n: 30, unit: "d" },
   { label: "90 days", n: 90, unit: "d" },
   { label: "1 year", n: 1, unit: "y" },
+]
+
+const UNITS: Array<{ value: AgoUnit; label: string }> = [
+  { value: "d", label: "days" },
+  { value: "w", label: "weeks" },
+  { value: "m", label: "months" },
+  { value: "y", label: "years" },
 ]
 
 /** Keeps arrow keys and Enter working in cmdk lists that have no visible search box. */
@@ -156,15 +164,7 @@ function DateValue({ meta, op, onApply }: { meta: FieldMeta; op: "within" | "old
           type="number" min={1} step={1} aria-label="Custom amount" value={n}
           onChange={(e) => setN(e.target.value)} className={`${FIELD_INPUT} ${NO_SPIN} !w-16 flex-shrink-0 text-center`}
         />
-        <select
-          aria-label="Custom unit" value={unit} onChange={(e) => setUnit(e.target.value as AgoUnit)}
-          className={`${FIELD_INPUT} flex-1 min-w-0`}
-        >
-          <option value="d">days</option>
-          <option value="w">weeks</option>
-          <option value="m">months</option>
-          <option value="y">years</option>
-        </select>
+        <Dropdown label="Custom unit" value={unit} onChange={setUnit} options={UNITS} className={`${FIELD_INPUT} flex-1 min-w-0`} />
         <button type="submit" disabled={!valid} className={QUIET_BTN} style={QUIET_SURFACE}>Add</button>
       </form>
     </>

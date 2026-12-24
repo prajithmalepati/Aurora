@@ -283,6 +283,26 @@
 .menu-item[data-on] {
   color: var(--night-lit);
 }
+/* in a dropdown the pointer and the arrow keys move one and the same mark */
+.menu-item[role="option"] {
+  outline: none;
+}
+.menu-item[role="option"]:not([data-highlighted]) {
+  background: none;
+}
+.menu-item[role="option"][data-highlighted] {
+  background: var(--fill);
+}
+/* over a dialog or a popover, a press beside the open list closes the list alone */
+.dropdown-backdrop {
+  display: none;
+}
+[data-base-ui-portal] [data-base-ui-portal] > .dropdown-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+}
 .card {
   background: var(--panel);
   border-radius: 16px;
