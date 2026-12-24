@@ -121,6 +121,8 @@ $title = 'Aurora Setup'
 State 'before'
 Start-Process $New
 $h = Page 'Install'; Shot '01-start' $h; Names $h; Tabs $h 4
+$heard = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+Check ([bool]($heard -match 'Every album has its own northern lights')) 'readers get the words that are in the picture'
 # Tab to the link and Enter: the folder row
 foreach ($i in 1..4) { if ((Focused $h) -match 'Choose the folder') { break }; Key $h '{TAB}' }
 Key $h ' '; Shot '02-folder' $h
