@@ -471,11 +471,25 @@ This is an **additive** operation — it does not remove existing tags.
 
 The `song_ids` array contains all song IDs in the playlist in their new order. Position is assigned based on array index.
 
+In a playlist with waiting rows, `waiting` may say where they stand: pairs of a row's id and its place in the whole list, songs and waiting rows together, such as `[[7, 1]]`. Rows not named keep their place.
+
 **Response (200):** Returns the full playlist with songs in new order.
 
 **Errors:**
 - `404` — playlist not found
 - `400` — song_ids doesn't match the actual songs in the playlist
+
+---
+
+### Waiting rows
+
+A line of an imported playlist without a certain song waits in the playlist. `GET /api/playlists/{id}` then has `waiting`, a list of `{id, position, title, artist, album, duration, maybe}`; `position` counts together with that of the songs, and `maybe` is a song that may be the one, or null. `GET /api/playlists` then has `waiting_count` on the playlist, and once `meta.placed`, the number of rows that found their song since the last request.
+
+- `POST /api/playlists/{id}/waiting/{row}` with `{"song_id": 5, "same": true}`: the row is this song and it takes its place. With `false`, this song is not suggested for the row again.
+- `DELETE /api/playlists/{id}/waiting/{row}`: removes the row.
+- `GET /api/playlists/{id}/export?format=missing`: the waiting rows as CSV.
+
+The first two return the full playlist, or `404` if the row or the song is gone.
 
 ---
 

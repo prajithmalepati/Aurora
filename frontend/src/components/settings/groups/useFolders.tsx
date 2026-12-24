@@ -4,6 +4,7 @@ import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
+import { broughtIn } from "@/lib/waiting"
 import { libraryChanged } from "@/mix/stale"
 import { useImportStore } from "@/stores/importStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -123,6 +124,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       if (result.imported) {
         libraryChanged()
         void useSongStore.getState().refetchSongs()
+        void usePlaylistStore.getState().fetchPlaylists()
       }
       toast.success(lookedMessage(result, nameOf(path), before))
     } catch (e) {
@@ -205,9 +207,10 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     try {
       const form = new FormData()
       form.append("file", file)
-      const { data } = await api.postUpload<{ data: { name: string; matched_count: number; unmatched_paths?: string[] } }>("/playlists/import", form)
-      toast.success(`“${data.name}” is there, with ${songs(data.matched_count)}`)
-      if (data.unmatched_paths?.length) toast(`${songs(data.unmatched_paths.length)} of the list are not in your library`, { duration: 6000 })
+      const { data } = await api.postUpload<{ data: { name: string; matched_count: number; unmatched_paths?: string[]; unsure_count?: number } }>("/playlists/import", form)
+      const { said, more } = broughtIn(data.name, data.matched_count, data.unmatched_paths?.length ?? 0, data.unsure_count)
+      toast.success(said)
+      if (more) toast(more, { duration: 8000 })
       await usePlaylistStore.getState().fetchPlaylists()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "The list could not be read")
@@ -283,8 +286,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       words: "import file", control: <Action onClick={() => setSongOpen(true)}>Choose a file</Action>, press: () => setSongOpen(true),
     },
     {
-      id: "list-add", group: "folders", section: "One at a time", name: "Bring in a playlist", line: "From another player: an M3U, M3U8 or JSON file.",
-      words: "import m3u json", control: <Action busy={importing} onClick={() => listFile.current?.click()}>{importing ? "Reading…" : "Choose a file"}</Action>,
+      id: "list-add", group: "folders", section: "One at a time", name: "Bring in a playlist", line: "From another player or service: an M3U, M3U8, CSV or JSON file.",
+      words: "import m3u csv json", control: <Action busy={importing} onClick={() => listFile.current?.click()}>{importing ? "Reading…" : "Choose a file"}</Action>,
       press: () => listFile.current?.click(),
     },
     ...tagFile.settings,
@@ -295,7 +298,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     settings: [...rows, ...always],
     dialogs: (
       <>
-        <input ref={listFile} type="file" accept=".m3u,.m3u8,.json" className="hidden" onChange={importList} />
+        <input ref={listFile} type="file" accept=".m3u,.m3u8,.csv,.tsv,.json" className="hidden" onChange={importList} />
         <AddSongDialog open={songOpen} onOpenChange={setSongOpen} />
         {tagFile.dialogs}
         {tidy.dialogs}

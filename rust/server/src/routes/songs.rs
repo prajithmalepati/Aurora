@@ -175,6 +175,7 @@ pub async fn create_song(
         body.file_path.as_deref(),
     ) {
         Ok(song_id) => {
+            aurora_core::db::waiting::settle_after_change(&conn);
             // Fetch the full song to return
             match aurora_core::db::queries::get_song(&conn, song_id) {
                 Ok(Some(song)) => {

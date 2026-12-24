@@ -54,6 +54,8 @@ export interface Playlist {
   /** its own shape of the fade; absent: the one in Settings */
   crossfade_curve?: "linear" | "equalpower" | "overlap" | "lagged" | null
   song_count: number
+  /** its lines that have no song yet; absent: none */
+  waiting_count?: number
   dominant_color?: string | null
   dominant_color_2?: string | null
   created_at: string
@@ -67,6 +69,20 @@ export interface PlaylistRef {
 
 export interface PlaylistDetail extends Playlist {
   songs: PlaylistSong[]
+  waiting?: WaitingSong[]
+}
+
+/** A line of a playlist whose song is not in the library. `position` counts songs and these rows together. */
+export interface WaitingSong {
+  id: number
+  position: number
+  title: string
+  artist: string
+  album: string | null
+  duration: number | null
+  file_path?: null
+  /** a song that may be the one */
+  maybe: Pick<PlaylistSong, "id" | "title" | "artist" | "album" | "duration"> | null
 }
 
 export interface PlaylistSong {

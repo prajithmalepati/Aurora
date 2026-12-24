@@ -77,6 +77,8 @@ impl Library {
             track_number: tags.track,
             disc_number: tags.disc,
             album_artist: None,
+            isrc: None,
+            mbid: None,
         };
         let prefix = super::super::missing::folder_prefix(&self.root.path().to_string_lossy());
         // stored paths and the prefix must agree where the temp dir is a link

@@ -3,7 +3,7 @@
 use percent_encoding::percent_decode_str;
 
 /// A list of 50,000 songs with a line of words for each. Anything longer is not a playlist.
-const MAX_LINES: usize = 100_000;
+pub(crate) const MAX_LINES: usize = 100_000;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
@@ -62,7 +62,7 @@ fn extinf(info: &str) -> Entry {
 }
 
 /// UTF-8, or else Windows-1252, which older Windows players write.
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}',
         '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',

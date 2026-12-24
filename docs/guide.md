@@ -45,6 +45,16 @@ A smart playlist fills itself by a rule, so you never add songs to it by hand. P
 | `played:0` | songs you have never played |
 | `genre:jazz AND year:1990..1999` | jazz from the 1990s |
 
+## Bringing in a playlist
+
+**Settings, Folders, Bring in a playlist** reads M3U and M3U8 lists of other players, Aurora's own JSON, and tables (CSV) such as Exportify, Soundiiz and TuneMyMusic save them. A table needs a column with the titles; Aurora also uses the artist, album, length, ISRC and MusicBrainz ID if they are there.
+
+- **Songs you have** take their place in the list.
+- **Songs you do not have** stand in the playlist as gray rows. They are not played or counted. When such a song comes into your library, from a folder or a server, it takes its place by itself.
+- **When Aurora is not sure**, the row shows a song of yours and asks **Is it this one?** After **No**, that song is not offered again.
+
+To take the rest elsewhere, right-click the playlist and choose **Save missing songs as a list**. This is a table with title, artist, album, length, ISRC and MusicBrainz ID.
+
 ## What counts as a play
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.

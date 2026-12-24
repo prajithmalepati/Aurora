@@ -1,10 +1,11 @@
 import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { Playlist, PlaylistDetail, PlaylistSong, ApiResponse } from "@/types"
+import type { Playlist, PlaylistDetail, ApiResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
 import { putBack } from "@/lib/putBack"
+import { foundTheirPlace, isWaiting, lineId, linesOf, orderOf, type Line } from "@/lib/waiting"
 
 interface PlaylistState {
   playlists: Playlist[]
@@ -32,29 +33,59 @@ interface PlaylistState {
   addSongToPlaylist: (playlistId: number, songId: number) => Promise<void>
   /** With Undo, which puts them back where they were. */
   removeSongsFromPlaylist: (playlistId: number, songIds: number[]) => Promise<void>
-  reorderSongs: (playlistId: number, songIds: number[]) => Promise<void>
+  /** `waiting`: waiting rows with their places in the whole list; those left out stay where they are. */
+  reorderSongs: (playlistId: number, songIds: number[], waiting?: [number, number][]) => Promise<void>
+  /** Whether a waiting row means the song it was shown with. */
+  answerWaiting: (playlistId: number, row: number, songId: number, same: boolean) => Promise<void>
+  removeWaiting: (playlistId: number, row: number) => Promise<void>
   updateSongTiming: (songId: number, startMs: number, endMs: number) => void
   clearActivePlaylist: () => void
 }
 
 /** The songs `ids` of a playlist back into it: at their places of `was`, with their trim. */
-async function putSongsBack(playlistId: number, was: PlaylistSong[], ids: number[]): Promise<void> {
+async function putSongsBack(playlistId: number, was: Line[], ids: number[]): Promise<void> {
   const songs = `/playlists/${playlistId}/songs`
   try {
     for (const id of ids) {
       await api.post(songs, { song_id: id })
-      const { start_time_ms = 0, end_time_ms = 0 } = was.find((s) => s.id === id) ?? {}
+      const { start_time_ms = 0, end_time_ms = 0 } = was.find((s) => !isWaiting(s) && s.id === id) as Partial<PlaylistDetail["songs"][number]> ?? {}
       if (start_time_ms || end_time_ms) await api.patch(`${songs}/${id}/timing`, { start_time_ms, end_time_ms })
     }
-    const now = (await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${playlistId}`)).data.songs
+    const lines = (list: Line[]) => list.map((line) => ({ id: lineId(line) }))
+    const now = lines(linesOf((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${playlistId}`)).data))
+    const before = lines(was)
     // from the last to the first, so that what followed a song is there before it
-    const order = was.reduceRight(
-      (list, song, at) => (ids.includes(song.id) ? putBack(list, was, at) : list),
-      now.filter((s) => !ids.includes(s.id)),
+    const order = before.reduceRight(
+      (list, { id }, at) => (ids.includes(id) ? putBack(list, before, at) : list),
+      now.filter(({ id }) => !ids.includes(id)),
     )
-    await usePlaylistStore.getState().reorderSongs(playlistId, order.map((s) => s.id))
+    const { songIds, waiting } = orderOf(order.map(({ id }) => id))
+    await usePlaylistStore.getState().reorderSongs(playlistId, songIds, waiting)
   } catch (e: unknown) {
     toast.error(errorMessage(e) ?? "Failed to put the song back")
+  }
+  await usePlaylistStore.getState().fetchPlaylists()
+}
+
+/** The open playlist read again without placeholders, which would take the list off the screen. */
+async function rereadOpen(): Promise<void> {
+  const open = usePlaylistStore.getState().activePlaylist?.id
+  if (open === undefined) return
+  const res = await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${open}`).catch(() => null)
+  if (res) showIfOpen(res.data)
+}
+
+function showIfOpen(playlist: PlaylistDetail) {
+  if (usePlaylistStore.getState().activePlaylist?.id === playlist.id) usePlaylistStore.setState({ activePlaylist: playlist })
+}
+
+/** A change to a waiting row, answered with the whole playlist. */
+async function changeWaiting(change: () => Promise<ApiResponse<PlaylistDetail>>): Promise<void> {
+  try {
+    showIfOpen((await change()).data)
+  } catch (e: unknown) {
+    toast.error(errorMessage(e) ?? "That did not work")
+    await rereadOpen()
   }
   await usePlaylistStore.getState().fetchPlaylists()
 }
@@ -72,6 +103,11 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     try {
       const res = await api.get<ApiResponse<Playlist[]>>("/playlists")
       set({ playlists: res.data, loading: false })
+      const placed = Number(res.meta?.placed ?? 0)
+      if (placed) {
+        toast(foundTheirPlace(placed))
+        void rereadOpen()
+      }
     } catch (e: unknown) {
       set({ error: errorMessage(e), loading: false })
     }
@@ -153,7 +189,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   },
 
   removeSongsFromPlaylist: async (playlistId, songIds) => {
-    const shown = () => (get().activePlaylist?.id === playlistId ? get().activePlaylist!.songs : [])
+    const shown = () => (get().activePlaylist?.id === playlistId ? linesOf(get().activePlaylist!) : [])
     const was = shown()
     const gone: number[] = []
     try {
@@ -176,9 +212,14 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
-  reorderSongs: async (playlistId, songIds) => {
+  answerWaiting: (playlistId, row, songId, same) =>
+    changeWaiting(() => api.post(`/playlists/${playlistId}/waiting/${row}`, { song_id: songId, same })),
+
+  removeWaiting: (playlistId, row) => changeWaiting(() => api.delete(`/playlists/${playlistId}/waiting/${row}`)),
+
+  reorderSongs: async (playlistId, songIds, waiting = []) => {
     try {
-      await api.put(`/playlists/${playlistId}/songs/reorder`, { song_ids: songIds })
+      await api.put(`/playlists/${playlistId}/songs/reorder`, { song_ids: songIds, ...(waiting.length ? { waiting } : {}) })
       if (get().activePlaylist?.id === playlistId) {
         await get().fetchPlaylistDetail(playlistId)
       }

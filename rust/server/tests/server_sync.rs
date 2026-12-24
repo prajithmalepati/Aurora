@@ -90,6 +90,29 @@ async fn songs_are_added_changed_and_marked_missing_but_never_deleted() {
 }
 
 #[tokio::test]
+async fn a_pass_gives_waiting_rows_their_songs() {
+    use aurora_core::db::queries::{ImportSong, import_playlist};
+    let f = fixture().await;
+    let line = |title: &str, isrc: Option<&str>| ImportSong {
+        title: title.into(),
+        artist: "A".into(),
+        isrc: isrc.map(Into::into),
+        ..ImportSong::default()
+    };
+    let lines = [line("Song 2", None), line("Other name", Some("USABC1100001")), line("Song 9", None)];
+    import_playlist(&*f.db.lock().await, "P", None, None, None, None, None, &lines).unwrap();
+    let mut named = song(3, "Song 3");
+    named["isrc"] = json!(["USABC1100001"]);
+    at(&f.server, 0, ok(json!({"searchResult3": {"song": [song(2, "Song 2"), named]}}))).await;
+    at(&f.server, 2, page(0..0)).await;
+    f.sync().await.unwrap();
+    let places = "SELECT GROUP_CONCAT(external_id * 10 + position, '') + 0 FROM \
+                  (SELECT external_id, position FROM playlist_songs JOIN songs ON songs.id = song_id ORDER BY position)";
+    assert_eq!(f.count(places).await, 2031);
+    assert_eq!(f.count("SELECT position FROM playlist_missing").await, 2);
+}
+
+#[tokio::test]
 async fn a_failed_pass_marks_nothing_missing_and_records_why() {
     let f = fixture().await;
     at(&f.server, 0, page(1..4)).await;

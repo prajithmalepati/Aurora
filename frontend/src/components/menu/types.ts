@@ -43,7 +43,7 @@ export type Target =
   | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean; show?: boolean } & About)
   | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About & Keeping)
   | { kind: "folder"; music: Music; path: string }
-  | ({ kind: "playlist"; music: Music; id: number; name: string; count: number } & Keeping)
+  | ({ kind: "playlist"; music: Music; id: number; name: string; count: number; missing?: number } & Keeping)
   | { kind: "smart"; music: Music; sp: SmartPlaylistDefinition }
   | { kind: "tag"; music: Music; name: string }
   | { kind: "artist"; music: Music; name: string }
@@ -59,6 +59,7 @@ export type ItemId =
   | "artist"
   | "folder"
   | "edit"
+  | "saveMissing"
   | "editInMix"
   | "rename"
   | "trim"

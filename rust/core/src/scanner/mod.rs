@@ -22,6 +22,8 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use crate::recording;
+
 // ---------------------------------------------------------------------------
 // Data types
 // ---------------------------------------------------------------------------
@@ -65,9 +67,12 @@ pub struct ScannedMetadata {
     pub track_number: Option<i64>,
     pub disc_number: Option<i64>,
     pub album_artist: Option<String>,
+    // --- what the recording is known by ---
+    pub isrc: Option<String>,
+    pub mbid: Option<String>,
 }
 
-/// Year, genre, track, disc and album artist read from a file's tags.
+/// Year, genre, track, disc, album artist and the recording's ids read from a file's tags.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagFields {
     pub year: Option<i64>,
@@ -75,6 +80,9 @@ pub struct TagFields {
     pub track_number: Option<i64>,
     pub disc_number: Option<i64>,
     pub album_artist: Option<String>,
+    pub isrc: Option<String>,
+    /// MusicBrainz' id of the recording.
+    pub mbid: Option<String>,
 }
 
 /// The year a tag states: the four leading digits of its year field, else of
@@ -114,6 +122,8 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
         album_artist: t
             .get_string(ItemKey::AlbumArtist)
             .and_then(non_empty),
+        isrc: t.get_strings(ItemKey::Isrc).find_map(recording::isrc),
+        mbid: t.get_strings(ItemKey::MusicBrainzRecordingId).find_map(recording::mbid),
     }
 }
 
@@ -483,6 +493,8 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         track_number: tag_fields.track_number,
         disc_number: tag_fields.disc_number,
         album_artist: tag_fields.album_artist,
+        isrc: tag_fields.isrc,
+        mbid: tag_fields.mbid,
     })
 }
 
@@ -505,6 +517,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_recording_is_read_from_every_sort_of_tag() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+        let id = "0a1b2c3d-0000-4000-8000-00000000000f";
+        let dir = tempfile::tempdir().unwrap();
+        for kind in [TagType::Id3v2, TagType::VorbisComments, TagType::Mp4Ilst, TagType::Ape] {
+            let mut tag = Tag::new(kind);
+            tag.insert_text(ItemKey::Isrc, "us-abc-11-00001".into());
+            tag.insert_text(ItemKey::MusicBrainzRecordingId, id.to_uppercase());
+            let fields = tag_fields_from_tag(Some(&tag));
+            assert_eq!((fields.isrc.as_deref(), fields.mbid.as_deref()), (Some("USABC1100001"), Some(id)), "{kind:?}");
+        }
+        // through a file: ID3 keeps the id in a frame of its own
+        let path = dir.path().join("a.wav");
+        std::fs::write(&path, db::create_minimal_wav()).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Isrc, "USABC1100001".into());
+        tag.insert_text(ItemKey::MusicBrainzRecordingId, id.into());
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        let fields = read_tag_fields(&path.to_string_lossy()).unwrap();
+        assert_eq!((fields.isrc.as_deref(), fields.mbid.as_deref()), (Some("USABC1100001"), Some(id)));
+    }
 
     // ----- parse_artists tests -----
 
