@@ -152,8 +152,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     let (heading, rows) = table.split_first().ok_or(Error::NoTitles)?;
     let columns = Columns::of(heading).ok_or(Error::NoTitles)?;
     let cell = |row: &[String], at: Option<usize>| -> String {
-        let text = at.and_then(|i| row.get(i)).map(|v| v.trim()).unwrap_or_default();
-        text.strip_prefix('\'').filter(|t| is_formula(t)).unwrap_or(text).to_string()
+        restored(at.and_then(|i| row.get(i)).map(|v| v.trim()).unwrap_or_default())
     };
     let lengths: Vec<&str> = rows.iter().filter_map(|r| r.get(columns.length?)).map(|v| v.trim()).collect();
     let in_ms = columns.in_ms || looks_like_ms(&lengths);
@@ -175,21 +174,30 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     Ok(entries.collect())
 }
 
-/// Whether a spreadsheet would run the text. Real titles start with these signs too, but a formula that does anything
-/// also needs one of the others.
-fn is_formula(text: &str) -> bool {
-    text.trim_start_matches(' ').starts_with(['=', '+', '-', '@', '\t', '\r']) && text.contains(['(', '|', '!'])
+const PIECE_ENDS: [char; 4] = [';', '\t', '\n', '\r'];
+
+/// Whether a spreadsheet could run this piece of a text. "=", "+44" and "@ Home" are only titles.
+fn is_formula(piece: &str) -> bool {
+    let piece = piece.trim_start().trim_end_matches(PIECE_ENDS);
+    piece.strip_prefix(['=', '+', '-', '@']).is_some_and(|rest| !rest.chars().all(|c| c.is_alphanumeric() || c == ' '))
+}
+
+/// Every piece that could stand in a cell of its own: some programs split at `;` or a tab whatever the quotes say.
+fn each_piece(text: &str, change: impl Fn(&str) -> String) -> String {
+    text.split_inclusive(PIECE_ENDS).map(change).collect()
+}
+
+/// A single quote before a formula makes it text.
+fn defused(text: &str) -> String {
+    each_piece(text, |piece| if is_formula(piece) { format!("'{piece}") } else { piece.to_string() })
+}
+
+fn restored(text: &str) -> String {
+    each_piece(text, |piece| piece.strip_prefix('\'').filter(|p| is_formula(p)).unwrap_or(piece).to_string())
 }
 
 fn quoted(value: &str) -> String {
-    if is_formula(value) {
-        // the first quote makes it text; `read` takes it away again
-        format!("\"'{}\"", value.replace('"', "\"\""))
-    } else if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
+    format!("\"{}\"", defused(value).replace('"', "\"\""))
 }
 
 /// A table that [`read`] and the usual programs understand; the mark at its start tells Excel that it is UTF-8.
@@ -283,14 +291,25 @@ mod tests {
 
     #[test]
     fn a_title_that_a_spreadsheet_would_run_is_written_as_text() {
-        let titles = ["=HYPERLINK(\"http://x\",\"y\")", "=cmd|'/C calc'!A0", "=", "+44", "-", "@home", "'Til (Live)"];
-        let list = titles.map(|t| entry(t, t, t, None, ""));
-        let file = write(&list);
-        let rows: Vec<&str> = file.split("\r\n").skip(1).map(|r| r.trim_end_matches(',')).collect();
-        assert!(rows[0].starts_with("\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",\"'="), "{file}");
-        assert!(rows[1].starts_with("\"'=cmd|'/C calc'!A0\",\"'="), "{file}");
-        assert_eq!(rows[2..7], ["=,=,=", "+44,+44,+44", "-,-,-", "@home,@home,@home", "'Til (Live),'Til (Live),'Til (Live)"]);
-        assert_eq!(read(file.as_bytes()).unwrap(), list);
+        for (title, written) in [
+            ("=HYPERLINK(\"http://x\",\"y\")", "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\""),
+            ("=cmd|'/C calc'!A0", "\"'=cmd|'/C calc'!A0\""),
+            ("x;=cmd|'/C calc'!A0;y", "\"x;'=cmd|'/C calc'!A0;y\""),
+            ("a\t +B1#", "\"a\t' +B1#\""),
+            ("a\n@B1#\nb", "\"a\n'@B1#\nb\""),
+            ("=A1#", "\"'=A1#\""),
+            ("=", "\"=\""),
+            ("+44; - ;b", "\"+44; - ;b\""),
+            ("+44", "\"+44\""),
+            ("-", "\"-\""),
+            ("@ Home", "\"@ Home\""),
+            ("'Til; (Live)", "\"'Til; (Live)\""),
+        ] {
+            let list = [entry(title, title, title, None, "")];
+            let file = write(&list);
+            assert!(file.ends_with(&format!("\r\n{written},{written},{written},,,\r\n")), "{file}");
+            assert_eq!(read(file.as_bytes()).unwrap(), list);
+        }
     }
 
     #[test]

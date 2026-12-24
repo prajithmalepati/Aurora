@@ -193,8 +193,8 @@ async fn missing_songs_are_saved_as_a_list_and_come_back() {
     assert_eq!(status, 200);
     assert_eq!(
         table,
-        "\u{FEFF}Title,Artist,Album,Length,ISRC,MusicBrainz ID\r\nFar Away,Art,Alb,3:00,USABC1100001,\r\n\
-         Intro (Remastered),Art,Alb,1:40,,\r\nNowhere,Art,,,,\r\n"
+        "\u{FEFF}Title,Artist,Album,Length,ISRC,MusicBrainz ID\r\n\"Far Away\",\"Art\",\"Alb\",3:00,USABC1100001,\r\n\
+         \"Intro (Remastered)\",\"Art\",\"Alb\",1:40,,\r\n\"Nowhere\",\"Art\",\"\",,,\r\n"
     );
     let (_, m3u) = call(&app, "GET", &export("m3u8"), "application/json", Vec::new()).await;
     assert!(m3u.contains("02 Café.flac") && !m3u.contains("Far Away"), "{m3u}");
