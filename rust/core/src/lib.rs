@@ -8,6 +8,7 @@ pub mod scanner;
 pub mod scrobble;
 pub mod serializer;
 pub mod subsonic;
+pub mod webdav;
 
 // Re-export rusqlite so server can reference the Connection type
 // without adding rusqlite as a direct dependency.

@@ -19,10 +19,21 @@ use serde_json::{Value, json};
 use aurora_core::db::servers;
 use aurora_core::scrobble::secrets::{self, ServerSecret};
 use aurora_core::subsonic::{Address, Client, Credential, Error, ServerInfo};
+use aurora_core::webdav;
 
 use super::envelope;
 use crate::AppState;
 use crate::server_sync::{self, Claim};
+use crate::webdav::{Loading, Step, Storage};
+
+/// `servers.kind` of cloud storage.
+const WEBDAV: &str = "webdav";
+
+/// A registered server, ready to be asked.
+pub(super) enum Remote {
+    Music(Client),
+    Storage(Storage),
+}
 
 pub fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
@@ -61,22 +72,28 @@ fn db_path(state: &AppState) -> Result<PathBuf, Response> {
 }
 
 /// A client for a registered server, with the sign-in entered for its address.
-pub(super) async fn client_for(state: &AppState, id: i64) -> Result<Client, Response> {
+pub(super) async fn client_for(state: &AppState, id: i64) -> Result<Remote, Response> {
     let server = servers::get(&*state.conn.lock().await, id)
         .map_err(|_| broken())?
         .ok_or_else(|| envelope::not_found("Server not found").into_response())?;
-    let store = secrets::load(&secrets::path_for(&db_path(state)?));
+    let db_path = db_path(state)?;
+    let store = secrets::load(&secrets::path_for(&db_path));
     let secret = store
         .servers
         .get(&id.to_string())
         .filter(|s| s.base_url == server.base_url)
         .ok_or_else(|| problem(StatusCode::CONFLICT, "Enter the sign-in for this server again"))?;
+    if server.kind == WEBDAV {
+        let client = webdav::Client::new(&server.base_url, &server.username, &secret.secret).map_err(failed)?;
+        let key = (db_path, id);
+        return Ok(Remote::Storage(Storage { client: Arc::new(client), addons: state.addon_state.clone(), key }));
+    }
     let cred = if secret.api_key {
         Credential::ApiKey(secret.secret.clone())
     } else {
         Credential::Password { username: server.username, password: secret.secret.clone() }
     };
-    Client::new(&server.base_url, cred).map_err(failed)
+    Client::new(&server.base_url, cred).map(Remote::Music).map_err(failed)
 }
 
 // ── Adding, listing, removing ────────────────────────────────────────
@@ -89,6 +106,10 @@ struct SignIn {
     username: Option<String>,
     password: Option<String>,
     api_key: Option<String>,
+    /// `webdav` for cloud storage.
+    kind: Option<String>,
+    /// For cloud storage: the folder to look in, as the test listed it.
+    folder: Option<String>,
 }
 
 /// The body, or a fixed text: serde's own message repeats what it could not
@@ -105,27 +126,64 @@ fn read_form(body: Form) -> Result<SignIn, Response> {
         .map_err(|_| envelope::bad_request("The request body is not what this expects").into_response())
 }
 
-/// Check the form and sign in. Returns the client, the sign-in and what the
-/// server says it is.
-async fn sign_in(form: SignIn) -> Result<(Client, Credential, ServerInfo, Option<String>), Response> {
+/// The form signed in with.
+struct SignedIn {
+    /// The address to keep.
+    url: String,
+    cred: Credential,
+    kind: String,
+    name: Option<String>,
+    info: ServerInfo,
+    /// Cloud storage: the folders to choose from.
+    folders: Vec<webdav::Entry>,
+}
+
+/// A refused sign-in. A wrong password is the form's mistake.
+fn refused(e: Error) -> Response {
+    let status = match e {
+        Error::Auth(_) | Error::BadAddress(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::BAD_GATEWAY,
+    };
+    (status, Json(json!({"detail": e.to_string(), "code": e.kind()}))).into_response()
+}
+
+/// The typed address with the chosen folder, which stays below it.
+fn folder_address(address: &str, folder: Option<String>) -> Result<String, Error> {
+    let Some(folder) = filled(folder) else { return Ok(address.to_string()) };
+    let parts = webdav::listing::readable(&folder);
+    if parts.iter().any(|p| matches!(p.as_str(), "." | "..") || p.contains('/')) {
+        return Err(Error::BadAddress("That is not a folder of this address"));
+    }
+    Ok(format!("{address}/{}", folder.trim_matches('/')))
+}
+
+/// Check the form and sign in.
+async fn sign_in(form: SignIn) -> Result<SignedIn, Response> {
+    let storage = form.kind.as_deref() == Some(WEBDAV);
     let cred = match (filled(form.username), filled(form.password), filled(form.api_key)) {
         (Some(username), Some(password), None) => Credential::Password { username, password },
-        (None, None, Some(key)) => Credential::ApiKey(key),
+        (None, None, Some(key)) if !storage => Credential::ApiKey(key),
         _ => {
-            let detail = "Give a user name and password, or an API key";
+            let detail = if storage { "Give a user name and password" } else { "Give a user name and password, or an API key" };
             return Err(envelope::bad_request(detail).into_response());
         }
     };
-    let refused = |e: Error| {
-        let status = match e {
-            Error::Auth(_) | Error::BadAddress(_) => StatusCode::BAD_REQUEST,
-            _ => StatusCode::BAD_GATEWAY,
-        };
-        (status, Json(json!({"detail": e.to_string(), "code": e.kind()}))).into_response()
-    };
+    let name = form.name;
+    if let (true, Credential::Password { username, password }) = (storage, &cred) {
+        let client = webdav::Client::new(&form.url, username, password).map_err(refused)?;
+        let mut folders = client.connect().await.map_err(refused)?;
+        folders.retain(|e| e.dir);
+        // a server lists them in no particular order
+        folders.sort_by_cached_key(|e| e.name.to_lowercase());
+        let url = folder_address(client.base_url(), form.folder).map_err(refused)?;
+        let info = ServerInfo { kind: WEBDAV.into(), ..ServerInfo::default() };
+        return Ok(SignedIn { url, cred, kind: WEBDAV.into(), name, info, folders });
+    }
     let client = Client::new(&form.url, cred.clone()).map_err(refused)?;
     let info = client.connect().await.map_err(refused)?;
-    Ok((client, cred, info, form.name))
+    // what a server calls itself must not make it cloud storage
+    let kind = if info.kind == WEBDAV { "subsonic".into() } else { info.kind.clone() };
+    Ok(SignedIn { url: client.base_url().to_string(), cred, kind, name, info, folders: Vec::new() })
 }
 
 /// POST /api/servers/test — sign in without keeping anything.
@@ -135,16 +193,21 @@ async fn test(body: Form) -> Response {
         Err(resp) => return resp,
     };
     match sign_in(form).await {
-        Ok((client, _, info, _)) => envelope::ok(
-            json!({
-                "url": client.base_url(),
-                "kind": info.kind,
-                "server_version": info.server_version,
-                "open_subsonic": info.open_subsonic,
-            }),
-            "ok",
-        )
-        .into_response(),
+        Ok(s) => {
+            let folders: Vec<Value> =
+                s.folders.iter().map(|f| json!({"path": f.path, "name": f.name})).collect();
+            envelope::ok(
+                json!({
+                    "url": s.url,
+                    "kind": s.kind,
+                    "server_version": s.info.server_version,
+                    "open_subsonic": s.info.open_subsonic,
+                    "folders": folders,
+                }),
+                "ok",
+            )
+            .into_response()
+        }
         Err(resp) => resp,
     }
 }
@@ -189,7 +252,7 @@ async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
         Ok(f) => f,
         Err(resp) => return resp,
     };
-    let (client, cred, info, name) = match sign_in(form).await {
+    let SignedIn { url, cred, kind, name, .. } = match sign_in(form).await {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -197,7 +260,6 @@ async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
         Ok(p) => p,
         Err(resp) => return resp,
     };
-    let url = client.base_url().to_string();
     // Held over both writes, so nothing sees a server without its sign-in.
     let conn = state.conn.lock().await;
     match servers::exists(&conn, &url, cred.username()) {
@@ -205,7 +267,7 @@ async fn add(State(state): State<Arc<AppState>>, body: Form) -> Response {
         Ok(true) => return envelope::conflict("This server is already added").into_response(),
         Err(_) => return broken(),
     }
-    let Ok(id) = servers::insert(&conn, &info.kind, &name_for(name, &url), &url, cred.username()) else {
+    let Ok(id) = servers::insert(&conn, &kind, &name_for(name, &url), &url, cred.username()) else {
         return broken();
     };
     if save_sign_in(&db_path, id, &url, &cred).is_err() {
@@ -249,16 +311,18 @@ async fn change(State(state): State<Arc<AppState>>, Path(id): Path<i64>, body: F
         Ok(None) => return envelope::not_found("Server not found").into_response(),
         Err(_) => return broken(),
     };
+    // what a server is does not change
+    form.kind = (old.kind == WEBDAV).then(|| WEBDAV.to_string());
+    form.folder = None;
     form.password = filled(form.password);
     form.api_key = filled(form.api_key);
     if form.password.is_none() && form.api_key.is_none() {
         return rename(&state, old, form).await;
     }
-    let (client, cred, info, name) = match sign_in(form).await {
+    let SignedIn { url, cred, kind, name, .. } = match sign_in(form).await {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let url = client.base_url().to_string();
     let name = filled(name.map(|n| n.trim().to_string())).unwrap_or_else(|| old.name.clone());
 
     let conn = state.conn.lock().await;
@@ -267,7 +331,7 @@ async fn change(State(state): State<Arc<AppState>>, Path(id): Path<i64>, body: F
         return envelope::conflict("Another server already has this address and user name").into_response();
     }
     let name = name_for(Some(name), &url);
-    if servers::update(&conn, id, &info.kind, &name, &url, cred.username()).is_err() {
+    if servers::update(&conn, id, &kind, &name, &url, cred.username()).is_err() {
         return broken();
     }
     if save_sign_in(&db_path, id, &url, &cred).is_err() {
@@ -365,7 +429,7 @@ async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Respon
     let Some(claim) = Claim::take(&db_path, id) else {
         return envelope::conflict("A sync of this server is already running").into_response();
     };
-    let client = match client_for(&state, id).await {
+    let remote = match client_for(&state, id).await {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -373,10 +437,27 @@ async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Respon
     tokio::spawn(async move {
         let progress = tx.clone();
         // A slow reader misses counts, never the end.
-        let report = move |done: usize| {
-            let _ = progress.try_send(event(json!({"type": "progress", "done": done})));
+        let told = move |v: Value| {
+            let _ = progress.try_send(event(v));
         };
-        let result = server_sync::run(&state.conn, &client, id, report, tx.closed()).await;
+        let result = match &remote {
+            Remote::Music(client) => {
+                let report = move |done: usize| told(json!({"type": "progress", "done": done}));
+                server_sync::run(&state.conn, client, id, report, tx.closed()).await
+            }
+            Remote::Storage(storage) => {
+                let report = move |step: Step| {
+                    told(match step {
+                        Step::Found(done) => json!({"type": "progress", "done": done}),
+                        Step::Listed { found } => json!({"type": "listed", "done": found}),
+                        Step::Tags { found, read, of } => {
+                            json!({"type": "progress", "done": found, "read": read, "of": of})
+                        }
+                    })
+                };
+                crate::webdav::run(&state.conn, storage, report, tx.closed()).await
+            }
+        };
         // Released before the end is told, so another may start at once.
         drop(claim);
         let last = match result {
@@ -408,13 +489,58 @@ async fn sync(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> Respon
 
 // ── Audio ────────────────────────────────────────────────────────────
 
+/// The type a file of cloud storage is played as, when the storage names none
+/// that says anything.
+fn audio_type(path: &str) -> &'static str {
+    match path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
+        Some("m4a") => "audio/mp4",
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("aac") => "audio/aac",
+        Some("aiff") => "audio/aiff",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A file of cloud storage, answered as audio or not at all.
+async fn storage_stream(storage: &Storage, path: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
+    let mut resp = crate::webdav::file(&storage.addons, &storage.client, path, range).await?;
+    let status = resp.status().as_u16();
+    if matches!(status, 429 | 503) {
+        return Err(Error::Unreachable("it says it is too busy"));
+    }
+    let said = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let said = said.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    // a page about an error, not the file
+    if status != 416 && (said.starts_with("text/") || said.ends_with("xml") || said.ends_with("json")) {
+        return Err(Error::NotWebdav("the answer is not audio"));
+    }
+    if resp.content_length().is_some_and(|n| n > storage.client.limits().stream_bytes) {
+        return Err(Error::NotWebdav("the answer is too large"));
+    }
+    if !said.starts_with("audio/") && !said.starts_with("video/") {
+        resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(audio_type(path)));
+    }
+    Ok(resp)
+}
+
 /// The song's original file, passed through with its range.
 pub(super) async fn stream(state: &AppState, server_id: i64, song_id: &str, range: Option<&str>) -> Response {
-    let client = match client_for(state, server_id).await {
+    let remote = match client_for(state, server_id).await {
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    let mut upstream = match client.stream(song_id, range).await {
+    let (upstream, mut left, mut loading) = match &remote {
+        Remote::Music(client) => (client.stream(song_id, range).await, client.limits().stream_bytes, None),
+        Remote::Storage(storage) => {
+            let loading = Loading::begin(storage.key.clone());
+            let upstream = storage_stream(storage, song_id, range).await;
+            (upstream, storage.client.limits().stream_bytes, Some(loading))
+        }
+    };
+    let mut upstream = match upstream {
         Ok(r) => r,
         Err(e) => return failed(e),
     };
@@ -431,7 +557,6 @@ pub(super) async fn stream(state: &AppState, server_id: i64, song_id: &str, rang
             builder = builder.header(name, v.clone());
         }
     }
-    let mut left = client.limits().stream_bytes;
     let body = if status == StatusCode::RANGE_NOT_SATISFIABLE {
         Body::empty()
     } else {
@@ -441,6 +566,9 @@ pub(super) async fn stream(state: &AppState, server_id: i64, song_id: &str, rang
                 match upstream.chunk().await {
                     Ok(Some(chunk)) if chunk.len() as u64 <= left => {
                         left -= chunk.len() as u64;
+                        if let Some(l) = loading.as_mut() {
+                            l.bytes();
+                        }
                         yield Ok(chunk);
                     }
                     Ok(None) => break,
@@ -496,7 +624,9 @@ async fn cover(
     };
     // Looked up first, so a removed server's cache is not served.
     let client = match client_for(&state, id).await {
-        Ok(c) => c,
+        Ok(Remote::Music(c)) => c,
+        // its covers are ordinary album art
+        Ok(Remote::Storage(_)) => return envelope::not_found("No cover here").into_response(),
         Err(resp) => return resp,
     };
     let dir = match db_path(&state) {

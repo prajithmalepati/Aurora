@@ -34,7 +34,10 @@ describe("the groups of Settings", () => {
 
   it("offer a music server of one's own, found by “navidrome”", async () => {
     const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
-    expect(server).toMatchObject([{ group: "connections", section: "Your music server", name: "Connect a server" }])
+    expect(server).toMatchObject([
+      { group: "connections", section: "Your music server", name: "Connect a server" },
+      { group: "connections", section: "Cloud storage", name: "Connect cloud storage" },
+    ])
     const { findSettings } = await import("../setting")
     expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
   })
