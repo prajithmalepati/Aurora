@@ -1,4 +1,5 @@
 mod audio;
+mod media;
 mod parent_death;
 mod supervisor;
 #[cfg(test)]
@@ -658,6 +659,7 @@ pub fn run() {
             audio::audio_fade,
             audio::audio_set_equalizer,
             audio::audio_state,
+            media::media_show,
             sidecar_endpoint,
         ])
         .manage(SidecarState::default())
@@ -683,6 +685,8 @@ pub fn run() {
             let token = gen_token();
             let log_path = backend_log_path(app.handle());
             *lock(&app.state::<SidecarState>().token) = token.clone();
+
+            media::start(app.handle());
 
             // The window comes first and waits for the server: the page asks
             // `sidecar_endpoint` for its port. The token is injected before page
