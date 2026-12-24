@@ -32,6 +32,8 @@ export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?
     const [wide, high] = pane ? [at.w, at.h].map((v) => Math.ceil(v / pane.soft)) : [w, h]
     if (canvas.width !== wide) canvas.width = wide
     if (canvas.height !== high) canvas.height = high
+    // a pane is the picture made small; the rest is taken as it is, pixel for pixel
+    paint!.imageSmoothingEnabled = !!pane
     paint!.imageSmoothingQuality = "high"
     paint!.drawImage(scene, x, y, w, h, 0, 0, wide, high)
     if (!pane) return
