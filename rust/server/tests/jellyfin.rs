@@ -67,6 +67,15 @@ async fn added() -> Fixture {
     Fixture { server, app, state, dir }
 }
 
+/// The form for a second address, with the password typed again.
+fn second(url: impl Into<String>) -> Value {
+    json!({"url": url.into(), "password": PASSWORD})
+}
+
+fn sent_a_sign_in(r: &wiremock::Request) -> bool {
+    r.headers.contains_key("authorization") || r.url.path().starts_with("/rest")
+}
+
 fn kept(f: &Fixture) -> ServerSecret {
     secrets::load(&secrets::path_for(f.state.db_path.as_deref().unwrap())).servers["1"].clone()
 }
@@ -195,20 +204,29 @@ async fn a_second_address_has_to_be_the_same_jellyfin_server() {
     let f = added().await;
     let other = MockServer::start().await;
     answers(&other, "e2", TOKEN).await;
-    let a = ask(&f.app, "PUT", SECOND, json!({"url": other.uri()})).await;
+    let a = ask(&f.app, "PUT", SECOND, second(other.uri())).await;
     assert_eq!(a.status, StatusCode::BAD_REQUEST);
-    assert_eq!(a.json()["detail"], "Another server answers at this address");
+    assert_eq!(a.json()["detail"], "The server you added does not answer at this address");
     assert_eq!(other.received_requests().await.unwrap().len(), 1, "it did not get the token");
-    let same = ask(&f.app, "PUT", SECOND, json!({"url": f.server.uri()})).await;
+    let same = ask(&f.app, "PUT", SECOND, second(f.server.uri())).await;
     assert_eq!(same.status, StatusCode::BAD_REQUEST);
     assert_eq!((&row(&f).await["second_url"], kept(&f).second_url), (&Value::Null, None));
 
     let away = MockServer::start().await;
-    answers(&away, "e1", TOKEN).await;
-    let a = ask(&f.app, "PUT", SECOND, json!({"url": format!(" {}/ ", away.uri())})).await;
+    answers(&away, "e1", NEW_TOKEN).await;
+    let unsaid = ask(&f.app, "PUT", SECOND, json!({"url": away.uri()})).await;
+    assert_eq!(unsaid.status, StatusCode::BAD_REQUEST);
+    let open = ask(&f.app, "PUT", SECOND, second("http://music.example.invalid")).await;
+    assert_eq!(open.json()["detail"], "An address outside your home network has to start with https://");
+    assert!(away.received_requests().await.unwrap().is_empty());
+    let a = ask(&f.app, "PUT", SECOND, second(format!(" {}/ ", away.uri()))).await;
     assert_eq!(a.status, StatusCode::OK, "{}", a.text());
     assert_eq!(a.json()["data"]["second_url"], away.uri());
     assert_eq!(kept(&f).second_url, Some(away.uri()));
+    assert_eq!(signed_out(&away, 1).await, [NEW_TOKEN], "the sign-in that tried the password is over");
+    let sent = away.received_requests().await.unwrap();
+    assert!(sent.iter().filter_map(|r| r.headers.get("authorization")).all(|v| !v.to_str().unwrap().contains(TOKEN)));
+    assert_eq!(kept(&f).secret, TOKEN);
 
     // signing in again at the same server keeps it
     assert_eq!(ask(&f.app, "PUT", "/api/servers/1", login(&f.server)).await.status, StatusCode::OK);
@@ -220,11 +238,51 @@ async fn a_second_address_has_to_be_the_same_jellyfin_server() {
 }
 
 #[tokio::test]
+async fn a_wrong_password_adds_no_second_address() {
+    let f = added().await;
+    let away = MockServer::start().await;
+    let info = json!({"ProductName": "Jellyfin Server", "Version": "10.10.7", "Id": "e1"});
+    on(&away, "/System/Info/Public", json_answer(info)).await;
+    on(&away, "/Users/AuthenticateByName", ResponseTemplate::new(401)).await;
+    let a = ask(&f.app, "PUT", SECOND, second(away.uri())).await;
+    assert_eq!((a.status, &a.json()["detail"]), (StatusCode::BAD_REQUEST, &json!("Wrong user name or password")));
+    assert_eq!((&row(&f).await["second_url"], kept(&f).second_url), (&Value::Null, None));
+}
+
+#[tokio::test]
+async fn what_a_server_is_does_not_change() {
+    // another Jellyfin server, or none, where the added one was
+    let f = added().await;
+    let before = (row(&f).await, std::fs::read_to_string(f.dir.path().join("secrets.json")).unwrap());
+    for other in [true, false] {
+        f.server.reset().await;
+        if other {
+            answers(&f.server, "e2", NEW_TOKEN).await;
+        }
+        on(&f.server, "/rest/ping", ok(json!({}))).await;
+        let a = ask(&f.app, "PUT", "/api/servers/1", login(&f.server)).await;
+        assert_eq!(a.status, StatusCode::BAD_REQUEST);
+        assert_eq!(a.json()["detail"], "The server you added does not answer at this address");
+        assert!(!f.server.received_requests().await.unwrap().iter().any(sent_a_sign_in));
+        let now = (row(&f).await, std::fs::read_to_string(f.dir.path().join("secrets.json")).unwrap());
+        assert_eq!(now, before);
+    }
+
+    // a Subsonic server is not asked whether it is Jellyfin
+    let f = fixture().await;
+    answers(&f.server, "e1", TOKEN).await;
+    let a = ask(&f.app, "PUT", "/api/servers/1", login(&f.server)).await;
+    assert!(!a.status.is_success(), "{}", a.text());
+    let sent = f.server.received_requests().await.unwrap();
+    assert!(sent.iter().all(|r| r.url.path().starts_with("/rest")));
+}
+
+#[tokio::test]
 async fn songs_play_from_the_second_address_and_a_changed_database_sends_the_sign_in_nowhere() {
     let f = added().await;
     let away = MockServer::start().await;
     answers(&away, "e1", TOKEN).await;
-    assert_eq!(ask(&f.app, "PUT", SECOND, json!({"url": away.uri()})).await.status, StatusCode::OK);
+    assert_eq!(ask(&f.app, "PUT", SECOND, second(away.uri())).await.status, StatusCode::OK);
     // the first address is gone
     let nowhere = "http://127.0.0.1:1";
     let move_first = async |url: &str| {
@@ -266,7 +324,7 @@ async fn another_music_server_is_known_by_a_few_of_its_songs() {
     {
         let conn = f.state.conn.lock().await;
         conn.execute("DELETE FROM songs", []).unwrap();
-        let empty = json!({"url": "http://127.0.0.1:1"});
+        let empty = second("http://127.0.0.1:1");
         drop(conn);
         let a = ask(&f.app, "PUT", SECOND, empty).await;
         assert_eq!(a.json()["detail"], "Let Aurora read the songs of this server first");
@@ -283,18 +341,18 @@ async fn another_music_server_is_known_by_a_few_of_its_songs() {
 
     let other = MockServer::start().await;
     has_songs(&other, &[("1", "Something else"), ("2", "Low Tide")]).await;
-    let a = ask(&f.app, "PUT", SECOND, json!({"url": other.uri()})).await;
-    assert_eq!((a.status, &a.json()["detail"]), (StatusCode::BAD_REQUEST, &json!("Another server answers at this address")));
+    let a = ask(&f.app, "PUT", SECOND, second(other.uri())).await;
+    assert_eq!((a.status, &a.json()["detail"]), (StatusCode::BAD_REQUEST, &json!("The server you added does not answer at this address")));
 
     // one was renamed since the last look
     let away = MockServer::start().await;
     has_songs(&away, &[("1", "Lanterns"), ("2", "Low Tide"), ("3", "Kites (2024)")]).await;
-    let a = ask(&f.app, "PUT", SECOND, json!({"url": away.uri()})).await;
+    let a = ask(&f.app, "PUT", SECOND, second(away.uri())).await;
     assert_eq!((a.status, &a.json()["data"]["second_url"]), (StatusCode::OK, &json!(away.uri())), "{}", a.text());
     assert!(!a.text().contains(PASSWORD));
 
     let storage = "UPDATE servers SET kind = 'webdav'";
     f.state.conn.lock().await.execute(storage, []).unwrap();
-    assert_eq!(ask(&f.app, "PUT", SECOND, json!({"url": away.uri()})).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(ask(&f.app, "PUT", SECOND, second(away.uri())).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(ask(&f.app, "PUT", "/api/servers/9/second-address", json!({"url": ""})).await.status, StatusCode::NOT_FOUND);
 }

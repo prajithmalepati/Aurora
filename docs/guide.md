@@ -92,7 +92,7 @@ While Aurora is open it looks for changes every hour. In the server's row you ca
 
 When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way.
 
-If you reach your music server at one address at home and at another when you are away, add the other one under **Second address** in the server's row. Aurora first checks that it is the same server and that your sign-in works there. It uses the second address only when nobody answers at the first, and tries the first again after five minutes. Cloud storage has one address.
+If you reach your music server at one address at home and at another when you are away, add the other one under **Second address** in the server's row and enter your password or API key again. Aurora first checks that it is the same server and that the sign-in works there. An address outside your home network has to start with `https://`. It uses the second address only when nobody answers at the first, and tries the first again after five minutes. Cloud storage has one address.
 
 Your sign-in stays on this computer, in `secrets.json` in the data folder. For Jellyfin, Aurora does not keep your password, only the sign-in the server gives for it. Removing the server also ends that sign-in, if the server can be reached.
 

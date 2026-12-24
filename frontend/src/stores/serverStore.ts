@@ -188,8 +188,8 @@ interface ServerState {
   /** Looks at the servers that are due, one after the other. */
   lookAtDue: () => Promise<void>
   setLookEvery: (id: number, minutes: number) => Promise<void>
-  /** Keeps another address of the same server once it has answered there; an empty one takes it away. */
-  setSecondAddress: (id: number, url: string) => Promise<Problem | null>
+  /** Keeps another address of the same server once the typed password or key has worked there; an empty one takes it away. */
+  setSecondAddress: (id: number, form: SignIn) => Promise<Problem | null>
   stop: (id: number) => void
   footprint: (id: number) => Promise<Footprint>
   remove: (id: number) => Promise<void>
@@ -273,9 +273,9 @@ export const useServerStore = create<ServerState>((set, get) => ({
     }
   },
 
-  setSecondAddress: async (id, url) => {
+  setSecondAddress: async (id, form) => {
     try {
-      const { second_url } = (await api.put<ApiResponse<Server>>(`/servers/${id}/second-address`, { url })).data
+      const { second_url } = (await api.put<ApiResponse<Server>>(`/servers/${id}/second-address`, form)).data
       set((s) => ({ servers: s.servers.map((x) => (x.id === id ? { ...x, second_url } : x)) }))
       return null
     } catch (e) {

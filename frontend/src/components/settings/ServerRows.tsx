@@ -168,31 +168,34 @@ export const ConnectServerRow = () => <AddRow add={ADD_SERVER} />
 export const ConnectStorageRow = () => <AddRow add={ADD_STORAGE} storage />
 
 /** Where the same server answers when nobody does at the first address. */
-function SecondAddress({ server: { id, name, second_url } }: { server: Server }) {
+function SecondAddress({ server: { id, name, username, second_url } }: { server: Server }) {
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState("")
+  const [secret, setSecret] = useState("")
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [warned, setWarned] = useState<string | null>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const warning = warned === url
-  const says = problem ?? (warning ? "This address is outside your home network and starts with http://, so your sign-in travels unprotected." : null)
+  const secretName = username ? "Password" : "API key"
+  const ready = !busy && url.trim() !== "" && secret !== ""
 
   const toggle = () => {
     setUrl(second_url ?? "")
+    setSecret("")
     setProblem(null)
-    setWarned(null)
     setOpen(!open)
   }
-  const keep = async (next: string) => {
+  const keep = async (form: SignIn) => {
     setProblem(null)
-    if (travelsUnprotected(next) && !warning) return setWarned(next)
     setBusy(true)
-    const wrong = await useServerStore.getState().setSecondAddress(id, next.trim())
+    const wrong = await useServerStore.getState().setSecondAddress(id, form)
     setBusy(false)
     if (wrong) return setProblem(wrong.message)
-    setOpen(false)
+    toggle()
     button.current?.focus()
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (ready) void keep({ url: url.trim(), ...(username ? { password: secret } : { api_key: secret }) })
   }
 
   return (
@@ -204,17 +207,21 @@ function SecondAddress({ server: { id, name, second_url } }: { server: Server })
         {!open && second_url && <span className="set-path">{second_url}</span>}
       </p>
       {open && (
-        <form className="set-form set-signin mt-2" onSubmit={(e) => { e.preventDefault(); if (!busy && url.trim()) void keep(url) }}>
+        <form className="set-form set-signin mt-2" onSubmit={submit}>
           <p id={`second-${id}-line`} className="set-line">For a server you reach at home and away. Aurora uses it only when nobody answers at the first address.</p>
           <input
             className="field" type="text" inputMode="url" autoComplete="off" spellCheck={false} autoFocus readOnly={busy}
             placeholder="Such as https://music.example.com" aria-label="Second address" value={url}
-            aria-invalid={!!problem} aria-describedby={says ? `second-${id}-says` : `second-${id}-line`} onChange={(e) => { setUrl(e.target.value); setProblem(null) }}
+            aria-invalid={!!problem} aria-describedby={problem ? `second-${id}-says` : `second-${id}-line`} onChange={(e) => { setUrl(e.target.value); setProblem(null) }}
           />
-          {says && <p id={`second-${id}-says`} className="set-warn" role="alert">{says}</p>}
+          <input
+            className="field" type="password" autoComplete="off" readOnly={busy} placeholder={secretName} aria-label={secretName} value={secret}
+            onChange={(e) => { setSecret(e.target.value); setProblem(null) }}
+          />
+          {problem && <p id={`second-${id}-says`} className="set-warn" role="alert">{problem}</p>}
           <div className="set-signin-actions">
-            <button className="btn-go btn-sm" disabled={busy || !url.trim()}>{busy ? "Checking…" : warning ? "Save anyway" : "Save"}</button>
-            {second_url && <button type="button" className="btn-quiet btn-sm" disabled={busy} onClick={() => void keep("")}>Remove second address</button>}
+            <button className="btn-go btn-sm" disabled={!ready}>{busy ? "Checking…" : "Save"}</button>
+            {second_url && <button type="button" className="btn-quiet btn-sm" disabled={busy} onClick={() => void keep({ url: "" })}>Remove second address</button>}
           </div>
         </form>
       )}

@@ -19,6 +19,7 @@ mod tests;
 /// `servers.kind` of such a server.
 pub const KIND: &str = "jellyfin";
 pub const NO_KEYS: &str = "Jellyfin needs your user name and password, not an API key";
+const ANOTHER: Error = Error::Unreachable("another server answers at its address");
 const STRANGE: Error = Error::NotSubsonic("it did not answer like one");
 const OLDEST: (u32, u32) = (10, 10);
 /// Songs or albums in one answer; Jellyfin takes long over more.
@@ -35,6 +36,8 @@ pub struct Found {
 
 pub struct Client {
     wire: Wire,
+    /// The id of the server the token is for.
+    server_id: String,
     /// Holds the token: marked so that it is never printed.
     signed: HeaderValue,
 }
@@ -219,9 +222,9 @@ fn lyrics_from(v: &Value) -> Option<ParsedLrc> {
 }
 
 impl Client {
-    pub fn with_limits(base_url: &str, device: &str, token: &str, limits: Limits) -> Result<Self, Error> {
+    pub fn with_limits(base_url: &str, server_id: &str, device: &str, token: &str, limits: Limits) -> Result<Self, Error> {
         let signed = credentials(device, Some(token))?;
-        Ok(Self { wire: Wire::new(base_url, limits)?, signed })
+        Ok(Self { wire: Wire::new(base_url, limits)?, server_id: server_id.to_string(), signed })
     }
 
     pub fn base_url(&self) -> &str {
@@ -232,9 +235,10 @@ impl Client {
         self.wire.limits
     }
 
-    /// Who answers here; asked without the token.
-    pub async fn find(&self) -> Result<Option<Found>, Error> {
-        look(&self.wire).await
+    /// Whether its server answers here; asked without the token.
+    pub async fn confirm(&self) -> Result<(), Error> {
+        let found = look(&self.wire).await?;
+        if found.is_some_and(|f| f.id == self.server_id) { Ok(()) } else { Err(ANOTHER) }
     }
 
     /// The address of one call. Ids in it come from the server or the window.
@@ -252,11 +256,6 @@ impl Client {
     async fn get(&self, parts: &[&str], params: &[(&str, &str)]) -> Result<Value, Error> {
         let resp = self.wire.get(self.url(parts, params)?, headers(&self.signed)).await?;
         read(&self.wire, resp).await
-    }
-
-    /// Whether the token gets in.
-    pub async fn check(&self) -> Result<(), Error> {
-        self.get(&["Users", "Me"], &[]).await.map(drop)
     }
 
     /// End this sign-in on the server.

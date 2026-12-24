@@ -29,7 +29,7 @@ async fn on(server: &MockServer, at: &str, answer: ResponseTemplate) {
 }
 
 fn client(server: &MockServer) -> Client {
-    Client::with_limits(&server.uri(), DEVICE, TOKEN, Limits::default()).unwrap()
+    Client::with_limits(&server.uri(), SERVER, DEVICE, TOKEN, Limits::default()).unwrap()
 }
 
 fn said(req: &Request) -> String {
@@ -203,7 +203,6 @@ async fn a_refused_token_asks_for_the_sign_in_again() {
         c.stream("s1", None).await.unwrap_err(),
         c.cover_art("a1_t9", None).await.unwrap_err(),
         c.lyrics("s1").await.unwrap_err(),
-        c.check().await.unwrap_err(),
     ];
     for e in texts {
         assert!(Error::is_sign_in_text(&e.to_string()), "{e}");
@@ -253,6 +252,6 @@ async fn covers_and_lyrics() {
 
 #[test]
 fn nothing_secret_is_printed() {
-    let c = Client::with_limits("http://h", DEVICE, TOKEN, Limits::default()).unwrap();
+    let c = Client::with_limits("http://h", SERVER, DEVICE, TOKEN, Limits::default()).unwrap();
     assert!(!format!("{c:?} {:?}", c.signed).contains(TOKEN));
 }

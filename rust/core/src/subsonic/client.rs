@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::wire::{Limits, Wire, is_audio, part, picture_type};
 use super::{Credential, Error, RemoteSong, ServerInfo};
+use crate::db::servers::KnownSong;
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 use crate::recording;
 
@@ -289,6 +290,20 @@ impl Client {
     pub async fn song(&self, song_id: &str) -> Result<RemoteSong, Error> {
         let r = self.call("getSong", &[("id", song_id)]).await?;
         song(&r["song"])?.ok_or(Error::NotFound)
+    }
+
+    /// Whether this is the server that had `songs` at the last look.
+    pub async fn has(&self, songs: &[KnownSong]) -> Result<bool, Error> {
+        let mut fit = 0;
+        for known in songs {
+            match self.song(&known.id).await {
+                Ok(s) if s.title == known.title && s.duration == known.duration => fit += 1,
+                Ok(_) | Err(Error::NotFound | Error::Server(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        // one or two may have changed since then
+        Ok(fit * 2 > songs.len())
     }
 
     pub async fn lyrics(&self, song_id: &str) -> Result<Option<ParsedLrc>, Error> {

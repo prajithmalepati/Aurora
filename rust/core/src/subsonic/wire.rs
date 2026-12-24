@@ -1,5 +1,7 @@
 //! One server address and the requests to it, for every kind of music server.
 
+use std::error::Error as StdError;
+use std::io;
 use std::time::Duration;
 
 use reqwest::Url;
@@ -11,6 +13,7 @@ use super::{Address, Error};
 const MAX_REDIRECTS: usize = 3;
 const NO_ANSWER: &str = "it did not answer in time";
 const NO_CONNECTION: &str = "the connection failed";
+const NOT_SECURE: &str = "the secure connection failed, its certificate may be wrong or out of date";
 const BROKE: &str = "the connection broke";
 
 /// Caps on every answer.
@@ -47,6 +50,8 @@ impl Default for Limits {
 pub(crate) fn transport(e: &reqwest::Error) -> Error {
     Error::Unreachable(if e.is_timeout() {
         NO_ANSWER
+    } else if e.is_connect() && is_tls(e) {
+        NOT_SECURE
     } else if e.is_connect() {
         NO_CONNECTION
     } else {
@@ -54,15 +59,30 @@ pub(crate) fn transport(e: &reqwest::Error) -> Error {
     })
 }
 
+/// Whether somebody was there, but not with a secure connection to trust.
+fn is_tls(e: &reqwest::Error) -> bool {
+    let mut next: Option<&(dyn StdError + 'static)> = Some(e);
+    while let Some(err) = next {
+        let io = err.downcast_ref::<io::Error>();
+        if io.is_some_and(|io| matches!(io.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof)) {
+            return true;
+        }
+        // `source` of an io::Error leaves out the error it wraps
+        let wrapped = io.and_then(io::Error::get_ref).map(|inner| inner as &(dyn StdError + 'static));
+        next = wrapped.or_else(|| err.source());
+    }
+    false
+}
+
 impl Error {
-    /// Nobody answered: no connection, or time over.
+    /// Nobody answered: no connection, or time over. A certificate that is not trusted is an answer.
     pub(crate) fn is_silence(&self) -> bool {
         matches!(self, Error::Unreachable(NO_ANSWER | NO_CONNECTION))
     }
 
     /// No whole answer came, so nothing is known about who is there.
     pub(crate) fn is_transport(&self) -> bool {
-        self.is_silence() || *self == Error::Unreachable(BROKE)
+        self.is_silence() || matches!(self, Error::Unreachable(NOT_SECURE | BROKE))
     }
 }
 

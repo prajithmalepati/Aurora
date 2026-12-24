@@ -35,6 +35,8 @@ const WEBDAV: &str = "webdav";
 /// Longest wait for a connection to an address when there is another to try.
 const SOON: Duration = Duration::from_secs(3);
 
+const NOT_THE_ONE: Error = Error::BadAddress("The server you added does not answer at this address");
+
 /// Songs a second address is asked for.
 const KNOWN: usize = 5;
 
@@ -111,7 +113,7 @@ pub(crate) async fn client_for(state: &AppState, id: i64) -> Result<Remote, Resp
 /// A music server at one address, asked with this sign-in.
 fn music_at(url: &str, username: &str, secret: &ServerSecret, limits: Limits) -> Result<One, Error> {
     if let Some(known) = &secret.jellyfin {
-        return jellyfin::Client::with_limits(url, &known.device, &secret.secret, limits).map(One::Jellyfin);
+        return jellyfin::Client::with_limits(url, &known.server_id, &known.device, &secret.secret, limits).map(One::Jellyfin);
     }
     let cred = if secret.api_key {
         Credential::ApiKey(secret.secret.clone())
@@ -198,8 +200,15 @@ fn folder_address(address: &str, folder: Option<String>) -> Result<String, Error
     Ok(format!("{address}/{}", folder.trim_matches('/')))
 }
 
-/// Check the form and sign in. `device` is Aurora's name on this server, if it has one already.
-async fn sign_in(form: SignIn, device: Option<String>) -> Result<SignedIn, Response> {
+/// A server that is already added and signed in to again.
+struct Added {
+    is_jellyfin: bool,
+    /// Its Jellyfin sign-in, if the address stays.
+    known: Option<JellyfinSignIn>,
+}
+
+/// Check the form and sign in. What a server that is `added` is does not change.
+async fn sign_in(form: SignIn, added: Option<Added>) -> Result<SignedIn, Response> {
     let storage = form.kind.as_deref() == Some(WEBDAV);
     let cred = match (filled(form.username), filled(form.password), filled(form.api_key)) {
         (Some(username), Some(password), None) => Credential::Password { username, password },
@@ -222,7 +231,22 @@ async fn sign_in(form: SignIn, device: Option<String>) -> Result<SignedIn, Respo
         return Ok(SignedIn { username: username.clone(), secret, kind: WEBDAV.into(), name, info, folders });
     }
     // asked before anything of the sign-in is sent
-    if let Some(found) = jellyfin::find(&form.url, Limits::default()).await.map_err(refused)? {
+    let found = match &added {
+        Some(a) if !a.is_jellyfin => None,
+        _ => jellyfin::find(&form.url, Limits::default()).await.map_err(refused)?,
+    };
+    let known = match added {
+        Some(a) if a.is_jellyfin => {
+            let fits = |f: &jellyfin::Found| a.known.as_ref().is_none_or(|k| k.server_id == f.id);
+            if !found.as_ref().is_some_and(fits) {
+                return Err(refused(NOT_THE_ONE));
+            }
+            a.known
+        }
+        _ => None,
+    };
+    if let Some(found) = found {
+        let device = known.map(|k| k.device);
         return jellyfin_sign_in(&form.url, found, cred, device, name).await.map_err(refused);
     }
     let client = subsonic::Client::new(&form.url, cred.clone()).map_err(refused)?;
@@ -401,15 +425,14 @@ async fn change(State(state): State<Arc<AppState>>, Path(id): Path<i64>, body: F
     let known = before.as_ref().and_then(|b| b.jellyfin.clone());
     // its name takes the place of the old sign-in, which has to live on until a move has worked
     let stays = Address::parse(&form.url).is_ok_and(|a| a.as_str() == old.base_url);
-    let device = known.as_ref().filter(|_| stays).map(|j| j.device.clone());
-    let SignedIn { username, mut secret, kind, name, .. } = match sign_in(form, device).await {
+    let added = Added { is_jellyfin: old.kind == jellyfin::KIND, known: known.filter(|_| stays) };
+    let SignedIn { username, mut secret, kind, name, .. } = match sign_in(form, Some(added)).await {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     let url = secret.base_url.clone();
     let moved = url != old.base_url;
-    let server_id = |j: &Option<JellyfinSignIn>| j.as_ref().map(|j| j.server_id.clone());
-    if !moved && server_id(&known) == server_id(&secret.jellyfin) {
+    if !moved {
         secret.second_url = before.and_then(|b| b.second_url);
     }
     let name = filled(name.map(|n| n.trim().to_string())).unwrap_or_else(|| old.name.clone());
@@ -539,21 +562,17 @@ async fn look_every(
     }
 }
 
-#[derive(Deserialize)]
-struct SecondAddress {
-    /// Empty to have none.
-    url: String,
-}
-
-/// PUT /api/servers/{id}/second-address — kept only after the sign-in has
-/// worked there and it is the same server.
+/// PUT /api/servers/{id}/second-address — the address, and the password or key
+/// typed for it; an empty address takes the second one away. Kept only after
+/// that has worked there and it is the same server.
 async fn second_address(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
-    body: Result<Json<SecondAddress>, JsonRejection>,
+    body: Form,
 ) -> Response {
-    let Ok(Json(SecondAddress { url: typed })) = body else {
-        return envelope::bad_request("The request body is not what this expects").into_response();
+    let form = match read_form(body) {
+        Ok(f) => f,
+        Err(resp) => return resp,
     };
     let db_path = match db_path(&state) {
         Ok(p) => p,
@@ -575,10 +594,15 @@ async fn second_address(
     let Some(secret) = secrets::load(&secrets_path).servers.get(&id.to_string()).filter(mine).cloned() else {
         return problem(StatusCode::CONFLICT, "Enter the sign-in for this server again");
     };
-    let url = if typed.trim().is_empty() {
+    let url = if form.url.trim().is_empty() {
         None
     } else {
-        match same_server_at(&typed, &server, &secret, &songs).await {
+        let cred = match (filled(form.password), filled(form.api_key)) {
+            (Some(password), None) => Credential::Password { username: server.username.clone(), password },
+            (None, Some(key)) => Credential::ApiKey(key),
+            _ => return envelope::bad_request("Enter the password or API key for this address").into_response(),
+        };
+        match same_server_at(&form.url, cred, &server, secret.jellyfin, &songs).await {
             Ok(url) => Some(url),
             Err(e) => return refused(e),
         }
@@ -606,25 +630,36 @@ async fn second_address(
     }
 }
 
-/// The typed address as it is kept, once `server` has been found there.
+/// The typed address as it is kept, once `server` has been found there with
+/// what was typed. The kept sign-in is not sent.
 async fn same_server_at(
     typed: &str,
+    cred: Credential,
     server: &servers::Server,
-    secret: &ServerSecret,
+    known: Option<JellyfinSignIn>,
     songs: &[servers::KnownSong],
 ) -> Result<String, Error> {
-    let there = music_at(typed, &server.username, secret, Limits::default())?;
-    if there.base_url() == server.base_url {
+    let address = Address::parse(typed)?;
+    let url = address.as_str();
+    if url == server.base_url {
         return Err(Error::BadAddress("Aurora already uses this address"));
     }
-    let server_id = secret.jellyfin.as_ref().map(|j| j.server_id.as_str());
-    if server_id.is_none() && songs.is_empty() {
+    if !address.is_protected() {
+        return Err(Error::BadAddress("An address outside your home network has to start with https://"));
+    }
+    if let Some(known) = known {
+        let found = jellyfin::find(url, Limits::default()).await?;
+        let found = found.filter(|f| f.id == known.server_id).ok_or(NOT_THE_ONE)?;
+        // only to try the password: the kept token serves both addresses
+        jellyfin_sign_in(url, found, cred, None, None).await?.drop_it();
+        return Ok(url.to_string());
+    }
+    if songs.is_empty() {
         return Err(Error::BadAddress("Let Aurora read the songs of this server first"));
     }
-    if !there.is_the_same(server_id, songs).await? {
-        return Err(Error::BadAddress("Another server answers at this address"));
-    }
-    Ok(there.base_url().to_string())
+    let client = subsonic::Client::new(url, cred)?;
+    client.connect().await?;
+    if client.has(songs).await? { Ok(url.to_string()) } else { Err(NOT_THE_ONE) }
 }
 
 fn event(v: Value) -> String {

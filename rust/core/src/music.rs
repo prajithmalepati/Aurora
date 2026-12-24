@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::db::servers::KnownSong;
 use crate::jellyfin;
 use crate::lyrics::lrc::ParsedLrc;
 use crate::subsonic::{self, Error, Limits, RemoteSong};
@@ -45,31 +44,12 @@ impl One {
         of_either_kind!(self, c => c.base_url())
     }
 
-    /// Whether this address leads to the server known by `server_id` (Jellyfin)
-    /// or by its `songs`, and the sign-in works there.
-    pub async fn is_the_same(&self, server_id: Option<&str>, songs: &[KnownSong]) -> Result<bool, Error> {
+    /// Before a sign-in goes to an address in place of the other: whether the
+    /// server is there. Subsonic has no question that says so without a sign-in.
+    async fn confirm(&self) -> Result<(), Error> {
         match self {
-            One::Jellyfin(client) => {
-                // the token is sent only once the id is right
-                if client.find().await?.is_none_or(|found| Some(found.id.as_str()) != server_id) {
-                    return Ok(false);
-                }
-                client.check().await?;
-                Ok(true)
-            }
-            One::Subsonic(client) => {
-                client.connect().await?;
-                let mut fit = 0;
-                for known in songs {
-                    match client.song(&known.id).await {
-                        Ok(s) if s.title == known.title && s.duration == known.duration => fit += 1,
-                        Ok(_) | Err(Error::NotFound | Error::Server(_)) => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-                // one or two may have changed since the last look
-                Ok(fit * 2 > songs.len())
-            }
+            One::Jellyfin(client) => client.confirm().await,
+            One::Subsonic(_) => Ok(()),
         }
     }
 }
@@ -113,6 +93,8 @@ impl Music {
         if !answer.as_ref().is_err_and(Error::is_silence) {
             return answer;
         }
+        // asked once: from then on this address goes first
+        other.confirm().await?;
         let answer = ask(other).await;
         if !answer.as_ref().is_err_and(Error::is_silence) {
             if turned {

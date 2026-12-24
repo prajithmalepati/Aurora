@@ -65,13 +65,14 @@ describe("a second address", () => {
     const { useServerStore } = await import("@/stores/serverStore")
     useServerStore.setState({ servers: [server] })
     const second = () => useServerStore.getState().servers[0].second_url
-    fetching(() => answer(400, { detail: "Another server answers at this address", code: "bad_address" }))
-    expect((await useServerStore.getState().setSecondAddress(1, "https://a.test"))?.message).toBe("Another server answers at this address")
+    fetching(() => answer(400, { detail: "The server you added does not answer at this address", code: "bad_address" }))
+    expect((await useServerStore.getState().setSecondAddress(1, { url: "https://a.test", password: "hunter2" }))?.message).toBe("The server you added does not answer at this address")
     expect(second()).toBeNull()
     fetching(() => answer(200, { data: { ...server, second_url: "https://b.test" } }))
-    expect(await useServerStore.getState().setSecondAddress(1, "https://b.test/")).toBeNull()
+    expect(await useServerStore.getState().setSecondAddress(1, { url: "https://b.test/", password: "hunter2" })).toBeNull()
     expect(second()).toBe("https://b.test")
     expect(calls).toContainEqual({ url: "/servers/1/second-address", method: "PUT" })
+    expect(JSON.stringify(useServerStore.getState())).not.toContain("hunter2")
   })
 })
 
