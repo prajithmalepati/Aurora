@@ -91,7 +91,7 @@ fn words(rng: &mut Rng, n: usize) -> String {
 fn cover(dir: &Path, at: usize, rng: &mut Rng) -> Result<String> {
     let (a, b) = (rng.next().to_le_bytes(), rng.next().to_le_bytes());
     let picture = image::RgbImage::from_fn(160, 160, |x, y| {
-        let c = if (x / 20 + y / 40) % 2 == 0 { a } else { b };
+        let c = if (x / 20 + y / 40).is_multiple_of(2) { a } else { b };
         image::Rgb([c[0], c[1], c[2]])
     });
     let name = format!("gen{at:06}.jpg");
@@ -108,10 +108,10 @@ fn albums(rng: &mut Rng, opts: &Options, artists: &[String]) -> Result<Vec<Album
         .map(|at| {
             let artist = rng.below(artists.len());
             // one name in twenty is another album's too
-            let title = if at % 20 == 0 { "Greatest Hits".to_string() } else { format!("{} {at}", words(rng, 2)) };
+            let title = if at.is_multiple_of(20) { "Greatest Hits".to_string() } else { format!("{} {at}", words(rng, 2)) };
             let folder = format!("{}/{}/{}/{title}", opts.root, rng.pick(TOPS), artists[artist]);
             let art = match opts.art_dir {
-                Some(dir) if at % 12 != 0 => Some(cover(dir, at, rng)?),
+                Some(dir) if !at.is_multiple_of(12) => Some(cover(dir, at, rng)?),
                 _ => None,
             };
             Ok(Album {
@@ -146,7 +146,7 @@ fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String], peaks: 
         file_path: format!("{}/{track:02} {title} {at}.{format}", album.folder),
         title,
         artist: shown,
-        album: (at % 97 != 0).then(|| album.title.clone()),
+        album: (!at.is_multiple_of(97)).then(|| album.title.clone()),
         file_format: format.to_uppercase(),
         file_mtime: Some(1_700_000_000.0 + at as f64),
         bitrate: Some(320 + rng.below(900) as i64),
@@ -170,7 +170,7 @@ fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String], peaks: 
         genre: (rng.below(15) != 0).then(|| album.genre.to_string()),
         track_number: Some(track),
         disc_number: Some(1),
-        album_artist: (album.artist % 3 != 0).then(|| artists[album.artist].clone()),
+        album_artist: (!album.artist.is_multiple_of(3)).then(|| artists[album.artist].clone()),
     }
 }
 
@@ -259,7 +259,7 @@ fn history(conn: &Connection, rng: &mut Rng, ids: &[i64]) -> Result<()> {
     }
     for n in 0..ids.len() / 200 {
         let id = ids[rng.below(ids.len())];
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             conn.execute("UPDATE songs SET missing_since = '2025-01-01' WHERE id = ?1", [id])?;
         } else {
             conn.execute("UPDATE songs SET source = 'server:1', external_id = 'x' || id WHERE id = ?1", [id])?;
