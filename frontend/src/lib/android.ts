@@ -11,9 +11,11 @@ const PLUGIN = "plugin:aurora-mobile|"
 
 /** Ask for the right to read music and give back the phone's music folder. */
 export async function androidMusicFolder(): Promise<string> {
-  await invoke(`${PLUGIN}request_permissions`, { permissions: ["audio", "storage", "notifications"] })
-  const { path } = await invoke<{ path: string }>(`${PLUGIN}music_dir`)
-  return path
+  // a refusal or a fault here must not leave the button dead: the scan then says what it cannot read
+  const failed = (step: string) => (e: unknown) => console.warn(`[android] ${step}: ${JSON.stringify(e)} ${String(e)}`)
+  await invoke(`${PLUGIN}request_permissions`, { permissions: ["audio", "storage", "notifications"] }).catch(failed("permission"))
+  const found = await invoke<{ path: string }>(`${PLUGIN}music_dir`).catch(failed("folder"))
+  return found?.path ?? "/storage/emulated/0/Music"
 }
 
 /** What the checks on the emulator reach for. */
