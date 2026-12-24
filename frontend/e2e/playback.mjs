@@ -1424,6 +1424,7 @@ async function dialogs({ page, lib }) {
   }
 
   await go("All Songs")
+  await page.getByPlaceholder(/^Search titles/).fill("Tone ") // other scenarios leave songs behind, and only the rows in sight are drawn
   for (const song of [first, second]) {
     await pick(main.locator("tbody tr").filter({ hasText: song.title }).getByText(song.title, { exact: true }), "Edit details")
     const title = await page.locator("#edit-title").inputValue()
