@@ -1,6 +1,6 @@
 //! What comes out of the engine, measured sample by sample.
 
-use aurora_audio::{AudioError, Engine, ErrorSink, OpenOutput, Output};
+use aurora_audio::{AudioError, BANDS, Engine, ErrorSink, Gains, OpenOutput, Output};
 use rodio::mixer::{MixerSource, mixer};
 use std::f64::consts::TAU;
 use std::io::Write;
@@ -161,4 +161,140 @@ fn the_same_sample_rate_is_untouched() {
         let want = noise(i as u32);
         assert_eq!([y[0].to_bits(), y[1].to_bits()], [want.to_bits(), (-want).to_bits()], "frame {i}");
     }
+}
+
+// ----------------------------------------------------------- equalizer
+
+const CENTRES: [f64; BANDS] = [
+    31.25, 62.5, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+
+/// Loads and starts a 48 kHz file on a 48 kHz output, with the equalizer set before.
+fn start(gains: Option<Gains>, frames: u32, sample: impl Fn(u32) -> f32) -> (Engine, MixerSource, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_wav(&file, 48_000, frames, sample);
+    let (engine, out) = hand(48_000);
+    engine.set_equalizer(gains);
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    assert!(engine.is_playing("a"));
+    (engine, out, dir)
+}
+
+/// Sets the equalizer and waits until the engine has done it.
+fn set(engine: &Engine, gains: Option<Gains>) {
+    engine.set_equalizer(gains);
+    engine.position("a");
+}
+
+fn only(band: usize, db: f32) -> Gains {
+    let mut gains = [0.0; BANDS];
+    gains[band] = db;
+    gains
+}
+
+fn peak(heard: &[[f32; 2]]) -> f32 {
+    heard.iter().flatten().fold(0f32, |m, y| m.max(y.abs()))
+}
+
+#[test]
+fn an_equalizer_that_is_off_or_flat_changes_no_bit() {
+    let same = |heard: &[[f32; 2]], first: u32, what: &str| {
+        for (y, i) in heard.iter().zip(first..) {
+            assert_eq!(y[0].to_bits(), noise(i).to_bits(), "{what}: frame {i}");
+        }
+    };
+    let (engine, mut out, _dir) = start(Some([0.0; BANDS]), 48_000, noise);
+    same(&pull(&mut out, 4_800), 0, "flat");
+    set(&engine, Some([6.0; BANDS]));
+    let on = pull(&mut out, 9_600);
+    assert!(on.iter().zip(4_800..).any(|(y, i)| y[0] != noise(i)), "it does something");
+    set(&engine, None);
+    pull(&mut out, 9_600);
+    same(&pull(&mut out, 9_600), 24_000, "switched off");
+}
+
+#[test]
+fn each_band_does_what_it_says() {
+    for (band, hz) in CENTRES.into_iter().enumerate() {
+        // far from the band, so that it shows only the lowering of the whole
+        let far = if band < 5 { 18_000.0 } else { 40.0 };
+        let level = |hz: f64, db_: f32| {
+            let (_engine, mut out, _dir) = start(Some(only(band, db_)), 48_000, sine(hz, 48_000, 0.2));
+            db(fit(&pull(&mut out, 48_000)[24_000..], hz, 48_000).0 / 0.2)
+        };
+        let (up, down) = (level(hz, 12.0) - level(far, 12.0), level(hz, -12.0));
+        note(&format!(
+            "band {hz} Hz: {up:+.2} and {down:+.2} dB, the whole {:.2} dB when lifted",
+            level(far, 12.0)
+        ));
+        assert!((up - 12.0).abs() < 0.3, "{hz} Hz: {up}");
+        assert!((down + 12.0).abs() < 0.3, "{hz} Hz: {down}");
+    }
+}
+
+#[test]
+fn a_lift_never_clips() {
+    let mut settings = vec![
+        ("all up", [12.0; BANDS]),
+        ("every other", std::array::from_fn(|i| if i % 2 == 0 { 12.0 } else { 0.0 })),
+        ("more bass", [6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ("clearer voices", [-3.0, -2.0, -1.0, 0.0, 1.0, 3.0, 4.0, 3.0, 1.0, 0.0]),
+    ];
+    settings.extend((0..BANDS).map(|b| ("one band", only(b, 12.0))));
+    for (name, gains) in settings {
+        let mut loudest = 0f32;
+        // full scale all the time: noise, and squares at three pitches
+        for half in [0, 12, 96, 384] {
+            let sample = |i: u32| {
+                let up = if half == 0 { noise(i) > 0.0 } else { (i / half) % 2 == 0 };
+                if up { 1.0 } else { -1.0 }
+            };
+            let (engine, mut out, _dir) = start(None, 48_000, sample);
+            pull(&mut out, 4_800);
+            // also on the way there and back
+            for next in [Some(gains), None, Some(gains)] {
+                set(&engine, next);
+                loudest = loudest.max(peak(&pull(&mut out, 12_000)));
+            }
+        }
+        note(&format!("{name}: loudest {loudest:.3}"));
+        assert!(loudest <= 1.001, "{name}: {loudest}");
+    }
+}
+
+#[test]
+fn a_change_while_playing_does_not_click() {
+    // A click is a corner in the wave: the second difference of a sine has a known size.
+    let hz = 200.0;
+    let smooth = 0.5 * (TAU * hz / 48_000.0).powi(2);
+    let (engine, mut out, _dir) = start(None, 96_000, sine(hz, 48_000, 0.5));
+    let mut heard = pull(&mut out, 4_801);
+    for next in [Some([12.0; BANDS]), Some(only(3, -12.0)), None, Some(only(0, 12.0)), Some(only(9, 12.0)), None] {
+        set(&engine, next);
+        // shorter than the way to the setting, now and then
+        heard.extend(pull(&mut out, 1_013));
+        set(&engine, next.map(|g| g.map(|db| db / 2.0)));
+        heard.extend(pull(&mut out, 7_001));
+    }
+    let corner = heard
+        .windows(3)
+        .skip(4)
+        .map(|w| f64::from(w[0][0]) - 2.0 * f64::from(w[1][0]) + f64::from(w[2][0]))
+        .fold(0.0, |m: f64, d| m.max(d.abs()));
+    note(&format!("sharpest corner while changing: {:.1} dB, of the sine itself {:.1} dB", db(corner), db(smooth)));
+    assert!(corner < 0.002, "{corner}");
+}
+
+#[test]
+fn a_song_that_starts_later_gets_the_same_sound() {
+    let gains = only(5, 9.0);
+    let tone = || sine(1_000.0, 48_000, 0.2);
+    let (_a, mut before, _dir) = start(Some(gains), 48_000, tone());
+    let (engine, mut after, _dir2) = start(None, 48_000, tone());
+    set(&engine, Some(gains));
+    let level = |out: &mut MixerSource| db(fit(&pull(out, 48_000)[24_000..], 1_000.0, 48_000).0);
+    let (before, after) = (level(&mut before), level(&mut after));
+    assert!((before - after).abs() < 0.01, "{before} and {after} dB");
 }

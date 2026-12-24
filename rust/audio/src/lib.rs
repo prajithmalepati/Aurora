@@ -2,6 +2,7 @@
 //! voices mixed into an [`Output`].
 
 mod engine;
+mod equalizer;
 mod error;
 mod guard;
 mod output;
@@ -11,6 +12,7 @@ mod resample;
 mod source;
 
 pub use engine::{Engine, Event, VoiceId, VoiceState};
+pub use equalizer::{BANDS, Gains, MAX_GAIN};
 pub use error::AudioError;
 #[cfg(feature = "device")]
 pub use output::CpalOutput;
