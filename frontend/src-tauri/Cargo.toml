@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.1.0"
+version = "2.2.0-test.1"
 license = "GPL-3.0-or-later"
 description = "Aurora music player"
 authors = ["Prajith"]
