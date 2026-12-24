@@ -85,7 +85,7 @@ function Shot($name, $h) {
   [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 500
   $r = New-Object RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   if ($r.R -le $r.L) { Write-Host "$name the window had closed"; return }
-  $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
+  $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T), ([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("$pwd/shots/$name.png"); Write-Host "shot $name $($b.Width)x$($b.Height)"
 }
 function Key($h, $keys) { [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 500 }
