@@ -4,6 +4,7 @@ import { getAuroraToken } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
 import { requestSeek } from "@/lib/seekBridge"
 import { connectShellMedia, coverOf, useShellMedia, type Button } from "@/lib/shellMedia"
+import { watchSoundDevice } from "@/lib/soundDevice"
 
 /** Same rule as the PlayerBar previous button: past 3 s restart, otherwise go back. */
 export function previousTrackAction(seek: number): "restart" | "previous" {
@@ -99,4 +100,5 @@ export function useMediaSession(): void {
   }, [byShell])
 
   useEffect(() => connectShellMedia(press), [])
+  useEffect(watchSoundDevice, [])
 }

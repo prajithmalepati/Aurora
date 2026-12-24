@@ -6,16 +6,19 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aurora_audio::{AudioError, BANDS, Engine, Event, Gains, MAX_GAIN, Reason};
+use aurora_audio::{AudioError, BANDS, DeviceWatch, Engine, Event, Gains, MAX_GAIN, Reason};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::SidecarState;
 
 const EVENT_NAME: &str = "aurora-audio";
+const DEVICE_LOST: &str = "aurora-device-lost";
+const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub struct AudioState {
@@ -29,6 +32,9 @@ pub struct AudioState {
     /// Kept here so that an engine made later starts with it. Held while it is
     /// handed over, so that the newest setting is the one that stays.
     equalizer: Mutex<Option<Gains>>,
+    /// Raised with every start and stop of the watch over the sound device; a watch of an earlier
+    /// number ends.
+    watch: Arc<AtomicU64>,
 }
 
 impl AudioState {
@@ -303,6 +309,30 @@ fn checked_gains(gains: Option<Vec<f32>>) -> Result<Option<Gains>, String> {
 pub async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec<f32>>) -> Result<(), String> {
     audio.set_equalizer(checked_gains(gains)?);
     Ok(())
+}
+
+/// Watches the sound device while a song plays, whichever engine plays it: the web view goes on
+/// over the speakers when the headphones are gone, and does not say so.
+#[tauri::command]
+pub async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on: bool) -> Result<(), String> {
+    let number = audio.watch.fetch_add(1, Ordering::SeqCst) + 1;
+    if !on {
+        return Ok(());
+    }
+    let watch = audio.watch.clone();
+    std::thread::Builder::new()
+        .name("aurora-device-watch".into())
+        .spawn(move || {
+            let mut device = DeviceWatch::new(aurora_audio::from_env().into());
+            while watch.load(Ordering::SeqCst) == number {
+                if device.is_lost() {
+                    let _ = app.emit(DEVICE_LOST, ());
+                }
+                std::thread::sleep(WATCH_EVERY);
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("device watch: {e}"))
 }
 
 #[tauri::command]

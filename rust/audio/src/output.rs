@@ -213,6 +213,11 @@ impl Devices {
         self.remove(name, false);
     }
 
+    /// The user chooses another device; the one before stays.
+    pub fn choose(&self, name: &str) {
+        self.desk().default = Some(name.into());
+    }
+
     fn remove(&self, name: &str, tells: bool) {
         let mut desk = self.desk();
         desk.tells = tells;

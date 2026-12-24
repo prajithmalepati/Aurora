@@ -1,7 +1,7 @@
 //! Sound devices that come, go, refuse and stand still. All of them are pretended.
 
 use aurora_audio::{
-    AudioError, Devices, Engine, ErrorSink, Event, Gains, Meter, NullOutput, OpenOutput, Output,
+    AudioError, DeviceWatch, Devices, Engine, ErrorSink, Event, Gains, Meter, NullOutput, OpenOutput, Output,
     Reason,
 };
 use crossbeam_channel::{Receiver, RecvTimeoutError};
@@ -316,4 +316,44 @@ fn an_engine_whose_thread_died_is_noticed() {
         sleep(Duration::from_millis(5));
     }
     assert!(matches!(engine.load("a", &tone()), Err(AudioError::Closed)));
+}
+
+fn watched() -> (DeviceWatch, Arc<Devices>) {
+    let out = NullOutput::new(1.0);
+    let devices = out.devices();
+    devices.plug_in("headphones");
+    (DeviceWatch::new(Arc::new(out)), devices)
+}
+
+#[test]
+fn a_watch_tells_once_that_the_device_is_gone() {
+    let (mut watch, devices) = watched();
+    assert!(!watch.is_lost());
+    devices.pull_out("headphones");
+    assert!(watch.is_lost());
+    assert!(!watch.is_lost(), "once");
+    devices.pull_out("null");
+    assert!(watch.is_lost(), "the last one");
+    devices.plug_in("headphones");
+    assert!(!watch.is_lost(), "a new one is no loss");
+}
+
+#[test]
+fn a_watch_is_silent_when_the_user_chooses_another_device() {
+    let (mut watch, devices) = watched();
+    devices.choose("null");
+    assert!(!watch.is_lost());
+    sleep(Duration::from_millis(1100));
+    assert!(!watch.is_lost());
+    devices.pull_out("headphones");
+    assert!(!watch.is_lost(), "nothing was heard there any more");
+}
+
+#[test]
+fn a_watch_notices_a_device_that_goes_a_moment_after_it_was_the_default() {
+    let (mut watch, devices) = watched();
+    devices.choose("null");
+    assert!(!watch.is_lost());
+    devices.pull_out("headphones");
+    assert!(watch.is_lost());
 }

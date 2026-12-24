@@ -14,6 +14,7 @@ import { playsChanged } from "@/lib/playsChanged"
 import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { pauseWithoutDevice } from "@/lib/soundDevice"
 import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
@@ -648,13 +649,7 @@ export function useAudioPlayer() {
       listen.flush()
       stopClock()
       updateSeek(engine.position())
-      usePlayerStore.getState().togglePlay()
-      toast.warning(
-        atPlay
-          ? "No headphones or speakers found. Connect some and press Play."
-          : "Paused: your headphones or speakers are gone. Press Play to go on.",
-        { id: "sound-device", duration: 6000 },
-      )
+      pauseWithoutDevice(atPlay)
     })
 
     engine.on("end", () => {
