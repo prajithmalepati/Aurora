@@ -44,18 +44,19 @@ pub async fn get_album(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::get_album_songs(&conn, &album_name, query.artist.as_deref()) {
-        Ok(songs) => {
+        Ok((album_artist, songs)) => {
             if songs.is_empty() {
                 return envelope::not_found("Album not found").into_response();
             }
-            envelope::ok(
-                serde_json::json!({
-                    "album_name": album_name,
-                    "songs": songs,
-                }),
-                "ok",
-            )
-            .into_response()
+            let mut data = serde_json::json!({
+                "album_name": album_name,
+                "songs": songs,
+            });
+            // said only where an artist was asked for
+            if let Some(artist) = album_artist {
+                data["album_artist"] = artist.into();
+            }
+            envelope::ok(data, "ok").into_response()
         }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
