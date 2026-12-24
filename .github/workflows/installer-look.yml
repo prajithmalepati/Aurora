@@ -1,0 +1,46 @@
+# Trial only: puts the installer around the program of the last release, runs it and photographs its pages.
+name: installer look
+on:
+  push:
+    branches: [feat/installer-look]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - run: cd frontend && npm ci
+      - name: Take the program from the last release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern '*-setup.exe' --dir old
+          Start-Process -Wait (Get-ChildItem old/*.exe).FullName -ArgumentList '/S'
+          $from = "$env:LOCALAPPDATA\Aurora"; Get-ChildItem -Recurse $from | Select-Object FullName, Length
+          New-Item -ItemType Directory -Force frontend/src-tauri/target/release, frontend/src-tauri/backend-bin, frontend/dist | Out-Null
+          Copy-Item "$from\Aurora.exe" frontend/src-tauri/target/release/Aurora.exe
+          Copy-Item "$from\Aurora.exe" frontend/src-tauri/target/release/app.exe
+          Copy-Item "$from\backend\*" frontend/src-tauri/backend-bin/
+          Copy-Item "$from\THIRD-PARTY-LICENSES.txt" frontend/public/
+          Start-Process -Wait "$from\uninstall.exe" -ArgumentList '/S'
+          Start-Sleep 5
+      - name: Make the installer
+        shell: bash
+        run: |
+          cd frontend && echo '{"bundle":{"createUpdaterArtifacts":false}}' > plain.json
+          npx tauri bundle --bundles nsis --config plain.json --verbose 2>&1 | tail -60
+          ls -la src-tauri/target/release/bundle/nsis
+      - name: Run it and look
+        shell: pwsh
+        run: ./.github/installer-look.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installer-look
+          path: shots
