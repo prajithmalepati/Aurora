@@ -251,3 +251,6 @@
 .set-signin .field { width: 100%; }
 .set-signin .set-warn { margin: -2px 0 0; }
 .set-signin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.set-paste { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.set-paste pre { justify-self: stretch; overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: var(--fill); font-size: 12px; line-height: 18px; color: var(--text-2); user-select: text; }

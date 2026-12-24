@@ -10,6 +10,7 @@ import {
   sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
+import { startBridge } from "./bridge.mjs"
 
 const failures = []
 function check(name, ok, detail) {
@@ -1572,6 +1573,57 @@ async function calmPages({ lib }) {
   }
 }
 
+/** An assistant, through the bridge process, plays, pauses and queues in the real page. Needs the server binary. */
+async function assistants({ page, lib }) {
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+  const row = page.locator('[data-setting="assistant"]')
+  const enable = row.getByRole("switch")
+  check("assistants: off until asked", (await enable.getAttribute("aria-checked")) === "false")
+  await enable.click()
+  const pasted = JSON.parse(await row.locator("pre").innerText({ timeout: 10_000 }))
+  check("assistants: the configuration names the server and “mcp”", pasted.mcpServers.aurora.args[0] === "mcp")
+
+  const db = (await apiCall("GET", "/health")).db_path
+  const bridge = startBridge(process.env.AURORA_E2E_SERVER ?? pasted.mcpServers.aurora.command, db)
+  const player = () => page.evaluate(() => {
+    const s = window.__auroraTest.player.getState()
+    return { song: s.currentSong?.id, playing: s.isPlaying, queue: s.queue.map((q) => q.id), volume: s.volume }
+  })
+  try {
+    await bridge.ask("initialize", { protocolVersion: "2025-11-25", capabilities: {} })
+    const [a, b, c] = ["len_45s.flac", "len_300s.flac", "len_20s.flac"].map((file) => lib.get(file).id)
+    const played = await bridge.call("play", { song_ids: [a, b] })
+    let now = await player()
+    check("assistants: it plays", played.started && now.playing && now.song === a, JSON.stringify([played, now]))
+    await bridge.call("control", { action: "pause", volume: 40 })
+    now = await player()
+    check("assistants: it pauses", !now.playing && now.volume === 0.4, JSON.stringify(now))
+    await bridge.call("queue_songs", { song_ids: [c], where: "end" })
+    check("assistants: it queues", (await player()).queue.join() === [a, b, c].join())
+    const heard = await bridge.call("now_playing")
+    check("assistants: it hears what is playing",
+      heard.song?.id === a && !heard.playing && heard.queue.total === 3, JSON.stringify(heard))
+    check("assistants: and no file path", !JSON.stringify(heard).includes(AUDIO_DIR))
+
+    const made = await bridge.call("make_playlist", { name: "e2e assistant", song_ids: [b, a] })
+    const lists = async () => (await apiCall("GET", "/playlists")).data.map((p) => p.name)
+    await page.getByRole("button", { name: "Undo" }).click({ timeout: 10_000 })
+    await sleep(800)
+    check("assistants: a playlist it makes can be undone", made.added === 2 && !(await lists()).includes("e2e assistant"))
+
+    await enable.click()
+    await sleep(500)
+    check("assistants: switched off, the door is shut",
+      (await bridge.call("now_playing")).error === "Aurora is not open")
+  } finally {
+    bridge.stop()
+    await page.evaluate(() => localStorage.removeItem("aurora-assistant"))
+  }
+}
+
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -1611,6 +1663,7 @@ const SCENARIOS = {
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
   "own-server": ownServer,
+  "assistants": assistants,
 }
 
 const wanted = process.argv.slice(2)

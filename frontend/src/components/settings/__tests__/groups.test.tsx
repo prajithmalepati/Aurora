@@ -32,6 +32,18 @@ describe("the groups of Settings", () => {
     for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(1)
   })
 
+  it("keep assistants off until asked, under Connections, found by “mcp”", async () => {
+    const assistants = await rows(async () => (await import("../groups/useAssistants")).useAssistants)
+    expect(assistants).toMatchObject([{ group: "connections", section: "Assistants", name: "Let an assistant control Aurora" }])
+    expect(assistants[0].below).toBeUndefined()
+    const { findSettings } = await import("../setting")
+    expect(findSettings(assistants, "mcp", () => "Connections")).toHaveLength(1)
+    const { config } = await import("@/lib/assistantConfig")
+    expect(JSON.parse(config({ command: "/opt/aurora", args: ["mcp"] }))).toEqual({
+      mcpServers: { aurora: { command: "/opt/aurora", args: ["mcp"] } },
+    })
+  })
+
   it("offer a music server of one's own, found by “navidrome”", async () => {
     const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
     expect(server).toMatchObject([{ group: "connections", section: "Your music server", name: "Connect a server" }])

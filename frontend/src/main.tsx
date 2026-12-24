@@ -6,6 +6,7 @@ import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
+import { installAssistant } from '@/lib/assistant'
 
 // Dev-only handle for the browser playback checks in frontend/e2e/.
 if (import.meta.env.DEV) {
@@ -28,6 +29,8 @@ if (import.meta.env.PROD) {
     }
   })
 }
+
+installAssistant()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
