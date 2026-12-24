@@ -45,7 +45,7 @@ impl SidecarState {
         self.shutting_down.store(true, Ordering::Release);
         let port = *lock(&self.port);
         if port != 0 {
-            close_door(port, &lock(&self.token));
+            close_doors(port, &lock(&self.token));
         }
         self.kill_child();
     }
@@ -100,16 +100,18 @@ fn run_bridge(package: &tauri::PackageInfo) -> ! {
     std::process::exit(1)
 }
 
-/// Switch the assistant's door off, so that its key's file does not outlive the
-/// app: the server is killed, not asked to end.
-fn close_door(port: u16, token: &str) {
+/// Switch the doors for an assistant and for tools off, so that their keys' files
+/// do not outlive the app: the server is killed, not asked to end.
+fn close_doors(port: u16, token: &str) {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(1))
         .no_proxy()
         .build();
     if let Ok(client) = client {
-        let url = format!("http://127.0.0.1:{port}/api/assistant/off");
-        let _ = client.post(url).header("X-Aurora-Token", token).send();
+        for door in ["assistant", "tools"] {
+            let url = format!("http://127.0.0.1:{port}/api/{door}/off");
+            let _ = client.post(url).header("X-Aurora-Token", token).send();
+        }
     }
 }
 

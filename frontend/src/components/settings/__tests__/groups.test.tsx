@@ -47,6 +47,15 @@ describe("the groups of Settings", () => {
     })
   })
 
+  it("keep other programs out until asked, beside the assistants", async () => {
+    const tools = await rows(async () => (await import("../groups/useTools")).useTools)
+    expect(tools).toMatchObject([
+      { group: "connections", section: "Other programs", name: "Let other programs on this computer ask Aurora to look for new songs" },
+    ])
+    expect(tools[0].below).toBeUndefined()
+    expect(tools[0].reset).toBeUndefined()
+  })
+
   it("offer a music server of one's own, found by “navidrome”", async () => {
     const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
     expect(server).toMatchObject([

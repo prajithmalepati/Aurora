@@ -1,7 +1,8 @@
 /* An assistant on this computer, while the user lets one: the window keeps a stream open for its
    commands, does them with the same functions as the buttons, and says what is playing. */
 import { refresh } from "@/components/menu/actions"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api } from "@/lib/api"
+import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { errorMessage } from "@/lib/errorMessage"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { requestSeek } from "@/lib/seekBridge"
@@ -11,7 +12,6 @@ import { playMix } from "@/mix/play"
 import { libraryChanged } from "@/mix/stale"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
-import { useSettingsStore } from "@/stores/settingsStore"
 import type { ApiResponse, PlaylistDetail, Song } from "@/types"
 
 export type Command = { id?: number } & (
@@ -173,16 +173,6 @@ function reporter(window: number) {
 
 /** One stream, from its opening to its end. */
 async function listen(signal: AbortSignal): Promise<void> {
-  const token = getAuroraToken()
-  const res = await fetch(`${getBaseUrl()}/api/assistant/window`, {
-    method: "POST",
-    headers: token ? { "X-Aurora-Token": token } : {},
-    signal,
-  })
-  if (!res.ok || !res.body) return
-  const reader = res.body.getReader()
-  signal.addEventListener("abort", () => void reader.cancel().catch(() => {}))
-  const decoder = new TextDecoder()
   let window = 0
   let report: ReturnType<typeof reporter> | undefined
   // one command after another, in the order they came
@@ -199,59 +189,22 @@ async function listen(signal: AbortSignal): Promise<void> {
     await api.post("/assistant/reply", { window, id: command.id, error }).catch(() => {})
   }
   try {
-    let rest = ""
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return
-      const lines = (rest + decoder.decode(value, { stream: true })).split("\n")
-      rest = lines.pop() ?? ""
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue
-        const message = JSON.parse(line.slice(6)) as Command & { window?: number }
-        if (message.window !== undefined) {
-          window = message.window
-          report = reporter(window)
-        } else before = before.then(() => answer(message))
-      }
-    }
+    await readDoor("/assistant/window", signal, (said) => {
+      const message = said as Command & { window?: number }
+      if (message.window !== undefined) {
+        window = message.window
+        report = reporter(window)
+      } else before = before.then(() => answer(message))
+    })
   } finally {
     report?.stop()
   }
 }
 
-const AGAIN = 2000
-
 /** Lets an assistant in until the returned function is called. */
-export function openDoor(wanted: () => boolean = () => true): () => void {
-  const ended = new AbortController()
-  void (async () => {
-    while (!ended.signal.aborted && wanted()) {
-      // the server may be restarting: try again
-      await listen(ended.signal).catch(() => {})
-      if (!ended.signal.aborted) await new Promise((done) => setTimeout(done, AGAIN))
-    }
-  })()
-  return () => {
-    ended.abort()
-    void api.post("/assistant/off", {}).catch(() => {})
-  }
-}
+export const openDoor = (wanted?: () => boolean) => holdDoor(listen, "/assistant/off", wanted)
 
 /** Follows the setting. */
 export function installAssistant(): void {
-  let close: (() => void) | undefined
-  const follow = (on: boolean) => {
-    if (on === !!close) return
-    if (on) close = openDoor(() => localStorage.getItem("aurora-assistant") === "true")
-    else {
-      close?.()
-      close = undefined
-    }
-  }
-  follow(useSettingsStore.getState().assistant)
-  useSettingsStore.subscribe((s) => follow(s.assistant))
-  // switched in another window of the app
-  window.addEventListener("storage", (e) => {
-    if (e.key === "aurora-assistant") useSettingsStore.setState({ assistant: e.newValue === "true" })
-  })
+  followSetting("assistant", "aurora-assistant", openDoor)
 }

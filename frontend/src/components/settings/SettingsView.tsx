@@ -7,6 +7,7 @@ import { GROUPS, useSettingsPage, type GroupId } from "@/stores/settingsPageStor
 import { useUpdateStore } from "@/stores/updateStore"
 import { useApp } from "./groups/useApp"
 import { useAssistants } from "./groups/useAssistants"
+import { useTools } from "./groups/useTools"
 import { useConnections, type DrawnSetting } from "./groups/useConnections"
 import { useFolders } from "./groups/useFolders"
 import { useLook } from "./groups/useLook"
@@ -85,7 +86,7 @@ export function SettingsView() {
   const updateReady = useUpdateStore((s) => s.status === "available")
   const folders = useFolders()
   const app = useApp()
-  const settings: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useMusicServer(), ...useLyrics(), ...useConnections(), ...useAssistants(), ...app.settings]
+  const settings: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useMusicServer(), ...useLyrics(), ...useConnections(), ...useAssistants(), ...useTools(), ...app.settings]
   const page = useRef<HTMLDivElement>(null)
   const searching = query.trim() !== ""
 
