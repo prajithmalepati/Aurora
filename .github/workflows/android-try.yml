@@ -155,7 +155,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [web, rust, media3]
+        way: [web, rust, media3, web-awake, rust-awake]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -201,6 +201,8 @@ jobs:
           arch: x86_64
           profile: pixel_7
           ram-size: 4096M
+          # animations off would ask the window for reduced motion, and the 3D scene is part of the question
+          disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: node scripts/android-try/drive.mjs ${{ matrix.way }} apk/aurora-x86_64.apk songs out
 

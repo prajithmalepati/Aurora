@@ -1,9 +1,11 @@
 // drive.mjs <way> <apk> <songs> <out>: on a running emulator, install Aurora, take the pictures, and let it play with
-// the screen off. way: web (the web view's sound), rust (our engine) or media3 (Android's player).
+// the screen off. way: web (the web view's sound), rust (our engine) or media3 (Android's player); with -awake the web
+// view's pause is undone while music plays.
 import { execFileSync } from "node:child_process"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 
-const [way, apk, songsDir, out] = process.argv.slice(2)
+const [variant, apk, songsDir, out] = process.argv.slice(2)
+const [way, awake] = variant.split("-")
 const APP = "app.aurora.music"
 mkdirSync(out, { recursive: true })
 
@@ -125,6 +127,18 @@ async function sample(app, label) {
   log(label, "|", await where(), "|", sessionState(), "|", players(app))
 }
 
+/** Note in the console what every audio element of the page is told and what it says back. */
+const watchElements = () =>
+  page(`localStorage.setItem("aurora-debug-audio", "1")
+    const proto = HTMLMediaElement.prototype, play = proto.play
+    const state = (a) => "ready " + a.readyState + " net " + a.networkState + " at " + a.currentTime.toFixed(1) + " " + document.visibilityState
+    proto.play = function () {
+      if (!this.__watched) { this.__watched = true; for (const e of ["loadstart", "canplay", "playing", "pause", "stalled", "suspend", "error", "ended"]) this.addEventListener(e, () => console.log("[element]", e, state(this))) }
+      console.log("[element] play asked", state(this))
+      return play.call(this).catch((e) => { console.log("[element] play refused", e.name, e.message); throw e })
+    }
+    return true`)
+
 /** Start the five songs from `from`, the way under trial. */
 async function play(from) {
   if (way === "media3") {
@@ -137,7 +151,7 @@ async function play(from) {
 }
 
 async function main() {
-  log("way", way, "| Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"))
+  log("way", variant, "| Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"))
   log("web view:", sh("dumpsys webviewupdate").match(/Current WebView package[^\n]*/)?.[0] ?? "?")
   log("screen", sh("wm size"), sh("wm density"))
   log("install:", adb("install", "-r", apk))
@@ -145,6 +159,9 @@ async function main() {
   sh("content call --uri content://media --method scan_volume --arg external_primary")
   sh("logcat -c")
   // Android 17 silences apps that have no right to be heard; make it say so
+  // a lock screen to look at, and music loud enough for the recording
+  sh("locksettings set-disabled false")
+  sh("cmd media_session volume --stream 3 --set 15")
   log("audio hardening:", sh("cmd audio set-enable-hardening enable") || "on")
 
   for (const run of ["first ever", "second"]) {
@@ -204,7 +221,8 @@ async function main() {
   // ── play on with the screen off ──
   const app = uid()
   await page(`const s = window.__auroraAndroid.settings.getState(); s.setCrossfadeEnabled(false); s.setCrossfadeDuration(3); s.setReplaygainMode("track")
-    s.setAudioEngine(${JSON.stringify(way === "rust" ? "native" : "web")}); window.__auroraAndroid.mirror = ${way !== "media3"}; return true`)
+    s.setAudioEngine(${JSON.stringify(way === "rust" ? "native" : "web")}); window.__auroraAndroid.mirror = ${way !== "media3"}; window.__auroraAndroid.awake = ${awake === "awake"}; return true`)
+  await watchElements()
   log("play:", await play(0))
   await sleep(6)
   await sample(app, "screen on ")
@@ -212,6 +230,14 @@ async function main() {
   log("now playing page:", await click('[aria-label="Open Now Playing"]'))
   await sleep(5)
   shot("7-song-page")
+  log("3D on the song page:", await page(`return [...document.querySelectorAll("canvas")].map((c) => c.width + "x" + c.height + " shown " + getComputedStyle(c).display + "/" + getComputedStyle(c).visibility).join(", ") + " | reduced motion " + matchMedia("(prefers-reduced-motion: reduce)").matches`))
+  key("KEYCODE_SLEEP")
+  await sleep(2)
+  key("KEYCODE_WAKEUP")
+  await sleep(3)
+  shot("8-lock-screen")
+  sh("wm dismiss-keyguard")
+  await sleep(2)
   key("KEYCODE_SLEEP")
   log("SCREEN OFF")
   const off = Date.now()
@@ -236,29 +262,28 @@ async function main() {
   sh("dumpsys deviceidle unforce")
   sh("dumpsys battery reset")
 
-  // ── buttons of a headset, screen still off ──
-  log("play again:", await play(1))
-  await sleep(8)
-  await sample(app, "before buttons")
-  for (const [name, code] of [["pause", "KEYCODE_MEDIA_PLAY_PAUSE"], ["play", "KEYCODE_MEDIA_PLAY_PAUSE"], ["next", "KEYCODE_MEDIA_NEXT"], ["previous", "KEYCODE_MEDIA_PREVIOUS"]]) {
-    key(code)
+  // ── another song asked for in the dark, then a headset's buttons ──
+  log("another song, screen off:", await play(2))
+  await sleep(10)
+  await sample(app, "other song ")
+  for (const command of ["pause", "play", "next", "previous"]) {
+    log("headset", command, sh(`cmd media_session dispatch ${command}`))
     await sleep(6)
-    await sample(app, `after ${name} button`)
+    await sample(app, `after ${command}`)
   }
   key("KEYCODE_WAKEUP")
-  await sleep(4)
-  shot("8-lock-screen")
   sh("wm dismiss-keyguard")
-  await sleep(2)
+  await sleep(3)
   sh("cmd statusbar expand-notifications")
   await sleep(3)
   shot("9-notifications")
   sh("cmd statusbar collapse")
+  await sleep(2)
 
   // ── a call, with the screen off; then once more asking Android for the sound ──
   for (const focus of way === "media3" ? [false] : [false, true]) {
     await page(`window.__auroraAndroid.focus = ${focus}; return true`)
-    log("call test, audio focus asked by us:", String(focus), "| play:", await play(1))
+    log("call test, audio focus asked by us:", String(focus), "| play:", await play(focus ? 4 : 3))
     await sleep(8)
     key("KEYCODE_SLEEP")
     await sleep(3)

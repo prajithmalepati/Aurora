@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs"
 
 const TONES = [330, 440, 587, 784, 1047]
-const STEP = 0.02
+const STEP = 0.01
 
 const wav = readFileSync(process.argv[2])
 let at = 12
@@ -39,7 +39,7 @@ const db = (x) => (20 * Math.log10(x)).toFixed(1)
 const parts = []
 for (let w = 0; (w + 1) * n * frame <= data.length; w++) {
   const amps = TONES.map((f) => loud(w * n * frame, f))
-  const heard = TONES.filter((_, i) => amps[i] > 0.02).join("+") || "-"
+  const heard = TONES.filter((_, i) => amps[i] > 0.0015).join("+") || "-"
   const last = parts.at(-1)
   if (last?.heard === heard) {
     last.windows++
