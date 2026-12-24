@@ -274,6 +274,11 @@ export function useAudioPlayer() {
     }
   }
 
+  function stopClock() {
+    if (intervalRef.current) window.clearTimeout(intervalRef.current)
+    intervalRef.current = null
+  }
+
   /** Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue. */
   function serverSongFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
     deadEngineRef.current = engine
@@ -632,10 +637,21 @@ export function useAudioPlayer() {
     engine.on("pause", () => {
       // the app may be closed while paused: what was heard is already on record
       listen.flush()
-      if (intervalRef.current) {
-        window.clearTimeout(intervalRef.current)
-        intervalRef.current = null
-      }
+      stopClock()
+    })
+
+    engine.on("devicelost", ({ atPlay }) => {
+      if (engineRef.current !== engine || !usePlayerStore.getState().isPlaying) return
+      listen.flush()
+      stopClock()
+      updateSeek(engine.position())
+      usePlayerStore.getState().togglePlay()
+      toast.warning(
+        atPlay
+          ? "No headphones or speakers found. Connect some and press Play."
+          : "Paused: your headphones or speakers are gone. Press Play to go on.",
+        { id: "sound-device", duration: 6000 },
+      )
     })
 
     engine.on("end", () => {
