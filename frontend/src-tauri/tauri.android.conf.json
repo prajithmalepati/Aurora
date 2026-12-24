@@ -2,6 +2,9 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "resources": null,
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": false,
+    "android": {
+      "minSdkVersion": 26
+    }
   }
 }
