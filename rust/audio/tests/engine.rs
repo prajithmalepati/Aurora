@@ -754,3 +754,71 @@ fn device_failure_reports_play_errors_and_refuses_new_loads() {
     let err = engine.load("c", &fixture("tone_16_44.flac")).unwrap_err();
     assert!(err.to_string().contains("output"), "{err}");
 }
+
+// ---------------------------------------------------------------- rates
+
+/// An output the test pulls by hand, so that a number of frames is a time.
+struct Hand(crossbeam_channel::Sender<rodio::mixer::MixerSource>);
+
+const HAND_RATE: u32 = 48_000;
+
+impl aurora_audio::Output for Hand {
+    fn open(
+        self: Box<Self>,
+        _: aurora_audio::ErrorSink,
+    ) -> Result<aurora_audio::OpenOutput, aurora_audio::AudioError> {
+        let two = std::num::NonZero::new(2).unwrap();
+        let rate = std::num::NonZero::new(HAND_RATE).unwrap();
+        let (mixer, source) = rodio::mixer::mixer(two, rate);
+        mixer.add(rodio::source::Zero::new(two, rate));
+        self.0.send(source).unwrap();
+        Ok(aurora_audio::OpenOutput::new(mixer, "hand", Box::new(())))
+    }
+}
+
+fn pull(out: &mut rodio::mixer::MixerSource, secs: f64) {
+    for _ in 0..(secs * f64::from(HAND_RATE)) as usize * 2 {
+        out.next();
+    }
+}
+
+#[test]
+fn position_and_seek_follow_the_file_above_48_khz() {
+    for name in ["tone_alac_88k.m4a", "tone_alac_96k.m4a"] {
+        let (tx, out) = crossbeam_channel::bounded(1);
+        let (engine, events) = Engine::new(Box::new(Hand(tx))).unwrap();
+        let mut out = out.recv().unwrap();
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 0.02, "{name}: {got} for {want}");
+
+        near(engine.load("a", &fixture(name)).unwrap(), 1.0);
+        engine.play("a");
+        assert!(engine.is_playing("a"));
+        pull(&mut out, 0.25);
+        near(engine.position("a"), 0.25);
+
+        // a seek is done by the pulling side, and the engine answers once it is done
+        engine.pause("a");
+        engine.seek("a", 0.6);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    pull(&mut out, 0.001);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            near(engine.position("a"), 0.6);
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        engine.play("a");
+        assert!(engine.is_playing("a"));
+        pull(&mut out, 0.2);
+        near(engine.position("a"), 0.8);
+        // 0.2 s are left of the file: not over before, over after
+        pull(&mut out, 0.15);
+        assert!(!events.try_iter().any(|e| matches!(e, Event::End { .. })), "{name}: ended early");
+        pull(&mut out, 0.1);
+        let mut late = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(5)).ok());
+        assert!(late.any(|e| matches!(e, Event::End { .. })), "{name}: no End");
+    }
+}
