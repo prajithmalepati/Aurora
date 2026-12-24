@@ -1,0 +1,14 @@
+[default]
+description = "Everything this plugin does"
+permissions = [
+  "allow-check-permissions",
+  "allow-request-permissions",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-music-dir",
+  "allow-session",
+  "allow-session-end",
+  "allow-media3-play",
+  "allow-media3-state",
+  "allow-media3-stop",
+]

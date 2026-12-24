@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod audio;
 mod parent_death;
 mod supervisor;
@@ -390,7 +392,9 @@ fn restart_sidecar(handle: &tauri::AppHandle, mut code: Option<i32>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::Builder::new().callback(|app, _argv, _cwd| {
             // Focus/unminimize existing window when second instance launched
             if let Some(window) = app.get_webview_window("main") {
@@ -399,8 +403,12 @@ pub fn run() {
             }
         }).build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_aurora_mobile::init());
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(audio::AudioState::default())
         .invoke_handler(tauri::generate_handler![
@@ -431,7 +439,7 @@ pub fn run() {
             // backend.log in the same dir (see spawn_backend).
             let log_builder = tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
-                .target(if cfg!(debug_assertions) {
+                .target(if cfg!(any(debug_assertions, target_os = "android")) {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout)
                 } else {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
@@ -439,6 +447,9 @@ pub fn run() {
                     })
                 });
             app.handle().plugin(log_builder.build())?;
+
+            #[cfg(target_os = "android")]
+            return android::start(app);
 
             let bin = resolve_backend_bin(app.handle());
             let token = gen_token();

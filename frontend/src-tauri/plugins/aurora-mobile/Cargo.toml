@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-aurora-mobile"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+description = "What Aurora needs from Android: permission, folder, media session"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+links = "tauri-plugin-aurora-mobile"
+
+[dependencies]
+tauri = "2.11.2"
+
+[build-dependencies]
+tauri-plugin = { version = "2.6.2", features = ["build"] }

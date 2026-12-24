@@ -22,16 +22,28 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-log = "2"
-tauri-plugin-window-state = "2"
 # "rustls" brings a crypto provider: the updater turns rustls on without one, and
 # then even a plain-http client panics while it is built.
 reqwest = { version = "0.13", features = ["blocking", "rustls"], default-features = false }
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 getrandom = "0.4"
-tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2.5.4"
 aurora_audio = { path = "../../rust/audio", features = ["device"] }
+
+# A phone has none of these
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-window-state = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
+
+# A phone allows no second program: the server runs inside the app
+[target.'cfg(target_os = "android")'.dependencies]
+aurora_core = { path = "../../rust/core" }
+aurora_server = { path = "../../rust/server" }
+tauri-plugin-aurora-mobile = { path = "plugins/aurora-mobile" }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync"] }
+axum = "0.8"
+anyhow = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
