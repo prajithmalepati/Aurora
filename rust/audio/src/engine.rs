@@ -1,5 +1,6 @@
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
+use crate::resample::Resampled;
 use crate::source::{BoxedDecoder, SeekRequest, Shared, VoiceSource};
 use crate::{AudioError, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
@@ -618,13 +619,8 @@ impl Control {
         }
         self.next_serial += 1;
         let serial = self.next_serial;
-        self.open.mixer.add(VoiceSource::new(
-            dec,
-            shared.clone(),
-            serial,
-            id.into(),
-            self.tx.clone(),
-        ));
+        let voice = VoiceSource::new(dec, shared.clone(), serial, id.into(), self.tx.clone());
+        self.open.mixer.add(Resampled::new(voice, self.open.rate));
         Ok(Loaded {
             path: path.into(),
             info,

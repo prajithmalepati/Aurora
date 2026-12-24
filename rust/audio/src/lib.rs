@@ -7,6 +7,7 @@ mod guard;
 mod output;
 mod path;
 mod probe;
+mod resample;
 mod source;
 
 pub use engine::{Engine, Event, VoiceId, VoiceState};

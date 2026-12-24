@@ -16,7 +16,7 @@ impl Output for Hand {
         let (mixer, source) = mixer(two, rate);
         mixer.add(rodio::source::Zero::new(two, rate));
         self.0.send(source).unwrap();
-        Ok(OpenOutput::new(mixer, "hand", Box::new(())))
+        Ok(OpenOutput::new(mixer, rate, "hand", Box::new(())))
     }
 }
 
