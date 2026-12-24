@@ -63,7 +63,8 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   const given = useMemo(() => here?.songs ?? [], [here])
   const { songs, sorting } = useSorted(given, key)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
-  const playAll = (list: Song[]) => playSong(list[0], list)
+  const from = { kind: "album", name: album.album_name, by: album.album_artist } as const
+  const playAll = (list: Song[]) => playSong(list[0], list, null, undefined, from)
 
   return (
     <div className="album-page pb-4">
@@ -109,7 +110,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
             songs={songs}
             loading={false}
             error={null}
-            onPlay={(song) => playSong(song, songs)}
+            onPlay={(song) => playSong(song, songs, null, undefined, from)}
             {...sorting}
             showSort={false}
             disableInfiniteScroll

@@ -564,3 +564,11 @@ fieldset:disabled .choice:not([data-on]) {
 .choice[data-on]:hover {
   background: var(--night-lit);
 }
+
+/* the row "Show in list" went to */
+.song-row[data-shown] > td {
+  animation: song-shown 1.2s ease-in both;
+}
+@keyframes song-shown {
+  from { background: color-mix(in srgb, var(--night-lit) 24%, transparent); }
+}

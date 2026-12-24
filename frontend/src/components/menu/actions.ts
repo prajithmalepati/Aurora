@@ -7,6 +7,7 @@ import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
@@ -56,7 +57,7 @@ async function play(t: MusicTarget) {
   if (t.kind === "queue") return usePlayerStore.getState().jumpTo(t.index)
   if ((t.kind === "songs" || t.kind === "album") && t.play) return t.play()
   const list = await playable(t)
-  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId)
+  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId, undefined, t.music.from)
 }
 
 async function playNext(t: MusicTarget) {
@@ -229,6 +230,8 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "moveDown":
       if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
       return
+    case "show":
+      return showInList()
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
