@@ -113,8 +113,6 @@ function sounding(app) {
 }
 const win = () =>
   page(`const p = window.__auroraAndroid.player.getState(); return { song: p.currentSong?.title ?? null, at: Math.round(p.seek), playing: p.isPlaying, index: p.queueIndex, queue: p.queue.map((s) => s.title.slice(-1)).join(""), sleep: p.sleepTimer?.mode ?? null }`)
-const player = () =>
-  page(`const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); return { key: s.key, at: Math.round(s.positionMs / 1000), playing: s.playing, ended: s.ended, slept: s.slept, volume: Math.round(s.volume * 1000) / 1000, waiting: s.listens.filter((l) => !l.done).length + "+" + s.listens.filter((l) => l.done).length }`)
 async function counts() {
   const songs = (await api("/songs")) ?? []
   return [...songs].sort((a, b) => a.title.localeCompare(b.title)).map((s) => s.play_count ?? 0)
@@ -122,7 +120,11 @@ async function counts() {
 let app
 let failures = 0
 async function look(label) {
-  const state = { window: await win(), player: await player(), counts: await counts() }
+  // one after the other in one turn of the page, so that no time passes between the two places
+  const both = await page(`const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); const p = window.__auroraAndroid.player.getState()
+    return { window: { song: p.currentSong?.title ?? null, at: Math.round(p.seek), playing: p.isPlaying, index: p.queueIndex, queue: p.queue.map((s) => s.title.slice(-1)).join(""), sleep: p.sleepTimer?.mode ?? null },
+      player: { key: s.key, at: Math.round(s.positionMs / 1000), playing: s.playing, ended: s.ended, slept: s.slept, volume: Math.round(s.volume * 1000) / 1000, waiting: s.listens.filter((l) => !l.done).length + "+" + s.listens.filter((l) => l.done).length } }`)
+  const state = { ...both, counts: await counts() }
   log(label, "|", JSON.stringify(state.window), "|", JSON.stringify(state.player), "| phone:", sessionState(), sounding(app), "| counted", state.counts.join(","))
   return state
 }
@@ -149,10 +151,10 @@ async function wake() {
   log("awake")
 }
 const store = (body) => page(`const P = window.__auroraAndroid.player; const p = () => P.getState(); const S = window.__auroraAndroid.settings.getState(); const songs = window.__songs; ${body}; return true`)
-const press = async (command) => {
+const press = async (command, then = 4) => {
   sh(`cmd media_session dispatch ${command}`)
   log("lock screen button:", command)
-  await sleep(4)
+  await sleep(then)
 }
 
 async function setUp() {
@@ -217,6 +219,8 @@ async function wakeTest() {
   await wake()
   const after = await look("woken     ")
   together(after, "Tone 3")
+  await sleep(3)
+  together(await look("3 s later "), "Tone 3")
   check(`songs 1 and 2 counted once each: ${after.counts}`, after.counts.join() === "1,1,0,0,0")
   check(`song 3 is played at its loudness (${after.player.volume})`, Math.abs(after.player.volume - 0.7 * 0.501) < 0.01)
   sh("cmd statusbar expand-notifications")
@@ -236,12 +240,18 @@ async function buttons() {
   await dark(3, "next, previous, next, play")
   await press("next")
   await press("play")
-  await press("next")
+  await press("next", 1)
   await press("previous")
   await wake()
   now = await look("after next, play, next, previous")
-  // previous within the first seconds goes back a song
+  // previous within the first 3 seconds goes back a song
   together(now, "Tone 4")
+  await dark(3, "previous, later in the song")
+  await press("previous")
+  await wake()
+  now = await look("after a late previous")
+  together(now, "Tone 4")
+  check(`the song began again (${now.window.at}s)`, now.window.at < 12)
   await dark(3, "call")
   adb("emu", "gsm", "call", "5551234")
   await sleep(6)
@@ -348,9 +358,9 @@ async function secrets() {
     check(`no key in ${name} (${text.length} characters, ${text.split(APP).length - 1} lines of ours)`, token.length > 20 && !text.includes(token))
   }
   // the adb shell stands for any other program on the phone
-  const ask = (path) => sh(`printf 'GET ${path} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' | toybox nc -w 3 127.0.0.1 ${port}`).replace(/\r/g, "").split("\n").filter((l) => /^HTTP|^\{/.test(l)).join(" ").slice(0, 120)
+  const ask = (path) => sh(`(printf 'GET ${path} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n'; sleep 2) | toybox nc -w 3 127.0.0.1 ${port}`).replace(/\r/g, "").split("\n").filter((l) => /^HTTP|^\{/.test(l)).join(" ").slice(0, 120)
   for (const path of ["/api/health", "/api/songs", `/api/songs/${window_ids["Tone 1"]}/stream`]) log("another program asks", path, "→", ask(path))
-  log("another program starts the player:", sh(`am startservice -n ${APP}/app.aurora.mobile.Media3Service 2>&1`).split("\n").at(-1).slice(0, 200))
+  log("another program starts the player:", sh(`am startservice -n ${APP}/app.aurora.mobile.Media3Service 2>&1; true`).split("\n").filter((l) => /Error|Exception|Permission/i.test(l)).join(" ").slice(0, 200))
 }
 
 async function reloadAndKill() {
