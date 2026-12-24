@@ -32,7 +32,7 @@ Always point a development server at a scratch folder as above, so that it never
 
 The server listens on `AURORA_PORT` (8001 if not set) and asks for a token only when `AURORA_TOKEN` is set. The window looks for it at the address the desktop app gives it, then `VITE_API_BASE_URL`, then `http://localhost:8001`.
 
-The first build of the server downloads the Japanese dictionary (IPADIC) from lindera.dev and checks its SHA-256; it becomes part of the program.
+The first build of the server downloads the Japanese dictionary (IPADIC), ready made, from lindera's releases on GitHub and checks its SHA-256; it becomes part of the program. If the address does not answer, the build stops: try again, or set `LINDERA_BUILD_DICTIONARY_FROM_SOURCE=1` to build it from the source on lindera.dev.
 
 ## Tests
 
