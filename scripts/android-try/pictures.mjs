@@ -95,8 +95,10 @@ async function setUp() {
 
 /** The song page lying down: the words stand under the cover, not on it. */
 async function room(name) {
-  const gap = await page(`const c = document.querySelector(".night-queued[data-current]")?.getBoundingClientRect(), t = document.querySelector(".night-title h2")?.getBoundingClientRect()
-    return c && t && c.height > 40 ? Math.round(t.top - c.bottom) : "no cover"`)
+  // where the scene drew the song's own cover: in 3D it has no button on the page
+  const gap = await page(`const A = window.__auroraAndroid, t = document.querySelector(".night-title h2")?.getBoundingClientRect()
+    const cover = await new Promise((done) => { let off; off = A.stage.onFrame((f) => { const c = f.queue.find((q) => q.index === A.player.getState().queueIndex); if (c) { setTimeout(() => off()); done(c) } }); setTimeout(() => done(null), 5000) })
+    return cover && t && cover.size > 40 ? Math.round(t.top - cover.y - cover.size / 2) : "no cover"`)
   check(`${name}: room between cover and title (${gap} px)`, typeof gap === "number" && gap >= 8)
 }
 

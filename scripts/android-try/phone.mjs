@@ -123,12 +123,12 @@ async function choosing() {
   check(`a playlist for each folder with songs: ${q(lists)}`, q(lists) === q(["Music", "Songs", "Telegram"]))
 }
 
-async function streams(what) {
+async function streams(what, holds = "/05") {
   const got = await page(`const at = window.__AURORA_BASE_URL__ + "/api", h = { "X-Aurora-Token": window.__AURORA_TOKEN__ }
     const songs = (await (await fetch(at + "/songs", { headers: h })).json()).data
     return Promise.all(songs.map(async (s) => { const r = await fetch(at + "/songs/" + s.id + "/stream", { headers: { ...h, Range: "bytes=0-999" } }); return [s.title, r.status, (await r.arrayBuffer()).byteLength, s.file_path] }))`)
   log(what, q(got))
-  check(`${what}: the server reads all ${got?.length} files`, got?.length === 5 && got.every(([, status, size]) => status === 206 && size === 1000))
+  check(`${what}: the server reads all ${got?.length} files`, got?.length === 5 && got.every(([, status, size]) => status === 206 && size === 1000) && got.some(([, , , path]) => path.includes(holds)))
 }
 
 async function settings() {
@@ -157,8 +157,9 @@ async function settings() {
 }
 
 async function moved() {
+  // Android lets no one rename its own folders (Music, Download): the one on the card
   log("── a folder is renamed")
-  sh("mv /sdcard/Music /sdcard/Tunes")
+  log("renamed:", sh(`mv /storage/${card}/Songs /storage/${card}/Tunes; ls /storage/${card}`))
   scanAll()
   await tap(".tab", "Mix", 2)
   await tap(".tab", "Settings", 5)
@@ -167,9 +168,9 @@ async function moved() {
   await tap("button", "Choose again", 4)
   await words("choosing again")
   await picture("46-folder-moved")
-  check("the new place is offered", await click('[aria-label="Where the folder is now"] button', "Tunes"))
+  check("the new place is offered", await click('[aria-label="Where the folder is now"] button', "SD card/Tunes"))
   await sleep(10)
-  await streams("after the folder moved")
+  await streams("after the folder moved", "/Tunes/05")
 }
 
 async function playlist() {
