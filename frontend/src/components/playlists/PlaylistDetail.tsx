@@ -230,7 +230,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     if (!activePlaylist) return
     try {
       await removeSongFromPlaylist(activePlaylist.id, song.id)
-      toast.success("Song removed from playlist")
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to remove song"
       toast.error(message)
