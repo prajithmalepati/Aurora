@@ -734,6 +734,86 @@ async function scrollLetsGo({ page, lib }) {
   await page.setViewportSize(before)
 }
 
+/** "Edit details": one song while it plays, several at once, Undo, the album wall, and back to the file's words. */
+async function editDetails({ page, lib }) {
+  const main = page.locator("[data-scroll-main]")
+  const sidebar = page.locator(".night-sidebar")
+  const all = async () => (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data
+  const picked = (await all()).filter((s) => s.title.startsWith("Tone ")).slice(0, 3)
+  const now = async () => {
+    const songs = await all()
+    return picked.map((p) => songs.find((s) => s.id === p.id))
+  }
+  const words = (songs) => songs.map((s) => [s.title, s.artist, s.album, s.genre].join("|"))
+  const before = words(await now())
+  const row = (title) => main.locator("tbody tr").filter({ hasText: title }).first()
+  const open = async () => {
+    await page.reload()
+    await sidebar.getByRole("button", { name: "All Songs", exact: true }).click()
+    await page.getByPlaceholder(/^Search titles/).fill("Tone ")
+    await row(picked[2].title).waitFor()
+  }
+  const dialog = page.getByRole("dialog")
+  const field = (name) => dialog.getByRole("textbox", { name, exact: true })
+  const edit = async (title) => {
+    await row(title).click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Edit details" }).click()
+    await dialog.waitFor()
+  }
+  const undo = () => page.getByRole("button", { name: "Undo" }).click()
+
+  await setCrossfade(page, 0)
+  await open()
+  const playing = lib.get("len_300s.flac")
+  await playQueue(page, [playing, ...picked])
+  await sleep(800)
+  await edit(picked[0].title)
+  check("edit-details: it says that files stay", (await dialog.innerText()).includes("Changed in Aurora only. Your files stay as they are."))
+  await field("Album").fill("E2E Album One")
+  await field("Genre").fill("E2E Genre")
+  await field("Title").fill("Tone renamed")
+  await page.keyboard.press("Enter")
+  await dialog.waitFor({ state: "detached" })
+  await row("Tone renamed").waitFor()
+  check("edit-details: the list shows the new words", true)
+  const queued = () => page.evaluate((id) => window.__auroraTest.player.getState().queue.find((s) => s.id === id)?.title, picked[0].id)
+  check("edit-details: the queue shows them", (await queued()) === "Tone renamed", await queued())
+  check("edit-details: the playing song goes on", (await readState(page)).isPlaying && (await readState(page)).songId === playing.id)
+
+  await sidebar.getByRole("button", { name: "Albums", exact: true }).click()
+  await main.locator('.mix-hit[aria-label^="Open E2E Album One by"]').waitFor({ timeout: 10_000 })
+  check("edit-details: the album wall has the new album", true)
+
+  // several: what differs stays unless something is typed
+  await open()
+  for (const title of ["Tone renamed", picked[1].title, picked[2].title]) {
+    await main.locator("tbody tr").filter({ hasText: title }).first().getByText(title, { exact: true }).first().click({ modifiers: ["Control"] })
+  }
+  await edit(picked[1].title)
+  check("edit-details: three songs have no title to type", (await field("Title").count()) === 0)
+  check("edit-details: a field that differs says so", (await field("Album").getAttribute("placeholder")) === "Different in these songs")
+  const albums = (await now()).map((s) => s.album)
+  await field("Artist").fill("E2E Artist")
+  await page.keyboard.press("Enter")
+  await dialog.waitFor({ state: "detached" })
+  const three = await now()
+  check("edit-details: all three take what was typed", three.every((s) => s.artist === "E2E Artist"), words(three).join(" / "))
+  check("edit-details: and keep what differs", three.map((s) => s.album).join() === albums.join())
+  await page.getByText("Details of 3 songs saved").waitFor()
+  await undo()
+  await sleep(800)
+  check("edit-details: Undo brings the artists back", (await now()).every((s, i) => s.artist === picked[i].artist), words(await now()).join(" / "))
+
+  // back to the file's words
+  await open()
+  await edit("Tone renamed")
+  await dialog.getByRole("button", { name: "Use the file's details" }).click()
+  await dialog.waitFor({ state: "detached" })
+  await sleep(800)
+  check("edit-details: the file's details are back", words(await now()).join() === before.join(), words(await now()).join(" / "))
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+}
+
 /** The song menu acts on what was right-clicked: the selection only when the click was on it. */
 async function menuTargets({ page }) {
   const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 3)
@@ -1573,86 +1653,6 @@ async function calmPages({ lib }) {
   }
 }
 
-/** "Edit details": one song while it plays, several at once, Undo, the album wall, and back to the file's words. */
-async function editDetails({ page, lib }) {
-  const main = page.locator("[data-scroll-main]")
-  const sidebar = page.locator(".night-sidebar")
-  const all = async () => (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data
-  const picked = (await all()).filter((s) => s.title.startsWith("Tone ")).slice(0, 3)
-  const now = async () => {
-    const songs = await all()
-    return picked.map((p) => songs.find((s) => s.id === p.id))
-  }
-  const words = (songs) => songs.map((s) => [s.title, s.artist, s.album, s.genre].join("|"))
-  const before = words(await now())
-  const row = (title) => main.locator("tbody tr").filter({ hasText: title }).first()
-  const open = async () => {
-    await page.reload()
-    await sidebar.getByRole("button", { name: "All Songs", exact: true }).click()
-    await page.getByPlaceholder(/^Search titles/).fill("Tone ")
-    await row(picked[2].title).waitFor()
-  }
-  const dialog = page.getByRole("dialog")
-  const field = (name) => dialog.getByRole("textbox", { name, exact: true })
-  const edit = async (title) => {
-    await row(title).click({ button: "right" })
-    await page.getByRole("menuitem", { name: "Edit details" }).click()
-    await dialog.waitFor()
-  }
-  const undo = () => page.getByRole("button", { name: "Undo" }).click()
-
-  await setCrossfade(page, 0)
-  await open()
-  const playing = lib.get("len_300s.flac")
-  await playQueue(page, [playing, ...picked])
-  await sleep(800)
-  await edit(picked[0].title)
-  check("edit-details: it says that files stay", (await dialog.innerText()).includes("Changed in Aurora only. Your files stay as they are."))
-  await field("Album").fill("E2E Album One")
-  await field("Genre").fill("E2E Genre")
-  await field("Title").fill("Tone renamed")
-  await page.keyboard.press("Enter")
-  await dialog.waitFor({ state: "detached" })
-  await row("Tone renamed").waitFor()
-  check("edit-details: the list shows the new words", true)
-  const queued = () => page.evaluate((id) => window.__auroraTest.player.getState().queue.find((s) => s.id === id)?.title, picked[0].id)
-  check("edit-details: the queue shows them", (await queued()) === "Tone renamed", await queued())
-  check("edit-details: the playing song goes on", (await readState(page)).isPlaying && (await readState(page)).songId === playing.id)
-
-  await sidebar.getByRole("button", { name: "Albums", exact: true }).click()
-  await main.locator('.mix-hit[aria-label^="Open E2E Album One by"]').waitFor({ timeout: 10_000 })
-  check("edit-details: the album wall has the new album", true)
-
-  // several: what differs stays unless something is typed
-  await open()
-  for (const title of ["Tone renamed", picked[1].title, picked[2].title]) {
-    await main.locator("tbody tr").filter({ hasText: title }).first().getByText(title, { exact: true }).first().click({ modifiers: ["Control"] })
-  }
-  await edit(picked[1].title)
-  check("edit-details: three songs have no title to type", (await field("Title").count()) === 0)
-  check("edit-details: a field that differs says so", (await field("Album").getAttribute("placeholder")) === "Different in these songs")
-  const albums = (await now()).map((s) => s.album)
-  await field("Artist").fill("E2E Artist")
-  await page.keyboard.press("Enter")
-  await dialog.waitFor({ state: "detached" })
-  const three = await now()
-  check("edit-details: all three take what was typed", three.every((s) => s.artist === "E2E Artist"), words(three).join(" / "))
-  check("edit-details: and keep what differs", three.map((s) => s.album).join() === albums.join())
-  await page.getByText("Details of 3 songs saved").waitFor()
-  await undo()
-  await sleep(800)
-  check("edit-details: Undo brings the artists back", (await now()).every((s, i) => s.artist === picked[i].artist), words(await now()).join(" / "))
-
-  // back to the file's words
-  await open()
-  await edit("Tone renamed")
-  await dialog.getByRole("button", { name: "Use the file's details" }).click()
-  await dialog.waitFor({ state: "detached" })
-  await sleep(800)
-  check("edit-details: the file's details are back", words(await now()).join() === before.join(), words(await now()).join(" / "))
-  await page.evaluate(() => window.__auroraTest.player.getState().stop())
-}
-
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -1664,6 +1664,7 @@ const SCENARIOS = {
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
+  "edit-details": editDetails,
   "right-click": rightClick,
   "panel-room": panelRoom,
   "scroll-lets-go": scrollLetsGo,
@@ -1692,7 +1693,6 @@ const SCENARIOS = {
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
   "own-server": ownServer,
-  "edit-details": editDetails,
 }
 
 const wanted = process.argv.slice(2)
