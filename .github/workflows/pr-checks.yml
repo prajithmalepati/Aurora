@@ -229,3 +229,9 @@ jobs:
       - name: Check
         run: cargo check --all-targets --locked
         working-directory: frontend/src-tauri
+
+      # On one system: the start of the server and what counts as its answer are the same on both
+      - name: Run the shell's tests
+        if: runner.os == 'Linux'
+        run: cargo test --locked
+        working-directory: frontend/src-tauri
