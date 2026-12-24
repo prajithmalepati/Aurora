@@ -2,6 +2,7 @@
 import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { usePlayerStore } from "@/stores/playerStore"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
@@ -42,7 +43,11 @@ export function songsTarget(songs: Song[], extra: SongsExtra = {}): Target {
 }
 
 export function queueTarget(song: Song, index: number, current: boolean): Target {
-  return { kind: "queue", music: known([song]), index, current, ...about(song) }
+  const { queue, queueIndex } = usePlayerStore.getState()
+  // a waiting song moves among those that wait
+  const up = !current && index > queueIndex + 1
+  const down = !current && index > queueIndex && index < queue.length - 1
+  return { kind: "queue", music: known([song]), index, current, up, down, ...about(song) }
 }
 
 interface AlbumOf {
