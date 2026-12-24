@@ -244,15 +244,16 @@
   /* the cover's colour, as every button of the song has it; it changes with the light, not after it */
   background: var(--night-lit);
   color: var(--on-lit);
+  isolation: isolate;
   transition: transform 0.12s ease-out;
 }
 .night-pp:active {
   background: color-mix(in oklab, var(--night-lit), black 10%);
 }
-/* busy: a halo of the same colour, outside the button, which has the ring's own colour already */
+/* busy: a disc of the button's own colour grows from under it. It is full, so that no gap opens between the two */
 .night-pp .star-buffering {
-  background: none;
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--night-lit) 60%, transparent);
+  z-index: -1;
+  background: color-mix(in oklab, var(--night-lit) 60%, transparent);
 }
 .night-ib:active,
 .night-pp:active,

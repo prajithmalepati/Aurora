@@ -808,6 +808,21 @@ describe("Scene", () => {
       expect(w.last().u.uEnd).toBeGreaterThan(900)
     })
 
+    it("stand on a ground that rolls on while a song plays, and stands still with it", async () => {
+      const w = await shelved()
+      const rolled = async () => {
+        const before = w.last().floor.roll
+        await w.run(1)
+        return w.last().floor.roll - before
+      }
+      expect(await rolled()).toBe(0)
+      w.scene.setPlaying(true)
+      expect(await rolled()).toBeGreaterThan(20)
+      w.scene.setMode("calm")
+      await w.run(0.1)
+      expect(await rolled()).toBe(0)
+    })
+
     it("are drawn in the next frame when somebody waits for their picture, also while the page scrolls", async () => {
       const w = await shelved()
       await w.run(2)

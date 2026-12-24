@@ -144,8 +144,8 @@ export const FS_BLOOM = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uThr; ${SOFT}
 void main(){vec2 p=vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y)/uSize*uRes; vec3 w=soft(p,4.6); o=vec4(max(soft(p,2.6)-uThr,0.)*.24+max(w-uThr*.8,0.)*.32,dot(w,vec3(.33)));}`
 /* Under a page's covers their ground goes on to the bottom of the window. Where words stand it is dim: the pictures on it
-   fade with every step toward the viewer, and what stands above lies on it upside down, soft, as on wet stone. Behind
-   the player it comes up again. uShore: where the change begins and where it is done, the player's top, how much of a
+   fade with every step toward the viewer. Nothing of what stands above is mirrored there: a cover made soft and drawn out
+   over a whole list is a smudge in its middle. Behind the player the ground comes up again, in the sky's light. uShore: where the change begins and where it is done, the player's top, how much of a
    page there is. */
 export const FS_COMP = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS,uB; uniform float uHead,uNP,uBloom,uK; uniform vec4 uShore; uniform vec3 uLand; ${SOFT}
@@ -154,8 +154,8 @@ void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec3 c
   c+=textureLod(uB,uv,0.).rgb*uBloom; c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
   float on=uShore.w*smoothstep(uShore.x,uShore.y,y);
   if(on>.001){ float t=clamp((y-uShore.y)/(uRes.y-uShore.y),0.,1.),dock=smoothstep(uShore.z-150.*uK,uShore.z+40.*uK,y); dock*=dock;
-    vec3 m=soft(vec2(gl_FragCoord.x,uShore.y*(1.-t*.72)),5.6);
-    vec3 g=uLand+c*mix(.05+.34*exp(-t*5.5),.70,smoothstep(uShore.z,uShore.z+50.*uK,y))+m*mix(.17+.12*exp(-t*3.),.62,dock);
+    vec3 g=uLand+c*mix(.10+.32*exp(-t*3.2),.70,smoothstep(uShore.z,uShore.z+50.*uK,y));
+    if(dock>0.) g+=soft(vec2(gl_FragCoord.x,uShore.y*.1),6.)*.62*dock;
     float l=dot(g,vec3(.2126,.7152,.0722)),cap=mix(.0155,.11,dock); c=mix(c,g*cap/(cap+max(l-cap*.45,0.)),on); }
   c=tone(c); c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/220.; o=vec4(c,1);} `
 /* Glass: the edge is a lens, the middle is frosted, and light catches two opposite corners. No outline. */

@@ -1114,7 +1114,7 @@ export class Scene {
     if (!this.playing && !still) this.t += Math.min(gap, 0.2) * 0.5
     if (this.playing) {
       this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
-      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * this.now.v
+      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * clamp(Math.max(this.now.v, this.land.v))
     }
     this.listen(dt, pos, still)
     const idle = this.look.dim && this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
