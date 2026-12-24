@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Choice, Slider } from "@/components/settings/controls"
 import { Curves } from "@/components/settings/Curves"
 import { FadePicture } from "@/components/settings/FadePicture"
+import { onAndroid } from "@/lib/android"
 import "@/components/settings/settings.css"
 import { api, dataUrlToBlob, getBaseUrl, withToken } from "@/lib/api"
 import { toast } from "@/lib/toast"
@@ -181,7 +182,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
             </div>
           </div>
 
-          <BetweenSongs draft={fade} onChange={setFade} />
+          {!onAndroid && <BetweenSongs draft={fade} onChange={setFade} />}
 
           <DialogFooter className="pl-foot">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>

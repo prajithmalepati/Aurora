@@ -34,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
+import { onAndroid } from "@/lib/android"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
@@ -402,7 +403,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         }
         actions={
           <div className="head-crowd flex items-center gap-1">
-            <FadeChip playlist={activePlaylist} onPress={handleEdit} />
+            {!onAndroid && <FadeChip playlist={activePlaylist} onPress={handleEdit} />}
             <Popover>
               <PopoverTrigger
                 title="Export playlist"

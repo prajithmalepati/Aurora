@@ -1,6 +1,7 @@
 import { usePanelStore } from "@/stores/panelStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Action, Choice, Slider, Switch } from "../controls"
+import { onAndroid } from "@/lib/android"
 import { CURVES } from "@/lib/fadeCurves"
 import { Curves } from "../Curves"
 import { FadePicture } from "../FadePicture"
@@ -83,5 +84,6 @@ export function usePlayback(): Setting[] {
       ...differs(s.audioEngine, "web", s.setAudioEngine),
     })
   }
-  return settings
+  // a phone has no fade from song to song: its player is Android's own
+  return onAndroid ? settings.filter((s) => !s.id.startsWith("fade")) : settings
 }
