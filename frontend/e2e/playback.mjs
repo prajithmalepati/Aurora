@@ -1666,6 +1666,67 @@ async function usability({ page, lib }) {
   await fresh()
 }
 
+/** The small things of the usability pass that can be seen: the ticked songs, the line in the head, the queue. */
+async function usabilityLooks({ page, lib }) {
+  const songs = ["len_20s.flac", "len_45s.flac", "len_300s.flac", "tone.mp3"].map((f) => lib.get(f))
+  const queue = () => page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.id))
+  const size = page.viewportSize()
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByRole("button", { name: "Select", exact: true }).click()
+  for (const i of [0, 1, 2]) await page.getByRole("checkbox", { name: /^Select / }).nth(i).click()
+  check("looks: select mode says how many are ticked", await page.getByText("3 selected").count() === 1)
+  await page.getByRole("button", { name: "More for the selection" }).click()
+  check("looks: More opens the menu of all of them", await page.getByRole("menu").getByText("3 songs").count() === 1)
+  await page.keyboard.press("Escape")
+
+  // the line under a page's name, inside the head
+  const list = (await apiCall("POST", "/playlists", { name: "e2e looks" })).data.id
+  for (const song of songs) await apiCall("POST", `/playlists/${list}/songs`, { song_id: song.id })
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.getByText("e2e looks", { exact: true }).first().click()
+  const line = page.getByText(/^4 songs/)
+  await line.waitFor({ timeout: 5000 }).catch(() => {})
+  const [under, name, head] = await Promise.all(
+    [line, page.getByRole("heading", { name: "e2e looks" }), page.locator("header", { has: line })].map((l) => l.boundingBox()))
+  check("looks: at 1280x800 the count stands under the name, inside the head",
+    under && under.y >= name.y + name.height - 2 && under.y + under.height <= head.y + head.height, JSON.stringify({ under, name, head }))
+
+  // the queue
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Open queue" }).click()
+  const rows = page.locator(".side-panel [data-queue-at]")
+  await rows.first().waitFor()
+  await rows.first().hover()
+  const boxes = await rows.first().getByRole("button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+  check("looks: a queue row's buttons are 28 px or more, 4 px apart",
+    boxes.length === 2 && boxes.every((b) => b.width >= 28 && b.height >= 28) && boxes[1].x - boxes[0].right >= 4, JSON.stringify(boxes))
+  await rows.first().focus()
+  await page.keyboard.press("Alt+ArrowDown")
+  await sleep(300)
+  check("looks: Alt+Down moves the focused row", JSON.stringify(await queue()) === JSON.stringify([0, 2, 1, 3].map((i) => songs[i].id)), JSON.stringify(await queue()))
+  await page.keyboard.press("Alt+ArrowUp")
+  await sleep(300)
+  check("looks: and the focus goes with it", JSON.stringify(await queue()) === JSON.stringify(songs.map((s) => s.id)), JSON.stringify(await queue()))
+
+  const timer = page.getByRole("button", { name: /^Sleep timer/ })
+  check("looks: the sleep timer is one line", (await timer.innerText()).includes("Off") && await page.getByRole("button", { name: "15 min" }).count() === 0)
+  await timer.click()
+  await page.getByRole("button", { name: "15 min" }).click()
+  check("looks: the line says what was chosen", (await timer.innerText()).includes("15 min"), await timer.innerText())
+  await page.getByRole("button", { name: "Clear Queue" }).click()
+  check("looks: Clear Queue stands in the head and clears", (await queue()).length === 1)
+
+  await page.evaluate(() => window.__auroraTest.player.getState().clearSleepTimer())
+  await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
+  await apiCall("DELETE", `/playlists/${list}`)
+  if (size) await page.setViewportSize(size)
+}
+
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -1698,6 +1759,7 @@ const SCENARIOS = {
   "playlist-fade": playlistFade,
   "tidy-tags": tidyTags,
   usability,
+  "usability-looks": usabilityLooks,
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
