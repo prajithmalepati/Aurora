@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Aurora",
-  "version": "2.2.0-test.2",
+  "version": "2.2.0-test.3",
   "identifier": "app.aurora.music",
   "build": {
     "frontendDist": "../dist",
