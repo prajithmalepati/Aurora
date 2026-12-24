@@ -47,7 +47,8 @@ function groups(t: Target): Wanted[][] {
         COLLECT,
         one ? places(t, t.onAlbumPage) : [],
         one ? ["edit", t.trim && "trim"] : [],
-        [t.removeFromPlaylist && "removeFromPlaylist", "deleteSongs"],
+        [t.removeFromPlaylist && "removeFromPlaylist"],
+        ["deleteSongs"],
       ]
     }
     case "queue":
@@ -56,7 +57,8 @@ function groups(t: Target): Wanted[][] {
         COLLECT,
         places(t),
         ["edit"],
-        t.current ? ["deleteSongs"] : ["removeFromQueue", "deleteSongs"],
+        [!t.current && "removeFromQueue"],
+        ["deleteSongs"],
       ]
     case "album":
       return [PLAY, COLLECT, places(t, t.onAlbumPage)]

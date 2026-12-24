@@ -49,7 +49,7 @@ interface SongTableProps {
   /** When true, songs are the complete set (no pagination). Disables "Load more" and shows songs.length as total. */
   disableInfiniteScroll?: boolean
   // Playlist-mode optional props (passed through to SongRow)
-  onRemoveFromPlaylist?: (song: Song) => void
+  onRemoveFromPlaylist?: (songs: Song[]) => void
   onTrim?: (songId: number) => void
   /** What the list says when it holds no song, and what its button does. */
   nothing?: Place
@@ -498,7 +498,7 @@ export function SongTable({
     return songsTarget(targets, {
       onAlbumPage: columnContext === "album",
       play,
-      removeFromPlaylist: onRemoveFromPlaylist && ((list) => list.forEach(onRemoveFromPlaylist)),
+      removeFromPlaylist: onRemoveFromPlaylist,
       trim: onTrim && (() => onTrim(song.id)),
       done: () => releaseSelection(targets.map((s) => s.id)),
     })
