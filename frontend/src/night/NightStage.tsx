@@ -131,7 +131,7 @@ export function NightStage() {
 
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
-    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame) })
+    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

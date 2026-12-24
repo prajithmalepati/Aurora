@@ -322,6 +322,8 @@ interface View {
 export interface SceneOptions {
   covers: SceneCover[]
   onFrame?: (frame: SceneFrame) => void
+  /** the canvas, right after it was drawn: only then can its picture be read */
+  onPicture?: (canvas: HTMLCanvasElement) => void
   allowSoftware?: boolean
   host?: SceneHost
 }
@@ -330,6 +332,7 @@ export class Scene {
   private canvas: HTMLCanvasElement
   private host: SceneHost
   private onFrame: (frame: SceneFrame) => void
+  private onPicture: (canvas: HTMLCanvasElement) => void
   private allowSoftware: boolean
   private room: Room = NO_ROOM
   private capacity = 0
@@ -450,6 +453,8 @@ export class Scene {
   private last = 0
   private idleAt = 0
   private rolledAt = -1e4
+  /** a frame somebody waits for */
+  private due = false
   private tilesShown = 0
   private awake = 0
   private still = false
@@ -462,6 +467,7 @@ export class Scene {
     this.canvas = canvas
     this.host = options.host ?? browserHost()
     this.onFrame = options.onFrame ?? (() => {})
+    this.onPicture = options.onPicture ?? (() => {})
     this.allowSoftware = options.allowSoftware ?? false
     this.idleAt = this.host.now() // whoever opened the page is here
     this.setCovers(options.covers)
@@ -836,6 +842,12 @@ export class Scene {
     }
   }
 
+  /** Somebody needs the picture now: no frame is left out. */
+  redraw(): void {
+    this.due = true
+    this.wake()
+  }
+
   /** The page scrolls over the sky: on a plain page the sky gives way to it. */
   rolled(): void {
     this.rolledAt = this.host.now()
@@ -1072,15 +1084,16 @@ export class Scene {
     if (this.disposed) return
     // nothing is moving but the light: half the frames look the same and cost half as much
     // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
-    if (this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
+    if (!this.due && this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
       this.schedule()
       return
     }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
-    if (quiet && (this.odd = !this.odd)) {
+    if (quiet && !this.due && (this.odd = !this.odd)) {
       this.schedule()
       return
     }
+    this.due = false
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)
     this.last = now
@@ -1583,10 +1596,10 @@ export class Scene {
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
         uView: [view.k, view.to[0] - W / 2 - (view.from[0] - W / 2) * view.k, H / 2 - view.to[1] - (H / 2 - view.from[1]) * view.k],
-        uEnd: lerp(H * 3, view.to[1] + ground, page > 0.001 ? smooth(0, 0.6, page) : 0),
+        uEnd: H * 3,
       },
-      shore: [shore.x, shore.y - ground * 0.45, shore.y, shore.a],
-      land: this.earth.map((v) => v / 255) as RGB,
+      shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, shore.a],
+      land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
       // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
       sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
       env: this.envWindow,
@@ -1607,6 +1620,7 @@ export class Scene {
       tint,
     })
 
+    if (this.gpu) this.onPicture(this.canvas)
     this.onFrame({
       lifted: clamp(this.now.v, 0, 1.02),
       flying: this.now.v > 0.02,

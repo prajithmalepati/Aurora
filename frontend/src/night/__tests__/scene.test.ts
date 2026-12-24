@@ -723,6 +723,36 @@ describe("Scene", () => {
       }
     })
 
+    it("stand on a ground that goes on to the bottom of the window, and comes up again behind the player", async () => {
+      const w = await shelved()
+      w.scene.setChrome({ head: 0, mini: { x: 0, y: 0, width: 48, height: 48 }, glass: [{ key: "bar", x: 20, y: 800, w: 1400, h: 80, r: 40, frost: 3 }] })
+      await w.run(1)
+      const [begins, whole, player, much] = w.last().shore
+      expect(begins).toBeLessThan(whole)
+      expect(whole).toBeLessThan(400)
+      expect([player, much]).toEqual([800, 1])
+      // no cover on the ground is left out for the list
+      expect(w.last().u.uEnd).toBeGreaterThan(900)
+    })
+
+    it("are drawn in the next frame when somebody waits for their picture, also while the page scrolls", async () => {
+      const w = await shelved()
+      await w.run(2)
+      const frames = async (ask: boolean) => {
+        let n = 0
+        for (let i = 0; i < 6; i++) {
+          w.scene.rolled()
+          if (ask) w.scene.redraw()
+          const before = w.drawn.length
+          await w.run(1 / 60)
+          n += w.drawn.length - before
+        }
+        return n
+      }
+      expect(await frames(false)).toBeLessThan(4)
+      expect(await frames(true)).toBe(6)
+    })
+
     it("have no land under them on a page without them", async () => {
       const w = await shelved()
       w.scene.setShelf(null)
