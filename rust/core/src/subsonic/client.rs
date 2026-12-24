@@ -13,7 +13,7 @@ use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 const MAX_REDIRECTS: usize = 3;
 /// Longest song, album or cover id taken from a server, in bytes.
 const MAX_ID_LEN: usize = 512;
-const NO_ANSWER: &str = "it did not answer in time";
+pub(crate) const NO_ANSWER: &str = "it did not answer in time";
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
@@ -71,7 +71,7 @@ fn fresh_salt() -> Result<String, Error> {
 
 /// A transport failure, reduced to fixed text: reqwest's own message can carry
 /// the request address.
-fn transport(e: &reqwest::Error) -> Error {
+pub(crate) fn transport(e: &reqwest::Error) -> Error {
     Error::Unreachable(if e.is_timeout() {
         NO_ANSWER
     } else if e.is_connect() {
