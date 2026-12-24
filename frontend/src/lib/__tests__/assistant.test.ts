@@ -81,6 +81,15 @@ describe("an assistant's commands", () => {
     await expect(run({ do: "control", action: "resume" })).rejects.toThrow("Nothing to play")
   })
 
+  it("says quietly what was added and tagged, without Undo", async () => {
+    const said = vi.spyOn(toast, "message")
+    usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
+    await run({ do: "changed", added: 3, playlist: "Evening walk" })
+    await run({ do: "changed", tagged: 1 })
+    await run({ do: "changed", added: 0, playlist: "Evening walk" })
+    expect(said.mock.calls).toEqual([["Your assistant added 3 songs to Evening walk"], ["Your assistant tagged 1 song"]])
+  })
+
   it("says a playlist was made, with Undo", async () => {
     const said = vi.spyOn(toast, "success")
     const remove = vi.fn().mockResolvedValue(undefined)

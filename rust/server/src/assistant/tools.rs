@@ -326,8 +326,10 @@ async fn add_to_playlist(state: &AppState, door: &Door, args: AddToPlaylist) -> 
     let conn = state.conn.lock().await;
     known(&conn, &args.song_ids)?;
     let added = add(&conn, args.playlist_id, &args.song_ids)?;
+    let found = queries::get_playlist(&conn, args.playlist_id).map_err(broken)?;
     drop(conn);
-    door.tell(json!({"do": "changed"}));
+    let name = found.map(|p| text(&p["name"]));
+    door.tell(json!({"do": "changed", "added": added, "playlist": name}));
     Ok(json!({"added": added}))
 }
 
@@ -359,7 +361,7 @@ async fn tag_songs(state: &AppState, door: &Door, args: TagSongs) -> Answer {
         queries::assign_tags(&conn, id, &args.tags).map_err(broken)?;
     }
     drop(conn);
-    door.tell(json!({"do": "changed"}));
+    door.tell(json!({"do": "changed", "tagged": args.song_ids.len()}));
     Ok(json!({"tagged": args.song_ids.len()}))
 }
 

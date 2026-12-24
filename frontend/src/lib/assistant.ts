@@ -26,7 +26,7 @@ export type Command = { id?: number } & (
       shuffle?: boolean
     }
   | { do: "made"; playlist: number; name: string }
-  | { do: "changed" }
+  | { do: "changed"; added?: number; playlist?: string; tagged?: number }
 )
 
 const player = () => usePlayerStore.getState()
@@ -96,6 +96,13 @@ function sayMade(id: number, name: string): void {
   })
 }
 
+/** What it changed in the library, said quietly. */
+function sayChanged({ added, playlist, tagged }: Extract<Command, { do: "changed" }>): void {
+  const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+  if (added) toast.message(`Your assistant added ${songs(added)} to ${playlist}`)
+  if (tagged) toast.message(`Your assistant tagged ${songs(tagged)}`)
+}
+
 export async function obey(command: Command): Promise<void> {
   switch (command.do) {
     case "play":
@@ -109,6 +116,7 @@ export async function obey(command: Command): Promise<void> {
       libraryChanged()
       return refresh()
     case "changed":
+      sayChanged(command)
       libraryChanged()
       return refresh()
   }

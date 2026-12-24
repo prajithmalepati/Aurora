@@ -256,8 +256,11 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
     let id = made["data"]["playlist_id"].as_i64().unwrap();
     let again = app.tool("add_to_playlist", json!({"playlist_id": id, "song_ids": [1]})).await;
     assert_eq!(again["data"]["added"], 0);
+    let told = window.next().await;
+    assert_eq!((told["do"].as_str(), told["playlist"].as_str(), told["added"].as_i64()), (Some("changed"), Some("Night"), Some(0)));
     let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
     assert_eq!(tagged["data"]["tagged"], 1);
+    assert_eq!(window.next().await["tagged"], 1);
     let tags = app.tool("list_tags", json!({})).await;
     assert_eq!(tags["data"]["tags"][0]["name"], "calm");
     let unknown = app.tool("make_playlist", json!({"name": "Ghost", "song_ids": [99]})).await;
