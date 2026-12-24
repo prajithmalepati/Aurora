@@ -3,10 +3,14 @@ import type { Song } from "@/types"
 import { folderOf } from "../folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
+import { albumTarget, songsTarget } from "../targets"
 import { wording } from "../wording"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
 import { closeMenu, openMenu, useMenu } from "../store"
 import type { Music, Target } from "../types"
+
+// the stores read what was kept as they are loaded
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
 const music: Music = { load: () => Promise.resolve([] as Song[]) }
 const labels = (t: Target) => itemsFor(t).map((g) => g.map((i) => i.label))
@@ -172,5 +176,24 @@ describe("the question before deleting", () => {
     expect(ask({ file_path: null, source: "addon:x" })).toBe(
       "The song leaves your library, playlists and tags. Files on disk are not touched. This cannot be undone.",
     )
+  })
+})
+
+describe("an album from the menu", () => {
+  it("is asked for by its name and its artist", async () => {
+    const asked: string[] = []
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url)
+      return { ok: true, json: async () => ({ data: { songs: [] } }) }
+    })
+    const target = albumTarget({ name: "Symphony No. 5", artist: "Various Artists" })
+    if (target.kind === "album") await target.music.load()
+    expect(asked[0]).toContain("/albums/Symphony%20No.%205?artist=Various%20Artists")
+  })
+
+  it("is known to a song by its album artist, else its artist", () => {
+    const song = { album: "Comp", artist: "A1", album_artist: "Various", source: "local", file_path: "/a" } as Song
+    expect(songsTarget([song])).toMatchObject({ albumBy: "Various" })
+    expect(songsTarget([{ ...song, album_artist: "" }])).toMatchObject({ albumBy: "A1" })
   })
 })

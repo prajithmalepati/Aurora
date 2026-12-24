@@ -1877,18 +1877,19 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
     Ok((data, total))
 }
 
-/// Get songs in an album by name.
+/// Get the songs of an album, by name and by the artist `list_albums` groups by; without one, every album of that name.
 /// Uses COALESCE for NULL album -> "Unknown Album".
 /// Returns songs in the order disc, track, title; those without a number after those with one.
-pub fn get_album_songs(conn: &Connection, album_name: &str) -> Result<Vec<serde_json::Value>> {
+pub fn get_album_songs(conn: &Connection, album_name: &str, artist: Option<&str>) -> Result<Vec<serde_json::Value>> {
     let sql = format!(
-        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id \
+        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 \
+         AND (?2 IS NULL OR COALESCE(NULLIF(s.album_artist, ''), s.artist) = ?2) GROUP BY s.id \
          ORDER BY NULLIF(CAST(s.disc_number AS INTEGER), 0) NULLS LAST, \
          NULLIF(CAST(s.track_number AS INTEGER), 0) NULLS LAST, s.title COLLATE NOCASE",
         SONG_SELECT
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([album_name], |row| row_to_song(row, true))?;
+    let rows = stmt.query_map(rusqlite::params![album_name, artist], |row| row_to_song(row, true))?;
     let songs = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(songs)
 }

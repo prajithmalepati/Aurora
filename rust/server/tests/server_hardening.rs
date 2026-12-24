@@ -613,3 +613,24 @@ async fn an_album_is_listed_by_disc_then_track_then_title() {
         ["Zebra", "Xylem", "Yarn", "aria", "Bells", "Apple", "Coda"]
     );
 }
+
+#[tokio::test]
+async fn albums_of_one_name_stay_apart_when_asked_by_artist() {
+    let app = app_with_placed(&[
+        ("m1", "Orchestra", Some("Mahler"), "Symphony No. 5", None, Some(1)),
+        ("b1", "Beethoven", Some(""), "Symphony No. 5", None, Some(1)),
+        ("m2", "Soloist", Some("Mahler"), "Symphony No. 5", None, Some(2)),
+        ("low", "beethoven", None, "Symphony No. 5", None, Some(1)),
+        ("spaced", "Beethoven ", None, "Symphony No. 5", None, Some(1)),
+    ])
+    .await;
+    let of = |artist: &str| format!("/api/albums/Symphony%20No.%205?artist={}", enc(artist));
+    assert_eq!(album_titles(&app, &of("Mahler")).await, ["m1", "m2"]);
+    assert_eq!(album_titles(&app, &of("Beethoven")).await, ["b1"]);
+    assert_eq!(album_titles(&app, &of("beethoven")).await, ["low"]);
+    assert_eq!(album_titles(&app, &of("Beethoven ")).await, ["spaced"]);
+    // the old address, without an artist, still lists every song of the name
+    assert_eq!(album_titles(&app, "/api/albums/Symphony%20No.%205").await.len(), 5);
+    let (s, _, _) = send(&app, get(&of("Nobody"))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

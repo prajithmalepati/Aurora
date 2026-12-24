@@ -184,7 +184,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return addToQueue(t)
     case "album":
       if ("album" in t && t.album) {
-        useMenu.setState({ visit: { album: t.album } })
+        useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
         useSongStore.getState().setView({ kind: "albums" })
       }
       return

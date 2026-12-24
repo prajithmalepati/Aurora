@@ -24,16 +24,16 @@ const memory = { read: () => scrolled, keep: (scroll: number) => void (scrolled 
 
 const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
-async function playAlbum(name: string) {
-  const playable = (await fetchAlbum(name)).filter(isPlayable)
+async function playAlbum({ album_name: name, album_artist: artist }: AlbumInfo) {
+  const playable = (await fetchAlbum(name, artist)).filter(isPlayable)
   if (playable.length) usePlayerStore.getState().playSong(playable[0], playable)
 }
 
 export function AlbumsView() {
   const [albums, setAlbums] = useState<AlbumInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** the album whose page is shown, by its name: places change when songs do */
-  const [open, setOpen] = useState<string | null>(null)
+  /** the album whose page is shown, by its name and artist: places change when songs do */
+  const [open, setOpen] = useState<{ name: string; by?: string | null } | null>(null)
   const flat = useStage((s) => s.flat)
 
   // read again after the menu has changed songs
@@ -54,7 +54,7 @@ export function AlbumsView() {
     if (!visit || !("album" in visit)) return
     useMenu.setState({ visit: null })
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu asked for this album
-    setOpen(visit.album)
+    setOpen({ name: visit.album, by: visit.by })
   }, [visit])
 
   // "Albums" in the side bar leads back to the wall
@@ -81,9 +81,10 @@ export function AlbumsView() {
   )
   const song = useCallback((at: number) => albumSong(albums![at]), [albums])
   const menu = useCallback((at: number) => albumTarget({ name: albums![at].album_name, artist: albums![at].album_artist }), [albums])
-  const show = (at: number) => setOpen(albums![at].album_name)
+  const show = (at: number) => setOpen({ name: albums![at].album_name, by: albums![at].album_artist })
 
-  const openAt = open === null ? -1 : (albums?.findIndex((album) => album.album_name === open) ?? -1)
+  const openAt = open === null ? -1
+    : (albums?.findIndex((album) => album.album_name === open.name && (open.by == null || album.album_artist === open.by)) ?? -1)
   if (albums && openAt >= 0) return <AlbumPage albums={albums} at={openAt} onAlbum={show} onBack={() => setOpen(null)} />
 
   return (
@@ -103,7 +104,7 @@ export function AlbumsView() {
         song={song}
         menu={menu}
         onPress={show}
-        onPlay={(at) => void playAlbum(albums![at].album_name).catch(() => {})}
+        onPlay={(at) => void playAlbum(albums![at]).catch(() => {})}
       />
       {(error || albums?.length === 0) && (
         <Nothing

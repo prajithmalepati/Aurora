@@ -42,25 +42,26 @@ interface AlbumPageProps {
 
 export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   const album = albums[at]
-  const [read, setRead] = useState<{ name: string; songs: Song[]; error: string | null } | null>(null)
+  const [read, setRead] = useState<{ key: string; songs: Song[]; error: string | null } | null>(null)
   const playSong = usePlayerStore((s) => s.playSong)
   useBackKeys(onBack)
 
+  // two albums can share a name: what is read belongs to the name and the artist
+  const key = JSON.stringify([album.album_name, album.album_artist])
   useEffect(() => {
     let over = false
-    const name = album.album_name
-    fetchAlbum(name).then(
-      (songs) => !over && setRead({ name, songs, error: null }),
-      (reason: Error) => !over && setRead({ name, songs: [], error: reason.message }),
+    fetchAlbum(album.album_name, album.album_artist).then(
+      (songs) => !over && setRead({ key, songs, error: null }),
+      (reason: Error) => !over && setRead({ key, songs: [], error: reason.message }),
     )
     return () => {
       over = true
     }
-  }, [album])
+  }, [album, key])
 
-  const here = read?.name === album.album_name ? read : null
+  const here = read?.key === key ? read : null
   const given = useMemo(() => here?.songs ?? [], [here])
-  const { songs, sorting } = useSorted(given, album.album_name)
+  const { songs, sorting } = useSorted(given, key)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
   const playAll = (list: Song[]) => playSong(list[0], list)
 

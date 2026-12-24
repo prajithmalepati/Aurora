@@ -11,6 +11,8 @@ export interface Music {
 /** What one song or album tells the menu about where it can go. */
 export interface About {
   album?: string | null
+  /** the artist the wall of albums names that album with */
+  albumBy?: string | null
   artist?: string | null
   /** has a file, so there is a folder to show */
   local?: boolean
