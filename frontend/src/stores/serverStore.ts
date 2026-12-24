@@ -49,6 +49,8 @@ export interface Pass {
   complete: boolean
 }
 
+export const NO_MUSIC = "Signed in, but there are no music files yet."
+
 export const STOPPED = "The sync was cancelled"
 const STALE_MS = 3_600_000
 
@@ -73,7 +75,9 @@ export function removalText({ songs: n, tags, playlist_entries }: Footprint): st
   return `${what} This cannot be undone. Nothing changes on the server.`
 }
 
-export function passMessage({ added, updated, restored, missing }: Pass, name: string): string {
+/** `emptyStorage`: cloud storage that had no song before this pass. */
+export function passMessage({ added, updated, restored, missing }: Pass, name: string, emptyStorage = false): string {
+  if (emptyStorage && !added) return NO_MUSIC
   const parts = [
     added && `${songs(added)} added from ${name}`,
     updated && `${songs(updated)} changed`,
@@ -217,6 +221,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const count = (done: number) => set((s) => ({ reading: { ...s.reading, [id]: done } }))
     const name = () => get().servers.find((s) => s.id === id)?.name ?? "the server"
     count(0)
+    const before = get().servers.find((s) => s.id === id)
+    const emptyStorage = before?.kind === "webdav" && before.song_count === 0
     try {
       const pass = await sync(id, stop.signal, {
         count,
@@ -226,7 +232,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
       })
       if (pass.added || pass.updated || pass.restored || pass.missing || get().tags[id]) reloadLibrary()
       if (pass.complete) {
-        if (!quiet) toast.success(passMessage(pass, name()))
+        if (!quiet) toast.success(passMessage(pass, name(), emptyStorage))
       }
       else toast(`Not everything on ${name()} could be read. ${passMessage(pass, name())}.`, { duration: 8000 })
     } catch (e) {

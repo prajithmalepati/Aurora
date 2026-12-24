@@ -52,6 +52,7 @@ export function MixView() {
   const loading = useMix((s) => s.loading)
   const failed = useMix((s) => s.failed)
   const flat = useStage((s) => s.flat)
+  const making = useMix((s) => s.making)
   const version = useSyncExternalStore(onLibraryChange, libraryVersion)
   useEffect(() => void useMix.getState().load(), [version])
 
@@ -110,6 +111,7 @@ export function MixView() {
             onShuffle={shuffle}
             onSave={save}
             onWrite={() => writeQuery(index ? toQuery(state, index).query : "")}
+            making={making}
           />
         }
       />
@@ -162,6 +164,12 @@ export function MixView() {
         onOpenChange={(open) => !open && setSaving(null)}
         query={saving?.query ?? ""}
         notes={saving?.inexact}
+        // begun as a smart playlist: on to what was made
+        onCreated={({ id }) => {
+          if (!useMix.getState().making) return
+          useMix.setState({ making: false })
+          useSongStore.getState().setView({ kind: "smart-playlist", playlistId: id })
+        }}
       />
     </div>
   )

@@ -76,6 +76,18 @@ describe("itemsFor", () => {
     expect(labels({ ...queued, current: true }).flat()).not.toContain("Remove from the queue")
   })
 
+  it("offers to show the playing song in its list, and no other", () => {
+    expect(labels({ kind: "queue", music, index: 0, current: true, show: true })).toContainEqual(["Show in list"])
+    const song = { id: 1, source: "local" } as Song
+    usePlayerStore.setState({ currentSong: song, queue: [song, song], queueIndex: 0, queuePlaylistId: null, queueFrom: null })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: true })
+    expect(queueTarget(song, 1, false)).toMatchObject({ show: false })
+    // the playlist it plays from is gone
+    usePlayerStore.setState({ queuePlaylistId: 99 })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: false })
+    usePlayerStore.setState({ currentSong: null, queue: [], queuePlaylistId: null })
+  })
+
   it("moves a waiting song up and down, where it has somewhere to go", () => {
     const queued: Target = { kind: "queue", music, index: 2, current: false, up: true, down: true }
     expect(labels(queued)[1]).toEqual(["Move up", "Move down"])

@@ -37,6 +37,7 @@ import {
 import { columnsWithoutRoom } from "./columnFit"
 import { ColumnGrip } from "./ColumnGrip"
 import { useListWidth } from "./useListWidth"
+import { useShownRow } from "./useShownRow"
 
 interface SongTableProps {
   songs: Song[]
@@ -566,7 +567,7 @@ export function SongTable({
   )
 
   // ── Only the rows near the view are drawn ──
-  const { start: rowsStart, scroller, virtualizer: rowVirtualizer, items: virtualItems, before: topSpacerHeight, after: bottomSpacerHeight } =
+  const { start: rowsStart, anchor, scroller, virtualizer: rowVirtualizer, items: virtualItems, before: topSpacerHeight, after: bottomSpacerHeight } =
     useListWindow({
       count: songs.length,
       estimateSize: () => ROW_HEIGHT,
@@ -604,6 +605,8 @@ export function SongTable({
     }, 100)
     return () => clearTimeout(timer)
   }, [currentSongId, songs, rowVirtualizer, scroller])
+
+  useShownRow({ songs, loading, paged: !disableInfiniteScroll, virtualizer: rowVirtualizer, scroller, anchor })
 
   // ── Infinite scroll: the next page when the end comes near ──
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)

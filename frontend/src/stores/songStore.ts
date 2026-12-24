@@ -51,7 +51,7 @@ interface SongState {
   /** Loads the list again after a change, within the search it shows. */
   refetchSongs: () => Promise<void>
   /** Reloads what is shown, in place, while songs are being added. */
-  takeInNewSongs: () => Promise<void>
+  takeInNewSongs: (atLeast?: number) => Promise<void>
   fetchMore: () => Promise<void>
   sortSongs: (field: SortField, order: "asc" | "desc") => Promise<void>
   createSong: (data: {
@@ -131,13 +131,13 @@ export const useSongStore = create<SongState>((set, get) => ({
 
   refetchSongs: () => get().fetchSongs(get().lastSearch, true),
 
-  takeInNewSongs: async () => {
+  takeInNewSongs: async (atLeast = 0) => {
     const { songs, sortField, sortOrder, loading, lastSearch, lastSourceFilter } = get()
     // a load under way will bring them
     if (loading) return
     const myId = ++fetchId
     const params = new URLSearchParams({
-      limit: String(Math.max(PAGE_SIZE, songs.length)),
+      limit: String(Math.max(PAGE_SIZE, songs.length, atLeast)),
       offset: "0",
       sort: sortField,
       order: sortOrder,

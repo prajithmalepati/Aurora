@@ -4,6 +4,7 @@ import { folderTops, folderTrail } from "@/lib/folderTops"
 import { useSorted, type Order } from "@/lib/useSorted"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
 import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
@@ -129,23 +130,27 @@ export function FoldersView() {
     }, () => {})
   }, [revision])
 
-  const handlePlaySong = useCallback(
-    (song: Song) => {
-      playSong(song, songs)
-    },
-    [playSong, songs]
+  const play = useCallback(
+    (song: Song, list: Song[]) =>
+      playSong(song, list, null, undefined, currentPath ? { kind: "folder", path: currentPath } : undefined),
+    [playSong, currentPath],
   )
+
+  const handlePlaySong = useCallback((song: Song) => play(song, songs), [play, songs])
 
   const handlePlayAll = useCallback(() => {
     if (songs.length === 0) return
-    playSong(songs[0], songs)
-  }, [songs, playSong])
+    play(songs[0], songs)
+  }, [songs, play])
 
   const handleShuffleAll = useCallback(() => {
     if (songs.length === 0) return
     const shuffled = [...songs].sort(() => Math.random() - 0.5)
-    playSong(shuffled[0], shuffled)
-  }, [songs, playSong])
+    play(shuffled[0], shuffled)
+  }, [songs, play])
+
+  // "Show in list" may ask for a song that is in a folder below
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setRecursive(true))), [])
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {

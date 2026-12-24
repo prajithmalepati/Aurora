@@ -35,6 +35,16 @@ played:>5 AND NOT "gym"
 
 A saved query is a smart playlist. It is worked out again every time you open it.
 
+## Smart playlists
+
+A smart playlist fills itself by a rule, so you never add songs to it by hand. Press **+** beside **Smart playlists** in the side bar, choose what belongs in it, then press **Save mix**.
+
+| Rule | What it holds |
+|---|---|
+| `added:<1m` | what you added in the last month |
+| `played:0` | songs you have never played |
+| `genre:jazz AND year:1990..1999` | jazz from the 1990s |
+
 ## What counts as a play
 
 A song of at least 30 seconds counts once you have listened to half of it, or to 4 minutes, whichever comes first. In a playlist where the song is trimmed, it is half of the trimmed part.
@@ -42,6 +52,10 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 ## Correcting a song's details
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
+
+## Finding the song that plays
+
+Open the menu of the playing song, in the player bar or on its page, and choose **Show in list**. Aurora goes to the list it plays from and marks its row.
 
 ## Playback
 
@@ -57,9 +71,23 @@ Right-click a song, or several selected ones, and choose **Edit details**. What 
 Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection.
 
 - **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
-- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
+- **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. Choose TorBox or Nextcloud, or **Other (WebDAV)** for the rest. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
 
 Aurora looks for changes at start, if the last look was more than an hour ago, and when you press **Look now**. Your sign-in stays on this computer, in `secrets.json` in the data folder.
+
+### TorBox, step by step
+
+You need a TorBox account with music files in it. Aurora only reads them.
+
+1. In Aurora, open **Settings**, then **Connections**. Beside **Connect cloud storage**, press **Connect**.
+2. Choose **TorBox**. The address, `https://webdav.torbox.app`, is filled in for you.
+3. Type the email of your TorBox account and its password. If you signed up with Google or Apple, type `torbox` as the user name and your TorBox API key as the password.
+4. Press **Connect**. If TorBox shows folders, choose the one with your music, or **All folders**, and press **Add**.
+5. Wait while Aurora reads the files. The songs join your library.
+
+A file you have just added to TorBox can take up to 15 minutes to appear. To skip the wait, open `https://webdav.torbox.app/refresh/` in your browser and sign in, then press **Look now** in Aurora.
+
+This follows [TorBox's own page about WebDAV](https://support.torbox.app/en/articles/14662867-torbox-webdav).
 
 ## Assistants
 

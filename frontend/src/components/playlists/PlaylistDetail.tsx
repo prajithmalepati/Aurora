@@ -37,6 +37,7 @@ import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
+import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useMenu } from "@/components/menu/store"
 import { playlistTarget } from "@/components/menu/targets"
@@ -72,6 +73,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  // "Show in list" is not to find its row searched away
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setSearchQuery(""))), [])
   const [addSongSearch, setAddSongSearch] = useState("")
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [sortField, setSortField] = useState<PlaylistSortField>('position')

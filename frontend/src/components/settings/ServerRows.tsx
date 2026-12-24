@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { X } from "lucide-react"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -6,10 +6,11 @@ import {
 } from "@/components/ui/alert-dialog"
 import { travelsUnprotected } from "@/lib/homeNetwork"
 import { toast } from "@/lib/toast"
-import { counted, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
+import { counted, NO_MUSIC, removalText, STOPPED, useServerStore, type Folder, type Footprint, type Problem, type SignIn } from "@/stores/serverStore"
 import type { Server } from "@/types"
 import { ago } from "./folderFacts"
-import { ADD_SERVER, ADD_STORAGE } from "./serverAdd"
+import { Choice } from "./controls"
+import { ADD_SERVER, ADD_STORAGE, addressFor, STORAGE, STORAGE_CHOICES, type StorageKind } from "./serverAdd"
 
 const KINDS: Record<string, string> = { navidrome: "Navidrome", gonic: "gonic", airsonic: "Airsonic", subsonic: "Subsonic", webdav: "WebDAV" }
 /** The sign-in, for a new server or again for `server`. What was typed stays until it has worked.
@@ -21,6 +22,7 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
   const [byKey, setByKey] = useState(!!server && !storage && server.username === "")
   const [folders, setFolders] = useState<Folder[] | null>(null)
   const [folder, setFolder] = useState("")
+  const [kind, setKind] = useState<StorageKind>("other")
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
   const [warned, setWarned] = useState<string | null>(null)
@@ -66,24 +68,48 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
   // another sign-in has other folders
   const typed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setFolders(null); setFolder("") }
 
+  const choose = (next: StorageKind) => {
+    if (busy || next === kind) return
+    typed(setUrl)(addressFor(next, url, kind))
+    setKind(next)
+    // one service's password is not for another
+    setSecret("")
+    setProblem(null)
+    setWarned(null)
+  }
+  // where the service has one address, it is filled in and stands last
+  const known = storage && !server && STORAGE[kind].url !== ""
+
+  // not `autoFocus`: the field is drawn anew when it changes places, and the arrow keys would lose the choice
+  useEffect(() => {
+    if (!server) address.current?.focus()
+  }, [server])
+
   const says = (id: string, text: string | null) => text && <p id={id} className="set-warn" role="alert">{text}</p>
   const ids = server ? `server-${server.id}` : storage ? "storage-new" : "server-new"
+  const addressRows = !server && (
+      <>
+        <input
+          ref={address} className="field" type="text" inputMode="url" autoComplete="off" spellCheck={false} readOnly={busy}
+          placeholder={storage ? STORAGE[kind].placeholder : "Address, such as http://192.168.1.20:4533"}
+          aria-label={storage ? "Address of the storage" : "Address of the server"} value={url}
+          aria-invalid={!!under("url")} aria-describedby={under("url") || warning ? `${ids}-url` : undefined}
+          onChange={(e) => typed(setUrl)(e.target.value)}
+        />
+        {says(`${ids}-url`, under("url") ?? (warning
+          ? `This address is outside your home network and starts with http://, so your ${byKey ? "API key" : "password"} travels unprotected.`
+          : null))}
+      </>
+  )
   return (
     <form className="set-form set-signin" onSubmit={submit}>
-      {!server && (
+      {storage && !server && (
         <>
-          <input
-            ref={address} className="field" type="text" inputMode="url" autoComplete="off" spellCheck={false} autoFocus readOnly={busy}
-            placeholder={storage ? "Address of your WebDAV folder, starting with https://" : "Address, such as http://192.168.1.20:4533"}
-            aria-label={storage ? "Address of the storage" : "Address of the server"} value={url}
-            aria-invalid={!!under("url")} aria-describedby={under("url") || warning ? `${ids}-url` : undefined}
-            onChange={(e) => typed(setUrl)(e.target.value)}
-          />
-          {says(`${ids}-url`, under("url") ?? (warning
-            ? `This address is outside your home network and starts with http://, so your ${byKey ? "API key" : "password"} travels unprotected.`
-            : null))}
+          <Choice name="storage-kind" label="Kind of storage" value={kind} options={STORAGE_CHOICES} onChange={choose} />
+          <p className="set-line">{STORAGE[kind].line}</p>
         </>
       )}
+      {!known && addressRows}
       {!byKey && (
         <input
           className="field" type="text" autoComplete="off" spellCheck={false} readOnly={busy} autoFocus={!!server}
@@ -97,6 +123,7 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
         onChange={(e) => typed(setSecret)(e.target.value)}
       />
       {says(`${ids}-secret`, under("secret"))}
+      {known && addressRows}
       {folders && (
         <>
           <label htmlFor={`${ids}-folder`}>Signed in. Which folder holds your music?</label>
@@ -165,6 +192,7 @@ export function ServerRow({ server }: { server: Server }) {
           ) : (
             <>
               {KINDS[server.kind] ?? server.kind} · {counted(server.song_count, "song")}, {last_sync_at ? `read ${ago(last_sync_at)}` : "not read to the end yet"}.{" "}
+              {server.kind === "webdav" && server.song_count === 0 && last_sync_at && !last_error && `${NO_MUSIC} `}
               {sign_in_again ? <span className="set-warn">The sign-in no longer works.</span>
                 : last_error === STOPPED ? "Reading was stopped."
                 : last_error && <span className="set-warn">{last_error}.</span>}

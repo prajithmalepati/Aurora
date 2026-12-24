@@ -10,6 +10,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
+import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
@@ -62,6 +63,9 @@ const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
 
 function App() {
   const [searchQuery, setSearchQuery] = useState("")
+
+  // "Show in list" is not to find its row searched away
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal?.place.kind === "all-songs" && setSearchQuery(""))), [])
 
   const fetchSongs = useSongStore((state) => state.fetchSongs)
   const songs = useSongStore((state) => state.songs)

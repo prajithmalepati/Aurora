@@ -998,6 +998,79 @@ async function menuTargets({ page }) {
   await page.keyboard.press("Escape")
 }
 
+/** Small helps: the side bar's order, a new smart playlist begun there, and "Show in list". */
+async function smallHelps({ page, lib }) {
+  const side = page.locator(".night-sidebar")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  const run = Date.now()
+  const made = { songs: [], playlists: [] }
+  try {
+    const pages = (await side.locator("nav button").allInnerTexts()).join()
+    check("small helps: the pages stand in their order", pages === "All Songs,Recently Added,History,Folders,Mix,Albums", pages)
+
+    check("small helps: the heading says what smart playlists are",
+      (await side.getByTitle("Fill themselves by a rule, such as added this month").count()) === 1)
+    await go("All Songs")
+    await side.getByRole("button", { name: "New smart playlist" }).click()
+    const line = page.getByText("Choose what belongs in it, then press Save mix")
+    await line.waitFor()
+    await page.getByRole("searchbox", { name: "Search" }).fill("Tone")
+    await page.getByRole("button", { name: "Save mix", exact: true }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByLabel("Name").fill(`e2e helps ${run}`)
+    await dialog.getByRole("button", { name: "Save", exact: true }).click()
+    await main.getByText("Updates by itself").waitFor()
+    check("small helps: saved, its page says it updates by itself", true)
+
+    const [first, second] = [lib.get("len_45s.flac"), lib.get("len_300s.flac")]
+    const { data: list } = await apiCall("POST", "/playlists", { name: `e2e show ${run}` })
+    made.playlists.push(list.id)
+    for (const s of [first, second]) await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: s.id })
+    // enough songs before the playing one that All Songs has not read its row
+    for (let i = 0; i < 150; i++) {
+      made.songs.push((await apiCall("POST", "/songs", { title: `AAA helps ${String(i).padStart(3, "0")}`, artist: "E2e" })).data.id)
+    }
+    await page.reload()
+    await setCrossfade(page, 0)
+
+    /** The marked row, and how far its middle is from the middle of the view. */
+    const shown = async (title) => {
+      const row = main.locator("tr[data-shown]")
+      await row.waitFor()
+      const [text, box, view] = [await row.innerText(), await row.boundingBox(), await main.boundingBox()]
+      return { ok: text.includes(title), off: Math.abs(box.y + box.height / 2 - (view.y + view.height / 2)), top: box.y - view.y }
+    }
+    const show = async () => {
+      await page.locator(".night-who").click({ button: "right" })
+      await page.getByRole("menuitem", { name: "Show in list" }).click()
+    }
+
+    await side.getByRole("button", { name: `e2e show ${run}` }).first().click()
+    await main.locator("tbody tr").filter({ hasText: second.title }).first().getByText(second.title, { exact: true }).click()
+    await go("Albums")
+    await show()
+    const inList = await shown(second.title)
+    check("small helps: Show in list goes back to the playlist and marks the row", inList.ok)
+    await sleep(1600)
+    check("small helps: and the mark goes", (await main.locator("tr[data-shown]").count()) === 0)
+
+    await playQueue(page, [second])
+    await go("Settings")
+    await show()
+    const inAll = await shown(second.title)
+    check("small helps: from the library it goes to All Songs, the row read and in view",
+      inAll.ok && inAll.top > 0 && (await main.locator("h1").first().innerText()).includes("All Songs"), JSON.stringify(inAll))
+  } finally {
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    for (const sp of (await apiCall("GET", "/smart-playlists")).data.filter((p) => p.name === `e2e helps ${run}`)) {
+      await apiCall("DELETE", `/smart-playlists/${sp.id}`)
+    }
+    for (const id of made.playlists) await apiCall("DELETE", `/playlists/${id}`)
+    for (const id of made.songs) await apiCall("DELETE", `/songs/${id}`)
+  }
+}
+
 /** The app's own menu: on rows, on a cover in Mix and in the queue, by mouse and by keyboard. */
 async function rightClick({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
@@ -1905,7 +1978,16 @@ async function cloudStorage({ page }) {
     const add = page.locator('[data-setting="storage-add"]')
     await add.getByRole("button", { name: "Connect", exact: true }).click()
     const password = add.getByLabel("Password", { exact: true })
-    await add.getByLabel("Address of the storage").fill(fake.url)
+    const address = add.getByLabel("Address of the storage")
+    await add.getByText("TorBox", { exact: true }).click()
+    const below = async () => (await address.boundingBox()).y > (await password.boundingBox()).y
+    check("cloud-storage: TorBox fills in its address, which stands last",
+      (await address.inputValue()) === "https://webdav.torbox.app" && (await below()))
+    await add.getByText("Nextcloud", { exact: true }).click()
+    check("cloud-storage: Nextcloud shows the pattern of an address and fills in none",
+      (await address.inputValue()) === "" && (await address.getAttribute("placeholder")).endsWith("/remote.php/dav/files/USERNAME/"))
+    await add.getByText("Other (WebDAV)", { exact: true }).click()
+    await address.fill(fake.url)
     await add.getByLabel("User name").fill(fake.user)
     await password.fill("wrong")
     await password.press("Enter")
@@ -1978,6 +2060,17 @@ async function cloudStorage({ page }) {
     await row.waitFor({ state: "detached" })
     check("cloud-storage: Remove removes it and its songs",
       (await servers()).length === 0 && (await apiCall("GET", `/songs?source=server:${id}&limit=1`)).meta.total === 0)
+
+    // a folder with files and none of them music
+    await add.getByRole("button", { name: "Connect", exact: true }).click()
+    await address.fill(fake.url)
+    await add.getByLabel("User name").fill(fake.user)
+    await password.fill("new horse")
+    await password.press("Enter")
+    await folder.selectOption("Films")
+    await add.getByRole("button", { name: "Add", exact: true }).click()
+    await row.getByText("Signed in, but there are no music files yet.").waitFor()
+    check("cloud-storage: a storage with no music is not an error", (await row.getByRole("button", { name: "Look now" }).count()) === 1)
   } finally {
     // the other scenarios count the library's songs
     for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
@@ -2702,6 +2795,7 @@ const SCENARIOS = {
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
+  "small-helps": smallHelps,
   "edit-details": editDetails,
   "right-click": rightClick,
   "panel-room": panelRoom,

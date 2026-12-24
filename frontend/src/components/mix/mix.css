@@ -141,6 +141,11 @@
   color: var(--text);
   white-space: nowrap;
 }
+.mix-making {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
 .mix-mid {
   gap: 24px;
   padding: 12px 0 10px;

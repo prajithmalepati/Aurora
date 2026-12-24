@@ -1,3 +1,4 @@
+import type { PlayPlace } from "@/lib/playPlace"
 import type { SmartPlaylistDefinition, Song } from "@/types"
 
 /** The songs a menu is about. `known` are those already at hand. */
@@ -6,6 +7,8 @@ export interface Music {
   load(): Promise<Song[]>
   /** the playlist that playing them belongs to */
   playlistId?: number
+  /** the list, where `playlistId` does not say it */
+  from?: PlayPlace
 }
 
 /** What one song or album tells the menu about where it can go. */
@@ -32,7 +35,7 @@ export type Target =
       /** after the songs were added to a playlist, removed or deleted */
       done?: () => void
     } & About)
-  | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean } & About)
+  | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean; show?: boolean } & About)
   | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About)
   | { kind: "folder"; music: Music; path: string }
   | { kind: "playlist"; music: Music; id: number; name: string; count: number }
@@ -56,6 +59,7 @@ export type ItemId =
   | "trim"
   | "removeFromPlaylist"
   | "removeFromQueue"
+  | "show"
   | "moveUp"
   | "moveDown"
   | "delete"

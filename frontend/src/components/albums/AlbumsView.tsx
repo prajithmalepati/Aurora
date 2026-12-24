@@ -26,7 +26,7 @@ const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "song
 
 async function playAlbum({ album_name: name, album_artist: artist }: AlbumInfo) {
   const playable = (await fetchAlbum(name, artist)).filter(isPlayable)
-  if (playable.length) usePlayerStore.getState().playSong(playable[0], playable)
+  if (playable.length) usePlayerStore.getState().playSong(playable[0], playable, null, undefined, { kind: "album", name, by: artist })
 }
 
 export function AlbumsView() {

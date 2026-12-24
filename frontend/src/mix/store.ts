@@ -14,6 +14,8 @@ interface MixStore {
   failed: boolean
   state: MixState
   scroll: number
+  /** a new smart playlist is being chosen, begun from the side bar */
+  making: boolean
   /** read the index if there is none or the library has changed */
   load(): Promise<void>
   change(next: (state: MixState) => MixState): void
@@ -26,6 +28,7 @@ export const useMix = create<MixStore>()((set, get) => ({
   failed: false,
   state: emptyState(),
   scroll: 0,
+  making: false,
 
   load: async () => {
     const version = libraryVersion()

@@ -95,6 +95,7 @@ export const SongRow = memo(function SongRow({
         onClick={(e) => handlePlay(e)}
         {...menuProps(menuTarget)}
         data-at={index}
+        data-song-id={song.id}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}
         className={`song-row group has-more relative transition-opacity duration-100 ${
