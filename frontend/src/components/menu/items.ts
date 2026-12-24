@@ -46,7 +46,7 @@ function groups(t: Target): Wanted[][] {
         PLAY,
         COLLECT,
         one ? places(t, t.onAlbumPage) : [],
-        one ? [!t.server && "edit", t.trim && "trim"] : [],
+        one ? [!t.server && "edit", t.trim && t.local && "trim"] : [],
         [t.removeFromPlaylist && "removeFromPlaylist", !t.server && "deleteSongs"],
       ]
     }

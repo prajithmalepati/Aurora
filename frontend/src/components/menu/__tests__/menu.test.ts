@@ -47,6 +47,16 @@ describe("itemsFor", () => {
     expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Edit details")
   })
 
+  it("offers no Trim where Aurora has no file", () => {
+    const of = (source: string) => ({ id: 1, title: "t", file_path: null, source }) as unknown as Song
+    for (const source of ["server:2", "addon:x"]) {
+      // as a playlist's table makes it
+      expect(labels(songsTarget([of(source)], { trim: () => {} })).flat()).not.toContain("Trim")
+    }
+    const file = { id: 1, title: "t", file_path: "/m/a.flac", source: "local_scan" } as unknown as Song
+    expect(labels(songsTarget([file], { trim: () => {} })).flat()).toContain("Trim")
+  })
+
   it("knows a server's song in a selection", () => {
     const of = (source: string) => ({ id: 1, file_path: null, source }) as unknown as Song
     expect(songsTarget([of("local_scan"), of("server:2")])).toMatchObject({ server: true })
