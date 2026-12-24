@@ -36,7 +36,7 @@ const INITIAL_STATE: FormState = {
   folders: null,
   error: null,
   starting: false,
-  watchFolder: false,
+  watchFolder: true,
 }
 
 /** Null when the folder cannot be read; nothing is preselected then. */
