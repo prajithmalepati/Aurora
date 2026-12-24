@@ -6,6 +6,9 @@ import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
+import { installAndroid, onAndroid } from '@/lib/android'
+
+if (onAndroid) installAndroid()
 
 // Dev-only handle for the browser playback checks in frontend/e2e/.
 if (import.meta.env.DEV) {

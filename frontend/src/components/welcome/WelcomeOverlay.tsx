@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "re
 import { FolderPlus } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { androidMusicFolder, onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
 import { useImportStore } from "@/stores/importStore"
@@ -50,6 +51,8 @@ function leave() {
 
 async function choose() {
   if (!isTauri) return askFor()
+  // Android has no folder dialog: its Music folder, after the permission
+  if (onAndroid) return askFor(await androidMusicFolder())
   const { open } = await import("@tauri-apps/plugin-dialog")
   const folder = await open({ directory: true })
   if (typeof folder === "string") askFor(folder)
