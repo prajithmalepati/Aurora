@@ -29,6 +29,8 @@ interface SongState {
   view: View
   sortField: SortField
   sortOrder: "asc" | "desc"
+  /** The order asked for and not yet here: the rows and their arrow stay as they are until it is. */
+  asked: { field: SortField; order: "asc" | "desc" } | null
   totalCount: number
   hasMore: boolean
   offset: number
@@ -44,7 +46,8 @@ interface SongState {
   // null = "All Sources", "offline" = local_scan + manual, "addon:<id>" = specific addon
   sourceFilter: string | null
 
-  fetchSongs: (search?: string) => Promise<void>
+  /** `inPlace`: the same list again after a change, as long as it was. */
+  fetchSongs: (search?: string, inPlace?: boolean) => Promise<void>
   /** Loads the list again after a change, within the search it shows. */
   refetchSongs: () => Promise<void>
   /** Reloads what is shown, in place, while songs are being added. */
@@ -76,6 +79,7 @@ export const useSongStore = create<SongState>((set, get) => ({
   view: { kind: "filter" },
   sortField: "title",
   sortOrder: "asc",
+  asked: null,
   totalCount: 0,
   hasMore: false,
   offset: 0,
@@ -85,14 +89,15 @@ export const useSongStore = create<SongState>((set, get) => ({
   scrollPositions: {},
   sourceFilter: null,
 
-  fetchSongs: async (search) => {
+  fetchSongs: async (search, inPlace = false) => {
     const myId = ++fetchId
-    const { sourceFilter } = get()
+    const { sourceFilter, songs: shown, asked } = get()
     set({ loading: true, error: null, offset: 0, lastSearch: search, lastSourceFilter: sourceFilter ?? undefined })
+    const sortField = asked?.field ?? get().sortField
+    const sortOrder = asked?.order ?? get().sortOrder
     try {
-      const { sortField, sortOrder } = get()
       const params = new URLSearchParams({
-        limit: String(PAGE_SIZE),
+        limit: String(inPlace ? Math.max(PAGE_SIZE, shown.length) : PAGE_SIZE),
         offset: "0",
       })
       if (search) params.set("search", search)
@@ -101,20 +106,30 @@ export const useSongStore = create<SongState>((set, get) => ({
       params.set("order", sortOrder)
       const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
       if (myId !== fetchId) return // stale response, discard
+      const total = res.meta?.total ?? res.data.length
       set({
         songs: res.data,
         loading: false,
-        totalCount: res.meta?.total ?? res.data.length,
-        hasMore: PAGE_SIZE < (res.meta?.total ?? res.data.length),
+        totalCount: total,
+        hasMore: res.data.length < total,
         offset: 0,
+        sortField,
+        sortOrder,
+        asked: null,
       })
     } catch (e: unknown) {
       if (myId !== fetchId) return
-      set({ error: errorMessage(e), loading: false })
+      // a new order or the same list again: what is shown is still true, and stays
+      if ((asked || inPlace) && shown.length > 0) {
+        set({ loading: false, asked: null })
+        toast.error(errorMessage(e))
+        return
+      }
+      set({ error: errorMessage(e), loading: false, asked: null })
     }
   },
 
-  refetchSongs: () => get().fetchSongs(get().lastSearch),
+  refetchSongs: () => get().fetchSongs(get().lastSearch, true),
 
   takeInNewSongs: async () => {
     const { songs, sortField, sortOrder, loading, lastSearch, lastSourceFilter } = get()
@@ -169,15 +184,14 @@ export const useSongStore = create<SongState>((set, get) => ({
   },
 
   sortSongs: async (field, order) => {
-    set({ sortField: field, sortOrder: order, offset: 0, songs: [], totalCount: 0, hasMore: false })
-    await get().refetchSongs()
+    set({ asked: { field, order } })
+    await get().fetchSongs(get().lastSearch)
   },
 
   createSong: async (data) => {
     try {
       await api.post("/songs", data)
-      // Reset and refetch — new song could be anywhere
-      set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
+      // the new song could be anywhere
       await get().refetchSongs()
       toast.success("Song added")
     } catch (e: unknown) {
@@ -200,8 +214,6 @@ export const useSongStore = create<SongState>((set, get) => ({
         }
       }
       if (quiet) return
-      // Reset and refetch — total count changed
-      set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().refetchSongs()
       toast.success("Song deleted")
     } catch (e: unknown) {
@@ -215,8 +227,7 @@ export const useSongStore = create<SongState>((set, get) => ({
     try {
       await api.post(`/songs/${songId}/tags`, { tag_names: tagNames })
       if (!options?.skipRefetch) {
-        // Reset and refetch — tags affect sort/filter visibility
-        set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
+        // tags affect sort/filter visibility
         await get().refetchSongs()
         const filterState = useFilterStore.getState()
         if (filterState.query.trim()) await filterState.executeFilter()
@@ -231,7 +242,6 @@ export const useSongStore = create<SongState>((set, get) => ({
   removeTag: async (songId, tagId) => {
     try {
       await api.delete(`/songs/${songId}/tags/${tagId}`)
-      set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().refetchSongs()
       const filterState = useFilterStore.getState()
       if (filterState.query.trim()) await filterState.executeFilter()
@@ -261,7 +271,6 @@ export const useSongStore = create<SongState>((set, get) => ({
     }
     try {
       await api.delete(`/songs/${songId}/tags/${matchingTag.id}`)
-      set({ offset: 0, songs: [], totalCount: 0, hasMore: false })
       await get().refetchSongs()
       const filterState = useFilterStore.getState()
       if (filterState.query.trim()) await filterState.executeFilter()
@@ -287,14 +296,14 @@ export const useSongStore = create<SongState>((set, get) => ({
     if (view.kind === "recently-added") {
       const { sortField, sortOrder, lastSearch } = get()
       if (sortField !== "created_at" || sortOrder !== "desc" || lastSearch) {
-        set({ sortField: "created_at", sortOrder: "desc", offset: 0, songs: [], totalCount: 0, hasMore: false })
+        set({ sortField: "created_at", sortOrder: "desc", asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
         get().fetchSongs()
       }
     }
   },
 
   setSourceFilter: (filter) => {
-    set({ sourceFilter: filter, offset: 0, songs: [], totalCount: 0, hasMore: false })
-    get().refetchSongs()
+    set({ sourceFilter: filter })
+    get().fetchSongs(get().lastSearch)
   },
 }))
