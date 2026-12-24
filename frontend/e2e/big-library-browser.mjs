@@ -77,9 +77,11 @@ function quiet(page, part) {
 async function playAll(page, side, name, button) {
   const main = page.locator("[data-scroll-main]")
   const stream = page.waitForRequest((r) => r.url().includes("/stream"), { timeout: LIMIT })
+  // when the click fails, its error is the one to tell of
+  stream.catch(() => {})
   const queued = quiet(page, "/songs/by-ids")
   const from = await clock(page)
-  await main.locator(button).click()
+  await main.getByRole("button", { name: button, exact: true }).click()
   await stream
   note(side, `${name}: until sound may start`, (await clock(page)) - from)
   await queued()
@@ -125,7 +127,7 @@ async function visit(page, side) {
   await cleared
   await row(page).waitFor()
 
-  await playAll(page, side, "Play All", "button.btn-go")
+  await playAll(page, side, "Play All", "Play all songs")
 
   for (let i = 0; i < 3; i++) {
     // the words of a song stand in an element of its own: a new one is the next song, whatever its title
@@ -145,7 +147,7 @@ async function visit(page, side) {
   await sleep(11_000)
   note(side, "Playing: blocked, longest", (await blocked(page, playing)).longest)
 
-  await playAll(page, side, "Shuffle All", "button.btn-sec")
+  await playAll(page, side, "Shuffle All", "Shuffle all songs")
 
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("HeapProfiler.collectGarbage")
