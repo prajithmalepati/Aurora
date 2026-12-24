@@ -5,6 +5,7 @@ mod engine;
 mod equalizer;
 mod error;
 mod guard;
+mod limiter;
 mod output;
 mod path;
 mod probe;

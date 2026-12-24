@@ -1,10 +1,13 @@
 use crate::equalizer::{Equalized, Equalizer, Gains};
+use crate::limiter::Limited;
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
 use crate::resample::Resampled;
 use crate::source::{BoxedDecoder, SeekRequest, Shared, VoiceSource};
 use crate::{AudioError, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use rodio::mixer::{Mixer, mixer};
+use rodio::source::Zero;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -350,6 +353,8 @@ const START_EPS: f64 = 0.001;
 
 struct Control {
     open: OpenOutput,
+    /// Where the voices meet, before the limiter and the output's own mixer.
+    voices_mixer: Mixer,
     equalizer: Arc<Equalizer>,
     tx: Sender<Command>,
     events: Sender<Event>,
@@ -368,9 +373,15 @@ impl Control {
         events: Sender<Event>,
         seek_timeout: Duration,
     ) -> Self {
+        let equalizer = Arc::new(Equalizer::new(open.rate));
+        let (voices_mixer, mix) = mixer(open.channels, open.rate);
+        // Without a never-ending source the mix is over when no song is loaded.
+        voices_mixer.add(Zero::new(open.channels, open.rate));
+        open.mixer.add(Limited::new(mix, equalizer.clone()));
         Control {
-            equalizer: Arc::new(Equalizer::new(open.rate)),
+            equalizer,
             open,
+            voices_mixer,
             tx,
             events,
             seek_timeout,
@@ -632,7 +643,7 @@ impl Control {
         let serial = self.next_serial;
         let voice = VoiceSource::new(dec, shared.clone(), serial, id.into(), self.tx.clone());
         let voice = Resampled::new(voice, self.open.rate);
-        self.open.mixer.add(Equalized::new(voice, self.equalizer.clone()));
+        self.voices_mixer.add(Equalized::new(voice, self.equalizer.clone()));
         Ok(Loaded {
             path: path.into(),
             info,
