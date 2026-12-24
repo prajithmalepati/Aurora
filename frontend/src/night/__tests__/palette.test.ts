@@ -125,6 +125,21 @@ describe("the buttons' colour", () => {
     ["cyan", [0, 255, 255]], ["blue", [0, 0, 255]], ["magenta", [255, 0, 255]],
   ]
 
+  const covers: [string, RGB][] = [
+    ["dark green", [28, 132, 64]], ["mint", [90, 200, 150]], ["teal", [20, 110, 110]], ["olive", [110, 115, 50]],
+    ["brown", [110, 68, 38]], ["dusty rose", [190, 140, 140]], ["blue", [28, 80, 180]], ["pink", [240, 100, 150]],
+  ]
+  for (const [name, cover] of covers) {
+    it(`is as strong a colour as the ${name} of the cover, not neon`, () => {
+      const lit = litCss(rgb(readPalette(picture(() => cover)).lit)).match(/\d+/g)!.map(Number) as RGB
+      const [was, is] = [oklch(cover), oklch(lit)]
+      expect(Math.abs(((is.h - was.h + 540) % 360) - 180)).toBeLessThanOrEqual(6)
+      expect(is.C).toBeLessThanOrEqual(Math.max(was.C * 1.2, 0.095))
+      expect(is.C).toBeGreaterThanOrEqual(was.C * 0.85)
+      expect(contrast(lit, onLit)).toBeGreaterThanOrEqual(6.95)
+    })
+  }
+
   for (const [name, key] of plain) {
     it(`keeps ${name} ${name}, light enough to write on`, () => {
       const lit = litOf(key)
@@ -181,7 +196,8 @@ describe("the colours of the controls", () => {
 
   it("are the light of a coloured cover", () => {
     const p = red()
-    expect(p.lit).toEqual(p.c1)
+    const [light, lit] = [oklch(keyOf(p.c1)), oklch(keyOf(p.lit))]
+    expect(Math.abs(((lit.h - light.h + 540) % 360) - 180)).toBeLessThanOrEqual(6)
     expect(p.string).toEqual(p.pal)
   })
 

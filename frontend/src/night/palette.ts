@@ -114,8 +114,11 @@ const LIT_LUMINANCE = 7 * (luminance([10, 11, 16]) + 0.05) - 0.05
 export function litOf(key: RGB): RGB {
   const [, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255)
   const want = Math.hypot(a, b)
-  if (want < 0.06) return litOf(OWN_KEY)
-  const h = Math.atan2(b, a)
+  return want < 0.06 ? litOf(OWN_KEY) : litWith(want, Math.atan2(b, a))
+}
+
+/** The same from chroma and hue (radians). */
+function litWith(want: number, h: number): RGB {
   let best: RGB = [255, 255, 255]
   let most = -1
   for (let L = 0.5; L <= 1; L += 0.004) {
@@ -150,12 +153,15 @@ interface Lamp {
 const lamp = (o: Lamp, dh = 0, dl = 0, k = 1): RGB =>
   glow(clamp(o.L * 0.35 + 0.47 + dl, 0.58, 0.84), clamp(o.C * 1.35, 0.105, 0.21) * k, o.h + dh)
 
-/** A grey cover's controls take its one accent, if it is more than a few stray pixels. */
-function accentControls(accent: Lamp | undefined, vivid: number): Pick<Palette, "lit" | "string"> {
-  if (!accent || vivid < 24) return OWN_CONTROLS
+/** The controls keep the cover's own strength of colour: the light in the room is stronger, and made a calm green neon. */
+const litFor = (o: Lamp): RGB =>
+  litWith(clamp(o.C * 1.15, 0.09, 0.3), (o.h * Math.PI) / 180).map((v) => (v / 255) ** 2.2) as RGB
+
+/** A grey cover's controls take its one accent, if it is more than a few stray pixels, or the pale tint it has all over. */
+function accentControls(accent: Lamp | undefined, vivid: number, tinted: number): Pick<Palette, "lit" | "string"> {
+  if (!accent || (vivid < 24 && tinted < 460)) return OWN_CONTROLS
   const string = [lamp(accent), lamp(accent, 16), lamp(accent, -16), lamp(accent, 0, 0.05), lamp(accent, 28)]
-  const most = Math.max(...string[0])
-  return { lit: string[0].map((v) => v / most) as RGB, string }
+  return { lit: litFor(accent), string }
 }
 
 /** Read the light of a cover from its pixels (RGBA, meant for a 48×48 picture). */
@@ -163,6 +169,7 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
   const B = 24
   const bins = Array.from({ length: B }, () => [0, 0, 0, 0, 0])
   let vivid = 0
+  let tinted = 0
   let ta = 0
   let tb = 0
   for (let i = 0; i < pixels.length; i += 4) {
@@ -171,6 +178,7 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
     ta += a
     tb += b
     if (L < 0.13 || C < 0.02 || C / L < 0.085) continue
+    tinted++
     if (C / L > 0.13) vivid++
     const q = bins[Math.floor(((((Math.atan2(b, a) / Math.PI) * 180 + 360) % 360) / 360) * B)]
     const w = (C * (0.55 + L * 0.5)) / 4
@@ -242,8 +250,8 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
     const m = Math.max(...v)
     return v.map((x) => x / m) as RGB
   }
-  const c1 = bright(pal[0])
-  return { pal, c1, c2: bright(pal[1]), hue, grey, ...(grey ? accentControls(got[0], vivid) : { lit: c1, string: pal }) }
+  const controls = grey ? accentControls(got[0], vivid, tinted) : { lit: litFor(got[0]), string: pal }
+  return { pal, c1: bright(pal[0]), c2: bright(pal[1]), hue, grey, ...controls }
 }
 
 /** What the seek bar is drawn with for the cover at `url`, given what was read last (null: that one could not be
