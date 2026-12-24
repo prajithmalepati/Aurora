@@ -55,9 +55,6 @@ export class Stage {
   private scene: StageScene | null = null
   private wall: Wall | null = null
   private queue: Song[] = []
-  /** the queue as the scene takes it, and the queue it was made from */
-  private songs: SceneSong[] = []
-  private read: Song[] | null = null
   private index = 0
   private loop = false
   private picked: SceneCover[] = []
@@ -143,7 +140,6 @@ export class Stage {
 
   /** Covers are named differently now: look at them all again. */
   renamed(): void {
-    this.read = null
     this.feed()
   }
 
@@ -277,12 +273,8 @@ export class Stage {
 
   private feed(): void {
     this.pushCovers()
-    // a skip changes the index, not the queue, which may hold a whole large library
-    if (this.read !== this.queue) {
-      this.read = this.queue
-      this.songs = this.queue.map((s) => ({ id: s.id, coverId: coverId(s), duration: s.duration ?? 0 }))
-    }
-    this.scene?.setSong(this.songs, this.index, this.loop)
+    const songs: SceneSong[] = this.queue.map((s) => ({ id: s.id, coverId: coverId(s), duration: s.duration ?? 0 }))
+    this.scene?.setSong(songs, this.index, this.loop)
     this.askLevels()
   }
 
