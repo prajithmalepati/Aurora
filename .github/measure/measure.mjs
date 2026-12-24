@@ -66,13 +66,16 @@ Start-Sleep -Milliseconds 15 }`
 async function inPage(expression) {
   const target = await until("page", async () =>
     (await (await fetch("http://127.0.0.1:9333/json/list")).json()).find((t) => t.type === "page" && t.url.includes("tauri")))
-  const ws = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
-  const answer = new Promise((ok) => (ws.onmessage = (m) => ok(JSON.parse(m.data))))
-  ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }))
-  const { result } = await answer
-  ws.close()
-  return result.result.value
+  // the first document can be replaced under the question: ask again then
+  return until("answer of the page", async () => {
+    const ws = new WebSocket(target.webSocketDebuggerUrl)
+    await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
+    const answer = new Promise((ok, no) => { ws.onmessage = (m) => ok(JSON.parse(m.data)); ws.onclose = no })
+    ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }))
+    const reply = await answer
+    ws.close()
+    return reply.result?.result?.value
+  })
 }
 
 async function start(exe, data, ready) {
@@ -99,11 +102,25 @@ async function start(exe, data, ready) {
   return { window: seen - pressed, paint: Math.round(page.paint - pressed), list: page.list - pressed }
 }
 
+// (Node shortens this wait for itself, so ask .NET, which connects as other programs do)
+const refused = execSync(`powershell -NoProfile -Command "(Measure-Command { try { [Net.Sockets.TcpClient]::new().Connect('127.0.0.1', 1) } catch {} }).TotalMilliseconds"`)
+console.log("a connection to a closed port is refused after", refused.toString().trim(), "ms")
 try { console.log(execSync('powershell -NoProfile -Command "(Get-MpComputerStatus).RealTimeProtectionEnabled"').toString().trim(), "= Defender real-time protection") } catch { /* no Defender */ }
 rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 const old = await makeOldLibrary()
 const dir = join(work, "app"), exe = join(dir, "Aurora.exe")
+/** The server alone: how long until it answers. Node notices a closed port at once. */
+async function serverAlone(data) {
+  const env = { ...process.env, AURORA_DATA_DIR: data, AURORA_DB_PATH: join(data, "aurora.db"), AURORA_PORT: "8124" }
+  const t = Date.now()
+  const server = spawn(join(dir, "backend", "aurora_server.exe"), [], { env, stdio: "ignore" })
+  await until("server alone", async () => (await fetch("http://127.0.0.1:8124/api/health")).ok)
+  const took = Date.now() - t
+  server.kill()
+  await sleep(1500)
+  return took
+}
 const rows = []
 const log = join(LOCAL, "app.aurora.music", "logs", "aurora.log")
 const showLog = () => existsSync(log) && console.log(readFileSync(log, "utf8").split("\n").slice(-40).join("\n"))
@@ -121,6 +138,13 @@ for (let round = 1; round <= 3; round++) {
   if (existsSync(exe)) { execFileSync(join(dir, "uninstall.exe"), ["/S"]); await sleep(5000) }
   rmSync(join(LOCAL, "app.aurora.music"), { recursive: true, force: true })
   install(setup, dir)
+  const alone = join(work, `alone${round}`), aloneOld = join(work, `alone-old${round}`)
+  mkdirSync(alone); cpSync(old, aloneOld, { recursive: true })
+  const first = await serverAlone(alone)
+  console.log(`RESULT server alone, round ${round}: fresh ${first}, again ${await serverAlone(alone)}, upgrade ${await serverAlone(aloneOld)}, again ${await serverAlone(aloneOld)} ms`)
+  execFileSync(join(dir, "uninstall.exe"), ["/S"])
+  await sleep(5000)
+  install(setup, dir)
   const fresh = join(work, `fresh${round}`), upgrade = join(work, `up${round}`)
   mkdirSync(fresh); cpSync(old, upgrade, { recursive: true })
   rows.push({ round, case: "first after install (empty)", ...(await start(exe, fresh, ".first-start")) })
@@ -130,6 +154,15 @@ for (let round = 1; round <= 3; round++) {
   console.log("schema after", version(join(upgrade, "aurora.db")))
 }
 console.table(rows)
+for (let round = 1; round <= 3; round++) {
+  await stopAll()
+  execFileSync(join(dir, "uninstall.exe"), ["/S"]); await sleep(5000)
+  const press = join(import.meta.dirname, "installer.ps1")
+  try { console.log(execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", press, setup], { timeout: 300_000 }).toString().trim()) }
+  catch (e) { console.log("installer not measured:", String(e.stdout ?? ""), String(e.stderr ?? e.message).slice(0, 600)) }
+  await sleep(3000)
+}
+install(setup, dir)
 console.log("RESULT ms from the start of the program (median of 3): window seen | first paint | list usable")
 for (const name of new Set(rows.map((r) => r.case))) {
   const median = (k) => rows.filter((r) => r.case === name).map((r) => r[k]).sort((a, b) => a - b)[1]
