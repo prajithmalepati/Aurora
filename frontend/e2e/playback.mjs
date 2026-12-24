@@ -1577,7 +1577,8 @@ async function usability({ page, lib }) {
   await setCrossfade(page, 0)
   await setRepeat(page, "none")
 
-  const total = (await apiCall("GET", "/songs?ids_only=true")).data.length
+  // scenarios before this one may leave songs without a file, which cannot be queued
+  const total = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.file_path || s.source.startsWith("addon:")).length
   // Shuffle library takes the whole list, of which only the first page of two songs has come
   await page.route(/\/api\/songs\?limit=/, async (route) => {
     if (!route.request().url().includes("offset=0")) return
@@ -1636,7 +1637,7 @@ async function usability({ page, lib }) {
   // an album's page, opened from a song: its songs in track order, and Escape or Alt+Left leave it
   for (const key of ["Escape", "Alt+ArrowLeft"]) {
     await page.getByRole("button", { name: "All Songs", exact: true }).click()
-    await page.locator(".song-row").first().click({ button: "right" })
+    await page.locator(".song-row", { hasText: "Tone len_20s" }).click({ button: "right" })
     await page.getByRole("menuitem", { name: "Go to album" }).click()
     await page.locator(".album-page .song-row").first().waitFor()
     if (key === "Escape") {
