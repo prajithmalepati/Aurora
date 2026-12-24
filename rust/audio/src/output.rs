@@ -225,9 +225,17 @@ pub struct CpalOutput;
 impl Output for CpalOutput {
     fn open(self: Box<Self>, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
         let on_error = errors.clone();
-        let mut sink = rodio::DeviceSinkBuilder::from_default_device()
+        let builder = match current_device() {
+            Some(device) => rodio::DeviceSinkBuilder::from_device(device),
+            None => rodio::DeviceSinkBuilder::from_default_device(),
+        };
+        let mut sink = builder
             .map_err(|e| AudioError::Output(e.to_string()))?
-            .with_error_callback(move |e| on_error.report(e.to_string()))
+            .with_error_callback(move |e: rodio::CpalError| {
+                if ends_the_stream(e.kind()) {
+                    on_error.report(e.to_string());
+                }
+            })
             .open_sink_or_fallback()
             .map_err(|e| AudioError::Output(e.to_string()))?;
         sink.log_on_drop(false);
@@ -236,5 +244,39 @@ impl Output for CpalOutput {
             "cpal",
             Box::new(sink),
         ))
+    }
+}
+
+/// The device that is the default now, asked for by its own id. A stream on "the default device"
+/// ends on Windows as soon as another one becomes the default (cpal 0.18); on a named device it
+/// goes on where it is.
+#[cfg(feature = "device")]
+fn current_device() -> Option<rodio::cpal::Device> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let host = rodio::cpal::default_host();
+    host.device_by_id(&host.default_output_device()?.id().ok()?)
+}
+
+/// cpal also reports what the stream lives through: a buffer that ran dry, no real-time
+/// scheduling, a new route.
+#[cfg(feature = "device")]
+fn ends_the_stream(kind: rodio::CpalErrorKind) -> bool {
+    use rodio::CpalErrorKind as Kind;
+    !matches!(kind, Kind::Xrun | Kind::RealtimeDenied | Kind::DeviceChanged)
+}
+
+#[cfg(all(test, feature = "device"))]
+mod tests {
+    use super::ends_the_stream;
+    use rodio::CpalErrorKind as Kind;
+
+    #[test]
+    fn only_a_stream_that_is_over_is_reported() {
+        for kind in [Kind::Xrun, Kind::RealtimeDenied, Kind::DeviceChanged] {
+            assert!(!ends_the_stream(kind), "{kind:?}");
+        }
+        for kind in [Kind::DeviceNotAvailable, Kind::StreamInvalidated, Kind::BackendError] {
+            assert!(ends_the_stream(kind), "{kind:?}");
+        }
     }
 }
