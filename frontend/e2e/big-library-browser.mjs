@@ -102,7 +102,17 @@ async function visit(page, side) {
   await sleep(1000)
   await timed(page, side, "Open Albums", () => nav(page, "Albums").click(), () =>
     page.locator(".wall-head p").waitFor({ timeout: LIMIT }))
+  // the first rows, and then the whole list: the new window asks for a few songs before all of them
+  const whole = page.waitForResponse((r) => r.url().includes("/folders/songs") && !r.url().includes("limit=200"), { timeout: LIMIT })
+    .then((r) => r.finished())
+  whole.catch(() => {})
+  const opening = await clock(page)
   await timed(page, side, "Open Folders", () => nav(page, "Folders").click(), () => row(page).waitFor({ timeout: LIMIT }))
+  await whole
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+  note(side, "Open Folders: whole list", (await clock(page)) - opening)
+  await sleep(1000)
+  note(side, "Open Folders: whole list, blocked, longest", (await blocked(page, opening)).longest)
   await timed(page, side, "Back to Mix", () => nav(page, "Mix").click(), () => mix(page).waitFor({ timeout: LIMIT }))
   await timed(page, side, "Back to All Songs", () => nav(page, "All Songs").click(), () => row(page).waitFor({ timeout: LIMIT }))
   await sleep(500)

@@ -4,6 +4,10 @@ name: Big library
 
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: what the branch is measured against
+        default: origin/main
   push:
     branches: [perf/big-library]
 
@@ -15,8 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # what this branch started from
-  BASE: 7d477e2
+  # a push has no input: measured against what this branch started from
+  BASE: ${{ inputs.base || '7d477e2' }}
   REPS: 5
 
 jobs:
@@ -80,27 +84,9 @@ jobs:
             du -h /tmp/lib-$songs/aurora.db
             node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new --data /tmp/lib-$songs \
               --out /tmp/out --songs $songs || failed=1
-            [ $songs = 100000 ] || rm -rf /tmp/lib-$songs
+            rm -rf /tmp/lib-$songs
           done
           exit ${failed:-0}
-        working-directory: frontend
-
-      # What it would be worth to keep peaks and bleed thumb in a table of their own: the same requests on the same
-      # library without them in the songs' rows. Not a repair, a number to decide by.
-      - name: Requests with small rows
-        run: |
-          python3 - <<'PY'
-          import sqlite3
-          db = sqlite3.connect('/tmp/lib-100000/aurora.db', isolation_level=None)
-          db.execute('UPDATE songs SET waveform_peaks = NULL, bleed_thumb = NULL')
-          db.execute('VACUUM')
-          db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-          PY
-          du -h /tmp/lib-100000/aurora.db
-          mkdir -p /tmp/out/small-rows
-          GITHUB_STEP_SUMMARY= node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new \
-            --data /tmp/lib-100000 --out /tmp/out/small-rows --songs 100000 || true
-          cat /tmp/out/small-rows/api-100000.md >> "$GITHUB_STEP_SUMMARY"
         working-directory: frontend
 
       - name: Keep the numbers
@@ -149,6 +135,15 @@ jobs:
           /tmp/bin/generate library /tmp/smoke 2000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
           node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
             --newDist /tmp/dist-new --data /tmp/smoke --out /tmp/out/smoke --reps 1
+        working-directory: frontend
+
+      # the size people really have
+      - name: Measure at 20000
+        run: |
+          mkdir -p /tmp/out/20000
+          /tmp/bin/generate library /tmp/lib-20000 20000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
+          node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
+            --newDist /tmp/dist-new --data /tmp/lib-20000 --out /tmp/out/20000 --reps "$REPS"
         working-directory: frontend
 
       - name: Make the library
