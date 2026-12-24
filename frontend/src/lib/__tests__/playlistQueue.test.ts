@@ -8,10 +8,12 @@
  * Bug report: after sorting a playlist by Type, clicking the first visible
  * song starts it, but Next follows the playlist's default/manual order.
  */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import type { PlaylistSong } from "@/types"
+
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
 function makePlaylistSong(overrides: Partial<PlaylistSong> & { id: number; title: string }): PlaylistSong {
   return {
