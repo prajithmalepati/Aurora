@@ -504,8 +504,11 @@ fn two_voices_are_mixed_together() {
     // not needed, play is issued back to back.
     h.engine.play("a");
     h.engine.play("b");
-    assert!(h.wait(5.0, is_end("a")).is_some());
-    assert!(h.wait(5.0, is_end("b")).is_some());
+    // they end together, in either order
+    let end = |e: &Event| matches!(e, Event::End { .. });
+    let ends = [h.wait(5.0, end), h.wait(5.0, end)];
+    assert!(ends.contains(&Some(Event::End { voice: "a".into() })), "{ends:?}");
+    assert!(ends.contains(&Some(Event::End { voice: "b".into() })), "{ends:?}");
     let two = h.meter.peak();
     assert!(
         two > one * 1.5,
