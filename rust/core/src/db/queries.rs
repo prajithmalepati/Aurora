@@ -214,16 +214,30 @@ pub fn list_song_ids(
     sort: &str,
     order: &str,
 ) -> Result<Vec<i64>> {
-    let (where_clause, params) = list_filter(search, source);
+    ids_in_order(conn, list_filter(search, source), sort, order, -1, 0)
+}
+
+/// The ids of the songs that pass `filter`, sorted, from `offset` on; a negative `limit` is all of them.
+/// Only what is sorted by is read, so that a page does not cost the whole library's rows.
+fn ids_in_order(
+    conn: &Connection,
+    (where_clause, mut params): (String, SqlParams),
+    sort: &str,
+    order: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<i64>> {
     let order_str = if order == "desc" { "DESC" } else { "ASC" };
     // the two play stats are columns of their own only so that they can be sorted by
     let sql = format!(
         "SELECT s.id, \
          COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count, \
          (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at \
-         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC",
+         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC LIMIT ? OFFSET ?",
         sort_column(sort),
     );
+    params.push(Box::new(limit));
+    params.push(Box::new(offset));
     let mut stmt = conn.prepare(&sql)?;
     let ids = stmt.query_map(
         rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
@@ -248,9 +262,6 @@ pub fn list_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    let sort_col = sort_column(sort);
-    let order_str = if order == "desc" { "DESC" } else { "ASC" };
-
     let (where_clause, params) = list_filter(search, source);
 
     // Count query
@@ -261,26 +272,10 @@ pub fn list_songs(
         |row| row.get(0),
     )?;
 
-    // Data query
-    let data_sql = format!(
-        "{}{where_clause} GROUP BY s.id ORDER BY {sort_col} {order_str}, s.id ASC LIMIT ? OFFSET ?",
-        list_select(),
-    );
-    let mut all_params = params;
-    all_params.push(Box::new(limit));
-    all_params.push(Box::new(offset));
+    // the page's ids first: joining tags and playlists before the window would do it for every song of the library
+    let ids = ids_in_order(conn, (where_clause, params), sort, order, limit, offset)?;
 
-    let mut stmt = conn.prepare(&data_sql)?;
-    let rows = stmt.query_map(
-        rusqlite::params_from_iter(all_params.iter().map(|p| p.as_ref())),
-        |row| row_to_song(row, false),
-    )?;
-    let mut songs = Vec::new();
-    for r in rows {
-        songs.push(r?);
-    }
-
-    Ok((songs, total))
+    Ok((get_songs_by_ids(conn, &ids)?, total))
 }
 
 /// Get a single song by ID (with waveform_peaks).
