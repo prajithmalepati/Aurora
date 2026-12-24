@@ -29,6 +29,8 @@ import { Cloud, HardDrive, Server } from "lucide-react"
 import type { Song } from "@/types"
 import type { Place } from "@/lib/emptyPlace"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
+import { usePhone } from "@/lib/phone"
+import { usePhoneStore } from "@/stores/phoneStore"
 
 // Lazy-loaded views — only one renders at a time
 const fetches: (() => Promise<unknown>)[] = []
@@ -62,6 +64,14 @@ const viewKey = (v: ReturnType<typeof useSongStore.getState>["view"]) =>
 
 function App() {
   const [searchQuery, setSearchQuery] = useState("")
+  // on a phone All Songs has no search field until the bar at the bottom asks for it
+  const phone = usePhone()
+  const searching = usePhoneStore((state) => state.searching) && !!phone
+  const [wasSearching, setWasSearching] = useState(searching)
+  if (wasSearching !== searching) {
+    setWasSearching(searching)
+    if (!searching) setSearchQuery("")
+  }
 
   const fetchSongs = useSongStore((state) => state.fetchSongs)
   const songs = useSongStore((state) => state.songs)
@@ -208,12 +218,13 @@ function App() {
       content = (
         <div className="pb-4">
           <ViewHeader
-            title="All Songs"
-            {...listHeader}
-            shelf={{ songs, onPlay: handlePlaySong }}
+            title={searching ? "Search" : "All Songs"}
+            {...(searching ? {} : listHeader)}
+            // searching, no covers stand above: the room is for what is found
+            shelf={{ songs: searching ? [] : songs, onPlay: handlePlaySong }}
             pending={songsLoading}
             shuffleLabel="Shuffle all songs"
-            search={{ value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums..." }}
+            search={!phone || searching ? { value: searchQuery, onChange: setSearchQuery, placeholder: "Search titles, artists, albums...", focus: searching } : undefined}
           />
           <div className="px-4 md:px-4">
           {/* Source filter chips — visible when there is another source or a filter is active */}

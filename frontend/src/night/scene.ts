@@ -1241,7 +1241,8 @@ export class Scene {
     const H = this.height
     const F = W * 0.97
     const from: [number, number] = [W / 2, H / 2 + ((Math.sin(TILT) * EYE - Math.cos(TILT) * FOOT) * F) / (FOOT * Math.sin(TILT) + EYE * Math.cos(TILT))]
-    const size = Math.min(H * 0.43, W * 0.32)
+    // on an upright phone the cover takes most of the width
+    const size = Math.min(H * 0.43, W * (W < 600 && H > W ? 0.64 : 0.32))
     const place = this.place.whole ? { x: from[0], foot: Math.min(from[1], this.place.foot), size, whole: true } : this.place
     // not by how high the land is now: one long frame lifts it far
     if (!this.stands || !this.groundSeen) this.stands = { ...place }

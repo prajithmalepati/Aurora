@@ -10,6 +10,7 @@ import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
+import { phoneShape } from "@/lib/phone"
 
 /** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
 function paintPage() {
@@ -41,11 +42,15 @@ function paintPage() {
   }
 }
 
+const PHONE_DPR = 1.25
+
 /** The window: its size, whether anyone is looking or here, and how much motion they asked for. */
 function followWindow(scene: Scene): () => void {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)")
   const size = () => {
-    scene.setViewport(window.innerWidth, window.innerHeight, window.devicePixelRatio)
+    // a phone's screen has far more dots than its graphics need to fill
+    const dpr = phoneShape() ? Math.min(window.devicePixelRatio, PHONE_DPR) : window.devicePixelRatio
+    scene.setViewport(window.innerWidth, window.innerHeight, dpr)
     stage.measure()
   }
   const motion = () => scene.setReducedMotion(reduced.matches)
