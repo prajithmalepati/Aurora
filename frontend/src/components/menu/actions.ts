@@ -6,6 +6,7 @@ import { emptyState, setPick } from "@/mix/model"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
+import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -176,6 +177,12 @@ async function remove(t: MusicTarget) {
   }
 }
 
+function keep(t: MusicTarget, on: boolean) {
+  if (t.kind !== "playlist" && t.kind !== "album") return
+  const which = t.kind === "playlist" ? { playlist: t.id } : { album: t.name, artist: t.albumBy }
+  return useKept.getState()[on ? "keep" : "stop"](which, t.name)
+}
+
 async function perform(id: ItemId, t: MusicTarget): Promise<void> {
   switch (id) {
     case "play":
@@ -235,6 +242,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
+    case "keep":
+    case "unkeep":
+      return keep(t, id === "keep")
     case "delete":
     case "deleteSongs":
       return remove(t)

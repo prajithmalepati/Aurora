@@ -10,6 +10,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
+import { followKept } from "@/stores/keptStore"
 import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
@@ -100,6 +101,8 @@ function App() {
     void readServers()
     fetchSmartPlaylists()
   }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
+
+  useEffect(followKept, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {

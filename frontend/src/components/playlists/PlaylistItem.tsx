@@ -3,6 +3,7 @@ import { playlistThumbnail } from "@/lib/playlistImage"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { CoverStack } from "./CoverStack"
+import { KeptMark } from "@/components/kept/KeptCount"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { playlistTarget } from "@/components/menu/targets"
@@ -56,6 +57,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
             <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />
           )}
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
+          <KeptMark of={{ playlist: playlist.id }} />
         </span>
       </span>
     </button>
