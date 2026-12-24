@@ -1471,7 +1471,17 @@ pub fn get_playlist_for_export(
     Ok(Some((playlist_meta, songs)))
 }
 
-/// Import: create a playlist with songs matched by file_path.
+/// One song as a playlist file names it.
+pub struct ImportSong {
+    /// None for a song without a file: it is found by the rest.
+    pub file_path: Option<String>,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: Option<f64>,
+}
+
+/// Import: create a playlist with songs matched by file_path, and those without one by what they are.
 #[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
     conn: &Connection,
@@ -1481,7 +1491,7 @@ pub fn import_playlist(
     crossfade_enabled: Option<i64>,
     crossfade_duration_s: Option<i64>,
     crossfade_curve: Option<&str>,
-    file_paths: &[String],
+    songs: &[ImportSong],
 ) -> Result<(i64, String, usize, Vec<String>)> {
     // Build path → song_id lookup
     let mut stmt = conn.prepare(
@@ -1504,7 +1514,19 @@ pub fn import_playlist(
     let mut matched_ids = Vec::new();
     let mut unmatched_paths = Vec::new();
 
-    for fp in file_paths {
+    let library = super::tag_io::Library::read(conn)?;
+    for song in songs {
+        let Some(fp) = &song.file_path else {
+            if song.title.is_empty() {
+                continue;
+            }
+            // two songs alike in all four are one to the listener: the older is taken
+            match library.find(&song.title, &song.artist, song.album.as_deref(), song.duration, false).first() {
+                Some(&id) => matched_ids.push(id),
+                None => unmatched_paths.push(format!("{} - {}", song.artist, song.title)),
+            }
+            continue;
+        };
         let norm = fp.replace('\\', "/").trim().to_string();
         if let Some(&id) = path_to_id.get(&norm) {
             matched_ids.push(id);
