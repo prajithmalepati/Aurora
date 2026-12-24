@@ -2675,7 +2675,7 @@ async function dialogs({ page, lib }) {
   await go("Settings")
   await page.getByRole("button", { name: "Remove audio" }).waitFor()
   const chooser = page.waitForEvent("filechooser", { timeout: 5000 }).then(() => true, () => false)
-  await page.getByText("From another player: an M3U, M3U8 or JSON file.").click()
+  await page.getByText("From another player or service: an M3U, M3U8, CSV or JSON file.").click()
   check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
 }
 
