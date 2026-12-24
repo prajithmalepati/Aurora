@@ -25,6 +25,8 @@ const trial = {
   /** Off while Android's own player is tried. */
   mirror: true,
   focus: false,
+  /** On to try whether a web view that is not paused goes on to the next song. */
+  awake: false,
 }
 
 function tellSession() {
@@ -37,6 +39,7 @@ function tellSession() {
     position: seek,
     duration,
     focus: trial.focus,
+    awake: trial.awake,
   }
   invoke(`${PLUGIN}session`, { ...session }).catch((e) => console.warn("[android] session", e))
 }

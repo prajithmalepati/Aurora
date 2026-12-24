@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Environment
+import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -28,6 +29,8 @@ class SessionArgs {
     var duration: Double = 0.0
     /** Ask Android for the sound, so that a call or another player stops ours. */
     var focus: Boolean = false
+    /** Trial: undo the web view's onPause, which Tauri's activity calls when the screen goes off. */
+    var awake: Boolean = false
 }
 
 @InvokeArg
@@ -52,6 +55,11 @@ class QueueArgs {
 )
 class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
     private var controller: ListenableFuture<MediaController>? = null
+    private var web: WebView? = null
+
+    override fun load(webView: WebView) {
+        web = webView
+    }
 
     companion object {
         private var current: AuroraPlugin? = null
@@ -79,6 +87,7 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun session(invoke: Invoke) {
         val args = invoke.parseArgs(SessionArgs::class.java)
+        if (args.awake && args.playing) web?.let { it.post { it.onResume() } }
         val service = KeepAliveService.running
         if (service != null) {
             service.show(args)
