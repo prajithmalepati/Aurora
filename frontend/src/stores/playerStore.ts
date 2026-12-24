@@ -28,6 +28,37 @@ interface QueuePersistShape {
 let lastSeekSaveTime = 0
 const SEEK_SAVE_INTERVAL_MS = 5000
 
+/** Where the song stands, written while it plays in place of the whole queue. */
+const PLACE_SAVE_KEY = "aurora-queue-place-v1"
+/** What the last whole save held, or nothing when it failed. */
+let kept: PlayerState | null = null
+let toldFull = false
+
+/** Whether all the whole save holds, but for the place in the song, is still as it was. */
+const isKept = (s: PlayerState) =>
+  kept !== null &&
+  s.currentSong?.id === kept.currentSong?.id &&
+  (["queue", "originalQueue", "queueIndex", "repeatMode", "isShuffled", "queuePlaylistId", "queueByHand"] as const)
+    .every((field) => s[field] === kept?.[field])
+
+function savePlace(s: PlayerState, seek: number): void {
+  try {
+    localStorage.setItem(PLACE_SAVE_KEY, JSON.stringify({ songId: s.currentSong?.id, seek }))
+  } catch {
+    // the whole save says when there is no room
+  }
+}
+
+/** The place written since the whole save, if it is of the same song. */
+function savedPlace(songId: number): number | undefined {
+  try {
+    const place = JSON.parse(localStorage.getItem(PLACE_SAVE_KEY) ?? "null")
+    return place?.songId === songId ? place.seek : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Write current queue state to localStorage. */
 function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void {
   const s = get()
@@ -45,8 +76,15 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
   }
   try {
     localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
+    localStorage.removeItem(PLACE_SAVE_KEY)
+    kept = s
+    toldFull = false
   } catch {
-    // localStorage full or unavailable — silently ignore
+    // an older queue must not come back in place of this one
+    kept = null
+    try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* no storage at all */ }
+    if (!toldFull) toast.error("This queue could not be saved for next time.")
+    toldFull = true
   }
 }
 
@@ -430,7 +468,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const now = Date.now()
     if (now - lastSeekSaveTime >= SEEK_SAVE_INTERVAL_MS) {
       lastSeekSaveTime = now
-      saveQueueToStorage(get, s)
+      if (isKept(get())) savePlace(get(), s)
+      else saveQueueToStorage(get, s)
     }
   },
 
@@ -464,6 +503,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queueByHand: [],
     })
     // Clear persisted queue on stop
+    kept = null
     try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* */ }
   },
 
@@ -691,7 +731,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const validRepeatModes = new Set(["none", "all", "one"])
     const repeatMode = validRepeatModes.has(data.repeatMode) ? data.repeatMode : "none"
 
-    const rawSeek = data.seek
+    const rawSeek = savedPlace(data.currentSongId) ?? data.seek
     const seekRestored =
       currentSong?.id === data.currentSongId &&
       typeof rawSeek === "number" &&
