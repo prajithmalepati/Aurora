@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex as StdMutex};
 
 use aurora_core::db::servers::{self, Counts, Gone};
+use aurora_core::music::Music;
 use aurora_core::rusqlite::Connection;
+use aurora_core::subsonic::Error;
 use aurora_core::subsonic::sync::Pager;
-use aurora_core::subsonic::{Client, Error};
 use tokio::sync::Mutex;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -73,7 +74,7 @@ fn claimed() -> std::sync::MutexGuard<'static, HashSet<(PathBuf, i64)>> {
 /// Each batch is its own short write, and the outcome is recorded on the server.
 pub async fn run(
     db: &Mutex<Connection>,
-    client: &Client,
+    client: &Music,
     server_id: i64,
     gone: Gone,
     progress: impl FnMut(usize) + Send,
@@ -108,7 +109,7 @@ pub(crate) async fn recorded(
 
 async fn pass(
     db: &Mutex<Connection>,
-    client: &Client,
+    client: &Music,
     server_id: i64,
     gone: Gone,
     mut progress: impl FnMut(usize) + Send,

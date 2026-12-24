@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 pub use listing::Entry;
 
-use crate::subsonic::client::transport;
+use crate::subsonic::wire::transport;
 use crate::subsonic::{Address, Error};
 
 const MAX_REDIRECTS: usize = 3;

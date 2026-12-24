@@ -22,6 +22,8 @@ pub struct Server {
     pub kind: String,
     pub name: String,
     pub base_url: String,
+    /// Where the same server answers when `base_url` cannot be reached.
+    pub second_url: Option<String>,
     pub username: String,
     pub added_at: String,
     pub last_sync_at: Option<String>,
@@ -74,7 +76,7 @@ pub fn insert(conn: &Connection, kind: &str, name: &str, base_url: &str, usernam
 const SELECT: &str = "SELECT id, kind, name, base_url, username, added_at, last_sync_at, last_error, \
      (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id), \
      (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id AND missing_since IS NULL), \
-     look_every, held_back FROM servers";
+     look_every, held_back, second_url FROM servers";
 
 fn server(r: &Row) -> rusqlite::Result<Server> {
     Ok(Server {
@@ -90,6 +92,7 @@ fn server(r: &Row) -> rusqlite::Result<Server> {
         present_count: r.get(9)?,
         look_every: r.get(10)?,
         held_back: r.get(11)?,
+        second_url: r.get(12)?,
     })
 }
 
@@ -100,6 +103,32 @@ pub fn update(conn: &Connection, id: i64, kind: &str, name: &str, base_url: &str
         params![id, kind, name, base_url, username],
     )?;
     Ok(())
+}
+
+pub fn set_second_url(conn: &Connection, id: i64, url: Option<&str>) -> Result<()> {
+    conn.execute("UPDATE servers SET second_url = ?2 WHERE id = ?1", params![id, url])?;
+    Ok(())
+}
+
+/// A song as its server named it at the last look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownSong {
+    pub id: String,
+    pub title: String,
+    pub duration: Option<i64>,
+}
+
+/// Up to `n` songs of a server, by which it is known again.
+pub fn known_songs(conn: &Connection, id: i64, n: usize) -> Result<Vec<KnownSong>> {
+    let title = edits::said("title");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT external_id, {title}, duration FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL ORDER BY random() LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![source_of(id), n as i64], |r| {
+        Ok(KnownSong { id: r.get(0)?, title: r.get(1)?, duration: r.get(2)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Server>> {

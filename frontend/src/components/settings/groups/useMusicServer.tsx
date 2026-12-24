@@ -7,7 +7,7 @@ import { ADD_SERVER, ADD_STORAGE } from "../serverAdd"
 import { ConnectServerRow, ConnectStorageRow, ServerRow } from "../ServerRows"
 import type { DrawnSetting } from "./useConnections"
 
-const SERVER = { group: "connections", section: "Your music server", words: "server navidrome gonic airsonic subsonic connect stream own" } as const
+const SERVER = { group: "connections", section: "Your music server", words: "server navidrome jellyfin second address gonic airsonic subsonic connect stream own" } as const
 const STORAGE = { group: "connections", section: "Cloud storage", words: "cloud storage webdav torbox real-debrid debrid nextcloud nas connect stream" } as const
 
 const KEPT = { group: "connections", section: "Without a connection", words: "keep kept offline download downloads space limit storage gb" } as const

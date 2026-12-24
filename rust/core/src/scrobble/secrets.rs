@@ -23,13 +23,27 @@ pub struct Connection {
 }
 
 /// The sign-in for one of the user's music servers. No `Debug`, as above.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct ServerSecret {
     /// The address this was entered for; it is never used for another.
     pub base_url: String,
     /// `secret` is an API key, otherwise a password.
     pub api_key: bool,
     pub secret: String,
+    /// The other address the same server was found at; as with `base_url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_url: Option<String>,
+    /// Set for Jellyfin, whose `secret` is the token it gave for the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jellyfin: Option<JellyfinSignIn>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct JellyfinSignIn {
+    /// By which the server is known at another address.
+    pub server_id: String,
+    /// The random name Aurora has there.
+    pub device: String,
 }
 
 /// A header the user gave one add-on. No `Debug`, as above.
@@ -130,7 +144,7 @@ mod tests {
         let old = r#"{"connections":{"lastfm":{"credential":"sk","user_name":"u","valid":true,"last_success_at":5}}}"#;
         std::fs::write(&p, old).unwrap();
         update(&p, |s| {
-            let secret = ServerSecret { base_url: "http://h".into(), api_key: false, secret: "pw".into() };
+            let secret = ServerSecret { base_url: "http://h".into(), api_key: false, secret: "pw".into(), ..ServerSecret::default() };
             s.servers.insert("1".into(), secret);
         })
         .unwrap();

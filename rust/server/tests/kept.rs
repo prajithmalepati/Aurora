@@ -192,7 +192,7 @@ async fn library(kind: &str) -> Kept {
     let (app, state, dir) = app_with(None);
     servers::insert(&*state.conn.lock().await, kind, "Home", &server.url, "demo").unwrap();
     secrets::update(&secrets::path_for(state.db_path.as_deref().unwrap()), |s| {
-        let secret = ServerSecret { base_url: server.url.clone(), api_key: false, secret: PASSWORD.into() };
+        let secret = ServerSecret { base_url: server.url.clone(), api_key: false, secret: PASSWORD.into(), ..ServerSecret::default() };
         s.servers.insert("1".into(), secret);
     })
     .unwrap();

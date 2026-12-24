@@ -409,3 +409,20 @@ async fn at_most_three_redirects_are_followed() {
     assert!(matches!(got, Err(Error::Unreachable("it redirects too many times"))), "{got:?}");
     assert_eq!(server.received_requests().await.unwrap().len(), 4);
 }
+
+#[test]
+fn plain_http_is_protected_only_at_home() {
+    for url in [
+        "https://music.example.com", "http://localhost:4533", "http://127.0.0.1", "http://192.168.1.20:4533", "http://10.1.2.3",
+        "http://172.16.0.1", "http://172.31.0.1", "http://100.100.1.1", "http://169.254.1.1", "http://[::1]", "http://[fd00::1]",
+        "http://[fe80::1]", "http://nas", "http://nas.local", "http://nas.fritz.home.arpa.",
+    ] {
+        assert!(Address::parse(url).unwrap().is_protected(), "{url}");
+    }
+    for url in [
+        "http://music.example.com", "http://8.8.8.8", "http://172.32.0.1", "http://100.128.0.1", "http://192.169.0.1",
+        "http://[2001:db8::1]", "http://[::ffff:8.8.8.8]", "http://local.example.com", "http://10.0.0.1.example.com",
+    ] {
+        assert!(!Address::parse(url).unwrap().is_protected(), "{url}");
+    }
+}
