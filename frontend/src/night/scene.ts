@@ -1563,7 +1563,7 @@ export class Scene {
     // how much of the ground has faded away, and how much is left of it for the light
     const gone = clamp(this.veil.v) * (1 - smooth(0, 0.35, own))
     const lit = np * (1 - gone)
-    const view = (this.view = this.look3d(dt))
+    const view = this.look3d(dt)
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
     const onWall = current.tv && current.v > 0.3
@@ -1621,6 +1621,7 @@ export class Scene {
     if (song && current !== this.nobody && this.gpu) this.hero(current.cover)
     // a cover someone rests on may be opened next: have it at full size by then
     if (this.gpu && this.hover && (this.press === this.hover || this.host.now() - this.hoverAt > 120)) this.hero(this.hover.cover)
+    this.view = view
     const { sprites, queue, moving: carried } = this.standing(dt, own, still, view)
     moving = carried || moving
     if (this.gpu && this.shelf.length && this.land.v > 0.02) moving = this.shelf.advance(dt, (c) => this.hero(c) >= 0, this.reduced || this.mode === "off") || moving
