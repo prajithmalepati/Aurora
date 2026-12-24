@@ -174,26 +174,34 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     Ok(entries.collect())
 }
 
-const PIECE_ENDS: [char; 4] = [';', '\t', '\n', '\r'];
+const SIGNS: [char; 4] = ['=', '+', '-', '@'];
 
-/// Whether a spreadsheet could run this piece of a text. "=", "+44" and "@ Home" are only titles.
-fn is_formula(piece: &str) -> bool {
-    let piece = piece.trim_start_matches(|c: char| c == '"' || c.is_whitespace()).trim_end_matches(PIECE_ENDS);
-    piece.strip_prefix(['=', '+', '-', '@']).is_some_and(|rest| !rest.chars().all(|c| c.is_alphanumeric() || c == ' '))
+/// "=", "+44" and "@ Home" are only titles.
+fn is_plain(text: &str) -> bool {
+    text.strip_prefix(SIGNS).unwrap_or(text).chars().all(|c| c.is_alphanumeric() || c == ' ')
+}
+
+fn starts_formula(piece: &str) -> bool {
+    piece.trim_start_matches(|c: char| c == '"' || c.is_whitespace()).starts_with(SIGNS)
 }
 
 /// Every piece that could stand in a cell of its own: some programs split at `;` or a tab whatever the quotes say.
 fn each_piece(text: &str, change: impl Fn(&str) -> String) -> String {
-    text.split_inclusive(PIECE_ENDS).map(change).collect()
+    text.split_inclusive([';', '\t', '\n', '\r']).map(change).collect()
 }
 
-/// A single quote before a formula makes it text.
+/// A single quote before what a spreadsheet could run makes it text.
 fn defused(text: &str) -> String {
-    each_piece(text, |piece| if is_formula(piece) { format!("'{piece}") } else { piece.to_string() })
+    if is_plain(text) {
+        return text.to_string();
+    }
+    each_piece(text, |piece| if starts_formula(piece) { format!("'{piece}") } else { piece.to_string() })
 }
 
 fn restored(text: &str) -> String {
-    each_piece(text, |piece| piece.strip_prefix('\'').filter(|p| is_formula(p)).unwrap_or(piece).to_string())
+    let before = each_piece(text, |piece| piece.strip_prefix('\'').filter(|p| starts_formula(p)).unwrap_or(piece).to_string());
+    // a plain text got no quote from Aurora
+    if is_plain(&before) { text.to_string() } else { before }
 }
 
 fn quoted(value: &str) -> String {
@@ -301,7 +309,9 @@ mod tests {
             ("a\n@B1#\nb", "\"a\n'@B1#\nb\""),
             ("=A1#", "\"'=A1#\""),
             ("=", "\"=\""),
-            ("+44; - ;b", "\"+44; - ;b\""),
+            ("+44; - ;b", "\"'+44;' - ;b\""),
+            ("=\nHYPERLINK(\"http://x\",\"y\")", "\"'=\nHYPERLINK(\"\"http://x\"\",\"\"y\"\")\""),
+            ("=\tHYPERLINK(\"http://x\",\"y\")", "\"'=\tHYPERLINK(\"\"http://x\"\",\"\"y\"\")\""),
             ("+44", "\"+44\""),
             ("-", "\"-\""),
             ("@ Home", "\"@ Home\""),
