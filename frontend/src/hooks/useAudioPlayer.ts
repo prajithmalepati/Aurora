@@ -11,6 +11,9 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
+import { fetchContinuationSongs } from "@/lib/continuation"
+import { onAndroid } from "@/lib/android"
+import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault } from "@/lib/serverFault"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { useServerStore } from "@/stores/serverStore"
@@ -147,25 +150,7 @@ async function reportServerFailure(songId: string, song: Song, failure: EngineFa
   else void reportFailure(songId, song, failure, context)
 }
 
-/** Fetch random songs from the library for queue-end continuation.
- *  Excludes songs already in the queue to avoid duplicates. */
-async function fetchContinuationSongs(excludeIds: number[]): Promise<Song[]> {
-  try {
-    // Fetch total count first to compute a random offset
-    const countRes = await api.get<{ meta: { total: number } }>("/songs?limit=1")
-    const total = countRes.meta?.total ?? 0
-    if (total <= 20) return []
-    const maxOffset = Math.max(0, total - 20)
-    const offset = Math.floor(Math.random() * maxOffset)
-    const res = await api.get<{ data: Song[] }>(`/songs?limit=20&offset=${offset}`)
-    const songs = (res.data ?? []).filter(s => isPlayable(s) && !excludeIds.includes(s.id))
-    return songs.slice(0, 10)
-  } catch {
-    return []
-  }
-}
-
-export function useAudioPlayer() {
+function useWindowPlayer() {
   const engineRef = useRef<PlaybackEngine | null>(null)
   // Holds the outgoing engine being faded out — cleanup passes it here instead of stopping
   const prevEngineRef = useRef<PlaybackEngine | null>(null)
@@ -1297,3 +1282,6 @@ export function useAudioPlayer() {
 
   return { seekTo }
 }
+
+/** A computer plays in the window's page; a phone hands the sound to Android's own player. */
+export const useAudioPlayer = onAndroid ? useAndroidPlayer : useWindowPlayer
