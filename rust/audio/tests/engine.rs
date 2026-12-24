@@ -152,7 +152,13 @@ fn commands_right_after_load_are_applied_when_load_completes() {
     h.engine.set_volume("a", 0.25);
     h.engine.seek("a", 2.0);
     h.engine.play("a");
-    let evs = h.collect(0.05);
+    // up to the end of the song, however long the machine takes for it
+    let mut evs = Vec::new();
+    while !evs.iter().any(is_end("a")) {
+        let next = h.wait(10.0, |_| true);
+        assert!(next.is_some(), "no end: {evs:?}");
+        evs.extend(next);
+    }
     // Order: load completes before the queued play takes effect.
     let load = evs
         .iter()
@@ -165,9 +171,6 @@ fn commands_right_after_load_are_applied_when_load_completes() {
     assert!(load < play, "{evs:?}");
     assert!((h.engine.volume("a") - 0.25).abs() < 1e-6);
     // It played from the seek position (1 s left), at the queued volume.
-    let mut ended = evs.iter().any(|e| matches!(e, Event::End { .. }));
-    ended |= h.wait(5.0, is_end("a")).is_some();
-    assert!(ended);
     assert!(
         (h.meter.active_seconds() - 1.0).abs() < 0.1,
         "{}",
