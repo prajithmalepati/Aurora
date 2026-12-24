@@ -391,50 +391,21 @@ pub fn update_song(
     album: Option<&str>,
     duration: Option<i64>,
 ) -> Result<bool> {
-    // Check existence
-    let exists: bool =
-        conn.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
-            r.get::<_, i64>(0)
-        })? > 0;
-    if !exists {
-        return Ok(false);
-    }
-
-    let now = chrono_now();
-    let mut sets = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut idx = 1usize;
-
-    if let Some(v) = title {
-        sets.push(format!("title = ?{idx}"));
-        params.push(Box::new(v.to_string()));
-        idx += 1;
-    }
-    if let Some(v) = artist {
-        sets.push(format!("artist = ?{idx}"));
-        params.push(Box::new(v.to_string()));
-        idx += 1;
-    }
-    if let Some(v) = album {
-        sets.push(format!("album = ?{idx}"));
-        params.push(Box::new(v.to_string()));
-        idx += 1;
-    }
+    let fields = [("title", title), ("artist", artist), ("album", album)]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), serde_json::Value::from(value?))))
+        .collect();
+    // words typed here are marked, so that no later scan or sync writes over them
+    match super::edits::edit(conn, &[song_id], &fields) {
+        Err(super::edits::EditError::NotFound) => return Ok(false),
+        other => other?,
+    };
     if let Some(v) = duration {
-        sets.push(format!("duration = ?{idx}"));
-        params.push(Box::new(v));
-        idx += 1;
+        conn.execute(
+            "UPDATE songs SET duration = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![v, chrono_now(), song_id],
+        )?;
     }
-    sets.push(format!("updated_at = ?{idx}"));
-    params.push(Box::new(now));
-    idx += 1;
-
-    let sql = format!("UPDATE songs SET {} WHERE id = ?{idx}", sets.join(", "));
-    params.push(Box::new(song_id));
-    conn.execute(
-        &sql,
-        rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
-    )?;
     Ok(true)
 }
 
