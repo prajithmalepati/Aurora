@@ -131,7 +131,7 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
           )}
 
           <DialogFooter className="pt-5">
-            {one && hasOrigin && (
+            {one?.edited && hasOrigin && (
               <Button
                 type="button"
                 variant="ghost"
@@ -139,7 +139,7 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
                 className="sm:mr-auto"
                 onClick={() => void run(() => forgetTyped(one.id, ofServer))}
               >
-                Use the file's details
+                {ofServer ? "Use the server's details" : "Use the file's details"}
               </Button>
             )}
             <Button type="button" variant="ghost" onClick={onClose}>

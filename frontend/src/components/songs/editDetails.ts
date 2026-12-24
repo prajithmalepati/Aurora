@@ -28,6 +28,7 @@ const words = (s: Song): Partial<Song> => ({
   genre: s.genre,
   track_number: s.track_number,
   disc_number: s.disc_number,
+  edited: s.edited,
 })
 
 /** New words wherever the player holds these songs. Ids stay, so what plays goes on. */

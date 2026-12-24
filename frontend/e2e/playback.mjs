@@ -780,6 +780,30 @@ async function editDetails({ page, lib }) {
   check("edit-details: the queue shows them", (await queued()) === "Tone renamed", await queued())
   check("edit-details: the playing song goes on", (await readState(page)).isPlaying && (await readState(page)).songId === playing.id)
 
+  // the lyrics on screen are asked for again when their song is renamed
+  let asked = 0
+  const count = (req) => void (req.url().includes(`/api/songs/${playing.id}/lyrics`) && asked++)
+  page.on("request", count)
+  await page.getByRole("button", { name: "Open lyrics" }).click()
+  await sleep(1200)
+  const askedFor = async (work) => {
+    const was = asked
+    await work()
+    await dialog.waitFor({ state: "detached" })
+    await sleep(1200)
+    return asked - was
+  }
+  await edit(playing.title)
+  const renamed = await askedFor(async () => {
+    await field("Title").fill("Tone heard again")
+    await page.keyboard.press("Enter")
+  })
+  check("edit-details: the lyrics of a renamed song are asked for again", renamed > 0, `${renamed} requests`)
+  await edit("Tone heard again")
+  const back = await askedFor(() => dialog.getByRole("button", { name: "Use the file's details" }).click())
+  check("edit-details: and again when the file's words come back", back > 0, `${back} requests`)
+  page.off("request", count)
+
   await sidebar.getByRole("button", { name: "Albums", exact: true }).click()
   await main.locator('.mix-hit[aria-label^="Open E2E Album One by"]').waitFor({ timeout: 10_000 })
   check("edit-details: the album wall has the new album", true)

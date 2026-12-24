@@ -31,7 +31,7 @@ const draw = (songs: Song[]) => {
 
 describe("Edit details", () => {
   it("has the eight fields of one song, each with its label", () => {
-    const { box, labels } = draw([song(1)])
+    const { box, labels } = draw([song(1, { edited: true })])
     expect(labels).toEqual(["title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number", "playlist"])
     for (const id of labels) expect(box).toContain(`id="edit-${id}"`)
     expect(box).toContain("Changed in Aurora only. Your files stay as they are.")
@@ -46,8 +46,10 @@ describe("Edit details", () => {
     expect(box).not.toContain("Use the file")
   })
 
-  it("has no file to go back to for an add-on's song", () => {
-    expect(draw([song(1, { source: "addon:x", file_path: null })]).box).not.toContain("Use the file")
+  it("goes back only where something was typed, and to where the words came from", () => {
+    expect(draw([song(1)]).box).not.toContain("Use the")
+    expect(draw([song(1, { source: "addon:x", file_path: null, edited: true })]).box).not.toContain("Use the")
+    expect(draw([song(1, { source: "server:1", file_path: null, edited: true })]).box).toContain("Use the server&#x27;s details")
   })
 })
 
