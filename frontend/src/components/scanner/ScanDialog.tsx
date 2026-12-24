@@ -87,6 +87,8 @@ export function ScanDialog() {
     setState((s) => ({ ...s, folderPath: chosen, folders: null, error: null }))
   }
   if (!open && taken) setTaken("")
+  // the first start closes the dialog as the import begins: the ticks are not for the next time
+  if (!open && state.ticked.length) setState(INITIAL_STATE)
 
   // How many folders hold songs, asked once the path stops changing
   useEffect(() => {

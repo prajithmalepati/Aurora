@@ -75,8 +75,8 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
 }
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
-/** Where a folder is, as the person knows it. */
-const where = (path: string) => (onAndroid ? phoneName(path) : path)
+/** Where a folder is, as the person knows it; on a phone nothing when its name says it all. */
+const where = (path: string) => (!onAndroid ? path : phoneName(path) === nameOf(path) ? "" : phoneName(path))
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 /** What a look found; `before` songs had come along with the folder already. */
