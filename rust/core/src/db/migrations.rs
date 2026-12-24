@@ -386,6 +386,10 @@ const MIGRATIONS: &[Migration] = &[
             "ALTER TABLE servers ADD COLUMN look_every INTEGER",
             // how many songs the last look found gone and did not mark, until the user has decided
             "ALTER TABLE servers ADD COLUMN held_back INTEGER NOT NULL DEFAULT 0",
+            // where the same server answers when `base_url` cannot be reached
+            "ALTER TABLE servers ADD COLUMN second_url TEXT",
+            // 1 = the user said yes to this add-on at an address of the home network
+            "ALTER TABLE addons ADD COLUMN at_home INTEGER NOT NULL DEFAULT 0",
         ],
     },
 ];
@@ -1286,7 +1290,10 @@ mod tests {
                 assert!(table_exists(&conn, table), "{table}");
                 assert_eq!(count(&conn, table), 0, "{table}");
             }
-            for (table, column) in [("songs", "isrc"), ("songs", "mbid"), ("servers", "look_every"), ("servers", "held_back")] {
+            for (table, column) in [
+                ("songs", "isrc"), ("songs", "mbid"), ("servers", "look_every"), ("servers", "held_back"),
+                ("servers", "second_url"), ("addons", "at_home"),
+            ] {
                 assert!(column_exists(&conn, table, column), "{table}.{column}");
             }
             assert_eq!(dump(&conn, &old), dump(&old, &old));
