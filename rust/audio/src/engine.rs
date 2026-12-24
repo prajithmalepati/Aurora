@@ -3,9 +3,10 @@ use crate::limiter::Limited;
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
 use crate::resample::Resampled;
-use crate::source::{BoxedDecoder, SeekRequest, Shared, VoiceSource};
+use crate::source::{BoxedDecoder, Shared, VoiceSource};
 use crate::{AudioError, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use rodio::Source;
 use rodio::mixer::{Mixer, mixer};
 use rodio::source::Zero;
 use serde::Serialize;
@@ -25,7 +26,6 @@ pub type VoiceId = String;
 /// Granularity of fades and the position clock.
 const TICK: Duration = Duration::from_millis(5);
 const POSITION_EVERY: Duration = Duration::from_millis(100);
-const DEFAULT_SEEK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Events are not replayed to late subscribers. Serialised as
 /// `{"type":"load","voice":"a","duration":1.0}`, the type being the name the
@@ -73,6 +73,8 @@ pub struct VoiceState {
     pub duration: f64,
     pub playing: bool,
     pub loaded: bool,
+    /// It stands where it was told to. False while the way there still takes time.
+    pub ready: bool,
 }
 
 pub(crate) enum Command {
@@ -95,6 +97,12 @@ pub(crate) enum Command {
     },
     SetEqualizer(Option<Gains>),
     State(VoiceId, Sender<VoiceState>),
+    /// The decoder of [`Control::prepare`], or why there is none.
+    Ready {
+        id: VoiceId,
+        serial: u64,
+        decoder: Result<BoxedDecoder, AudioError>,
+    },
     Ended {
         id: VoiceId,
         serial: u64,
@@ -119,15 +127,6 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(output: Box<dyn Output>) -> Result<(Engine, Receiver<Event>), AudioError> {
-        Self::with_seek_timeout(output, DEFAULT_SEEK_TIMEOUT)
-    }
-
-    /// `seek_timeout` bounds how long the control thread waits for the audio
-    /// side to perform a seek before reporting a `PlayError`.
-    pub fn with_seek_timeout(
-        output: Box<dyn Output>,
-        seek_timeout: Duration,
-    ) -> Result<(Engine, Receiver<Event>), AudioError> {
         let (tx, rx) = unbounded();
         let (events_tx, events_rx) = unbounded();
         let (ready_tx, ready_rx) = bounded(1);
@@ -137,7 +136,7 @@ impl Engine {
             .spawn(move || match output.open(ErrorSink::new(self_tx.clone())) {
                 Ok(open) => {
                     let _ = ready_tx.send(Ok(open.name));
-                    Control::new(open, self_tx, events_tx, seek_timeout).run(rx);
+                    Control::new(open, self_tx, events_tx).run(rx);
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
@@ -261,6 +260,7 @@ impl VoiceState {
         duration: 0.0,
         playing: false,
         loaded: false,
+        ready: false,
     };
 }
 
@@ -271,13 +271,54 @@ struct Fade {
     len: Duration,
 }
 
+/// A source in the mixer.
+struct Playing {
+    shared: Arc<Shared>,
+    serial: u64,
+}
+
+/// A decoder on its way to a place in the song.
+struct Next {
+    serial: u64,
+    to: f64,
+    /// `to` was changed since: this decoder comes too late.
+    again: bool,
+}
+
 struct Loaded {
     path: PathBuf,
     info: TrackInfo,
-    shared: Arc<Shared>,
-    serial: u64,
+    source: Option<Playing>,
+    /// Takes the place of `source` once it is ready; until then the sound goes on.
+    next: Option<Next>,
+    /// Where the song stands while it has no source.
+    at: f64,
     /// The source reached the end of the file and was dropped from the mixer.
     ended: bool,
+}
+
+impl Loaded {
+    fn place(&self) -> f64 {
+        let secs = match (&self.next, &self.source) {
+            (Some(next), _) => next.to,
+            _ if self.ended => self.info.duration_secs,
+            (None, Some(source)) => source.shared.position_secs(),
+            (None, None) => self.at,
+        };
+        secs.min(self.info.duration_secs)
+    }
+
+    /// Played to its end, even if the word of it is still on its way.
+    fn is_over(&self) -> bool {
+        self.next.is_none()
+            && (self.ended || self.source.as_ref().is_some_and(|s| s.shared.exhausted.load(Ordering::Acquire)))
+    }
+
+    fn drop_source(&mut self) {
+        if let Some(source) = self.source.take() {
+            source.shared.retired.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 struct Voice {
@@ -311,8 +352,8 @@ impl Voice {
     }
 
     fn apply_gain(&self, g: f32) {
-        if let Some(l) = &self.loaded {
-            l.shared.set_gain(g);
+        if let Some(source) = self.loaded.as_ref().and_then(|l| l.source.as_ref()) {
+            source.shared.set_gain(g);
         }
     }
 
@@ -322,9 +363,16 @@ impl Voice {
         self.apply_gain(v);
     }
 
+    fn silence(&mut self) {
+        self.playing = false;
+        if let Some(source) = self.loaded.as_ref().and_then(|l| l.source.as_ref()) {
+            source.shared.paused.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn retire(&mut self) {
-        if let Some(l) = self.loaded.take() {
-            l.shared.retired.store(true, Ordering::Relaxed);
+        if let Some(mut l) = self.loaded.take() {
+            l.drop_source();
         }
         self.playing = false;
     }
@@ -345,10 +393,36 @@ fn contain<T>(f: impl FnOnce() -> Result<T, AudioError>) -> Result<T, AudioError
         .unwrap_or_else(|_| Err(AudioError::Decode("decoder panicked".into())))
 }
 
+/// The decoder of a file, `start` seconds in. For a long MP3 that takes a while: its frames are
+/// counted one by one.
+fn decoder_at(path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
+    contain(|| {
+        let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
+        let len = file
+            .metadata()
+            .map_err(|e| AudioError::Decode(e.to_string()))?
+            .len();
+        let mut builder = rodio::Decoder::builder()
+            .with_data(BufReader::new(file))
+            .with_byte_len(len);
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            builder = builder.with_hint(ext);
+        }
+        let mut decoder = builder
+            .build()
+            .map_err(|e| AudioError::Decode(e.to_string()))?;
+        if start >= START_EPS {
+            Source::try_seek(&mut decoder, Duration::from_secs_f64(start))
+                .map_err(|e| AudioError::Seek(e.to_string()))?;
+        }
+        Ok(Box::new(decoder) as BoxedDecoder)
+    })
+}
+
 /// Seeks closer to the end than this are clamped (decoders reject the exact end).
 const END_MARGIN: f64 = 0.01;
-/// Targets this close to the start are served by reopening the file: a
-/// zero-offset seek is not reliable in the underlying decoder.
+/// Closer to the start than this there is nothing to seek to: a zero-offset seek is not reliable
+/// in the underlying decoder.
 const START_EPS: f64 = 0.001;
 
 struct Control {
@@ -358,7 +432,6 @@ struct Control {
     equalizer: Arc<Equalizer>,
     tx: Sender<Command>,
     events: Sender<Event>,
-    seek_timeout: Duration,
     voices: HashMap<VoiceId, Voice>,
     next_serial: u64,
     last_position_event: Instant,
@@ -367,12 +440,7 @@ struct Control {
 }
 
 impl Control {
-    fn new(
-        open: OpenOutput,
-        tx: Sender<Command>,
-        events: Sender<Event>,
-        seek_timeout: Duration,
-    ) -> Self {
+    fn new(open: OpenOutput, tx: Sender<Command>, events: Sender<Event>) -> Self {
         let equalizer = Arc::new(Equalizer::new(open.rate));
         let (voices_mixer, mix) = mixer(open.channels, open.rate);
         // Without a never-ending source the mix is over when no song is loaded.
@@ -384,7 +452,6 @@ impl Control {
             voices_mixer,
             tx,
             events,
-            seek_timeout,
             voices: HashMap::new(),
             next_serial: 0,
             last_position_event: Instant::now(),
@@ -450,7 +517,7 @@ impl Control {
                 if v.playing {
                     self.emit(Event::Position {
                         voice: id.clone(),
-                        secs: position_of(v),
+                        secs: v.loaded.as_ref().map_or(0.0, Loaded::place),
                     });
                 }
             }
@@ -463,7 +530,8 @@ impl Control {
             return;
         };
         let Some(l) = v.loaded.as_mut() else { return };
-        if l.ended {
+        // On its way to another place it does not end here.
+        if l.ended || l.next.is_some() {
             return;
         }
         l.ended = true;
@@ -494,25 +562,16 @@ impl Control {
                 }
                 // A pause that races the natural end counts as the end: End
                 // fires once and the voice is finished, not paused.
-                if v.loaded
-                    .as_ref()
-                    .is_some_and(|l| l.shared.exhausted.load(Ordering::Acquire))
-                {
+                if v.loaded.as_ref().is_some_and(Loaded::is_over) {
                     self.finish(&id);
                     return;
                 }
-                v.playing = false;
-                if let Some(l) = &v.loaded {
-                    l.shared.paused.store(true, Ordering::Relaxed);
-                }
+                v.silence();
                 self.emit(Event::Pause { voice: id });
             }
             Command::Stop(id) => {
                 if let Some(v) = self.voices.get_mut(&id) {
-                    v.playing = false;
-                    if let Some(l) = &v.loaded {
-                        l.shared.paused.store(true, Ordering::Relaxed);
-                    }
+                    v.silence();
                     self.seek(&id, 0.0);
                 }
             }
@@ -550,22 +609,19 @@ impl Control {
                 let st = match self.voices.get(&id) {
                     None => VoiceState::UNKNOWN,
                     Some(v) => VoiceState {
-                        position: position_of(v),
+                        position: v.loaded.as_ref().map_or(0.0, Loaded::place),
                         volume: v.current_volume(now),
                         duration: v.loaded.as_ref().map_or(0.0, |l| l.info.duration_secs),
                         playing: v.playing,
                         loaded: v.loaded.is_some(),
+                        ready: v.loaded.as_ref().is_some_and(|l| l.next.is_none()),
                     },
                 };
                 let _ = reply.send(st);
             }
+            Command::Ready { id, serial, decoder } => self.ready(&id, serial, decoder),
             Command::Ended { id, serial } => {
-                if self
-                    .voices
-                    .get(&id)
-                    .and_then(|v| v.loaded.as_ref())
-                    .is_some_and(|l| l.serial == serial)
-                {
+                if self.sounds(&id, serial) {
                     self.finish(&id);
                 }
             }
@@ -574,24 +630,20 @@ impl Control {
                 serial,
                 message,
             } => {
-                let Some(v) = self.voices.get_mut(&id) else {
+                if !self.sounds(&id, serial) {
                     return;
-                };
-                let Some(l) = v.loaded.as_mut().filter(|l| l.serial == serial) else {
-                    return;
-                };
-                l.ended = true;
-                v.playing = false;
-                self.play_error(&id, message);
+                }
+                match self.voices.get_mut(&id).and_then(|v| v.loaded.as_mut()) {
+                    // The next source is on its way.
+                    Some(l) if l.next.is_some() => l.drop_source(),
+                    _ => self.fail(&id, message),
+                }
             }
             Command::OutputFailed(message) => {
                 let mut failed = Vec::new();
                 for (id, v) in &mut self.voices {
                     if v.playing {
-                        v.playing = false;
-                        if let Some(l) = &v.loaded {
-                            l.shared.paused.store(true, Ordering::Relaxed);
-                        }
+                        v.silence();
                         failed.push(id.clone());
                     }
                 }
@@ -604,53 +656,90 @@ impl Control {
         }
     }
 
-    /// Open the file and put a source into the mixer, paused unless `sounding`.
-    fn start_source(
-        &mut self,
-        id: &str,
-        path: &Path,
-        info: TrackInfo,
-        gain: f32,
-        start: f64,
-        paused: bool,
-    ) -> Result<Loaded, AudioError> {
-        let dec: BoxedDecoder = contain(|| {
-            let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
-            let len = file
-                .metadata()
-                .map_err(|e| AudioError::Decode(e.to_string()))?
-                .len();
-            let mut builder = rodio::Decoder::builder()
-                .with_data(BufReader::new(file))
-                .with_byte_len(len);
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                builder = builder.with_hint(ext);
-            }
-            let dec = builder
-                .build()
-                .map_err(|e| AudioError::Decode(e.to_string()))?;
-            Ok(Box::new(dec) as BoxedDecoder)
-        })?;
-        let shared = Arc::new(Shared::new(gain, paused, info.channels, info.sample_rate));
-        if start > 0.0 {
-            shared.post_seek(SeekRequest {
-                to: Duration::from_secs_f64(start),
-                ack: None,
-            });
-            shared.set_position_secs(start);
+    /// Whether the voice's sound comes from this source.
+    fn sounds(&self, id: &str, serial: u64) -> bool {
+        self.voices
+            .get(id)
+            .and_then(|v| v.loaded.as_ref()?.source.as_ref())
+            .is_some_and(|s| s.serial == serial)
+    }
+
+    /// Makes a decoder ready at `to`, on a thread of its own: neither the sound nor the other
+    /// voices wait for it.
+    fn prepare(&mut self, id: &str, to: f64) {
+        let Some(l) = self.voices.get_mut(id).and_then(|v| v.loaded.as_mut()) else {
+            return;
+        };
+        l.ended = false;
+        if let Some(next) = &mut l.next {
+            next.to = to;
+            next.again = true;
+            return;
         }
         self.next_serial += 1;
         let serial = self.next_serial;
-        let voice = VoiceSource::new(dec, shared.clone(), serial, id.into(), self.tx.clone());
+        l.next = Some(Next { serial, to, again: false });
+        let (path, voice, tx) = (l.path.clone(), id.to_string(), self.tx.clone());
+        let started = thread::Builder::new().name("aurora-audio-seek".into()).spawn(move || {
+            let decoder = decoder_at(&path, to);
+            let _ = tx.send(Command::Ready { id: voice, serial, decoder });
+        });
+        if let Err(e) = started {
+            l.next = None;
+            self.fail(id, e.to_string());
+        }
+    }
+
+    fn ready(&mut self, id: &str, serial: u64, decoder: Result<BoxedDecoder, AudioError>) {
+        let Some(l) = self.voices.get_mut(id).and_then(|v| v.loaded.as_mut()) else {
+            return;
+        };
+        let Some(next) = l.next.take_if(|next| next.serial == serial) else {
+            return;
+        };
+        if next.again {
+            self.prepare(id, next.to);
+            return;
+        }
+        match decoder {
+            Ok(decoder) => self.attach(id, decoder, next.to),
+            Err(e) => {
+                l.drop_source();
+                l.at = next.to;
+                self.fail(id, e.to_string());
+            }
+        }
+    }
+
+    /// Puts the decoder into the mixer as the voice's source, in place of the one before.
+    fn attach(&mut self, id: &str, decoder: BoxedDecoder, at: f64) {
+        let Some(v) = self.voices.get_mut(id) else {
+            return;
+        };
+        let (gain, paused) = (v.current_volume(Instant::now()), !v.playing);
+        let Some(l) = &mut v.loaded else { return };
+        l.drop_source();
+        l.at = at;
+        self.next_serial += 1;
+        let serial = self.next_serial;
+        let shared = Arc::new(Shared::new(gain, paused, l.info.channels, l.info.sample_rate));
+        shared.set_position_secs(at);
+        l.source = Some(Playing { shared: shared.clone(), serial });
+        let voice = VoiceSource::new(decoder, shared, serial, id.into(), self.tx.clone());
         let voice = Resampled::new(voice, self.open.rate);
         self.voices_mixer.add(Equalized::new(voice, self.equalizer.clone()));
-        Ok(Loaded {
-            path: path.into(),
-            info,
-            shared,
-            serial,
-            ended: false,
-        })
+    }
+
+    /// The voice cannot go on; it keeps its place.
+    fn fail(&mut self, id: &str, message: String) {
+        if let Some(v) = self.voices.get_mut(id) {
+            v.silence();
+            if let Some(l) = &mut v.loaded {
+                l.at = l.place();
+                l.drop_source();
+            }
+        }
+        self.play_error(id, message);
     }
 
     fn load(&mut self, id: &str, path: &Path) -> Result<f64, AudioError> {
@@ -671,14 +760,22 @@ impl Control {
         });
         let result = validate_audio_path(path).and_then(|p| {
             let info = contain(|| probe_file(&p))?;
-            let gain = self.voices[id].current_volume(Instant::now());
-            self.start_source(id, &p, info, gain, 0.0, true)
+            let decoder = decoder_at(&p, 0.0)?;
+            Ok((p, info, decoder))
         });
         let voice = self.voices.get_mut(id).expect("voice exists");
         match result {
-            Ok(l) => {
-                let d = l.info.duration_secs;
-                voice.loaded = Some(l);
+            Ok((path, info, decoder)) => {
+                let d = info.duration_secs;
+                voice.loaded = Some(Loaded {
+                    path,
+                    info,
+                    source: None,
+                    next: None,
+                    at: 0.0,
+                    ended: false,
+                });
+                self.attach(id, decoder, 0.0);
                 self.emit(Event::Load {
                     voice: id.into(),
                     duration: d,
@@ -702,8 +799,7 @@ impl Control {
 
     fn play(&mut self, id: &str) {
         let Some(v) = self.voices.get(id) else { return };
-        let Some(l) = &v.loaded else { return };
-        if v.playing {
+        if v.loaded.is_none() || v.playing {
             return;
         }
         if let Some(why) = &self.dead {
@@ -711,16 +807,19 @@ impl Control {
             self.play_error(id, msg);
             return;
         }
-        if (l.ended || l.shared.exhausted.load(Ordering::Acquire))
-            && let Err(e) = self.rebuild(id, 0.0)
-        {
-            self.play_error(id, e.to_string());
-            return;
-        }
         let v = self.voices.get_mut(id).expect("voice exists");
-        let l = v.loaded.as_ref().expect("loaded");
-        l.shared.paused.store(false, Ordering::Relaxed);
         v.playing = true;
+        let l = v.loaded.as_ref().expect("loaded");
+        let start = match (&l.next, &l.source) {
+            // It sounds once it is there, not from the old place before.
+            (Some(_), _) => None,
+            _ if l.is_over() => Some(0.0),
+            (None, Some(source)) => {
+                source.shared.paused.store(false, Ordering::Relaxed);
+                None
+            }
+            (None, None) => Some(l.at),
+        };
         if std::mem::take(&mut v.buffering) {
             self.emit(Event::Buffering {
                 voice: id.into(),
@@ -728,25 +827,8 @@ impl Control {
             });
         }
         self.emit(Event::Play { voice: id.into() });
-    }
-
-    /// Replace the source with a fresh one at `start`, paused unless the voice is playing.
-    fn rebuild(&mut self, id: &str, start: f64) -> Result<(), AudioError> {
-        let v = self.voices.get_mut(id).expect("voice exists");
-        let old = v.loaded.take().expect("loaded");
-        old.shared.retired.store(true, Ordering::Relaxed);
-        let gain = v.current_volume(Instant::now());
-        let paused = !v.playing;
-        let (path, info) = (old.path, old.info);
-        match self.start_source(id, &path, info, gain, start, paused) {
-            Ok(l) => {
-                self.voices.get_mut(id).expect("voice exists").loaded = Some(l);
-                Ok(())
-            }
-            Err(e) => {
-                self.voices.get_mut(id).expect("voice exists").playing = false;
-                Err(e)
-            }
+        if let Some(start) = start {
+            self.prepare(id, start);
         }
     }
 
@@ -758,53 +840,7 @@ impl Control {
         } else {
             0.0
         };
-        if target < START_EPS || l.ended || l.shared.exhausted.load(Ordering::Acquire) {
-            if let Err(e) = self.rebuild(id, target) {
-                self.play_error(id, e.to_string());
-            }
-            return;
-        }
-        let shared = l.shared.clone();
-        let (ack, answer) = bounded(1);
-        shared.post_seek(SeekRequest {
-            to: Duration::from_secs_f64(target),
-            ack: Some(ack),
-        });
-        let deadline = Instant::now() + self.seek_timeout;
-        let err = loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match answer.recv_timeout(left.min(TICK)) {
-                Ok(Ok(())) => return,
-                Ok(Err(e)) => break e,
-                Err(_) => {
-                    if shared.exhausted.load(Ordering::Acquire) {
-                        // The source ended just before the seek landed: restart it at the target.
-                        shared.withdraw_seek();
-                        if let Err(e) = self.rebuild(id, target) {
-                            self.play_error(id, e.to_string());
-                        }
-                        return;
-                    }
-                    if left.is_zero() {
-                        // Withdraw so a stalled output does not seek later.
-                        shared.withdraw_seek();
-                        if let Ok(Ok(())) = answer.try_recv() {
-                            return;
-                        }
-                        break "seek timed out".to_string();
-                    }
-                }
-            }
-        };
-        self.play_error(id, format!("seek failed: {err}"));
-    }
-}
-
-fn position_of(v: &Voice) -> f64 {
-    match &v.loaded {
-        None => 0.0,
-        Some(l) if l.ended => l.info.duration_secs,
-        Some(l) => l.shared.position_secs().min(l.info.duration_secs),
+        self.prepare(id, target);
     }
 }
 

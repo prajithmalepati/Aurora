@@ -464,24 +464,68 @@ fn seek_lands_where_decoding_resumes() {
 }
 
 #[test]
-fn seek_against_a_stalled_output_times_out_with_an_event() {
-    let out = NullOutput::new(0.0); // never pulls: nobody can perform the seek
-    let (engine, rx) =
-        Engine::with_seek_timeout(Box::new(out), Duration::from_millis(150)).unwrap();
+fn a_seek_waits_for_nobody() {
+    let out = NullOutput::new(0.0); // a device that fetches nothing
+    let (engine, rx) = Engine::new(Box::new(out)).unwrap();
     engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    engine.play("a");
     let t0 = Instant::now();
     engine.seek("a", 1.0);
-    let _ = engine.position("a"); // control thread is responsive again
-    assert!(
-        t0.elapsed() < Duration::from_secs(2),
-        "control thread must not hang"
-    );
-    let err = rx
-        .try_iter()
-        .find(|e| matches!(e, Event::PlayError { .. }))
-        .expect("PlayError event for the timed-out seek");
-    assert!(matches!(err, Event::PlayError { voice, .. } if voice == "a"));
-    assert_eq!(engine.position("a"), 0.0, "stale seek withdrawn");
+    assert_eq!(engine.position("a"), 1.0, "at once where it was told to go");
+    assert!(t0.elapsed() < Duration::from_millis(500), "the control thread went on");
+    settle(&engine, "a");
+    assert_eq!(engine.position("a"), 1.0);
+    assert!(engine.is_playing("a"));
+    assert!(!rx.try_iter().any(|e| matches!(e, Event::PlayError { .. })));
+}
+
+/// Until the voice stands where it was told to.
+fn settle(engine: &Engine, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !engine.state(id).ready {
+        assert!(Instant::now() < deadline, "still on its way");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Three hours of silence: a frame of 32 kbit/s, again and again.
+fn write_long_mp3(path: &std::path::Path) {
+    const FRAME: usize = 104;
+    const FRAMES: usize = 3 * 3600 * 44_100 / 1152;
+    let mut frame = [0u8; FRAME];
+    frame[..4].copy_from_slice(&[0xFF, 0xFB, 0x10, 0xC4]);
+    std::fs::write(path, frame.repeat(FRAMES)).unwrap();
+}
+
+#[test]
+fn a_long_seek_neither_stops_the_sound_nor_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = dir.path().join("mix.mp3");
+    write_long_mp3(&mix);
+    let h = harness(REAL);
+    let length = h.engine.load("mix", &mix).unwrap();
+    assert!((length - 10_800.0).abs() < 60.0, "{length}");
+    h.engine.load("tone", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("mix");
+    h.engine.play("tone");
+    std::thread::sleep(Duration::from_millis(100));
+
+    h.meter.reset();
+    let start = Instant::now();
+    h.engine.seek("mix", 10_000.0);
+    assert!(h.engine.position("mix") >= 10_000.0);
+    assert!(start.elapsed() < Duration::from_millis(500), "the control thread went on");
+    // the tone lasts three seconds, the way there may take longer
+    while !h.engine.state("mix").ready && start.elapsed() < Duration::from_millis(2_500) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let took = start.elapsed().as_secs_f64();
+    let heard = h.meter.active_seconds();
+    assert!(heard > took * 0.5 - 0.05, "{heard} s of sound in the {took} s of the seek");
+    settle(&h.engine, "mix");
+    assert!(h.engine.is_playing("mix"));
+    assert!((10_000.0..10_010.0).contains(&h.engine.position("mix")));
+    assert!(!h.collect(0.05).iter().any(|e| matches!(e, Event::PlayError { .. })));
 }
 
 // ------------------------------------------------------- multiple voices
@@ -805,20 +849,10 @@ fn position_and_seek_follow_the_file_above_48_khz() {
         pull(&mut out, 0.25);
         near(engine.position("a"), 0.25);
 
-        // a seek is done by the pulling side, and the engine answers once it is done
         engine.pause("a");
         engine.seek("a", 0.6);
-        let done = std::sync::atomic::AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !done.load(std::sync::atomic::Ordering::Relaxed) {
-                    pull(&mut out, 0.001);
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-            });
-            near(engine.position("a"), 0.6);
-            done.store(true, std::sync::atomic::Ordering::Relaxed);
-        });
+        near(engine.position("a"), 0.6);
+        settle(&engine, "a");
         engine.play("a");
         assert!(engine.is_playing("a"));
         pull(&mut out, 0.2);
