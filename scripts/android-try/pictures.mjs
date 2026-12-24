@@ -50,6 +50,8 @@ const clear = () =>
     return { shape: document.documentElement.dataset.phone, width: innerWidth, height: innerHeight, top: s.getPropertyValue("--safe-top"), right: s.getPropertyValue("--safe-right"), bottom: s.getPropertyValue("--safe-bottom"), left: s.getPropertyValue("--safe-left"), keyboard: document.documentElement.hasAttribute("data-keyboard"), field: f && [Math.round(f.top), Math.round(f.bottom)] }`)
 async function keyboard(name) {
   await finger(".view-search input")
+  // the page hears of the keyboard a moment after the system has made it lower
+  await until("the page knows of the keyboard", `return document.documentElement.hasAttribute("data-keyboard")`, 10)
   const now = await clear()
   log(name, q(now))
   check(`${name}: the keyboard is open`, /mInputShown=true/.test(sh("dumpsys input_method")) && now.keyboard)
@@ -69,6 +71,9 @@ async function setUp() {
   await connect()
   await until("window", `return !!document.querySelector(".first-sleeve")`)
   await sleep(4)
+  // from the first picture on as a phone with a graphics chip draws it
+  await page(`localStorage.setItem("aurora-software-scene", "1"); location.reload(); return true`)
+  await sleep(12)
   log("first start", q(await clear()))
   await picture("01-first-start")
   await tap(".first-sleeve", "", 3)
@@ -83,7 +88,7 @@ async function setUp() {
   }
   for (const [i, s] of songs.slice(0, 7).entries()) await call(`/songs/${s.id}/played`, { started_at: Math.floor(Date.now() / 1000) - i * 7 * 3600, listened_ms: 200000 })
   // the window reads again what was made beside it, and draws its scene as a phone with a graphics chip does
-  await page(`localStorage.setItem("aurora-software-scene", "1"); location.reload(); return true`)
+  await page(`location.reload(); return true`)
   await sleep(20)
   log("3D scene:", await page(`return !document.querySelector(".night-gl[data-flat]")`))
 }
@@ -130,7 +135,8 @@ async function upright() {
   await tap(".tab", "Settings", 3)
   await tap("button", "Choose a folder", 4)
   await picture("14b-choose-a-folder")
-  if (!(await page(`return document.hasFocus()`))) await back()
+  // the dialog puts the keyboard up: its own button closes both
+  await tap("[role=dialog] button", "Cancel")
   await library("All Songs")
   await hold("Night on Bald Mountain")
   await tap('[role="menu"] [role="menuitem"]', "Play")

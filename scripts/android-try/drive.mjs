@@ -370,8 +370,11 @@ async function endPage(asleep) {
 }
 
 async function killed() {
+  socket.close()
   log("root:", adb("root"))
-  await sleep(3)
+  await sleep(5)
+  // the debugger's line went with it
+  await connect()
   await endPage(false)
   await endPage(true)
   // Back still works in the new activity
