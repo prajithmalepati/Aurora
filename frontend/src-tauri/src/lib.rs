@@ -168,8 +168,8 @@ fn spawn_backend(
 
 /// Validate that an HTTP response matches the Aurora health contract.
 ///
-/// The Rust server returns at minimum `{"status": "ok", "database": "connected"}`.
-/// A 2xx response with a different body (e.g. plain text, missing fields) is not
+/// Asked without the token, the server answers `{"status": "ok"}`.
+/// A 2xx response with a different body (e.g. plain text, no status) is not
 /// considered healthy — the server may still be starting up or misconfigured.
 fn is_valid_health_response(status: reqwest::StatusCode, body: &str) -> bool {
     if !status.is_success() {
@@ -180,7 +180,7 @@ fn is_valid_health_response(status: reqwest::StatusCode, body: &str) -> bool {
         Err(_) => return false,
     };
     v.get("status").and_then(|s| s.as_str()) == Some("ok")
-        && v.get("database").and_then(|d| d.as_str()) == Some("connected")
+        && v.get("database").is_none_or(|d| d == "connected")
 }
 
 /// Format an actionable diagnostic message for an alive-but-unhealthy sidecar.
@@ -614,9 +614,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_database_rejected() {
-        let body = r#"{"status":"ok","song_count":0}"#;
-        assert!(!is_valid_health_response(StatusCode::OK, body));
+    fn the_short_answer_without_a_token_is_accepted() {
+        assert!(is_valid_health_response(StatusCode::OK, r#"{"status":"ok"}"#));
     }
 
     #[test]

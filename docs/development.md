@@ -10,7 +10,7 @@
 | `frontend/` | The window: React, TypeScript, Vite, Tailwind CSS, WebGL |
 | `frontend/src-tauri` | The desktop app (Tauri 2). It starts the server on a free port on `127.0.0.1` with a random token and opens the window |
 
-Every `/api` request except `/api/health` must carry the token, as the `X-Aurora-Token` header or `?token=`.
+Every `/api` request must carry the token, as the `X-Aurora-Token` header or `?token=`. `/api/health` also answers without it, with `{"status":"ok"}` and nothing else.
 
 ## Run it
 

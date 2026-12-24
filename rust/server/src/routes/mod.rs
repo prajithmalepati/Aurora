@@ -35,8 +35,10 @@ pub use tags::{
     assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags,
 };
 
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -51,10 +53,16 @@ pub struct HealthResponse {
     pub data_dir: String,
 }
 
-/// GET /api/health — full health probe matching Python parity (7-key body).
+/// GET /api/health — without the app's token only that the server is up: any
+/// page in a browser can ask. With it, the full probe (7-key body).
 pub async fn health(
     State(state): State<Arc<crate::AppState>>,
-) -> Json<HealthResponse> {
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !crate::has_token(&state, &headers, &uri) {
+        return Json(serde_json::json!({"status": "ok"})).into_response();
+    }
     let conn = state.conn.lock().await;
     let song_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
@@ -82,4 +90,5 @@ pub async fn health(
         db_path,
         data_dir,
     })
+    .into_response()
 }
