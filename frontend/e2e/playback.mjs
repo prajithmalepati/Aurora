@@ -2586,7 +2586,11 @@ async function columnWidths({ page, lib }) {
   }
   const open = {
     "All Songs": () => side.getByRole("button", { name: "All Songs", exact: true }).click(),
-    "a playlist": () => side.getByText(name, { exact: true }).click(),
+    "a playlist": async () => {
+      await side.getByText(name, { exact: true }).click()
+      // the library's table has a Tags line too, and may still be up
+      await grip("Artist").waitFor({ state: "detached" })
+    },
   }
 
   try {
