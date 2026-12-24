@@ -6,23 +6,28 @@ use std::f64::consts::TAU;
 use std::io::Write;
 use std::num::NonZero;
 use std::path::Path;
+use std::time::Duration;
 
 /// An output the test pulls by hand.
 struct Hand(crossbeam_channel::Sender<MixerSource>, u32);
 
 impl Output for Hand {
-    fn open(self: Box<Self>, _: ErrorSink) -> Result<OpenOutput, AudioError> {
+    fn default_device(&self) -> Option<String> {
+        Some("hand".into())
+    }
+
+    fn open(&self, _: ErrorSink) -> Result<OpenOutput, AudioError> {
         let (two, rate) = (NonZero::new(2).unwrap(), NonZero::new(self.1).unwrap());
         let (mixer, source) = mixer(two, rate);
         mixer.add(rodio::source::Zero::new(two, rate));
         self.0.send(source).unwrap();
-        Ok(OpenOutput::new(mixer, two, rate, "hand", Box::new(())))
+        Ok(OpenOutput::new(mixer, two, rate, "hand", "hand".into(), Box::new(())))
     }
 }
 
 fn hand(rate: u32) -> (Engine, MixerSource) {
     let (tx, out) = crossbeam_channel::bounded(1);
-    let (engine, _) = Engine::new(Box::new(Hand(tx, rate))).unwrap();
+    let (engine, _) = Engine::with_patience(Box::new(Hand(tx, rate)), Duration::MAX).unwrap();
     (engine, out.recv().unwrap())
 }
 

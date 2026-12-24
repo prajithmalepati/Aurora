@@ -45,6 +45,19 @@ describe("the equalizer of the native engine", () => {
     expect(told()).toEqual([bass])
   })
 
+  it("is told again with the next song when the call failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { settings, load } = await setup()
+    settings.setState({ audioEngine: "native" })
+    await load()
+    invoke.mockRejectedValueOnce("no")
+    settings.setState({ equalizer: { on: true, gains: bass } })
+    await flush()
+    await load()
+    await load()
+    expect(told()).toEqual([bass, bass])
+  })
+
   it("sends only the newest value while a call is on its way", async () => {
     const { settings, load } = await setup()
     settings.setState({ audioEngine: "native" })
