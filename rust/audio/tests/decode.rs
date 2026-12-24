@@ -126,3 +126,30 @@ fn m4a_duration_uses_the_track_timescale_not_the_sample_rate() {
         info.duration_secs
     );
 }
+/// Above 65 535 Hz the MP4 sample entry cannot hold the rate; the decoder's own header does.
+#[test]
+fn m4a_alac_above_48_khz() {
+    for (name, rate) in [("tone_alac_88k.m4a", 88_200), ("tone_alac_96k.m4a", 96_000)] {
+        check(name, rate, None);
+    }
+}
+/// The rate the decoder goes by is held to the same limits as the one in the container.
+#[test]
+fn alac_with_an_unbelievable_rate_in_its_own_header_is_refused() {
+    let mut bytes = std::fs::read(fixture("tone_alac_88k.m4a")).unwrap();
+    // the second "alac" is the decoder's header; the rate is its last field
+    let header = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, w)| w == b"alac")
+        .nth(1)
+        .unwrap()
+        .0;
+    let rate = header + 8 + 20;
+    assert_eq!(bytes[rate..rate + 4], 88_200u32.to_be_bytes());
+    bytes[rate..rate + 4].copy_from_slice(&1u32.to_be_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("one_hertz.m4a");
+    std::fs::write(&path, bytes).unwrap();
+    assert!(probe_file(&path).is_err());
+}
