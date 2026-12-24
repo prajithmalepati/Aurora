@@ -26,6 +26,8 @@ interface ViewHeaderProps {
   playLabel?: string
   shuffleLabel?: string
   disabled?: boolean
+  /** Play or Shuffle was pressed and the songs are still on their way. */
+  busy?: boolean
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
@@ -64,7 +66,7 @@ export function ViewHeader({ shelf, pending, title, count, above, lead, ...contr
   )
 }
 
-function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, actions, menu, search, className }: ViewHeaderProps & { className: string }) {
+function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, busy, actions, menu, search, className }: ViewHeaderProps & { className: string }) {
   return (
     <div className={className}>
       {search && (
@@ -79,13 +81,13 @@ function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, action
         </label>
       )}
       {onPlay && (
-        <button onClick={onPlay} disabled={disabled} aria-label={playLabel} className="btn-go">
+        <button onClick={onPlay} disabled={disabled || busy} aria-busy={busy || undefined} aria-label={playLabel} className="btn-go">
           <Play className="h-4 w-4" fill="currentColor" aria-hidden="true" />
           <span className="head-word">Play</span>
         </button>
       )}
       {onShuffle && (
-        <button onClick={onShuffle} disabled={disabled} aria-label={shuffleLabel} className="btn-sec">
+        <button onClick={onShuffle} disabled={disabled || busy} aria-busy={busy || undefined} aria-label={shuffleLabel} className="btn-sec">
           <Shuffle className="h-4 w-4" aria-hidden="true" />
           <span className="head-word">Shuffle</span>
         </button>
