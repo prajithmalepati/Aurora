@@ -442,6 +442,10 @@ impl Work {
         let Some(limit) = limit(&self.keeper.db_path) else {
             return jobs.iter().position(|j| self.may_start(j)).map(|at| (at, None));
         };
+        // how much it will take is not known, so nothing can be promised to another
+        if self.going.values().any(|g| g.takes.is_none()) {
+            return None;
+        }
         let mut full = false;
         for (at, job) in jobs.iter().enumerate().filter(|(_, j)| self.may_start(j)) {
             if full && self.keeper.folder.find(&part_of(job.song.id)).is_none() {
@@ -464,7 +468,7 @@ impl Work {
     }
 
     /// What the limit leaves for `job`: everything in the folder counts but its own part and older copy. A song on its
-    /// way counts whole, or with what is there of it when that is more or its size is not known.
+    /// way counts whole, or with what is there of it when that is more.
     fn room(&self, limit: u64, job: &Job) -> std::io::Result<u64> {
         let mut but = vec![part_of(job.song.id), note_of(job.song.id)];
         but.extend(self.going.keys().map(|id| part_of(*id)));

@@ -52,6 +52,9 @@ pub struct Wanted {
     pub songs: Vec<Song>,
 }
 
+/// An album by the name and artist the wall gives it.
+pub type AlbumKey = (String, String);
+
 const FACTS: &str = "s.id, s.source, s.external_id, s.file_size, s.file_mtime, s.file_format, s.bitrate, \
      s.missing_since IS NOT NULL";
 const SERVED: &str = "s.source LIKE 'server:%' AND s.external_id IS NOT NULL";
@@ -172,8 +175,8 @@ fn renamed(
     conn: &Connection,
     list_id: i64,
     had: &[i64],
-    albums: &HashMap<(String, String), Vec<i64>>,
-) -> Result<Option<(String, String)>> {
+    albums: &HashMap<AlbumKey, Vec<i64>>,
+) -> Result<Option<AlbumKey>> {
     let mut now = albums.iter().filter(|(_, songs)| songs.iter().any(|id| had.contains(id))).map(|(key, _)| key);
     let (Some(key), None) = (now.next(), now.next()) else {
         if served(conn, had)?.is_empty() {
@@ -191,7 +194,7 @@ fn renamed(
 }
 
 /// The playlists and albums that have songs of a server.
-pub fn offer(conn: &Connection) -> Result<(Vec<i64>, Vec<(String, String)>)> {
+pub fn offer(conn: &Connection) -> Result<(Vec<i64>, Vec<AlbumKey>)> {
     let mut stmt = conn.prepare(&format!(
         "SELECT DISTINCT p.playlist_id FROM playlist_songs p JOIN songs s ON s.id = p.song_id \
          WHERE {SERVED} ORDER BY p.playlist_id"

@@ -537,6 +537,19 @@ async fn parts_that_wait_count_toward_the_limit() {
 }
 
 #[tokio::test]
+async fn under_a_limit_a_song_of_unknown_size_comes_alone() {
+    for (gb, at_once) in [(json!(5), 1), (Value::Null, 2)] {
+        let k = cloud(2).await;
+        assert_eq!(k.ask("PUT", "/api/kept/limit", json!({"gb": gb})).await.status, StatusCode::OK);
+        k.sql("UPDATE songs SET file_size = NULL WHERE id = 1").await;
+        k.server.set(|d| d.slow = true);
+        k.keep().await;
+        k.until_kept(2).await;
+        assert_eq!(k.server.does.lock().unwrap().most, at_once, "limit {gb}");
+    }
+}
+
+#[tokio::test]
 async fn parts_no_kept_list_needs_are_removed() {
     let k = cloud(2).await;
     k.sql("DELETE FROM playlist_songs WHERE song_id = 2").await;
