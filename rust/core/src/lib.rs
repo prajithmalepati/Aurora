@@ -2,6 +2,7 @@ pub mod addons;
 pub mod db;
 pub mod filter;
 pub mod lyrics;
+pub mod m3u;
 pub mod models;
 pub mod paths;
 pub mod scanner;

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::db::queries::{ImportSong, PlaylistError};
+use aurora_core::m3u::{self, Error};
 use crate::AppState;
 use super::envelope;
 
@@ -639,6 +640,77 @@ pub struct ExportParams {
 
 // ── Import ────────────────────────────────────────────────────────────
 
+/// What a playlist file says, of either sort.
+#[derive(Default)]
+struct ListFile {
+    name: String,
+    color: Option<String>,
+    emoji: Option<String>,
+    crossfade_enabled: Option<i64>,
+    crossfade_duration_s: Option<i64>,
+    crossfade_curve: Option<String>,
+    songs: Vec<ImportSong>,
+}
+
+const UNNAMED: &str = "Imported Playlist";
+
+fn refused(status: StatusCode, detail: &str) -> Response {
+    (status, Json(serde_json::json!({ "detail": detail }))).into_response()
+}
+
+fn from_m3u(data: &[u8], filename: &str) -> Result<ListFile, String> {
+    let list = m3u::read(data).map_err(|e| e.to_string())?;
+    if list.entries.is_empty() {
+        return Err("This playlist has no songs.".to_string());
+    }
+    let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem).trim();
+    let name = list.name.unwrap_or_else(|| if stem.is_empty() { UNNAMED } else { stem }.to_string());
+    let songs = list
+        .entries
+        .into_iter()
+        .map(|e| ImportSong {
+            file_path: Some(e.path),
+            title: e.title,
+            artist: e.artist,
+            album: None,
+            duration: e.duration,
+        })
+        .collect();
+    Ok(ListFile { name, songs, ..Default::default() })
+}
+
+fn from_json(data: &[u8]) -> Result<ListFile, String> {
+    let parsed: Value = serde_json::from_slice(data).map_err(|_| "Invalid JSON file".to_string())?;
+    let Some(songs) = parsed.get("songs").and_then(Value::as_array) else {
+        return Err(Error::NotAPlaylist.to_string());
+    };
+    let playlist = parsed.get("playlist").unwrap_or(&Value::Null);
+    let word = |key: &str| playlist.get(key).and_then(Value::as_str).map(str::to_string);
+    let number = |key: &str| playlist.get(key).and_then(Value::as_i64);
+    let songs = songs
+        .iter()
+        .map(|s| {
+            let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            ImportSong {
+                file_path: text("file_path"),
+                title: text("title").unwrap_or_default(),
+                artist: text("artist").unwrap_or_default(),
+                album: text("album"),
+                duration: s.get("duration").and_then(Value::as_f64),
+            }
+        })
+        .collect();
+    Ok(ListFile {
+        name: word("name").unwrap_or_else(|| UNNAMED.to_string()),
+        color: word("color"),
+        emoji: word("emoji"),
+        crossfade_enabled: number("crossfade_enabled"),
+        crossfade_duration_s: number("crossfade_duration_s"),
+        crossfade_curve: word("crossfade_curve").filter(|c| is_curve(c)),
+        songs,
+    })
+}
+
 /// POST /api/playlists/import — import a playlist from JSON/M3U file.
 pub async fn import_playlist(
     State(state): State<Arc<AppState>>,
@@ -652,7 +724,10 @@ pub async fn import_playlist(
         match field.name() {
             Some("file") => {
                 filename = field.file_name().unwrap_or("").to_string();
-                file_data = Some(field.bytes().await.unwrap_or_default().to_vec());
+                match field.bytes().await {
+                    Ok(bytes) => file_data = Some(bytes.to_vec()),
+                    Err(e) => return refused(e.status(), "This playlist is too large to read."),
+                }
             }
             Some("playlist_name") => {
                 playlist_name = Some(String::from_utf8_lossy(&field.bytes().await.unwrap_or_default()).to_string());
@@ -661,60 +736,27 @@ pub async fn import_playlist(
         }
     }
 
-    let data = match file_data {
-        Some(d) => d,
-        None => {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Invalid JSON file"}))).into_response();
-        }
+    let data = file_data.unwrap_or_default();
+    let ending = filename.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let start = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data).trim_ascii_start();
+    let read = if ending == "m3u" || ending == "m3u8" || start.starts_with(b"#EXTM3U") {
+        from_m3u(&data, &filename)
+    } else if ending == "json" || start.starts_with(b"{") {
+        from_json(start)
+    } else {
+        Err(Error::NotAPlaylist.to_string())
     };
-
-    // Determine if JSON
-    let is_json = filename.ends_with(".json") || data.trim_ascii_start().starts_with(b"{");
-    if !is_json {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Invalid JSON file"}))).into_response();
-    }
-
-    let parsed: Value = match serde_json::from_slice(&data) {
-        Ok(v) => v,
-        Err(_) => {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Invalid JSON file"}))).into_response();
-        }
+    let list = match read {
+        Ok(list) => list,
+        Err(detail) => return refused(StatusCode::BAD_REQUEST, &detail),
     };
-
-    let pl_data = parsed.get("playlist").cloned().unwrap_or(Value::Null);
-    let name = playlist_name.unwrap_or_else(|| {
-        pl_data.get("name").and_then(|v| v.as_str()).unwrap_or("Imported Playlist").to_string()
-    });
-    let color = pl_data.get("color").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let emoji = pl_data.get("emoji").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let crossfade_enabled = pl_data.get("crossfade_enabled").and_then(|v| v.as_i64());
-    let crossfade_duration_s = pl_data.get("crossfade_duration_s").and_then(|v| v.as_i64());
-    let crossfade_curve = pl_data.get("crossfade_curve").and_then(|v| v.as_str()).filter(|c| is_curve(c));
-
-    let songs = match parsed.get("songs").and_then(|v| v.as_array()) {
-        Some(arr) => arr,
-        None => {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Invalid JSON file"}))).into_response();
-        }
-    };
-
-    let wanted: Vec<ImportSong> = songs.iter()
-        .map(|s| {
-            let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-            ImportSong {
-                file_path: text("file_path"),
-                title: text("title").unwrap_or_default(),
-                artist: text("artist").unwrap_or_default(),
-                album: text("album"),
-                duration: s.get("duration").and_then(Value::as_f64),
-            }
-        })
-        .collect();
+    let name = playlist_name.unwrap_or(list.name);
+    let wanted = list.songs;
 
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::import_playlist(
-        &conn, &name, color.as_deref(), emoji.as_deref(),
-        crossfade_enabled, crossfade_duration_s, crossfade_curve, &wanted,
+        &conn, &name, list.color.as_deref(), list.emoji.as_deref(),
+        list.crossfade_enabled, list.crossfade_duration_s, list.crossfade_curve.as_deref(), &wanted,
     ) {
         Ok((playlist_id, final_name, matched_count, unmatched_paths)) => {
             envelope::ok(serde_json::json!({

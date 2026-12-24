@@ -1472,28 +1472,11 @@ pub fn import_playlist(
     crossfade_curve: Option<&str>,
     songs: &[ImportSong],
 ) -> Result<(i64, String, usize, Vec<String>)> {
-    // Build path → song_id lookup
-    let mut stmt = conn.prepare(
-        "SELECT id, file_path FROM songs WHERE file_path IS NOT NULL AND file_path != ''",
-    )?;
-    let db_rows: Vec<(i64, String)> = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-
-    let mut path_to_id: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    for (id, fp) in &db_rows {
-        let norm = fp.replace('\\', "/").trim().to_string();
-        if !norm.is_empty() {
-            path_to_id.insert(norm, *id);
-        }
-    }
-
+    let library = super::tag_io::Library::read(conn)?;
+    let finder = super::path_finder::PathFinder::new(conn, &library)?;
     let mut matched_ids = Vec::new();
     let mut unmatched_paths = Vec::new();
 
-    let library = super::tag_io::Library::read(conn)?;
     for song in songs {
         let Some(fp) = &song.file_path else {
             if song.title.is_empty() {
@@ -1506,30 +1489,9 @@ pub fn import_playlist(
             }
             continue;
         };
-        let norm = fp.replace('\\', "/").trim().to_string();
-        if let Some(&id) = path_to_id.get(&norm) {
-            matched_ids.push(id);
-        } else {
-            // Try matching by filename only
-            let filename = std::path::Path::new(&norm)
-                .file_name()
-                .and_then(|f| f.to_str())
-                .unwrap_or("");
-            let mut found = false;
-            for (db_fp, &db_id) in &path_to_id {
-                let db_filename = std::path::Path::new(db_fp)
-                    .file_name()
-                    .and_then(|f| f.to_str())
-                    .unwrap_or("");
-                if db_filename == filename && !filename.is_empty() {
-                    matched_ids.push(db_id);
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                unmatched_paths.push(fp.clone());
-            }
+        match finder.find(fp, song) {
+            Some(id) => matched_ids.push(id),
+            None => unmatched_paths.push(fp.clone()),
         }
     }
 
@@ -1561,21 +1523,24 @@ pub fn import_playlist(
     }
 
     let now = chrono_now();
-    conn.execute(
+    // thousands of rows, each on its own, would each wait for the disk
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
         rusqlite::params![final_name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, now],
     )?;
-    let playlist_id = conn.last_insert_rowid();
+    let playlist_id = tx.last_insert_rowid();
 
     for (pos, sid) in unique_ids.iter().enumerate() {
-        conn.execute(
+        tx.execute(
             "INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
              VALUES (?1, ?2, ?3, ?4, 0, 0)",
             rusqlite::params![playlist_id, sid, pos as i64, now],
         )?;
     }
 
+    tx.commit()?;
     let matched_count = unique_ids.len();
     Ok((playlist_id, final_name, matched_count, unmatched_paths))
 }

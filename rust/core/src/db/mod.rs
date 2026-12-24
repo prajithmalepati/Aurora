@@ -13,6 +13,7 @@ pub mod history;
 pub mod library_index;
 pub mod lyrics;
 mod migrations;
+mod path_finder;
 pub mod queries;
 pub mod scrobble;
 pub mod servers;
