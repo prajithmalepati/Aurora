@@ -155,7 +155,7 @@ function facet(
   return { values: sorted, offsets, codes: Int32Array.from(codes, (code) => moved[code]) }
 }
 
-function buildFacets(data: LibraryIndexData): Record<GroupId, Facet> {
+function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, Facet>> {
   const { songs } = data
   const size = songs.id.length
   const linked = (group: GroupId, links: number[][], named: Named[]) => {
@@ -163,20 +163,24 @@ function buildFacets(data: LibraryIndexData): Record<GroupId, Facet> {
     return facet(group, size, (i) => links[i].map(String), (v) => names.get(v) ?? v, byCount)
   }
   const asIs = (value: string) => value
-  return {
-    genre: facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, lower),
-    era: facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue),
-    artist: facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower),
-    playlist: linked("playlist", songs.playlists, data.playlists),
-    tag: linked("tag", songs.tags, data.tags),
-    length: facet(
-      "length",
-      size,
-      (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i] as number)]),
-      (v) => LENGTHS[v],
-      byLength,
-    ),
-  }
+  const genre = facet("genre", size, (i) => genresOf(songs.genre[i]), asIs, byCount, lower)
+  yield
+  const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
+  yield
+  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower)
+  yield
+  const playlist = linked("playlist", songs.playlists, data.playlists)
+  yield
+  const tag = linked("tag", songs.tags, data.tags)
+  yield
+  const length = facet(
+    "length",
+    size,
+    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i] as number)]),
+    (v) => LENGTHS[v],
+    byLength,
+  )
+  return { genre, era, artist, playlist, tag, length }
 }
 
 /** What names the cover of song `i`. A picture is named by its hash, so it ties a compilation together. */
@@ -226,7 +230,11 @@ function artistRanks(artists: string[]): Int32Array {
   return Int32Array.from(artists, (a) => rank.get(a) ?? names.length)
 }
 
-function buildOrders(songs: SongColumns, coverOf: Int32Array, coverSong: Int32Array): Record<Arrange, Int32Array> {
+function* buildOrders(
+  songs: SongColumns,
+  coverOf: Int32Array,
+  coverSong: Int32Array,
+): Generator<void, Record<Arrange, Int32Array>> {
   const size = songs.id.length
   const artist = artistRanks(songs.artist.map(lower))
   // one colour per cover, so that an album never splits
@@ -238,14 +246,16 @@ function buildOrders(songs: SongColumns, coverOf: Int32Array, coverSong: Int32Ar
   const sorted = (compare: (a: number, b: number) => number) =>
     Int32Array.from([...all].sort((a, b) => compare(a, b) || coverOf[a] - coverOf[b] || a - b))
   const year = (i: number) => songs.year[i] || 9999
-  return {
-    colour: sorted((a, b) => {
-      const [x, y] = [colours[coverOf[a]], colours[coverOf[b]]]
-      return x[0] - y[0] || x[1] - y[1]
-    }),
-    year: sorted((a, b) => year(a) - year(b) || artist[a] - artist[b]),
-    artist: sorted((a, b) => artist[a] - artist[b] || (songs.year[a] || 0) - (songs.year[b] || 0)),
-  }
+  yield
+  const colour = sorted((a, b) => {
+    const [x, y] = [colours[coverOf[a]], colours[coverOf[b]]]
+    return x[0] - y[0] || x[1] - y[1]
+  })
+  yield
+  const byYear = sorted((a, b) => year(a) - year(b) || artist[a] - artist[b])
+  yield
+  const byArtist = sorted((a, b) => artist[a] - artist[b] || (songs.year[a] || 0) - (songs.year[b] || 0))
+  return { colour, year: byYear, artist: byArtist }
 }
 
 /** A song without a disc is on the first; one without a track comes after those that have one. */
@@ -256,9 +266,17 @@ function byTrack(songs: SongColumns): Int32Array {
   return Int32Array.from(all.sort((a, b) => disc[a] - disc[b] || track[a] - track[b] || a - b))
 }
 
-export function buildIndex(data: LibraryIndexData): LibraryIndex {
+/** The index in steps, so that the window can answer between them: in a very large library all of it takes long. */
+function* indexSteps(data: LibraryIndexData): Generator<void, LibraryIndex> {
   const { songs } = data
   const covers = buildCovers(songs)
+  yield
+  const facets = yield* buildFacets(data)
+  yield
+  const search = songs.id.map((_, i) => fold(`${songs.title[i] ?? ""} ${songs.artist[i] ?? ""} ${songs.album[i] ?? ""}`))
+  yield
+  const order = yield* buildOrders(songs, covers.coverOf, covers.coverSong)
+  yield
   return {
     size: songs.id.length,
     columns: songs,
@@ -266,15 +284,28 @@ export function buildIndex(data: LibraryIndexData): LibraryIndex {
     playlists: data.playlists,
     id: Int32Array.from(songs.id),
     duration: Int32Array.from(songs.duration, (d) => d ?? 0),
-    search: songs.id.map((_, i) => fold(`${songs.title[i] ?? ""} ${songs.artist[i] ?? ""} ${songs.album[i] ?? ""}`)),
-    facets: buildFacets(data),
+    search,
+    facets,
     ...covers,
-    order: buildOrders(songs, covers.coverOf, covers.coverSong),
+    order,
     trackOrder: byTrack(songs),
   }
 }
 
+export function buildIndex(data: LibraryIndexData): LibraryIndex {
+  const steps = indexSteps(data)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
 export async function loadIndex(): Promise<LibraryIndex> {
   const response = await api.get<{ data: LibraryIndexData }>("/library/index")
-  return buildIndex(response.data)
+  const steps = indexSteps(response.data)
+  let step = steps.next()
+  while (!step.done) {
+    await new Promise((done) => setTimeout(done))
+    step = steps.next()
+  }
+  return step.value
 }
