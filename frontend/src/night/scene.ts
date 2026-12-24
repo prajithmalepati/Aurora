@@ -1455,6 +1455,9 @@ export class Scene {
     // how much of the ground has faded away, and how much is left of it for the light
     const gone = clamp(this.veil.v) * (1 - smooth(0, 0.35, own))
     const lit = np * (1 - gone)
+    // the land under a list goes last and comes first, or the whole ground would shine through it on the way
+    const floorLeft = 1 - smooth(0, 0.6, gone)
+    const landLeft = 1 - smooth(0.4, 1, gone)
     const view = this.look3d(dt)
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
@@ -1505,7 +1508,7 @@ export class Scene {
         p[0] -= (g * this.aside.v * W * 0.2 * FOOT) / F
       }
     }
-    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * (1 - gone) : 0
+    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * floorLeft : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
@@ -1533,7 +1536,7 @@ export class Scene {
     const page = view.w
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
-    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page * (1 - gone) }
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page * landLeft }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * view.k + view.to[1])
     const hz = this.pal[0].map(

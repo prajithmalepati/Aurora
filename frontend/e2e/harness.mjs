@@ -39,17 +39,27 @@ export async function songsByFile() {
   return map
 }
 
-/** With `gpu`, the machine's graphics card draws: without one there is no 3D scene, and no page shows its covers. */
-export async function openApp({ gpu = false } = {}) {
+/** With `gpu`, the machine's graphics card draws: without one there is no 3D scene, and no page shows its covers.
+ *  With `slow`, the processor draws the scene, a few frames a second, on every machine; scrollbars take room as on Windows. */
+export async function openApp({ gpu = false, slow = false } = {}) {
   const browser = await chromium.launch({
     headless: true,
+    ignoreDefaultArgs: slow ? ["--hide-scrollbars"] : [],
     args: [
       "--mute-audio",
       "--autoplay-policy=no-user-gesture-required",
       ...(gpu ? ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu"] : []),
+      ...(slow ? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] : []),
     ],
   })
   const page = await browser.newPage()
+  // the scene leaves a processor to draw plain covers: here it is not told
+  if (slow) await page.addInitScript(() => {
+    const { getParameter } = WebGL2RenderingContext.prototype
+    WebGL2RenderingContext.prototype.getParameter = function (name) {
+      return name === 0x1f01 || name === 0x9246 ? "a graphics card" : getParameter.call(this, name)
+    }
+  })
   await page.addInitScript(
     ({ api, token }) => {
       window.__AURORA_BASE_URL__ = api

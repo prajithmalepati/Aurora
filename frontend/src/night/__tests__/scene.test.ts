@@ -796,6 +796,20 @@ describe("Scene", () => {
       }
     })
 
+    it("never leave their ground bare on the way to a page without them, or back", async () => {
+      const w = await shelved()
+      for (const ground of ["none", "covers"] as const) {
+        w.drawn.length = 0
+        w.scene.setGround(ground)
+        w.scene.setShelf(ground === "covers" ? { length: queue.length, id: (i) => queue[i].id, cover: (i) => covers.find((c) => c.id === queue[i].coverId)! } : null)
+        await w.run(3)
+        // how much of the ground's covers shines past the land that lies over them under a list
+        const bare = w.drawn.map((f) => f.fieldFade * (1 - f.shore[3]))
+        expect(Math.max(...bare)).toBeLessThan(0.05)
+        expect(w.last().fieldFade).toBe(ground === "none" ? 0 : 1)
+      }
+    })
+
     it("stand on a ground that goes on to the bottom of the window, and comes up again behind the player", async () => {
       const w = await shelved()
       w.scene.setChrome({ head: 0, mini: { x: 0, y: 0, width: 48, height: 48 }, glass: [{ key: "bar", x: 20, y: 800, w: 1400, h: 80, r: 40, frost: 3 }] })
