@@ -199,6 +199,10 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
+    // A scanned song carries ten kilobytes of peaks, and every search walks past them. Mapped, those pages are not
+    // copied: at 20,000 songs a word is found in 24 ms instead of 141. The price: a read error of the disk ends the
+    // server instead of one request, and the app starts it again. 1 GiB; what lies beyond is read as before.
+    conn.execute_batch("PRAGMA mmap_size = 1073741824;")?;
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
