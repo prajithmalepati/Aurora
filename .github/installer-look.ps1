@@ -29,7 +29,7 @@ public class W {
   public static string Class(IntPtr h) { var s = new StringBuilder(128); GetClassName(h, s, 128); return s.ToString(); }
   public static List<IntPtr> Tops(string title) {
     var all = new List<IntPtr>();
-    EnumWindows((h, l) => { var s = new StringBuilder(128); GetWindowText(h, s, 128); if (IsWindowVisible(h) && s.ToString() == title) all.Add(h); return true; }, IntPtr.Zero);
+    EnumWindows((h, l) => { var s = new StringBuilder(128); GetWindowText(h, s, 128); if (IsWindowVisible(h) && s.ToString().TrimEnd() == title) all.Add(h); return true; }, IntPtr.Zero);
     return all;
   }
   public static List<IntPtr> Children(IntPtr p) { var all = new List<IntPtr>(); EnumChildWindows(p, (h, l) => { all.Add(h); return true; }, IntPtr.Zero); return all; }
@@ -75,6 +75,7 @@ function Page($button, $seconds = 60) {
   while ((Get-Date) -lt $end) { $h = Window; if ($h -ne [IntPtr]::Zero -and (Main $h) -eq $button) { Start-Sleep -Milliseconds 800; return $h }; Start-Sleep -Milliseconds 200 }
   $h = Window
   Check $false "page with main button '$button' came (window: $($h -ne [IntPtr]::Zero), its button: '$(if ($h -ne [IntPtr]::Zero) { Main $h })')"
+  Get-Process | Where-Object { $_.ProcessName -match 'setup|Un_|Au_|uninstall' -or $_.MainWindowTitle -match 'Aurora' } | ForEach-Object { Write-Host "  process $($_.ProcessName) window '$($_.MainWindowTitle)'" }
   if ($h -ne [IntPtr]::Zero) { Shot "missing-$button" $h; [W]::Children($h) | Where-Object { [W]::IsWindowVisible($_) } | ForEach-Object { Write-Host "  child $([W]::Class($_)) '$([W]::Text($_))'" } }
   return $h
 }
@@ -83,6 +84,7 @@ function Shot($name, $h) {
   if (!$h -or $h -eq [IntPtr]::Zero) { Write-Host "$name no window"; return }
   [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 500
   $r = New-Object RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  if ($r.R -le $r.L) { Write-Host "$name the window had closed"; return }
   $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $b.Save("$pwd/shots/$name.png"); Write-Host "shot $name $($b.Width)x$($b.Height)"
 }
@@ -136,13 +138,13 @@ Check ([bool](Get-Process Aurora -ErrorAction SilentlyContinue)) 'fresh: Open Au
 StopAll
 
 Write-Host '==== 2. already installed: same, newer and older version on the start page; Escape leaves'
-foreach ($case in @('2.1.0', 'Install again'), @('2.0.0', 'Update'), @('9.0.0', 'Go back to 2.1')) {
+foreach ($case in @('2.2.0', 'Install again'), @('2.0.0', 'Update'), @('9.0.0', 'Go back to 2.2')) {
   Set-ItemProperty $uninstKey DisplayVersion $case[0]
   Start-Process $New
   $h = Page $case[1]; Shot "05-installed-$($case[0])" $h; if ($case[0] -eq '2.0.0') { Names $h; Tabs $h 3 }
   Key $h '{ESC}'; Check (Gone 15) "Escape leaves ($($case[1]))"; StopAll
 }
-Set-ItemProperty $uninstKey DisplayVersion '2.1.0'
+Set-ItemProperty $uninstKey DisplayVersion '2.2.0'
 Remove-Item $desktop
 Start-Process $New; $h = Page 'Install again'; Key $h '{ENTER}'
 $h = Page 'Open Aurora' 120; Key $h '{ESC}'; Check (Gone 15) 'Escape leaves the last page'
@@ -181,14 +183,24 @@ New-Item -ItemType Directory -Force (Split-Path $pin) | Out-Null
 $l = $shell.CreateShortcut($pin); $l.TargetPath = "$local\app.exe"; $l.Save()
 Start-Process "$local\app.exe"; Start-Sleep 8
 State 'before'
+function Question { $end = (Get-Date).AddSeconds(30); while ((Get-Date) -lt $end) { $q = [W]::Tops($title) | Where-Object { [W]::Children($_) | Where-Object { [W]::Text($_) -match 'is running' } }; if ($q) { return @($q)[0] }; Start-Sleep -Milliseconds 200 } }
+# first say no: the installer stops and shows what it did
 Start-Process $New
-$h = Page 'Update'; Shot '10-update' $h; Key $h '{ENTER}'
-Start-Sleep 5
-$ask = [W]::Tops('Aurora Setup') | Where-Object { [W]::GetDlgItem($_, 2) -ne [IntPtr]::Zero -and ([W]::Children($_) | Where-Object { [W]::Text($_) -match 'is running' }) }
-if ($ask) { Shot '11-running' @($ask)[0]; Key @($ask)[0] '{ENTER}' } else { Write-Host '  no question about the running program' }
+$h = Page 'Update'; Shot '10-update' $h; Names $h; Key $h '{ENTER}'
+$q = Question
+Check ([bool]$q) 'by hand: asks before closing the running 2.1.0'
+if ($q) { Shot '11-running' $q; Key $q '{ESC}' }
+Start-Sleep 3; Shot '11-stopped' (Window)
+Check ((Test-Path "$local\app.exe") -and [bool](Get-Process app -ErrorAction SilentlyContinue)) 'by hand, saying no: 2.1.0 is still there and running'
+Key (Window) '{ESC}'; Check (Gone 15) 'Escape leaves the stopped installer'
+Get-Process *setup* -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Process $New
+$h = Page 'Update'; Key $h '{ENTER}'
+$q = Question; if ($q) { Key $q '{ENTER}' }
 $h = Page 'Open Aurora' 120; Shot '12-updated' $h
 $b = [W]::GetDlgItem($h, 2); [W]::PostMessage($b, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Check (Gone 15) 'Close leaves'
 State 'after'; CheckInstalled '2.1.0 updated by hand'
+Check ((Get-ItemProperty $uninstKey).DisplayVersion -eq '2.2.0') 'by hand: registry says 2.2.0'
 Check ((Target $desktop) -eq "$local\Aurora.exe") 'by hand: desktop shortcut points at Aurora.exe'
 Check ((Target $pin) -eq "$local\Aurora.exe") 'by hand: taskbar pin points at Aurora.exe'
 Check (Test-Path "$library\library.db") 'by hand: library stays'
@@ -202,10 +214,11 @@ foreach ($mode in '/P', '/S') {
   Get-Process app, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2  # the updater makes the app leave
   State "before $mode"
   $p = Start-Process $New -ArgumentList "$mode /UPDATE /R /ARGS" -PassThru
-  if ($mode -eq '/P') { $end = (Get-Date).AddSeconds(20); while ((Window) -eq [IntPtr]::Zero -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }; Shot '13-passive' (Window) }
+  if ($mode -eq '/P') { $end = (Get-Date).AddSeconds(20); while ((Window) -eq [IntPtr]::Zero -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }; Start-Sleep -Milliseconds 300; Shot '13-passive' (Window) }
   Check ($p.WaitForExit(120000) -and $p.ExitCode -eq 0) "$mode /UPDATE ended by itself with 0"
   Start-Sleep 5
   State "after $mode"; CheckInstalled "$mode update"
+  Check ((Get-ItemProperty $uninstKey).DisplayVersion -eq '2.2.0') "$mode update: registry says 2.2.0"
   Check ((Target $desktop) -eq "$local\Aurora.exe") "$mode update: desktop shortcut points at Aurora.exe"
   Check ([bool](Get-Process Aurora -ErrorAction SilentlyContinue)) "$mode update: /R started Aurora"
   Check (Test-Path "$library\library.db") "$mode update: library stays"

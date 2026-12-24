@@ -30,10 +30,11 @@ jobs:
           Copy-Item "$from\THIRD-PARTY-LICENSES.txt" frontend/public/
           Start-Process -Wait "$from\uninstall.exe" -ArgumentList '/S'
           Start-Sleep 5
+      # as a later version, so that 2.1.0 is updated and not merely installed again
       - name: Make the installer
         shell: bash
         run: |
-          cd frontend && echo '{"bundle":{"createUpdaterArtifacts":false}}' > plain.json
+          cd frontend && echo '{"version":"2.2.0","bundle":{"createUpdaterArtifacts":false}}' > plain.json
           npx tauri bundle --bundles nsis --config plain.json --verbose > bundle.log 2>&1 || { tail -80 bundle.log; exit 1; }
           grep -E 'warning|Total size' bundle.log || true
           ls -la src-tauri/target/release/bundle/nsis
