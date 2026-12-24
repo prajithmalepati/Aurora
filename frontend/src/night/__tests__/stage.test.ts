@@ -55,6 +55,18 @@ const settle = () => new Promise((resolve) => setTimeout(resolve))
 beforeEach(() => useStage.setState({ lifted: false, flat: false }))
 
 describe("Stage", () => {
+  it("reads a queue's songs once, however often the current one changes", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    const queue = [song(1), song(2)]
+    w.stage.setQueue(queue, 0)
+    w.stage.setQueue(queue, 1)
+    const [first, second] = w.calls.songs.slice(-2)
+    expect(second[0]).toBe(first[0])
+    w.stage.renamed()
+    expect(w.calls.songs.at(-1)![0]).not.toBe(first[0])
+  })
+
   it("hands the scene the queue's covers and songs", () => {
     const w = world()
     w.stage.attach(w.scene)
