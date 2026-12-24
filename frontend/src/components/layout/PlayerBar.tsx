@@ -29,7 +29,8 @@ import { squircle } from "@/night/shape"
 function AudioMetadataLine({ song, from }: { song: Song; from: string | null }) {
   const fmt = song.file_format
   const parts = [from, fmt && formatLabel(fmt), qualityLabel(song), formatFileSize(song.file_size)].filter(Boolean)
-  return parts.length ? <small className="night-quality">{parts.join(" · ")}</small> : null
+  // empty, it still keeps the title where it is with the next song
+  return <small className="night-quality">{parts.join(" · ") || "\u00a0"}</small>
 }
 
 /** Small armed-sleep-timer marker: moon + minutes left (or "End of track"). */
