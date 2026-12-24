@@ -25,6 +25,7 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget } from "@/components/menu/targets"
 import { useStage } from "@/night/stage"
 import { squircle } from "@/night/shape"
+import { PHONE_QUERY } from "@/lib/phone"
 
 function AudioMetadataLine({ song, from }: { song: Song; from: string | null }) {
   const fmt = song.file_format
@@ -60,7 +61,7 @@ function useBarGlass() {
   const [bar, setBar] = useState<HTMLElement | null>(null)
   useEffect(() => {
     if (!bar) return
-    const query = window.matchMedia("(max-width: 639px)")
+    const query = window.matchMedia(`(max-width: 639px), ${PHONE_QUERY}`)
     const draw = () => stage.setGlass("bar", bar, { r: query.matches ? 24 : 40, frost: 3.5 })
     draw()
     query.addEventListener("change", draw)

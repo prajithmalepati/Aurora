@@ -2,7 +2,7 @@
    whether the canvas exists yet, and it never puts a frame into React state. */
 import { create } from "zustand"
 import type { Song } from "@/types"
-import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
+import { coverId, coverLimit, distinct, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
 import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
@@ -281,10 +281,11 @@ export class Stage {
   /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than 600. */
   private coversToHold(): SceneCover[] {
     if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop))
-    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, MAX_COVERS)
+    const limit = coverLimit()
+    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, limit)
     const wall = this.wall.covers
     const onWall = new Set(wall.map((c) => c.id))
-    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, MAX_COVERS)
+    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, limit)
   }
 
   private pushCovers(): void {

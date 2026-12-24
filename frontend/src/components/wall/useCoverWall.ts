@@ -1,7 +1,7 @@
 /* Where a wall's covers stand, which of them are held, and what the stage is told about it. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { stage } from "@/night/appStage"
-import { coverId, MAX_COVERS, nearSongs } from "@/night/covers"
+import { coverId, coverLimit, nearSongs } from "@/night/covers"
 import type { Box } from "@/night/layout"
 import type { SceneCover, TargetBox } from "@/night/scene"
 import { chooseWindow, movedFar } from "@/night/window"
@@ -101,7 +101,7 @@ export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory
     }
     stage.setScroll(scroll)
     const head = frame.pinned ? frame.top + frame.head : 0
-    stage.setWall(covers, boxes, head, Math.min(MAX_COVERS, wall.expected))
+    stage.setWall(covers, boxes, head, Math.min(coverLimit(), wall.expected))
     setHeld(stand.sort((a, b) => a - b))
   }, [wall, layout, frame, view, places])
 

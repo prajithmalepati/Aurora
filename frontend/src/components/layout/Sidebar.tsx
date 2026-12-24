@@ -95,7 +95,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
 
   return (
     <>
-      <aside className="w-60 h-full flex flex-col">
+      <aside className="side-bar w-60 h-full flex flex-col">
         <div className="px-6 pt-6 pb-5">
           <button
             onClick={() => onViewChange({ kind: "all-songs" })}
@@ -128,6 +128,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <NavItem
             icon={<SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />}
             label="Mix"
+            isTab
             active={isActive({ kind: "filter" }) && !isQuickTagView}
             onClick={() => {
               showCovers()
@@ -170,7 +171,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         )}
 
         {/* Scrollable middle: Playlists + Tags */}
-        <div ref={lists} className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
+        <div ref={lists} className="side-lists flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
           <div>
           <SectionHead label="Playlists" count={playlists.length} className="px-6">
             <button
@@ -273,7 +274,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         <ImportStatus />
 
         {/* Footer actions */}
-        <div className="px-3 pb-4 pt-2 space-y-0.5 shrink-0">
+        <div className="side-foot px-3 pb-4 pt-2 space-y-0.5 shrink-0">
           <FooterAction
             icon={<Settings className="h-4 w-4" strokeWidth={1.5} />}
             label="Settings"
@@ -321,11 +322,13 @@ interface NavItemProps {
   label: string
   active: boolean
   onClick: () => void
+  /** also a place of the phone's bottom bar */
+  isTab?: boolean
 }
 
-function NavItem({ icon, label, active, onClick }: NavItemProps) {
+function NavItem({ icon, label, active, onClick, isTab }: NavItemProps) {
   return (
-    <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
+    <button data-tab={isTab || undefined} onClick={onClick} aria-current={active ? "page" : undefined} className={`h-9 gap-3 ${entry(active)}`}>
       {icon}
       <span className="truncate">{label}</span>
     </button>

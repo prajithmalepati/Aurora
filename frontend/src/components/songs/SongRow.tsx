@@ -107,7 +107,7 @@ export const SongRow = memo(function SongRow({
         {/* Drag handle cell (playlist mode — outside registry) */}
         {isDraggable && (
           <td
-            className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
+            className="song-grip py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
             aria-label={`Move ${song.title}`}

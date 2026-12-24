@@ -1,7 +1,7 @@
 /* Which covers of the wall the scene holds. A library can have thousands of albums, and each held cover costs a
    texture layer, so only those around the view are held, with a few that have to be there wherever they stand. */
 import type { Box } from "./layout"
-import { MAX_COVERS } from "./covers"
+import { coverLimit } from "./covers"
 
 export interface WindowInput {
   /** the covers of the wall, in the order they stand */
@@ -30,7 +30,7 @@ export const movedFar = (scroll: number, chosenAt: number, height: number) =>
   Math.abs(scroll - chosenAt) > height / 2
 
 export function chooseWindow(input: WindowInput): CoverWindow {
-  const { ids, boxes, scroll, height, limit = MAX_COVERS } = input
+  const { ids, boxes, scroll, height, limit = coverLimit() } = input
   const middle = scroll + height / 2
   const inView: [distance: number, at: number][] = []
   const around: [distance: number, at: number][] = []
