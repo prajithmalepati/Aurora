@@ -21,12 +21,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # hashFiles would be asked again after the build and then walks the whole target folder; git knows already
+      - name: What goes into the APKs
+        id: from
+        run: echo "key=$(git ls-files -s frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+
       - name: APKs built from these files before
         id: built
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: android-apk-${{ hashFiles('frontend/src/**', 'frontend/src-tauri/**', 'frontend/package-lock.json', 'rust/**') }}
+          key: android-apk-${{ steps.from.outputs.key }}
 
       - name: Set up Node
         if: steps.built.outputs.cache-hit != 'true'
