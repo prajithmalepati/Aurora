@@ -24,11 +24,6 @@ html[data-phone="tall"]:has(.shelf-head :is(.head-crowd, .shelf-back)) {
   --head: 112px;
 }
 
-/* the keyboard takes half of the screen: the bar makes way, so that the field stays in sight */
-html[data-phone][data-keyboard] .night-float {
-  display: none;
-}
-
 /* ---------- the frame ---------- */
 html[data-phone] .app-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -138,13 +133,20 @@ html[data-phone="wide"]:not([data-night-now], [data-first-start]) .night-float {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 40%);
   align-items: stretch;
   background: color-mix(in oklab, var(--night-land) 90%, transparent);
+  padding-bottom: var(--safe-bottom);
 }
 html[data-phone="wide"]:not([data-night-now]) .tab-bar {
   grid-row: 1;
   grid-column: 2;
+  padding-bottom: 0;
   align-content: center;
   background: none;
   box-shadow: none;
+}
+
+/* the keyboard takes half of the screen: the bar makes way, so that the field stays in sight. Last word on either shape. */
+html[data-phone][data-keyboard] .night-float {
+  display: none !important;
 }
 
 /* the player as one slim line: cover, title, play, next */
@@ -312,6 +314,11 @@ html[data-phone="tall"] .sky-lyrics::before {
 }
 html[data-phone="tall"] .night-now:has(.sky-lyrics:not([inert])) .night-title {
   visibility: hidden;
+}
+/* without 3D the covers are buttons over the page: under the words they stay as dim */
+html[data-phone="tall"] .night-now[data-flat]:has(.sky-lyrics:not([inert])) .night-queued {
+  opacity: 0.14;
+  pointer-events: none;
 }
 html[data-phone="wide"] .sky-lyrics {
   top: calc(12px + var(--safe-top));

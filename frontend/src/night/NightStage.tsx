@@ -136,7 +136,9 @@ export function NightStage() {
 
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
-    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame) })
+    // an emulator draws with the processor: for its pictures, the checks' build may ask for the scene all the same
+    const allowSoftware = !!import.meta.env.VITE_ANDROID_CHECKS && localStorage.getItem("aurora-software-scene") === "1"
+    const made = new Scene(canvas.current!, { covers: [], allowSoftware, onFrame: (frame) => stage.emit(frame) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

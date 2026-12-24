@@ -61,7 +61,10 @@ async function wake() {
   await sleep(4)
   log("awake")
 }
-const store = (body) => page(`const P = window.__auroraAndroid.player; const p = () => P.getState(); const S = window.__auroraAndroid.settings.getState(); const songs = window.__songs; ${body}; return true`)
+async function store(body) {
+  const done = await page(`const P = window.__auroraAndroid.player; const p = () => P.getState(); const S = window.__auroraAndroid.settings.getState(); const songs = window.__songs; ${body}; return true`)
+  if (done !== true) log("the window did not take it:", done, body)
+}
 const press = async (command, then = 4) => {
   sh(`cmd media_session dispatch ${command}`)
   log("lock screen button:", command)
@@ -295,10 +298,12 @@ const openMenu = (text) =>
 async function phoneBack() {
   log("── Back")
   await store(`p().playSong(songs[0], songs)`)
-  await click(".tab", "Library")
-  await sleep(2)
-  await click(".night-drawer button", "History")
-  await sleep(3)
+  for (const entry of ["All Songs", "History"]) {
+    await click(".tab", "Library")
+    await sleep(2)
+    await click(".night-drawer button", entry)
+    await sleep(3)
+  }
   await click(".tab", "Library")
   await sleep(2)
   check("the library is open", (await screen()).library)
@@ -337,6 +342,8 @@ async function endPage(asleep) {
   log(`── the page's process is ended, ${asleep ? "with the app out of sight" : "on screen"}`)
   await store(`p().playSong(songs[0], songs)`)
   await sleep(8)
+  const playing = (await win()).song
+  log("playing before:", playing)
   if (asleep) {
     key("KEYCODE_HOME")
     await sleep(3)
@@ -358,7 +365,7 @@ async function endPage(asleep) {
   check(`a new page process (${renderer()})`, !!renderer() && renderer() !== gone)
   await sleep(3)
   const now = await look("page back ")
-  together(now, "Tone 1")
+  together(now, playing)
   await page(`window.__songs = [...(await (await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()).data].sort((a, b) => a.title.localeCompare(b.title)); return true`)
 }
 

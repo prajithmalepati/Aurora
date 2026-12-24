@@ -1,5 +1,5 @@
 // pictures.mjs <songs> <out> <handout apk>: a fresh install with a library of covers, every page as a phone shows
-// it, upright and on its side; then whether the app that is handed out starts, with no debugger to be found.
+// it, upright and on its side; then whether the app that is handed out starts.
 import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
 
 const [songsDir, dir, handout] = process.argv.slice(2)
@@ -81,10 +81,11 @@ async function setUp() {
     const list = await call("/playlists", { name })
     for (const s of songs.slice(from, from + count)) await call(`/playlists/${list?.id}/songs`, { song_id: s.id })
   }
-  for (const [i, s] of songs.slice(0, 7).entries()) await call(`/songs/${s.id}/played`, { started_at: Date.now() - i * 7 * 3600e3, listened_ms: 200000 })
-  // the window reads again what was made beside it
-  await page(`location.reload(); return true`)
-  await sleep(10)
+  for (const [i, s] of songs.slice(0, 7).entries()) await call(`/songs/${s.id}/played`, { started_at: Math.floor(Date.now() / 1000) - i * 7 * 3600, listened_ms: 200000 })
+  // the window reads again what was made beside it, and draws its scene as a phone with a graphics chip does
+  await page(`localStorage.setItem("aurora-software-scene", "1"); location.reload(); return true`)
+  await sleep(20)
+  log("3D scene:", await page(`return !document.querySelector(".night-gl[data-flat]")`))
 }
 
 async function upright() {
@@ -126,6 +127,10 @@ async function upright() {
   await sleep(2)
   await picture("15-search")
   await keyboard("16-search-keyboard")
+  await tap(".tab", "Settings", 3)
+  await tap("button", "Choose a folder", 4)
+  await picture("14b-choose-a-folder")
+  if (!(await page(`return document.hasFocus()`))) await back()
   await library("All Songs")
   await hold("Night on Bald Mountain")
   await tap('[role="menu"] [role="menuitem"]', "Play")
@@ -138,6 +143,20 @@ async function upright() {
   await tap('[aria-label="Open queue"]', "", 3)
   await picture("19-queue")
   await back(2)
+}
+
+/** A phone without 3D graphics shows plain covers instead. */
+async function plain() {
+  await page(`localStorage.removeItem("aurora-software-scene"); location.reload(); return true`)
+  await sleep(10)
+  await library("All Songs")
+  await hold("Night on Bald Mountain")
+  await tap('[role="menu"] [role="menuitem"]', "Play")
+  await sleep(2)
+  await tap('[aria-label="Open Now Playing"]', "", 4)
+  await tap('.night-float button[aria-label*="yrics"]', "", 3)
+  await picture("27-plain-lyrics")
+  await back()
 }
 
 async function sideways() {
@@ -178,12 +197,13 @@ async function handedOut() {
   await picture("30-handed-out")
   const pid = sh(`pidof ${APP}`)
   check("the handed-out app runs", /^\d+$/.test(pid))
-  check("no debugger to connect to", !sh("cat /proc/net/unix").includes(`webview_devtools_remote_${pid}`))
+  // a test system image opens every web view to the debugger, so the socket says nothing here; the package does
+  check("the handed-out app is no debug build", !/DEBUGGABLE/.test(sh(`dumpsys package ${APP} | grep flags=`)))
 }
 
 try {
   await setUp()
-  for (const part of [upright, sideways, handedOut]) {
+  for (const part of [upright, sideways, plain, handedOut]) {
     try {
       await part()
     } catch (e) {
