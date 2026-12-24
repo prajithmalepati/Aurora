@@ -1,5 +1,7 @@
+use crate::equalizer::{Equalized, Equalizer, Gains};
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
+use crate::resample::Resampled;
 use crate::source::{BoxedDecoder, SeekRequest, Shared, VoiceSource};
 use crate::{AudioError, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
@@ -88,6 +90,7 @@ pub(crate) enum Command {
         to: f32,
         ms: u32,
     },
+    SetEqualizer(Option<Gains>),
     State(VoiceId, Sender<VoiceState>),
     Ended {
         id: VoiceId,
@@ -204,6 +207,12 @@ impl Engine {
             to,
             ms,
         });
+    }
+
+    /// One setting for all voices, in decibels for each band (31 Hz to 16 kHz, an octave apart);
+    /// `None` is off and leaves the sound bit for bit as it is.
+    pub fn set_equalizer(&self, gains: Option<Gains>) {
+        self.send(Command::SetEqualizer(gains));
     }
 
     pub fn state(&self, id: &str) -> VoiceState {
@@ -341,6 +350,7 @@ const START_EPS: f64 = 0.001;
 
 struct Control {
     open: OpenOutput,
+    equalizer: Arc<Equalizer>,
     tx: Sender<Command>,
     events: Sender<Event>,
     seek_timeout: Duration,
@@ -359,6 +369,7 @@ impl Control {
         seek_timeout: Duration,
     ) -> Self {
         Control {
+            equalizer: Arc::new(Equalizer::new(open.rate)),
             open,
             tx,
             events,
@@ -522,6 +533,7 @@ impl Control {
                     });
                 }
             }
+            Command::SetEqualizer(gains) => self.equalizer.set(gains),
             Command::State(id, reply) => {
                 let now = Instant::now();
                 let st = match self.voices.get(&id) {
@@ -618,13 +630,9 @@ impl Control {
         }
         self.next_serial += 1;
         let serial = self.next_serial;
-        self.open.mixer.add(VoiceSource::new(
-            dec,
-            shared.clone(),
-            serial,
-            id.into(),
-            self.tx.clone(),
-        ));
+        let voice = VoiceSource::new(dec, shared.clone(), serial, id.into(), self.tx.clone());
+        let voice = Resampled::new(voice, self.open.rate);
+        self.open.mixer.add(Equalized::new(voice, self.equalizer.clone()));
         Ok(Loaded {
             path: path.into(),
             info,

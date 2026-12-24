@@ -13,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { useSettingsStore } from "@/stores/settingsStore"
 import type {
   PlaybackEngine,
   PlaybackEvent,
@@ -34,6 +35,30 @@ type NativeEvent =
 const voices = new Map<string, NativeEngine>()
 let listening: Promise<unknown> | null = null
 
+/** What the shell was last told; it starts with the equalizer off. */
+let toldGains: readonly number[] | null = null
+let telling = false
+
+/** Gives the shell the newest equalizer setting, one call at a time: a slider moves faster than calls return. */
+async function tellEqualizer(): Promise<void> {
+  if (telling) return
+  telling = true
+  try {
+    for (;;) {
+      const { equalizer, audioEngine } = useSettingsStore.getState()
+      // With the usual engine, songs that only this one can open would sound unlike the rest.
+      const gains = equalizer.on && audioEngine === "native" ? equalizer.gains : null
+      if (gains === toldGains) return
+      toldGains = gains
+      await invoke("audio_set_equalizer", { gains })
+    }
+  } catch (err) {
+    console.warn("[audio] audio_set_equalizer failed", err)
+  } finally {
+    telling = false
+  }
+}
+
 function ensureListening(): Promise<unknown> {
   if (!listening) {
     listening = listen<NativeEvent>("aurora-audio", (e) => {
@@ -42,6 +67,10 @@ function ensureListening(): Promise<unknown> {
       // A reloaded webview lost its voice ids: unload whatever the shell still
       // holds, once, before the first load of this page.
       .then(() => invoke("audio_reset").catch(() => undefined))
+      .then(() => {
+        useSettingsStore.subscribe(() => void tellEqualizer())
+        return tellEqualizer()
+      })
       .catch((err) => {
         listening = null
         throw err

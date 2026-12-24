@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use aurora_audio::{AudioError, Engine, Event};
+use aurora_audio::{AudioError, BANDS, Engine, Event, Gains, MAX_GAIN};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -35,6 +35,9 @@ pub struct AudioState {
     /// Voice ids the webview has loaded and not yet unloaded, so a reloaded
     /// webview (which forgets its ids) can have them all unloaded.
     voices: Mutex<HashSet<String>>,
+    /// Kept here so that an engine made later starts with it. Held while it is
+    /// handed over, so that the newest setting is the one that stays.
+    equalizer: Mutex<Option<Gains>>,
 }
 
 /// True for events that say the output device is gone for good.
@@ -74,6 +77,15 @@ impl AudioState {
         }
     }
 
+    /// Never creates the engine: one made later takes the setting from here.
+    fn set_equalizer(&self, gains: Option<Gains>) {
+        let mut kept = self.equalizer.lock().unwrap_or_else(|e| e.into_inner());
+        *kept = gains;
+        if let Ok(Some(engine)) = self.current() {
+            engine.set_equalizer(gains);
+        }
+    }
+
     /// Forget the engine of generation `generation` (its output died); the next
     /// command creates a fresh one. The old engine is dropped outside the lock.
     fn discard(&self, generation: u64) {
@@ -110,6 +122,7 @@ impl AudioState {
         let engine = Arc::new(engine);
         slot.engine = Some((generation, engine.clone()));
         drop(slot);
+        engine.set_equalizer(*self.equalizer.lock().unwrap_or_else(|e| e.into_inner()));
         let app = app.clone();
         let spawned = std::thread::Builder::new()
             .name("aurora-audio-events".into())
@@ -318,6 +331,22 @@ pub async fn audio_fade(
     Ok(())
 }
 
+/// `None` is off; otherwise every band has to be there and in range.
+fn checked_gains(gains: Option<Vec<f32>>) -> Result<Option<Gains>, String> {
+    let Some(gains) = gains else { return Ok(None) };
+    let gains = Gains::try_from(gains).map_err(|g| format!("{} equalizer bands instead of {BANDS}", g.len()))?;
+    if gains.iter().any(|g| !g.is_finite() || g.abs() > MAX_GAIN) {
+        return Err(format!("equalizer bands go from -{MAX_GAIN} to {MAX_GAIN} dB"));
+    }
+    Ok(Some(gains))
+}
+
+#[tauri::command]
+pub async fn audio_set_equalizer(audio: State<'_, AudioState>, gains: Option<Vec<f32>>) -> Result<(), String> {
+    audio.set_equalizer(checked_gains(gains)?);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn audio_state(
     app: AppHandle,
@@ -357,6 +386,19 @@ mod tests {
         let again = Mutex::new(0);
         audio.reset_voices(|_| *again.lock().unwrap() += 1);
         assert_eq!(*again.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn equalizer_values_are_checked_and_kept_for_a_later_engine() {
+        assert_eq!(checked_gains(None), Ok(None));
+        assert_eq!(checked_gains(Some(vec![12.0; BANDS])), Ok(Some([12.0; BANDS])));
+        for wrong in [vec![], vec![0.0; BANDS - 1], vec![0.0; BANDS + 1], vec![12.1; BANDS], vec![f32::NAN; BANDS]] {
+            assert!(checked_gains(Some(wrong.clone())).is_err(), "{wrong:?}");
+        }
+        let audio = AudioState::default();
+        audio.set_equalizer(Some([3.0; BANDS]));
+        assert_eq!(*audio.equalizer.lock().unwrap(), Some([3.0; BANDS]));
+        assert!(audio.current().unwrap().is_none(), "no engine is made for it");
     }
 
     struct TempDir(PathBuf);

@@ -1,6 +1,7 @@
 use crate::AudioError;
 use crate::engine::Command;
 use crossbeam_channel::Sender;
+use rodio::SampleRate;
 use rodio::mixer::{Mixer, mixer};
 use rodio::source::Zero;
 use std::any::Any;
@@ -41,14 +42,17 @@ impl ErrorSink {
 /// alive for the output to keep running.
 pub struct OpenOutput {
     pub(crate) mixer: Mixer,
+    /// The mixer's own sample rate, which it does not tell.
+    pub(crate) rate: SampleRate,
     pub(crate) name: &'static str,
     pub(crate) _guard: Box<dyn Any>,
 }
 
 impl OpenOutput {
-    pub fn new(mixer: Mixer, name: &'static str, guard: Box<dyn Any>) -> Self {
+    pub fn new(mixer: Mixer, rate: SampleRate, name: &'static str, guard: Box<dyn Any>) -> Self {
         Self {
             mixer,
+            rate,
             name,
             _guard: guard,
         }
@@ -208,6 +212,7 @@ impl Output for NullOutput {
             .map_err(|e| AudioError::Output(e.to_string()))?;
         Ok(OpenOutput::new(
             handle,
+            rate,
             "null",
             Box::new(NullGuard {
                 stop,
@@ -241,6 +246,7 @@ impl Output for CpalOutput {
         sink.log_on_drop(false);
         Ok(OpenOutput::new(
             sink.mixer().clone(),
+            sink.config().sample_rate(),
             "cpal",
             Box::new(sink),
         ))

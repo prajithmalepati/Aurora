@@ -488,28 +488,33 @@ fn seek_against_a_stalled_output_times_out_with_an_event() {
 
 #[test]
 fn two_voices_are_mixed_together() {
-    let single = harness(FAST);
-    single
-        .engine
-        .load("a", &fixture("tone_16_44.flac"))
-        .unwrap();
-    single.engine.play("a");
-    assert!(single.wait(5.0, is_end("a")).is_some());
-    let one = single.meter.peak();
-
-    let h = harness(REAL);
-    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
-    h.engine.load("b", &fixture("tone_16_44.flac")).unwrap();
-    // Start both before the output pulls anything audible: pause-then-play is
-    // not needed, play is issued back to back.
-    h.engine.play("a");
-    h.engine.play("b");
-    assert!(h.wait(5.0, is_end("a")).is_some());
-    assert!(h.wait(5.0, is_end("b")).is_some());
-    let two = h.meter.peak();
+    // Pulled by hand, so that both start on the same frame.
+    let peak = |voices: &[&str]| {
+        let (tx, out) = crossbeam_channel::bounded(1);
+        let (engine, events) = Engine::new(Box::new(Hand(tx))).unwrap();
+        let mut out = out.recv().unwrap();
+        for id in voices {
+            engine.load(id, &fixture("tone_16_44.flac")).unwrap();
+        }
+        for id in voices {
+            engine.play(id);
+            assert!(engine.is_playing(id));
+        }
+        let peak = (0..HAND_RATE * 3).filter_map(|_| out.next()).fold(0f32, |m, s| m.max(s.abs()));
+        let mut ended = Vec::new();
+        while ended.len() < voices.len() {
+            if let Event::End { voice } = events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                ended.push(voice);
+            }
+        }
+        ended.sort();
+        assert_eq!(ended, voices);
+        peak
+    };
+    let (one, two) = (peak(&["a"]), peak(&["a", "b"]));
     assert!(
-        two > one * 1.5,
-        "mixed peak {two} should exceed single {one}"
+        two > one * 1.9,
+        "mixed peak {two} should be twice the single {one}"
     );
 }
 
@@ -776,7 +781,7 @@ impl aurora_audio::Output for Hand {
         let (mixer, source) = rodio::mixer::mixer(two, rate);
         mixer.add(rodio::source::Zero::new(two, rate));
         self.0.send(source).unwrap();
-        Ok(aurora_audio::OpenOutput::new(mixer, "hand", Box::new(())))
+        Ok(aurora_audio::OpenOutput::new(mixer, rate, "hand", Box::new(())))
     }
 }
 
