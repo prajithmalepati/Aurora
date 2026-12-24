@@ -569,3 +569,47 @@ async fn a_configured_token_is_the_only_write_guard() {
         .unwrap();
     assert!(send(&app, req).await.0.is_success());
 }
+
+// ── One album: by name and artist, in track order ─────────────────────
+
+/// (title, artist, album_artist, album, disc, track)
+type Placed<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, Option<i64>, Option<i64>);
+
+async fn app_with_placed(songs: &[Placed<'_>]) -> axum::Router {
+    let (app, state) = app_with(None);
+    let conn = state.conn.lock().await;
+    for (i, (title, artist, album_artist, album, disc, track)) in songs.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, album_artist, album, disc_number, track_number, source, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'manual', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+            aurora_core::rusqlite::params![i as i64 + 1, title, artist, album_artist, album, disc, track],
+        )
+        .unwrap();
+    }
+    app
+}
+
+async fn album_titles(app: &axum::Router, uri: &str) -> Vec<String> {
+    let (s, _, b) = send(app, get(uri)).await;
+    assert_eq!(s, StatusCode::OK, "{uri}");
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    v["data"]["songs"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_album_is_listed_by_disc_then_track_then_title() {
+    let app = app_with_placed(&[
+        ("Coda", "Q", None, "Suite", None, None),
+        ("aria", "Q", None, "Suite", Some(1), None),
+        ("Bells", "Q", None, "Suite", Some(1), Some(0)),
+        ("Zebra", "Q", None, "Suite", Some(1), Some(1)),
+        ("Yarn", "Q", None, "Suite", Some(1), Some(10)),
+        ("Xylem", "Q", None, "Suite", Some(1), Some(2)),
+        ("Apple", "Q", None, "Suite", Some(2), Some(1)),
+    ])
+    .await;
+    assert_eq!(
+        album_titles(&app, "/api/albums/Suite?artist=Q").await,
+        ["Zebra", "Xylem", "Yarn", "aria", "Bells", "Apple", "Coda"]
+    );
+}

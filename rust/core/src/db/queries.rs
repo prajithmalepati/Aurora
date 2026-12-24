@@ -1879,10 +1879,12 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
 
 /// Get songs in an album by name.
 /// Uses COALESCE for NULL album -> "Unknown Album".
-/// Returns songs sorted by title ASC.
+/// Returns songs in the order disc, track, title; those without a number after those with one.
 pub fn get_album_songs(conn: &Connection, album_name: &str) -> Result<Vec<serde_json::Value>> {
     let sql = format!(
-        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC",
+        "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id \
+         ORDER BY NULLIF(CAST(s.disc_number AS INTEGER), 0) NULLS LAST, \
+         NULLIF(CAST(s.track_number AS INTEGER), 0) NULLS LAST, s.title COLLATE NOCASE",
         SONG_SELECT
     );
     let mut stmt = conn.prepare(&sql)?;
