@@ -1,0 +1,15 @@
+[package]
+name = "aurora_opus"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.100"
+
+[dependencies]
+# symphonia reads the container and has no Opus decoder. Rust, so a damaged file
+# cannot take the process down the way a fault in a C library would.
+opus-pure = "0.2.6"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

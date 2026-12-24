@@ -1,7 +1,11 @@
 [workspace]
-members = ["core", "server", "audio"]
+members = ["core", "server", "audio", "opus"]
 resolver = "2"
 
 [profile.release]
 strip = true
 lto = "thin"
+
+# unoptimised, decoding Opus makes the tests slow
+[profile.dev.package.opus-pure]
+opt-level = 3
