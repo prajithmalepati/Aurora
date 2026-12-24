@@ -49,6 +49,8 @@ pub enum Error {
     Unreachable(&'static str),
     #[error("This is not a Subsonic server: {0}")]
     NotSubsonic(&'static str),
+    #[error("This is not WebDAV storage: {0}")]
+    NotWebdav(&'static str),
     #[error("{0}")]
     Auth(&'static str),
     #[error("The server does not have that item")]
@@ -80,6 +82,7 @@ impl Error {
             Error::BadAddress(_) => "bad_address",
             Error::Unreachable(_) => "unreachable",
             Error::NotSubsonic(_) => "not_subsonic",
+            Error::NotWebdav(_) => "not_webdav",
             Error::Auth(_) => "wrong_credentials",
             Error::NotFound => "not_found",
             Error::Server(_) => "server_error",

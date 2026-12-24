@@ -391,6 +391,13 @@ async fn safe_get_ranged(
     Err((StatusCode::BAD_GATEWAY, format!("Too many redirects (>{})", _MAX_REDIRECTS)))
 }
 
+/// A file another service passes on: fetched under the rules for remote add-ons
+/// (https, no private addresses, every redirect checked), with nothing of the
+/// user's sign-in. The error is dropped, as it would carry the address.
+pub(crate) async fn fetch_public(state: &AddonState, url: &str, range: Option<&str>) -> Option<reqwest::Response> {
+    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range).await.ok()
+}
+
 // ── Circuit Breaker ───────────────────────────────────────────────────
 
 /// Returns true if circuit is OPEN (request should be blocked).

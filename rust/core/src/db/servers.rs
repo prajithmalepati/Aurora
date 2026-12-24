@@ -11,7 +11,9 @@ use rusqlite::{
 };
 
 use super::queries::chrono_now;
+use crate::scanner::remote::{Art, FileTags};
 use crate::subsonic::RemoteSong;
+use crate::webdav::names::Named;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Server {
@@ -208,6 +210,197 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
     Ok(counts)
 }
 
+// ── Songs of cloud storage ──
+// Their `external_id` is a path, `file_size` and `file_mtime` tell whether the
+// file has changed, and `metadata_version` 0 means its tags are still to be read.
+
+/// One audio file as the listing shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileSong {
+    pub path: String,
+    pub named: Named,
+    pub size: Option<i64>,
+    /// Stands for the ETag or date.
+    pub stamp: f64,
+}
+
+/// A date or ETag as a number `file_mtime` holds exactly.
+pub fn stamp_of(text: &str) -> f64 {
+    use sha1::{Digest, Sha1};
+    let hash = Sha1::digest(text.as_bytes());
+    let mut first = [0u8; 8];
+    first[2..].copy_from_slice(&hash[..6]);
+    u64::from_be_bytes(first) as f64
+}
+
+/// Add new files under what their paths say. A changed file keeps its tags
+/// until they are read again; an unchanged one is left alone.
+pub fn upsert_files(conn: &Connection, server_id: i64, files: &[FileSong]) -> Result<Counts> {
+    let tx = write_tx(conn)?;
+    let source = source_of(server_id);
+    let now = chrono_now();
+    let mut counts = Counts::default();
+    {
+        let mut restore = tx.prepare(
+            "UPDATE songs SET missing_since = NULL \
+             WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT NULL",
+        )?;
+        // the old cover goes with the old content
+        let mut update = tx.prepare(
+            "UPDATE songs SET file_size = ?3, file_mtime = ?4, metadata_version = 0, album_art_path = NULL, \
+             dominant_color = NULL, dominant_color_2 = NULL, bleed_thumb = NULL, updated_at = ?5 \
+             WHERE source = ?1 AND external_id = ?2 AND (file_size IS NOT ?3 OR file_mtime IS NOT ?4)",
+        )?;
+        let mut known = tx.prepare("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
+        let mut insert = tx.prepare(
+            "INSERT INTO songs (title, artist, album, track_number, file_format, file_size, file_mtime, \
+             created_at, updated_at, source, external_id, metadata_version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, 0)",
+        )?;
+        for f in files {
+            counts.restored += restore.execute(params![source, f.path])?;
+            if update.execute(params![source, f.path, f.size, f.stamp, now])? > 0 {
+                counts.updated += 1;
+            } else if known.query_row(params![source, f.path], |r| r.get::<_, bool>(0))? {
+                counts.unchanged += 1;
+            } else {
+                let n = &f.named;
+                insert.execute(params![
+                    n.title, n.artist, n.album, n.track_number, n.format, f.size, f.stamp, now, source, f.path
+                ])?;
+                counts.added += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(counts)
+}
+
+/// A file of cloud storage still to be looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub id: i64,
+    pub path: String,
+    pub size: Option<i64>,
+}
+
+fn files_where(conn: &Connection, server_id: i64, condition: &str) -> Result<Vec<Unread>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, external_id, file_size FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL AND {condition} ORDER BY id"
+    ))?;
+    let rows = stmt.query_map([source_of(server_id)], |r| {
+        Ok(Unread { id: r.get(0)?, path: r.get(1)?, size: r.get(2)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Files whose tags are still to be read.
+pub fn unread(conn: &Connection, server_id: i64) -> Result<Vec<Unread>> {
+    files_where(conn, server_id, "metadata_version = 0")
+}
+
+/// Files without a cover.
+pub fn without_art(conn: &Connection, server_id: i64) -> Result<Vec<Unread>> {
+    files_where(conn, server_id, "album_art_path IS NULL")
+}
+
+pub fn set_art(conn: &Connection, song_id: i64, art: &Art) -> Result<()> {
+    let (x, y, w, h) = art.region;
+    conn.execute(
+        "UPDATE songs SET album_art_path = ?2, dominant_color = ?3, dominant_color_2 = ?4, bleed_thumb = ?5, \
+         bleed_region_x = ?6, bleed_region_y = ?7, bleed_region_w = ?8, bleed_region_h = ?9 WHERE id = ?1",
+        params![song_id, art.file, art.color, art.color_2, art.thumb, x, y, w, h],
+    )?;
+    Ok(())
+}
+
+/// What a file of cloud storage has for a cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    pub id: i64,
+    pub path: String,
+    pub album: Option<String>,
+    pub has_art: bool,
+    /// Its large picture was fetched and could not be kept.
+    pub lost: bool,
+}
+
+pub fn covers(conn: &Connection, server_id: i64) -> Result<Vec<Cover>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, external_id, album, album_art_path IS NOT NULL, metadata_version = 2 FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL ORDER BY id",
+    )?;
+    let rows = stmt.query_map([source_of(server_id)], |r| {
+        Ok(Cover { id: r.get(0)?, path: r.get(1)?, album: r.get(2)?, has_art: r.get(3)?, lost: r.get(4)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Give song `to` the cover song `from` has.
+pub fn copy_art(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE songs SET (album_art_path, dominant_color, dominant_color_2, bleed_thumb, bleed_region_x, \
+         bleed_region_y, bleed_region_w, bleed_region_h) = (SELECT album_art_path, dominant_color, \
+         dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y, bleed_region_w, bleed_region_h \
+         FROM songs WHERE id = ?1) WHERE id = ?2",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
+/// Record that the large picture of a file could not be kept, so that it is not
+/// fetched again for its folder.
+pub fn lose_cover(conn: &Connection, song_id: i64) -> Result<()> {
+    conn.execute("UPDATE songs SET metadata_version = 2 WHERE id = ?1", [song_id])?;
+    Ok(())
+}
+
+/// Keep what a file said, over what its path said, and count it as read. `None`
+/// for a file that cannot be read: it keeps its names until it changes.
+pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Result<()> {
+    let tx = write_tx(conn)?;
+    if let Some(t) = tags {
+        let json = |names: &[String]| (!names.is_empty()).then(|| serde_json::json!(names).to_string());
+        let (track_gain, track_peak, album_gain, album_peak) = t.replaygain;
+        tx.execute(
+            "UPDATE songs SET title = COALESCE(?2, title), artist = COALESCE(?3, artist), \
+             artists = ?4, featured_artists = ?5, album = COALESCE(?6, album), album_artist = ?7, \
+             duration = ?8, year = ?9, genre = ?10, track_number = COALESCE(?11, track_number), \
+             disc_number = ?12, bitrate = ?13, sample_rate = ?14, bit_depth = ?15, \
+             file_format = COALESCE(?16, file_format), replaygain_track_gain = ?17, \
+             replaygain_track_peak = ?18, replaygain_album_gain = ?19, replaygain_album_peak = ?20, \
+             updated_at = ?21 WHERE id = ?1",
+            params![
+                song_id,
+                t.title,
+                t.artist,
+                json(&t.artists),
+                t.featured_artists.as_deref().and_then(json),
+                t.album,
+                t.album_artist,
+                t.duration,
+                t.year,
+                t.genre,
+                t.track_number,
+                t.disc_number,
+                t.bitrate,
+                t.sample_rate,
+                t.bit_depth,
+                t.format,
+                track_gain,
+                track_peak,
+                album_gain,
+                album_peak,
+                chrono_now()
+            ],
+        )?;
+    }
+    tx.execute("UPDATE songs SET metadata_version = 1 WHERE id = ?1", [song_id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Mark the songs not in `seen`. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<usize> {
     let tx = write_tx(conn)?;
@@ -361,6 +554,38 @@ mod tests {
         assert!(!delete(&conn, id).unwrap());
         assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs"), "local");
         assert_eq!(footprint(&conn, id).unwrap(), Footprint::default());
+    }
+
+    fn file(path: &str, size: i64, etag: &str) -> FileSong {
+        let named = crate::webdav::names::from_path(path).unwrap();
+        FileSong { path: path.into(), named, size: Some(size), stamp: stamp_of(etag) }
+    }
+
+    #[test]
+    fn a_file_keeps_its_tags_until_it_changes() {
+        let (conn, id) = setup();
+        let first = [file("Artist/Album/01%20-%20One.flac", 10, "a"), file("two.mp3", 20, "b")];
+        assert_eq!(upsert_files(&conn, id, &first).unwrap(), Counts { added: 2, ..Counts::default() });
+        let row = "SELECT title || '|' || artist || '|' || IFNULL(album, '-') || '|' || IFNULL(duration, '-') \
+                   FROM songs WHERE external_id LIKE 'Artist%'";
+        assert_eq!(text(&conn, row), "One|Artist|Album|-");
+
+        let waiting = unread(&conn, id).unwrap();
+        assert_eq!(waiting.len(), 2);
+        let tags = FileTags { title: Some("Real title".into()), duration: Some(5), ..FileTags::default() };
+        set_tags(&conn, waiting[0].id, Some(&tags)).unwrap();
+        set_tags(&conn, waiting[1].id, None).unwrap();
+        assert!(unread(&conn, id).unwrap().is_empty());
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5");
+
+        assert_eq!(upsert_files(&conn, id, &first).unwrap(), Counts { unchanged: 2, ..Counts::default() });
+        assert!(unread(&conn, id).unwrap().is_empty(), "not read again");
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5");
+
+        let next = [file("Artist/Album/01%20-%20One.flac", 10, "new"), file("two.mp3", 21, "b")];
+        assert_eq!(upsert_files(&conn, id, &next).unwrap(), Counts { updated: 2, ..Counts::default() });
+        assert_eq!(unread(&conn, id).unwrap().len(), 2);
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5", "until they are read");
     }
 
     #[test]

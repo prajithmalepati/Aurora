@@ -76,8 +76,18 @@ pub async fn run(
     progress: impl FnMut(usize) + Send,
     cancel: impl Future<Output = ()> + Send,
 ) -> Result<Outcome, Failure> {
+    recorded(db, server_id, pass(db, client, server_id, progress), cancel).await
+}
+
+/// A pass, until done or `cancel` resolves, with its outcome kept on the server.
+pub(crate) async fn recorded(
+    db: &Mutex<Connection>,
+    server_id: i64,
+    pass: impl Future<Output = Result<Outcome, Failure>> + Send,
+    cancel: impl Future<Output = ()> + Send,
+) -> Result<Outcome, Failure> {
     let result = tokio::select! {
-        r = pass(db, client, server_id, progress) => r,
+        r = pass => r,
         () = cancel => Err(Failure::Cancelled),
     };
     let why = result.as_ref().err().map(Failure::to_string);

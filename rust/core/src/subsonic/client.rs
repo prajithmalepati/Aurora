@@ -71,7 +71,7 @@ fn fresh_salt() -> Result<String, Error> {
 
 /// A transport failure, reduced to fixed text: reqwest's own message can carry
 /// the request address.
-fn transport(e: &reqwest::Error) -> Error {
+pub(crate) fn transport(e: &reqwest::Error) -> Error {
     Error::Unreachable(if e.is_timeout() {
         NO_ANSWER
     } else if e.is_connect() {

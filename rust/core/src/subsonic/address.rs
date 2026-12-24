@@ -49,7 +49,7 @@ impl Address {
 
     /// Where to go after a redirect from `from`: the new path on the same
     /// origin with the query `from` had. Anything else in `location` is dropped.
-    pub(super) fn follow(&self, from: &Url, location: &str) -> Result<Url, Error> {
+    pub(crate) fn follow(&self, from: &Url, location: &str) -> Result<Url, Error> {
         let target = from
             .join(location)
             .map_err(|_| Error::NotSubsonic("it sent an unreadable redirect"))?;

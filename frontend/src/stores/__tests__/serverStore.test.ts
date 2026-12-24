@@ -134,3 +134,40 @@ describe("removing the server whose songs are being shown", () => {
     expect(useSongStore.getState().sourceFilter).toBeNull()
   })
 })
+
+describe("cloud storage", () => {
+  const form = { kind: "webdav", url: "https://dav.example.test", username: "demo", password: "hunter2" } as const
+
+  it("signs in first and gives the folders to choose from", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const folders = [{ path: "Music", name: "Music" }]
+    fetching(() => answer(200, { data: { folders } }))
+    expect(await useServerStore.getState().testStorage(form)).toEqual({ folders })
+    expect(calls).toEqual([{ url: "/servers/test", method: "POST" }])
+    fetching(() => answer(400, { detail: "Wrong user name or password", code: "wrong_credentials" }))
+    expect(await useServerStore.getState().testStorage(form)).toEqual({ field: "secret", message: "Wrong user name or password" })
+  })
+
+  it("shows the files once they are listed, and then how many tags are read", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const storage = { ...server, kind: "webdav" }
+    useServerStore.setState({ servers: [storage] })
+    const steps = [
+      { type: "progress", done: 2 },
+      { type: "listed", done: 2 },
+      { type: "progress", done: 2, read: 1, of: 2 },
+      { type: "done", added: 2, updated: 0, restored: 0, missing: 0, complete: true },
+    ]
+    const seen: unknown[] = []
+    const stop = useServerStore.subscribe((s) => seen.push(s.tags[1]))
+    fetching((url) =>
+      url.endsWith("/sync") ? new Response(steps.map((x) => `data: ${JSON.stringify(x)}\n\n`).join(""))
+      : url.endsWith("/servers") ? answer(200, { data: [storage] }) : answer(200, { data: [], meta: { total: 0 } }))
+    await useServerStore.getState().lookNow(1, true)
+    stop()
+    expect(seen).toContainEqual({ read: 1, of: 2 })
+    expect(useServerStore.getState().tags).toEqual({})
+    // once when the files are listed, once at the end
+    expect(calls.filter((c) => c.url.startsWith("/songs")).length).toBeGreaterThanOrEqual(2)
+  })
+})

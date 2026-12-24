@@ -249,5 +249,6 @@
 /* ---------- signing in to a music server: one field to a line, what went wrong under it ---------- */
 .set-signin { display: grid; max-width: 420px; }
 .set-signin .field { width: 100%; }
+.set-signin label { font-size: 13px; }
 .set-signin .set-warn { margin: -2px 0 0; }
 .set-signin-actions { display: flex; flex-wrap: wrap; gap: 8px; }

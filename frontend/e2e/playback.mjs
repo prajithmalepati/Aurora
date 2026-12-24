@@ -10,6 +10,7 @@ import {
   sample, maxSeekBySong, readState, sleep, apiCall, API, TOKEN, AUDIO_DIR,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
+import { fakeWebdav } from "./fakeWebdav.mjs"
 
 const failures = []
 function check(name, ok, detail) {
@@ -1687,6 +1688,99 @@ async function ownServer({ page }) {
   }
 }
 
+/** Cloud storage over WebDAV: connecting, its folder, its tags, playing, a wrong password and removing it. */
+async function cloudStorage({ page }) {
+  const fake = await fakeWebdav()
+  const servers = async () => (await apiCall("GET", "/servers")).data
+  const openConnections = async () => {
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+  }
+  try {
+    await openConnections()
+    const add = page.locator('[data-setting="storage-add"]')
+    await add.getByRole("button", { name: "Connect", exact: true }).click()
+    const password = add.getByLabel("Password", { exact: true })
+    await add.getByLabel("Address of the storage").fill(fake.url)
+    await add.getByLabel("User name").fill(fake.user)
+    await password.fill("wrong")
+    await password.press("Enter")
+    await add.getByRole("alert").waitFor()
+    check("cloud-storage: a wrong password is said", (await add.getByRole("alert").innerText()) === "Wrong user name or password")
+    check("cloud-storage: and nothing was kept", (await servers()).length === 0)
+
+    await password.fill("right horse")
+    await password.press("Enter")
+    const folder = add.getByLabel("Signed in. Which folder holds your music?")
+    await folder.waitFor()
+    check("cloud-storage: after signing in, a folder is asked for, all of it first",
+      (await folder.locator("option").allInnerTexts()).join() === "All folders,Films,Music")
+    await folder.selectOption("Music")
+    await add.getByRole("button", { name: "Add", exact: true }).click()
+    const row = page.locator('.set-row[data-setting^="server-"]:not([data-setting="server-add"])')
+    await row.getByText("2 songs, read").waitFor()
+    check("cloud-storage: connected, its files are counted", (await row.innerText()).includes("WebDAV · 2 songs, read just now"))
+    const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }))
+    check("cloud-storage: the password is not in the window's storage", !kept.includes("right horse"))
+
+    const [{ id, name, base_url }] = await servers()
+    check("cloud-storage: the folder is part of its address", base_url === `${fake.url}/Music`, base_url)
+    const songs = (await apiCall("GET", `/songs?source=server:${id}&limit=10`)).data
+    const [first, second] = [1, 2].map((n) => songs.find((s) => s.title === `Cloud song ${n}`))
+    check("cloud-storage: the tags arrive, over the names of the paths",
+      first?.artist === "Cloud Artist" && first.album === "Cloud Album" && first.duration === 20 && second?.duration === 45,
+      JSON.stringify(songs.map((s) => [s.title, s.artist, s.album, s.duration])))
+    check("cloud-storage: and the cover beside the files", !!first.album_art_path && !!second.album_art_path)
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Recently Added", exact: true }).click()
+    const listed = page.locator("tbody tr").filter({ hasText: "Cloud song 1" })
+    await listed.waitFor()
+    check("cloud-storage: the list names the storage on its songs", (await listed.innerText()).includes(name))
+
+    // or the browser plays what it has kept
+    const net = await page.context().newCDPSession(page)
+    await net.send("Network.enable")
+    await net.send("Network.setCacheDisabled", { cacheDisabled: true })
+    const passedBefore = fake.state.passedOn
+    await setCrossfade(page, 0)
+    await playQueue(page, [first, second])
+    await sleep(2500)
+    const one = await readState(page)
+    check("cloud-storage: a song of the storage plays", one.songId === first.id && one.isPlaying && one.seek > 1, JSON.stringify(one))
+    await sleep(21_000)
+    const two = await readState(page)
+    check("cloud-storage: and the next one after it", two.songId === second.id && two.isPlaying && two.seek > 1, JSON.stringify(two))
+    check("cloud-storage: which was passed on to another port, without the login",
+      fake.state.passedOn > passedBefore && fake.state.loginLeaked === 0, JSON.stringify(fake.state))
+    await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
+    for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowRight")
+    await sleep(1500)
+    const sought = await readState(page)
+    check("cloud-storage: seeking goes on from there", sought.isPlaying && sought.seek > two.seek + 8, `seek ${sought.seek.toFixed(1)}`)
+
+    fake.changePassword("new horse")
+    await openConnections()
+    await row.getByRole("button", { name: "Look now" }).click()
+    await row.getByRole("button", { name: "Sign in again" }).click()
+    await row.getByLabel("Password", { exact: true }).fill("new horse")
+    await row.getByLabel("Password", { exact: true }).press("Enter")
+    await row.getByRole("button", { name: "Look now" }).waitFor()
+    check("cloud-storage: signing in again reads it again", !(await row.innerText()).includes("no longer works"))
+
+    await row.getByRole("button", { name: `Remove ${name}` }).click()
+    const dialog = page.getByRole("alertdialog")
+    check("cloud-storage: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 2 songs out of your library"))
+    await dialog.getByRole("button", { name: "Remove" }).click()
+    await row.waitFor({ state: "detached" })
+    check("cloud-storage: Remove removes it and its songs",
+      (await servers()).length === 0 && (await apiCall("GET", `/songs?source=server:${id}&limit=1`)).meta.total === 0)
+  } finally {
+    // the other scenarios count the library's songs
+    for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    await fake.close()
+  }
+}
+
 /** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
  *  only the last page is drawn. */
 async function calmPages({ lib }) {
@@ -2006,6 +2100,7 @@ const SCENARIOS = {
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
   "own-server": ownServer,
+  "cloud-storage": cloudStorage,
 }
 
 const wanted = process.argv.slice(2)

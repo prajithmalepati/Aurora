@@ -16,6 +16,15 @@ export interface SignIn {
   username?: string
   password?: string
   api_key?: string
+  /** `webdav` for cloud storage */
+  kind?: "webdav"
+  /** cloud storage: the folder to look in, as the sign-in listed it */
+  folder?: string
+}
+
+export interface Folder {
+  path: string
+  name: string
 }
 
 /** What went wrong, and the field it belongs under. */
@@ -75,7 +84,11 @@ export function passMessage({ added, updated, restored, missing }: Pass, name: s
 }
 
 /** Reads a server's songs, telling how many it has come to. */
-async function sync(id: number, signal: AbortSignal, onCount: (done: number) => void): Promise<Pass> {
+async function sync(
+  id: number,
+  signal: AbortSignal,
+  on: { count: (done: number) => void; listed: () => void; tags: (read: number, of: number) => void },
+): Promise<Pass> {
   const token = getAuroraToken()
   const res = await fetch(`${getBaseUrl()}/api/servers/${id}/sync`, {
     method: "POST",
@@ -92,8 +105,12 @@ async function sync(id: number, signal: AbortSignal, onCount: (done: number) => 
     rest = lines.pop() ?? ""
     for (const line of lines) {
       if (!line.startsWith("data: ")) continue
-      const step = JSON.parse(line.slice(6)) as Pass & { type: string; done?: number; message?: string; code?: string }
-      if (step.type === "progress") onCount(step.done ?? 0)
+      const step = JSON.parse(line.slice(6)) as Pass & { type: string; done?: number; read?: number; of?: number; message?: string; code?: string }
+      if (step.type === "progress") {
+        if (step.of === undefined) on.count(step.done ?? 0)
+        else on.tags(step.read ?? 0, step.of)
+      }
+      if (step.type === "listed") on.listed()
       if (step.type === "done") return step
       if (step.type === "error") throw new ApiError(step.message ?? "could not be read", res.status, { code: step.code })
     }
@@ -127,6 +144,10 @@ interface ServerState {
   servers: Server[]
   /** songs read so far, by server, while one is being read */
   reading: Record<number, number>
+  /** cloud storage: tags read, of those to read */
+  tags: Record<number, { read: number; of: number }>
+  /** Cloud storage: signs in and says which folders there are, keeping nothing. */
+  testStorage: (form: SignIn) => Promise<{ folders: Folder[] } | Problem>
   fetchServers: () => Promise<void>
   /** Signs in, keeps the server and starts reading it. */
   connect: (form: SignIn) => Promise<Problem | null>
@@ -145,6 +166,15 @@ const stops = new Map<number, AbortController>()
 export const useServerStore = create<ServerState>((set, get) => ({
   servers: [],
   reading: {},
+  tags: {},
+
+  testStorage: async (form) => {
+    try {
+      return { folders: (await api.post<ApiResponse<{ folders: Folder[] }>>("/servers/test", form)).data.folders }
+    } catch (e) {
+      return problemOf(e)
+    }
+  },
 
   // the app works without it
   fetchServers: () =>
@@ -188,8 +218,13 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const name = () => get().servers.find((s) => s.id === id)?.name ?? "the server"
     count(0)
     try {
-      const pass = await sync(id, stop.signal, count)
-      if (pass.added || pass.updated || pass.restored || pass.missing) reloadLibrary()
+      const pass = await sync(id, stop.signal, {
+        count,
+        // the files are all there; their tags and covers follow
+        listed: reloadLibrary,
+        tags: (read, of) => set((s) => ({ tags: { ...s.tags, [id]: { read, of } } })),
+      })
+      if (pass.added || pass.updated || pass.restored || pass.missing || get().tags[id]) reloadLibrary()
       if (pass.complete) {
         if (!quiet) toast.success(passMessage(pass, name()))
       }
@@ -202,7 +237,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
     } finally {
       await get().fetchServers()
       stops.delete(id)
-      set((s) => ({ reading: Object.fromEntries(Object.entries(s.reading).filter(([k]) => Number(k) !== id)) }))
+      const others = <T>(of: Record<number, T>) => Object.fromEntries(Object.entries(of).filter(([k]) => Number(k) !== id))
+      set((s) => ({ reading: others(s.reading), tags: others(s.tags) }))
     }
   },
 
