@@ -1,4 +1,5 @@
 # wry writes the window's Kotlin classes when it is built and takes these lines into them. Only an Android build reads them.
+# Here and not in src-tauri/: Gradle starts cargo from this folder.
 [env]
 # Android ended the process that draws the page: without an answer it ends the whole app, and the music with it
 WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { app.aurora.mobile.Phone.gone(view); return true }"

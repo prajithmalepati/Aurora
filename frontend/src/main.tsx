@@ -9,9 +9,13 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
 import { installAndroid, onAndroid } from '@/lib/android'
+import { followWindow } from "@/lib/androidWindow"
 import { installAssistant } from '@/lib/assistant'
 
-if (onAndroid) installAndroid()
+if (onAndroid) {
+  installAndroid()
+  followWindow()
+}
 
 // Dev-only handle for the browser playback checks in frontend/e2e/.
 if (import.meta.env.DEV) {

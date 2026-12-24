@@ -16,7 +16,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import app.tauri.plugin.JSObject
 
-/** What the phone asks of the window around the page. Called from the classes wry writes (.cargo/config.toml). */
+/** What the phone asks of the window around the page. Called from the classes wry writes (frontend/.cargo/config.toml). */
 object Phone {
     /** The activity on screen; a recreated one takes its place. */
     var activity: Activity? = null

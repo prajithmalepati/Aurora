@@ -27,7 +27,7 @@ jobs:
       # hashFiles would be asked again after the build and then walks the whole target folder; git knows already
       - name: What goes into the APKs
         id: from
-        run: echo "key=$(git ls-files -s .github/workflows/android-try.yml frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(git ls-files -s .github/workflows/android-try.yml frontend/.cargo frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
 
       - name: APKs built from these files before
         id: built
@@ -96,7 +96,7 @@ jobs:
           # the one the checks drive: devtools, to talk to the window through the web view's debugger, and the hook
           VITE_ANDROID_CHECKS=1 npx tauri android build --apk --split-per-abi --target x86_64 --features tauri/devtools
           find src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*release*.apk' -exec cp {} "$RUNNER_TEMP/x86_64.apk" \;
-          # wry wrote our lines into its classes (.cargo/config.toml)
+          # wry wrote our lines into its classes (frontend/.cargo/config.toml)
           grep -rq "fun onRenderProcessGone" src-tauri/gen/android/app/src/main/java
           grep -rq "app.aurora.mobile.Phone.page" src-tauri/gen/android/app/src/main/java
 
