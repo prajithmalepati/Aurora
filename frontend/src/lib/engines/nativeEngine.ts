@@ -49,8 +49,8 @@ async function tellEqualizer(): Promise<void> {
       // With the usual engine, songs that only this one can open would sound unlike the rest.
       const gains = equalizer.on && audioEngine === "native" ? equalizer.gains : null
       if (gains === toldGains) return
-      toldGains = gains
       await invoke("audio_set_equalizer", { gains })
+      toldGains = gains
     }
   } catch (err) {
     console.warn("[audio] audio_set_equalizer failed", err)
@@ -69,7 +69,6 @@ function ensureListening(): Promise<unknown> {
       .then(() => invoke("audio_reset").catch(() => undefined))
       .then(() => {
         useSettingsStore.subscribe(() => void tellEqualizer())
-        return tellEqualizer()
       })
       .catch((err) => {
         listening = null
@@ -197,6 +196,7 @@ export class NativeEngine implements PlaybackEngine {
     }
     this.tail = this.tail
       .then(() => ensureListening())
+      .then(() => tellEqualizer())
       .then(() => invoke("audio_load", { voice: this.voice, songId }))
       .catch((err) => this.failLoad(err))
   }
