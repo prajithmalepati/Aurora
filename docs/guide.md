@@ -57,6 +57,10 @@ Right-click a song, or several selected ones, and choose **Edit details**. What 
 
 Open the menu of the playing song, in the player bar or on its page, and choose **Show in list**. Aurora goes to the list it plays from and marks its row.
 
+## The queue on the song page
+
+The covers beside the song are the queue. Press one to play it, or drag it to another place. With the keyboard, move to a cover with Tab, then press Alt+Left or Alt+Right. The light show can be changed at the top right.
+
 ## Playback
 
 - **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
