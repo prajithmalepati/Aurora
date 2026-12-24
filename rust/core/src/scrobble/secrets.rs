@@ -17,6 +17,9 @@ pub struct Connection {
     /// false after the provider rejected the credential (401/403, bad session).
     pub valid: bool,
     pub last_success_at: Option<i64>,
+    /// The user's own ListenBrainz server, which this was entered for; never used for another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// The sign-in for one of the user's music servers. No `Debug`, as above.
@@ -48,6 +51,9 @@ pub struct Secrets {
     /// By add-on id.
     #[serde(default)]
     pub addons: HashMap<String, AddonKey>,
+    /// Where lyrics are looked up instead of lrclib.net. Not secret; it is kept with the other addresses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics_url: Option<String>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());

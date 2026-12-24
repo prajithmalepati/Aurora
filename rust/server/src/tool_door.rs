@@ -236,7 +236,7 @@ async fn look(State(state): State<Arc<AppState>>, Extension(door): Held, Json(ca
             Ok(Ok(r)) => {
                 let changed = (r.imported + r.replaced).saturating_sub(r.new_songs);
                 door.tell(json!({"event": "look_done", "new": r.new_songs, "changed": changed}));
-                door.found(&state, r.new_songs + changed, r.waiting_found);
+                door.found(&state, r.new_songs + changed + r.pictures, r.waiting_found);
             }
             _ => {
                 eprintln!("Tools: a look failed");

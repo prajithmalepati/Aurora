@@ -1,4 +1,5 @@
 //! Scrobble queue persistence: enqueue, due batches, outcome bookkeeping.
+//! `provider` is the name a listen waits under: `scrobble::queue_name`.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -197,9 +198,12 @@ pub fn next_due(conn: &Connection, provider: &str) -> rusqlite::Result<Option<i6
     )
 }
 
-/// Disconnect: drop every queue row of the provider.
+/// Disconnect: drop every queue row of the provider, whichever of its servers it waits for.
 pub fn delete_provider(conn: &Connection, provider: &str) -> rusqlite::Result<usize> {
-    conn.execute("DELETE FROM scrobble_queue WHERE provider = ?1", [provider])
+    conn.execute(
+        "DELETE FROM scrobble_queue WHERE provider = ?1 OR substr(provider, 1, length(?1) + 1) = ?1 || ' '",
+        [provider],
+    )
 }
 
 #[cfg(test)]

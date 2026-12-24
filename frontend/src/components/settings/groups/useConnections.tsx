@@ -41,7 +41,7 @@ function useScrobbling() {
     }
   }
   const connect = (provider: string, a: string, b?: string) =>
-    run(provider, () => (provider === "lastfm" ? scrobbleApi.connectLastFm(a.trim(), b ?? "") : scrobbleApi.connectListenBrainz(a.trim())), "Could not connect")
+    run(provider, () => (provider === "lastfm" ? scrobbleApi.connectLastFm(a.trim(), b ?? "") : scrobbleApi.connectListenBrainz(a.trim(), b?.trim() || null)), "Could not connect")
   const disconnect = (provider: string) => void run(provider, () => scrobbleApi.disconnect(provider), "Could not disconnect")
   return { places, busy, errors, connect, disconnect }
 }

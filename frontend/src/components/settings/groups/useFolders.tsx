@@ -32,6 +32,8 @@ interface Looked {
   copies: number
   /** files it already had */
   known: number
+  /** songs whose cover from the folder is new, another or gone */
+  covers: number
 }
 
 /** Reads a folder and tells how far it is. The same call the scan dialog makes. */
@@ -46,7 +48,7 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ""
-  let result: Looked = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0 }
+  let result: Looked = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0, covers: 0 }
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return result
@@ -56,7 +58,7 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
       if (!line.startsWith("data: ")) continue
       const step = JSON.parse(line.slice(6)) as {
         type: string; done?: number; total?: number; message?: string
-        imported?: number; new_songs?: number; moved?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
+        imported?: number; new_songs?: number; moved?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number; pictures?: number
       }
       if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
       if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
@@ -66,6 +68,7 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
         moved: step.moved ?? 0,
         copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
         known: step.skipped_exact ?? 0,
+        covers: step.pictures ?? 0,
       }
       if (step.type === "error") throw new Error(step.message)
     }
@@ -76,11 +79,12 @@ const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? pa
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 /** What a look found; `before` songs had come along with the folder already. */
-export function lookedMessage({ imported, newSongs, moved, copies, known }: Looked, name: string, before = 0): string {
+export function lookedMessage({ imported, newSongs, moved, copies, known, covers }: Looked, name: string, before = 0): string {
   const found = before + moved
   if (found) return `${songs(found)} found again in ${name}${newSongs ? `, ${newSongs.toLocaleString()} added` : ""}`
   if (newSongs) return `${songs(newSongs)} added from ${name}`
   if (imported) return `${songs(imported)} read again in ${name}`
+  if (covers) return `Covers updated for ${songs(covers)} in ${name}`
   if (!copies || known) return `Nothing new in ${name}`
   return copies === 1 ? `The song in ${name} is already in your library` : `The ${songs(copies)} in ${name} are already in your library`
 }
@@ -121,7 +125,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     try {
       const result = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
       void refresh()
-      if (result.imported) {
+      if (result.imported || result.covers) {
         libraryChanged()
         void useSongStore.getState().refetchSongs()
         void usePlaylistStore.getState().fetchPlaylists()

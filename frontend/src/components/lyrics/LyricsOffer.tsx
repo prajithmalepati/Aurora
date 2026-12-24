@@ -1,3 +1,5 @@
+import { useEffect } from "react"
+import { useLyricsAddressStore, useLyricsHost } from "@/stores/lyricsAddressStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { Lyrics } from "@/types/lyrics"
 
@@ -9,12 +11,14 @@ interface Props {
 
 /** What stands under words that cannot follow the song, or where there are none. */
 export function LyricsOffer({ lyrics, online, looking }: Props) {
+  const host = useLyricsHost()
+  useEffect(() => void useLyricsAddressStore.getState().load(), [])
   if (lyrics?.synced?.length) return null
   const words = !!lyrics?.plain
   if (online) {
     const line = looking
       ? words ? "Looking for timed lyrics…" : "Looking for lyrics…"
-      : lyrics?.failed ? "Couldn't reach lrclib.net." : words ? "No timed version found." : null
+      : lyrics?.failed ? `Couldn't reach ${host}.` : words ? "No timed version found." : null
     return <div className="lyrics-offer" role="status">{line && <p>{line}</p>}</div>
   }
   return (
@@ -23,7 +27,7 @@ export function LyricsOffer({ lyrics, online, looking }: Props) {
       <button type="button" className="btn-sec" onClick={() => useSettingsStore.getState().setLyricsOnlineLookup(true)}>
         {words ? "Find timed lyrics online" : "Find lyrics online"}
       </button>
-      <p>Sends the title, artist, album and duration to lrclib.net</p>
+      <p>Sends the title, artist, album and duration to {host}</p>
     </div>
   )
 }
