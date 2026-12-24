@@ -15,22 +15,32 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type {
+  FailureReason,
   PlaybackEngine,
   PlaybackEvent,
   PlaybackEventHandler,
   PlaybackEventPayloads,
+  PlaybackFailure,
   PlaybackSource,
 } from "@/types/playback"
 
 type NativeEvent =
   | { type: "load"; voice: string; duration: number }
-  | { type: "loaderror"; voice: string; message: string }
+  | { type: "loaderror"; voice: string; reason: FailureReason; message: string }
   | { type: "play"; voice: string }
   | { type: "pause"; voice: string }
   | { type: "end"; voice: string }
-  | { type: "playerror"; voice: string; message: string }
+  | { type: "playerror"; voice: string; reason: FailureReason; message: string }
+  | { type: "devicelost"; voice: string; at_play: boolean; message: string }
   | { type: "buffering"; voice: string; buffering: boolean }
   | { type: "position"; voice: string; secs: number }
+
+/** The numbers the web engine has for the same: could not be decoded, not supported. */
+const CODES: Record<FailureReason, number | null> = { file: 3, format: 4, device: null, engine: null }
+
+function failure(reason: FailureReason, message: unknown): PlaybackFailure {
+  return { code: CODES[reason], name: `native ${reason} error`, message: String(message), reason }
+}
 
 const voices = new Map<string, NativeEngine>()
 let listening: Promise<unknown> | null = null
@@ -101,7 +111,10 @@ export class NativeEngine implements PlaybackEngine {
   private dead = false
   private loaded = false
   private loadPending = false
+  /** Told to play. */
   private playing = false
+  /** The engine says that it plays: the clock runs. */
+  private sounding = false
   private dur = 0
   private anchorPos = 0
   private anchorAt = 0
@@ -122,28 +135,33 @@ export class NativeEngine implements PlaybackEngine {
         if (!this.loadPending) break // already reported (e.g. via a rejected invoke)
         this.loaded = false
         this.loadPending = false
-        this.playing = false
-        this.emit("loaderror", ev.message)
+        this.halt()
+        this.emit("loaderror", failure(ev.reason, ev.message))
         break
       case "play":
         this.playing = true
+        this.sounding = true
         this.anchorAt = Date.now()
         this.emit("play", undefined)
         break
       case "pause":
-        this.freezePosition()
-        this.playing = false
+        this.halt()
         this.emit("pause", undefined)
         break
       case "end":
-        this.playing = false
+        this.halt()
         this.anchorPos = this.dur
-        this.anchorAt = Date.now()
         this.emit("end", undefined)
         break
       case "playerror":
-        this.playing = false
-        this.emit("playerror", ev.message)
+        this.halt()
+        this.snapFade()
+        this.emit("playerror", failure(ev.reason, ev.message))
+        break
+      case "devicelost":
+        this.halt()
+        this.snapFade()
+        this.emit("devicelost", { atPlay: ev.at_play })
         break
       case "buffering":
         // load() already announced buffering; skip the engine's echo.
@@ -171,9 +189,10 @@ export class NativeEngine implements PlaybackEngine {
     this.listeners.get(event)?.forEach((handler) => handler(payload))
   }
 
-  private freezePosition(): void {
+  private halt(): void {
     this.anchorPos = this.position()
-    this.anchorAt = Date.now()
+    this.playing = false
+    this.sounding = false
   }
 
   load(source: PlaybackSource): void {
@@ -181,9 +200,9 @@ export class NativeEngine implements PlaybackEngine {
     this.started = true
     this.loaded = false
     this.playing = false
+    this.sounding = false
     this.dur = 0
     this.anchorPos = 0
-    this.anchorAt = Date.now()
     this.fadeState = null
     this.loadPending = true
     voices.set(this.voice, this)
@@ -204,29 +223,31 @@ export class NativeEngine implements PlaybackEngine {
   private failLoad(err: unknown): void {
     if (this.dead || !this.loadPending) return
     this.loadPending = false
-    this.emit("loaderror", typeof err === "string" ? err : "native load failed")
+    this.emit("loaderror", failure("engine", err))
   }
 
   play(): void {
     if (this.dead || !this.started) return
     this.playing = true
-    this.anchorAt = Date.now()
-    this.fire("audio_play")
+    this.send("audio_play").catch((err) => {
+      // the event of the engine's end may have said so already
+      if (this.dead || !this.playing) return
+      this.halt()
+      this.emit("playerror", failure("engine", err))
+    })
   }
 
   pause(): void {
     if (this.dead || !this.started) return
-    this.freezePosition()
-    this.playing = false
+    this.halt()
     this.snapFade()
     this.fire("audio_pause")
   }
 
   stop(): void {
     if (this.dead || !this.started) return
-    this.playing = false
+    this.halt()
     this.anchorPos = 0
-    this.anchorAt = Date.now()
     this.fire("audio_stop")
   }
 
@@ -249,7 +270,7 @@ export class NativeEngine implements PlaybackEngine {
 
   position(): number {
     if (!this.loaded) return 0
-    if (!this.playing) return this.anchorPos
+    if (!this.sounding) return this.anchorPos
     const p = this.anchorPos + (Date.now() - this.anchorAt) / 1000
     return this.dur > 0 ? Math.min(p, this.dur) : p
   }
@@ -290,7 +311,7 @@ export class NativeEngine implements PlaybackEngine {
     this.fire("audio_fade", { from: f, to: t, ms: Math.round(durationMs) })
   }
 
-  /** The engine jumps an in-flight fade to its target on pause. */
+  /** The engine jumps an in-flight fade to its target when it pauses. */
   private snapFade(): void {
     if (this.fadeState) {
       this.volume = this.fadeState.to

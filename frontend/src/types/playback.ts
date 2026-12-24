@@ -31,6 +31,18 @@ export interface PlaybackSource {
   local?: boolean
 }
 
+/** What a failure of Aurora's own engine is about. */
+export type FailureReason = "file" | "format" | "device" | "engine"
+
+/** What engines report with `loaderror` and `playerror`. */
+export interface PlaybackFailure {
+  /** MediaError.code where one fits */
+  code: number | null
+  name: string
+  message: string
+  reason?: FailureReason
+}
+
 /**
  * Event payloads. Events fire once per occurrence and are NOT replayed to
  * late subscribers — a handler attached after `load` completed will not
@@ -49,6 +61,9 @@ export interface PlaybackEventPayloads {
   loaderror: unknown
   /** Starting playback failed; payload is the engine-specific error detail. */
   playerror: unknown
+  /** The song is paused at its place: its sound device is gone, or there was
+   *  none when Play was pressed (`atPlay`). Play goes on over the next one. */
+  devicelost: { atPlay: boolean }
   /**
    * Buffering state changed. `true` when the engine starts fetching/decoding
    * and playback cannot proceed; `false` once playback starts or fails
