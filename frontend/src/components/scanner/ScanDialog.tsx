@@ -140,7 +140,7 @@ export function ScanDialog() {
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Scan a music folder</DialogTitle>
+          <DialogTitle>Add a folder</DialogTitle>
         </DialogHeader>
 
         <form
@@ -310,14 +310,14 @@ export function ScanDialog() {
                 variant="ghost"
                 onClick={running ? useImportStore.getState().stop : () => handleClose(false)}
               >
-                {running ? "Stop" : "Close"}
+                {running ? "Stop" : "Cancel"}
               </Button>
               <Button
                 type="submit"
                 disabled={!folderPath || loading}
                 variant="primary"
               >
-                {loading ? "Scanning…" : "Scan"}
+                {loading ? "Adding…" : "Add"}
               </Button>
             </>
           )}

@@ -150,7 +150,7 @@ export function WelcomeOverlay() {
               <span className="first-window">
                 <FolderPlus strokeWidth={1.4} aria-hidden="true" />
               </span>
-              <b>Choose your music folder</b>
+              <b>Add a folder</b>
               <span>or drop it here</span>
             </button>
             <div className="first-more">

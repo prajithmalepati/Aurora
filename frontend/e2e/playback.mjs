@@ -510,10 +510,10 @@ async function firstScan({ page }) {
   })
   await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
   await page.reload()
-  await page.getByRole("button", { name: /^Choose your music folder/ }).click()
+  await page.getByRole("button", { name: /^Add a folder/ }).click()
   const dialog = page.getByRole("dialog")
   await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
-  await dialog.getByRole("button", { name: "Scan", exact: true }).click()
+  await dialog.getByRole("button", { name: "Add", exact: true }).click()
   // the page itself shows how the import goes, and leaves for Mix when all covers are in
   await dialog.waitFor({ state: "hidden" })
   await page.locator(".mix-hit").first().waitFor({ timeout: 60_000 })
