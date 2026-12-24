@@ -32,6 +32,10 @@ fn app() -> axum::Router {
            (3, 'Three', 'C', NULL, NULL, 2001, NULL, 'manual', '', '');",
     )
     .unwrap();
+    serve(conn)
+}
+
+fn serve(conn: aurora_core::rusqlite::Connection) -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
@@ -73,6 +77,42 @@ async fn several_songs_at_once_and_undo() {
     let (status, body) = call(&app, "POST", "/api/songs/details/restore", json!({"before": body["data"]["before"]})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(songs(&app).await, was);
+}
+
+#[tokio::test]
+async fn undo_takes_back_5000_songs_with_long_names() {
+    let conn = aurora_core::db::open_memory().unwrap();
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+         INSERT INTO songs (id, title, artist, album, album_artist, genre, source, created_at, updated_at)
+         SELECT i, printf('%.300c', 't') || i, printf('%.200c', 'a'), printf('%.200c', 'b'), printf('%.200c', 'c'),
+                printf('%.100c', 'g'), 'manual', '', '' FROM n;",
+    )
+    .unwrap();
+    let app = serve(conn);
+    let ids: Vec<i64> = (1..=5000).collect();
+    let fields = json!({"artist": "X", "album": "Y", "album_artist": "Z", "genre": "W"});
+    let (status, body) = edit(&app, json!(ids), fields).await;
+    assert_eq!(status, StatusCode::OK);
+    let undo = json!({"before": body["data"]["before"]});
+    assert!(undo.to_string().len() > 2 * 1024 * 1024, "larger than a request is by default");
+
+    let (status, body) = call(&app, "POST", "/api/songs/details/restore", undo).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["songs"].as_array().unwrap().len(), 5000);
+    assert_eq!(body["data"]["songs"][4999]["artist"].as_str().map(str::len), Some(200));
+}
+
+#[tokio::test]
+async fn a_song_says_that_something_was_typed_for_it() {
+    let app = app();
+    let flag = async |app: &axum::Router| call(app, "GET", "/api/songs/1", Value::Null).await.1["data"]["edited"].clone();
+    assert_eq!(flag(&app).await, Value::Null);
+    edit(&app, json!([1]), json!({"title": "Typed"})).await;
+    assert_eq!(flag(&app).await, json!(true));
+    let (_, list) = call(&app, "GET", "/api/songs?limit=10", Value::Null).await;
+    let marked = list["data"].as_array().unwrap().iter().filter(|s| s["edited"] == true).count();
+    assert_eq!(marked, 1);
 }
 
 #[tokio::test]

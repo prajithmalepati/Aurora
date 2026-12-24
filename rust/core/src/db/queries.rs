@@ -29,7 +29,8 @@ SELECT
     s.created_at, s.updated_at,
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
-    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
+    s.user_edits IS NOT NULL AS edited
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -107,6 +108,10 @@ fn push_v21_fields(
         obj.insert("album_artist".into(), row.get::<_, Option<String>>(first + 4)?.into());
         obj.insert("play_count".into(), row.get::<_, i64>(first + 5)?.into());
         obj.insert("last_played_at".into(), row.get::<_, Option<String>>(first + 6)?.into());
+        // there only when something was typed for this song
+        if row.get::<_, bool>(first + 7)? {
+            obj.insert("edited".into(), true.into());
+        }
     }
     Ok(song)
 }
@@ -848,7 +853,8 @@ SELECT
     ps.start_time_ms, ps.end_time_ms, ps.position,
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
-    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at
+    (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
+    s.user_edits IS NOT NULL AS edited
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id

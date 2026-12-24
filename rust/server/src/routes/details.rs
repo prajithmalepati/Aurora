@@ -48,7 +48,13 @@ fn refused(e: EditError) -> Response {
 /// The songs as they are now, and what Undo needs to send back.
 fn answer(conn: &Connection, ids: &[i64], before: Vec<Before>) -> Response {
     match queries::get_songs_by_ids(conn, ids) {
-        Ok(songs) => envelope::ok(json!({ "songs": songs, "before": before }), "ok").into_response(),
+        Ok(mut songs) => {
+            // only the words are of use here, and 5000 waveforms are not small
+            for song in songs.iter_mut().filter_map(Value::as_object_mut) {
+                song.remove("waveform_peaks");
+            }
+            envelope::ok(json!({ "songs": songs, "before": before }), "ok").into_response()
+        }
         Err(e) => {
             eprintln!("edit details failed: {e}");
             fail(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the songs")
