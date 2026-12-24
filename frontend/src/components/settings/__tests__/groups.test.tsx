@@ -39,6 +39,12 @@ describe("the groups of Settings", () => {
     expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
   })
 
+  it("find the sleep timer, which is in the queue panel", async () => {
+    const playback = await rows(async () => (await import("../groups/usePlayback")).usePlayback)
+    const { findSettings } = await import("../setting")
+    expect(findSettings(playback, "sleep timer", () => "Playback").map((s) => s.id)).toEqual(["sleep"])
+  })
+
   it("show each heading of Look and motion once: the sky, the song page, lists", async () => {
     const look = await rows(async () => (await import("../groups/useLook")).useLook)
     const headings = look.map((s) => s.section).filter((section, i) => section !== look[i - 1]?.section)

@@ -184,7 +184,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return addToQueue(t)
     case "album":
       if ("album" in t && t.album) {
-        useMenu.setState({ visit: { album: t.album } })
+        useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
         useSongStore.getState().setView({ kind: "albums" })
       }
       return
@@ -223,6 +223,10 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
         t.removeFromPlaylist?.(await t.music.load())
         t.done?.()
       }
+      return
+    case "moveUp":
+    case "moveDown":
+      if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
       return
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)

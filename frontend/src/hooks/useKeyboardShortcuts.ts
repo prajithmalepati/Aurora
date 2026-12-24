@@ -29,6 +29,14 @@ function seekBy(e: KeyboardEvent, way: -1 | 1): void {
   if (to !== null) requestSeek(to)
 }
 
+/** The page's own search field, where it has one in sight. */
+function ownSearch(): HTMLInputElement | null {
+  const input = document.querySelector<HTMLInputElement>(".view-search input")
+  if (!input?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null
+  const { top, bottom, width } = input.getBoundingClientRect()
+  return width > 0 && bottom > 0 && top < window.innerHeight ? input : null
+}
+
 /** The Mix search box, or the typed query's. The view may still be on its way. */
 function focusSearch(selector = '.mix-search input, .mix-query-bar input[type="text"]', triesLeft = 10): void {
   setTimeout(() => {
@@ -106,6 +114,9 @@ export function useKeyboardShortcuts() {
       // All remaining shortcuts only fire when NOT typing and NOT in a dialog
       if (isTyping || isInDialog) return
 
+      // reached with the keyboard, a button takes Space for itself; after a click Space still plays or pauses
+      if (e.code === "Space" && active?.matches('button:focus-visible, [role="button"]:focus-visible')) return
+
       if (typeof shortcut === "object") {
         const playlist = playlistsRef.current[shortcut.playlist]
         if (playlist) setView({ kind: "playlist", playlistId: playlist.id })
@@ -115,10 +126,15 @@ export function useKeyboardShortcuts() {
       actions[shortcut](e)
     }
 
-    /** Ctrl+F and /: the filter, with its search box focused; in Settings, the search there. */
+    /** Ctrl+F and /: the page's search field; in Settings, the search there; else the filter, with its box focused. */
     const find = (e: KeyboardEvent) => {
       e.preventDefault()
       if (viewRef.current.kind === "settings") return focusSearch("[data-settings-search]")
+      const own = ownSearch()
+      if (own) {
+        own.focus()
+        return own.select()
+      }
       if (viewRef.current.kind !== "filter") setView({ kind: "filter" })
       focusSearch()
     }

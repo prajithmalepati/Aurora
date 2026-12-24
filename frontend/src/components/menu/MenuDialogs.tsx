@@ -17,30 +17,10 @@ import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
 import { refresh } from "./actions"
-import { useMenu, type MenuDialog } from "./store"
-
-type Question = Exclude<MenuDialog, { kind: "edit-song" | "rename-smart" }>
+import { useMenu } from "./store"
+import { wording, type Question } from "./wording"
 
 const close = () => useMenu.setState({ dialog: null })
-
-function wording(q: Question): { title: string; text: string } {
-  switch (q.kind) {
-    case "delete-songs":
-      return {
-        title: q.songs.length === 1 ? `Delete "${q.songs[0].title}"?` : `Delete ${q.songs.length} songs?`,
-        text: `${q.songs.length === 1 ? "The song leaves" : "The songs leave"} your library, playlists and tags. Files on disk are not touched. This cannot be undone.`,
-      }
-    case "delete-playlist":
-      return { title: `Delete playlist "${q.name}"?`, text: "Its songs stay in your library. This cannot be undone." }
-    case "delete-smart":
-      return { title: `Delete smart playlist "${q.sp.name}"?`, text: "Its songs stay in your library. This cannot be undone." }
-    case "delete-tag":
-      return {
-        title: `Delete tag "${q.name}"?`,
-        text: `It is taken off ${q.count} song${q.count === 1 ? "" : "s"}. The songs stay. This cannot be undone.`,
-      }
-  }
-}
 
 async function answer(q: Question) {
   switch (q.kind) {

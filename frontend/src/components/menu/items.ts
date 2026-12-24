@@ -15,6 +15,8 @@ const LABELS: Record<ItemId, string> = {
   trim: "Trim",
   removeFromPlaylist: "Remove from this playlist",
   removeFromQueue: "Remove from the queue",
+  moveUp: "Move up",
+  moveDown: "Move down",
   delete: "Delete",
   deleteSongs: "Delete from library",
   reset: "Reset",
@@ -47,16 +49,19 @@ function groups(t: Target): Wanted[][] {
         COLLECT,
         one ? places(t, t.onAlbumPage) : [],
         one ? [!t.server && "edit", t.trim && t.local && "trim"] : [],
-        [t.removeFromPlaylist && "removeFromPlaylist", !t.server && "deleteSongs"],
+        [t.removeFromPlaylist && "removeFromPlaylist"],
+        [!t.server && "deleteSongs"],
       ]
     }
     case "queue":
       return [
         ["play", !t.current && "next"],
+        [t.up && "moveUp", t.down && "moveDown"],
         COLLECT,
         places(t),
         [!t.server && "edit"],
-        [!t.current && "removeFromQueue", !t.server && "deleteSongs"],
+        [!t.current && "removeFromQueue"],
+        [!t.server && "deleteSongs"],
       ]
     case "album":
       return [PLAY, COLLECT, places(t, t.onAlbumPage)]

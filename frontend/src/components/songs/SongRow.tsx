@@ -110,6 +110,7 @@ export const SongRow = memo(function SongRow({
             className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
+            aria-label={`Move ${song.title}`}
           >
             <GripVertical className="h-3.5 w-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
           </td>

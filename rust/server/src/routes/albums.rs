@@ -1,6 +1,6 @@
 //! Albums router — ported from the Python backend.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -30,25 +30,33 @@ pub async fn list_albums(
     }
 }
 
-/// GET /api/albums/{album_name} — songs in an album.
+#[derive(serde::Deserialize)]
+pub struct AlbumQuery {
+    /// The artist `GET /api/albums` names the album with: two albums can share a name.
+    artist: Option<String>,
+}
+
+/// GET /api/albums/{album_name}?artist= — songs in an album.
 pub async fn get_album(
     State(state): State<Arc<AppState>>,
     Path(album_name): Path<String>,
+    Query(query): Query<AlbumQuery>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_album_songs(&conn, &album_name) {
-        Ok(songs) => {
+    match aurora_core::db::queries::get_album_songs(&conn, &album_name, query.artist.as_deref()) {
+        Ok((album_artist, songs)) => {
             if songs.is_empty() {
                 return envelope::not_found("Album not found").into_response();
             }
-            envelope::ok(
-                serde_json::json!({
-                    "album_name": album_name,
-                    "songs": songs,
-                }),
-                "ok",
-            )
-            .into_response()
+            let mut data = serde_json::json!({
+                "album_name": album_name,
+                "songs": songs,
+            });
+            // said only where an artist was asked for
+            if let Some(artist) = album_artist {
+                data["album_artist"] = artist.into();
+            }
+            envelope::ok(data, "ok").into_response()
         }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,

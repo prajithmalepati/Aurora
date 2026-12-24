@@ -1,4 +1,4 @@
-import { playAllSongs } from "@/mix/play"
+import { playListed } from "@/mix/play"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { isPlayable } from "@/stores/playerStore"
 import { useEffect, useState, lazy, Suspense, type ComponentType, type ReactNode } from "react"
@@ -166,10 +166,7 @@ function App() {
   useMediaSession()
 
   // All Songs and Recently Added play the whole list, of which `songs` is only the loaded part
-  const playAll = (how: { from?: Song; shuffle?: boolean }) => {
-    const { lastSearch, lastSourceFilter, sortField, sortOrder } = useSongStore.getState()
-    void playAllSongs({ search: lastSearch, source: lastSourceFilter, sort: sortField, order: sortOrder }, how)
-  }
+  const playAll = (how: { from?: Song; shuffle?: boolean }) => void playListed(how)
 
   const handlePlaySong = (song: Song) => {
     // a song that cannot play goes to the player, which says why

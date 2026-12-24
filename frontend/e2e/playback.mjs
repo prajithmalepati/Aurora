@@ -514,7 +514,7 @@ async function firstScan({ page }) {
   await page.getByRole("button", { name: /^Choose your music folder/ }).click()
   const dialog = page.getByRole("dialog")
   await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
-  await dialog.getByRole("button", { name: "Scan", exact: true }).click()
+  await dialog.getByRole("button", { name: "Add", exact: true }).click()
   // the page itself shows how the import goes, and leaves for Mix when all covers are in
   await dialog.waitFor({ state: "hidden" })
   await page.locator(".mix-hit").first().waitFor({ timeout: 60_000 })
@@ -1737,6 +1737,175 @@ async function calmPages({ lib }) {
   }
 }
 
+/** What the usability pass found: undo for the queue, keys that do what they say, and places that keep what was typed. */
+async function usability({ page, lib }) {
+  const player = () => page.evaluate(() => {
+    const p = window.__auroraTest.player.getState()
+    return { queue: p.queue.map((s) => s.id), song: p.currentSong?.id ?? null, isPlaying: p.isPlaying, seek: p.seek }
+  })
+  const fresh = async () => {
+    await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
+    await page.reload()
+    await page.waitForFunction(() => window.__auroraTest !== undefined)
+  }
+  const [a, b, c, d] = ["len_20s.flac", "len_45s.flac", "len_300s.flac", "tone.mp3"].map((f) => lib.get(f))
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+
+  // scenarios before this one may leave songs without a file, which cannot be queued
+  const total = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.file_path || s.source.startsWith("addon:")).length
+  // Shuffle library takes the whole list, of which only the first page of two songs has come
+  await page.route(/\/api\/songs\?limit=/, async (route) => {
+    if (!route.request().url().includes("offset=0")) return
+    const res = await route.fetch()
+    const body = await res.json()
+    await route.fulfill({ response: res, json: { ...body, data: body.data.slice(0, 2) } })
+  })
+  await fresh()
+  await page.getByRole("button", { name: "Shuffle library" }).click()
+  await sleep(1500)
+  check("usability: Shuffle library queues the whole library", (await player()).queue.length === total, `${(await player()).queue.length} of ${total}`)
+  await page.unroute(/\/api\/songs\?limit=/)
+  await fresh()
+
+  // a queue built by hand comes back, and the song that was pressed goes on
+  await playQueue(page, [a, b])
+  await page.evaluate((song) => window.__auroraTest.player.getState().addToQueue(song), c)
+  await playQueue(page, [d])
+  await sleep(1200)
+  const before = await player()
+  await page.getByRole("button", { name: "Undo" }).click()
+  await sleep(1200)
+  const after = await player()
+  check("usability: Undo brings the replaced queue back around the song that plays",
+    after.song === d.id && JSON.stringify(after.queue) === JSON.stringify([a.id, d.id, b.id, c.id]), JSON.stringify(after.queue))
+  check("usability: and the song plays on", after.isPlaying && after.seek > before.seek, `${before.seek} → ${after.seek}`)
+
+  await page.getByRole("button", { name: "Open queue" }).click()
+  await page.getByRole("button", { name: "Clear Queue" }).click()
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Queue cleared" })
+  await toast.waitFor()
+  await sleep(500)
+  const [said, panel] = [await toast.boundingBox(), await page.locator(".side-panel").boundingBox()]
+  check("usability: a toast stands beside the open panel", said.x + said.width <= panel.x, `${said.x + said.width} and ${panel.x}`)
+  await toast.getByRole("button", { name: "Undo" }).click()
+  check("usability: Clear Queue can be undone", (await player()).queue.length === 4, JSON.stringify(await player()))
+  await page.getByRole("button", { name: "Close queue panel" }).click()
+
+  // Space presses the button the keyboard stands on
+  const albums = page.getByRole("button", { name: "Albums", exact: true })
+  await page.getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByRole("button", { name: "All Songs", exact: true }).focus()
+  for (let i = 0; i < 12 && !(await albums.evaluate((el) => el.matches(":focus-visible"))); i++) await page.keyboard.press("Tab")
+  await page.keyboard.press("Space")
+  await page.getByRole("heading", { name: "Albums" }).waitFor({ timeout: 3000 }).catch(() => {})
+  check("usability: Space on a focused button presses it and leaves the music", (await player()).isPlaying && await page.getByRole("heading", { name: "Albums" }).count() === 1)
+
+  await page.getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.locator(".view-search input").waitFor()
+  await sleep(500)
+  await page.keyboard.press("Control+f")
+  await sleep(300)
+  check("usability: Ctrl+F stays on the page and goes to its search", await page.locator(".view-search input").evaluate((el) => el === document.activeElement))
+  await page.locator(".view-search input").blur()
+
+  // an album's page, opened from a song: its songs in track order, and Escape or Alt+Left leave it
+  for (const key of ["Escape", "Alt+ArrowLeft"]) {
+    await page.getByRole("button", { name: "All Songs", exact: true }).click()
+    // only the rows near the view are drawn: the search brings the one that is wanted
+    await page.locator(".view-search input").fill("len_20s")
+    await page.locator(".song-row", { hasText: "len_20s" }).click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Go to album" }).click()
+    await page.locator(".album-page .song-row").first().waitFor()
+    if (key === "Escape") {
+      const titles = await page.locator(".album-page .song-row").allInnerTexts()
+      check("usability: an album is listed in track order", titles[0].includes("tone_16_44") && titles[1].includes("tone_24_96"), titles.slice(0, 2).join(" | "))
+    }
+    await page.keyboard.press(key)
+    await page.locator(".album-page").waitFor({ state: "detached", timeout: 3000 }).catch(() => {})
+    check(`usability: ${key} leaves the album's page`, await page.locator(".album-page").count() === 0)
+  }
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.locator("[data-settings-search]").fill("sleep")
+  await page.getByRole("button", { name: "Open queue", exact: true }).first().waitFor()
+  check("usability: the settings search finds the sleep timer", await page.getByText("Sleep timer").count() > 0)
+
+  await page.locator("[data-settings-search]").fill("add a folder")
+  await page.getByRole("button", { name: "Choose a folder" }).click()
+  const dialog = page.getByRole("dialog")
+  check("usability: a folder is watched unless that is unticked", await dialog.getByRole("checkbox").last().isChecked())
+  await dialog.locator("#scan-path").fill("/no/such/folder")
+  await dialog.getByRole("button", { name: "Add", exact: true }).click()
+  await dialog.getByText("There is no folder at that place.").waitFor({ timeout: 5000 }).catch(() => {})
+  check("usability: a wrong path keeps the dialog and what was typed",
+    await dialog.getByText("There is no folder at that place.").count() === 1 && await dialog.locator("#scan-path").inputValue() === "/no/such/folder")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await fresh()
+}
+
+/** The small things of the usability pass that can be seen: the ticked songs, the line in the head, the queue. */
+async function usabilityLooks({ page, lib }) {
+  const songs = ["len_20s.flac", "len_45s.flac", "len_300s.flac", "tone.mp3"].map((f) => lib.get(f))
+  const queue = () => page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.id))
+  const size = page.viewportSize()
+  await setCrossfade(page, 0)
+  await setRepeat(page, "none")
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.getByRole("button", { name: "Select", exact: true }).click()
+  for (const i of [0, 1, 2]) await page.locator(".song-row").nth(i).getByRole("checkbox").click()
+  check("looks: select mode says how many are ticked", await page.getByText("3 selected").count() === 1)
+  await page.getByRole("button", { name: "More for the selection" }).click()
+  check("looks: More opens the menu of all of them", await page.getByRole("menu").getByText("3 songs").count() === 1)
+  await page.keyboard.press("Escape")
+
+  // the line under a page's name, inside the head
+  const list = (await apiCall("POST", "/playlists", { name: "e2e looks" })).data.id
+  for (const song of songs) await apiCall("POST", `/playlists/${list}/songs`, { song_id: song.id })
+  await page.reload()
+  await page.waitForFunction(() => window.__auroraTest !== undefined)
+  await page.locator(".night-sidebar").getByText("e2e looks", { exact: true }).click()
+  const line = page.locator(".night-main header").getByText(/^4 songs/)
+  await line.waitFor({ timeout: 5000 }).catch(() => {})
+  const [under, name, head] = await Promise.all(
+    [line, page.getByRole("heading", { name: "e2e looks" }), page.locator(".night-main header", { has: page.getByRole("heading", { name: "e2e looks" }) })].map((l) => l.boundingBox()))
+  check("looks: at 1280x800 the count stands under the name, inside the head",
+    under && under.y >= name.y + name.height - 2 && under.y + under.height <= head.y + head.height, JSON.stringify({ under, name, head }))
+
+  // the queue
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Open queue" }).click()
+  const rows = page.locator(".side-panel [data-queue-at]")
+  await rows.first().waitFor()
+  await rows.first().hover()
+  const boxes = await rows.first().getByRole("button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+  check("looks: a queue row's buttons are 28 px or more, 4 px apart",
+    // the grip, Remove and More
+    boxes.length === 3 && boxes.every((b) => b.width >= 28 && b.height >= 28) && boxes[2].x - boxes[1].right >= 4, JSON.stringify(boxes))
+  await rows.first().focus()
+  await page.keyboard.press("Alt+ArrowDown")
+  await sleep(300)
+  check("looks: Alt+Down moves the focused row", JSON.stringify(await queue()) === JSON.stringify([0, 2, 1, 3].map((i) => songs[i].id)), JSON.stringify(await queue()))
+  await page.keyboard.press("Alt+ArrowUp")
+  await sleep(300)
+  check("looks: and the focus goes with it", JSON.stringify(await queue()) === JSON.stringify(songs.map((s) => s.id)), JSON.stringify(await queue()))
+
+  const timer = page.getByRole("button", { name: /^Sleep timer/ })
+  check("looks: the sleep timer is one line", (await timer.innerText()).includes("Off") && await page.getByRole("button", { name: "15 min" }).count() === 0)
+  await timer.click()
+  await page.getByRole("button", { name: "15 min" }).click()
+  check("looks: the line says what was chosen", (await timer.innerText()).includes("15 min"), await timer.innerText())
+  await page.getByRole("button", { name: "Clear Queue" }).click()
+  check("looks: Clear Queue stands in the head and clears", (await queue()).length === 1)
+
+  await page.evaluate(() => window.__auroraTest.player.getState().clearSleepTimer())
+  await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
+  await apiCall("DELETE", `/playlists/${list}`)
+  if (size) await page.setViewportSize(size)
+}
+
 const SCENARIOS = {
   "calm-pages": calmPages,
   "early-play": earlyPlay,
@@ -1768,6 +1937,8 @@ const SCENARIOS = {
   "history-live": historyLive,
   "playlist-fade": playlistFade,
   "tidy-tags": tidyTags,
+  usability,
+  "usability-looks": usabilityLooks,
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),

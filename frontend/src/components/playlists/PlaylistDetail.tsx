@@ -59,7 +59,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const setView = useSongStore((state) => state.setView)
   const fetchPlaylistDetail = usePlaylistStore((state) => state.fetchPlaylistDetail)
   const deletePlaylist = usePlaylistStore((state) => state.deletePlaylist)
-  const removeSongFromPlaylist = usePlaylistStore((state) => state.removeSongFromPlaylist)
+  const removeSongsFromPlaylist = usePlaylistStore((state) => state.removeSongsFromPlaylist)
   const reorderSongs = usePlaylistStore((state) => state.reorderSongs)
   const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
 
@@ -227,16 +227,14 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
-  // ── Single song remove ──
+  // ── Remove songs ──
 
-  const handleRemoveSong = async (song: PlaylistSong) => {
+  const handleRemoveSongs = async (songs: Song[]) => {
     if (!activePlaylist) return
     try {
-      await removeSongFromPlaylist(activePlaylist.id, song.id)
-      toast.success("Song removed from playlist")
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to remove song"
-      toast.error(message)
+      await removeSongsFromPlaylist(activePlaylist.id, songs.map((s) => s.id))
+    } catch {
+      // toast is already in store
     }
   }
 
@@ -522,10 +520,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             const ps = sortedSongs[index]
             if (ps) handlePlaySong(ps)
           }}
-          onRemoveFromPlaylist={(song) => {
-            const ps = activePlaylist?.songs.find((s) => s.id === song.id)
-            if (ps) handleRemoveSong(ps)
-          }}
+          onRemoveFromPlaylist={(songs) => void handleRemoveSongs(songs)}
           onTrim={(songId) => setOpenTrimId(openTrimId === songId ? null : songId)}
           isDraggable={isDragEnabled}
           onReorder={handleReorder}

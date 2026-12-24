@@ -170,6 +170,8 @@ export interface AlbumInfo {
 
 export interface AlbumDetail {
   album_name: string
+  /** the artist the wall names it with; only where one was asked for */
+  album_artist?: string | null
   songs: Song[]
 }
 

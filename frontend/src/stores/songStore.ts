@@ -214,7 +214,7 @@ export const useSongStore = create<SongState>((set, get) => ({
       if (playerState.currentSong?.id === id) {
         const queueIdx = playerState.queue.findIndex(s => s.id === id)
         if (queueIdx !== -1) {
-          playerState.removeFromQueue(queueIdx)
+          playerState.removeFromQueue(queueIdx, { quiet: true })
         } else {
           playerState.stop()
         }

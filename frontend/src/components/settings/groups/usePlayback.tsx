@@ -1,11 +1,18 @@
+import { usePanelStore } from "@/stores/panelStore"
 import { useSettingsStore } from "@/stores/settingsStore"
-import { Choice, Slider, Switch } from "../controls"
+import { Action, Choice, Slider, Switch } from "../controls"
 import { CURVES } from "@/lib/fadeCurves"
 import { Curves } from "../Curves"
 import { FadePicture } from "../FadePicture"
 import { differs, type Setting } from "../setting"
 
 const LENGTHS: [number, string][] = [[3, "Short"], [5, "Medium"], [8, "Long"], [12, "Very long"]]
+
+/** The sleep timer lives in the queue panel: this opens it. */
+function openQueue() {
+  const panel = usePanelStore.getState()
+  if (panel.open !== "queue") panel.toggle("queue")
+}
 
 export function usePlayback(): Setting[] {
   const s = useSettingsStore()
@@ -45,6 +52,10 @@ export function usePlayback(): Setting[] {
       words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
+    },
+    {
+      id: "sleep", group: "playback", section: "From song to song", name: "Sleep timer", line: "Stops the music after a while. It is in the queue.",
+      words: "stop pause bed night later minutes off", control: <Action onClick={openQueue}>Open queue</Action>, press: openQueue,
     },
     {
       id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
