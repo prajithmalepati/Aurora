@@ -43,12 +43,14 @@ async function connect() {
     const message = JSON.parse(data)
     if (message.method === "Runtime.consoleAPICalled" || message.method === "Runtime.exceptionThrown") {
       const p = message.params
-      const text = p.args?.map((a) => a.value ?? a.description).join(" ") ?? p.exceptionDetails?.exception?.description
+      // a plain object has only a preview
+      const read = (a) => a?.value ?? a?.preview?.properties?.map((q) => `${q.name}=${q.value}`).join(" ") ?? a?.description
+      const text = p.args?.map(read).join(" ") ?? read(p.exceptionDetails?.exception) ?? p.exceptionDetails?.text
       appendFileSync(`${out}/console.log`, `${((Date.now() - started) / 1000).toFixed(1)} ${p.type ?? "exception"} ${text}\n`)
     }
     waiting.get(message.id)?.(message)
   }
-  send("Runtime.enable")
+  send("Runtime.enable", {})
 }
 function send(method, params = {}) {
   const id = ++seq
@@ -172,11 +174,22 @@ async function main() {
     if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) log("allowed a permission")
     await sleep(2)
   }
-  await until("scan dialog", `return !!document.querySelector("#scan-path")`)
-  log("folder offered:", await page(`return document.querySelector("#scan-path").value`))
-  await sleep(2)
-  shot("3-scan-dialog")
-  log("scan pressed:", await click("[role=dialog] button[type=submit]"))
+  for (const call of ['"check_permissions"', '"music_dir"']) {
+    log(call, await page(`try { return JSON.stringify(await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|" + ${call})) } catch (e) { return "refused: " + (e?.message ?? JSON.stringify(e) ?? e) }`))
+  }
+  const offered = await until("scan dialog", `return !!document.querySelector("#scan-path")`, 15)
+  if (offered) {
+    log("folder offered:", await page(`return document.querySelector("#scan-path").value`))
+    await sleep(2)
+    shot("3-scan-dialog")
+    log("scan pressed:", await click("[role=dialog] button[type=submit]"))
+  } else {
+    // go on without the window's button, so that the rest is still tried
+    log("scan asked over the API:", await page(`const r = await fetch(window.__AURORA_BASE_URL__ + "/api/scan", { method: "POST", headers: { "X-Aurora-Token": window.__AURORA_TOKEN__, "Content-Type": "application/json" }, body: JSON.stringify({ folder_path: "/storage/emulated/0/Music" }) }); return r.status + " " + (await r.text()).slice(0, 300)`))
+    await page(`localStorage.setItem("aurora-welcome-dismissed", "1"); location.reload(); return true`)
+    await sleep(5)
+    await until("window again", `return !!window.__auroraAndroid`)
+  }
   await until("five songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 5`)
   const songs = (await api("/songs")) ?? []
   log("songs:", JSON.stringify(songs.map((s) => ({ title: s.title, path: s.file_path, art: s.album_art ?? s.album_art_path ?? null, rg: s.replaygain_track_gain, s: s.duration }))))
@@ -274,6 +287,6 @@ try {
   shot("failed")
   process.exitCode = 1
 }
-writeFileSync(`${out}/logcat.txt`, adb("logcat", "-d", "-v", "time").split("\n").filter((l) => /aurora|Aurora|chromium|Tauri|AudioHardening|ForegroundService|AndroidRuntime|DEBUG|media3|ExoPlayer|AAudio/i.test(l)).slice(-4000).join("\n"))
+writeFileSync(`${out}/logcat.txt`, adb("logcat", "-d", "-v", "time").split("\n").filter((l) => /aurora|Aurora|chromium|Tauri|AudioHardening|ForegroundService|AndroidRuntime|DEBUG|media3|ExoPlayer|AAudio|RustStdout|server:/i.test(l)).slice(-4000).join("\n"))
 socket?.close()
 process.exit(process.exitCode ?? 0)
