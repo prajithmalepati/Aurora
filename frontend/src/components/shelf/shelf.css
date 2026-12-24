@@ -318,8 +318,9 @@ header[data-tight] .shelf-title p {
     overflow: hidden;
   }
 }
-/* the horizon behind the side bar is the brightest part of the sky */
-[data-stage] .night-sidebar::before {
+/* The horizon behind the side bar is the brightest part of the sky. Between two pages with covers the sky stays, and so
+   does this: it hangs on the scene, not on the page */
+.night-sidebar::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -328,6 +329,11 @@ header[data-tight] .shelf-title p {
   /* the horizon only: lower down it would leave the side bar darker than the land beside it */
   mask-image: linear-gradient(#000 calc(0.6 * var(--stage)), transparent var(--stage));
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+[data-ground] .night-sidebar::before {
+  opacity: 1;
 }
 /* what stays beside a list stays below the head */
 [data-shelf] .folder-tree {

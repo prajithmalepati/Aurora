@@ -1954,6 +1954,68 @@ async function cloudStorage({ page }) {
   }
 }
 
+/** From one playlist to another the sky stays as it is: the shade behind the side bar does not go while the next list
+ *  loads, and the covers stand where they stood, whether the list has a scrollbar or not. */
+async function playlistToPlaylist() {
+  const { browser, page } = await openApp({ slow: true })
+  const made = []
+  try {
+    await setCrossfade(page, 0)
+    await page.setViewportSize({ width: 1000, height: 680 })
+    const songs = []
+    for (let i = 0; i < 20; i++) songs.push((await apiCall("POST", "/songs", { title: `e2e sky ${i}`, artist: "E2e Sky" })).data)
+    for (const [name, list] of [["e2e long sky", songs], ["e2e short sky", songs.slice(0, 2)]]) {
+      const { data } = await apiCall("POST", "/playlists", { name })
+      made.push(data.id)
+      for (const song of list) await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: song.id })
+    }
+    await page.reload()
+    const open = (name) => page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    const title = page.locator("[data-scroll-main] h1")
+    await open("e2e long sky")
+    await page.locator(".shelf-room").waitFor()
+    /** where the front cover is once it has come to rest: the same place in ten frames of the scene */
+    const front = () => page.evaluate(() => new Promise((done, fail) => {
+      const late = setTimeout(() => fail(new Error("the covers do not come to rest")), 25_000)
+      let last, still = 0
+      const off = window.__auroraTest.stage.onFrame((f) => {
+        const x = f.shelf.find((s) => s.away < 0.01)?.x
+        still = Math.abs(x - last) < 0.02 ? still + 1 : 0
+        last = x
+        if (still < 10) return
+        clearTimeout(late)
+        off()
+        done(x)
+      })
+    }))
+    const long = await front()
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".night-sidebar"), "::before").opacity === "1")
+    await page.route(`**/api/playlists/${made[1]}`, async (route) => {
+      await sleep(400)
+      await route.continue()
+    })
+    await page.evaluate(() => {
+      const seen = (window.__shade = [])
+      const look = () => {
+        const { content, opacity } = getComputedStyle(document.querySelector(".night-sidebar"), "::before")
+        seen.push(content === "none" ? 0 : Number(opacity))
+        window.__looking = requestAnimationFrame(look)
+      }
+      look()
+    })
+    await open("e2e short sky")
+    await title.getByText("e2e short sky").waitFor()
+    const short = await front()
+    const least = await page.evaluate(() => (cancelAnimationFrame(window.__looking), Math.min(...window.__shade)))
+    check("playlist to playlist: the side bar keeps its shade while the next list loads", least === 1, `down to ${least}`)
+    const bars = await page.locator("[data-scroll-main]").evaluate((e) => e.offsetWidth - e.clientWidth)
+    check("playlist to playlist: the covers stand where they stood", bars === 0 && Math.abs(long - short) < 1, `${long} and ${short}, scrollbar ${bars}`)
+  } finally {
+    await browser.close()
+    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
+  }
+}
+
 /** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
  *  only the last page is drawn. */
 async function calmPages({ lib }) {
@@ -2573,6 +2635,7 @@ const SCENARIOS = {
   "assistants": assistants,
   "dialogs": dialogs,
   "start-window": startWindow,
+  "playlist-to-playlist": playlistToPlaylist,
 }
 
 const wanted = process.argv.slice(2)

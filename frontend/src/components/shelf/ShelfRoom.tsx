@@ -88,7 +88,9 @@ export function ShelfRoom(props: RoomProps) {
       // the room is the first thing in its scroller and stays at its top: not from its own box, which a page that is
       // still rising would put elsewhere
       const bottom = view.top + parseFloat(getComputedStyle(scroller).paddingTop || "0") + tall
-      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
+      // a long list has a scrollbar, a short one and a page that loads have none: the covers stand still between them
+      const scrollbar = scroller.offsetWidth - scroller.clientWidth
+      stage.setShelfPlace({ x: box.x + (box.width + scrollbar) / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
       roll()
     }

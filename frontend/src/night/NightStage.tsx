@@ -30,6 +30,8 @@ function paintPage() {
       sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
     }
     root.toggleAttribute("data-night-flying", frame.flying)
+    // the song page takes the ground over and gives it back; without 3D graphics there is none
+    if (!frame.flying) root.toggleAttribute("data-ground", stage.gpu && frame.shore.a > 0.5)
     const next = frame.aside.toFixed(3)
     if (next !== aside) root.style.setProperty("--aside", (aside = next))
   }
