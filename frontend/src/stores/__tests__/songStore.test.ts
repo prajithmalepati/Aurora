@@ -331,13 +331,12 @@ describe("songStore search", () => {
     vi.mocked(api.get).mockImplementation(async () => buildPageResponse([makeSong(1)], 0, 100))
   })
 
-  it("stays when the list is sorted, or a song is edited, tagged or deleted", async () => {
+  it("stays when the list is sorted, or a song is tagged or deleted", async () => {
     const { useSongStore } = await import("@/stores/songStore")
     const store = useSongStore.getState()
     await store.fetchSongs("blue")
     for (const change of [
       () => store.sortSongs("artist", "desc"),
-      () => store.updateSong(1, { title: "Other" }),
       () => store.assignTags(1, ["calm"]),
       () => store.removeTag(1, 2),
       () => store.deleteSong(1),

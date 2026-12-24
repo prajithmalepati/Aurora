@@ -37,6 +37,8 @@ export interface Song {
   track_number?: number | null
   disc_number?: number | null
   album_artist?: string | null
+  /** Something was typed for it in "Edit details". */
+  edited?: boolean
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null

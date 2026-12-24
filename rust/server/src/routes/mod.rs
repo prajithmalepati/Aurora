@@ -1,5 +1,6 @@
 pub mod addons;
 mod albums;
+mod details;
 mod envelope;
 pub(crate) mod facets;
 mod filter;
@@ -18,6 +19,7 @@ mod tags;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
+pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{

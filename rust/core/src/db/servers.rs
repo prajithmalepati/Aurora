@@ -10,6 +10,7 @@ use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
 };
 
+use super::edits;
 use super::queries::chrono_now;
 use crate::scanner::remote::{Art, FileTags};
 use crate::subsonic::RemoteSong;
@@ -173,6 +174,10 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
     let now = chrono_now();
     let n = COLUMNS.split(',').count();
     let marks: Vec<String> = (1..=n).map(|i| format!("?{i}")).collect();
+    let columns: Vec<(&str, &str)> = COLUMNS.split(',').map(str::trim).zip(marks.iter().map(String::as_str)).collect();
+    // what a person typed stays; the rest is taken from the server
+    let owned: Vec<String> = columns.iter().map(|(c, v)| edits::kept(c, v)).collect();
+    let (owned, says) = (owned.join(", "), edits::file_says(columns));
     let marks = marks.join(", ");
     // ?n+1 is the time, ?n+2 the source, ?n+3 the server's song id.
     let (time, src, ext) = (n + 1, n + 2, n + 3);
@@ -183,8 +188,9 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
              WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT NULL",
         )?;
         let mut update = tx.prepare(&format!(
-            "UPDATE songs SET ({COLUMNS}, updated_at) = ({marks}, ?{time}) \
-             WHERE source = ?{src} AND external_id = ?{ext} AND ({COLUMNS}) IS NOT ({marks})"
+            "UPDATE songs SET ({COLUMNS}, user_edits, updated_at) = ({owned}, {says}, ?{time}) \
+             WHERE source = ?{src} AND external_id = ?{ext} \
+             AND (({COLUMNS}) IS NOT ({owned}) OR user_edits IS NOT {says})"
         ))?;
         let mut known =
             tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
@@ -363,14 +369,29 @@ pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Res
     if let Some(t) = tags {
         let json = |names: &[String]| (!names.is_empty()).then(|| serde_json::json!(names).to_string());
         let (track_gain, track_peak, album_gain, album_peak) = t.replaygain;
+        // a file without this tag keeps what its path says, which is not what a person typed
+        let or_path = |v: &str, column: &str| format!("COALESCE({v}, {})", edits::said(column));
+        let words = [
+            ("title", or_path("?2", "title")),
+            ("artist", or_path("?3", "artist")),
+            ("artists", "?4".into()),
+            ("featured_artists", "?5".into()),
+            ("album", or_path("?6", "album")),
+            ("album_artist", "?7".into()),
+            ("year", "?9".into()),
+            ("genre", "?10".into()),
+            ("track_number", or_path("?11", "track_number")),
+            ("disc_number", "?12".into()),
+        ];
+        let sets: String = words.iter().map(|(c, v)| format!("{c} = {}, ", edits::kept(c, v))).collect();
+        let says = edits::file_says(words.iter().map(|(c, v)| (*c, v.as_str())));
         tx.execute(
-            "UPDATE songs SET title = COALESCE(?2, title), artist = COALESCE(?3, artist), \
-             artists = ?4, featured_artists = ?5, album = COALESCE(?6, album), album_artist = ?7, \
-             duration = ?8, year = ?9, genre = ?10, track_number = COALESCE(?11, track_number), \
-             disc_number = ?12, bitrate = ?13, sample_rate = ?14, bit_depth = ?15, \
-             file_format = COALESCE(?16, file_format), replaygain_track_gain = ?17, \
-             replaygain_track_peak = ?18, replaygain_album_gain = ?19, replaygain_album_peak = ?20, \
-             updated_at = ?21 WHERE id = ?1",
+            &format!(
+                "UPDATE songs SET {sets}user_edits = {says}, duration = ?8, bitrate = ?13, sample_rate = ?14, \
+                 bit_depth = ?15, file_format = COALESCE(?16, file_format), replaygain_track_gain = ?17, \
+                 replaygain_track_peak = ?18, replaygain_album_gain = ?19, replaygain_album_peak = ?20, \
+                 updated_at = ?21 WHERE id = ?1"
+            ),
             params![
                 song_id,
                 t.title,

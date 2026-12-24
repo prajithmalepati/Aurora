@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS songs (
     disc_number             INTEGER,
     album_artist            TEXT,
     missing_since           TEXT,
-    metadata_version        INTEGER NOT NULL DEFAULT 0
+    metadata_version        INTEGER NOT NULL DEFAULT 0,
+    user_edits              TEXT
 );
 
 CREATE TABLE IF NOT EXISTS playlists (
@@ -326,6 +327,14 @@ const MIGRATIONS: &[Migration] = &[
                 UNIQUE(base_url, username)
             )",
             "CREATE INDEX IF NOT EXISTS idx_songs_source_external ON songs(source, external_id)",
+        ],
+    },
+    // Version 10: what a person typed about a song stays (db/edits.rs).
+    Migration {
+        version: 10,
+        stmts: &[
+            "ALTER TABLE songs ADD COLUMN user_edits TEXT",
+            "CREATE INDEX IF NOT EXISTS idx_songs_user_edits ON songs(id) WHERE user_edits IS NOT NULL",
         ],
     },
 ];
@@ -880,7 +889,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 9);
+        assert_eq!(CURRENT_VERSION, 10);
     }
 
     #[test]
@@ -1106,7 +1115,7 @@ mod tests {
 
         for start in 0..2 {
             let conn = crate::db::open_and_migrate(db_path).unwrap();
-            assert_eq!(user_version(&conn), 9);
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
             assert!(table_exists(&conn, "servers"));
             assert!(column_exists(&conn, "playlists", "crossfade_curve"));
             assert_eq!(dump(&conn, &old), dump(&old, &old));
@@ -1144,6 +1153,70 @@ mod tests {
         assert_eq!(shape, "lagged");
     }
 
+    /// The library of the first build with music servers, with what one sync left in it.
+    fn v9_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v8_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO servers (kind, name, base_url, username, added_at) VALUES ('subsonic', 'n', 'http://h', 'u', 'x');
+             INSERT INTO songs (title, artist, source, external_id, created_at, updated_at)
+               VALUES ('Far', 'B', 'server:1', 's1', 'x', 'x');",
+        )
+        .unwrap();
+        assert_eq!(user_version(&conn), 9);
+        assert!(!column_exists(&conn, "songs", "user_edits"));
+        db_path
+    }
+
+    #[test]
+    fn libraries_of_8_and_9_get_the_marks_once_with_one_backup_and_every_row() {
+        for (make, from, bak) in [
+            (v8_file as fn(&std::path::Path) -> std::path::PathBuf, 8, "aurora.db.pre-v9.bak"),
+            (v9_file, 9, "aurora.db.pre-v10.bak"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let db_path = make(tmp.path());
+            let was = tmp.path().join("copy.db");
+            std::fs::copy(&db_path, &was).unwrap();
+            let old = Connection::open(&was).unwrap();
+            let mut first_copy = Vec::new();
+
+            for start in 0..2 {
+                let conn = crate::db::open_and_migrate(&db_path).unwrap();
+                assert_eq!(user_version(&conn), 10);
+                assert!(column_exists(&conn, "songs", "user_edits"));
+                assert!(index_exists(&conn, "idx_songs_user_edits"));
+                assert_eq!(dump(&conn, &old), dump(&old, &old), "from {from}");
+                let marked: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM songs WHERE user_edits IS NOT NULL", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(marked, 0);
+                if start == 0 {
+                    first_copy = std::fs::read(tmp.path().join(bak)).unwrap();
+                }
+            }
+
+            assert_eq!(std::fs::read(tmp.path().join(bak)).unwrap(), first_copy, "a second start changes nothing");
+            let backup = Connection::open(tmp.path().join(bak)).unwrap();
+            assert_eq!(user_version(&backup), from);
+            assert!(!column_exists(&backup, "songs", "user_edits"));
+            assert_eq!(dump(&backup, &old), dump(&old, &old));
+            let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+            assert_eq!(copies, [bak]);
+        }
+    }
+
+    #[test]
+    fn no_step_from_9_without_its_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let long = unbackupable(tmp.path(), v9_file(tmp.path()));
+        assert!(crate::db::open_and_migrate(&long).is_err());
+        let conn = Connection::open(&long).unwrap();
+        assert_eq!(user_version(&conn), 9);
+        assert!(!column_exists(&conn, "songs", "user_edits"));
+    }
+
     #[test]
     fn a_v5_library_goes_to_v9_with_the_one_backup() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1161,7 +1234,7 @@ mod tests {
         let fresh = tmp.path().join("aurora.db");
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&fresh).unwrap();
-            assert_eq!(user_version(&conn), 9);
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
         }
         assert!(!dir_names(tmp.path()).iter().any(|n| n.ends_with(".bak")));
     }
@@ -1169,7 +1242,7 @@ mod tests {
     #[test]
     fn test_v9_adds_the_servers_table_and_never_reuses_an_id() {
         let conn = crate::db::open_memory().unwrap();
-        assert_eq!(user_version(&conn), 9);
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert!(table_exists(&conn, "servers"));
         assert!(index_exists(&conn, "idx_songs_source_external"));
         let add = "INSERT INTO servers (kind, name, base_url, username, added_at) \

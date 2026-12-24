@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::folder_playlists::ScanFolders;
 use super::{extract_metadata, format_tier, ScannedMetadata};
+use crate::db::edits;
 use crate::db::queries::chrono_now;
 use crate::paths;
 
@@ -239,6 +240,8 @@ pub fn replace_song(
         ] {
             conn.execute(sql, rusqlite::params![new_id, old_id])?;
         }
+
+        crate::db::edits::carry_over(conn, old_id, new_id)?;
 
         // Delete old song
         conn.execute("DELETE FROM songs WHERE id = ?1", [old_id])?;
@@ -631,12 +634,25 @@ pub(super) struct Namesake {
 /// All rows with this title and artist, the flagged ones first. A song of the
 /// user's server has no file, so no file on disk can stand for it.
 pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, file_path, file_format, source, missing_since, duration,
-                album, disc_number, track_number
-         FROM songs WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
-         ORDER BY missing_since IS NULL, id",
-    )?;
+    // by the words shown, and by the words of the file where a person typed others
+    let columns = format!(
+        "id, file_path, file_format, source, missing_since, duration, {} AS album, \
+         {} AS disc_number, {} AS track_number",
+        edits::said("album"),
+        edits::said("disc_number"),
+        edits::said("track_number")
+    );
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT * FROM (
+           SELECT {columns} FROM songs
+            WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
+           UNION
+           SELECT {columns} FROM songs
+            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} = ?2 AND source NOT LIKE 'server:%'
+         ) ORDER BY missing_since IS NULL, id",
+        edits::said("title"),
+        edits::said("artist")
+    ))?;
     let rows = stmt.query_map([title, artist], |row| {
         Ok(Namesake {
             id: row.get(0)?,
@@ -991,9 +1007,24 @@ fn update_song_in_place(
         .as_ref()
         .and_then(|p| serde_json::to_string(p).ok());
 
+    let words = [
+        ("title", "?1"),
+        ("artist", "?2"),
+        ("album", "?3"),
+        ("artists", "?24"),
+        ("featured_artists", "?25"),
+        ("year", "?28"),
+        ("genre", "?29"),
+        ("track_number", "?30"),
+        ("disc_number", "?31"),
+        ("album_artist", "?32"),
+    ];
+    // what a person typed stays; the rest is taken from the file
+    let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
+    let says = edits::file_says(words);
     conn.execute(
-        "UPDATE songs SET
-           title=?1, artist=?2, album=?3, duration=?4, file_format=?5,
+        &format!("UPDATE songs SET {sets}
+           user_edits={says}, duration=?4, file_format=?5,
            album_art_path=COALESCE(?6, album_art_path),
            waveform_peaks=?7, dominant_color=?8, dominant_color_2=?9,
            bleed_thumb=?10, bleed_region_x=?11, bleed_region_y=?12,
@@ -1001,11 +1032,8 @@ fn update_song_in_place(
            bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
            replaygain_track_gain=?20, replaygain_track_peak=?21,
            replaygain_album_gain=?22, replaygain_album_peak=?23,
-           artists=?24, featured_artists=?25,
-           updated_at=?26, file_path=?33,
-           year=?28, genre=?29, track_number=?30, disc_number=?31,
-           album_artist=?32, metadata_version=1, missing_since=NULL
-         WHERE id=?27",
+           updated_at=?26, file_path=?33, metadata_version=1, missing_since=NULL
+         WHERE id=?27"),
         rusqlite::params![
             metadata.title,
             metadata.artist,
