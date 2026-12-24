@@ -1,0 +1,399 @@
+//! What an assistant may ask for: this list and nothing more. Answers are put
+//! together field by field, so no path, setting or sign-in can ride along.
+//! Titles and names come from files; they travel as data, cut to a length.
+
+use std::path::Path;
+
+use aurora_core::db::queries::{self, FilterPage, PlaylistError};
+use aurora_core::rusqlite::Connection;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::Door;
+use crate::AppState;
+
+/// Lists come this many at a time.
+const PAGE: usize = 50;
+/// Songs or tags one call may name.
+const MOST_SONGS: usize = 500;
+const MOST_TAGS: usize = 10;
+const LONGEST_NAME: usize = 200;
+const LONGEST_WORDS: usize = 20_000;
+
+type Answer = Result<Value, String>;
+
+pub(super) async fn run(state: &AppState, door: &Door, tool: &str, args: Value) -> Answer {
+    match tool {
+        "now_playing" => now_playing(state, door, read(args)?).await,
+        "search_songs" => search(&*state.conn.lock().await, read(args)?),
+        "play" => play(state, door, read(args)?).await,
+        "queue_songs" => queue(state, door, read(args)?).await,
+        "control" => control(door, read(args)?).await,
+        "list_playlists" => playlists(&*state.conn.lock().await, read(args)?),
+        "make_playlist" => make_playlist(state, door, read(args)?).await,
+        "add_to_playlist" => add_to_playlist(state, door, read(args)?).await,
+        "list_tags" => tags(&*state.conn.lock().await, read(args)?),
+        "tag_songs" => tag_songs(state, door, read(args)?).await,
+        "lyrics" => lyrics(state, read(args)?).await,
+        _ => Err("Aurora has no such tool".into()),
+    }
+}
+
+/// The arguments, or serde's word on what is wrong with them: it speaks only of
+/// what the assistant itself sent.
+fn read<T: DeserializeOwned>(args: Value) -> Result<T, String> {
+    let args = if args.is_null() { json!({}) } else { args };
+    serde_json::from_value(args).map_err(|e| format!("Wrong arguments: {e}"))
+}
+
+/// An error of the library's own may name a file: it goes to the log only.
+fn broken(e: impl std::fmt::Display) -> String {
+    eprintln!("assistant: {e}");
+    "Aurora could not do that".into()
+}
+
+fn cut(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
+fn text(value: &Value) -> Value {
+    value.as_str().map_or(Value::Null, |s| cut(s, LONGEST_NAME).into())
+}
+
+fn song(of: &Value) -> Value {
+    let tags: Vec<Value> = of["tags"].as_array().into_iter().flatten().take(30).map(text).collect();
+    json!({"id": of["id"], "title": text(&of["title"]), "artist": text(&of["artist"]),
+        "album": text(&of["album"]), "seconds": of["duration"], "tags": tags})
+}
+
+fn page(all: &[Value], offset: usize) -> Vec<Value> {
+    all.iter().skip(offset).take(PAGE).cloned().collect()
+}
+
+fn ids_of(songs: &[Value]) -> Vec<i64> {
+    songs.iter().filter_map(|s| s["id"].as_i64()).collect()
+}
+
+/// Every one of `ids` is a song, or none of it is done.
+fn known(conn: &Connection, ids: &[i64]) -> Result<(), String> {
+    if ids.is_empty() || ids.len() > MOST_SONGS {
+        return Err(format!("Name between 1 and {MOST_SONGS} songs"));
+    }
+    let found = ids_of(&queries::get_songs_by_ids(conn, ids).map_err(broken)?);
+    match ids.iter().find(|id| !found.contains(id)) {
+        Some(id) => Err(format!("There is no song with the id {id}")),
+        None => Ok(()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Offset {
+    #[serde(default)]
+    offset: usize,
+}
+
+async fn now_playing(state: &AppState, door: &Door, args: Offset) -> Answer {
+    let now = door.playing()?;
+    let conn = state.conn.lock().await;
+    let songs = |ids: &[i64]| -> Result<Vec<Value>, String> {
+        Ok(queries::get_songs_by_ids(&conn, ids).map_err(broken)?.iter().map(song).collect())
+    };
+    let current = songs(now.song.as_slice())?.pop();
+    let part: Vec<i64> = now.queue.iter().skip(args.offset).take(PAGE).copied().collect();
+    Ok(json!({
+        "song": current, "playing": now.playing, "position_seconds": now.position.round() as i64,
+        "duration_seconds": now.duration.round() as i64, "volume": (now.volume * 100.0).round() as i64,
+        "repeat": now.repeat, "shuffle": now.shuffle,
+        "queue": {"total": now.queue.len(), "current_index": now.index, "offset": args.offset, "songs": songs(&part)?},
+    }))
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Language {
+    #[default]
+    Text,
+    Filter,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    query: String,
+    #[serde(default)]
+    language: Language,
+    #[serde(default)]
+    offset: usize,
+}
+
+/// A mistake in a typed filter is the caller's to read; anything else is not.
+fn filter_failed(e: anyhow::Error) -> String {
+    match e.downcast_ref::<aurora_core::filter::FilterError>() {
+        Some(wrong) => wrong.to_string(),
+        None => broken(e),
+    }
+}
+
+fn search(conn: &Connection, args: Search) -> Answer {
+    let offset = i64::try_from(args.offset).unwrap_or(i64::MAX);
+    let (songs, total) = if args.language == Language::Filter {
+        let part = FilterPage { limit: PAGE as i64, offset, sort: "title", order: "asc" };
+        queries::filter_songs_page(conn, &args.query, &part).map_err(filter_failed)?
+    } else {
+        queries::list_songs(conn, Some(&args.query), None, "title", "asc", PAGE as i64, offset).map_err(broken)?
+    };
+    Ok(json!({"total": total, "offset": args.offset, "songs": songs.iter().map(song).collect::<Vec<_>>()}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Play {
+    song_ids: Option<Vec<i64>>,
+    album: Option<String>,
+    playlist_id: Option<i64>,
+    smart_playlist_id: Option<i64>,
+    filter: Option<String>,
+    #[serde(default)]
+    shuffle: bool,
+}
+
+/// What the window is to play: songs by id, or a list it opens itself so that
+/// the list's own fades and trims go with it.
+fn chosen(conn: &Connection, args: Play) -> Answer {
+    const ONE: &str = "Give one of song_ids, album, playlist_id, smart_playlist_id or filter";
+    let ids = match (args.song_ids, args.album, args.playlist_id, args.smart_playlist_id, args.filter) {
+        (Some(ids), None, None, None, None) => {
+            known(conn, &ids)?;
+            ids
+        }
+        (None, Some(album), None, None, None) => ids_of(&queries::get_album_songs(conn, &album).map_err(broken)?),
+        (None, None, None, None, Some(filter)) => ids_of(&queries::filter_songs(conn, &filter).map_err(filter_failed)?),
+        (None, None, Some(id), None, None) => {
+            let found = queries::get_playlist(conn, id).map_err(broken)?.ok_or("There is no such playlist")?;
+            if found["song_count"] == 0 {
+                return Err("There are no songs to play".into());
+            }
+            return Ok(json!({"playlist": id}));
+        }
+        (None, None, None, Some(id), None) => {
+            queries::get_smart_playlist(conn, id).map_err(broken)?.ok_or("There is no such smart playlist")?;
+            return Ok(json!({"smart": id}));
+        }
+        _ => return Err(ONE.into()),
+    };
+    if ids.is_empty() {
+        return Err("There are no songs to play".into());
+    }
+    Ok(json!({"ids": ids}))
+}
+
+async fn play(state: &AppState, door: &Door, args: Play) -> Answer {
+    door.there()?;
+    let shuffle = args.shuffle;
+    let mut command = chosen(&*state.conn.lock().await, args)?;
+    command["do"] = "play".into();
+    command["shuffle"] = shuffle.into();
+    door.command(command).await?;
+    Ok(json!({"started": true}))
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Where {
+    Next,
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Queue {
+    song_ids: Vec<i64>,
+    #[serde(rename = "where")]
+    place: Where,
+}
+
+async fn queue(state: &AppState, door: &Door, args: Queue) -> Answer {
+    door.there()?;
+    known(&*state.conn.lock().await, &args.song_ids)?;
+    door.command(json!({"do": "queue", "ids": args.song_ids, "where": args.place})).await?;
+    Ok(json!({"queued": args.song_ids.len()}))
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Pause,
+    Resume,
+    Next,
+    Previous,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Repeat {
+    None,
+    All,
+    One,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seek_seconds: Option<f64>,
+    /// 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeat: Option<Repeat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shuffle: Option<bool>,
+}
+
+async fn control(door: &Door, args: Control) -> Answer {
+    if args.volume.is_some_and(|v| v > 100) || args.seek_seconds.is_some_and(|s| s < 0.0) {
+        return Err("Volume is 0 to 100, and seek_seconds is not below 0".into());
+    }
+    let mut command = serde_json::to_value(&args).map_err(broken)?;
+    if command.as_object().is_none_or(|o| o.is_empty()) {
+        return Err("Say what to change".into());
+    }
+    command["do"] = "control".into();
+    door.command(command).await?;
+    Ok(json!({"done": true}))
+}
+
+fn playlists(conn: &Connection, args: Offset) -> Answer {
+    let entry = |p: &Value, kind: &str| json!({"id": p["id"], "name": text(&p["name"]), "kind": kind, "songs": p["song_count"]});
+    let mut all: Vec<Value> = queries::list_playlists(conn).map_err(broken)?.iter().map(|p| entry(p, "playlist")).collect();
+    all.extend(queries::list_smart_playlists(conn).map_err(broken)?.iter().map(|p| entry(p, "smart")));
+    Ok(json!({"total": all.len(), "offset": args.offset, "playlists": page(&all, args.offset)}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakePlaylist {
+    name: String,
+    song_ids: Vec<i64>,
+}
+
+/// Add each song, in order; how many were not already there.
+fn add(conn: &Connection, playlist: i64, ids: &[i64]) -> Result<usize, String> {
+    let mut added = 0;
+    for &id in ids {
+        match queries::add_song_to_playlist(conn, playlist, id) {
+            Ok(_) => added += 1,
+            Err(PlaylistError::DuplicateSong) => {}
+            Err(PlaylistError::NotFound) => return Err("There is no such playlist".into()),
+            Err(PlaylistError::IsSmart) => return Err("A smart playlist fills itself".into()),
+            Err(e) => return Err(broken(e)),
+        }
+    }
+    Ok(added)
+}
+
+async fn make_playlist(state: &AppState, door: &Door, args: MakePlaylist) -> Answer {
+    door.there()?;
+    let name = args.name.trim();
+    if name.is_empty() || name.chars().count() > LONGEST_NAME {
+        return Err(format!("A playlist's name has 1 to {LONGEST_NAME} characters"));
+    }
+    let conn = state.conn.lock().await;
+    known(&conn, &args.song_ids)?;
+    let id = queries::create_playlist(&conn, name, None, None).map_err(|e| match e {
+        PlaylistError::DuplicateName => "A playlist with that name is already there".into(),
+        e => broken(e),
+    })?;
+    let added = add(&conn, id, &args.song_ids)?;
+    drop(conn);
+    door.tell(json!({"do": "made", "playlist": id, "name": name}));
+    Ok(json!({"playlist_id": id, "added": added}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddToPlaylist {
+    playlist_id: i64,
+    song_ids: Vec<i64>,
+}
+
+async fn add_to_playlist(state: &AppState, door: &Door, args: AddToPlaylist) -> Answer {
+    door.there()?;
+    let conn = state.conn.lock().await;
+    known(&conn, &args.song_ids)?;
+    let added = add(&conn, args.playlist_id, &args.song_ids)?;
+    drop(conn);
+    door.tell(json!({"do": "changed"}));
+    Ok(json!({"added": added}))
+}
+
+fn tags(conn: &Connection, args: Offset) -> Answer {
+    let (all, total) = queries::list_tags(conn).map_err(broken)?;
+    let tags: Vec<Value> = page(&all, args.offset)
+        .iter()
+        .map(|t| json!({"name": text(&t["name"]), "songs": t["song_count"]}))
+        .collect();
+    Ok(json!({"total": total, "offset": args.offset, "tags": tags}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TagSongs {
+    song_ids: Vec<i64>,
+    tags: Vec<String>,
+}
+
+async fn tag_songs(state: &AppState, door: &Door, args: TagSongs) -> Answer {
+    door.there()?;
+    let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
+    if args.tags.is_empty() || args.tags.len() > MOST_TAGS || !args.tags.iter().all(fits) {
+        return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+    }
+    let conn = state.conn.lock().await;
+    known(&conn, &args.song_ids)?;
+    for &id in &args.song_ids {
+        queries::assign_tags(&conn, id, &args.tags).map_err(broken)?;
+    }
+    drop(conn);
+    door.tell(json!({"do": "changed"}));
+    Ok(json!({"tagged": args.song_ids.len()}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lyrics {
+    song_id: i64,
+}
+
+/// The words already on this computer: those kept from before, else the file's
+/// own. Nothing is asked of any server.
+async fn lyrics(state: &AppState, args: Lyrics) -> Answer {
+    use aurora_core::db::lyrics::{get_cached, song_lookup};
+    use aurora_core::lyrics::lrc::SyncedLine;
+    let (file, kept) = {
+        let conn = state.conn.lock().await;
+        let song = song_lookup(&conn, args.song_id).map_err(broken)?.ok_or("There is no such song")?;
+        (song.file_path, get_cached(&conn, args.song_id).map_err(broken)?)
+    };
+    let lines = |synced: &[SyncedLine]| synced.iter().map(|l| l.line.as_str()).collect::<Vec<_>>().join("\n");
+    let kept = kept.and_then(|c| {
+        let synced = c.synced.and_then(|s| serde_json::from_str::<Vec<SyncedLine>>(&s).ok());
+        synced.filter(|s| !s.is_empty()).map(|s| lines(&s)).or(c.plain)
+    });
+    let words = match (kept, file) {
+        (Some(words), _) => Some(words),
+        (None, Some(file)) => tokio::task::spawn_blocking(move || {
+            aurora_core::lyrics::local::resolve_local(Path::new(&file)).and_then(|(_, found)| {
+                Some(lines(&found.synced)).filter(|s| !s.is_empty()).or(found.plain)
+            })
+        })
+        .await
+        .map_err(broken)?,
+        (None, None) => None,
+    };
+    Ok(json!({"found": words.is_some(), "words": words.map(|w| cut(&w, LONGEST_WORDS))}))
+}
