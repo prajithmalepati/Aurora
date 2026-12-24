@@ -126,6 +126,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             onClick={() => onViewChange({ kind: "history" })}
           />
           <NavItem
+            icon={<FolderOpen className="h-4 w-4" strokeWidth={1.5} />}
+            label="Folders"
+            active={isActive({ kind: "folders" })}
+            onClick={() => onViewChange({ kind: "folders" })}
+          />
+          <NavItem
             icon={<SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />}
             label="Mix"
             active={isActive({ kind: "filter" }) && !isQuickTagView}
@@ -133,12 +139,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
               showCovers()
               onViewChange({ kind: "filter" })
             }}
-          />
-          <NavItem
-            icon={<FolderOpen className="h-4 w-4" strokeWidth={1.5} />}
-            label="Folders"
-            active={isActive({ kind: "folders" })}
-            onClick={() => onViewChange({ kind: "folders" })}
           />
           <NavItem
             icon={<Disc3 className="h-4 w-4" strokeWidth={1.5} />}
