@@ -80,9 +80,27 @@ jobs:
             du -h /tmp/lib-$songs/aurora.db
             node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new --data /tmp/lib-$songs \
               --out /tmp/out --songs $songs || failed=1
-            rm -rf /tmp/lib-$songs
+            [ $songs = 100000 ] || rm -rf /tmp/lib-$songs
           done
           exit ${failed:-0}
+        working-directory: frontend
+
+      # What it would be worth to keep peaks and bleed thumb in a table of their own: the same requests on the same
+      # library without them in the songs' rows. Not a repair, a number to decide by.
+      - name: Requests with small rows
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          db = sqlite3.connect('/tmp/lib-100000/aurora.db', isolation_level=None)
+          db.execute('UPDATE songs SET waveform_peaks = NULL, bleed_thumb = NULL')
+          db.execute('VACUUM')
+          db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+          PY
+          du -h /tmp/lib-100000/aurora.db
+          mkdir -p /tmp/out/small-rows
+          GITHUB_STEP_SUMMARY= node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new \
+            --data /tmp/lib-100000 --out /tmp/out/small-rows --songs 100000 || true
+          cat /tmp/out/small-rows/api-100000.md >> "$GITHUB_STEP_SUMMARY"
         working-directory: frontend
 
       - name: Keep the numbers

@@ -38,11 +38,12 @@ export async function startServer(bin, data) {
   }
   const ms = performance.now() - started
   const stop = () => new Promise((done) => (child.once("exit", done), child.kill()))
-  /** Resident memory in MB: now, and the most it has been. */
+  /** Resident memory in MB: now, the most it has been, and the part of now that is the program's own: the rest is
+   *  files the system holds anyway and can take back, the mapped database once for every connection that read it. */
   const memory = () => {
     const status = readFileSync(`/proc/${child.pid}/status`, "utf8")
     const mb = (name) => Math.round(Number(new RegExp(`${name}:\\s+(\\d+)`).exec(status)[1]) / 1024)
-    return { now: mb("VmRSS"), peak: mb("VmHWM") }
+    return { now: mb("VmRSS"), peak: mb("VmHWM"), own: mb("RssAnon") }
   }
   return { ms, stop, memory }
 }

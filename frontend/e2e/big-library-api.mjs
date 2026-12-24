@@ -37,7 +37,9 @@ async function requests(songs) {
   // the folders the generator made: <root>/<top>/<artist>/<album>
   let node = tree[0]
   while (node.name !== "music") node = node.subfolders[0]
-  const top = node.subfolders.find((f) => f.name === "Rock")
+  const top = node.subfolders.find((f) => f.name === "Jazz")
+  // the one folder with a namesake in another case: its answer is meant to change on Linux
+  const rock = node.subfolders.find((f) => f.name === "Rock")
   const artist = top.subfolders[0]
   const folder = (path, recursive) => `/folders/songs?${new URLSearchParams({ path, limit: "100000", ...(recursive && { recursive: "true" }) })}`
   const album = albums.find((a) => a.song_count > 3 && a.album_name !== "Greatest Hits")
@@ -70,6 +72,7 @@ async function requests(songs) {
     ["Folders: an artist, deep", folder(artist.path, true)],
     ["Folders: a top folder, deep", folder(top.path, true)],
     ["Folders: a top folder, flat", folder(top.path)],
+    ["Folders: Rock, beside rock", folder(rock.path, true)],
     ["Mix: the index", "/library/index"],
     ["Tag: a common one", ...filter("tag00")],
     ["Tag: a rare one", ...filter("tag59")],
@@ -80,7 +83,7 @@ async function requests(songs) {
     [`Playlist of ${Math.floor(songs / 5)}`, `/playlists/${playlists.find((p) => p.name === "Everything good").id}`],
     ["History", "/history?limit=100"],
     ["One song", `/songs/${ids[0]}`],
-  ].map(([name, path, body]) => ({ name, path, body, old: [], new: [] }))
+  ].map(([name, path, body]) => ({ name, path, body, meant: name === "Folders: Rock, beside rock", old: [], new: [] }))
 }
 
 async function timeRequests() {
@@ -111,6 +114,8 @@ async function timeRequests() {
           else if (round === 0) {
             const answer = createHash("sha256").update(text).digest("hex")
             answers.set(`${side} ${request.name}`, answer)
+            const { data } = JSON.parse(text)
+            answers.set(`${side} ${request.name} rows`, Array.isArray(data) ? data.length : "")
             request.size ??= `${Math.round(text.length / 1024)} KB`
           }
         }
@@ -123,10 +128,13 @@ async function timeRequests() {
   let differing = 0
   for (const request of all) {
     const same = answers.get(`old ${request.name}`) === answers.get(`new ${request.name}`)
-    differing += same ? 0 : 1
-    request.note = `${same ? "same answer" : "**DIFFERENT**"}, ${request.size}`
+    const rows = `${answers.get(`old ${request.name} rows`)} → ${answers.get(`new ${request.name} rows`)} rows`
+    differing += same || request.meant ? 0 : 1
+    const other = request.meant ? `differs as meant, ${rows}` : `**DIFFERENT**, ${rows}`
+    request.note = `${same ? "same answer" : other}, ${request.size}`
   }
-  const note = `Server memory MB (now / peak): old ${memory.old.now} / ${memory.old.peak}, new ${memory.new.now} / ${memory.new.peak}`
+  const mb = (m) => `${m.now} / ${m.peak} / ${m.own}`
+  const note = `Server memory MB (now / peak / own): old ${mb(memory.old)}, new ${mb(memory.new)}`
   report(opts.out, `api-${songs}`, `Server, ${songs} songs (ms)`, [startup, ...all], { memory })
   report(opts.out, `memory-${songs}`, `${note}. Answers that differ: ${differing}`, [])
   if (differing) process.exitCode = 1
