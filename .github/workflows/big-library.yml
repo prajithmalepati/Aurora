@@ -17,6 +17,7 @@ concurrency:
 env:
   # what this branch started from
   BASE: 7d477e2
+  REPS: 15
 
 jobs:
   server:
@@ -118,18 +119,27 @@ jobs:
           (cd /tmp/base/frontend && npx vite build --outDir /tmp/dist-old)
           (cd frontend && npx vite build --outDir /tmp/dist-new)
 
-      - name: Make the library
+      # minutes, where the measurement takes an hour: a step the script cannot find fails here
+      - name: One round with 2000 songs
         run: |
+          mkdir -p /tmp/out/smoke
           for n in 1 2 3 4; do
             ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((200 + n * 50)):duration=30" /tmp/tone$n.wav
           done
+          /tmp/bin/generate library /tmp/smoke 2000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
+          node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
+            --newDist /tmp/dist-new --data /tmp/smoke --out /tmp/out/smoke --reps 1
+        working-directory: frontend
+
+      - name: Make the library
+        run: |
           /tmp/bin/generate library /tmp/lib 100000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
 
       - name: Measure
         run: |
           mkdir -p /tmp/out
           node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
-            --newDist /tmp/dist-new --data /tmp/lib --out /tmp/out --reps 15
+            --newDist /tmp/dist-new --data /tmp/lib --out /tmp/out --reps "$REPS"
         working-directory: frontend
 
       - name: Keep the numbers

@@ -9,7 +9,7 @@ const APP = "http://localhost:5181"
 const opts = args({ oldDist: {}, newDist: {} })
 const REPS = Number(opts.reps ?? 15)
 const sides = { old: { server: opts.old, dist: opts.oldDist }, new: { server: opts.new, dist: opts.newDist } }
-const LIMIT = 180_000
+const LIMIT = 90_000
 
 const rows = new Map()
 function note(side, name, value) {
@@ -47,6 +47,8 @@ const blocked = (page, from) =>
 
 const clock = (page) => page.evaluate(() => performance.now())
 const row = (page) => page.locator(".night-main tbody tr.song-row").first()
+/** Aurora starts in Mix, and Mix is there when it says how many songs it has. */
+const mix = (page) => page.locator(".mix-count")
 const nav = (page, name) => page.locator(".night-sidebar").getByRole("button", { name, exact: true })
 
 /** Does `act`, waits for `seen`, and notes how long both took and how long the page was blocked. */
@@ -88,19 +90,19 @@ async function playAll(page, side, name, button) {
 
 async function visit(page, side) {
   await page.goto(APP)
-  await row(page).waitFor({ timeout: LIMIT })
+  await mix(page).waitFor({ timeout: LIMIT })
   note(side, "First picture after start", await clock(page))
   await sleep(100)
   note(side, "First picture after start: blocked, longest", (await blocked(page, 0)).longest)
   await sleep(1500)
 
+  await timed(page, side, "Open All Songs", () => nav(page, "All Songs").click(), () => row(page).waitFor({ timeout: LIMIT }))
+  await sleep(1000)
   await timed(page, side, "Open Albums", () => nav(page, "Albums").click(), () =>
     page.locator(".wall-head p").waitFor({ timeout: LIMIT }))
-  await timed(page, side, "Open Folders", () => nav(page, "Folders").click(), () =>
-    page.locator(".night-main tbody tr.song-row").first().waitFor({ timeout: LIMIT }))
-  await timed(page, side, "Open Mix", () => nav(page, "Mix").click(), () =>
-    page.locator(".mix-count").waitFor({ timeout: LIMIT }))
-  await timed(page, side, "Open All Songs", () => nav(page, "All Songs").click(), () => row(page).waitFor({ timeout: LIMIT }))
+  await timed(page, side, "Open Folders", () => nav(page, "Folders").click(), () => row(page).waitFor({ timeout: LIMIT }))
+  await timed(page, side, "Back to Mix", () => nav(page, "Mix").click(), () => mix(page).waitFor({ timeout: LIMIT }))
+  await timed(page, side, "Back to All Songs", () => nav(page, "All Songs").click(), () => row(page).waitFor({ timeout: LIMIT }))
   await sleep(500)
 
   const main = page.locator("[data-scroll-main]")
@@ -154,7 +156,7 @@ async function visit(page, side) {
   // the queue comes back after a restart
   const restored = quiet(page, "/songs/by-ids")
   await page.reload()
-  await row(page).waitFor({ timeout: LIMIT })
+  await mix(page).waitFor({ timeout: LIMIT })
   await restored()
   const again = await blocked(page, 0)
   note(side, "Start with the whole queue kept: blocked, longest", again.longest)
@@ -189,7 +191,10 @@ for (let rep = 0; rep < REPS; rep++) {
     console.log(`rep ${rep}: ${side} done`)
   }
   // written as it goes: a run that runs out of time still says something
-  report(opts.out, "browser", `Browser, ${rep + 1} of ${REPS} rounds (ms)`, [...rows.values()], { errors }, rep + 1 === REPS)
+  const broken = errors.old.length && errors.new.length && rep === 0
+  report(opts.out, "browser", `Browser, ${rep + 1} of ${REPS} rounds (ms)`, [...rows.values()], { errors }, rep + 1 === REPS || broken)
+  // what neither side gets through is the script's fault: do not repeat it for an hour
+  if (broken) break
 }
 await browser.close()
 console.log(JSON.stringify(errors, null, 1))
