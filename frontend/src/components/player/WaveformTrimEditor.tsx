@@ -3,6 +3,7 @@ import type { ApiResponse, PlaylistSong, Song } from "@/types"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { displayArtist } from "@/lib/displayArtist"
+import { playlistSongToSong } from "@/lib/playlistQueue"
 import {
   Dialog,
   DialogContent,
@@ -347,13 +348,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
       usePlayerStore.getState().togglePlay()
     } else {
       if (!isCurrent) {
-        const asSong = {
-          ...song,
-          source: "local" as const,
-          playlists: [],
-          created_at: "",
-          updated_at: "",
-        }
+        const asSong = playlistSongToSong(song)
         usePlayerStore.getState().playSong(asSong, [asSong])
       }
       // Seek to start position

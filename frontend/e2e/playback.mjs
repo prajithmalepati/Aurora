@@ -1933,6 +1933,28 @@ async function stageChecks(page) {
   await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
 }
 
+/** The page of a playlist takes a song of the server for what it is. */
+async function playServedFromPlaylist(page, song, name) {
+  const title = `e2e served ${Date.now()}`
+  const { data: list } = await apiCall("POST", "/playlists", { name: title })
+  try {
+    await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
+    await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+    await page.reload()
+    await page.locator(".night-sidebar").getByText(title, { exact: true }).click()
+    const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
+    await row.waitFor()
+    check("own-server: a playlist names the server on its songs", (await row.innerText()).includes(name))
+    await page.waitForFunction((id) => document.querySelector(`tr[data-song-id="${id}"] img[src*="/api/servers/"]`)?.naturalWidth > 0, song.id)
+    await page.locator("[data-scroll-main] header").getByRole("button", { name: "Play", exact: true }).click()
+    await sleep(2500)
+    const state = await readState(page)
+    check("own-server: and plays them, with their cover", state.songId === song.id && state.isPlaying && state.seek > 1, JSON.stringify(state))
+  } finally {
+    await apiCall("DELETE", `/playlists/${list.id}`)
+  }
+}
+
 /** Its songs in the menu, with a tag, one after the other, sought through, and after the server has gone. */
 async function playOwnServer(page, fake, id, name) {
   // or the browser plays what it has kept, and nothing is learnt about the server
@@ -2087,6 +2109,7 @@ async function ownServer({ page }) {
     await sleep(2500)
     const state = await readState(page)
     check("own-server: a song of the server plays", state.isPlaying && state.seek > 1, `seek ${state.seek}`)
+    await playServedFromPlaylist(page, song, name)
     await playOwnServer(page, fake, id, name)
 
     await openConnections()
