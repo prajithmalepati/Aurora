@@ -14,7 +14,7 @@ import { playsChanged } from "@/lib/playsChanged"
 import { serverFault } from "@/lib/serverFault"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { useServerStore } from "@/stores/serverStore"
-import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
+import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
 /** A listen is written down from here on, counted as a play or not. */
@@ -111,10 +111,7 @@ function readySource(songId: string, song: Song, gapless = false): PlaybackSourc
   return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
 }
 
-interface EngineFailure {
-  code: number | null
-  name: string
-  message: string
+interface EngineFailure extends PlaybackFailure {
   format?: string
   bothFailed?: boolean
 }
@@ -129,7 +126,7 @@ async function reportFailure(
 ) {
   const lead = context === "load" ? "Failed to load" : "Playback error for"
   const fmt = failure.format ?? song?.file_format ?? "unknown"
-  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed)
+  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed, failure.reason)
   if (song?.file_path) {
     const res = await fetch(streamSource(songId, song.file_path).url, {
       headers: { Range: "bytes=0-0" },
@@ -194,8 +191,9 @@ export function useAudioPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
-  // Songs of the user's server that failed one after the other, and the engine of the last one
+  // Songs of the user's server that failed one after the other
   const serverFailsRef = useRef(0)
+  // The engine of a song that failed: Play starts the song anew
   const deadEngineRef = useRef<PlaybackEngine | null>(null)
   // The engine of a broken-off song that waits to be asked for again; `due` once the wait is over
   const retryRef = useRef<{ engine: PlaybackEngine; due: boolean; run: () => void } | null>(null)
@@ -279,15 +277,18 @@ export function useAudioPlayer() {
     intervalRef.current = null
   }
 
-  /** Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue. */
-  function serverSongFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
+  /** Passed over after a moment, unless it was paused or started anew by then. */
+  function songFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
     deadEngineRef.current = engine
+    stopClock()
     const player = usePlayerStore.getState()
     player.setIsBuffering(false)
     // a song brought back at the start, or one failing while paused, is no news
     if (!player.isPlaying) return
-    void reportServerFailure(String(song.id), song, failure, context)
-    if (++serverFailsRef.current >= 2) {
+    const served = sourceOf(song.source).kind === "server"
+    void (served ? reportServerFailure : reportFailure)(String(song.id), song, failure, context)
+    // Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue
+    if (served && ++serverFailsRef.current >= 2) {
       serverFailsRef.current = 0
       player.togglePlay()
       return
@@ -754,19 +755,10 @@ export function useAudioPlayer() {
         const failure = error as EngineFailure
         console.error(`[Aurora] ${event} song ${songId}:`, failure)
         const song = usePlayerStore.getState().currentSong
-        if (song && String(song.id) === songId && sourceOf(song.source).kind === "server") {
-          if (engineRef.current !== engine || deadEngineRef.current === engine) return
-          if (heard && askOnceMore(engine, songId, song, listen)) return
-          serverSongFailed(engine, song, failure, context)
-          return
-        }
-        void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
-        setTimeout(() => {
-          const { currentSong } = usePlayerStore.getState()
-          if (currentSong && String(currentSong.id) === songId) {
-            usePlayerStore.getState().next()
-          }
-        }, 1500)
+        if (!song || String(song.id) !== songId || engineRef.current !== engine || deadEngineRef.current === engine) return
+        const served = sourceOf(song.source).kind === "server"
+        if (served && heard && askOnceMore(engine, songId, song, listen)) return
+        songFailed(engine, song, failure, context)
       })
     }
   }
@@ -1243,7 +1235,7 @@ export function useAudioPlayer() {
     if (!engineRef.current) return
     const told = toldToPlayRef.current
     if (isPlaying) {
-      // a server's song that did not come is asked for anew
+      // a song that failed is started anew
       if (deadEngineRef.current === engineRef.current) {
         deadEngineRef.current = null
         serverFailsRef.current = 0
