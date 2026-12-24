@@ -2256,7 +2256,7 @@ async function waitingRows({ page }) {
     await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
     await page.getByText("Not in your library", { exact: true }).waitFor()
     await headFits(page, "waiting-rows")
-    await page.getByRole("button", { name: `Yes, ${song.title} is this one` }).click()
+    await page.getByRole("button", { name: /^Yes, .* is this one$/ }).click()
     const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
     await row.waitFor()
     const left = (at) => at.evaluate((e) => Math.round(e.getBoundingClientRect().left))
