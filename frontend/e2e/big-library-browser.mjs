@@ -79,7 +79,7 @@ async function playAll(page, side, name, button) {
   const stream = page.waitForRequest((r) => r.url().includes("/stream"), { timeout: LIMIT })
   const queued = quiet(page, "/songs/by-ids")
   const from = await clock(page)
-  await main.getByRole("button", { name: button, exact: true }).click()
+  await main.locator(button).click()
   await stream
   note(side, `${name}: until sound may start`, (await clock(page)) - from)
   await queued()
@@ -125,7 +125,7 @@ async function visit(page, side) {
   await cleared
   await row(page).waitFor()
 
-  await playAll(page, side, "Play All", "Play")
+  await playAll(page, side, "Play All", "button.btn-go")
 
   for (let i = 0; i < 3; i++) {
     // the words of a song stand in an element of its own: a new one is the next song, whatever its title
@@ -145,7 +145,7 @@ async function visit(page, side) {
   await sleep(11_000)
   note(side, "Playing: blocked, longest", (await blocked(page, playing)).longest)
 
-  await playAll(page, side, "Shuffle All", "Shuffle")
+  await playAll(page, side, "Shuffle All", "button.btn-sec")
 
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("HeapProfiler.collectGarbage")
@@ -180,7 +180,8 @@ for (let rep = 0; rep < REPS; rep++) {
     try {
       await visit(page, side)
     } catch (e) {
-      errors[side].push(`rep ${rep}: ${e.message.split("\n")[0]}`)
+      // with what Playwright waited for, which names what stood in the way
+      errors[side].push(`rep ${rep}: ${e.message.slice(0, 900)}`)
       console.error(side, e.message)
       await page.screenshot({ path: `${opts.out}/failed-${side}-${rep}.png` }).catch(() => {})
     }
