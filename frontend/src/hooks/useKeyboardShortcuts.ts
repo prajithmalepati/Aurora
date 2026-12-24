@@ -106,6 +106,9 @@ export function useKeyboardShortcuts() {
       // All remaining shortcuts only fire when NOT typing and NOT in a dialog
       if (isTyping || isInDialog) return
 
+      // reached with the keyboard, a button takes Space for itself; after a click Space still plays or pauses
+      if (e.code === "Space" && active?.matches('button:focus-visible, [role="button"]:focus-visible')) return
+
       if (typeof shortcut === "object") {
         const playlist = playlistsRef.current[shortcut.playlist]
         if (playlist) setView({ kind: "playlist", playlistId: playlist.id })
