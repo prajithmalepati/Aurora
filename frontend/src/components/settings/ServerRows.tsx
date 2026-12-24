@@ -98,10 +98,13 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
       />
       {says(`${ids}-secret`, under("secret"))}
       {folders && (
-        <select className="field" aria-label="Folder to look in" value={folder} autoFocus onChange={(e) => setFolder(e.target.value)}>
-          <option value="">Look in all of it</option>
-          {folders.map((f) => <option key={f.path} value={f.path}>Look in {f.name}</option>)}
-        </select>
+        <>
+          <label htmlFor={`${ids}-folder`}>Signed in. Which folder holds your music?</label>
+          <select id={`${ids}-folder`} className="field" value={folder} autoFocus onChange={(e) => setFolder(e.target.value)}>
+            <option value="">All folders</option>
+            {folders.map((f) => <option key={f.path} value={f.path}>{f.name}</option>)}
+          </select>
+        </>
       )}
       <div className="set-signin-actions">
         <button className="btn-go btn-sm" disabled={!ready}>{busy ? "Signing in…" : warning ? "Connect anyway" : server ? "Sign in" : folders ? "Add" : "Connect"}</button>

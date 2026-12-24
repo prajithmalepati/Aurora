@@ -1498,10 +1498,10 @@ async function cloudStorage({ page }) {
 
     await password.fill("right horse")
     await password.press("Enter")
-    const folder = add.getByLabel("Folder to look in")
+    const folder = add.getByLabel("Signed in. Which folder holds your music?")
     await folder.waitFor()
     check("cloud-storage: after signing in, a folder is asked for, all of it first",
-      (await folder.locator("option").allInnerTexts()).join() === "Look in all of it,Look in Films,Look in Music")
+      (await folder.locator("option").allInnerTexts()).join() === "All folders,Films,Music")
     await folder.selectOption("Music")
     await add.getByRole("button", { name: "Add", exact: true }).click()
     const row = page.locator('.set-row[data-setting^="server-"]:not([data-setting="server-add"])')
