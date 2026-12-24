@@ -23,6 +23,7 @@ use aurora_core::scrobble::secrets::write_private;
 
 use crate::AppState;
 
+pub mod bridge;
 mod tools;
 
 pub const NOT_OPEN: &str = "Aurora is not open";

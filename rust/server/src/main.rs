@@ -34,6 +34,11 @@ fn spawn_parent_watch(_door_file: std::path::PathBuf) {}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // the bridge an assistant starts: before anything is printed or opened
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return aurora_server::assistant::bridge::run_stdio().await;
+    }
+
     let db_path = aurora_core::paths::env_path("AURORA_DB_PATH")
         .unwrap_or_else(|| aurora_core::paths::DB_PATH.clone());
 
