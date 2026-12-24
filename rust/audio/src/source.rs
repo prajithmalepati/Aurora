@@ -51,6 +51,36 @@ impl Shared {
     }
 }
 
+/// Counts the samples the output fetches, so that one that stops without a word is noticed.
+pub(crate) struct Counted<S> {
+    pub src: S,
+    pub fetched: Arc<AtomicU64>,
+}
+
+impl<S: Source> Iterator for Counted<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.fetched.fetch_add(1, Ordering::Relaxed);
+        self.src.next()
+    }
+}
+
+impl<S: Source> Source for Counted<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> ChannelCount {
+        self.src.channels()
+    }
+    fn sample_rate(&self) -> SampleRate {
+        self.src.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
 /// The decoder plus the controls the engine needs. Runs on the output's pull
 /// thread: it never blocks on the control thread. Pausing and resuming only
 /// take effect on a frame boundary (`phase == 0`) so interleaved channels never

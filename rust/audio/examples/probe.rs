@@ -77,6 +77,10 @@ fn main() {
                             outcome = ("error", Some(message));
                             break;
                         }
+                        Ok(Event::DeviceLost { message, .. }) => {
+                            outcome = ("error", Some(message));
+                            break;
+                        }
                         _ => {}
                     }
                     if engine.position("probe") >= limit {

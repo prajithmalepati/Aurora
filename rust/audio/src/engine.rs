@@ -3,8 +3,8 @@ use crate::limiter::Limited;
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
 use crate::resample::Resampled;
-use crate::source::{BoxedDecoder, Shared, VoiceSource};
-use crate::{AudioError, validate_audio_path};
+use crate::source::{BoxedDecoder, Counted, Shared, VoiceSource};
+use crate::{AudioError, Reason, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use rodio::Source;
 use rodio::mixer::{Mixer, mixer};
@@ -16,7 +16,7 @@ use std::io::BufReader;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,19 @@ pub type VoiceId = String;
 /// Granularity of fades and the position clock.
 const TICK: Duration = Duration::from_millis(5);
 const POSITION_EVERY: Duration = Duration::from_millis(100);
+/// How long a device may stand still or stay away before the songs stop waiting for it.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Between two looks at which device is the default, while something plays.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Between two tries to open a device that stopped.
+const TRY_EVERY: Duration = Duration::from_millis(200);
+/// A new default device that does not open is tried again after this.
+const TRY_REFUSED: Duration = Duration::from_secs(5);
+/// So often in a row an output that breaks off at once is opened again.
+const RESTARTS: u32 = 3;
+/// When the device in use is gone (headphones pulled out, Bluetooth off): true pauses the songs
+/// at their place, false lets them go on over the device that is the default then.
+const PAUSE_WHEN_DEVICE_IS_GONE: bool = true;
 
 /// Events are not replayed to late subscribers. Serialised as
 /// `{"type":"load","voice":"a","duration":1.0}`, the type being the name the
@@ -39,6 +52,7 @@ pub enum Event {
     },
     LoadError {
         voice: VoiceId,
+        reason: Reason,
         message: String,
     },
     Play {
@@ -52,6 +66,14 @@ pub enum Event {
     },
     PlayError {
         voice: VoiceId,
+        reason: Reason,
+        message: String,
+    },
+    /// The song is paused at its place because there is no device to hear it on: the one in use
+    /// is gone, or there was none when Play was pressed (`at_play`).
+    DeviceLost {
+        voice: VoiceId,
+        at_play: bool,
         message: String,
     },
     Buffering {
@@ -112,7 +134,12 @@ pub(crate) enum Command {
         serial: u64,
         message: String,
     },
-    OutputFailed(String),
+    OutputFailed {
+        number: u64,
+        message: String,
+    },
+    /// What the default device is now.
+    DefaultDevice(Option<String>),
     Shutdown,
 }
 
@@ -126,24 +153,32 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Without a sound device the engine is there all the same: Play looks for one again.
     pub fn new(output: Box<dyn Output>) -> Result<(Engine, Receiver<Event>), AudioError> {
+        Self::with_patience(output, PATIENCE)
+    }
+
+    /// `patience` is how long a device may stand still or stay away before the songs are paused;
+    /// `Duration::MAX` for an output that a test pulls by hand.
+    pub fn with_patience(
+        output: Box<dyn Output>,
+        patience: Duration,
+    ) -> Result<(Engine, Receiver<Event>), AudioError> {
         let (tx, rx) = unbounded();
         let (events_tx, events_rx) = unbounded();
         let (ready_tx, ready_rx) = bounded(1);
         let self_tx = tx.clone();
         let join = thread::Builder::new()
             .name("aurora-audio-control".into())
-            .spawn(move || match output.open(ErrorSink::new(self_tx.clone())) {
-                Ok(open) => {
-                    let _ = ready_tx.send(Ok(open.name));
-                    Control::new(open, self_tx, events_tx).run(rx);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
+            .spawn(move || {
+                let mut control = Control::new(output.into(), self_tx, events_tx, patience);
+                // What is wrong with the device is said when a song is to play on it.
+                let _ = control.open_output();
+                let _ = ready_tx.send(control.open.as_ref().map_or("none", |o| o.output.name));
+                control.run(rx);
             })
             .map_err(|e| AudioError::Output(e.to_string()))?;
-        let output_name = ready_rx.recv().map_err(|_| AudioError::Closed)??;
+        let output_name = ready_rx.recv().map_err(|_| AudioError::Closed)?;
         Ok((
             Engine {
                 tx,
@@ -154,9 +189,14 @@ impl Engine {
         ))
     }
 
-    /// `"null"` or `"cpal"`.
+    /// `"null"`, `"cpal"`, or `"none"` when no device could be opened.
     pub fn output_name(&self) -> &'static str {
         self.output_name
+    }
+
+    /// The control thread has ended: nothing is heard or answered any more.
+    pub fn is_over(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     /// Decode-probe `path` and attach it to the voice, replacing any previous
@@ -310,8 +350,8 @@ impl Loaded {
 
     /// Played to its end, even if the word of it is still on its way.
     fn is_over(&self) -> bool {
-        self.next.is_none()
-            && (self.ended || self.source.as_ref().is_some_and(|s| s.shared.exhausted.load(Ordering::Acquire)))
+        let exhausted = |s: &Playing| s.shared.exhausted.load(Ordering::Acquire);
+        self.next.is_none() && (self.ended || self.source.as_ref().is_some_and(exhausted))
     }
 
     fn drop_source(&mut self) {
@@ -323,6 +363,8 @@ impl Loaded {
 
 struct Voice {
     loaded: Option<Loaded>,
+    /// The load failed and was reported: Play has nothing to add to that.
+    refused: bool,
     volume: f32,
     fade: Option<Fade>,
     playing: bool,
@@ -333,6 +375,7 @@ impl Voice {
     fn new() -> Self {
         Voice {
             loaded: None,
+            refused: false,
             volume: 1.0,
             fade: None,
             playing: false,
@@ -351,6 +394,10 @@ impl Voice {
         }
     }
 
+    fn place(&self) -> f64 {
+        self.loaded.as_ref().map_or(0.0, Loaded::place)
+    }
+
     fn apply_gain(&self, g: f32) {
         if let Some(source) = self.loaded.as_ref().and_then(|l| l.source.as_ref()) {
             source.shared.set_gain(g);
@@ -361,6 +408,14 @@ impl Voice {
         self.fade = None;
         self.volume = sanitize(v);
         self.apply_gain(v);
+    }
+
+    /// A pause: a fade jumps to its end.
+    fn rest(&mut self) {
+        if let Some(f) = self.fade.take() {
+            self.set_volume(f.to);
+        }
+        self.silence();
     }
 
     fn silence(&mut self) {
@@ -425,43 +480,285 @@ const END_MARGIN: f64 = 0.01;
 /// in the underlying decoder.
 const START_EPS: f64 = 0.001;
 
-struct Control {
-    open: OpenOutput,
+struct Open {
+    output: OpenOutput,
     /// Where the voices meet, before the limiter and the output's own mixer.
-    voices_mixer: Mixer,
+    voices: Mixer,
     equalizer: Arc<Equalizer>,
+    /// Samples the output has fetched.
+    fetched: Arc<AtomicU64>,
+    /// Errors of an output opened before this one are no news.
+    number: u64,
+}
+
+/// An output that stopped by itself, while the songs that play wait for it.
+struct Away {
+    device: String,
+    since: Instant,
+    next_try: Instant,
+    message: String,
+}
+
+/// Whether the output goes on fetching while a song plays.
+struct Pulse {
+    fetched: u64,
+    still: Duration,
+    at: Instant,
+}
+
+struct Control {
+    output: Arc<dyn Output>,
+    open: Option<Open>,
+    away: Option<Away>,
+    /// Openings since an output last ran for a second.
+    restarts: u32,
+    pulse: Pulse,
+    patience: Duration,
+    /// Asks the thread of [`watch`].
+    look: Sender<()>,
+    last_look: Instant,
+    /// A default device that did not open.
+    refused: Option<(String, Instant)>,
+    outputs: u64,
+    gains: Option<Gains>,
     tx: Sender<Command>,
     events: Sender<Event>,
     voices: HashMap<VoiceId, Voice>,
     next_serial: u64,
     last_position_event: Instant,
-    /// Set once the output device reported a failure.
-    dead: Option<String>,
+}
+
+/// Looks up the default device whenever it is asked. A thread of its own, because the answer may
+/// take a while when devices come and go.
+fn watch(output: Arc<dyn Output>, tx: Sender<Command>) -> Sender<()> {
+    let (look, asked) = bounded(1);
+    // Without the thread the songs stay on the device they are on.
+    let _ = thread::Builder::new().name("aurora-audio-watch".into()).spawn(move || {
+        while asked.recv().is_ok() {
+            let _ = tx.send(Command::DefaultDevice(output.default_device()));
+        }
+    });
+    look
 }
 
 impl Control {
-    fn new(open: OpenOutput, tx: Sender<Command>, events: Sender<Event>) -> Self {
-        let equalizer = Arc::new(Equalizer::new(open.rate));
-        let (voices_mixer, mix) = mixer(open.channels, open.rate);
-        // Without a never-ending source the mix is over when no song is loaded.
-        voices_mixer.add(Zero::new(open.channels, open.rate));
-        open.mixer.add(Limited::new(mix, equalizer.clone()));
+    fn new(
+        output: Arc<dyn Output>,
+        tx: Sender<Command>,
+        events: Sender<Event>,
+        patience: Duration,
+    ) -> Self {
+        let now = Instant::now();
         Control {
-            equalizer,
-            open,
-            voices_mixer,
+            look: watch(output.clone(), tx.clone()),
+            output,
+            open: None,
+            away: None,
+            restarts: 0,
+            pulse: Pulse { fetched: 0, still: Duration::ZERO, at: now },
+            patience,
+            last_look: now,
+            refused: None,
+            outputs: 0,
+            gains: None,
             tx,
             events,
             voices: HashMap::new(),
             next_serial: 0,
-            last_position_event: Instant::now(),
-            dead: None,
+            last_position_event: now,
+        }
+    }
+
+    /// Opens the default device and takes every song there, each at its place.
+    fn open_output(&mut self) -> Result<(), AudioError> {
+        self.outputs += 1;
+        let output = self.output.open(ErrorSink::new(self.tx.clone(), self.outputs))?;
+        self.close_output();
+        self.away = None;
+        self.pulse.fetched = 0;
+        self.pulse.still = Duration::ZERO;
+        let equalizer = Arc::new(Equalizer::new(output.rate));
+        equalizer.set(self.gains);
+        let fetched = Arc::new(AtomicU64::new(0));
+        let (voices, mix) = mixer(output.channels, output.rate);
+        // Without a never-ending source the mix is over when no song is loaded.
+        voices.add(Zero::new(output.channels, output.rate));
+        output.mixer.add(Counted {
+            src: Limited::new(mix, equalizer.clone()),
+            fetched: fetched.clone(),
+        });
+        self.open = Some(Open {
+            output,
+            voices,
+            equalizer,
+            fetched,
+            number: self.outputs,
+        });
+        let waiting: Vec<(VoiceId, f64)> = self
+            .voices
+            .iter()
+            .filter_map(|(id, v)| {
+                let l = v.loaded.as_ref()?;
+                (!l.ended && l.next.is_none()).then(|| (id.clone(), l.at))
+            })
+            .collect();
+        for (id, at) in waiting {
+            self.prepare(&id, at);
+        }
+        Ok(())
+    }
+
+    /// Takes every song off the output; they keep their places.
+    fn close_output(&mut self) {
+        let Some(open) = self.open.take() else { return };
+        let mut over = Vec::new();
+        for (id, v) in &mut self.voices {
+            let Some(l) = &mut v.loaded else { continue };
+            if l.is_over() {
+                over.push(id.clone());
+            }
+            l.at = l.place();
+            l.drop_source();
+        }
+        for id in over {
+            self.finish(&id);
+        }
+        // Closing waits for the audio side, and that may be waiting for a disk.
+        let _ = thread::Builder::new()
+            .name("aurora-audio-close".into())
+            .spawn(move || drop(open));
+    }
+
+    /// Sees to an output on the device that is the default now, before a song starts.
+    fn ensure_output(&mut self) -> Result<(), AudioError> {
+        // While a song plays, the watch does this.
+        if self.open.is_some() && self.any_playing() {
+            return Ok(());
+        }
+        let device = self.output.default_device().ok_or(AudioError::NoDevice)?;
+        if self.open.as_ref().is_some_and(|o| o.output.device == device) {
+            return Ok(());
+        }
+        let opened = self.open_output();
+        if opened.is_err() && self.device_is_there() {
+            return Ok(());
+        }
+        opened
+    }
+
+    fn device_is_there(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| self.output.is_there(&o.output.device))
+    }
+
+    fn any_playing(&self) -> bool {
+        self.voices.values().any(|v| v.playing)
+    }
+
+    /// Another device became the default, or none is left.
+    fn default_device_is(&mut self, device: Option<String>) {
+        let Some(open) = &self.open else { return };
+        if !self.any_playing() || device.as_ref() == Some(&open.output.device) {
+            return;
+        }
+        if !self.device_is_there() {
+            self.output_stopped("the device is gone".into(), RESTARTS);
+            return;
+        }
+        let Some(device) = device else { return };
+        let refused_lately =
+            |(name, at): &(String, Instant)| *name == device && at.elapsed() < TRY_REFUSED;
+        if !self.refused.as_ref().is_some_and(refused_lately) && self.open_output().is_err() {
+            self.refused = Some((device, Instant::now()));
+        }
+    }
+
+    /// The output is over. Its device may still be there (the computer slept, the format was
+    /// changed, the sound service started anew); then the songs go on in a moment.
+    fn output_stopped(&mut self, message: String, restarts: u32) {
+        let Some(open) = &self.open else { return };
+        let now = Instant::now();
+        self.away = Some(Away {
+            device: open.output.device.clone(),
+            since: now,
+            next_try: now + TRY_EVERY * self.restarts,
+            message,
+        });
+        self.close_output();
+        self.restarts += 1;
+        if self.restarts > restarts {
+            self.give_up();
+        }
+    }
+
+    fn bring_back(&mut self, now: Instant) {
+        let Some(away) = &mut self.away else { return };
+        if now < away.next_try {
+            return;
+        }
+        away.next_try = now + TRY_EVERY;
+        let over = now.duration_since(away.since) >= self.patience;
+        if let Some(default) = self.output.default_device() {
+            let gone = default != away.device && !self.output.is_there(&away.device);
+            if gone && PAUSE_WHEN_DEVICE_IS_GONE {
+                self.give_up();
+                return;
+            }
+            if self.open_output().is_ok() {
+                return;
+            }
+        }
+        if over {
+            self.give_up();
+        }
+    }
+
+    /// The songs wait at their places until Play is pressed.
+    fn give_up(&mut self) {
+        let message = self.away.take().map_or_else(String::new, |away| away.message);
+        self.restarts = 0;
+        let mut waiting = Vec::new();
+        for (id, v) in &mut self.voices {
+            if v.playing {
+                v.rest();
+                waiting.push((id.clone(), v.place()));
+            }
+        }
+        for (voice, secs) in waiting {
+            self.emit(Event::Position { voice: voice.clone(), secs });
+            self.emit(Event::DeviceLost {
+                voice,
+                at_play: false,
+                message: message.clone(),
+            });
+        }
+    }
+
+    /// Notices an output that stands still without a word.
+    fn check_pulse(&mut self, now: Instant) {
+        // The time a computer sleeps does not count.
+        let awake = now.duration_since(self.pulse.at).min(TICK * 10);
+        self.pulse.at = now;
+        let Some(open) = &self.open else { return };
+        let fetched = open.fetched.load(Ordering::Relaxed);
+        if fetched != self.pulse.fetched {
+            self.pulse.fetched = fetched;
+            self.pulse.still = Duration::ZERO;
+            let second = u64::from(open.output.rate.get()) * u64::from(open.output.channels.get());
+            if fetched >= second {
+                self.restarts = 0;
+            }
+            return;
+        }
+        self.pulse.still += awake;
+        if self.pulse.still >= self.patience {
+            self.output_stopped("the device stands still".into(), 1);
         }
     }
 
     fn run(mut self, rx: Receiver<Command>) {
         loop {
-            let busy = self.voices.values().any(|v| v.playing || v.fade.is_some());
+            let busy =
+                self.away.is_some() || self.voices.values().any(|v| v.playing || v.fade.is_some());
             let next = if busy {
                 match rx.recv_timeout(TICK) {
                     Ok(c) => Some(c),
@@ -491,10 +788,11 @@ impl Control {
         let _ = self.events.send(e);
     }
 
-    fn play_error(&self, id: &str, message: String) {
+    fn play_error(&self, id: &str, e: &AudioError) {
         self.emit(Event::PlayError {
             voice: id.into(),
-            message,
+            reason: e.reason(),
+            message: e.to_string(),
         });
     }
 
@@ -517,11 +815,25 @@ impl Control {
                 if v.playing {
                     self.emit(Event::Position {
                         voice: id.clone(),
-                        secs: v.loaded.as_ref().map_or(0.0, Loaded::place),
+                        secs: v.place(),
                     });
                 }
             }
         }
+        if !self.any_playing() {
+            // Play looks for a device by itself.
+            self.away = None;
+            return;
+        }
+        if self.away.is_some() {
+            self.bring_back(now);
+            return;
+        }
+        if now.duration_since(self.last_look) >= LOOK_EVERY {
+            self.last_look = now;
+            let _ = self.look.try_send(());
+        }
+        self.check_pulse(now);
     }
 
     /// A natural end: the voice stops and `End` fires, once per source.
@@ -603,13 +915,18 @@ impl Control {
                     });
                 }
             }
-            Command::SetEqualizer(gains) => self.equalizer.set(gains),
+            Command::SetEqualizer(gains) => {
+                self.gains = gains;
+                if let Some(open) = &self.open {
+                    open.equalizer.set(gains);
+                }
+            }
             Command::State(id, reply) => {
                 let now = Instant::now();
                 let st = match self.voices.get(&id) {
                     None => VoiceState::UNKNOWN,
                     Some(v) => VoiceState {
-                        position: v.loaded.as_ref().map_or(0.0, Loaded::place),
+                        position: v.place(),
                         volume: v.current_volume(now),
                         duration: v.loaded.as_ref().map_or(0.0, |l| l.info.duration_secs),
                         playing: v.playing,
@@ -636,22 +953,15 @@ impl Control {
                 match self.voices.get_mut(&id).and_then(|v| v.loaded.as_mut()) {
                     // The next source is on its way.
                     Some(l) if l.next.is_some() => l.drop_source(),
-                    _ => self.fail(&id, message),
+                    _ => self.fail(&id, &AudioError::Decode(message)),
                 }
             }
-            Command::OutputFailed(message) => {
-                let mut failed = Vec::new();
-                for (id, v) in &mut self.voices {
-                    if v.playing {
-                        v.silence();
-                        failed.push(id.clone());
-                    }
+            Command::OutputFailed { number, message } => {
+                if self.open.as_ref().is_some_and(|o| o.number == number) {
+                    self.output_stopped(message, RESTARTS);
                 }
-                for id in failed {
-                    self.play_error(&id, format!("audio output failed: {message}"));
-                }
-                self.dead = Some(message);
             }
+            Command::DefaultDevice(device) => self.default_device_is(device),
             Command::Shutdown => {}
         }
     }
@@ -665,7 +975,7 @@ impl Control {
     }
 
     /// Makes a decoder ready at `to`, on a thread of its own: neither the sound nor the other
-    /// voices wait for it.
+    /// voices wait for it. Without an output the song only takes note of its place.
     fn prepare(&mut self, id: &str, to: f64) {
         let Some(l) = self.voices.get_mut(id).and_then(|v| v.loaded.as_mut()) else {
             return;
@@ -674,6 +984,10 @@ impl Control {
         if let Some(next) = &mut l.next {
             next.to = to;
             next.again = true;
+            return;
+        }
+        l.at = to;
+        if self.open.is_none() {
             return;
         }
         self.next_serial += 1;
@@ -686,7 +1000,7 @@ impl Control {
         });
         if let Err(e) = started {
             l.next = None;
-            self.fail(id, e.to_string());
+            self.fail(id, &AudioError::Decode(e.to_string()));
         }
     }
 
@@ -706,12 +1020,13 @@ impl Control {
             Err(e) => {
                 l.drop_source();
                 l.at = next.to;
-                self.fail(id, e.to_string());
+                self.fail(id, &e);
             }
         }
     }
 
-    /// Puts the decoder into the mixer as the voice's source, in place of the one before.
+    /// Puts the decoder into the mixer as the voice's source, in place of the one before. Without
+    /// an output it is not needed: opening one makes a new decoder.
     fn attach(&mut self, id: &str, decoder: BoxedDecoder, at: f64) {
         let Some(v) = self.voices.get_mut(id) else {
             return;
@@ -720,18 +1035,19 @@ impl Control {
         let Some(l) = &mut v.loaded else { return };
         l.drop_source();
         l.at = at;
+        let Some(open) = &self.open else { return };
         self.next_serial += 1;
         let serial = self.next_serial;
         let shared = Arc::new(Shared::new(gain, paused, l.info.channels, l.info.sample_rate));
         shared.set_position_secs(at);
         l.source = Some(Playing { shared: shared.clone(), serial });
         let voice = VoiceSource::new(decoder, shared, serial, id.into(), self.tx.clone());
-        let voice = Resampled::new(voice, self.open.rate);
-        self.voices_mixer.add(Equalized::new(voice, self.equalizer.clone()));
+        let voice = Resampled::new(voice, open.output.rate);
+        open.voices.add(Equalized::new(voice, open.equalizer.clone()));
     }
 
     /// The voice cannot go on; it keeps its place.
-    fn fail(&mut self, id: &str, message: String) {
+    fn fail(&mut self, id: &str, e: &AudioError) {
         if let Some(v) = self.voices.get_mut(id) {
             v.silence();
             if let Some(l) = &mut v.loaded {
@@ -739,20 +1055,13 @@ impl Control {
                 l.drop_source();
             }
         }
-        self.play_error(id, message);
+        self.play_error(id, e);
     }
 
     fn load(&mut self, id: &str, path: &Path) -> Result<f64, AudioError> {
         let voice = self.voices.entry(id.into()).or_insert_with(Voice::new);
         voice.retire();
-        if let Some(why) = &self.dead {
-            let e = AudioError::Output(format!("audio output failed: {why}"));
-            self.emit(Event::LoadError {
-                voice: id.into(),
-                message: e.to_string(),
-            });
-            return Err(e);
-        }
+        voice.refused = false;
         voice.buffering = true;
         self.emit(Event::Buffering {
             voice: id.into(),
@@ -784,8 +1093,10 @@ impl Control {
             }
             Err(e) => {
                 voice.buffering = false;
+                voice.refused = true;
                 self.emit(Event::LoadError {
                     voice: id.into(),
+                    reason: e.reason(),
                     message: e.to_string(),
                 });
                 self.emit(Event::Buffering {
@@ -798,14 +1109,24 @@ impl Control {
     }
 
     fn play(&mut self, id: &str) {
-        let Some(v) = self.voices.get(id) else { return };
-        if v.loaded.is_none() || v.playing {
-            return;
+        match self.voices.get(id) {
+            Some(v) if v.playing || v.refused => return,
+            Some(v) if v.loaded.is_some() => {}
+            _ => return self.play_error(id, &AudioError::NotLoaded),
         }
-        if let Some(why) = &self.dead {
-            let msg = format!("audio output failed: {why}");
-            self.play_error(id, msg);
-            return;
+        // While the device is looked for, the song waits with the others.
+        if self.away.is_none() {
+            match self.ensure_output() {
+                Ok(()) => {}
+                Err(e @ AudioError::NoDevice) => {
+                    return self.emit(Event::DeviceLost {
+                        voice: id.into(),
+                        at_play: true,
+                        message: e.to_string(),
+                    });
+                }
+                Err(e) => return self.play_error(id, &e),
+            }
         }
         let v = self.voices.get_mut(id).expect("voice exists");
         v.playing = true;
