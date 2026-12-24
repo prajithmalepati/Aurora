@@ -128,7 +128,7 @@
   margin-left: 2px;
   flex: none;
   overflow: hidden;
-  transition: transform 0.14s ease-out, opacity 0.12s;
+  transition: transform 0.14s ease-out, opacity 0.12s, margin-right 0.34s cubic-bezier(0.23, 1, 0.32, 1);
   /* Chromium on a GPU paints a path()-clipped box a second time, a few pixels off, into the bar:
      a layer of its own stops it */
   will-change: transform;
@@ -138,6 +138,12 @@
 }
 [data-night-flying] .night-mini {
   opacity: 0;
+}
+/* the cover stands in the middle now: the words take its place, as far as the round end of the bar lets them. The cover
+   keeps its box, for the scene brings it back there */
+[data-night-now] .night-mini {
+  margin-right: -45px;
+  transition-delay: 0s, 0s, 0.08s;
 }
 .night-mini img,
 .night-mini .night-sleeve,
@@ -154,15 +160,9 @@
 }
 .night-tx {
   min-width: 0;
-  transition: opacity 0.2s;
-}
-[data-night-now] .night-tx {
-  opacity: 0;
 }
 .night-tx em,
 .night-tx b,
-.night-nx em,
-.night-nx b,
 .night-quality,
 .night-fade span {
   display: block;
@@ -171,15 +171,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.night-tx b,
-.night-nx b {
+.night-tx b {
   font-weight: 640;
   font-size: 15px;
   letter-spacing: -0.01em;
   min-width: 0;
 }
-.night-tx em,
-.night-nx em {
+.night-tx em {
   color: var(--night-t2);
   font-size: 13px;
   line-height: 1.35;
@@ -199,13 +197,6 @@
 .night-fade i {
   color: var(--night-lit);
   font-style: normal;
-}
-.night-nx {
-  position: absolute;
-  left: 18px;
-  right: 0;
-  pointer-events: none;
-  animation: night-in 0.2s 0.2s ease backwards;
 }
 
 .night-tp {
@@ -344,7 +335,8 @@
 .night-now {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* under the queue (.side-well), or a press on one of its rows would play the cover behind it */
+  z-index: 18;
   pointer-events: none;
   visibility: hidden;
   font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
@@ -378,6 +370,35 @@
 [data-night-now] .night-back {
   opacity: 1;
   transition-delay: 0.15s, 0s;
+}
+/* on the line of "Back" */
+.night-light {
+  position: absolute;
+  right: 24px;
+  top: 19px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  pointer-events: auto;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    translate 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-night-now] .night-light {
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+/* beside the queue */
+.night-light[data-beside] {
+  translate: -392px 0;
+}
+.night-light .set-choice {
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  text-shadow: none;
 }
 .night-title {
   position: absolute;
@@ -430,6 +451,15 @@
 .night-queued[hidden] {
   display: none;
 }
+.night-queued:not([data-current]) {
+  touch-action: none;
+}
+.night-queued[data-held] {
+  cursor: grabbing;
+}
+.night-queued[data-held]:not([data-away="1"]) > .night-caption {
+  opacity: 0;
+}
 .night-caption {
   position: absolute;
   left: 50%;
@@ -456,6 +486,29 @@
 }
 .night-queued:focus-visible > .night-caption {
   opacity: 1;
+}
+/* what comes next always says so. Its two lines end above the current title, however wide that is: between the foot of
+   the next cover and the title there are 3.4 % of the window's width and 6 px */
+.night-queued[data-away="1"] > .night-caption {
+  top: calc(100% + 4px);
+  max-width: max(15vw, 110px);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  opacity: 1;
+  animation: words-in 0.3s;
+}
+.night-queued[data-away="1"] b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 18px;
+}
+/* beside it there is less room */
+.night-queued[data-away="2"] > .night-caption {
+  max-width: min(220px, 11vw);
 }
 .night-queued img,
 .night-queued > .night-sleeve {
@@ -531,6 +584,12 @@
   }
 }
 @media (max-width: 859px) {
+  .night-light > span {
+    display: none;
+  }
+  .night-light[data-beside] {
+    visibility: hidden;
+  }
   .night-bar {
     height: auto;
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -579,6 +638,9 @@
   .night-shuffle-all {
     display: none;
   }
+  .night-light {
+    right: 16px;
+  }
   .night-title {
     bottom: 200px;
     left: 16px;
@@ -588,15 +650,13 @@
 @media (prefers-reduced-motion: reduce) {
   .night-behind,
   .night-back,
+  .night-light,
   .night-title,
-  .night-tx,
+  .night-mini,
   .night-ib,
   .night-pp {
     transition: none !important;
     animation: none !important;
-  }
-  .night-nx {
-    animation: none;
   }
 }
 /* ---------- surfaces ---------- */

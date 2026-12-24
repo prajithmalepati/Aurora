@@ -1239,6 +1239,140 @@ async function settings({ page, lib }) {
     (await page.locator("[data-side-panel]").count()) === 0 && (await page.getByRole("button", { name: "Open lyrics" }).getAttribute("aria-expanded")) === "false")
 }
 
+/** The song page: the player says what plays, the next cover says that it is next, the light show is switched there, and
+    covers are carried to another place in the queue. Without 3D graphics the covers are plain pictures. */
+async function songPage({ page, lib }) {
+  const before = page.viewportSize()
+  const long = "A title so long that it takes both of its lines, from one side of the window right to the other one"
+  const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac", "tone.mp3", "tone.wav"].map((f) => lib.get(f))
+  songs[0] = { ...songs[0], title: long }
+  const player = () => page.evaluate(() => {
+    const { queue, currentSong, isPlaying } = window.__auroraTest.player.getState()
+    return { queue: queue.map((s) => s.id).join(), song: currentSong.id, isPlaying }
+  })
+  const order = (...at) => at.map((i) => songs[i].id).join()
+  const cover = (at) => page.locator(`[data-cover-at="${at}"]`)
+  const middle = async (at) => {
+    const box = await cover(at).boundingBox()
+    return [box.x + box.width / 2, box.y + box.height / 2]
+  }
+  const near = ([x, y], [a, b]) => Math.hypot(x - a, y - b) <= 2
+  /** take the cover at x, y with the pointer; it is in the hand from the second move on */
+  const take = async (x, y) => {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y - 10)
+  }
+  const words = page.locator(".night-tx")
+  const next = page.locator('.night-queued[data-away="1"] .night-caption')
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await setCrossfade(page, 0)
+    await setRepeat(page, "none")
+    await playQueue(page, songs)
+    const stood = await words.boundingBox()
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(1200)
+    check("song page: the player still says what plays", (await words.locator("b").textContent()) === long && (await words.isVisible()))
+    const moved = await words.boundingBox()
+    check("song page: its words take the cover's place", Math.abs(stood.x - 45 - moved.x) < 1 && moved.y === stood.y, `${stood.x} → ${moved.x}`)
+    check("song page: the next cover says that it is next", (await next.innerText()).replace(/\s+/g, " ") === `Up next ${songs[1].title}`, await next.innerText())
+    for (const [width, height] of [[1100, 700], [1280, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width, height })
+      await sleep(900)
+      const [under, title] = await page.evaluate(() => {
+        const box = (el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return range.getBoundingClientRect().toJSON()
+        }
+        return [document.querySelector('.night-queued[data-away="1"] .night-caption').getBoundingClientRect().toJSON(), box(document.querySelector(".night-title h2"))]
+      })
+      check(`song page at ${width}x${height}: “Up next” ends above the title`, under.bottom <= title.top && under.right <= width, `${under.bottom.toFixed(1)}, title from ${title.top.toFixed(1)}`)
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await sleep(1200)
+    check("song page: beside the lyrics nothing stands", !(await next.isVisible()))
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await sleep(1200)
+
+    const light = page.locator(".night-light")
+    const show = () => page.evaluate(() => window.__auroraTest.settings.getState().lightShow)
+    await page.getByRole("button", { name: "Open queue" }).click()
+    await sleep(700)
+    const panel = await page.locator("[data-side-panel]").boundingBox()
+    const beside = await light.boundingBox()
+    check("song page: the light switch stands beside the open queue", beside.x + beside.width <= panel.x && beside.x > 130, `${beside.x + beside.width}, queue from ${panel.x}`)
+    const spot = await middle(1)
+    check("song page: the open queue lies over the covers", await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest("[data-side-panel]") !== null, spot))
+    await page.keyboard.press("Escape")
+    await sleep(600)
+    await light.locator("label").filter({ hasText: "Calm" }).click()
+    check("song page: the light show is switched", (await show()) === "calm" && (await light.getByRole("radio", { name: "Calm" }).isChecked()))
+    const { isPlaying } = await player()
+    const focused = await page.evaluate(() => document.activeElement.outerHTML.slice(0, 60))
+    await page.keyboard.press("Space")
+    const { isPlaying: then } = await player()
+    check("song page: and Space still plays and pauses after it", then === !isPlaying, `${isPlaying} → ${then}, the focus on ${focused}`)
+    await page.keyboard.press("Space")
+    await light.getByRole("radio", { name: "Calm" }).focus()
+    await page.keyboard.press("ArrowRight")
+    check("song page: the arrow keys switch it too", (await show()) === "off")
+    await page.evaluate(() => window.__auroraTest.settings.getState().setLightShow("full"))
+    await page.evaluate(() => document.activeElement.blur())
+
+    const [first, second] = [await middle(1), await middle(2)]
+    await take(first[0] + 20, first[1] + 10)
+    await page.mouse.move(second[0] + 20, second[1] - 60, { steps: 10 })
+    await sleep(900)
+    check("carry: the cover is in the hand where it was taken", near(await middle(1), [second[0], second[1] - 60]), `${await middle(1)}, pointer over ${second}`)
+    check("carry: the one behind it makes way, and is next now", near(await middle(2), first) && (await next.innerText()).includes(songs[2].title), `${await middle(2)} of ${first}`)
+    check("carry: the queue waits until it is let go", (await player()).queue === order(0, 1, 2, 3, 4))
+    await page.mouse.up()
+    await sleep(900)
+    const after = await player()
+    check("carry: let go, its song has that place and nothing else plays", after.queue === order(0, 2, 1, 3, 4) && after.song === songs[0].id, after.queue)
+    check("carry: and its cover stands there", near(await middle(2), second), `${await middle(2)} of ${second}`)
+
+    await take(...(await middle(1)))
+    await page.mouse.move(400, 300, { steps: 10 })
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await sleep(900)
+    const back = await player()
+    check("carry: Escape puts it back, and the song page stays", back.queue === after.queue && back.song === after.song && near(await middle(1), first)
+      && (await page.locator("html[data-night-now]").count()) === 1, back.queue)
+
+    await cover(2).focus()
+    await page.keyboard.press("Alt+ArrowRight")
+    await sleep(900)
+    check("carry: Alt and an arrow move it by one, and keep it in focus", (await player()).queue === order(0, 2, 3, 1, 4)
+      && (await page.evaluate(() => document.activeElement.dataset.coverAt)) === "3", (await player()).queue)
+
+    // the next song starts while a cover is in the hand
+    const held = await middle(2)
+    await take(...held)
+    await page.mouse.move(held[0] - 12, held[1] - 30, { steps: 4 })
+    await page.evaluate(() => window.__auroraTest.player.getState().next())
+    await sleep(1200)
+    check("carry: it stays in the hand when the next song starts", near(await middle(2), [held[0] - 12, held[1] - 20]), `${await middle(2)}, taken at ${held}`)
+    await page.mouse.up()
+    await sleep(900)
+    const on = await player()
+    check("carry: and goes to the place it is held over then", on.queue === order(0, 2, 1, 3, 4) && on.song === songs[2].id, on.queue)
+
+    await cover(2).click()
+    await sleep(600)
+    const pressed = await player()
+    check("carry: a press without moving still plays it", pressed.song === songs[1].id && pressed.queue === on.queue)
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
+  } finally {
+    await page.evaluate(() => window.__auroraTest.settings.getState().setLightShow("full"))
+    await page.setViewportSize(before)
+  }
+}
+
 /** Words without times offer the lookup; with times the sung line is marked and moves on with the song.
     LRCLIB is a stand-in here: the server must have been started with the same AURORA_LRCLIB_URL. */
 async function wordsInTime({ page, lib }) {
@@ -2884,6 +3018,7 @@ const SCENARIOS = {
   "queue-restore-250": queueRestore250,
   "trim-repeat-one": trimRepeatOne,
   "trim-editor": trimEditor,
+  "song-page": songPage,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
   "gapless-3": (ctx) => chain(ctx, 3, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),

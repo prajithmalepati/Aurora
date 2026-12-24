@@ -75,12 +75,9 @@ function useBarGlass() {
 /** stable, so that React does not take the cover away and give it back on every render */
 const miniRef = (element: HTMLElement | null) => stage.setMini(element)
 
-/** The cover and title, which open Now Playing; while it is open, what comes next. */
+/** The cover and title of what plays, on every page; they open and close Now Playing. */
 function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const lifted = useStage((s) => s.lifted)
-  const next = usePlayerStore(
-    (s) => s.queue[s.queueIndex + 1] ?? (s.repeatMode === "all" ? s.queue[0] : undefined),
-  )
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
   const crossfadeFromTitle = usePlayerStore((s) => s.crossfadeFromTitle)
   const addons = useAddonStore((s) => s.addons)
@@ -116,13 +113,7 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
           <em>Nothing playing</em>
         </span>
       )}
-      {hasSong && !lifted && <MoreButton target={target} label={`More for ${song.title}`} className="relative z-10" />}
-      {lifted && (
-        <span className="night-nx">
-          <em>Up next</em>
-          <b>{next ? next.title : "Nothing queued"}</b>
-        </span>
-      )}
+      {hasSong && <MoreButton target={target} label={`More for ${song.title}`} className="relative z-10" />}
     </div>
   )
 }
