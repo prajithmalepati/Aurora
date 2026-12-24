@@ -104,7 +104,6 @@ impl PathFinder {
 mod tests {
     use rusqlite::Connection;
 
-    use super::*;
     use crate::db::matching::{Found, Matcher};
     use crate::db::queries::{ImportSong, import_playlist};
 
