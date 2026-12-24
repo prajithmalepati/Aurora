@@ -256,7 +256,7 @@ export function FoldersView() {
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !songsLoading ? `${total} ${total === 1 ? "song" : "songs"}` : undefined}
+        count={currentPath && !songsLoading && !songsError ? `${total} ${total === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
         pending={treeLoading || songsLoading || (partial && !asCame)}
         onPlay={total ? handlePlayAll : undefined}
