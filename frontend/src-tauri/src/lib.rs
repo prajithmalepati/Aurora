@@ -454,6 +454,7 @@ pub fn run() {
             audio::audio_seek,
             audio::audio_set_volume,
             audio::audio_fade,
+            audio::audio_set_equalizer,
             audio::audio_state,
             sidecar_endpoint,
         ])
