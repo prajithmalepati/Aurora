@@ -3,6 +3,7 @@ import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
+import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
 import { loadIndex } from "@/mix/index"
@@ -72,6 +73,7 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
     album: name,
     albumBy: artist,
     artist: artist === "Various Artists" ? null : artist,
+    keep: keepingOf({ album: name, artist }),
     music: { ...lazy(load ?? (() => fetchAlbum(name, artist))), from: { kind: "album", name, by: artist } },
     ...rest,
   }
@@ -85,7 +87,7 @@ export function folderTarget(path: string): Target {
 
 export function playlistTarget({ id, name, song_count }: { id: number; name: string; song_count: number }): Target {
   const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
-  return { kind: "playlist", id, name, count: song_count, music: lazy(load, id) }
+  return { kind: "playlist", id, name, count: song_count, music: lazy(load, id), keep: keepingOf({ playlist: id }) }
 }
 
 export function smartTarget(sp: SmartPlaylistDefinition): Target {

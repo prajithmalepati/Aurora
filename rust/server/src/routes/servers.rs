@@ -30,7 +30,7 @@ use crate::webdav::{Loading, Step, Storage};
 const WEBDAV: &str = "webdav";
 
 /// A registered server, ready to be asked.
-pub(super) enum Remote {
+pub(crate) enum Remote {
     Music(Client),
     Storage(Storage),
 }
@@ -73,7 +73,7 @@ fn db_path(state: &AppState) -> Result<PathBuf, Response> {
 }
 
 /// A client for a registered server, with the sign-in entered for its address.
-pub(super) async fn client_for(state: &AppState, id: i64) -> Result<Remote, Response> {
+pub(crate) async fn client_for(state: &AppState, id: i64) -> Result<Remote, Response> {
     let server = servers::get(&*state.conn.lock().await, id)
         .map_err(|_| broken())?
         .ok_or_else(|| envelope::not_found("Server not found").into_response())?;
@@ -493,6 +493,7 @@ async fn sync(
         };
         // Released before the end is told, so another may start at once.
         drop(claim);
+        crate::kept::wake(&state, true);
         let last = match result {
             Ok(outcome) => {
                 let mut v = json!(outcome);
@@ -537,6 +538,17 @@ fn audio_type(path: &str) -> &'static str {
     }
 }
 
+/// `Content-Type` without parameters, lower case.
+pub(crate) fn said_type(resp: &reqwest::Response) -> String {
+    let said = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    said.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+/// A page about an error or a sign-in, not the file.
+pub(crate) fn is_page(said: &str) -> bool {
+    said.starts_with("text/") || said.ends_with("xml") || said.ends_with("json")
+}
+
 /// A file of cloud storage, answered as audio or not at all.
 async fn storage_stream(storage: &Storage, path: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
     let mut resp = crate::webdav::file(&storage.addons, &storage.client, path, range).await?;
@@ -544,10 +556,8 @@ async fn storage_stream(storage: &Storage, path: &str, range: Option<&str>) -> R
     if matches!(status, 429 | 503) {
         return Err(Error::Unreachable("it says it is too busy"));
     }
-    let said = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let said = said.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    // a page about an error, not the file
-    if status != 416 && (said.starts_with("text/") || said.ends_with("xml") || said.ends_with("json")) {
+    let said = said_type(&resp);
+    if status != 416 && is_page(&said) {
         return Err(Error::NotWebdav("the answer is not audio"));
     }
     if resp.content_length().is_some_and(|n| n > storage.client.limits().stream_bytes) {
@@ -566,7 +576,10 @@ pub(super) async fn stream(state: &AppState, server_id: i64, song_id: &str, rang
         Err(resp) => return resp,
     };
     let (upstream, mut left, mut loading) = match &remote {
-        Remote::Music(client) => (client.stream(song_id, range).await, client.limits().stream_bytes, None),
+        Remote::Music(client) => {
+            let loading = state.db_path.clone().map(|db| Loading::begin((db, server_id)));
+            (client.stream(song_id, range).await, client.limits().stream_bytes, loading)
+        }
         Remote::Storage(storage) => {
             let loading = Loading::begin(storage.key.clone());
             let upstream = storage_stream(storage, song_id, range).await;

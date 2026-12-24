@@ -1,4 +1,4 @@
-import type { About, Item, ItemId, Target } from "./types"
+import type { About, Item, ItemId, Keeping, Target } from "./types"
 
 const LABELS: Record<ItemId, string> = {
   play: "Play",
@@ -20,6 +20,8 @@ const LABELS: Record<ItemId, string> = {
   show: "Show in list",
   delete: "Delete",
   deleteSongs: "Delete from library",
+  keep: "Keep on this computer",
+  unkeep: "Stop keeping",
   reset: "Reset",
 }
 
@@ -29,6 +31,8 @@ const item = (id: ItemId): Item => ({
   submenu: id === "playlists" || id === "tags" || undefined,
   danger: id === "delete" || id === "deleteSongs" || undefined,
 })
+
+const keeping = ({ keep }: Keeping): Wanted[] => [keep === "offer" && "keep", keep === "kept" && "unkeep"]
 
 type Wanted = ItemId | false | null | undefined | ""
 
@@ -65,11 +69,11 @@ function groups(t: Target): Wanted[][] {
         [!t.server && "deleteSongs"],
       ]
     case "album":
-      return [PLAY, COLLECT, places(t, t.onAlbumPage)]
+      return [PLAY, COLLECT, places(t, t.onAlbumPage), keeping(t)]
     case "folder":
       return [PLAY, COLLECT, ["folder"]]
     case "playlist":
-      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit"], ["delete"]]
+      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit"], keeping(t), ["delete"]]
     case "smart":
       return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
     case "tag":

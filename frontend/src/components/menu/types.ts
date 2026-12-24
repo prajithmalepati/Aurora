@@ -23,6 +23,11 @@ export interface About {
   server?: boolean
 }
 
+/** Whether the list can be kept on this computer, or is. */
+export interface Keeping {
+  keep?: "offer" | "kept"
+}
+
 export type Target =
   | ({
       kind: "songs"
@@ -36,9 +41,9 @@ export type Target =
       done?: () => void
     } & About)
   | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean; show?: boolean } & About)
-  | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About)
+  | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About & Keeping)
   | { kind: "folder"; music: Music; path: string }
-  | { kind: "playlist"; music: Music; id: number; name: string; count: number }
+  | ({ kind: "playlist"; music: Music; id: number; name: string; count: number } & Keeping)
   | { kind: "smart"; music: Music; sp: SmartPlaylistDefinition }
   | { kind: "tag"; music: Music; name: string }
   | { kind: "artist"; music: Music; name: string }
@@ -64,6 +69,8 @@ export type ItemId =
   | "moveDown"
   | "delete"
   | "deleteSongs"
+  | "keep"
+  | "unkeep"
   | "reset"
 
 export interface Item {

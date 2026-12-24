@@ -6,6 +6,7 @@ pub(crate) mod facets;
 mod filter;
 mod folders;
 pub(crate) mod history;
+pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;

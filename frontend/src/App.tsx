@@ -10,6 +10,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
+import { followKept } from "@/stores/keptStore"
 import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
@@ -106,6 +107,8 @@ function App() {
     const id = window.setInterval(() => void lookAtDue(), 60_000)
     return () => window.clearInterval(id)
   }, [])
+
+  useEffect(followKept, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {

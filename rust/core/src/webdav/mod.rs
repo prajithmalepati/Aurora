@@ -248,6 +248,11 @@ impl Client {
 
     /// A file, or its `range`, following redirects on the typed host.
     pub async fn get(&self, path: &str, range: Option<&str>) -> Result<Got, Error> {
+        self.get_if(path, range, None).await
+    }
+
+    /// Like [`Client::get`]; the range is only given out while the file still has the ETag `if_range`.
+    pub async fn get_if(&self, path: &str, range: Option<&str>, if_range: Option<&str>) -> Result<Got, Error> {
         let base = Url::parse(self.base_url()).map_err(|_| Error::BadAddress("That is not a web address"))?;
         let mut url = self.url_of(path, false)?;
         let mut left = false;
@@ -258,6 +263,9 @@ impl Client {
             }
             if let Some(r) = range {
                 req = req.header(header::RANGE, r);
+            }
+            if let Some(etag) = if_range {
+                req = req.header(header::IF_RANGE, etag);
             }
             let resp = req.send().await.map_err(|e| transport(&e))?;
             if !resp.status().is_redirection() {

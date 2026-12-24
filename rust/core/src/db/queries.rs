@@ -1869,14 +1869,16 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 ///   aside), else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
 ///   same one, they join it;
 /// - songs without an album: by their artist.
-fn albums(conn: &Connection, only: Option<&str>) -> Result<Vec<Album>> {
+///
+/// With `gone`, songs marked missing count too.
+fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album>> {
     let mut stmt = conn.prepare(
         "SELECT id, COALESCE(album, 'Unknown Album'), artist, NULLIF(album_artist, ''), file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
          external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END \
-         FROM songs WHERE missing_since IS NULL AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
+         FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
-    let mut rows = stmt.query([only])?;
+    let mut rows = stmt.query(rusqlite::params![only, gone])?;
     let mut found: BTreeMap<(String, String), Vec<AlbumMember>> = BTreeMap::new();
     // by album name and place: the album artists named there, and the songs there that name none
     let mut named: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
@@ -1932,9 +1934,15 @@ fn albums(conn: &Connection, only: Option<&str>) -> Result<Vec<Album>> {
     Ok(albums)
 }
 
+/// The albums as the wall names them, by name and artist, with the ids of their songs.
+pub fn album_members(conn: &Connection, gone: bool) -> Result<HashMap<(String, String), Vec<i64>>> {
+    let members = albums(conn, None, gone)?.into_iter();
+    Ok(members.map(|a| ((a.name, a.artist), a.songs.iter().map(|s| s.id).collect())).collect())
+}
+
 /// List all albums with aggregated metadata, sorted by album_name ASC.
 pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
-    let data: Vec<serde_json::Value> = albums(conn, None)?
+    let data: Vec<serde_json::Value> = albums(conn, None, false)?
         .into_iter()
         .map(|album| {
             let pictured = album.songs.iter().find(|s| s.cover.is_some()).or_else(|| album.songs.first());
@@ -1979,7 +1987,7 @@ pub fn get_album_songs(
     let rows = stmt.query_map([album_name], |row| row_to_song(row, true))?;
     let mut songs = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     let Some(artist) = artist else { return Ok((None, songs)) };
-    let all = albums(conn, Some(album_name))?;
+    let all = albums(conn, Some(album_name), false)?;
     let album = all
         .iter()
         .find(|a| a.artist == artist)

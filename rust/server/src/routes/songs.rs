@@ -489,8 +489,15 @@ pub async fn stream_song(
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    let path = canon.as_path();
+    serve_audio(&canon, metadata, &headers).await
+}
 
+/// An audio file on this computer, answered as [`stream_song`] says.
+pub(super) async fn serve_audio(
+    path: &std::path::Path,
+    metadata: std::fs::Metadata,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -529,8 +536,13 @@ pub async fn stream_song(
         builder
     };
 
+    // a part of another version of this song is of no use to who has the beginning of that one
+    let same = headers
+        .get(header::IF_RANGE)
+        .is_none_or(|v| v.as_bytes() == etag.as_bytes() || v.as_bytes() == last_modified.as_bytes());
+
     // Check for Range header
-    if let Some(range_value) = headers.get(header::RANGE) {
+    if let Some(range_value) = headers.get(header::RANGE).filter(|_| same) {
         let range_str = range_value.to_str().unwrap_or("");
 
         // Multi-range (contains comma after "bytes=") → 416

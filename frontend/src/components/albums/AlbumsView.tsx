@@ -10,6 +10,7 @@ import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
 import { Nothing } from "@/components/ui/Nothing"
+import { keptList, useKept } from "@/stores/keptStore"
 import { useImportStore } from "@/stores/importStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
@@ -79,12 +80,18 @@ export function AlbumsView() {
       expected: albums.length,
     }
   }, [albums])
+  const { status, offer } = useKept()
   const label = useCallback(
     (at: number) => {
       const { album_name: name, album_artist: artist, song_count: count } = albums![at]
-      return { action: `Open ${name} by ${artist}, ${songsOf(count)}`, name, detail: artist }
+      const kept = !!keptList(status, offer, { album: name, artist })
+      return {
+        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? ", kept on this computer" : ""}`,
+        name,
+        detail: kept ? `${artist} · Kept` : artist,
+      }
     },
-    [albums],
+    [albums, status, offer],
   )
   const song = useCallback((at: number) => albumSong(albums![at]), [albums])
   const menu = useCallback((at: number) => albumTarget({ name: albums![at].album_name, artist: albums![at].album_artist }), [albums])

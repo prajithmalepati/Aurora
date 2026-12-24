@@ -73,7 +73,7 @@ The covers beside the song are the queue. Press one to play it, or drag it to an
 
 ## Music from your server or cloud storage
 
-Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection.
+Both are in **Settings, Connections**. Their songs join your library, and search, tags, playlists and Mix treat them like any other song. Aurora only reads there: nothing is written, moved or deleted. Playing these songs needs the connection, unless you keep them on this computer.
 
 - **Your own music server:** Navidrome, gonic, Airsonic and others that speak the Subsonic protocol. Sign in with your password, or with an API key if your server has them.
 - **Cloud storage:** anything with a WebDAV address, such as TorBox, Real-Debrid, Nextcloud or a NAS. Choose TorBox or Nextcloud, or **Other (WebDAV)** for the rest. After signing in, choose the folder with your music. The songs are there at once, named after their files and folders; title, artist, album and cover follow while Aurora reads the tags.
@@ -83,6 +83,12 @@ While Aurora is open it looks for changes every hour. In the server's row you ca
 When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way.
 
 Your sign-in stays on this computer, in `secrets.json` in the data folder.
+
+### Keep songs on this computer
+
+Right-click a playlist or an album with songs from your server or cloud storage and choose **Keep on this computer**. Aurora fetches those songs, two at a time, and its head says how many are there. They then play from this computer, also without a connection. Songs you add to the list later are fetched too, and songs you take out of it are removed from this computer again. **Stop keeping** removes the copies, never anything on the server.
+
+**Settings, Connections** shows how much space they take. The limit is 10 GB until you choose another one. At the limit Aurora stops fetching and says so; it never removes songs to make room. The copies are in the folder `kept` in the data folder. Songs from add-ons are never kept.
 
 ### TorBox, step by step
 

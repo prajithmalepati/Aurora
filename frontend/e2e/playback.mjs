@@ -2221,6 +2221,76 @@ async function cloudStorage({ page }) {
   }
 }
 
+/** Songs of cloud storage kept on this computer: from the menu, in the head of the list, in Settings, and playing when the
+ *  storage is gone. */
+async function keepOffline({ page }) {
+  const fake = await fakeWebdav()
+  const made = []
+  let open = true
+  try {
+    const { data: server } = await apiCall("POST", "/servers", { kind: "webdav", url: fake.url, username: fake.user, password: "right horse", folder: "Music" })
+    await fetch(`${API}/api/servers/${server.id}/sync`, { method: "POST" }).then((r) => r.text())
+    const songs = (await apiCall("GET", `/songs?source=server:${server.id}&limit=10&sort=title`)).data
+    const name = `e2e kept ${Date.now()}`
+    const { data: list } = await apiCall("POST", "/playlists", { name })
+    made.push(list.id)
+    for (const song of songs) await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
+    await page.reload()
+    const entry = page.locator(".night-sidebar").getByText(name, { exact: true })
+    await entry.click()
+    const head = page.locator("[data-scroll-main] header")
+    await head.getByText(name).waitFor()
+    const pick = async (label) => {
+      // the menu offers it once the window has asked what can be kept
+      const item = page.getByRole("menuitem", { name: label, exact: true })
+      for (let i = 0; i < 20; i++) {
+        await entry.click({ button: "right" })
+        if (await item.count()) return item.click()
+        await page.keyboard.press("Escape")
+        await sleep(500)
+      }
+      throw new Error(`the menu does not offer "${label}"`)
+    }
+    await pick("Keep on this computer")
+    await head.getByText("2 of 2 songs kept").waitFor({ timeout: 20_000 })
+    check("keep-offline: the head of the list says how many are kept", true)
+    check("keep-offline: the side bar marks the list", (await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).count()) === 1)
+
+    await fake.close()
+    open = false
+    const net = await page.context().newCDPSession(page)
+    await net.send("Network.enable")
+    await net.send("Network.setCacheDisabled", { cacheDisabled: true })
+    await setCrossfade(page, 0)
+    await playQueue(page, songs)
+    await sleep(2500)
+    const state = await readState(page)
+    check("keep-offline: a kept song plays when the storage is gone", state.songId === songs[0].id && state.isPlaying && state.seek > 1, JSON.stringify(state))
+    await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
+    await page.keyboard.press("ArrowRight")
+    await sleep(1500)
+    const sought = await readState(page)
+    check("keep-offline: and seeking works in it", sought.isPlaying && sought.seek > state.seek + 4, `seek ${sought.seek.toFixed(1)}`)
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    const row = page.locator('[data-setting="kept"]')
+    check("keep-offline: Settings says how much room they take", /\d MB of 10 GB/.test(await row.innerText()), await row.innerText())
+    await row.getByLabel("Most space for kept songs").selectOption("25")
+    await row.getByText("of 25 GB").waitFor()
+
+    await pick("Stop keeping")
+    await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).waitFor({ state: "detached" })
+    check("keep-offline: Stop keeping lets the list go", (await apiCall("GET", "/kept")).data.lists.length === 0)
+  } finally {
+    await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+    await apiCall("PUT", "/kept/limit", { gb: 10 })
+    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
+    for (const s of (await apiCall("GET", "/servers")).data) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    if (open) await fake.close()
+  }
+}
+
 /** From one playlist to another the sky stays as it is: the shade behind the side bar does not go while the next list
  *  loads, and the covers stand where they stood, whether the list has a scrollbar or not. */
 async function playlistToPlaylist() {
@@ -3039,6 +3109,7 @@ const SCENARIOS = {
   "dialogs": dialogs,
   "start-window": startWindow,
   "playlist-to-playlist": playlistToPlaylist,
+  "keep-offline": keepOffline,
 }
 
 const wanted = process.argv.slice(2)

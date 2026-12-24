@@ -279,11 +279,20 @@ impl Client {
     }
 
     /// GET, following redirects that stay on the typed origin.
-    async fn send(&self, http: &reqwest::Client, mut url: Url, range: Option<&str>) -> Result<reqwest::Response, Error> {
+    async fn send(
+        &self,
+        http: &reqwest::Client,
+        mut url: Url,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> Result<reqwest::Response, Error> {
         for _ in 0..=MAX_REDIRECTS {
             let mut req = http.get(url.clone());
             if let Some(r) = range {
                 req = req.header(reqwest::header::RANGE, r);
+            }
+            if let Some(etag) = if_range {
+                req = req.header(reqwest::header::IF_RANGE, etag);
             }
             let resp = req.send().await.map_err(|e| transport(&e))?;
             if !resp.status().is_redirection() {
@@ -307,7 +316,7 @@ impl Client {
 
     async fn call(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Value, Error> {
         let url = self.url(endpoint, params, true)?;
-        let resp = self.send(&self.api, url, None).await?;
+        let resp = self.send(&self.api, url, None, None).await?;
         self.read_envelope(resp).await
     }
 
@@ -326,7 +335,7 @@ impl Client {
     /// Names of the server's OpenSubsonic extensions. Public: sent unsigned.
     async fn extensions(&self) -> Result<Vec<String>, Error> {
         let url = self.url("getOpenSubsonicExtensions", &[], false)?;
-        let resp = self.send(&self.api, url, None).await?;
+        let resp = self.send(&self.api, url, None, None).await?;
         let r = self.read_envelope(resp).await?;
         Ok(names(&r, "openSubsonicExtensions"))
     }
@@ -387,7 +396,7 @@ impl Client {
             params.push(("size", s));
         }
         let url = self.url("getCoverArt", &params, true)?;
-        let resp = self.send(&self.api, url, None).await?;
+        let resp = self.send(&self.api, url, None, None).await?;
         let ct = media_type(&resp);
         if !resp.status().is_success() || !ct.starts_with("image/") || ct.starts_with("image/svg") {
             self.read_envelope(resp).await?;
@@ -399,10 +408,32 @@ impl Client {
     /// The original audio file. The answer is 200, 206 or 416; the caller
     /// reads the body and stops at `limits.stream_bytes`.
     pub async fn stream(&self, song_id: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
+        let resp = self.ask_audio(song_id, range, None).await?;
+        let resp = self.check_audio(resp).await?;
+        if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
+            return Err(Error::NotSubsonic("the answer is too large"));
+        }
+        Ok(resp)
+    }
+
+    /// Like [`Client::stream`], to copy the file: the answer may also be a 429 or 503 to wait for, or larger than
+    /// `limits.stream_bytes`, and a range is only given out while the file still has the ETag `if_range`.
+    pub async fn file(&self, song_id: &str, range: Option<&str>, if_range: Option<&str>) -> Result<reqwest::Response, Error> {
+        let resp = self.ask_audio(song_id, range, if_range).await?;
+        if matches!(resp.status().as_u16(), 429 | 503) {
+            return Ok(resp);
+        }
+        self.check_audio(resp).await
+    }
+
+    async fn ask_audio(&self, song_id: &str, range: Option<&str>, if_range: Option<&str>) -> Result<reqwest::Response, Error> {
         let url = self.url("stream", &[("id", song_id), ("format", "raw")], true)?;
-        let resp = tokio::time::timeout(self.limits.first_byte, self.send(&self.audio, url, range))
+        tokio::time::timeout(self.limits.first_byte, self.send(&self.audio, url, range, if_range))
             .await
-            .map_err(|_| Error::Unreachable(NO_ANSWER))??;
+            .map_err(|_| Error::Unreachable(NO_ANSWER))?
+    }
+
+    async fn check_audio(&self, resp: reqwest::Response) -> Result<reqwest::Response, Error> {
         let status = resp.status().as_u16();
         if status == 416 {
             return Ok(resp);
@@ -414,9 +445,6 @@ impl Client {
         if !matches!(status, 200 | 206) || !audio {
             self.read_envelope(resp).await?;
             return Err(Error::NotSubsonic("the answer is not audio"));
-        }
-        if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
-            return Err(Error::NotSubsonic("the answer is too large"));
         }
         Ok(resp)
     }

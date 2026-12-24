@@ -39,6 +39,7 @@ import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
 import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
+import { KeptCount } from "@/components/kept/KeptCount"
 import { useMenu } from "@/components/menu/store"
 import { playlistTarget } from "@/components/menu/targets"
 
@@ -391,8 +392,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         title={activePlaylist.name}
         menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length })}
         count={
-          `${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
-          (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")
+          <>
+            {`${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}` +
+              (totalDuration > 0 ? ` · ${formatTotal(totalDuration)}` : "")}
+            <KeptCount of={{ playlist: activePlaylist.id }} />
+          </>
         }
         onPlay={playable.length > 0 ? () => playSong(playable[0], playable, activePlaylist.id) : undefined}
         onShuffle={
