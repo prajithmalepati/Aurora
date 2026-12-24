@@ -1,0 +1,57 @@
+name: Measure first start (temporary)
+on:
+  push:
+    branches: [fix/first-start]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.ref }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['1b5e5d7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Check out what is measured
+        shell: bash
+        run: |
+          cp -r .github/measure "$RUNNER_TEMP/scripts"
+          git checkout ${{ matrix.ref }}
+          rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            frontend/src-tauri
+            rust
+          key: measure
+
+      - name: Build the installer
+        shell: bash
+        run: |
+          (cd frontend && npm ci)
+          (cd rust && cargo build --release -p aurora_server --locked)
+          mkdir -p frontend/src-tauri/backend-bin
+          cp rust/target/release/aurora_server.exe frontend/src-tauri/backend-bin/
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/unsigned.json"
+          cd frontend && npx tauri build --bundles nsis --config "$(cygpath -w "$RUNNER_TEMP/unsigned.json")"
+
+      - name: Measure
+        shell: bash
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/old-setup.exe" https://github.com/prajithmalepati/Aurora/releases/download/v2.1.0/Aurora_2.1.0_x64-setup.exe
+          node "$(cygpath -w "$RUNNER_TEMP/scripts/measure.mjs")" frontend/src-tauri/target/release/bundle/nsis/*-setup.exe "$(cygpath -w "$RUNNER_TEMP/old-setup.exe")"
