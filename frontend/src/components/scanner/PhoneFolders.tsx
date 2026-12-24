@@ -69,10 +69,10 @@ export function PhoneFolderPick({ onPick }: { onPick: (path: string) => void }) 
   if (!choices) return <p role="status" className="set-form text-[13px] text-[var(--text-3)]">Looking for music…</p>
   if (!choices.length) return <p className="set-form text-[13px] text-[var(--text-2)]">No music found.</p>
   return (
-    <ul className="set-form max-h-[40dvh] overflow-y-auto" aria-label="Where the folder is now">
+    <ul className="set-form flex-wrap max-h-[40dvh] overflow-y-auto" aria-label="Where the folder is now">
       {choices.map((c) => (
-        <li key={c.path} className="w-full">
-          <button type="button" className="btn-quiet btn-sm w-full justify-start" onClick={() => onPick(c.path)}>{c.name}</button>
+        <li key={c.path}>
+          <button type="button" className="btn-sec btn-sm" onClick={() => onPick(c.path)}>{c.name}</button>
         </li>
       ))}
     </ul>
