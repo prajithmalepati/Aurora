@@ -243,6 +243,17 @@ Run $New '/S' | Out-Null
 Run "$local\uninstall.exe" '/S /DELETEAPPDATA' | Out-Null; Start-Sleep 5
 State 'after /S /DELETEAPPDATA'; CheckRemoved '/S /DELETEAPPDATA' $false
 
+Write-Host '==== 8b. a folder of one''s own, typed into the field'
+Run "$local\uninstall.exe" '/S' | Out-Null; Start-Sleep 3
+$own = 'C:\Trial folder\Aurora'
+Start-Process $New; $h = Page 'Install'
+foreach ($i in 1..4) { if ((Focused $h) -match 'Choose the folder') { break }; Key $h '{TAB}' }
+Key $h ' '; Key $h '^a'; Key $h $own; Shot '13b-own-folder' $h; Key $h '{ENTER}'
+$h = Page 'Open Aurora' 120; Key $h '{ESC}'; Gone 15 | Out-Null
+Check ((Test-Path "$own\Aurora.exe") -and (Target $menu) -eq "$own\Aurora.exe") "own folder: installed there ($(Target $menu))"
+StopAll; Run "$own\uninstall.exe" '/S' | Out-Null; Start-Sleep 5
+Check (!(Test-Path "$own\Aurora.exe")) 'own folder: uninstalled'
+
 Write-Host '==== 9. high contrast'
 $hc = New-Object HC; $hc.size = [Runtime.InteropServices.Marshal]::SizeOf($hc)
 [W]::Contrast(0x42, $hc.size, [ref]$hc, 0) | Out-Null; $before = $hc.flags
