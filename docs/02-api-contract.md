@@ -625,3 +625,4 @@ app.add_middleware(
 ```
 
 Use this to verify the backend is running and the database is accessible.
+When a token is configured and the request does not bring it, the answer is `{"status":"ok"}` only.

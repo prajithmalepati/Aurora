@@ -215,7 +215,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: frontend/src-tauri
+          workspaces: |
+            frontend/src-tauri
+            rust
 
       # The app embeds the built window and bundles the backend; here only their places matter
       - name: Create placeholders
@@ -228,4 +230,13 @@ jobs:
 
       - name: Check
         run: cargo check --all-targets --locked
+        working-directory: frontend/src-tauri
+
+      # They start the real server and end it with the app; the way they look at processes is Linux's
+      - name: Run the shell's tests
+        if: runner.os == 'Linux'
+        run: |
+          (cd ../../rust && cargo build -p aurora_server --locked)
+          install -m 755 ../../rust/target/debug/aurora_server backend-bin/aurora_server
+          cargo test --locked
         working-directory: frontend/src-tauri
