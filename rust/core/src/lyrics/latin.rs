@@ -87,6 +87,8 @@ fn spelled(line: &str) -> String {
     for c in line.chars() {
         match c {
             'ъ' | 'ь' | 'Ъ' | 'Ь' => {}
+            'ё' => out.push_str("yo"),
+            'Ё' => out.push_str("Yo"),
             'е' | 'Е' if !before.is_alphabetic() || "аеёиоуыэюяъьАЕЁИОУЫЭЮЯ".contains(before) => {
                 out.push_str(if c == 'е' { "ye" } else { "Ye" })
             }
@@ -168,6 +170,7 @@ mod tests {
     #[test]
     fn other_alphabets() {
         assert_eq!(read(&["Добрый вечер, объясни мне"]), ["Dobryy vecher, obyasni mne"]);
+        assert_eq!(read(&["Ёлка поёт"]), ["Yolka poyot"]);
         assert_eq!(read(&["Καλημέρα"]), ["Kalimera"]);
     }
 
