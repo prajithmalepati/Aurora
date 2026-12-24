@@ -3,6 +3,13 @@
 import { addPluginListener, invoke } from "@tauri-apps/api/core"
 import { PLUGIN } from "@/lib/android"
 import { back, keepPlaces } from "@/lib/androidBack"
+import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
+
+/** The stores, for the checks on the emulator; not in an app that is handed out. */
+export function installAndroid(): void {
+  if (import.meta.env.VITE_ANDROID_CHECKS) Object.assign(window, { __auroraAndroid: { player: usePlayerStore, settings: useSettingsStore } })
+}
 
 interface Bars {
   top: number

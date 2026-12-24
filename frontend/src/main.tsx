@@ -8,8 +8,8 @@ import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { stage } from '@/night/appStage'
 import '@/lib/sidecarEvents'
-import { installAndroid, onAndroid } from '@/lib/android'
-import { followWindow } from "@/lib/androidWindow"
+import { onAndroid } from '@/lib/android'
+import { followWindow, installAndroid } from "@/lib/androidWindow"
 import { installAssistant } from '@/lib/assistant'
 
 if (onAndroid) {

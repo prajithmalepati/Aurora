@@ -1,7 +1,5 @@
-/* What only a phone needs from the window: whether this is one, and asking for the music. */
+/* Whether this is a phone, and asking it for the music. Read all over the app: it brings nothing else with it. */
 import { invoke } from "@tauri-apps/api/core"
-import { usePlayerStore } from "@/stores/playerStore"
-import { useSettingsStore } from "@/stores/settingsStore"
 
 export const onAndroid =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && /Android/.test(navigator.userAgent)
@@ -26,9 +24,4 @@ export async function androidMusicFolders(): Promise<Found[]> {
   if (access) await invoke(`${PLUGIN}request_permissions`, { permissions: access.ask }).catch(failed("permission"))
   const list = await invoke<{ folders: Found[] }>(`${PLUGIN}music_folders`).catch(failed("folders"))
   return list?.folders ?? []
-}
-
-/** The stores, for the checks on the emulator; not in an app that is handed out. */
-export function installAndroid(): void {
-  if (import.meta.env.VITE_ANDROID_CHECKS) Object.assign(window, { __auroraAndroid: { player: usePlayerStore, settings: useSettingsStore } })
 }
