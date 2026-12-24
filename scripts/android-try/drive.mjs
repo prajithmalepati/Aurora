@@ -59,7 +59,9 @@ async function wake() {
   key("KEYCODE_WAKEUP")
   sh("wm dismiss-keyguard")
   await sleep(4)
-  log("awake")
+  // the window follows the player once it is seen: on a slow machine the lock screen can take its time to go
+  log("awake, the page is", await page(`return document.visibilityState`))
+  if (await until("the page is seen", `return document.visibilityState === "visible"`, 20)) await sleep(1.5)
 }
 async function store(body) {
   const done = await page(`const P = window.__auroraAndroid.player; const p = () => P.getState(); const S = window.__auroraAndroid.settings.getState(); const songs = window.__songs; ${body}; return true`)
