@@ -20,6 +20,8 @@ interface SettingsState {
   zoomLevel: number
   audioEngine: AudioEngine
   lyricsOnlineLookup: boolean
+  /** Under each line of the words, how it sounds in Latin letters. */
+  showPronunciation: boolean
   lightShow: LightShow
   /** the ring of light a new song sends out */
   pulse: Pulse
@@ -38,6 +40,7 @@ interface SettingsState {
   setContinuePlayback: (continuePlayback: boolean) => void
   setAudioEngine: (engine: AudioEngine) => void
   setLyricsOnlineLookup: (on: boolean) => void
+  setShowPronunciation: (on: boolean) => void
   setLightShow: (lightShow: LightShow) => void
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
@@ -89,6 +92,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   continuePlayback: load("aurora-continue-playback", true),
   audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
+  showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
 
   lightShow: (() => {
     const raw = load<string>("aurora-light-show", "full")
@@ -170,6 +174,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAudioEngine: (engine) => {
     localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
     set({ audioEngine: engine })
+  },
+
+  setShowPronunciation: (on) => {
+    localStorage.setItem("aurora-pronunciation", JSON.stringify(on))
+    set({ showPronunciation: on })
   },
 
   setLyricsOnlineLookup: (on) => {
