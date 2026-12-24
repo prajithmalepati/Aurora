@@ -63,7 +63,7 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
   let extendedFor = ""
   let told = 0
   const posted = new Map<number, number>()
-  let sent = { items: "[]", rest: "", songId: 0, starts: 0, playing: false, seek: 0 }
+  let sent = { items: "[]", rest: "", songId: 0, starts: 0, playing: false, seek: 0, queueSeq: 0 }
 
   const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
     const run = tail.then(job)
@@ -95,6 +95,7 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
       starts: player.songStarts,
       playing: player.isPlaying,
       seek: player.seek,
+      queueSeq: player.queueSeq,
     }
     const was = sent
     sent = now
@@ -103,7 +104,8 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
     const jump = own && (now.songId !== was.songId || now.starts !== was.starts)
     const list = jump || now.items !== was.items
     const play = own && (jump || now.playing !== was.playing) ? now.playing : null
-    const seek = own && (jump || now.seek !== was.seek)
+    // the song that plays, tapped again in another list, goes on where it is, as on a computer
+    const seek = own && (jump || (now.seek !== was.seek && now.queueSeq === was.queueSeq))
     if (!list && play === null && !seek && now.rest === was.rest) return
     version += 1
     const order: PlayerOrder = {

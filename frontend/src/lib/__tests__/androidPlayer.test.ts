@@ -77,6 +77,16 @@ describe("startAndroidPlayer", () => {
     expect(orders[0].items?.map((i) => i.songId)).toEqual([1, 3])
   })
 
+  it("lets the song that plays go on when it is tapped again in another list", async () => {
+    usePlayerStore.getState().playSong(songs[0], songs)
+    usePlayerStore.getState().updateSeek(20)
+    await settle()
+    orders = []
+    usePlayerStore.getState().playSong(songs[0], [songs[0], songs[2]])
+    await settle()
+    expect(orders.map((o) => [o.jump, o.positionMs])).toEqual([[false, -1]])
+  })
+
   it("passes on a pause, a seek and the end-of-track timer", async () => {
     usePlayerStore.getState().playSong(songs[0], songs)
     usePlayerStore.getState().togglePlay()
