@@ -363,7 +363,7 @@ fn music(frames: usize) -> Vec<f64> {
     let mut made = Vec::new();
     for _ in 0..5 {
         made = pink.iter().map(|y| (y * gain).clamp(-1.0, 1.0)).collect::<Vec<f64>>();
-        for part in made.chunks_exact_mut(24_000) {
+        for part in made.as_chunks_mut::<24_000>().0 {
             let top = (500..23_500).max_by(|a, b| part[*a].abs().total_cmp(&part[*b].abs())).unwrap();
             let lift = 1.0 / part[top].abs() - 1.0;
             for (i, y) in part.iter_mut().enumerate().take(top + 241).skip(top - 240) {
@@ -419,9 +419,10 @@ fn a_preset_is_as_loud_as_off() {
 
 #[test]
 fn nothing_is_above_the_ceiling() {
-    let mut songs: Vec<(String, Box<dyn Fn(u32) -> f32>)> = [31.25, 60.0, 250.0, 1_000.0, 8_000.0, 16_000.0]
+    type Song = Box<dyn Fn(u32) -> f32>;
+    let mut songs: Vec<(String, Song)> = [31.25, 60.0, 250.0, 1_000.0, 8_000.0, 16_000.0]
         .into_iter()
-        .map(|hz| (format!("sine of {hz} Hz"), Box::new(sine(hz, 48_000, 1.0)) as Box<dyn Fn(u32) -> f32>))
+        .map(|hz| (format!("sine of {hz} Hz"), Box::new(sine(hz, 48_000, 1.0)) as Song))
         .collect();
     songs.push(("white noise".into(), Box::new(noise)));
     songs.push((
