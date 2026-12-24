@@ -637,11 +637,24 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  isolation: isolate;
   border-radius: 22px;
   pointer-events: auto;
   /* out: up from behind the player, and down again */
   transform: translateY(calc(100% + 8px));
   transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1);
+}
+/* the scene goes on in it, soft and darker (night/echo.ts); without 3D graphics it has the ground of every other surface */
+.side-panel > canvas {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.side-panel > canvas[data-live] {
+  opacity: 1;
 }
 .side-panel[data-open] {
   transform: none;
