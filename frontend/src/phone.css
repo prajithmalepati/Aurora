@@ -3,10 +3,10 @@
 
 html[data-phone] {
   /* what the system's own bars take */
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-top: var(--bar-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--bar-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--bar-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--bar-left, env(safe-area-inset-left, 0px));
   --stage-left: 0px;
   --stage-pad: var(--safe-top);
   --head: 68px;
@@ -22,6 +22,11 @@ html[data-phone="wide"] {
 /* a playlist's buttons, and an album's, have a line of their own */
 html[data-phone="tall"]:has(.shelf-head :is(.head-crowd, .shelf-back)) {
   --head: 112px;
+}
+
+/* the keyboard takes half of the screen: the bar makes way, so that the field stays in sight */
+html[data-phone][data-keyboard] .night-float {
+  display: none;
 }
 
 /* ---------- the frame ---------- */

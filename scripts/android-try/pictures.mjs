@@ -1,0 +1,202 @@
+// pictures.mjs <songs> <out> <handout apk>: a fresh install with a library of covers, every page as a phone shows
+// it, upright and on its side; then whether the app that is handed out starts, with no debugger to be found.
+import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
+
+const [songsDir, dir, handout] = process.argv.slice(2)
+into(dir)
+let failures = 0
+function check(what, good) {
+  if (!good) failures++
+  log(good ? "  ok  " : "  FAIL", what)
+}
+const q = JSON.stringify
+const call = (path, body) =>
+  page(`const r = await fetch(window.__AURORA_BASE_URL__ + "/api${path}", { method: ${body ? '"POST"' : '"GET"'}, headers: { "X-Aurora-Token": window.__AURORA_TOKEN__, "Content-Type": "application/json" }${body ? `, body: ${q(q(body))}` : ""} }); return (await r.json()).data`)
+async function tap(selector, text = "", wait = 2.5) {
+  const found = await click(selector, text)
+  if (!found) log("  not found:", selector, text)
+  await sleep(wait)
+  return found
+}
+async function picture(name) {
+  await sleep(1.5)
+  shot(name)
+  log("picture", name)
+}
+const back = async (times = 1) => {
+  for (let i = 0; i < times; i++) {
+    key("KEYCODE_BACK")
+    await sleep(1.5)
+  }
+}
+const library = async (entry) => {
+  await tap(".tab", "Library", 1.5)
+  await tap(".night-drawer button", entry, 3)
+}
+/** A long press on a row's words. */
+const hold = async (text) => {
+  await page(`const e = [...document.querySelectorAll(".night-main *")].find((n) => !n.children.length && n.textContent === ${q(text)}); if (!e) return false
+    const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 4, clientY: r.y + 4 })); return true`)
+  await sleep(2)
+}
+/** A real tap, so that the keyboard opens as it does for a finger. */
+async function finger(selector) {
+  const at = await page(`const r = document.querySelector(${q(selector)})?.getBoundingClientRect(); return r && { x: Math.round((r.x + r.width / 2) * devicePixelRatio), y: Math.round((r.y + r.height / 2) * devicePixelRatio) }`)
+  if (at?.x) sh(`input tap ${at.x} ${at.y}`)
+  await sleep(3)
+}
+const clear = () =>
+  page(`const s = getComputedStyle(document.documentElement), f = document.activeElement?.getBoundingClientRect()
+    return { shape: document.documentElement.dataset.phone, width: innerWidth, height: innerHeight, top: s.getPropertyValue("--safe-top"), right: s.getPropertyValue("--safe-right"), bottom: s.getPropertyValue("--safe-bottom"), left: s.getPropertyValue("--safe-left"), keyboard: document.documentElement.hasAttribute("data-keyboard"), field: f && [Math.round(f.top), Math.round(f.bottom)] }`)
+async function keyboard(name) {
+  await finger(".view-search input")
+  const now = await clear()
+  log(name, q(now))
+  check(`${name}: the keyboard is open`, /mInputShown=true/.test(sh("dumpsys input_method")) && now.keyboard)
+  check(`${name}: the field is in sight`, !!now.field && now.field[0] >= 0 && now.field[1] <= now.height)
+  await picture(name)
+  await back()
+}
+
+async function setUp() {
+  log("clear:", sh(`pm clear ${APP}`))
+  sh("rm -rf /sdcard/Music && mkdir -p /sdcard/Music")
+  log("push:", adb("push", `${songsDir}/.`, "/sdcard/Music/"))
+  sh("content call --uri content://media --method scan_volume --arg external_primary")
+  // a phone in the light theme is the one that would draw dark icons on the sky
+  sh("cmd uimode night no")
+  sh(`am start -W -n ${APP}/.MainActivity`)
+  await connect()
+  await until("window", `return !!document.querySelector(".first-sleeve")`)
+  await sleep(4)
+  log("first start", q(await clear()))
+  await picture("01-first-start")
+  await tap(".first-sleeve", "", 3)
+  for (let i = 0; i < 2; i++) if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) await sleep(2)
+  if (await until("scan dialog", `return !!document.querySelector("#scan-path")`, 8)) await tap("[role=dialog] button[type=submit]")
+  await until("the songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 22`, 90)
+  await sleep(8)
+  const songs = (await call("/songs")) ?? []
+  for (const [name, from, count] of [["Evening walk", 0, 8], ["Long drive", 5, 12], ["Sunday kitchen", 9, 6]]) {
+    const list = await call("/playlists", { name })
+    for (const s of songs.slice(from, from + count)) await call(`/playlists/${list?.id}/songs`, { song_id: s.id })
+  }
+  for (const [i, s] of songs.slice(0, 7).entries()) await call(`/songs/${s.id}/played`, { started_at: Date.now() - i * 7 * 3600e3, listened_ms: 200000 })
+  // the window reads again what was made beside it
+  await page(`location.reload(); return true`)
+  await sleep(10)
+}
+
+async function upright() {
+  await tap(".tab", "Mix", 4)
+  await picture("02-mix")
+  await tap("[data-filter]", "Genre")
+  await picture("03-mix-filter")
+  await back()
+  await tap(".tab", "Library")
+  await picture("04-library")
+  await back()
+  await library("All Songs")
+  await picture("05-all-songs")
+  await hold("Night on Bald Mountain")
+  await picture("06-song-menu")
+  await tap('[role="menu"] [data-item="playlists"]')
+  await picture("07-add-to-playlist")
+  await back(2)
+  await hold("Night on Bald Mountain")
+  await tap('[role="menu"] [role="menuitem"]', "Edit details")
+  await picture("08-dialog")
+  await back()
+  await library("Albums")
+  await sleep(3)
+  await picture("09-albums")
+  await tap('[aria-label^="Open Night on Bald"]', "", 3)
+  await picture("10-album")
+  await back()
+  await library("Evening walk")
+  await picture("11-playlist")
+  await library("Folders")
+  await picture("12-folders")
+  await library("History")
+  await picture("13-history")
+  await tap(".tab", "Settings", 3)
+  await picture("14-settings")
+  await tap(".tab", "Search", 2)
+  await page(`const i = document.querySelector(".view-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "night"); i.dispatchEvent(new Event("input", { bubbles: true })); i.blur(); return true`)
+  await sleep(2)
+  await picture("15-search")
+  await keyboard("16-search-keyboard")
+  await library("All Songs")
+  await hold("Night on Bald Mountain")
+  await tap('[role="menu"] [role="menuitem"]', "Play")
+  await sleep(2)
+  await tap('[aria-label="Open Now Playing"]', "", 4)
+  await picture("17-song-page")
+  await tap('.night-float button[aria-label*="yrics"]', "", 3)
+  await picture("18-lyrics")
+  await tap('.night-float button[aria-label*="yrics"]')
+  await tap('[aria-label="Open queue"]', "", 3)
+  await picture("19-queue")
+  await back(2)
+}
+
+async function sideways() {
+  sh("settings put system accelerometer_rotation 0")
+  sh("settings put system user_rotation 1")
+  await sleep(5)
+  log("sideways", q(await clear()))
+  await tap(".tab", "Mix", 4)
+  await picture("20-side-mix")
+  await library("Albums")
+  await sleep(2)
+  await picture("21-side-albums")
+  await library("Evening walk")
+  await picture("22-side-playlist")
+  await library("All Songs")
+  await picture("23-side-all-songs")
+  await tap(".tab", "Search", 2)
+  await keyboard("24-side-keyboard")
+  await library("All Songs")
+  await tap('[aria-label="Open Now Playing"]', "", 4)
+  await picture("25-side-song-page")
+  await tap('[aria-label="Open queue"]', "", 3)
+  await picture("26-side-queue")
+  await back(2)
+  sh("settings put system user_rotation 0")
+  await sleep(3)
+}
+
+/** The app that is handed out: it starts, and offers no debugger. */
+async function handedOut() {
+  socket.close()
+  log("remove:", adb("uninstall", APP))
+  const installed = adb("install", handout)
+  log("install the handed-out app:", installed)
+  if (!/Success/.test(installed)) return log("NOT TRIED: the emulator does not take the arm64 app")
+  sh(`am start -W -n ${APP}/.MainActivity`)
+  await sleep(40)
+  await picture("30-handed-out")
+  const pid = sh(`pidof ${APP}`)
+  check("the handed-out app runs", /^\d+$/.test(pid))
+  check("no debugger to connect to", !sh("cat /proc/net/unix").includes(`webview_devtools_remote_${pid}`))
+}
+
+try {
+  await setUp()
+  for (const part of [upright, sideways, handedOut]) {
+    try {
+      await part()
+    } catch (e) {
+      failures++
+      log("  FAIL part", part.name, e.stack)
+      shot(`failed-${part.name}`)
+    }
+  }
+  log("PICTURES, FAILED CHECKS:", failures)
+} catch (e) {
+  log("DRIVER FAILED:", e.stack)
+  shot("failed")
+  process.exitCode = 1
+}
+socket?.close()
+process.exit(process.exitCode ?? 0)

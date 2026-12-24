@@ -71,13 +71,29 @@ class AuroraPlugin(private val activity: Activity) : Plugin(activity) {
         private var current: AuroraPlugin? = null
 
         /** Something changed in the player: the window asks what, if it is awake. */
-        fun tell() {
-            current?.trigger("changed", JSObject())
+        fun tell(event: String = "changed", what: JSObject = JSObject()) {
+            current?.trigger(event, what)
         }
     }
 
     init {
         current = this
+    }
+
+    /** What the page is to leave free. Asking also says that it listens for Back. */
+    @Command
+    fun bars(invoke: Invoke) {
+        Phone.listening = true
+        invoke.resolve(Phone.bars)
+    }
+
+    /** Back on the first page: away from the app, and the music plays on. */
+    @Command
+    fun leave(invoke: Invoke) {
+        activity.runOnUiThread {
+            Phone.activity?.moveTaskToBack(true)
+            invoke.resolve()
+        }
     }
 
     @Command

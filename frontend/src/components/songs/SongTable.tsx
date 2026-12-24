@@ -294,6 +294,7 @@ function SortDropdown({ value, onChange, context }: { value: string; onChange: (
       {open && (
         <div
           ref={panelRef}
+          data-popup=""
           className="absolute right-0 top-full mt-1 z-50 min-w-[180px] py-1.5 rounded-lg shadow-xl border"
           style={{
             background: "var(--panel)",

@@ -1,100 +1,11 @@
 // drive.mjs <apk> <songs> <out>: on a running emulator, install Aurora and let Android's player work through the
 // window's queue with the screen off; each time the screen wakes, say what window, player and library hold.
 import { execFileSync } from "node:child_process"
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
+import { APP, adb, api, click, connect, into, key, log, out, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
 
-const [apk, songsDir, out] = process.argv.slice(2)
-const APP = "app.aurora.music"
-mkdirSync(out, { recursive: true })
-
-const sleep = (s) => new Promise((done) => setTimeout(done, s * 1000))
-const started = Date.now()
-function log(...parts) {
-  const line = `[${((Date.now() - started) / 1000).toFixed(1).padStart(7)}] ${parts.join(" ")}`
-  console.log(line)
-  appendFileSync(`${out}/run.log`, `${line}\n`)
-}
-function adb(...args) {
-  try {
-    return execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 28, timeout: 120000 }).trim()
-  } catch (e) {
-    return `adb failed: ${String(e.stderr || e.message).trim().slice(0, 300)}`
-  }
-}
-const sh = (command) => adb("shell", command)
-const shot = (name) => writeFileSync(`${out}/${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1 << 28 }))
-const key = (code) => sh(`input keyevent ${code}`)
-
-// ── the window, through the debugger every web view offers ──
-let socket
-let seq = 0
-const waiting = new Map()
-async function connect() {
-  let name
-  for (let i = 0; i < 60 && !name; i++) {
-    name = sh("cat /proc/net/unix").match(/webview_devtools_remote_\d+/)?.[0]
-    if (!name) await sleep(1)
-  }
-  adb("forward", "tcp:9222", `localabstract:${name}`)
-  const pages = await (await fetch("http://127.0.0.1:9222/json")).json()
-  socket = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl)
-  await new Promise((done, fail) => Object.assign(socket, { onopen: done, onerror: fail }))
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    if (message.method === "Runtime.consoleAPICalled" || message.method === "Runtime.exceptionThrown") {
-      const p = message.params
-      // a plain object has only a preview
-      const read = (a) => a?.value ?? a?.preview?.properties?.map((q) => `${q.name}=${q.value}`).join(" ") ?? a?.description
-      const text = p.args?.map(read).join(" ") ?? read(p.exceptionDetails?.exception) ?? p.exceptionDetails?.text
-      appendFileSync(`${out}/console.log`, `${((Date.now() - started) / 1000).toFixed(1)} ${p.type ?? "exception"} ${text}\n`)
-    }
-    waiting.get(message.id)?.(message)
-  }
-  send("Runtime.enable", {})
-}
-function send(method, params = {}) {
-  const id = ++seq
-  socket.send(JSON.stringify({ id, method, params }))
-  return new Promise((done) => {
-    const timer = setTimeout(() => done({ timeout: true }), 8000)
-    waiting.set(id, (m) => (clearTimeout(timer), waiting.delete(id), done(m)))
-  })
-}
-/** Run `body` (an async function body) in the window. */
-async function page(body) {
-  const m = await send("Runtime.evaluate", { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true, userGesture: true })
-  if (m.timeout) return "no answer from the window"
-  if (m.result?.exceptionDetails) return `error: ${m.result.exceptionDetails.exception?.description?.split("\n")[0]}`
-  return m.result?.result?.value
-}
-async function until(what, body, seconds = 60) {
-  for (let i = 0; i < seconds * 2; i++) {
-    const value = await page(body)
-    if (value && !String(value).startsWith("error")) return value
-    await sleep(0.5)
-  }
-  log(`NOT SEEN: ${what}`)
-  shot(`missing-${what.replace(/\W+/g, "-")}`)
-  return null
-}
-const api = (path) =>
-  page(`const r = await fetch(window.__AURORA_BASE_URL__ + "/api${path}", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data`)
-const click = (selector, text = "") =>
-  page(`const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)})); el?.click(); return !!el`)
-
-/** Tap a button of a system dialog, found by its resource id. */
-async function tapSystem(ids) {
-  sh("uiautomator dump /sdcard/ui.xml")
-  const xml = sh("cat /sdcard/ui.xml")
-  for (const id of ids) {
-    const b = xml.match(new RegExp(`resource-id="[^"]*:id/${id}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`))
-    if (b) {
-      sh(`input tap ${(+b[1] + +b[3]) >> 1} ${(+b[2] + +b[4]) >> 1}`)
-      return true
-    }
-  }
-  return false
-}
+const [apk, songsDir, dir] = process.argv.slice(2)
+into(dir)
 
 // ── what window, player, phone and library say ──
 function uid() {
@@ -188,7 +99,9 @@ async function setUp() {
   log("songs:", JSON.stringify(songs.map((s) => ({ id: s.id, title: s.title, art: s.album_art_path ?? null, rg: s.replaygain_track_gain, s: s.duration }))))
   await page(`window.__songs = ${JSON.stringify(songs)}; return true`)
   await sleep(6)
-  log("all songs view:", await click("button, a, [role=button]", "All Songs"))
+  log("library:", await click(".tab", "Library"))
+  await sleep(2)
+  log("all songs view:", await click(".night-drawer button", "All Songs"))
   await sleep(3)
   shot("2-list")
   app = uid()
@@ -363,7 +276,103 @@ async function secrets() {
   log("another program starts the player:", sh(`am startservice -n ${APP}/app.aurora.mobile.Media3Service 2>&1; true`).split("\n").filter((l) => /Error|Exception|Permission/i.test(l)).join(" ").slice(0, 200))
 }
 
-async function reloadAndKill() {
+/** What lies over the page, and which page it is. */
+const screen = () =>
+  page(`const has = (s) => !!document.querySelector(s)
+    return { menu: has('[role="menu"]'), queue: has("[data-side-panel][data-open]"), song: has(".night-now:not([inert])"), library: has(".night-drawer[data-open]"), page: document.querySelector(".night-main h1")?.textContent ?? null }`)
+const resumed = () => sh("dumpsys activity activities").split("\n").find((l) => /ResumedActivity/.test(l))?.includes(APP) ?? false
+async function backKey() {
+  key("KEYCODE_BACK")
+  await sleep(2.5)
+  const now = await screen()
+  log("Back →", JSON.stringify(now))
+  return now
+}
+const openMenu = (text) =>
+  page(`const e = [...document.querySelectorAll(".night-main *, [data-side-panel] *")].find((n) => !n.children.length && n.textContent === ${JSON.stringify(text)} && n.closest("[data-side-panel]")); if (!e) return false
+    const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 4, clientY: r.y + 4 })); return true`)
+
+async function phoneBack() {
+  log("── Back")
+  await store(`p().playSong(songs[0], songs)`)
+  await click(".tab", "Library")
+  await sleep(2)
+  await click(".night-drawer button", "History")
+  await sleep(3)
+  await click(".tab", "Library")
+  await sleep(2)
+  check("the library is open", (await screen()).library)
+  let now = await backKey()
+  check("Back puts the library away, History stays", !now.library && now.page === "History")
+  await click('[aria-label="Open Now Playing"]')
+  await sleep(2)
+  await click('[aria-label="Open queue"]')
+  await sleep(2)
+  log("menu in the queue:", await openMenu("Tone 2"))
+  await sleep(2)
+  now = await screen()
+  check(`menu, queue and song page are open: ${JSON.stringify(now)}`, now.menu && now.queue && now.song)
+  now = await backKey()
+  check("1: the menu closes", !now.menu && now.queue && now.song)
+  now = await backKey()
+  check("2: the queue closes", !now.queue && now.song)
+  now = await backKey()
+  check("3: the song page closes", !now.song && now.page === "History")
+  now = await backKey()
+  check("4: the page before", now.page === "All Songs")
+  for (let i = 0; i < 6 && resumed(); i++) await backKey()
+  check("at the first page Back leaves the app", !resumed())
+  await sleep(4)
+  check("and the music plays on", sounding(app) === "sounding")
+  sh(`am start -W -n ${APP}/.MainActivity`)
+  await sleep(4)
+  check("the app comes back as it was", resumed() && !!(await screen()).page)
+}
+
+const processes = () => sh(`ps -A -o PID,NAME | grep -E "${APP}|sandboxed_process|webview" | tr -s ' '`)
+const renderer = () => processes().match(/(\d+) com\.google\.android\.webview:sandboxed_process\S*/)?.[1]
+
+/** End the page's process as Android does when memory is short, asleep or on screen. */
+async function endPage(asleep) {
+  log(`── the page's process is ended, ${asleep ? "with the app out of sight" : "on screen"}`)
+  await store(`p().playSong(songs[0], songs)`)
+  await sleep(8)
+  if (asleep) {
+    key("KEYCODE_HOME")
+    await sleep(3)
+  }
+  const main = sh(`pidof ${APP}`)
+  const gone = renderer()
+  socket.close()
+  log("before:", processes().replace(/\n/g, " | "))
+  log("kill the page's process", gone, sh(`kill -9 ${gone}`))
+  await sleep(8)
+  log("after:", processes().replace(/\n/g, " | "))
+  check("the app's process is the same", sh(`pidof ${APP}`) === main)
+  check("the music plays on", sounding(app) === "sounding")
+  if (asleep) sh(`am start -W -n ${APP}/.MainActivity`)
+  await sleep(6)
+  shot(asleep ? "7-page-back-after-sleep" : "7-page-back")
+  await connect()
+  await until("window after the kill", `return !!window.__auroraAndroid?.player.getState().currentSong`)
+  check(`a new page process (${renderer()})`, !!renderer() && renderer() !== gone)
+  await sleep(3)
+  const now = await look("page back ")
+  together(now, "Tone 1")
+  await page(`window.__songs = [...(await (await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } })).json()).data].sort((a, b) => a.title.localeCompare(b.title)); return true`)
+}
+
+async function killed() {
+  log("root:", adb("root"))
+  await sleep(3)
+  await endPage(false)
+  await endPage(true)
+  // Back still works in the new activity
+  for (let i = 0; i < 6 && resumed(); i++) await backKey()
+  check("after that, Back still leaves the app", !resumed())
+}
+
+async function reload() {
   log("── the page reloads while music plays")
   await store(`p().playSong(songs[0], songs)`)
   await sleep(12)
@@ -374,33 +383,11 @@ async function reloadAndKill() {
   const now = await look("reloaded  ")
   together(now, "Tone 1")
   check("still sounding, and further on", now.window.at >= 15 && sounding(app) === "sounding")
-
-  log("── the page's process is killed")
-  log("root:", adb("root"))
-  await sleep(3)
-  const processes = () => sh(`ps -A -o PID,NAME | grep -E "${APP}|sandboxed_process|webview" | tr -s ' '`)
-  log("before:", processes().replace(/\n/g, " | "))
-  const renderer = processes().match(/(\d+) com\.google\.android\.webview:sandboxed_process\S*/)?.[1]
-  const main = sh(`pidof ${APP}`)
-  log("kill the page's process", renderer, sh(`kill -9 ${renderer}`))
-  await sleep(10)
-  log("after:", processes().replace(/\n/g, " | "))
-  log("the app's process:", sh(`pidof ${APP}`) === main ? "same" : "gone or new", "|", sessionState(), sounding(app))
-  shot("7-page-killed")
-  socket.close()
-  sh(`am force-stop ${APP}`)
-  await sleep(2)
-  sh(`am start -W -n ${APP}/.MainActivity`)
-  await connect()
-  await until("window after the kill", `return !!window.__auroraAndroid`)
-  await sleep(10)
-  await look("opened again")
-  shot("8-opened-again")
 }
 
 try {
   await setUp()
-  for (const part of [wakeTest, buttons, edits, repeats, cuts, sleepTimers, secrets, reloadAndKill]) {
+  for (const part of [wakeTest, buttons, edits, repeats, cuts, sleepTimers, secrets, reload, phoneBack, killed]) {
     try {
       await part()
     } catch (e) {

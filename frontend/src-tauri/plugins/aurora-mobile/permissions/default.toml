@@ -5,6 +5,8 @@ permissions = [
   "allow-request-permissions",
   "allow-register-listener",
   "allow-remove-listener",
+  "allow-bars",
+  "allow-leave",
   "allow-music-dir",
   "allow-player-set",
   "allow-player-state",

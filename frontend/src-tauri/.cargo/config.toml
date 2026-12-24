@@ -1,0 +1,6 @@
+# wry writes the window's Kotlin classes when it is built and takes these lines into them. Only an Android build reads them.
+[env]
+# Android ended the process that draws the page: without an answer it ends the whole app, and the music with it
+WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { app.aurora.mobile.Phone.gone(view); return true }"
+# every new page: the system's bars, the keyboard and Back
+WRY_RUSTWEBVIEW_CLASS_INIT = "app.aurora.mobile.Phone.page(this)"

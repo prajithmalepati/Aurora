@@ -1,6 +1,9 @@
 name: Android trial
 # Only the trial branch: does Aurora run on Android? Builds an APK, then tries it in an emulator.
-# No secrets; the signing key is a throwaway made in the job, only so that the emulator takes the APK.
+# Two APKs. aurora-arm64 is the one to hand out: no devtools, nothing for the checks in it. aurora-x86_64 is the one
+# the emulator's checks drive. The arm64 one is signed with the test key if the repository holds it (secrets
+# ANDROID_TEST_KEYSTORE, a PKCS12 keystore in base64 with the key "aurora", and ANDROID_TEST_KEY_PASSWORD), so that a
+# newer build installs over an older one; without them, and for x86_64 always, with a key made for this run only.
 
 on:
   push:
@@ -24,14 +27,14 @@ jobs:
       # hashFiles would be asked again after the build and then walks the whole target folder; git knows already
       - name: What goes into the APKs
         id: from
-        run: echo "key=$(git ls-files -s frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(git ls-files -s .github/workflows/android-try.yml frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
 
       - name: APKs built from these files before
         id: built
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: android-apk-${{ steps.from.outputs.key }}
+          key: android-apk-${{ steps.from.outputs.key }}-${{ secrets.ANDROID_TEST_KEYSTORE != '' }}
 
       - name: Set up Node
         if: steps.built.outputs.cache-hit != 'true'
@@ -78,33 +81,57 @@ jobs:
       - name: Build the APKs
         if: steps.built.outputs.cache-hit != 'true'
         working-directory: frontend
+        env:
+          # takes 12 MB of symbol names out of the library; the desktop's build is not touched
+          CARGO_PROFILE_RELEASE_STRIP: "true"
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci
-          # devtools: the checks talk to the window through the web view's debugger
-          npx tauri android build --apk --split-per-abi --target aarch64 x86_64 --features tauri/devtools
+          # native libraries compressed in the APK: a smaller download, and unpacked once when installed
+          printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> src-tauri/gen/android/app/build.gradle.kts
+          # the one to hand out
+          npx tauri android build --apk --split-per-abi --target aarch64
+          if grep -rq __auroraAndroid dist; then echo "the handed-out window holds the checks' hook"; exit 1; fi
+          find src-tauri/gen/android/app/build/outputs/apk -name '*arm64*release*.apk' -exec cp {} "$RUNNER_TEMP/arm64.apk" \;
+          # the one the checks drive: devtools, to talk to the window through the web view's debugger, and the hook
+          VITE_ANDROID_CHECKS=1 npx tauri android build --apk --split-per-abi --target x86_64 --features tauri/devtools
+          find src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*release*.apk' -exec cp {} "$RUNNER_TEMP/x86_64.apk" \;
+          # wry wrote our lines into its classes (.cargo/config.toml)
+          grep -rq "fun onRenderProcessGone" src-tauri/gen/android/app/src/main/java
+          grep -rq "app.aurora.mobile.Phone.page" src-tauri/gen/android/app/src/main/java
 
-      - name: Sign with a throwaway key and report
+      - name: Sign and report
         if: steps.built.outputs.cache-hit != 'true'
+        env:
+          TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
+          TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
         run: |
           mkdir -p out
-          keytool -genkeypair -keystore throwaway.jks -storepass android -keypass android -alias t -keyalg RSA -keysize 2048 -validity 2 -dname CN=trial
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          for apk in $(find frontend/src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk'); do
-            case "$apk" in *x86_64*) abi=x86_64 ;; *arm64*) abi=arm64 ;; *) continue ;; esac
-            "$tools/zipalign" -f 4 "$apk" aligned.apk
-            "$tools/apksigner" sign --ks throwaway.jks --ks-pass pass:android --out "out/aurora-$abi.apk" aligned.apk
-          done
+          run_key="$RUNNER_TEMP/run.jks"
+          export RUN_PASSWORD=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$run_key" -storepass:env RUN_PASSWORD -keypass:env RUN_PASSWORD -alias t -keyalg RSA -keysize 2048 -validity 30 -dname CN=trial
+          sign() { "$tools/zipalign" -f 4 "$RUNNER_TEMP/$1.apk" "$RUNNER_TEMP/aligned.apk"; "$tools/apksigner" sign "${@:2}" --out "out/aurora-$1.apk" "$RUNNER_TEMP/aligned.apk"; }
+          sign x86_64 --ks "$run_key" --ks-pass env:RUN_PASSWORD
+          if [ -n "$TEST_KEYSTORE" ]; then
+            echo "$TEST_KEYSTORE" | base64 -d > "$RUNNER_TEMP/test.jks"
+            sign arm64 --ks "$RUNNER_TEMP/test.jks" --ks-key-alias aurora --ks-pass env:TEST_KEY_PASSWORD
+            signed="the test key"
+          else
+            sign arm64 --ks "$run_key" --ks-pass env:RUN_PASSWORD
+            signed="a key for this run only"
+          fi
+          rm -f "$run_key" "$RUNNER_TEMP/test.jks" "$RUNNER_TEMP/aligned.apk" out/*.idsig
           ls -l out
           {
+            echo "aurora-arm64.apk is signed with $signed"
             echo "APK sizes (bytes):"; stat -c '%n %s' out/*.apk
-            "$tools/aapt2" dump badging out/aurora-x86_64.apk | grep -E "sdkVersion|targetSdkVersion|package:|uses-permission"
-            echo "What is inside the arm64 one:"; unzip -lv out/aurora-arm64.apk | awk '$3 ~ /^[0-9]+$/ && $3 > 200000 {print $1, $3, $8}'
+            "$tools/aapt2" dump badging out/aurora-arm64.apk | grep -E "sdkVersion|targetSdkVersion|package:|uses-permission|debuggable"
+            echo "What is inside the arm64 one (bytes unpacked, packed):"; unzip -lv out/aurora-arm64.apk | awk '$3 ~ /^[0-9]+$/ && $1 > 200000 {print $1, $3, $8}'
             # every part of the app another app may reach: name it in the log
             echo "Exported:"; "$tools/aapt2" dump xmltree --file AndroidManifest.xml out/aurora-arm64.apk |
               awk '/E: (activity|activity-alias|service|receiver|provider) /{kind=$2; name=""} /:name\(/ && name=="" {name=$0} /:exported\(.*true/{print "  " kind, name}'
           } | tee out/sizes.txt
-          rm throwaway.jks aligned.apk
 
       - name: No package released in the last week
         if: steps.built.outputs.cache-hit != 'true'
@@ -171,7 +198,7 @@ jobs:
     name: Emulator
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -189,6 +216,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
           bash scripts/android-try/songs.sh songs
+          bash scripts/android-try/demo-songs.sh demo
 
       - name: Let the emulator use the processor
         run: |
@@ -220,7 +248,9 @@ jobs:
           # animations off would ask the window for reduced motion, and the 3D scene is part of the question
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out
+          script: |
+            node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out
+            node scripts/android-try/pictures.mjs demo out/pictures apk/aurora-arm64.apk
 
       - name: What was heard
         if: always()
