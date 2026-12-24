@@ -1,4 +1,7 @@
 pub mod addons;
+/// A generated library of any size, for the measurements and tests of very large libraries.
+#[cfg(any(test, feature = "test-utils"))]
+pub mod big_library;
 pub mod db;
 pub mod filter;
 pub mod lyrics;
