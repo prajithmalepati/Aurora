@@ -1678,7 +1678,7 @@ async function usabilityLooks({ page, lib }) {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByRole("button", { name: "All Songs", exact: true }).click()
   await page.getByRole("button", { name: "Select", exact: true }).click()
-  for (const i of [0, 1, 2]) await page.getByRole("checkbox", { name: /^Select / }).nth(i).click()
+  for (const i of [0, 1, 2]) await page.locator(".song-row").nth(i).getByRole("checkbox").click()
   check("looks: select mode says how many are ticked", await page.getByText("3 selected").count() === 1)
   await page.getByRole("button", { name: "More for the selection" }).click()
   check("looks: More opens the menu of all of them", await page.getByRole("menu").getByText("3 songs").count() === 1)
@@ -1689,7 +1689,7 @@ async function usabilityLooks({ page, lib }) {
   for (const song of songs) await apiCall("POST", `/playlists/${list}/songs`, { song_id: song.id })
   await page.reload()
   await page.waitForFunction(() => window.__auroraTest !== undefined)
-  await page.getByText("e2e looks", { exact: true }).first().click()
+  await page.locator(".night-sidebar").getByText("e2e looks", { exact: true }).click()
   const line = page.getByText(/^4 songs/)
   await line.waitFor({ timeout: 5000 }).catch(() => {})
   const [under, name, head] = await Promise.all(
