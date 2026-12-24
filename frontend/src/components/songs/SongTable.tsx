@@ -35,6 +35,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { columnsWithoutRoom } from "./columnFit"
+import { ColumnGrip } from "./ColumnGrip"
 import { useListWidth } from "./useListWidth"
 
 interface SongTableProps {
@@ -120,8 +121,8 @@ interface TableHeaderProps {
   isIndeterminate: boolean
   onSelectAll: () => void
   isDraggable?: boolean
-  onResize?: (id: ColumnId, width: number) => void
-  columnWidths?: Partial<Record<ColumnId, number>>
+  /** The width's grip of a column, where widths can be changed. */
+  grip?: (col: ColumnDef) => React.ReactNode
 }
 
 function Draggable({ when, overlay, children, ...handlers }: DndContextProps & { when?: boolean; overlay: React.ReactNode }) {
@@ -134,46 +135,8 @@ function Draggable({ when, overlay, children, ...handlers }: DndContextProps & {
   )
 }
 
-function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, onResize, columnWidths }: TableHeaderProps) {
+function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, grip }: TableHeaderProps) {
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
-
-  // Resize state
-  const [pulled, setPulled] = useState<ColumnId | null>(null)
-  const resizingRef = useRef<{ id: ColumnId; startX: number; startWidth: number } | null>(null)
-
-  const handleResizeStart = useCallback((e: React.MouseEvent, col: ColumnDef) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const startWidth = columnWidths?.[col.id] ?? col.defaultWidth ?? 100
-    resizingRef.current = { id: col.id, startX: e.clientX, startWidth }
-    setPulled(col.id)
-
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!resizingRef.current) return
-      const delta = ev.clientX - resizingRef.current.startX
-      const newWidth = Math.max(resizingRef.current.startWidth + delta, col.minWidth ?? 48)
-      onResize?.(resizingRef.current.id, newWidth)
-    }
-
-    const handleMouseUp = () => {
-      resizingRef.current = null
-      setPulled(null)
-      document.removeEventListener("mousemove", handleMouseMove)
-      document.removeEventListener("mouseup", handleMouseUp)
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-    }
-
-    document.addEventListener("mousemove", handleMouseMove)
-    document.addEventListener("mouseup", handleMouseUp)
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-  }, [columnWidths, onResize])
-
-  const handleDoubleClick = useCallback((col: ColumnDef) => {
-    if (col.fixed || !onResize) return
-    onResize(col.id, col.defaultWidth ?? 100)
-  }, [onResize])
 
   return (
     <thead>
@@ -193,7 +156,6 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
         )}
         {visibleColumns.map((col) => {
           const active = !!col.sortable && sortField === col.sortable
-          const isResizable = !!onResize && !col.fixed
           return (
             <th
               key={col.id}
@@ -216,18 +178,7 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
               ) : (
                 col.label
               )}
-              {/* The width's grip: a hairline, with more room than that to take hold of */}
-              {isResizable && (
-                <div
-                  data-grip
-                  data-pulled={pulled === col.id || undefined}
-                  className="group/grip absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize justify-center opacity-0 group-hover/head:opacity-100 data-[pulled]:opacity-100"
-                  onMouseDown={(e) => handleResizeStart(e, col)}
-                  onDoubleClick={() => handleDoubleClick(col)}
-                >
-                  <span className="h-3.5 w-px self-center bg-[var(--hair-2)] group-data-[pulled]/grip:bg-[var(--night-lit)]" />
-                </div>
-              )}
+              {!col.fixed && grip?.(col)}
             </th>
           )
         })}
@@ -397,14 +348,19 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
-  const widthOf = (col: ColumnDef) =>
-    col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+  // the column whose line is held, and what stepped back when it was taken
+  const [pull, setPull] = useState<{ id: ColumnId; width: number; noRoom: string } | null>(null)
+  const widthOf = (col: ColumnDef) => {
+    if (col.id === "title") return col.minWidth ?? 200
+    return pull?.id === col.id ? pull.width : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+  }
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
   const extraWidth = (isDraggable ? 16 : 0) + (selectMode ? 40 : 0)
-  const noRoom = listWidth === null
+  // no column comes or goes while a line is held, or the line would leave the pointer
+  const noRoom = pull?.noRoom ?? (listWidth === null
     ? ""
-    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join()
+    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join())
   // the same array until the set changes, so that the rows are left alone
   const visibleColumns = useMemo(() => {
     const out = new Set(noRoom.split(","))
@@ -417,11 +373,25 @@ export function SongTable({
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
 
-  // a column is dragged no wider than the list has room for, or it would step back under the pointer
-  const handleResize = (id: ColumnId, width: number) => {
-    const free = listWidth === null ? Infinity : Math.max(0, listWidth - tableMinWidth)
-    setColumnWidth(columnContext, id, Math.min(width, widthOf(getColumn(id)) + free))
-  }
+  // a column is made no wider than the list has room for, or it would step back under the pointer
+  const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
+  // none on a phone, where the list scrolls sideways
+  const grip = listWidth === null ? undefined : (col: ColumnDef) => (
+    <ColumnGrip
+      label={col.label}
+      width={widthOf(col)}
+      min={col.minWidth ?? 48}
+      max={widthOf(col) + free}
+      usual={col.defaultWidth ?? 100}
+      held={pull?.id === col.id}
+      onStart={() => setPull({ id: col.id, width: widthOf(col), noRoom })}
+      onPull={(width) => setPull((held) => held && { ...held, width })}
+      onEnd={(width) => {
+        if (width !== null) setColumnWidth(columnContext, col.id, width)
+        setPull(null)
+      }}
+    />
+  )
 
   // Only clear selection when songs are replaced (first ID changes), not when appended
   const firstId = songs[0]?.id ?? null
@@ -788,7 +758,7 @@ export function SongTable({
             {visibleColumns.map((col) => (
               <col
                 key={col.id}
-                style={{ width: col.id === "title" ? undefined : (columnConfig.widths[col.id] ?? col.defaultWidth) }}
+                style={{ width: col.id === "title" ? undefined : widthOf(col) }}
               />
             ))}
           </colgroup>
@@ -802,8 +772,7 @@ export function SongTable({
             isIndeterminate={!isAllSelected && selectedIds.size > 0}
             onSelectAll={toggleSelectAll}
             isDraggable={isDraggable}
-            onResize={handleResize}
-            columnWidths={columnConfig.widths}
+            grip={grip}
           />
           {/* the same rows until the new ones are here; a slow answer dims them */}
           <tbody key={animKey} ref={rowsStart} data-waiting={rereading || undefined}>

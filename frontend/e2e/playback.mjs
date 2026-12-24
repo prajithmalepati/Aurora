@@ -2554,7 +2554,141 @@ async function startWindow({ page }) {
   await late.close()
 }
 
+/** The line between two columns goes where the pointer goes, in All Songs and in a playlist; arrows move it too. */
+async function columnWidths({ page, lib }) {
+  const before = page.viewportSize()
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await setCrossfade(page, 0)
+  const song = lib.get("len_300s.flac")
+  const name = `e2e widths ${Date.now()}`
+  const { data: list } = await apiCall("POST", "/playlists", { name })
+  await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
+  const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar")
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  /** every heading but the title's: its width, its left edge, and whether it is sorted by */
+  const heads = () => main.locator("thead").evaluate((head) => Object.fromEntries([...head.querySelectorAll("th")].map((th) => {
+    const box = th.getBoundingClientRect()
+    return [th.textContent.trim(), { width: box.width, left: box.left, sort: th.getAttribute("aria-sort") }]
+  })))
+  const others = (all, label) => JSON.stringify(Object.entries(all).filter(([k]) => k !== "Title" && k !== label)
+    .map(([k, v]) => [k, Math.round(v.width), v.sort]))
+  const grip = (label) => main.getByRole("separator", { name: `Width of ${label}`, exact: true })
+  const hold = async (label) => {
+    await main.locator("thead th").filter({ hasText: label }).hover()
+    const box = await grip(label).boundingBox()
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    return at
+  }
+  /** moves the held pointer from `at` by `from` to `to` px, and says how far the line was from it at worst */
+  const move = async (label, at, from, to) => {
+    let worst = 0
+    for (let i = 1; i <= 6; i++) {
+      const x = at.x + from + ((to - from) * i) / 6
+      await page.mouse.move(x, at.y)
+      await frames()
+      worst = Math.max(worst, Math.abs((await heads())[label].left - x))
+    }
+    return worst
+  }
+  const pullBy = async (where, label, by) => {
+    const was = await heads()
+    await page.evaluate(() => {
+      window.__writes = 0
+      const set = (window.__setItem ??= Storage.prototype.setItem)
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("aurora-cols-")) window.__writes++
+        return set.call(this, key, value)
+      }
+    })
+    const at = await hold(label)
+    const worst = await move(label, at, 0, by)
+    await page.mouse.up()
+    await frames()
+    const now = await heads()
+    const writes = await page.evaluate(() => window.__writes)
+    const tag = `column widths, ${where}, ${label} by ${by}`
+    check(`${tag}: the line stays under the pointer`, worst <= 1, `at worst ${worst.toFixed(2)} px`)
+    check(`${tag}: its width follows`, Math.abs(now[label].width - (was[label].width - by)) <= 1, `${was[label].width} → ${now[label].width}`)
+    check(`${tag}: no other column changes, and nothing is sorted`, others(now, label) === others(was, label), others(now, label))
+    check(`${tag}: written once`, writes === 1, `${writes} writes`)
+  }
+  const open = {
+    "All Songs": () => side.getByRole("button", { name: "All Songs", exact: true }).click(),
+    "a playlist": async () => {
+      await side.getByText(name, { exact: true }).click()
+      // the library's table has a Tags line too, and may still be up
+      await grip("Artist").waitFor({ state: "detached" })
+    },
+  }
+
+  try {
+    for (const [where, label] of [["All Songs", "Artist"], ["a playlist", "Tags"]]) {
+      await open[where]()
+      await grip(label).waitFor({ state: "attached" })
+      for (const by of [60, -60, -40]) await pullBy(where, label, by)
+      const kept = (await heads())[label].width
+      await page.reload()
+      await page.waitForFunction(() => window.__auroraTest !== undefined)
+      await open[where]()
+      await grip(label).waitFor({ state: "attached" })
+      const again = (await heads())[label].width
+      check(`column widths, ${where}: the width is still there after a reload`, Math.abs(again - kept) <= 1, `${kept} → ${again}`)
+    }
+
+    await open["All Songs"]()
+    await grip("Artist").waitFor({ state: "attached" })
+    const start = (await heads()).Artist.width
+    let at = await hold("Artist")
+    await move("Artist", at, 0, 500)
+    const least = (await heads()).Artist.width
+    check("column widths: the line stops at the smallest width", Math.abs(least - 100) <= 1, `${least} px`)
+    await move("Artist", at, 500, 20)
+    const off = Math.abs((await heads()).Artist.left - (at.x + 20))
+    check("column widths: and comes back under the pointer", off <= 1, `${off.toFixed(2)} px`)
+    await page.keyboard.press("Escape")
+    await frames()
+    await page.mouse.up()
+    check("column widths: Escape puts the old width back", Math.abs((await heads()).Artist.width - start) <= 1, `${(await heads()).Artist.width} px, was ${start}`)
+
+    await grip("Artist").dblclick()
+    await frames()
+    check("column widths: a double click gives the usual width", Math.abs((await heads()).Artist.width - 160) <= 1, `${(await heads()).Artist.width} px`)
+
+    await playQueue(page, [song])
+    await sleep(800)
+    await page.getByRole("button", { name: "Pause", exact: true }).first().click()
+    await sleep(300)
+    const seek = (await readState(page)).seek
+    await grip("Artist").focus()
+    await page.keyboard.press("ArrowLeft")
+    await frames()
+    const wider = (await heads()).Artist.width
+    await page.keyboard.press("ArrowRight")
+    await page.keyboard.press("ArrowRight")
+    await frames()
+    const narrower = (await heads()).Artist.width
+    check("column widths: the arrows move the line", Math.abs(wider - 176) <= 1 && Math.abs(narrower - 144) <= 1, `${wider}, then ${narrower}`)
+    check("column widths: and do not seek", Math.abs((await readState(page)).seek - seek) < 0.5, `${seek} → ${(await readState(page)).seek}`)
+    check("column widths: the separator says its width", (await grip("Artist").getAttribute("aria-valuenow")) === "144")
+
+    await page.setViewportSize({ width: 600, height: 800 })
+    await sleep(500)
+    check("column widths: no grips on a narrow window", (await main.getByRole("separator").count()) === 0)
+  } finally {
+    await page.evaluate(() => {
+      window.__auroraTest.player.getState().clearQueue()
+      for (const key of ["aurora-cols-all-songs", "aurora-cols-playlist"]) localStorage.removeItem(key)
+    })
+    await apiCall("DELETE", `/playlists/${list.id}`)
+    await page.setViewportSize(before)
+  }
+}
+
 const SCENARIOS = {
+  "column-widths": columnWidths,
   "sort-rows": sortRows,
   "control-colours": controlColours,
   "calm-pages": calmPages,
