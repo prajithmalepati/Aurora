@@ -1,4 +1,5 @@
-//! An Opus song already in the library gets its peaks and levels when asked for.
+//! An Opus song already in the library gets its levels when asked for, and its
+//! peaks with them.
 //! Needs ffmpeg.
 
 use axum::body::Body;
@@ -47,6 +48,13 @@ async fn peaks_and_levels_of_an_opus_song_from_before() {
     });
     let app = aurora_server::build_router(state.clone());
 
+    // asking for the song decodes nothing
+    let body = get(&app, "/api/songs/1").await;
+    assert!(body["data"]["waveform_peaks"].is_null());
+
+    // the levels, which playing it asks for, bring the peaks along
+    let body = get(&app, "/api/songs/1/levels").await;
+    assert_eq!(body["data"]["frames"], 25);
     let body = get(&app, "/api/songs/1").await;
     assert_eq!(body["data"]["waveform_peaks"].as_array().map(Vec::len), Some(1000));
     let stored: Option<String> = state
@@ -56,7 +64,4 @@ async fn peaks_and_levels_of_an_opus_song_from_before() {
         .query_row("SELECT waveform_peaks FROM songs WHERE id=1", [], |r| r.get(0))
         .unwrap();
     assert!(stored.is_some());
-
-    let body = get(&app, "/api/songs/1/levels").await;
-    assert_eq!(body["data"]["frames"], 25);
 }

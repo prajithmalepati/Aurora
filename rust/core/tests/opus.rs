@@ -2,10 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use aurora_core::scanner::extract_metadata;
-use aurora_core::scanner::levels::extract_levels;
-use aurora_core::scanner::peaks::{extract_peaks, opus_peaks};
+use aurora_core::scanner::levels::{extract_levels, measure};
+use aurora_core::scanner::peaks::extract_peaks;
+use aurora_opus::testing::silent_pages;
 
 /// Three seconds that swell and fade, so that peaks and levels have a shape.
 fn make(dir: &Path, name: &str, extra: &[&str]) -> PathBuf {
@@ -42,7 +44,9 @@ fn peaks_and_levels_match_those_of_the_same_sound_in_flac() {
         let off = mean_difference(&levels(&opus), &levels(&flac));
         assert!(off < 0.05, "{name}: levels off by {off}");
     }
-    assert!(opus_peaks(&flac).is_none(), "only Opus is filled in later");
+    assert!(measure(&flac).unwrap().peaks.is_none(), "only Opus is filled in later");
+    let opus = dir.path().join("a.opus");
+    assert_eq!(measure(&opus).unwrap().peaks, extract_peaks(opus.to_str().unwrap(), 1000));
 }
 
 #[test]
@@ -67,6 +71,21 @@ fn a_scan_gives_an_opus_song_its_length_peaks_and_gain() {
     );
     let song = extract_metadata(own.to_str().unwrap()).unwrap();
     assert_eq!(song.replaygain_track_gain, Some(-3.0), "a stated ReplayGain wins");
+}
+
+/// The page positions say one second, and hours of packets follow.
+#[test]
+fn a_file_that_says_it_is_over_is_not_read_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = std::fs::read(make(dir.path(), "h.opus", &["-c:a", "libopus"])).unwrap();
+    let path = dir.path().join("over.opus");
+    std::fs::write(&path, silent_pages(&header, 1500, |_| 48_312)).unwrap();
+    let start = Instant::now();
+    let measured = measure(&path).unwrap();
+    assert_eq!(measured.levels.len(), 25 * 3);
+    assert_eq!(measured.peaks.unwrap().len(), 1000);
+    assert_eq!(extract_peaks(path.to_str().unwrap(), 1000).unwrap().len(), 1000);
+    assert!(start.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

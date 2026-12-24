@@ -27,4 +27,5 @@ test-utils = []
 [dev-dependencies]
 # integration tests do not see cfg(test): this keeps their data in the temporary directory
 aurora_core = { path = ".", features = ["test-utils"] }
+aurora_opus = { path = "../opus", features = ["test-utils"] }
 tempfile = "3"

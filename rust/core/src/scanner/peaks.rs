@@ -5,6 +5,7 @@
 //! Returns 1000 bins of f32 in [0, 1], or None on failure.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const PEAK_RATE: u32 = 22050;
 
@@ -120,11 +121,6 @@ impl Resampler {
 /// Decode a file packet by packet, mix each frame to mono and feed `out`.
 /// Returns None when the file cannot be opened or decoded at all.
 fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
-    if aurora_opus::is_opus(path) {
-        // the decoder's faults end here, not in the scan
-        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_opus(path, out)))
-            .ok()?;
-    }
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -193,27 +189,42 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
     Some(())
 }
 
-/// The same for Opus, which symphonia cannot decode.
-fn decode_opus(path: &Path, out: &mut Envelope) -> Option<()> {
-    let mut file = aurora_opus::OpusFile::open(path).ok()?;
-    let channels = usize::from(file.channels());
-    let mut resampler = Resampler::new(aurora_opus::RATE);
-    while let Some(block) = file.next_block() {
-        for frame in block.chunks_exact(channels) {
-            resampler.push(frame.iter().sum::<f32>() / channels as f32, out);
-        }
-    }
-    resampler.finish(out);
-    Some(())
+/// Peaks collected from a decode that is made for something else as well.
+pub(crate) struct Collector {
+    resampler: Resampler,
+    envelope: Envelope,
 }
 
-/// Peaks for a song that has none stored because Opus could not be decoded when
-/// it was scanned. None for any other kind of file.
-pub fn opus_peaks(path: &Path) -> Option<Vec<f32>> {
-    if !aurora_opus::is_opus(path) {
-        return None;
+impl Collector {
+    pub(crate) fn new(rate: u32, num_bins: usize) -> Self {
+        Self { resampler: Resampler::new(rate), envelope: Envelope::new(num_bins) }
     }
-    extract_peaks(path.to_str()?, 1000)
+
+    pub(crate) fn push(&mut self, mono: f32) {
+        self.resampler.push(mono, &mut self.envelope);
+    }
+
+    pub(crate) fn finish(mut self, num_bins: usize) -> Option<Vec<f32>> {
+        self.resampler.finish(&mut self.envelope);
+        self.envelope.bins(num_bins)
+    }
+}
+
+/// The same for Opus, which symphonia cannot decode.
+fn opus_peaks(path: &Path, num_bins: usize, limit: Duration) -> Option<Vec<f32>> {
+    let start = Instant::now();
+    let mut file = aurora_opus::OpusFile::open(path).ok()?;
+    let channels = usize::from(file.channels());
+    let mut peaks = Collector::new(aurora_opus::RATE, num_bins);
+    while let Some(block) = file.next_block() {
+        if start.elapsed() >= limit {
+            return None;
+        }
+        for frame in block.chunks_exact(channels) {
+            peaks.push(frame.iter().sum::<f32>() / channels as f32);
+        }
+    }
+    peaks.finish(num_bins)
 }
 
 /// Extract waveform peaks from an audio file.
@@ -231,6 +242,12 @@ pub fn extract_peaks(file_path: &str, num_bins: usize) -> Option<Vec<f32>> {
         return None;
     }
 
+    if aurora_opus::is_opus(path) {
+        // the decoder's faults end here, not in the scan
+        return std::panic::catch_unwind(|| opus_peaks(path, num_bins, crate::scanner::levels::LIMITS.time))
+            .ok()?;
+    }
+
     let mut envelope = Envelope::new(num_bins);
     decode_into(path, &mut envelope)?;
     envelope.bins(num_bins)
@@ -243,6 +260,24 @@ pub fn extract_peaks(file_path: &str, num_bins: usize) -> Option<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opus_file_past_its_time_gives_no_peaks() {
+        if !crate::scanner::tests::ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.opus");
+        let done = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(done.success());
+        assert_eq!(opus_peaks(&path, 1000, Duration::ZERO), None);
+        assert!(opus_peaks(&path, 1000, Duration::from_secs(60)).is_some());
+    }
 
     #[test]
     fn test_extract_peaks_bad_path() {

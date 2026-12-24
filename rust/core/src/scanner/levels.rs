@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::scanner::audio_guard::{header_ok, CHANNELS, RATES};
+use crate::scanner::peaks::Collector;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
@@ -19,6 +20,9 @@ use symphonia::core::probe::Hint;
 /// Frames per second.
 pub const HZ: u64 = 25;
 
+/// Bins of a stored waveform.
+const PEAK_BINS: usize = 1000;
+
 const BASS_TOP_HZ: f64 = 160.0;
 const TREBLE_BOTTOM_HZ: f64 = 2500.0;
 /// A band whose 98th percentile is below this is treated as silent.
@@ -28,12 +32,12 @@ const SILENCE: f32 = 1e-4;
 const FLOOR: f32 = 0.02;
 
 /// How much work one file may cost.
-struct Limits {
+pub(crate) struct Limits {
     max_frames: usize,
-    time: Duration,
+    pub(crate) time: Duration,
 }
 
-const LIMITS: Limits = Limits {
+pub(crate) const LIMITS: Limits = Limits {
     max_frames: HZ as usize * 60 * 60 * 12,
     time: Duration::from_secs(60),
 };
@@ -43,14 +47,30 @@ const LIMITS: Limits = Limits {
 /// has an implausible rate or channel count, runs past 12 hours, or takes more
 /// than 60 seconds.
 pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
+    measure(path).map(|m| m.levels)
+}
+
+/// What one decode of a file for its levels gives.
+pub struct Measured {
+    pub levels: Vec<u8>,
+    /// The waveform of an Opus file, from the same decode: a song scanned before
+    /// Opus could be decoded has none stored.
+    pub peaks: Option<Vec<f32>>,
+}
+
+/// [`extract_levels`], and for Opus the peaks as well.
+pub fn measure(path: &Path) -> Option<Measured> {
     // The parsers can panic on malformed headers (e.g. a sample rate of 0).
-    std::panic::catch_unwind(|| extract_within(path, &LIMITS)).ok()?
+    std::panic::catch_unwind(|| {
+        if aurora_opus::is_opus(path) {
+            return measure_opus(path, &LIMITS);
+        }
+        extract_within(path, &LIMITS).map(|levels| Measured { levels, peaks: None })
+    })
+    .ok()?
 }
 
 fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
-    if aurora_opus::is_opus(path) {
-        return extract_opus(path, limits);
-    }
     let start = Instant::now();
     let (mut format, mut decoder, track_id) = open(path)?;
     let mut meter: Option<Meter> = None;
@@ -93,24 +113,28 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
     finish(meter?, limits)
 }
 
-/// The same for Opus, which symphonia cannot decode.
-fn extract_opus(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
+/// The same for Opus, which symphonia cannot decode, with the peaks.
+fn measure_opus(path: &Path, limits: &Limits) -> Option<Measured> {
     let start = Instant::now();
     let mut file = aurora_opus::OpusFile::open(path).ok()?;
     let channels = usize::from(file.channels());
     let mut meter = Meter::new(aurora_opus::RATE);
+    let mut peaks = Collector::new(aurora_opus::RATE, PEAK_BINS);
     while let Some(block) = file.next_block() {
         if start.elapsed() >= limits.time {
             return None;
         }
         for frame in block.chunks_exact(channels) {
-            meter.push(frame.iter().sum::<f32>() / channels as f32);
+            let mono = frame.iter().sum::<f32>() / channels as f32;
+            meter.push(mono);
+            peaks.push(mono);
         }
         if meter.frames.len() > limits.max_frames {
             return None;
         }
     }
-    finish(meter, limits)
+    let levels = finish(meter, limits)?;
+    Some(Measured { levels, peaks: peaks.finish(PEAK_BINS) })
 }
 
 fn finish(meter: Meter, limits: &Limits) -> Option<Vec<u8>> {
@@ -393,6 +417,24 @@ mod tests {
         let minute = Duration::from_secs(60);
         assert_eq!(extract_within(&path, &limits(49, minute)), None);
         assert_eq!(extract_within(&path, &limits(50, minute)).unwrap().len(), 150);
+    }
+
+    #[test]
+    fn an_opus_file_past_its_time_gives_nothing() {
+        if !crate::scanner::tests::ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.opus");
+        let done = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(done.success());
+        assert!(measure_opus(&path, &limits(1000, Duration::ZERO)).is_none());
+        assert!(measure_opus(&path, &limits(1000, Duration::from_secs(60))).is_some());
     }
 
     #[test]

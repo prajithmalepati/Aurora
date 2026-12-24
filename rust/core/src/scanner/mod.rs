@@ -16,6 +16,7 @@ pub mod levels;
 pub mod missing;
 pub mod moved_folder;
 pub mod peaks;
+pub use aurora_opus::is_opus;
 
 use regex::Regex;
 use std::path::Path;
