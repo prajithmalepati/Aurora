@@ -226,7 +226,9 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         )
         .route(
             "/api/playlists/import",
-            axum::routing::post(routes::import_playlist),
+            axum::routing::post(routes::import_playlist)
+                // a whole library as one JSON list is several megabytes
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/api/playlists/{playlist_id}",
