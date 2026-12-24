@@ -238,7 +238,7 @@ fn each_band_does_what_it_says() {
 fn a_lift_never_clips() {
     let mut settings = vec![
         ("all up", [12.0; BANDS]),
-        ("every other", std::array::from_fn(|i| if i % 2 == 0 { 12.0 } else { 0.0 })),
+        ("every other", std::array::from_fn(|i| if i.is_multiple_of(2) { 12.0 } else { 0.0 })),
         ("more bass", [6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ("clearer voices", [-3.0, -2.0, -1.0, 0.0, 1.0, 3.0, 4.0, 3.0, 1.0, 0.0]),
     ];
@@ -248,7 +248,7 @@ fn a_lift_never_clips() {
         // full scale all the time: noise, and squares at three pitches
         for half in [0, 12, 96, 384] {
             let sample = |i: u32| {
-                let up = if half == 0 { noise(i) > 0.0 } else { (i / half) % 2 == 0 };
+                let up = if half == 0 { noise(i) > 0.0 } else { (i / half).is_multiple_of(2) };
                 if up { 1.0 } else { -1.0 }
             };
             let (engine, mut out, _dir) = start(None, 48_000, sample);
