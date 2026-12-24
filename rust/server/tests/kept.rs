@@ -44,6 +44,8 @@ struct Behaviour {
     cut: Option<usize>,
     /// Sends so many bytes of the next answer and then nothing more.
     stall: Option<usize>,
+    /// Says every file is this large.
+    claims: Option<u64>,
     /// Refuses the next requests with these, then all with `always`.
     refuse: VecDeque<u16>,
     always: Option<u16>,
@@ -102,14 +104,14 @@ async fn answer(mut stream: TcpStream, does: &Mutex<Behaviour>) -> std::io::Resu
     let file = id.unwrap_or_else(|| url.path().trim_start_matches('/').to_string());
     let (range, if_range) = (of("range"), of("if-range"));
 
-    let (reply, body, cut, stall, slow) = {
+    let (reply, body, cut, stall, slow, claims) = {
         let mut d = does.lock().unwrap();
         d.asked.push(Asked { file: file.clone(), range: range.clone(), if_range: if_range.clone() });
         d.most = d.most.max(d.now);
         let refused = d.refuse.pop_front().or(d.always);
         match (refused, d.files.get(&file).cloned()) {
-            (Some(status), _) => (format!("{status} No\r\nRetry-After: 1"), Vec::new(), None, None, false),
-            (None, None) => ("404 Not Found".to_string(), Vec::new(), None, None, false),
+            (Some(status), _) => (format!("{status} No\r\nRetry-After: 1"), Vec::new(), None, None, false, None),
+            (None, None) => ("404 Not Found".to_string(), Vec::new(), None, None, false, None),
             (None, Some((bytes, etag))) => {
                 let from = range.and_then(|r| r.strip_prefix("bytes=")?.split('-').next()?.parse::<usize>().ok());
                 let fits = if_range.is_none_or(|e| e == etag) || d.careless;
@@ -121,12 +123,13 @@ async fn answer(mut stream: TcpStream, does: &Mutex<Behaviour>) -> std::io::Resu
                     }
                     None => (format!("200 OK{tag}"), bytes),
                 };
-                (reply, body, d.cut.take(), d.stall.take(), d.slow)
+                (reply, body, d.cut.take(), d.stall.take(), d.slow, d.claims)
             }
         }
     };
     let length = body.len();
-    let head = format!("HTTP/1.1 {reply}\r\nContent-Type: audio/flac\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+    let said = claims.unwrap_or(length as u64);
+    let head = format!("HTTP/1.1 {reply}\r\nContent-Type: audio/flac\r\nContent-Length: {said}\r\nConnection: close\r\n\r\n");
     stream.write_all(head.as_bytes()).await?;
     if slow {
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -487,7 +490,8 @@ async fn it_goes_on_after_a_restart() {
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
     let half = k.status().await;
-    assert_eq!((&half["lists"][0]["kept"], &half["bytes"]), (&json!(0), &json!(0)), "half a file does not count");
+    assert_eq!(half["lists"][0]["kept"], 0, "half a file is no copy");
+    assert!(half["bytes"].as_u64().unwrap() >= 30_000, "but takes up room: {half}");
     kept::start(k.state.clone());
     k.until_kept(1).await;
     assert!(k.only() == sound(1, LEN));
@@ -497,8 +501,9 @@ async fn it_goes_on_after_a_restart() {
 #[tokio::test]
 async fn at_the_limit_nothing_is_fetched_and_nothing_removed() {
     let k = cloud(2).await;
-    // the second song would be 11 GB
-    k.sql("UPDATE songs SET file_size = 11811160064 WHERE id = 2").await;
+    // smaller than those to choose from, so that no large files are needed
+    std::fs::write(k.dir.path().join("kept.json"), r#"{"limit_gb": 1}"#).unwrap();
+    k.sql("UPDATE songs SET file_size = 1500000000 WHERE id = 2").await;
     k.keep().await;
     k.until("one kept, then the limit", |s| s["stopped"] == "limit" && s["lists"][0]["kept"] == 1).await;
     assert_eq!((k.server.asked().len(), k.names().len()), (1, 1));
@@ -511,6 +516,58 @@ async fn at_the_limit_nothing_is_fetched_and_nothing_removed() {
     let set = k.ask("PUT", "/api/kept/limit", json!({"gb": 5})).await;
     assert_eq!(set.json()["data"]["limit"], json!(5u64 * 1024 * 1024 * 1024));
     assert_eq!(k.names().len(), 1);
+}
+
+/// What broke off and waits takes up room too; its own song can still go on.
+#[tokio::test]
+async fn parts_that_wait_count_toward_the_limit() {
+    let k = cloud(2).await;
+    std::fs::write(k.dir.path().join("kept.json"), r#"{"limit_gb": 1}"#).unwrap();
+    std::fs::create_dir(k.folder()).unwrap();
+    let size = 1024 * 1024 * 1024 - 30_000;
+    std::fs::File::create(k.folder().join("song-2.part")).unwrap().set_len(size).unwrap();
+    assert_eq!(k.status().await["bytes"], json!(size));
+    k.server.set(|d| d.always = Some(500));
+    k.keep().await;
+    k.until_stopped("unreachable").await;
+    assert_eq!(k.server.asked()[0].file, "2.flac", "there is no room for the first song beside that part");
+    k.server.set(|d| d.always = None);
+    k.until_kept(2).await;
+    assert_eq!(k.status().await["bytes"], json!(2 * LEN));
+}
+
+#[tokio::test]
+async fn parts_no_kept_list_needs_are_removed() {
+    let k = cloud(2).await;
+    k.sql("DELETE FROM playlist_songs WHERE song_id = 2").await;
+    std::fs::create_dir(k.folder()).unwrap();
+    for name in ["song-2.part", "song-2.etag", "song-77.part"] {
+        std::fs::write(k.folder().join(name), "half").unwrap();
+    }
+    k.keep().await;
+    k.until_kept(1).await;
+    assert!(k.only() == sound(1, LEN));
+}
+
+#[tokio::test]
+async fn a_song_larger_than_any_is_refused_even_without_a_limit() {
+    let k = cloud(2).await;
+    let set = k.ask("PUT", "/api/kept/limit", json!({"gb": null})).await;
+    assert_eq!(set.status, StatusCode::OK);
+    // the library does not know the first one's size, and knows that the second one's is too large
+    k.sql("UPDATE songs SET file_size = NULL WHERE id = 1; UPDATE songs SET file_size = 5000000000 WHERE id = 2").await;
+    k.server.set(|d| d.claims = Some(5_000_000_000));
+    k.keep().await;
+    for _ in 0..200 {
+        if !k.server.asked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let asked = k.server.asked();
+    assert!(asked.len() == 1 && asked[0].file == "1.flac", "{asked:?}");
+    assert_eq!(k.names(), Vec::<String>::new());
 }
 
 // ── Which copy plays ─────────────────────────────────────────────────

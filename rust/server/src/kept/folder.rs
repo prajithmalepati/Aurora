@@ -96,6 +96,12 @@ impl Folder {
         Ok(names)
     }
 
+    /// The bytes of all copies and parts that lie there, but for the files named in `but`.
+    pub fn bytes(&self, but: &[String]) -> Result<u64> {
+        let names = self.names()?.into_iter().filter(|name| !but.contains(name));
+        Ok(names.filter_map(|name| self.find(&name)).map(|(_, facts)| facts.len()).sum())
+    }
+
     /// Where a file of the folder is, when it is there as a plain file.
     pub fn find(&self, name: &str) -> Option<(PathBuf, Metadata)> {
         if !is_ours(name) || !self.is_there().unwrap_or(false) {
@@ -267,6 +273,17 @@ mod tests {
         let folder = Folder::new(data.path());
         assert!(folder.remove(COPY).is_err() && folder.names().is_err() && folder.make().is_err());
         assert!(file.exists());
+    }
+
+    #[test]
+    fn its_size_is_that_of_copies_and_parts_and_of_nothing_else() {
+        let (data, folder) = folder();
+        assert_eq!(folder.bytes(&[]).unwrap(), 0);
+        for (name, len) in [(COPY, 5), ("song-8.part", 7), ("my song.flac", 11)] {
+            fs::write(data.path().join("kept").join(name), vec![0; len]).unwrap();
+        }
+        assert_eq!(folder.bytes(&[]).unwrap(), 12);
+        assert_eq!(folder.bytes(&["song-8.part".into()]).unwrap(), 5);
     }
 
     #[test]

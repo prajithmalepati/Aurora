@@ -26,7 +26,7 @@ use tokio::time::Instant;
 
 use crate::AppState;
 use crate::routes::servers::{Remote, client_for};
-use fetch::{Fault, fetch};
+use fetch::{Fault, fetch, largest};
 use folder::{Folder, note_of, part_of};
 
 const AT_ONCE: usize = 2;
@@ -37,7 +37,7 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// The first pause after a server failed; each further one is twice as long.
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
-/// For a file the server does not have, or has another one of.
+/// For a file the server does not have, has another one of, or that is too large.
 const FILE_PAUSE: Duration = Duration::from_secs(6 * 3600);
 const DISK_PAUSE: Duration = Duration::from_secs(600);
 
@@ -174,11 +174,9 @@ pub async fn status(state: &AppState, db_path: &Path) -> anyhow::Result<Status> 
     if !keeper.live().looked {
         keeper.look().await?;
     }
-    let (whole, gone, bytes) = {
-        let conn = state.conn.lock().await;
-        let (whole, gone) = kept::state(&conn)?;
-        (whole, gone, kept::bytes(&conn)?)
-    };
+    let (whole, gone) = kept::state(&*state.conn.lock().await)?;
+    // a folder that cannot be read is told of by `stopped`
+    let bytes = keeper.folder.bytes(&[]).unwrap_or(0);
     let live = keeper.live();
     let lists = live.lists.iter().map(|(list, songs)| {
         let kept = songs.iter().filter(|id| whole.contains(id)).count();
@@ -265,8 +263,8 @@ struct Job {
 struct Going {
     task: AbortHandle,
     stamp: String,
-    /// Its share of the limit, less what the older copy gives back.
-    takes: u64,
+    /// Its share of the limit, less what the older copy gives back. Not known before the server has said it.
+    takes: Option<u64>,
 }
 
 /// A server that failed.
@@ -409,7 +407,7 @@ impl Work {
     async fn fill(&mut self, jobs: &mut Vec<Job>) {
         while self.going.len() < AT_ONCE && !self.no_room && self.disk.is_none_or(|(_, until)| until <= Instant::now()) {
             self.disk = None;
-            let Some(at) = jobs.iter().position(|j| self.may_start(j)) else { return };
+            let Some((at, room)) = self.next(jobs) else { return };
             let server_id = jobs[at].song.server_id;
             let remote = match self.remotes.get(&server_id) {
                 Some(remote) => remote.clone(),
@@ -421,13 +419,12 @@ impl Work {
                     }
                 },
             };
-            let Some(room) = self.room(jobs[at].old).await else { return };
-            if room.is_some_and(|room| jobs[at].song.size.unwrap_or(1) > room) {
-                self.no_room = true;
-                return;
+            if jobs[at].song.size.is_some_and(|size| size > largest(&remote)) {
+                self.leave_for_now(&jobs[at].song);
+                continue;
             }
             let Job { song, old } = jobs.remove(at);
-            let takes = song.size.unwrap_or(0).saturating_sub(old);
+            let takes = song.size.map(|size| size.saturating_sub(old));
             let (id, stamp) = (song.id, song.stamp.clone());
             let keeper = self.keeper.clone();
             let task = self.running.spawn(async move {
@@ -439,12 +436,48 @@ impl Work {
         }
     }
 
-    /// How large the next song may be, its older copy counted out; the inner `None` is no limit.
-    async fn room(&self, old: u64) -> Option<Option<u64>> {
-        let Some(limit) = limit(&self.keeper.db_path) else { return Some(None) };
-        let used = kept::bytes(&*self.state.conn.lock().await).ok()?;
-        let taken = used.saturating_sub(old) + self.going.values().map(|g| g.takes).sum::<u64>();
-        Some(Some(limit.saturating_sub(taken)))
+    /// The next song that may start, and how large it may be. When there is no room for it, one of which a part is
+    /// there already may still fit, as that part takes up room as it is.
+    fn next(&mut self, jobs: &[Job]) -> Option<(usize, Option<u64>)> {
+        let Some(limit) = limit(&self.keeper.db_path) else {
+            return jobs.iter().position(|j| self.may_start(j)).map(|at| (at, None));
+        };
+        let mut full = false;
+        for (at, job) in jobs.iter().enumerate().filter(|(_, j)| self.may_start(j)) {
+            if full && self.keeper.folder.find(&part_of(job.song.id)).is_none() {
+                continue;
+            }
+            let room = match self.room(limit, job) {
+                Ok(room) => room,
+                Err(_) => {
+                    self.disk = Some((Stop::Folder, Instant::now() + DISK_PAUSE));
+                    return None;
+                }
+            };
+            if job.song.size.unwrap_or(1) <= room {
+                return Some((at, Some(room)));
+            }
+            full = true;
+        }
+        self.no_room = full;
+        None
+    }
+
+    /// What the limit leaves for `job`: everything in the folder counts but its own part and older copy. A song on its
+    /// way counts whole, or with what is there of it when that is more or its size is not known.
+    fn room(&self, limit: u64, job: &Job) -> std::io::Result<u64> {
+        let mut but = vec![part_of(job.song.id), note_of(job.song.id)];
+        but.extend(self.going.keys().map(|id| part_of(*id)));
+        let folder = &self.keeper.folder;
+        let lies = folder.bytes(&but)?.saturating_sub(job.old);
+        let there = |id: &i64| folder.find(&part_of(*id)).map_or(0, |(_, facts)| facts.len());
+        let coming: u64 = self.going.iter().map(|(id, g)| g.takes.unwrap_or(0).max(there(id))).sum();
+        Ok(limit.saturating_sub(lies).saturating_sub(coming))
+    }
+
+    /// Asks for this version of a file no more for some hours.
+    fn leave_for_now(&mut self, song: &Song) {
+        self.files.insert((song.id, song.stamp.clone()), Instant::now() + FILE_PAUSE);
     }
 
     async fn ended(
@@ -464,6 +497,8 @@ impl Work {
             return;
         }
         self.going.remove(&song.id);
+        // what it took, or did not take after all, may leave room for another
+        self.no_room = false;
         jobs.retain(|j| j.song.id != song.id);
         let fault = match got {
             Ok(size) => match self.take_in(&song, size).await {
@@ -484,9 +519,7 @@ impl Work {
                 let stop = if full { Stop::DiskFull } else { Stop::Folder };
                 self.disk = Some((stop, Instant::now() + DISK_PAUSE));
             }
-            Fault::Changed | Fault::Remote(Error::NotFound) => {
-                self.files.insert((song.id, song.stamp.clone()), Instant::now() + FILE_PAUSE);
-            }
+            Fault::Changed | Fault::TooLarge | Fault::Remote(Error::NotFound) => self.leave_for_now(&song),
             Fault::Remote(Error::Auth(_)) => {
                 self.servers.insert(song.server_id, Pause { until: None, times: 0 });
             }

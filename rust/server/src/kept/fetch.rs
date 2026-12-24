@@ -27,6 +27,8 @@ pub enum Fault {
     Remote(Error),
     /// The file is not of the size the library knows: another one than at the last look.
     Changed,
+    /// Larger than any song Aurora takes from a server.
+    TooLarge,
     /// It would go over the limit.
     NoRoom,
     Disk(io::Error),
@@ -41,6 +43,14 @@ impl From<Error> for Fault {
 impl From<io::Error> for Fault {
     fn from(e: io::Error) -> Self {
         Fault::Disk(e)
+    }
+}
+
+/// The largest song taken from a server, whether it is played or kept.
+pub fn largest(remote: &Remote) -> u64 {
+    match remote {
+        Remote::Storage(s) => s.client.limits().stream_bytes,
+        Remote::Music(client) => client.limits().stream_bytes,
     }
 }
 
@@ -140,6 +150,9 @@ async fn into_part(
         (Some(size), _) | (None, Some(size)) if size > 0 => size,
         _ => return Err(Error::Unreachable("it does not say how large the file is").into()),
     };
+    if size > largest(remote) {
+        return Err(Fault::TooLarge);
+    }
     if room.is_some_and(|room| size > room) {
         return Err(Fault::NoRoom);
     }

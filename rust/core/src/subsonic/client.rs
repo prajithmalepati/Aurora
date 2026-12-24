@@ -409,11 +409,15 @@ impl Client {
     /// reads the body and stops at `limits.stream_bytes`.
     pub async fn stream(&self, song_id: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
         let resp = self.ask_audio(song_id, range, None).await?;
-        self.check_audio(resp).await
+        let resp = self.check_audio(resp).await?;
+        if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
+            return Err(Error::NotSubsonic("the answer is too large"));
+        }
+        Ok(resp)
     }
 
-    /// Like [`Client::stream`], to copy the file: the answer may also be a 429 or 503 to wait for, and a range is
-    /// only given out while the file still has the ETag `if_range`.
+    /// Like [`Client::stream`], to copy the file: the answer may also be a 429 or 503 to wait for, or larger than
+    /// `limits.stream_bytes`, and a range is only given out while the file still has the ETag `if_range`.
     pub async fn file(&self, song_id: &str, range: Option<&str>, if_range: Option<&str>) -> Result<reqwest::Response, Error> {
         let resp = self.ask_audio(song_id, range, if_range).await?;
         if matches!(resp.status().as_u16(), 429 | 503) {
@@ -441,9 +445,6 @@ impl Client {
         if !matches!(status, 200 | 206) || !audio {
             self.read_envelope(resp).await?;
             return Err(Error::NotSubsonic("the answer is not audio"));
-        }
-        if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
-            return Err(Error::NotSubsonic("the answer is too large"));
         }
         Ok(resp)
     }

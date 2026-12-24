@@ -247,12 +247,6 @@ pub fn state(conn: &Connection) -> Result<(HashSet<i64>, HashSet<i64>)> {
     Ok((whole, gone))
 }
 
-/// Bytes of all copies.
-pub fn bytes(conn: &Connection) -> Result<u64> {
-    let n: i64 = conn.query_row("SELECT COALESCE(SUM(size), 0) FROM kept_files", [], |r| r.get(0))?;
-    Ok(n.max(0) as u64)
-}
-
 /// Record a copy that lies there whole, in place of an older one.
 pub fn set_copy(conn: &Connection, copy: &Copy) -> Result<()> {
     conn.execute(
@@ -315,7 +309,6 @@ mod tests {
         let made = Copy { song_id: 1, name: "n".into(), stamp: song.stamp, size: 10 };
         set_copy(&conn, &made).unwrap();
         assert_eq!(copy(&conn, 1).unwrap(), Some((made.clone(), true)));
-        assert_eq!(bytes(&conn).unwrap(), 10);
         conn.execute("UPDATE songs SET title = 'typed', genre = 'x' WHERE id = 1", []).unwrap();
         assert!(copy(&conn, 1).unwrap().unwrap().1, "words are not the file");
         conn.execute("UPDATE songs SET file_size = 11 WHERE id = 1", []).unwrap();
