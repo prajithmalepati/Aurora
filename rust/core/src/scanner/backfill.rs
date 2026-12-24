@@ -143,31 +143,6 @@ fn run_batch(
     Ok(Some((new_last, filled, unreadable, absent)))
 }
 
-/// Opus songs scanned before their R128 gain was read get it now. Only the
-/// head of each file is read. Returns how many songs got one.
-pub fn backfill_opus_gains(conn: &Connection) -> rusqlite::Result<usize> {
-    let rows: Vec<(i64, String)> = conn
-        .prepare(
-            "SELECT id, file_path FROM songs
-             WHERE lower(file_format) IN ('opus', 'ogg') AND file_path IS NOT NULL
-               AND replaygain_track_gain IS NULL AND replaygain_album_gain IS NULL",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut filled = 0;
-    for (id, path) in rows {
-        let (track, album) = super::opus_gains(std::path::Path::new(&path));
-        if track.is_none() && album.is_none() {
-            continue;
-        }
-        filled += conn.execute(
-            "UPDATE songs SET replaygain_track_gain = ?1, replaygain_album_gain = ?2 WHERE id = ?3",
-            rusqlite::params![track, album, id],
-        )?;
-    }
-    Ok(filled)
-}
-
 /// Run the backfill on a background thread with its own connection.
 /// Only SQLite's own locks are held, and only for the length of one batch.
 pub fn spawn_backfill(db_path: std::path::PathBuf) {
@@ -179,9 +154,6 @@ pub fn spawn_backfill(db_path: std::path::PathBuf) {
                 return;
             }
         };
-        if let Err(e) = backfill_opus_gains(&conn) {
-            eprintln!("Opus gain backfill: stopped: {e}");
-        }
         let pending: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM songs WHERE metadata_version = 0 AND file_path IS NOT NULL",
@@ -240,34 +212,6 @@ mod tests {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap()
-    }
-
-    #[test]
-    fn opus_songs_get_their_r128_gain_without_a_new_scan() {
-        if !crate::scanner::tests::ffmpeg_available() {
-            eprintln!("skipping: ffmpeg not on PATH");
-            return;
-        }
-        let conn = open_memory().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.opus");
-        let ok = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=0.2", "-c:a", "libopus"])
-            .args(["-metadata", "R128_TRACK_GAIN=-2560"])
-            .arg(&path)
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok);
-        let id = insert(&conn, path.to_str(), 1);
-        conn.execute("UPDATE songs SET file_format='opus' WHERE id=?1", [id]).unwrap();
-
-        assert_eq!(backfill_opus_gains(&conn).unwrap(), 1);
-        let gain: Option<f64> = conn
-            .query_row("SELECT replaygain_track_gain FROM songs WHERE id=?1", [id], |r| r.get(0))
-            .unwrap();
-        assert_eq!(gain, Some(-5.0));
-        assert_eq!(backfill_opus_gains(&conn).unwrap(), 0);
     }
 
     #[test]

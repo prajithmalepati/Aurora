@@ -56,16 +56,18 @@ pub struct Measured {
     /// The waveform of an Opus file, from the same decode: a song scanned before
     /// Opus could be decoded has none stored.
     pub peaks: Option<Vec<f32>>,
+    /// The track and album gain of an Opus file, which were not read before either.
+    pub gains: (Option<f64>, Option<f64>),
 }
 
-/// [`extract_levels`], and for Opus the peaks as well.
+/// [`extract_levels`], and for Opus the peaks and gains as well.
 pub fn measure(path: &Path) -> Option<Measured> {
     // The parsers can panic on malformed headers (e.g. a sample rate of 0).
     std::panic::catch_unwind(|| {
         if aurora_opus::is_opus(path) {
             return measure_opus(path, &LIMITS);
         }
-        extract_within(path, &LIMITS).map(|levels| Measured { levels, peaks: None })
+        extract_within(path, &LIMITS).map(|levels| Measured { levels, peaks: None, gains: (None, None) })
     })
     .ok()?
 }
@@ -134,7 +136,7 @@ fn measure_opus(path: &Path, limits: &Limits) -> Option<Measured> {
         }
     }
     let levels = finish(meter, limits)?;
-    Some(Measured { levels, peaks: peaks.finish(PEAK_BINS) })
+    Some(Measured { levels, peaks: peaks.finish(PEAK_BINS), gains: super::opus_gains(path) })
 }
 
 fn finish(meter: Meter, limits: &Limits) -> Option<Vec<u8>> {

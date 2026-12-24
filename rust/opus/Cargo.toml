@@ -6,8 +6,8 @@ edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
-# symphonia reads the container and has no Opus decoder. Rust, so a damaged file
-# cannot take the process down the way a fault in a C library would.
+# symphonia reads the container and has no Opus decoder. This one is in Rust and
+# needs no C compiler; `unsafe` is only in its SIMD parts.
 opus-pure = "0.2.6"
 thiserror = "2"
 

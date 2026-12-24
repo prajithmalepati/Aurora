@@ -2,7 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::is_opus;
-use aurora_core::scanner::levels::{measure, HZ};
+use aurora_core::scanner::levels::{measure, Measured, HZ};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -601,8 +601,8 @@ pub async fn song_levels(
     let dir = aurora_core::paths::DATA_DIR.join("cache").join("levels");
     let cache = dir.join(format!("{song_id}-{}.bin", source_key(&metadata)));
     let key = (path.clone(), source_key(&metadata));
-    let gives_up = state.clone();
-    match cached_or_extract(path, cache, key, move |peaks| store_peaks(&gives_up, song_id, &peaks)).await {
+    let library = state.clone();
+    match cached_or_extract(path, cache, key, move |found| store_missing(&library, song_id, found)).await {
         Some(levels) => envelope::ok(
             serde_json::json!({
                 "hz": HZ,
@@ -666,25 +666,31 @@ fn failed() -> MutexGuard<'static, Failed> {
     FAILED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Keep the waveform an Opus song did not have yet. A failed write only costs
-/// the waveform until the levels are made again.
-fn store_peaks(state: &AppState, song_id: i64, peaks: &[f32]) {
-    let Ok(stored) = serde_json::to_string(peaks) else {
+/// Keep the waveform and the gains an Opus song did not have yet. A failed write
+/// only costs them until the levels are made again.
+fn store_missing(state: &AppState, song_id: i64, found: &Measured) {
+    let Some(peaks) = found.peaks.as_ref().and_then(|p| serde_json::to_string(p).ok()) else {
         return;
     };
-    let _ = state.conn.blocking_lock().execute(
+    let conn = state.conn.blocking_lock();
+    let _ = conn.execute(
         "UPDATE songs SET waveform_peaks = ?1 WHERE id = ?2 AND waveform_peaks IS NULL",
-        aurora_core::rusqlite::params![stored, song_id],
+        aurora_core::rusqlite::params![peaks, song_id],
+    );
+    let _ = conn.execute(
+        "UPDATE songs SET replaygain_track_gain = ?1, replaygain_album_gain = ?2 \
+         WHERE id = ?3 AND replaygain_track_gain IS NULL AND replaygain_album_gain IS NULL",
+        aurora_core::rusqlite::params![found.gains.0, found.gains.1, song_id],
     );
 }
 
 /// The cached levels, else decode the file and cache the result. `store` gets
-/// the peaks, when the same decode made them.
+/// what that decode found.
 async fn cached_or_extract(
     path: PathBuf,
     cache: PathBuf,
     key: FileKey,
-    store: impl FnOnce(Vec<f32>) + Send + 'static,
+    store: impl FnOnce(&Measured) + Send + 'static,
 ) -> Option<Vec<u8>> {
     if let Some(levels) = tokio::fs::read(&cache).await.ok().filter(|b| is_levels(b)) {
         return Some(levels);
@@ -706,9 +712,7 @@ async fn cached_or_extract(
             }
             return None;
         };
-        if let Some(peaks) = measured.peaks {
-            store(peaks);
-        }
+        store(&measured);
         // A failed write only costs a recompute next time.
         if write_atomic(&cache, &measured.levels).is_ok()
             && let Some(dir) = cache.parent()

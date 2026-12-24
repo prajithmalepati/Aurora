@@ -1,5 +1,5 @@
 //! An Opus song already in the library gets its levels when asked for, and its
-//! peaks with them.
+//! peaks and gain with them.
 //! Needs ffmpeg.
 
 use axum::body::Body;
@@ -20,13 +20,14 @@ async fn get(app: &axum::Router, uri: &str) -> Value {
 }
 
 #[tokio::test]
-async fn peaks_and_levels_of_an_opus_song_from_before() {
+async fn peaks_levels_and_gain_of_an_opus_song_from_before() {
     let dir = tempfile::tempdir().unwrap();
     // SAFETY: the only test in this binary, before anything reads the variable.
     unsafe { std::env::set_var("AURORA_DATA_DIR", dir.path()) };
     let song = dir.path().join("a.opus");
     let done = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus"])
+        .args(["-metadata", "R128_TRACK_GAIN=-2560"])
         .arg(&song)
         .status()
         .unwrap();
@@ -57,11 +58,12 @@ async fn peaks_and_levels_of_an_opus_song_from_before() {
     assert_eq!(body["data"]["frames"], 25);
     let body = get(&app, "/api/songs/1").await;
     assert_eq!(body["data"]["waveform_peaks"].as_array().map(Vec::len), Some(1000));
-    let stored: Option<String> = state
+    let (peaks, gain): (Option<String>, Option<f64>) = state
         .conn
         .lock()
         .await
-        .query_row("SELECT waveform_peaks FROM songs WHERE id=1", [], |r| r.get(0))
+        .query_row("SELECT waveform_peaks, replaygain_track_gain FROM songs WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
-    assert!(stored.is_some());
+    assert!(peaks.is_some());
+    assert_eq!(gain, Some(-5.0));
 }
