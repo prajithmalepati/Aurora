@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use aurora_core::db::servers::{self, FileSong, Unread};
+use aurora_core::db::servers::{self, Cover, FileSong, Unread};
 use aurora_core::rusqlite::Connection;
-use aurora_core::scanner::remote::{Art, FileTags, keep_art, read_tags};
+use aurora_core::scanner::remote::{Art, FileTags, keep_art};
 use aurora_core::subsonic::Error;
 use aurora_core::webdav::names::{cover_rank, from_path};
-use aurora_core::webdav::reader::Pieces;
+use aurora_core::webdav::reader::{Pieces, large_picture, look};
 use aurora_core::webdav::walk::Walk;
 use aurora_core::webdav::{Client, Got, refusal};
 use tokio::sync::Mutex;
@@ -270,14 +270,23 @@ async fn piece(from: &Storage, path: &str, first: u64, last: u64) -> Result<Vec<
     }
 }
 
-type Read = (Option<FileTags>, Option<Art>);
+#[derive(Default)]
+struct Read {
+    tags: Option<FileTags>,
+    art: Option<Art>,
+    /// A large picture was fetched and could not be kept.
+    lost: bool,
+}
+
+/// The folders and albums that have a cover, or are being given one.
+type Claimed = Arc<StdMutex<HashSet<(String, Option<String>)>>>;
 
 /// What one file says about itself; nothing when it cannot be read as audio.
-async fn file_tags(from: Storage, song: Unread, stop: Arc<AtomicBool>) -> (i64, Result<Read, Error>) {
+async fn file_tags(from: Storage, song: Unread, claimed: Claimed, stop: Arc<AtomicBool>) -> (i64, Result<Read, Error>) {
     let id = song.id;
     let size = song.size.and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0);
     let (Some(size), Some(named)) = (size, from_path(&song.path)) else {
-        return (id, Ok((None, None)));
+        return (id, Ok(Read::default()));
     };
     let handle = tokio::runtime::Handle::current();
     let read = tokio::task::spawn_blocking(move || {
@@ -287,16 +296,44 @@ async fn file_tags(from: Storage, song: Unread, stop: Arc<AtomicBool>) -> (i64, 
             }
             handle.block_on(piece(&from, &song.path, first, last))
         });
-        let mut tags = read_tags(&mut pieces, &named.format);
+        let mut looked = look(&mut pieces, &named.format);
         if let Some(e) = pieces.failed.take() {
             return Err(e);
         }
-        let art = tags.as_mut().and_then(|t| t.art.take()).and_then(|bytes| keep_art(&bytes));
-        Ok((tags, art))
+        let small = looked.tags.as_mut().and_then(|t| t.art.take());
+        let mut art = small.and_then(|bytes| keep_art(&bytes));
+        let album = looked.tags.as_ref().and_then(|t| t.album.clone()).or(named.album);
+        let cover_of = (folder_of(&song.path).to_string(), album);
+        // a picture that did not fit is fetched once for its folder and album
+        let first = (art.is_some() || looked.picture_left)
+            && claimed.lock().unwrap_or_else(|e| e.into_inner()).insert(cover_of);
+        let mut lost = false;
+        if looked.picture_left && first {
+            art = large_picture(&mut pieces, &named.format).and_then(|bytes| keep_art(&bytes));
+            if let Some(e) = pieces.failed.take() {
+                return Err(e);
+            }
+            lost = art.is_none();
+        }
+        Ok(Read { tags: looked.tags, art, lost })
     })
     .await;
     // a file the reader trips over is read as one without tags
-    (id, read.unwrap_or(Ok((None, None))))
+    (id, read.unwrap_or_else(|_| Ok(Read::default())))
+}
+
+/// Give the songs without a cover the one a song of their folder and album has.
+async fn share_covers(db: &Mutex<Connection>, server_id: i64) -> Result<(), Failure> {
+    let conn = db.lock().await;
+    let all = stored(servers::covers(&conn, server_id))?;
+    let key = |c: &Cover| (folder_of(&c.path).to_string(), c.album.clone());
+    let with: HashMap<_, i64> = all.iter().filter(|c| c.has_art).map(|c| (key(c), c.id)).collect();
+    for bare in all.iter().filter(|c| !c.has_art) {
+        if let Some(from) = with.get(&key(bare)) {
+            stored(servers::copy_art(&conn, *from, bare.id))?;
+        }
+    }
+    Ok(())
 }
 
 /// Read the tags still to be read, two files at a time.
@@ -306,6 +343,11 @@ async fn tags(
     mut progress: impl FnMut(usize, usize) + Send,
 ) -> Result<(), Failure> {
     let todo = stored(servers::unread(&*db.lock().await, from.key.1))?;
+    let have = stored(servers::covers(&*db.lock().await, from.key.1))?;
+    let have = have.into_iter().filter(|c| c.has_art || c.lost);
+    let claimed: Claimed = Arc::new(StdMutex::new(
+        have.map(|c| (folder_of(&c.path).to_string(), c.album)).collect(),
+    ));
     let (of, mut read, mut failures) = (todo.len(), 0, 0);
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
     let mut todo = todo.into_iter();
@@ -313,17 +355,20 @@ async fn tags(
     loop {
         while running.len() < TAGS_AT_ONCE {
             let Some(song) = todo.next() else { break };
-            running.spawn(file_tags(from.clone(), song, stop.0.clone()));
+            running.spawn(file_tags(from.clone(), song, claimed.clone(), stop.0.clone()));
         }
-        let Some(done) = running.join_next().await else { return Ok(()) };
+        let Some(done) = running.join_next().await else { break };
         let (id, result) = done.map_err(|_| Failure::Storage)?;
         match result {
-            Ok((tags, art)) => {
+            Ok(got) => {
                 failures = 0;
                 let conn = db.lock().await;
-                stored(servers::set_tags(&conn, id, tags.as_ref()))?;
-                if let Some(art) = art {
+                stored(servers::set_tags(&conn, id, got.tags.as_ref()))?;
+                if let Some(art) = got.art {
                     stored(servers::set_art(&conn, id, &art))?;
+                }
+                if got.lost {
+                    stored(servers::lose_cover(&conn, id))?;
                 }
             }
             // the storage as a whole: go on from here next time
@@ -339,6 +384,7 @@ async fn tags(
         read += 1;
         progress(read, of);
     }
+    share_covers(db, from.key.1).await
 }
 
 #[cfg(test)]

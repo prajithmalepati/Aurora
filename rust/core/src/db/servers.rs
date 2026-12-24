@@ -315,6 +315,47 @@ pub fn set_art(conn: &Connection, song_id: i64, art: &Art) -> Result<()> {
     Ok(())
 }
 
+/// What a file of cloud storage has for a cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    pub id: i64,
+    pub path: String,
+    pub album: Option<String>,
+    pub has_art: bool,
+    /// Its large picture was fetched and could not be kept.
+    pub lost: bool,
+}
+
+pub fn covers(conn: &Connection, server_id: i64) -> Result<Vec<Cover>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, external_id, album, album_art_path IS NOT NULL, metadata_version = 2 FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL ORDER BY id",
+    )?;
+    let rows = stmt.query_map([source_of(server_id)], |r| {
+        Ok(Cover { id: r.get(0)?, path: r.get(1)?, album: r.get(2)?, has_art: r.get(3)?, lost: r.get(4)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Give song `to` the cover song `from` has.
+pub fn copy_art(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE songs SET (album_art_path, dominant_color, dominant_color_2, bleed_thumb, bleed_region_x, \
+         bleed_region_y, bleed_region_w, bleed_region_h) = (SELECT album_art_path, dominant_color, \
+         dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y, bleed_region_w, bleed_region_h \
+         FROM songs WHERE id = ?1) WHERE id = ?2",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
+/// Record that the large picture of a file could not be kept, so that it is not
+/// fetched again for its folder.
+pub fn lose_cover(conn: &Connection, song_id: i64) -> Result<()> {
+    conn.execute("UPDATE songs SET metadata_version = 2 WHERE id = ?1", [song_id])?;
+    Ok(())
+}
+
 /// Keep what a file said, over what its path said, and count it as read. `None`
 /// for a file that cannot be read: it keeps its names until it changes.
 pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Result<()> {

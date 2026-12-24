@@ -52,10 +52,10 @@ fn m4a_format<R: Read + Seek>(reader: &mut R) -> Option<String> {
     Some(if alac { "m4a_alac" } else { "m4a_aac" }.to_string())
 }
 
-/// `ext` is the file's ending, lower case. `None` when it cannot be read as audio.
-pub fn read_tags<R: Read + Seek>(reader: &mut R, ext: &str) -> Option<FileTags> {
-    // a huge picture must not cost the words
-    let tagged = probe(reader, ext, true).or_else(|| probe(reader, ext, false))?;
+/// `ext` is the file's ending, lower case; `cover` asks for the picture inside.
+/// `None` when it cannot be read as audio.
+pub fn read_tags<R: Read + Seek>(reader: &mut R, ext: &str, cover: bool) -> Option<FileTags> {
+    let tagged = probe(reader, ext, cover)?;
     let properties = tagged.properties();
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let some = |s: std::borrow::Cow<'_, str>| {
