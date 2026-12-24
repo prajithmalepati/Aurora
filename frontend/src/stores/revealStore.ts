@@ -1,11 +1,10 @@
 /* "Show in list": goes to the list the playing song plays from, and says which row that list is to show. */
 import { create } from "zustand"
 import { useMenu } from "@/components/menu/store"
-import { listOf, type ListPlace } from "@/lib/playPlace"
+import type { ListPlace } from "@/lib/playPlace"
 import { stage } from "@/night/appStage"
+import { listOfPlaying } from "@/stores/playingList"
 import { usePlayerStore } from "@/stores/playerStore"
-import { usePlaylistStore } from "@/stores/playlistStore"
-import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 
 interface Reveal {
@@ -22,15 +21,6 @@ let asked = 0
 
 export function clearReveal(n: number): void {
   if (useReveal.getState().reveal?.n === n) useReveal.setState({ reveal: null })
-}
-
-export function listOfPlaying(): ListPlace | null {
-  const { currentSong, queueFrom, queuePlaylistId } = usePlayerStore.getState()
-  if (!currentSong) return null
-  return listOf(currentSong, queueFrom, queuePlaylistId, {
-    playlist: (id) => usePlaylistStore.getState().playlists.some((p) => p.id === id),
-    smart: (id) => useSmartPlaylistStore.getState().smartPlaylists.some((p) => p.id === id),
-  })
 }
 
 type View = ReturnType<typeof useSongStore.getState>["view"]
