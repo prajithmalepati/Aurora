@@ -24,7 +24,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn from_folder(&self) -> bool {
+    fn has_folders(&self) -> bool {
         self.art.as_deref().is_some_and(|a| a.starts_with(MARK)) && self.color.is_some() && self.thumb
     }
 
@@ -94,7 +94,7 @@ fn a_song_without_a_picture_takes_the_one_in_its_folder() {
     let result = lib.scan();
     assert_eq!((result.new_songs, result.pictures), (3, 2));
     let one = lib.shown("one");
-    assert!(one.from_folder(), "{one:?}");
+    assert!(one.has_folders(), "{one:?}");
     assert_eq!(one, lib.shown("two"));
     assert_eq!(fs::read(kept_file(&one)).unwrap(), fs::read(picture).unwrap());
     assert!(kept_file(&one).extension().unwrap() == "png", "the ending follows what it is");
@@ -113,7 +113,7 @@ fn cover_goes_before_folder_and_front_and_a_broken_one_is_passed_by() {
     lib.picture("A/back.png", BLUE, 100);
     lib.scan();
     let one = lib.shown("one");
-    assert!(one.from_folder());
+    assert!(one.has_folders());
     assert_eq!(fs::read(kept_file(&one)).unwrap(), fs::read(folder).unwrap());
     assert_eq!(lib.look().songs, 0, "and it stays");
 }
@@ -124,10 +124,10 @@ fn a_disc_takes_the_picture_above_it_and_other_folders_do_not() {
     lib.picture("Album/cover.png", RED, 100);
     lib.picture("Album/CD3/cover.png", BLUE, 100);
     lib.scan();
-    assert!(lib.shown("one").from_folder());
+    assert!(lib.shown("one").has_folders());
     assert_eq!(lib.shown("one"), lib.shown("two"));
     assert!(lib.shown("three").nothing());
-    assert!(lib.shown("four").from_folder());
+    assert!(lib.shown("four").has_folders());
     assert_ne!(lib.shown("four").art, lib.shown("one").art, "its own folder comes first");
 }
 
@@ -149,7 +149,7 @@ fn a_song_keeps_the_picture_it_has() {
     let cover = lib.picture("A/cover.png", RED, 100);
     lib.scan();
     assert_eq!(lib.shown("one"), Shown { art: Some("own.jpg".into()), color: Some("c".into()), thumb: false });
-    assert!(lib.shown("two").from_folder());
+    assert!(lib.shown("two").has_folders());
     fs::remove_file(cover).unwrap();
     lib.scan();
     assert_eq!(lib.shown("one").art.as_deref(), Some("own.jpg"));
@@ -186,7 +186,7 @@ fn songs_in_the_library_already_get_theirs_with_the_next_scan() {
     lib.picture("A/cover.png", RED, 100);
     let again = lib.scan();
     assert_eq!((again.skipped_exact, again.imported, again.pictures), (2, 0, 2));
-    assert!(lib.shown("one").from_folder());
+    assert!(lib.shown("one").has_folders());
     assert_eq!(lib.scan().pictures, 0);
 }
 
@@ -199,7 +199,7 @@ fn another_picture_is_taken_and_a_removed_one_goes() {
     lib.picture("A/cover.png", BLUE, 50);
     lib.scan();
     let blue = lib.shown("one");
-    assert!(blue.from_folder());
+    assert!(blue.has_folders());
     assert!(blue.art != red.art && blue.color != red.color);
 
     fs::write(&cover, b"half a pic").unwrap();
