@@ -83,6 +83,7 @@ function QueueCovers({ flat }: { flat: boolean }) {
         className="night-queued"
         hidden
         data-cover-at={at}
+        data-away={away}
         data-current={at === index || undefined}
         data-held={held?.from === at || undefined}
         aria-hidden={at === index || undefined}
@@ -98,13 +99,14 @@ function QueueCovers({ flat }: { flat: boolean }) {
           moveCover(e, at, away)
         }}
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
-        aria-label={`Play ${song.title} by ${displayArtist(song)}`}
+        aria-label={`Play ${song.title} by ${displayArtist(song)}${away === 1 ? ", up next" : ""}`}
       >
         {flat && <Cover song={song} large />}
         {at !== index && (
           <span className="night-caption">
-            <b>{song.title}</b>
-            {displayArtist(song)}
+            {away === 1 && "Up next"}
+            <b title={away === 1 ? song.title : undefined}>{song.title}</b>
+            {away !== 1 && displayArtist(song)}
           </span>
         )}
       </button>

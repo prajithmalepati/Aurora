@@ -456,7 +456,7 @@
 .night-queued[data-held] {
   cursor: grabbing;
 }
-.night-queued[data-held]:not([data-next]) > .night-caption {
+.night-queued[data-held]:not([data-away="1"]) > .night-caption {
   opacity: 0;
 }
 .night-caption {
@@ -485,6 +485,29 @@
 }
 .night-queued:focus-visible > .night-caption {
   opacity: 1;
+}
+/* what comes next always says so. Its two lines end above the current title, however wide that is: between the foot of
+   the next cover and the title there are 3.4 % of the window's width and 6 px */
+.night-queued[data-away="1"] > .night-caption {
+  top: calc(100% + 4px);
+  max-width: max(15vw, 110px);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  opacity: 1;
+  animation: words-in 0.3s;
+}
+.night-queued[data-away="1"] b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 18px;
+}
+/* beside it there is less room */
+.night-queued[data-away="2"] > .night-caption {
+  max-width: min(220px, 11vw);
 }
 .night-queued img,
 .night-queued > .night-sleeve {
