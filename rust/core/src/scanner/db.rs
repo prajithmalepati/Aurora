@@ -52,6 +52,8 @@ pub struct ScanResult {
     pub new_songs: usize,
     /// Songs found again at another path.
     pub moved: usize,
+    /// Songs whose cover from the folder is new, another or gone.
+    pub pictures: usize,
 }
 
 /// Scan error entry.
@@ -90,6 +92,8 @@ pub enum ScanProgress {
         new_songs: usize,
         #[serde(default)]
         moved: usize,
+        #[serde(default)]
+        pictures: usize,
         songs: Vec<serde_json::Value>,
         replaced_songs: Vec<serde_json::Value>,
     },
@@ -588,6 +592,14 @@ pub fn import_scanned_songs_opts(
 
     crate::db::waiting::settle_after_change(conn);
 
+    // Last, and never a reason for a scan to fail: the songs are in the library.
+    if total_files > 0 && !cancelled {
+        match super::folder_art::settle(conn, folder_path, cancel_token) {
+            Ok(looked) => result.pictures = looked.songs,
+            Err(e) => eprintln!("Scan: the pictures beside the songs were not taken: {e}"),
+        }
+    }
+
     // Send done event (after commit, matching Python order)
     if let Some(cb) = progress_cb {
         let errors_json: Vec<serde_json::Value> = result
@@ -608,6 +620,7 @@ pub fn import_scanned_songs_opts(
             playlists_created: result.playlists_created,
             new_songs: result.new_songs,
             moved: result.moved,
+            pictures: result.pictures,
             songs: result.songs.clone(),
             replaced_songs: result.replaced_songs.clone(),
         });

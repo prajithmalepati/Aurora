@@ -11,6 +11,7 @@ pub mod color_utils;
 mod crash_guard;
 pub use crash_guard::settle_last_exit;
 pub mod db;
+pub mod folder_art;
 pub mod folder_playlists;
 pub mod levels;
 pub mod missing;
