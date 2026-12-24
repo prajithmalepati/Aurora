@@ -155,7 +155,10 @@ Function ${UN}AuroraGuiInit
     System::Call 'gdiplus::GdiplusStartup(*p .r2, p r1, p 0)'
     System::Free $1
     System::Call 'gdiplus::GdipLoadImageFromFile(w "$PLUGINSDIR\scene.jpg", *p .r3)'
-    StrCpy $A_Scene $3
+    ; as a plain Windows bitmap, so that pages draw it, and their words on it, with GDI alone
+    System::Call 'gdiplus::GdipCreateHBITMAPFromBitmap(p r3, *p .r4, i 0xFF050609)'
+    System::Call 'gdiplus::GdipDisposeImage(p r3)'
+    StrCpy $A_Scene $4
   ${EndIf}
 FunctionEnd
 
@@ -197,7 +200,7 @@ Function ${UN}AuroraChrome
   ${EndIf}
 FunctionEnd
 
-; The top of a page: the picture with $A_Title (in $A_TitleFont) and $A_Sub on it.
+; The top of a page: the picture (1440x600) with $A_Title (in $A_TitleFont) and $A_Sub on it.
 Function ${UN}AuroraHeading
   ${If} $A_HighContrast = 1
     !insertmacro A_Control $A_Picture STATIC 0x50000000 0 "$A_Title" 40 48 640 76
@@ -213,11 +216,14 @@ Function ${UN}AuroraHeading
   System::Call 'gdi32::CreateCompatibleBitmap(p r1, i $R5, i $R6) p.r3'
   System::Call 'user32::ReleaseDC(p 0, p r1)'
   System::Call 'gdi32::SelectObject(p r2, p r3) p.r4'
-  System::Call 'gdiplus::GdipCreateFromHDC(p r2, *p .r5)'
-  ; high quality bilinear: bicubic overshoots in the near black of the floor and leaves white specks
-  System::Call 'gdiplus::GdipSetInterpolationMode(p r5, i 6)'
-  System::Call 'gdiplus::GdipDrawImageRectI(p r5, p $A_Scene, i 0, i 0, i $R5, i $R6)'
-  System::Call 'gdiplus::GdipDeleteGraphics(p r5)'
+  ; the 1440x600 picture, scaled down smoothly (HALFTONE, which wants the brush origin set)
+  System::Call 'gdi32::CreateCompatibleDC(p r2) p.r5'
+  System::Call 'gdi32::SelectObject(p r5, p $A_Scene) p.r8'
+  System::Call 'gdi32::SetStretchBltMode(p r2, i 4)'
+  System::Call 'gdi32::SetBrushOrgEx(p r2, i 0, i 0, p 0)'
+  System::Call 'gdi32::StretchBlt(p r2, i 0, i 0, i $R5, i $R6, p r5, i 0, i 0, i 1440, i 600, i 0x00CC0020)'
+  System::Call 'gdi32::SelectObject(p r5, p r8)'
+  System::Call 'gdi32::DeleteDC(p r5)'
   System::Call 'gdi32::SetBkMode(p r2, i 1)'
   !insertmacro A_Draw "$A_Title" $A_TitleFont ${A_TEXT_BGR} 40 48 640 76
   !insertmacro A_Draw "$A_Sub" $A_SubFont ${A_SOFT_BGR} 40 130 440 60
