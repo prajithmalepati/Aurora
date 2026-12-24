@@ -3,6 +3,7 @@ import type { Song } from "@/types"
 import { folderOf } from "../folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
+import { wording } from "../wording"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
 import { closeMenu, openMenu, useMenu } from "../store"
 import type { Music, Target } from "../types"
@@ -149,5 +150,21 @@ describe("opening", () => {
     props.onPointerDown(down)
     vi.advanceTimersByTime(LONG_PRESS_MS)
     expect(useMenu.getState().menu).toMatchObject({ x: 50, y: 50 })
+  })
+})
+
+describe("the question before deleting", () => {
+  const ask = (...songs: Partial<Song>[]) => wording({ kind: "delete-songs", songs: songs as Song[] }).text
+  const file = { file_path: "/m/a.flac", source: "local" }
+
+  it("says that a song whose file stays comes back", () => {
+    expect(ask(file)).toBe(
+      "The song leaves your library, playlists and tags. Its file stays on disk, so it comes back with the next look at its folder. This cannot be undone.",
+    )
+    expect(ask(file, file)).toContain("Songs whose files stay on disk come back with the next look at their folders.")
+  })
+
+  it("does not say so of a song without a file", () => {
+    expect(ask({ file_path: null, source: "addon:x" })).not.toContain("comes back")
   })
 })
