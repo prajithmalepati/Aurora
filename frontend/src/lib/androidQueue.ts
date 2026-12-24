@@ -106,6 +106,9 @@ function partOf(length: number, index: number, round: boolean): number[] {
 }
 
 export function planQueue(now: QueueSnapshot, options: PlanOptions): { items: NativeItem[]; index: number } {
+  const current = now.queue[now.queueIndex]
+  // better silent than another song in place of the chosen one
+  if (current && !soundPath(current)) return { items: [], index: 0 }
   const keys = keysOf(now.queue)
   const items: NativeItem[] = []
   let index = 0

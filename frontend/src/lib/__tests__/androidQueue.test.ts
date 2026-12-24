@@ -51,6 +51,11 @@ describe("planQueue", () => {
     expect(plan.index).toBe(1)
   })
 
+  it("sends nothing when the chosen song is such a one, rather than another", () => {
+    const q = [song(1), song(2, { file_path: "", source: "addon:x" })]
+    expect(planQueue(at(q, 1), plain)).toEqual({ items: [], index: 0 })
+  })
+
   it("takes a part of a long queue, and goes round its end under repeat all", () => {
     const q = Array.from({ length: 1000 }, (_, i) => song(i + 1))
     const straight = planQueue(at(q, 990), plain)
