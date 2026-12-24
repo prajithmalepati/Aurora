@@ -29,7 +29,7 @@ interface ViewHeaderProps {
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
-  search?: { value: string; onChange: (value: string) => void; placeholder: string }
+  search?: { value: string; onChange: (value: string) => void; placeholder: string; focus?: boolean }
   /** What stands above the list: the covers of its songs, or an album among others. */
   shelf?: ShelfOf | AlbumsOf
   /** The page's songs are not here yet: the ground it is going to have stays. */
@@ -72,6 +72,7 @@ function Controls({ onPlay, onShuffle, playLabel, shuffleLabel, disabled, action
           <Search className="h-4 w-4" aria-hidden="true" />
           <input
             type="search"
+            autoFocus={search.focus}
             placeholder={search.placeholder}
             value={search.value}
             onChange={(e) => search.onChange(e.target.value)}

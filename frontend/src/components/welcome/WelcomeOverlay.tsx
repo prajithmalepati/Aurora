@@ -151,11 +151,11 @@ export function WelcomeOverlay() {
                 <FolderPlus strokeWidth={1.4} aria-hidden="true" />
               </span>
               <b>Choose your music folder</b>
-              <span>or drop it here</span>
+              <span className="first-pc">or drop it here</span>
             </button>
             <div className="first-more">
               <button onClick={() => setAddSongOpen(true)}>Add one song</button>
-              <button onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
+              <button className="first-pc" onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
               <button onClick={openSources}>Add-ons and sources</button>
             </div>
           </>

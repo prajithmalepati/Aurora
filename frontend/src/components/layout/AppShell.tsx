@@ -5,6 +5,9 @@ import { NowPlaying } from '@/components/player/NowPlaying'
 import { NightStage } from '@/night/NightStage'
 import { useStage } from '@/night/stage'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
+import { TabBar } from '@/components/phone/TabBar'
+import { usePhone } from '@/lib/phone'
+import { usePhoneStore } from '@/stores/phoneStore'
 
 interface AppShellProps {
   children: {
@@ -33,6 +36,9 @@ export function AppShell({ children }: AppShellProps) {
   // what is behind Now Playing cannot be reached while it is open
   const lifted = useStage((s) => s.lifted)
   const dock = useDockHeight()
+  // on a phone the drawer is the library, which the bar at the bottom opens
+  const phone = usePhone()
+  const library = usePhoneStore((s) => s.library) && !!phone
 
   return (
     <>
@@ -43,7 +49,7 @@ export function AppShell({ children }: AppShellProps) {
       <button
         onClick={() => setSidebarOpen(true)}
         inert={lifted}
-        className="night-behind btn-sec btn-icon !fixed top-3 left-4 z-50 md:!hidden"
+        className="night-menu-button night-behind btn-sec btn-icon !fixed top-3 left-4 z-50 md:!hidden"
         aria-label="Open menu"
       >
         <Menu className="h-4 w-4" strokeWidth={1.5} />
@@ -60,8 +66,9 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Mobile sidebar drawer */}
       <div
-        inert={lifted}
-        className={`fixed inset-y-0 left-0 z-50 w-60 bg-[var(--panel)] transform transition-transform duration-300 md:hidden ${
+        inert={lifted || (!!phone && !library)}
+        data-open={library || undefined}
+        className={`night-drawer fixed inset-y-0 left-0 z-50 w-60 bg-[var(--panel)] transform transition-transform duration-300 md:hidden ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -75,18 +82,20 @@ export function AppShell({ children }: AppShellProps) {
         <ErrorBoundary>{children.sidebar}</ErrorBoundary>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-[252px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
+      <div className="app-grid grid grid-cols-1 md:grid-cols-[252px_1fr] grid-rows-[minmax(0,1fr)] h-screen overflow-hidden">
         {/* Desktop sidebar */}
         <div inert={lifted} className="night-behind night-sidebar hidden md:block overflow-y-auto">
           <ErrorBoundary>{children.sidebar}</ErrorBoundary>
         </div>
         <div
           data-scroll-main=""
-          inert={lifted}
+          inert={lifted || library}
           className="night-behind night-main overflow-auto relative pt-14 md:pt-0">
           {children.main}
         </div>
-        <div ref={dock} className="night-float"><ErrorBoundary>{children.playerBar}</ErrorBoundary></div>
+        <div ref={dock} className="night-float"><ErrorBoundary>{children.playerBar}</ErrorBoundary>
+          {phone && <TabBar />}
+        </div>
       </div>
 
       <NowPlaying />

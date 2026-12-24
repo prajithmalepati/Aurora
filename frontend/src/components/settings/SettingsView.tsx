@@ -16,6 +16,7 @@ import { usePlayback } from "./groups/usePlayback"
 import { findSettings, resetAll } from "./setting"
 import { SettingRow } from "./SettingRow"
 import "./settings.css"
+import { usePhone } from "@/lib/phone"
 
 const groupName = (id: GroupId) => GROUPS.find((g) => g.id === id)!.name
 
@@ -44,7 +45,8 @@ function Group({ id, settings }: { id: GroupId; settings: DrawnSetting[] }) {
     <section key={id} className="set-group" aria-labelledby="set-group-name">
       {/* the group at the left says it to the eye */}
       <h2 id="set-group-name" className="sr-only">{name}</h2>
-      <p>{line}</p>
+      {/* without the keys in the list, its line does not name them */}
+      <p>{id === "app" && !mine.some((s) => s.id === "keys") ? line.replace("size, keys and", "size and") : line}</p>
       <Rows settings={mine.filter((s) => !s.more && !s.end)} />
       {rest.length > 0 && (
         <>
@@ -85,7 +87,10 @@ export function SettingsView() {
   const updateReady = useUpdateStore((s) => s.status === "available")
   const folders = useFolders()
   const app = useApp()
-  const settings: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useMusicServer(), ...useLyrics(), ...useConnections(), ...useAssistants(), ...app.settings]
+  const all: DrawnSetting[] = [...folders.settings, ...usePlayback(), ...useLook(), ...useMusicServer(), ...useLyrics(), ...useConnections(), ...useAssistants(), ...app.settings]
+  // a phone has no keys to list
+  const phone = usePhone()
+  const settings = phone ? all.filter((s) => s.id !== "keys") : all
   const page = useRef<HTMLDivElement>(null)
   const searching = query.trim() !== ""
 

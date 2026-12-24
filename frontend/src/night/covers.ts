@@ -1,6 +1,7 @@
 /* Which picture a song has, and which pictures the scene should hold. */
 import { getBaseUrl, withToken } from "@/lib/api"
 import { coverSrc } from "@/lib/songSource"
+import { phoneShape } from "@/lib/phone"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -18,6 +19,8 @@ export interface CoverUrls {
 }
 
 export const MAX_COVERS = 600
+/** a phone holds fewer pictures: its graphics memory is small, and few covers are in sight */
+export const coverLimit = () => (phoneShape() ? 240 : MAX_COVERS)
 
 let named: (songId: number) => string | undefined = () => undefined
 
@@ -98,13 +101,14 @@ export function distinct(queue: CoverSong[], start: number, limit: number): Scen
  *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
 export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false): SceneCover[] {
   const all = distinct(queue, 0, Infinity)
-  if (all.length <= MAX_COVERS) return all
+  const limit = coverLimit()
+  if (all.length <= limit) return all
   const byId = new Map(all.map((c) => [c.id, c]))
   const near = nearSongs(queue, index, loop).map(coverId)
   const had = new Set(previous.map((c) => c.id))
-  if (previous.length === MAX_COVERS && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
+  if (previous.length === limit && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
     return previous.map((c) => byId.get(c.id)!)
   }
   const start = loop ? (index - BEHIND + queue.length) % queue.length : Math.max(0, index - BEHIND)
-  return distinct(queue, start, MAX_COVERS)
+  return distinct(queue, start, limit)
 }
