@@ -204,11 +204,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const visit = useMenu((s) => s.visit)
+  // "Edit" picked in a menu: the dialog opens once the playlist is there, and the wish is used up
+  const asked = !!visit && "editPlaylist" in visit && !loading && activePlaylist?.id === visit.editPlaylist
+  if (asked && !editDialogOpen) setEditDialogOpen(true)
   useEffect(() => {
-    if (!visit || !("editPlaylist" in visit) || loading || activePlaylist?.id !== visit.editPlaylist) return
-    useMenu.setState({ visit: null })
-    handleEdit()
-  })
+    if (asked) useMenu.setState({ visit: null })
+  }, [asked])
 
   const handleDelete = async () => {
     if (!activePlaylist) return
