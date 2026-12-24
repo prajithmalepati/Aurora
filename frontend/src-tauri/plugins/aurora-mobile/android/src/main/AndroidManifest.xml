@@ -8,7 +8,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- the window and the players talk to the app's own server over plain http -->
-    <application android:networkSecurityConfig="@xml/aurora_network">
+    <!-- the library and the sign-in for a person's own server stay on the phone: no backup, no copy to a new phone.
+         requestLegacyExternalStorage lets Android 10 read the folders by their path, as every other version does -->
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/aurora_backup"
+        android:fullBackupContent="false"
+        android:requestLegacyExternalStorage="true"
+        android:networkSecurityConfig="@xml/aurora_network">
         <!-- not exported: no other app may bind it. The lock screen, the notification and headsets go through the
              system's session, not through this door; the filter is for our own SessionToken -->
         <service
