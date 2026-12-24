@@ -6,9 +6,11 @@ use tower_http::cors::CorsLayer;
 
 pub mod assistant;
 pub mod background_watcher;
+mod door_key;
 pub mod kept;
 pub mod routes;
 pub mod server_sync;
+pub mod tool_door;
 pub mod webdav;
 
 /// Shared application state — holds a single rusqlite Connection
@@ -159,6 +161,7 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
 }
 
 pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> axum::Router {
+    let tools = Arc::new(tool_door::ToolDoor::beside(&door));
     let api_routes = axum::Router::new()
         .route("/api/health", axum::routing::get(routes::health))
         .route(
@@ -351,6 +354,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::patch(routes::addons::toggle_addon).delete(routes::addons::delete_addon),
         )
         .route(
+            "/api/addons/{addon_id}/key",
+            axum::routing::put(routes::addons::keep_addon_key).delete(routes::addons::forget_addon_key),
+        )
+        .route(
             "/api/addons/{addon_id}/search",
             axum::routing::get(routes::addons::addon_search),
         )
@@ -378,7 +385,8 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::library::router())
         .merge(routes::servers::router())
         .merge(routes::kept::router())
-        .merge(assistant::window_routes(door.clone()));
+        .merge(assistant::window_routes(door.clone()))
+        .merge(tool_door::window_routes(tools.clone()));
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.
@@ -398,7 +406,8 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             state.clone(),
             token_auth_middleware,
         ))
-        // after the layers: this one request has its own key and no CORS
+        // after the layers: these requests have their own keys and no CORS
         .merge(assistant::tool_routes(door))
+        .merge(tool_door::routes(tools))
         .with_state(state)
 }

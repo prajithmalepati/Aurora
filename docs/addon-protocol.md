@@ -331,13 +331,19 @@ Aurora validates all outbound addon requests to prevent Server-Side Request Forg
 
 ### Scheme Validation
 - Only `https://` is allowed by default.
-- `http://` is allowed **only** for `localhost` / `127.0.0.1` in development mode.
+- `http://` is allowed for `localhost` / `127.0.0.1`, and for one address on the home network after the user said yes to it.
+
+### Add-ons on the home network
+- Only `http://` at an address in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`. Link-local addresses and those of this computer never count.
+- The yes is for one origin (scheme, host and port), for the add-on's own answers and its songs. A redirect to another private address or port is refused.
+- The address is kept as a number. A name is resolved once, before the user is asked, so links should carry the number as well.
 
 ### Request Safeguards
 - **Timeouts:** 10s connect, 30s read for manifest/search/lyrics. 15s connect, 60s read for stream URLs.
 - **Size caps:** Manifest max 64 KB. Search/stream/lyrics responses max 1 MB.
 - **Redirect cap:** Maximum 3 redirects, each hop re-validated for SSRF.
 - **No header/cookie forwarding:** Aurora never forwards internal headers or cookies to addons.
+- **One header of the user's:** an add-on can ask its user for a key, such as `X-Api-Key` or `Authorization`. It is sent to the add-on's own origin only, and not after a redirect has left it.
 
 ---
 
@@ -385,6 +391,12 @@ When playing a song, Aurora resolves the audio source in this order:
 A backend stream-proxy endpoint (`/api/addons/{id}/proxy?url=...`) is available as a fallback if CORS or Range headers block direct playback from the Tauri origin. This endpoint streams bytes with HTTP Range support.
 
 Research note: most music addon CDNs serve standard HTTP with CORS headers compatible with browser playback. The proxy fallback exists for edge cases, not as the default path.
+
+---
+
+### A Link That Ends Mid-Song
+
+When a `stream_url` breaks off or stops working in the middle of a song, Aurora calls `/stream/{external_id}` once and requests the missing bytes from the new URL with `Range`. It goes on only if the answer is `206` with a full `Content-Range`, the same total size and the same `ETag` as before (or none both times). Otherwise the song fails.
 
 ---
 

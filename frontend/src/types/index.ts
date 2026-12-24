@@ -252,6 +252,10 @@ export interface Addon {
   fail_count: number
   last_ok_at: string | null
   last_fail_at?: string | null
+  /** on the home network, with the user's yes */
+  at_home?: boolean
+  /** a header is kept for it; which one is never told */
+  has_key?: boolean
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */

@@ -27,6 +27,8 @@ interface SettingsState {
   showPronunciation: boolean
   /** an assistant on this computer may control the player */
   assistant: boolean
+  /** other programs on this computer may ask for a look at new songs */
+  tools: boolean
   lightShow: LightShow
   /** the ring of light a new song sends out */
   pulse: Pulse
@@ -48,6 +50,7 @@ interface SettingsState {
   setLyricsOnlineLookup: (on: boolean) => void
   setShowPronunciation: (on: boolean) => void
   setAssistant: (on: boolean) => void
+  setTools: (on: boolean) => void
   setLightShow: (lightShow: LightShow) => void
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
@@ -102,6 +105,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
   showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
   assistant: load<boolean>("aurora-assistant", false) === true,
+  tools: load<boolean>("aurora-tools", false) === true,
 
   lightShow: (() => {
     const raw = load<string>("aurora-light-show", "full")
@@ -204,6 +208,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAssistant: (assistant) => {
     localStorage.setItem("aurora-assistant", JSON.stringify(assistant))
     set({ assistant })
+  },
+
+  setTools: (tools) => {
+    localStorage.setItem("aurora-tools", JSON.stringify(tools))
+    set({ tools })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),

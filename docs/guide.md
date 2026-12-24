@@ -123,6 +123,34 @@ An assistant that speaks MCP (the Model Context Protocol), running on the same c
 - Aurora sends nothing anywhere for this. What the assistant reads, song titles included, goes wherever your assistant sends it.
 - While the setting is on, a file named `assistant.json` in the data folder holds a key that only your user account can read. Any program running as you could use it.
 
+## Other programs that bring new songs
+
+A program on the same computer that puts songs into your music folders can tell Aurora about them. It is off until you turn on **Settings, Connections, Let other programs on this computer ask Aurora to look for new songs**. While it is on and Aurora is open, the file `tools.json` in the data folder holds a port and a key that only your user account can read. It is a new key each time, so read the file before every use. The assistant's key does not work here, nor this one there.
+
+Every call goes to `http://127.0.0.1:<port>` with the key in the header `X-Aurora-Tools`. There are three:
+
+| Call | What it does |
+|---|---|
+| `POST /api/tools/look` with `{"folder": "/music/New"}` | Looks through a folder of your library, or one inside it. Write the path as Settings shows it. The answer, `{"data": {"started": true}}`, comes at once. |
+| `POST /api/tools/waiting` | Tries the songs your playlists wait for again: `{"data": {"found": 2}}` |
+| `GET /api/tools/events` | A stream (`text/event-stream`) of what happens |
+
+```sh
+curl -X POST http://127.0.0.1:$PORT/api/tools/look -H "X-Aurora-Tools: $KEY" -H "Content-Type: application/json" -d '{"folder": "/music/New"}'
+```
+
+The events are `{"event": "look_started"}`, `{"event": "look_done", "new": 3, "changed": 1}`, with `"failed": true` when it did not work, and `{"event": "waiting_found", "songs": 2}`. They are about what programs asked for, not about Aurora's own looks.
+
+Aurora does one of these at a time; a second call is answered with 409 until the first is done. A folder outside your library is refused with 403. No call gives titles or paths, plays anything or changes a file.
+
+## Add-ons
+
+An add-on is an online source someone runs at an address of its own. Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.
+
+- **On your home network:** when the address starts with `http://` and belongs to another device at home, Aurora asks first. With your yes it reaches exactly that address and port for this add-on, and nothing else on your network. If you typed a name, Aurora keeps the number it stands for, so give that device a fixed address.
+- **With a key:** if the add-on asks for one, press **It needs a key**, or **Key for this add-on** in its row, and type the header's name and value. The key is kept in `secrets.json` in the data folder, sent to that add-on's own address only, and never shown again. Over `http://` it travels unprotected on your network. Removing the add-on erases it.
+- **When a link ends in the middle of a song:** Aurora asks the add-on once for a new one and goes on where it was, if it is the same file.
+
 ## Keyboard
 
 | Key | What it does |

@@ -12,6 +12,18 @@ export interface AddonSearchState {
   stale: boolean
 }
 
+/** An add-on on the home network waits for the user's yes to its address. */
+export interface HomeQuestion {
+  address: string
+  base_url: string
+}
+
+/** The header an add-on asks for. */
+export interface AddonKey {
+  name: string
+  value: string
+}
+
 interface AddonState {
   // Installed addons
   addons: Addon[]
@@ -25,7 +37,10 @@ interface AddonState {
 
   // CRUD
   fetchAddons: () => Promise<void>
-  addAddon: (baseUrl: string) => Promise<void>
+  /** resolves to a question when the user has to say yes first */
+  addAddon: (baseUrl: string, options?: { atHome?: boolean; key?: AddonKey }) => Promise<HomeQuestion | null>
+  /** `null` removes it; resolves to what went wrong */
+  setKey: (addonId: string, key: AddonKey | null) => Promise<string | null>
   toggleAddon: (addonId: string, enabled: boolean) => Promise<void>
   removeAddon: (addonId: string) => Promise<void>
 
@@ -59,15 +74,29 @@ export const useAddonStore = create<AddonState>((set, get) => ({
 
   // ── Add addon by URL ────────────────────────────────────────────────
 
-  addAddon: async (baseUrl: string) => {
+  addAddon: async (baseUrl, { atHome = false, key } = {}) => {
     try {
-      const res = await api.post<ApiResponse<Addon>>("/addons", { base_url: baseUrl })
+      const res = await api.post<ApiResponse<Addon>>("/addons", { base_url: baseUrl, at_home: atHome, key })
       set((s) => ({ addons: [res.data, ...s.addons] }))
       toast.success(`Added: ${res.data.name ?? res.data.id}`)
+      return null
     } catch (e: unknown) {
+      const body = (e as { body?: { code?: string; data?: unknown } })?.body
+      if (body?.code === "at_home") return body.data as HomeQuestion
       const msg = e instanceof Error ? e.message : "Failed to add addon"
       toast.error(msg)
       throw e
+    }
+  },
+
+  setKey: async (addonId, key) => {
+    const path = `/addons/${encodeURIComponent(addonId)}/key`
+    try {
+      await (key ? api.put(path, key) : api.delete(path))
+      set((s) => ({ addons: s.addons.map((a) => (a.id === addonId ? { ...a, has_key: !!key } : a)) }))
+      return null
+    } catch (e: unknown) {
+      return e instanceof Error ? e.message : "The key could not be saved"
     }
   },
 
@@ -97,7 +126,7 @@ export const useAddonStore = create<AddonState>((set, get) => ({
       toast(`${addon?.name ?? addonId} removed. Songs you saved from it stay.`, {
         duration: 8000,
         // the server adds one switched on: put it back as it was
-        action: addon && { label: "Undo", onClick: () => void get().addAddon(addon.base_url).then(() => (addon.enabled ? undefined : get().toggleAddon(addonId, false)), () => {}) },
+        action: addon && { label: "Undo", onClick: () => void get().addAddon(addon.base_url, { atHome: addon.at_home }).then(() => (addon.enabled ? undefined : get().toggleAddon(addonId, false)), () => {}) },
       })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to remove addon"

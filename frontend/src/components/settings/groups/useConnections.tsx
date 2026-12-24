@@ -4,6 +4,7 @@ import { scrobbleApi } from "@/lib/scrobbleApi"
 import { useAddonStore } from "@/stores/addonStore"
 import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
+import { AddonAdd, AddonKeyForm } from "../AddonForms"
 import { ScrobbleRow } from "../ScrobbleRow"
 import type { Setting } from "../setting"
 
@@ -46,20 +47,9 @@ function useScrobbling() {
 }
 
 export function useConnections(): DrawnSetting[] {
-  const { addons, fetchAddons, addAddon, toggleAddon, removeAddon } = useAddonStore()
+  const { addons, fetchAddons, toggleAddon, removeAddon } = useAddonStore()
   const { places, busy, errors, connect, disconnect } = useScrobbling()
-  const [adding, setAdding] = useState(false)
   useEffect(() => void fetchAddons(), [fetchAddons])
-
-  const add = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const form = e.currentTarget
-    const url = String(new FormData(form).get("url")).trim()
-    if (!url) return
-    setAdding(true)
-    await addAddon(url).then(() => form.reset(), () => {}) // the store says what went wrong
-    setAdding(false)
-  }
 
   return [
     ...addons.map((a): DrawnSetting => {
@@ -68,6 +58,7 @@ export function useConnections(): DrawnSetting[] {
         id: `addon-${a.id}`, group: "connections", section: "Add-ons", name, words: "addon add-on source online streaming search provider",
         line: <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
         press: () => void toggleAddon(a.id, !a.enabled),
+        below: <AddonKeyForm addon={a} />,
         control: (
           <>
             <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
@@ -81,12 +72,7 @@ export function useConnections(): DrawnSetting[] {
     {
       id: "addon-add", group: "connections", section: "Add-ons", name: "Add an add-on",
       line: "Online sources you can search beside your own songs. Aurora brings none of its own.", words: "addon add-on source online streaming search provider url install",
-      below: (
-        <form className="set-form" onSubmit={add}>
-          <input className="field" type="text" name="url" inputMode="url" placeholder="Address of the add-on" aria-label="Address of the add-on" disabled={adding} />
-          <button className="btn-sec btn-sm" disabled={adding}>{adding ? "Adding…" : "Add"}</button>
-        </form>
-      ),
+      below: <AddonAdd />,
     },
     ...places.filter((status) => status.available).map((status): DrawnSetting => ({
       id: status.provider, group: "connections", section: "What you listened to", name: status.provider === "lastfm" ? "Last.fm" : "ListenBrainz",

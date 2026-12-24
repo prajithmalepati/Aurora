@@ -52,6 +52,8 @@ pub struct ScanResult {
     pub new_songs: usize,
     /// Songs found again at another path.
     pub moved: usize,
+    /// Rows waiting in playlists that got their song.
+    pub waiting_found: usize,
 }
 
 /// Scan error entry.
@@ -586,7 +588,7 @@ pub fn import_scanned_songs_opts(
         }
     }
 
-    crate::db::waiting::settle_after_change(conn);
+    result.waiting_found = crate::db::waiting::settle_after_change(conn);
 
     // Send done event (after commit, matching Python order)
     if let Some(cb) = progress_cb {
