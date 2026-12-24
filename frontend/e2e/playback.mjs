@@ -510,7 +510,7 @@ async function firstScan({ page }) {
   })
   await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
   await page.reload()
-  await page.getByRole("button", { name: /^Add a folder/ }).click()
+  await page.getByRole("button", { name: /^Choose your music folder/ }).click()
   const dialog = page.getByRole("dialog")
   await dialog.locator('input[type="text"]').first().fill(AUDIO_DIR)
   await dialog.getByRole("button", { name: "Add", exact: true }).click()
