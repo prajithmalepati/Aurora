@@ -2245,8 +2245,8 @@ async function waitingRows({ page }) {
   const { data: [song] } = await apiCall("GET", "/songs?limit=1&sort=title")
   const name = `e2e waiting ${Date.now()}`
   const form = new FormData()
-  const line = (title, artist, seconds) => `"${title}","${artist}",${seconds}`
-  const table = ["Title,Artist,Duration", line("Nowhere To Be Found", "Nobody", 200), line(song.title, song.artist, song.duration + 8)].join("\n")
+  // the addition makes it unsure, whatever length the song has
+  const table = ["Title,Artist", `"Nowhere To Be Found","Nobody"`, `"${song.title} (Remastered 2011)","${song.artist}"`].join("\n")
   form.append("file", new Blob([table]), `${name}.csv`)
   const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
   const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
