@@ -158,7 +158,7 @@
 }
 /* a line that says more than songs and length stands under the name: the search field gives way to it, no button does */
 .shelf-head:has(.count-more) .shelf-name {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 140px;
 }
 .shelf-head:has(.count-more) .shelf-title {
@@ -171,11 +171,18 @@
 }
 .shelf-head:has(.count-more) .shelf-title p {
   max-width: none;
+  contain: none;
   line-height: 1.3;
 }
 .shelf-head:has(.count-more) .shelf-controls {
-  flex: 0 1000 auto;
-  min-width: min-content;
+  flex: 1 0 auto;
+  justify-content: flex-end;
+}
+/* a width and not a basis: what the buttons need is counted from it */
+.shelf-head:has(.count-more) .shelf-controls .view-search {
+  flex: 1 1 auto;
+  width: 120px;
+  max-width: 300px;
 }
 /* a playlist's many buttons in a narrow window: the title gives way, Play and Shuffle are their signs, and Delete is
    left to the menu beside them */
@@ -198,6 +205,12 @@
   .shelf-head:has(.head-crowd) .view-search {
     flex-basis: 100px;
     min-width: 100px;
+  }
+  .shelf-head:has(.count-more):has(.head-crowd) .shelf-controls .view-search {
+    width: 100px;
+  }
+  .shelf-head:has(.count-more):has(.head-crowd) .count-length {
+    display: none;
   }
   .shelf-head .head-spare {
     display: none;
