@@ -6,7 +6,7 @@ import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud, Moon } from "lucide-react"
+import { X, GripVertical, ListMusic, ChevronDown, Trash2, Cloud, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
 import { useState, useCallback, useEffect } from "react"
 import { useAddonStore } from "@/stores/addonStore"
@@ -15,6 +15,7 @@ import { useListWindow } from "@/lib/listWindow"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
+import type { Target } from "@/components/menu/types"
 import {
   DndContext,
   closestCenter,
@@ -36,18 +37,12 @@ import { CSS } from "@dnd-kit/utilities"
 function SortableQueueItem({
   song,
   actualIndex,
-  queueLength,
   onSongClick,
-  onMoveUp,
-  onMoveDown,
   onRemove,
 }: {
   song: Song
   actualIndex: number
-  queueLength: number
   onSongClick: () => void
-  onMoveUp: () => void
-  onMoveDown: () => void
   onRemove: () => void
 }) {
   const {
@@ -60,6 +55,23 @@ function SortableQueueItem({
   } = useSortable({ id: `queue-${actualIndex}` })
 
   const target = () => queueTarget(song, actualIndex, false)
+  const menu = menuProps(target)
+
+  /** Alt+Up and Alt+Down move the row; Enter plays it. */
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    menu.onKeyDown(e)
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault()
+      const { up, down } = target() as Extract<Target, { kind: "queue" }>
+      if (e.key === "ArrowUp" ? !up : !down) return
+      const to = actualIndex + (e.key === "ArrowUp" ? -1 : 1)
+      usePlayerStore.getState().reorderQueue(actualIndex, to)
+      // the row is drawn anew in its new place: the focus goes with it
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-queue-at="${to}"]`)?.focus())
+    } else if (e.key === "Enter" && e.target === e.currentTarget) {
+      onSongClick()
+    }
+  }
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -72,7 +84,10 @@ function SortableQueueItem({
     <div
       ref={setNodeRef}
       style={style}
-      {...menuProps(target)}
+      {...menu}
+      onKeyDown={onKeyDown}
+      tabIndex={0}
+      data-queue-at={actualIndex}
       className="group has-more relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={onSongClick}
     >
@@ -117,35 +132,16 @@ function SortableQueueItem({
       </span>
 
       {/* what can be done with a row takes the place of its length */}
-      <div className="absolute right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
-      <div className="flex flex-col flex-shrink-0">
-        <button
-          onClick={(e) => { e.stopPropagation(); onMoveUp() }}
-          disabled={actualIndex === 0}
-          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
-          aria-label="Move up"
-        >
-          <ChevronUp className="h-3 w-3" />
-        </button>
-        <button
-          onClick={(e) => { e.stopPropagation(); onMoveDown() }}
-          disabled={actualIndex === queueLength - 1}
-          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
-          aria-label="Move down"
-        >
-          <ChevronDown className="h-3 w-3" />
-        </button>
-      </div>
-
+      <div className="absolute right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
       {/* Remove */}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove() }}
-        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
+        className="flex-shrink-0 h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
         aria-label={`Remove ${song.title} from queue`}
       >
         <X className="h-3.5 w-3.5" />
       </button>
-      <MoreButton target={target} label={`More for ${song.title}`} className="!h-6 !w-6" />
+      <MoreButton target={target} label={`More for ${song.title}`} />
       </div>
     </div>
   )
@@ -380,14 +376,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   key={`${song.id}-${actualIndex}`}
                                   song={song}
                                   actualIndex={actualIndex}
-                                  queueLength={queue.length}
                                   onSongClick={() => jumpTo(actualIndex)}
-                                  onMoveUp={() => {
-                                    if (actualIndex > 0) reorderQueue(actualIndex, actualIndex - 1)
-                                  }}
-                                  onMoveDown={() => {
-                                    if (actualIndex < queue.length - 1) reorderQueue(actualIndex, actualIndex + 1)
-                                  }}
                                   onRemove={() => removeFromQueue(actualIndex)}
                                 />
                               )

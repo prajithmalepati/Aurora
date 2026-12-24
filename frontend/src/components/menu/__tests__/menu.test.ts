@@ -3,7 +3,8 @@ import type { Song } from "@/types"
 import { folderOf } from "../folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
-import { albumTarget, songsTarget } from "../targets"
+import { albumTarget, queueTarget, songsTarget } from "../targets"
+import { usePlayerStore } from "@/stores/playerStore"
 import { wording } from "../wording"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
 import { closeMenu, openMenu, useMenu } from "../store"
@@ -46,6 +47,18 @@ describe("itemsFor", () => {
     expect(labels(queued).slice(-2)).toEqual([["Remove from the queue"], ["Delete from library"]])
     expect(labels(queued)[0]).toEqual(["Play", "Play next"])
     expect(labels({ ...queued, current: true }).flat()).not.toContain("Remove from the queue")
+  })
+
+  it("moves a waiting song up and down, where it has somewhere to go", () => {
+    const queued: Target = { kind: "queue", music, index: 2, current: false, up: true, down: true }
+    expect(labels(queued)[1]).toEqual(["Move up", "Move down"])
+    expect(labels({ ...queued, up: false, down: false }).flat()).not.toContain("Move up")
+    usePlayerStore.setState({ queue: [1, 2, 3, 4].map((id) => ({ id }) as Song), queueIndex: 0 })
+    const at = (i: number) => queueTarget({ id: i + 1, source: "local" } as Song, i, i === 0)
+    // the first that waits cannot go above the song that plays, the last not below the end
+    expect(at(1)).toMatchObject({ up: false, down: true })
+    expect(at(3)).toMatchObject({ up: true, down: false })
+    expect(at(0)).toMatchObject({ up: false, down: false })
   })
 
   it("offers collections their own entries", () => {

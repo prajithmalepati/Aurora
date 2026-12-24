@@ -30,7 +30,7 @@ export type Target =
       /** after the songs were added to a playlist, removed or deleted */
       done?: () => void
     } & About)
-  | ({ kind: "queue"; music: Music; index: number; current: boolean } & About)
+  | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean } & About)
   | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About)
   | { kind: "folder"; music: Music; path: string }
   | { kind: "playlist"; music: Music; id: number; name: string; count: number }
@@ -54,6 +54,8 @@ export type ItemId =
   | "trim"
   | "removeFromPlaylist"
   | "removeFromQueue"
+  | "moveUp"
+  | "moveDown"
   | "delete"
   | "deleteSongs"
   | "reset"

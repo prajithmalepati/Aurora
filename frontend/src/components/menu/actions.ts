@@ -224,6 +224,10 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
         t.done?.()
       }
       return
+    case "moveUp":
+    case "moveDown":
+      if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
+      return
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
