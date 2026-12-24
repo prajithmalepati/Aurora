@@ -1,6 +1,6 @@
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
-import { useSongStore } from "@/stores/songStore"
+import { playListed } from "@/mix/play"
 import { useAddonStore } from "@/stores/addonStore"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import {
@@ -154,13 +154,6 @@ function Volume() {
   )
 }
 
-function shuffleLibrary() {
-  const playable = useSongStore.getState().songs.filter(isPlayable)
-  if (playable.length === 0) return
-  const shuffled = [...playable].sort(() => Math.random() - 0.5)
-  usePlayerStore.getState().playSong(shuffled[0], shuffled)
-}
-
 /** Before the first song of the session. */
 function IdleBar() {
   return (
@@ -168,7 +161,7 @@ function IdleBar() {
       <span className="night-idle">
         Nothing playing<small>Pick a song or press Play</small>
       </span>
-      <button className="night-shuffle-all" onClick={shuffleLibrary}>
+      <button className="night-shuffle-all" onClick={() => void playListed({ shuffle: true })}>
         Shuffle library
       </button>
     </>
