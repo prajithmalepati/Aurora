@@ -445,6 +445,17 @@ async function mix(ctx) {
   await page.waitForSelector(".mix-hit")
   const back = await page.locator("h1").textContent()
   check("mix: coming back from the typed query keeps the picks", back === sentence, back)
+
+  // the label by a resting pointer goes with its cover
+  await page.locator(".mix-clear").click()
+  await page.locator(".mix-hit").first().hover()
+  const tip = page.locator(".mix-tip")
+  await tip.waitFor()
+  await page.locator(".mix-search input").focus()
+  await page.keyboard.type("nothing has this name")
+  await sleep(600)
+  check("mix: a filter that takes a cover away takes its name too", (await tip.count()) === 0, `${await tip.count()}`)
+  await page.locator(".mix-clear").click()
 }
 
 /** A list of 12 000 songs draws only the rows near the view, all the way down and back. */
@@ -534,17 +545,26 @@ async function queueBeside({ page, lib }) {
   check("queue open: Escape closes it", await panel.count() === 0)
 }
 
-/** Picking filters must not move the wall, nor part the sort buttons from their line. */
+/** Picking filters moves the wall by one line at most, and only for a sentence that does not fit its line; the sort
+ *  buttons never part from their line. */
 async function mixHeaderStill({ page }) {
   const before = page.viewportSize()
   const have = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e row ")).length
   for (let i = have; i < 12; i++) {
     await apiCall("POST", "/songs", { title: `e2e row ${i}`, artist: `E2e Row Artist With A Long Name ${i}` })
   }
-  const measure = () => page.evaluate(() => ({
-    head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
-    sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
-  }))
+  const measure = () => page.evaluate(() => {
+    const h1 = document.querySelector(".mix-mid h1")
+    const box = h1.getBoundingClientRect()
+    const seen = [...h1.querySelectorAll(".mix-token")].filter((t) => t.getBoundingClientRect().bottom <= box.bottom + 1)
+    return {
+      head: Math.round(document.querySelector(".mix-head").getBoundingClientRect().height),
+      sort: Math.round(document.querySelector(".mix-seg").getBoundingClientRect().top),
+      two: h1.hasAttribute("data-two"),
+      names: h1.querySelectorAll(".mix-token").length,
+      seen: seen.length,
+    }
+  })
   for (const width of [1100, 1280, 1440]) {
     await page.setViewportSize({ width, height: 800 })
     await page.reload()
@@ -555,17 +575,66 @@ async function mixHeaderStill({ page }) {
     await page.locator('[data-filter="artist"]').click()
     const values = page.locator(".mix-panel li")
     await values.first().waitFor()
+    // where the filters stand, frame by frame
+    await page.evaluate(() => {
+      window.__rows = []
+      const look = () => {
+        const row = document.querySelector(".mix-filters")
+        if (!row || !window.__rows) return
+        window.__rows.push(Math.round(row.getBoundingClientRect().top))
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    const filtersAt = () => page.evaluate(() => Math.round(document.querySelector(".mix-filters").getBoundingClientRect().top))
+    const stood = await filtersAt()
     const seen = []
+    let two
     for (let i = 0; i < 11; i++) {
       await values.nth(i).locator("button").first().click()
-      if (i === 0 || i === 10) seen.push(await measure())
+      await sleep(350)
+      seen.push(await measure())
+      if (i === 1) two = seen.at(-1)
     }
+    const rows = await page.evaluate(() => {
+      const all = window.__rows
+      window.__rows = null
+      return all
+    })
     await page.keyboard.press("Escape")
+    const grown = seen.at(-1).head - empty.head
+    check(`mix header at ${width}: the sentence takes a second line and no third`,
+      grown > 20 && grown <= 45 && seen.every((m) => m.head - empty.head === (m.two ? grown : 0)), JSON.stringify([empty.head, ...seen.map((m) => m.head)]))
+    check(`mix header at ${width}: the filters go along with it`, seen.every((m) => m.sort - empty.sort === m.head - empty.head),
+      JSON.stringify([empty.sort, ...seen.map((m) => m.sort)]))
+    check(`mix header at ${width}: two names can be read to their end`, two.seen === 2 && two.names === 2, JSON.stringify(two))
+    const between = rows.filter((y) => y > stood + 1 && y < stood + grown - 1).length
+    check(`mix header at ${width}: it makes room by degrees`, between >= 2, `${between} frames on the way`)
     await page.locator(".mix-clear").click()
-    seen.push(await measure())
-    check(`mix header at ${width}: picking and clearing move nothing`,
-      seen.every((m) => m.head === empty.head && m.sort === empty.sort), JSON.stringify([empty, ...seen]))
+    await sleep(400)
+    const cleared = await measure()
+    check(`mix header at ${width}: cleared, all is back`, cleared.head === empty.head && cleared.sort === empty.sort, JSON.stringify([empty, cleared]))
   }
+  // two names of the usual length are read to their end in the window the app opens in
+  const names = ["Claude Debussy", "Maurice Ravel"]
+  const known = (await apiCall("GET", "/songs?limit=1000")).data
+  for (const artist of names) {
+    if (!known.some((s) => s.artist === artist)) await apiCall("POST", "/songs", { title: `e2e by ${artist}`, artist })
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.reload()
+  await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+  await page.locator(".mix-hit").first().waitFor()
+  await page.locator('[data-filter="artist"]').click()
+  for (const artist of names) {
+    await page.locator(".mix-panel input").first().fill(artist)
+    await page.locator(".mix-panel li").filter({ hasText: artist }).locator("button").first().click()
+  }
+  await page.keyboard.press("Escape")
+  await sleep(500)
+  const [height, all] = await page.locator(".mix-mid h1").evaluate((h1) => [h1.clientHeight, h1.scrollHeight])
+  check("mix header at 1280: \"Claude Debussy or Maurice Ravel\" is whole in two lines", all <= height + 1, `${all} in ${height}`)
+  await page.locator(".mix-clear").click()
   await page.setViewportSize(before)
 }
 
@@ -888,6 +957,40 @@ async function rightClick({ page, lib }) {
   const queue = await page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.id))
   check("right-click: a queue item is removed", queue.length === 2 && !queue.includes(out.id), `[${queue}]`)
   await page.getByRole("button", { name: "Close queue panel" }).click()
+
+  // playing a playlist where it was clicked, in the side bar
+  const walk = `e2e walk ${Date.now()}`
+  const made = (await apiCall("POST", "/playlists", { name: walk })).data
+  try {
+    for (const file of ["len_45s.flac", "len_20s.flac"]) await apiCall("POST", `/playlists/${made.id}/songs`, { song_id: lib.get(file).id })
+    await page.reload()
+    const entry = sidebar.locator(".has-more").filter({ hasText: walk })
+    const button = sidebar.getByRole("button", { name: new RegExp(`^(Play|Pause) ${walk}$`) })
+    await entry.waitFor()
+    await page.mouse.move(700, 400)
+    const seen = () => button.evaluate((el) => getComputedStyle(el).opacity)
+    check("side bar: no Play button until the row is pointed at", (await seen()) === "0", await seen())
+    await entry.hover()
+    await sleep(300)
+    const box = await button.boundingBox()
+    check("side bar: the picture becomes a Play button, 32 px at least", (await seen()) === "1" && box.width >= 32 && box.height >= 32, `${box.width}×${box.height}`)
+    const loaded = () => page.evaluate(() => {
+      const p = window.__auroraTest.player.getState()
+      return { list: p.queuePlaylistId, song: p.currentSong?.id, playing: p.isPlaying }
+    })
+    await button.click()
+    await sleep(900)
+    check("side bar: Play plays the playlist from its first song", (await loaded()).list === made.id && (await loaded()).song === lib.get("len_45s.flac").id && (await loaded()).playing)
+    await sidebar.getByRole("button", { name: `Pause ${walk}`, exact: true }).click()
+    check("side bar: the same button pauses it", !(await loaded()).playing)
+    await playQueue(page, [lib.get("tone_16_44.flac")])
+    const row = entry.getByRole("button").first()
+    await row.dblclick()
+    await sleep(900)
+    check("side bar: a double click on the row plays it, and opens its page", (await loaded()).list === made.id && (await main.locator("h1").textContent()) === walk)
+  } finally {
+    await apiCall("DELETE", `/playlists/${made.id}`)
+  }
 }
 
 /** A press on a row switches it and Reset brings it back, search finds the lyrics, and the song page's words stay there. */
@@ -931,6 +1034,7 @@ async function wordsInTime({ page, lib }) {
   const song = lib.get("len_45s.flac")
   const beside = join(AUDIO_DIR, "len_45s.lrc")
   const besideNext = join(AUDIO_DIR, "len_20s.lrc")
+  const late = join(AUDIO_DIR, "len_300s.lrc")
   let slow = 0
   const lines = ["paper boats go by", "the kettle hums along", "a window left ajar", "and nobody is late"]
   const asked = []
@@ -994,9 +1098,25 @@ async function wordsInTime({ page, lib }) {
     await panel.getByText("Looking for timed lyrics…").waitFor({ timeout: 2000 })
     check("words of the file: there while LRCLIB is still asked", (await panel.getByText(lines[0]).count()) === 1 && (await panel.locator("button[aria-current]").count()) === 0)
     await panel.locator("button[aria-current]").waitFor()
+
+    // words that start late, with a break in them
+    writeFileSync(late, "[00:40.00]paper boats go by\n[00:50.00]\n[00:55.00]and nobody is late", { flag: "wx" })
+    await playQueue(page, [lib.get("len_300s.flac")])
+    const notes = panel.getByRole("button", { name: "Music", exact: true })
+    await notes.first().waitFor()
+    await sleep(900)
+    const gap = await panel.locator("button").filter({ hasText: "Music" }).first().evaluate((el) => Math.round(el.getBoundingClientRect().top - el.parentElement.parentElement.getBoundingClientRect().top))
+    check("words in the panel: the wait and the break are note signs", (await notes.count()) === 2 && (await notes.first().getAttribute("aria-current")) === "true", `${await notes.count()}`)
+    check("words in the panel: the first line stands near the top", gap >= 0 && gap < 40, `${gap}px`)
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await words.getByRole("button", { name: "Music", exact: true }).first().waitFor()
+    check("words on the song page: the same note signs", (await words.getByRole("button", { name: "Music", exact: true }).count()) === 2)
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
   } finally {
-    for (const path of [beside, besideNext]) rmSync(path, { force: true })
+    for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)
     server.close()
   }
@@ -1222,9 +1342,44 @@ async function stageStays() {
   const { browser, page } = await openApp({ gpu: true })
   try {
     await stageChecks(page)
+    await coversChangePlaces(page)
   } finally {
     await browser.close()
   }
+}
+
+/** A song moved in the queue: its cover goes to the new place, it does not jump there. */
+async function coversChangePlaces(page) {
+  // the checks before end on the song page
+  if (await page.locator("html[data-night-now]").count()) await page.getByRole("button", { name: "Close Now Playing" }).click()
+  await sleep(900)
+  const lib = await songsByFile()
+  const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac", "tone_16_44.flac"].map((f) => lib.get(f))
+  await playQueue(page, songs)
+  await page.getByRole("button", { name: "Pause", exact: true }).click()
+  await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+  await page.locator("[data-scroll-main]").evaluate((el) => (el.scrollTop = 0))
+  await sleep(1500)
+  if (!(await page.locator(".shelf-room").count())) return
+  await page.evaluate(() => {
+    window.__covers = []
+    window.__auroraTest.stage.onFrame((f) => window.__covers.push(f.shelf.map((c) => [c.index, c.x])))
+  })
+  await sleep(300)
+  const x = (frame, index) => frame.find(([i]) => i === index)?.[1]
+  const before = await page.evaluate(() => window.__covers.at(-1))
+  await page.evaluate(() => {
+    window.__covers = []
+    window.__auroraTest.player.getState().reorderQueue(1, 2)
+  })
+  await sleep(900)
+  const frames = await page.evaluate(() => window.__covers)
+  const [from, to, front] = [x(before, 1), x(before, 2), x(before, 0)]
+  const way = frames.map((f) => x(f, 2)).filter((v) => v !== undefined)
+  const between = way.filter((v) => v > from + 5 && v < to - 5).length
+  check("stage: a moved song's cover goes to its new place", between >= 3 && Math.abs(way.at(-1) - to) < 2,
+    `${Math.round(from)} → ${Math.round(to)}, ${between} frames on the way, ends at ${Math.round(way.at(-1))}`)
+  check("stage: and the current song stays in front", frames.every((f) => x(f, 0) === undefined || Math.abs(x(f, 0) - front) < 2))
 }
 
 async function stageChecks(page) {
@@ -1322,6 +1477,16 @@ async function calmPages({ lib }) {
     await page.getByRole("button", { name: "Pause", exact: true }).click()
     await sleep(1500)
     if (!(await page.locator(".shelf-room").count())) return console.log("SKIP calm pages: no 3D graphics here")
+    const lit = await page.evaluate(() => {
+      const root = document.documentElement.style
+      const lum = (css) => css.match(/\d+/g).slice(0, 3).map((v) => v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+      const set = root.getPropertyValue("--night-lit")
+      const go = getComputedStyle(document.querySelector("[data-scroll-main] .btn-go")).backgroundColor
+      return { set, go, key: root.getPropertyValue("--night-key"), contrast: set && (lum(set) + 0.05) / (lum("10 11 16") + 0.05) }
+    })
+    check("calm pages: the Play button has the song's colour, light enough to write on",
+      lit.set !== "" && lit.go === lit.set.replaceAll(" ", ", ") && lit.contrast >= 7, `key ${lit.key}, button ${lit.go}, ${lit.contrast?.toFixed?.(1)}:1`)
     const stand = () => page.evaluate(() =>
       [...document.querySelectorAll(".shelf-cover, [data-scroll-main] tbody tr")]
         .filter((e) => !e.hidden)

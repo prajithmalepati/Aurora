@@ -440,6 +440,95 @@ describe("Scene", () => {
     expect(w.disposals()).toBe(1)
   })
 
+  describe("a song moved in the queue", () => {
+    const AT = 10
+    const moved = (from: number, to: number) => {
+      const q = [...queue]
+      q.splice(to, 0, ...q.splice(from, 1))
+      return q
+    }
+    /** x of each drawn cover, by its picture */
+    const xs = (f: RoomFrame) => new Map(f.sprites.map((s) => [s.layer, s.x]))
+    const songPage = async () => {
+      const w = world()
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      return w
+    }
+    const listPage = async () => {
+      const w = world()
+      w.scene.setBoxes([])
+      w.scene.setShelfPlace({ x: 900, foot: 260, size: 180 })
+      w.scene.setShelf(shelf(queue), AT)
+      await w.run(3)
+      return w
+    }
+    const shelf = (songs: typeof queue) =>
+      ({ length: songs.length, id: (i: number) => songs[i].id, cover: (i: number) => covers.find((c) => c.id === songs[i].coverId)! })
+    const inFront = (f: RoomFrame) => f.sprites.reduce((a, b) => (b.z < a.z ? b : a)).layer
+    /** the longest way any cover goes from one frame to the next */
+    const stride = (frames: RoomFrame[]) =>
+      Math.max(...frames.slice(1).map((f, i) => Math.max(...[...xs(f)].map(([layer, x]) => Math.abs(x - (xs(frames[i]).get(layer) ?? x))))))
+
+    for (const [page, open, give] of [
+      ["the song page", songPage, (w: ReturnType<typeof world>, q: typeof queue, at: number) => w.scene.setSong(q, at)],
+      ["a list's covers", listPage, (w: ReturnType<typeof world>, q: typeof queue, at: number) => w.scene.setShelf(shelf(q), at)],
+    ] as const) {
+      it(`lets the covers change places on ${page}, the current one staying in front`, async () => {
+        const w = await open()
+        const was = xs(w.last())
+        const front = inFront(w.last())
+        const places = [...was].sort((a, b) => a[1] - b[1])
+        const here = places.findIndex(([layer]) => layer === front)
+        const [first, second] = [places[here + 1], places[here + 2]]
+        w.drawn.length = 0
+        give(w, moved(AT + 1, AT + 2), AT)
+        await w.run(0.1)
+        const halfway = xs(w.last()).get(first[0])!
+        expect(halfway).toBeGreaterThan(first[1] + 5)
+        expect(halfway).toBeLessThan(second[1] - 5)
+        await w.run(0.4)
+        expect(xs(w.last()).get(first[0])).toBeCloseTo(second[1], -1)
+        expect(xs(w.last()).get(second[0])).toBeCloseTo(first[1], -1)
+        expect(w.drawn.every((f) => inFront(f) === front && Math.abs(xs(f).get(front)! - was.get(front)!) < 1)).toBe(true)
+      })
+
+      it(`turns round halfway without a jump on ${page}`, async () => {
+        const w = await open()
+        const was = xs(w.last())
+        w.drawn.length = 0
+        give(w, moved(AT + 1, AT + 3), AT)
+        await w.run(0.1)
+        give(w, [...queue], AT)
+        await w.run(0.6)
+        for (const [layer, x] of was) expect(xs(w.last()).get(layer)).toBeCloseTo(x, -1)
+        expect(stride(w.drawn)).toBeLessThan(90)
+      })
+
+      it(`keeps the current song in front when it is the one moved, on ${page}`, async () => {
+        const w = await open()
+        const front = inFront(w.last())
+        const x = xs(w.last()).get(front)!
+        w.drawn.length = 0
+        give(w, moved(AT, AT + 2), AT + 2)
+        await w.run(0.6)
+        expect(w.drawn.every((f) => inFront(f) === front && Math.abs(xs(f).get(front)! - x) < 1)).toBe(true)
+      })
+
+      it(`has them simply there with reduced motion on ${page}`, async () => {
+        const w = await open()
+        w.scene.setReducedMotion(true)
+        await w.run(0.5)
+        w.drawn.length = 0
+        give(w, moved(AT + 1, AT + 3), AT)
+        await w.run(0.5)
+        const end = xs(w.last())
+        for (const [layer, x] of xs(w.drawn[0])) if (end.has(layer)) expect(x).toBeCloseTo(end.get(layer)!, 0)
+      })
+    }
+  })
+
   describe("the covers above a list", () => {
     const PLACE = { x: 900, foot: 260, size: 180 }
     /** the page's list is the queue, unless another is given */

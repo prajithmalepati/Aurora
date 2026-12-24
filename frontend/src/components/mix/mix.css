@@ -69,6 +69,10 @@
   font-size: 40px;
 }
 
+.mix[data-flat] .mix-hit {
+  transition: top 0.2s var(--ease);
+}
+
 /* ---------- header ---------- */
 .mix-head {
   position: sticky;
@@ -142,7 +146,7 @@
   padding: 12px 0 10px;
   min-height: 70px;
 }
-/* the sentence keeps to one line, so that picking never moves the wall */
+/* a sentence too long for its line goes on in a second one */
 .mix-say {
   display: flex;
   flex: 1;
@@ -153,19 +157,31 @@
 .mix-mid h1 {
   flex: 0 1 auto;
   min-width: 0;
-  margin: -4px -16px -4px -4px;
-  padding: 4px 24px 4px 4px;
-  /* a sentence too long for its line fades out; one that fits ends before the fade */
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  white-space: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
+  max-height: calc(2lh + 8px);
+  margin: -4px -4px;
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: none;
   font-size: 34px;
   line-height: 1.36;
   font-weight: 640;
   letter-spacing: -0.028em;
   overflow-wrap: anywhere;
+}
+.mix-mid h1 > span {
+  display: block;
+}
+/* more than two lines of it: the second fades out, and the rest is scrolled to */
+.mix-mid h1[data-over] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+/* beside an open panel a line that fitted stays one, so that the buttons can still make way */
+.mix-head[data-aside] h1:not([data-two]) {
+  white-space: nowrap;
+  overflow-x: auto;
+  padding-right: 24px;
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
 }
 .mix-token {
   display: inline-flex;
@@ -257,6 +273,9 @@
 }
 .mix-clear {
   flex: none;
+  align-self: flex-start;
+  /* with the button's 36px, under the height of a line: Clear all coming moves nothing */
+  margin-top: 3px;
   gap: 5px;
   padding: 0 13px 0 10px;
   color: var(--lit);
@@ -303,8 +322,15 @@
 /* the sidebar takes its part of the window, so these go by the view's width */
 @container mix (max-width: 1150px) {
   .mix-by,
-  .mix-time {
+  .mix-time,
+  .mix-clear span {
     display: none;
+  }
+  /* as its sign, so that the sentence has the room */
+  .mix-clear {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
   }
   .mix-mid h1 {
     font-size: 29px;
@@ -331,8 +357,7 @@
   }
   .mix-mid h1 {
     font-size: 24px;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    max-height: none;
     mask-image: none;
   }
   .mix-acts {
