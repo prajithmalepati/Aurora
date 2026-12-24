@@ -47,6 +47,15 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 - **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. Listens wait while you are offline. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
+## Assistants
+
+An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
+
+- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists, add songs to them, add tags, and read lyrics already on your computer.
+- **It cannot:** delete anything, remove tags, change settings, scan folders, or see file paths or sign-ins.
+- Aurora sends nothing anywhere for this. What the assistant reads, song titles included, goes wherever your assistant sends it.
+- While the setting is on, a file named `assistant.json` in the data folder holds a key that only your user account can read. Any program running as you could use it.
+
 ## Keyboard
 
 | Key | What it does |
