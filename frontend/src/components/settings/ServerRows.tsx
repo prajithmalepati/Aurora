@@ -229,7 +229,8 @@ export function ServerRow({ server }: { server: Server }) {
         </div>
       )}
       {!reading && !sign_in_again && (
-        <div className="set-below flex">
+        <div className="set-below flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="set-line" aria-hidden="true">Looks for changes</span>
           <Choice
             name={`look-every-${id}`} label={`How often Aurora looks for changes on ${name}`} value={String(lookEvery(server)) as "0" | "15" | "60"}
             options={LOOKS} onChange={(minutes) => void setLookEvery(id, Number(minutes))}

@@ -379,6 +379,7 @@ export function SongTable({
 
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
+  const beforeTitle = tableColspan - visibleColumns.length + visibleColumns.findIndex((col) => col.id === "title")
 
   // a column is made no wider than the list has room for, or it would step back under the pointer
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
@@ -810,7 +811,7 @@ export function SongTable({
                 const what = rows ? rows[virtualRow.index] : virtualRow.index
                 if (typeof what === "object") {
                   return waitingActions && (
-                    <WaitingRow key={-what.id} row={what} colSpan={tableColspan} actions={waitingActions} isDraggable={isDraggable} />
+                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} />
                   )
                 }
                 const song = songs[what]

@@ -2221,6 +2221,56 @@ async function cloudStorage({ page }) {
   }
 }
 
+/** A longer line under the name pushes none of the buttons beside it out of the page. */
+async function headFits(page, name) {
+  const was = page.viewportSize()
+  for (const width of [1440, 1280, 1000]) {
+    await page.setViewportSize({ width, height: 800 })
+    await sleep(500)
+    const { right, end, cut } = await page.locator("[data-scroll-main] header").evaluate((head) => {
+      const line = head.querySelector("p")
+      return {
+        right: Math.max(...[...head.querySelectorAll("button")].map((b) => b.getBoundingClientRect().right)),
+        end: head.getBoundingClientRect().right,
+        cut: line.scrollWidth - line.clientWidth,
+      }
+    })
+    check(`${name}: at ${width} the head's buttons are all there and its line is whole`, right <= end && cut <= 1, `buttons to ${right} of ${end}, ${cut} px cut`)
+  }
+  await page.setViewportSize(was)
+}
+
+/** Lines of a list whose songs are not in the library stand in it as gray rows, and take their song when it is there. */
+async function waitingRows({ page }) {
+  const { data: [song] } = await apiCall("GET", "/songs?limit=1&sort=title")
+  const name = `e2e waiting ${Date.now()}`
+  const form = new FormData()
+  const line = (title, artist, seconds) => `"${title}","${artist}",${seconds}`
+  const table = ["Title,Artist,Duration", line("Nowhere To Be Found", "Nobody", 200), line(song.title, song.artist, song.duration + 8)].join("\n")
+  form.append("file", new Blob([table]), `${name}.csv`)
+  const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
+  try {
+    check("waiting-rows: a list of which nothing is surely there is made", list.matched_count === 0 && list.unmatched_paths.length === 2, JSON.stringify(list))
+    await page.reload()
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await page.getByText("Not in your library", { exact: true }).waitFor()
+    await headFits(page, "waiting-rows")
+    await page.getByRole("button", { name: `Yes, ${song.title} is this one` }).click()
+    const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
+    await row.waitFor()
+    const left = (at) => at.evaluate((e) => Math.round(e.getBoundingClientRect().left))
+    const [gray, white] = [await left(page.getByText("Nowhere To Be Found", { exact: true })), await left(row.getByText(song.title, { exact: true }))]
+    check("waiting-rows: the name of a gray row stands under those of the songs", gray === white, `${gray} and ${white}`)
+    await page.getByRole("button", { name: "Remove Nowhere To Be Found from this playlist" }).click()
+    await page.getByText("Nowhere To Be Found", { exact: true }).waitFor({ state: "detached" })
+    const { data: now } = await apiCall("GET", `/playlists/${list.playlist_id}`)
+    check("waiting-rows: Yes puts the song in its place, and a row can be removed", now.songs.length === 1 && now.songs[0].id === song.id && !now.waiting)
+  } finally {
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+  }
+}
+
 /** Songs of cloud storage kept on this computer: from the menu, in the head of the list, in Settings, and playing when the
  *  storage is gone. */
 async function keepOffline({ page }) {
@@ -2252,8 +2302,9 @@ async function keepOffline({ page }) {
       throw new Error(`the menu does not offer "${label}"`)
     }
     await pick("Keep on this computer")
-    await head.getByText("2 of 2 songs kept").waitFor({ timeout: 20_000 })
+    await head.getByText("2 of 2 kept").waitFor({ timeout: 20_000 })
     check("keep-offline: the head of the list says how many are kept", true)
+    await headFits(page, "keep-offline")
     check("keep-offline: the side bar marks the list", (await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).count()) === 1)
 
     await fake.close()
@@ -3110,6 +3161,7 @@ const SCENARIOS = {
   "start-window": startWindow,
   "playlist-to-playlist": playlistToPlaylist,
   "keep-offline": keepOffline,
+  "waiting-rows": waitingRows,
 }
 
 const wanted = process.argv.slice(2)

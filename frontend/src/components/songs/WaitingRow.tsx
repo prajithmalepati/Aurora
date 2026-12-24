@@ -13,6 +13,8 @@ export interface WaitingActions {
 
 interface WaitingRowProps {
   row: WaitingSong
+  /** Columns before the title, and from it on. */
+  before: number
   colSpan: number
   actions: WaitingActions
   /** Songs can be dragged past it; it does not move by itself. */
@@ -22,7 +24,7 @@ interface WaitingRowProps {
 const facts = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(" · ")
 
 /** A line of a playlist that has no song yet. */
-export const WaitingRow = memo(function WaitingRow({ row, colSpan, actions, isDraggable }: WaitingRowProps) {
+export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actions, isDraggable }: WaitingRowProps) {
   const { setNodeRef, transform, transition, isOver } = useSortable({
     id: -row.id,
     disabled: { draggable: true, droppable: !isDraggable },
@@ -35,8 +37,10 @@ export const WaitingRow = memo(function WaitingRow({ row, colSpan, actions, isDr
       className="song-row group h-14"
       style={isDraggable ? { transform: CSS.Transform.toString(transform), transition, ...(isOver ? { borderTop: "2px solid var(--night-lit)" } : {}) } : undefined}
     >
+      {before > 0 && <td colSpan={before} />}
       <td colSpan={colSpan} className="px-4 py-2">
         <div className="flex items-center gap-4">
+          <div className="-mr-1 h-10 w-10 flex-none rounded-[8px] border border-dashed border-[var(--hair)]" aria-hidden="true" />
           <div className="min-w-0 flex-1 text-[var(--text-3)]">
             <div className="truncate text-[14px]">{row.title}</div>
             <div className="truncate text-[13px]">{facts(row.artist, row.album, !!row.duration && formatDuration(row.duration))}</div>
