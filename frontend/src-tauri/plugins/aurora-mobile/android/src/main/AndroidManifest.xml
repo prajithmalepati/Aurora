@@ -13,9 +13,11 @@
             android:name=".KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- not exported: no other app may bind it. The lock screen, the notification and headsets go through the
+             system's session, not through this door; the filter is for our own SessionToken -->
         <service
             android:name=".Media3Service"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
