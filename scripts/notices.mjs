@@ -217,6 +217,7 @@ async function others(rust) {
     ["Microsoft WebView2 loader (Windows)", `with webview2-com-sys ${inside("webview2-com-sys").version}`,
       "BSD-3-Clause", "webview2-loader.txt"],
     ["shadcn/ui", "(component styles copied into Aurora)", "MIT", "shadcn.txt"],
+    ["Bergamot translator and models by Mozilla", "0.6.0 (source: https://github.com/mozilla/translations)", "MPL-2.0", "MPL-2.0.txt"],
   ]
   return Promise.all(parts.map(async ([name, version, licence, file]) =>
     ({ name, version, licence, texts: [(await readFile(text(file), "utf8")).trim()] })))
