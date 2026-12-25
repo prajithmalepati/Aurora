@@ -114,6 +114,7 @@ async fn pass(
     gone: Gone,
     mut progress: impl FnMut(usize) + Send,
 ) -> Result<Outcome, Failure> {
+    let newest = servers::newest(&*db.lock().await).map_err(|_| Failure::Storage)?;
     let mut pager = Pager::new(client);
     let mut out = Outcome::default();
     while let Some(batch) = pager.next().await? {
@@ -132,8 +133,10 @@ async fn pass(
             .is_some_and(|s| s.song_count > 0);
     out.complete = pager.complete() && !emptied;
     if out.complete {
-        let marked = servers::mark_missing(&*db.lock().await, server_id, pager.seen(), gone)
-            .map_err(|_| Failure::Storage)?;
+        let conn = db.lock().await;
+        let marked = servers::mark_missing(&conn, server_id, pager.seen(), gone).map_err(|_| Failure::Storage)?;
+        // without the rows of songs that only moved
+        out.counts.added = servers::added_since(&conn, server_id, newest).map_err(|_| Failure::Storage)?;
         (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     Ok(out)
