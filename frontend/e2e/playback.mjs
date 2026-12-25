@@ -1583,6 +1583,7 @@ async function translation({ page, lib }) {
   const button = (root, name) => root.getByRole("button", { name, exact: true })
   const calls = []
   let state = { state: "absent", done: 0 }
+  let full = false
   const answer = (route) => route.fulfill({
     json: { data: { engine_ready: state.state === "ready", languages: [{ id: "ja", download: 51_594_117, size: 75_255_499, ...state }] }, message: "ok" },
   })
@@ -1596,7 +1597,7 @@ async function translation({ page, lib }) {
       return route.fulfill({ body: path.split("/").at(-1), contentType: "application/octet-stream" })
     }
     if (method !== "GET") calls.push(`${method} ${path}`)
-    if (method === "POST") state = { state: "loading", done: 0 }
+    if (method === "POST") state = full ? { state: "failed", reason: "disk_full", done: 0, here: 40_000_000 } : { state: "loading", done: 0 }
     else if (method === "DELETE") state = { state: "absent", done: 0 }
     else if (state.state === "loading") state = state.done >= 0.8 ? { state: "ready", done: 1 } : { state: "loading", done: state.done + 0.4 }
     return answer(route)
@@ -1737,15 +1738,11 @@ async function translation({ page, lib }) {
     await button(panel, "Show translation").waitFor()
     check("translation: and the words stand alone again", (await panel.locator(".english-line").count()) === 0)
 
-    state = { state: "failed", reason: "disk_full", done: 0, here: 40_000_000 }
-    await page.getByRole("button", { name: "Close lyrics panel" }).click()
-    await page.locator(".night-sidebar").getByRole("button", { name: "Albums", exact: true }).click()
-    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
-    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
-    await row.getByText("Download not finished, 40 MB").waitFor()
-    await page.getByRole("button", { name: "Open lyrics" }).click()
+    full = true
     await button(panel, "Show translation").click()
+    await button(panel, "Download").click()
     await panel.getByText("There is not enough room on the disk.").waitFor()
+    await row.getByText("Download not finished, 40 MB").waitFor()
     const before = calls.length
     await button(panel, "Not now").click()
     await row.getByText("Download not finished, 40 MB").waitFor({ state: "detached" })
