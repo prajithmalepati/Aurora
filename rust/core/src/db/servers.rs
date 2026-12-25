@@ -625,7 +625,7 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
             if old.stamp != new.stamp {
                 read_again.execute([old.id])?;
             } else if copied.contains(&old.id) && old.size.is_some() && old.size == new.size {
-                kept::follow(conn, old.id)?;
+                kept::same_file(conn, old.id)?;
             }
             done.extend([old.id, new.id]);
         }
@@ -1001,7 +1001,7 @@ mod tests {
         conn.execute_batch("INSERT INTO kept_files (song_id, name, stamp, size, kept_at) SELECT id, id || 'n', 's', file_size, 'x' FROM songs")
             .unwrap();
         for song in [1, 2] {
-            kept::follow(&conn, song).unwrap();
+            kept::same_file(&conn, song).unwrap();
         }
         let current = || [1, 2, 3].map(|song| kept::copy(&conn, song).unwrap().unwrap().1);
         assert_eq!(current(), [true, true, false]);
