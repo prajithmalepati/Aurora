@@ -231,6 +231,9 @@ fn format_startup_diagnostic(log_dir: &str, log_file: &str) -> String {
 }
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(15);
+/// The first start after an update copies the whole library before it changes
+/// it: minutes for a large one on a slow disk.
+const FIRST_TIMEOUT: Duration = if cfg!(test) { HEALTH_TIMEOUT } else { Duration::from_secs(300) };
 
 /// Outcome of one spawn + health-gate cycle on a fresh port. The server that
 /// was started is in `SidecarState::child`.
@@ -281,6 +284,7 @@ fn gate_once(
     log_path: Option<&std::path::Path>,
     token: &str,
     last_exit: LastExit,
+    patience: Duration,
 ) -> std::io::Result<Gate> {
     let port = find_free_port();
     let url = format!("http://127.0.0.1:{}/api/health", port);
@@ -314,7 +318,7 @@ fn gate_once(
                 None => return Ok(Gate::Closing),
             }
         }
-        if start.elapsed() >= HEALTH_TIMEOUT {
+        if start.elapsed() >= patience {
             return Ok(Gate::Unhealthy(port));
         }
         if is_healthy(&client, &url) {
@@ -341,7 +345,7 @@ fn first_start(
 ) -> std::io::Result<FirstStart> {
     let mut failed = 0u32;
     loop {
-        match gate_once(state, bin, log_path, token, LastExit::Closed)? {
+        match gate_once(state, bin, log_path, token, LastExit::Closed, FIRST_TIMEOUT)? {
             Gate::Healthy(port) => return Ok(FirstStart::Up { port, healthy: true }),
             Gate::Unhealthy(port) => return Ok(FirstStart::Up { port, healthy: false }),
             Gate::Closing => return Ok(FirstStart::Closing),
@@ -574,7 +578,7 @@ fn gate_restart(
     log_path: Option<&std::path::Path>,
     token: &str,
 ) -> std::io::Result<Gate> {
-    gate_once(state, bin, log_path, token, LastExit::Crash)
+    gate_once(state, bin, log_path, token, LastExit::Crash, HEALTH_TIMEOUT)
 }
 
 /// Restart after the sidecar died with `code`. Each attempt goes through the

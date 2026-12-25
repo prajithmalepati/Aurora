@@ -156,6 +156,29 @@ async function trimEditor({ page, lib }) {
   await apiCall("DELETE", `/playlists/${data.id}`)
 }
 
+/** The song that was playing goes on from where Aurora was closed, in the bar and to the ear. */
+async function queueRestorePlace({ page, lib }) {
+  const { id } = lib.get("len_300s.flac")
+  await page.evaluate((id) => {
+    window.__auroraTest.player.getState().stop()
+    localStorage.setItem("aurora-queue-v1", JSON.stringify({
+      queueIds: [id], originalQueueIds: [], currentSongId: id, currentIndex: 0,
+      seek: 120, repeatMode: "none", shuffle: false, queuePlaylistId: null,
+    }))
+  }, id)
+  await page.reload()
+  await page.waitForFunction((id) => window.__auroraTest?.player.getState().currentSong?.id === id, id, { timeout: 15_000 })
+  await sleep(500)
+  await page.keyboard.press("Space")
+  await page.waitForFunction(() => window.Howler._howls.some((h) => h.playing()))
+  await sleep(1500)
+  const heard = await page.evaluate(() => window.Howler._howls.filter((h) => h.playing()).map((h) => h.seek()))
+  const { seek } = await readState(page)
+  check("queue restore: the song goes on where it was", heard.length === 1 && heard[0] > 120 && heard[0] < 125, heard.join())
+  check("queue restore: and the bar says so", Math.abs(seek - heard[0]) < 1, `${seek} and ${heard[0]}`)
+  await page.evaluate(() => window.__auroraTest.player.getState().stop())
+}
+
 /** A saved 250-song queue comes back whole after a reload (not just page 1). */
 async function queueRestore250(ctx) {
   const { page } = ctx
@@ -2883,6 +2906,9 @@ async function dialogs({ page, lib }) {
     const title = await page.locator("#edit-title").inputValue()
     check("dialogs: a song's editor holds that song", title === song.title, title)
     await page.locator("#edit-title").fill("typed and left")
+    await page.mouse.click(4, 4)
+    await sleep(400)
+    check("dialogs: a click beside the editor keeps what was typed", (await page.locator("#edit-title").inputValue()) === "typed and left")
     await close()
   }
 
@@ -3496,6 +3522,7 @@ const SCENARIOS = {
   usability,
   "usability-looks": usabilityLooks,
   "queue-restore-250": queueRestore250,
+  "queue-restore-place": queueRestorePlace,
   "trim-repeat-one": trimRepeatOne,
   "trim-editor": trimEditor,
   "song-page": songPage,

@@ -84,6 +84,7 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
                 duration: r.get(6)?,
                 isrc: r.get(7)?,
                 mbid: r.get(8)?,
+                ..Default::default()
             },
             refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
         })

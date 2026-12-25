@@ -86,6 +86,8 @@ export function useKeyboardShortcuts() {
       const isTyping =
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
+        // letters look for a choice there
+        tag === "SELECT" ||
         active?.isContentEditable === true
 
       // Escape — blur, allow dialog to handle rest

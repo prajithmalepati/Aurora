@@ -818,6 +818,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
         .iter()
         .map(|s| {
             let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            let ms = |key: &str| s.get(key).and_then(Value::as_i64).map_or(0, |ms| ms.max(0));
             ImportSong {
                 file_path: text("file_path"),
                 title: text("title").unwrap_or_default(),
@@ -826,6 +827,10 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
                 duration: s.get("duration").and_then(Value::as_f64),
                 isrc: text("isrc").and_then(|t| recording::isrc(&t)),
                 mbid: text("mbid").and_then(|t| recording::mbid(&t)),
+                trim: match (ms("start_time_ms"), ms("end_time_ms")) {
+                    (start, end) if end != 0 && start >= end => (0, 0),
+                    trim => trim,
+                },
             }
         })
         .collect();

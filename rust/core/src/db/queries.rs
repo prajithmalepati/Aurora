@@ -1462,6 +1462,8 @@ pub struct ImportSong {
     pub duration: Option<f64>,
     pub isrc: Option<String>,
     pub mbid: Option<String>,
+    /// Where it starts and ends in the playlist, in ms; 0 for the song's own.
+    pub trim: (i64, i64),
 }
 
 /// What became of a list that was brought in.
@@ -1490,7 +1492,7 @@ pub fn import_playlist(
 ) -> Result<Imported> {
     use super::matching::{Found, Matcher};
     enum Place<'a> {
-        Song(i64),
+        Song(i64, (i64, i64)),
         Waiting(&'a ImportSong),
     }
     let matcher = Matcher::new(conn, songs)?;
@@ -1502,7 +1504,7 @@ pub fn import_playlist(
         let found = matcher.find(song, &[], &seen, true);
         if let Found::Certain(id) = found {
             if seen.insert(id) {
-                places.push(Place::Song(id));
+                places.push(Place::Song(id, song.trim));
             }
             continue;
         }
@@ -1539,11 +1541,11 @@ pub fn import_playlist(
 
     for (pos, place) in places.iter().enumerate() {
         match place {
-            Place::Song(id) => {
+            Place::Song(id, (start, end)) => {
                 tx.execute(
                     "INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
-                     VALUES (?1, ?2, ?3, ?4, 0, 0)",
-                    rusqlite::params![playlist_id, id, pos as i64, now],
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    rusqlite::params![playlist_id, id, pos as i64, now, start, end],
                 )?;
             }
             Place::Waiting(song) => super::waiting::add(&tx, playlist_id, pos as i64, song, &now)?,
