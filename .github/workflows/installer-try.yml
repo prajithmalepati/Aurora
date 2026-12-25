@@ -21,11 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [update, assistant, back]
-        # the released version, and the test build of 2.2
-        from: [v2.1.0, '51759888044']
+        # from: the version already there, a release or the run of a build; to: the run of the build to try
         include:
-          - { part: fresh, from: v2.1.0 }
+          - { part: fresh, from: v2.1.0, to: '51766845763' }
+          - { part: update, from: v2.1.0, to: '51766845763' }
+          - { part: assistant, from: v2.1.0, to: '51766845763' }
+          - { part: back, from: v2.1.0, to: '51766845763' }
+          - { part: back, from: '51766845763', to: '51763353475' }
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -36,7 +38,7 @@ jobs:
         run: |
           $from = '${{ matrix.from }}'
           if ($from -like 'v*') { gh release download $from -p '*_x64-setup.exe' -D old } else { gh run download $from -n aurora-windows -D old }
-          gh run download (Get-Content .github/installer-try/run.txt).Trim() -n aurora-windows -D new
+          gh run download '${{ matrix.to }}' -n aurora-windows -D new
           Get-ChildItem old, new -Recurse -File | ForEach-Object { "$($_.Name) $($_.Length)" }
       - name: Try them
         shell: pwsh
