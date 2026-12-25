@@ -53,8 +53,8 @@ export function useFollow(box: RefObject<HTMLElement | null>, active: number, li
     if (!hand.current?.held()) follow.current(!fresh)
   }, [active, lines])
 
-  useSteady(box, "button", lines, grown, (view, shift) => {
-    if (hand.current?.held()) view.scrollTop += shift
+  useSteady(box, "button", lines, [grown], (view, top) => {
+    if (hand.current?.held()) view.scrollTop = top
     else follow.current(false)
   })
 

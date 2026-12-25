@@ -115,7 +115,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
         <SyncedLyrics lines={lines} english={song.english} seekTo={seekTo} />
       ) : (
         <>
-          <SteadyBox lines={lyrics} grown={song.english} className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
+          <SteadyBox lines={lyrics} grown={[song.english, shown]} className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
             {songId === undefined ? (
               <EmptyState />
             ) : !loaded ? (

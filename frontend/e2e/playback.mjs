@@ -1575,6 +1575,7 @@ const PRETENDED_ENGINE = `function loadBergamot(module) {
 async function translation({ page, lib }) {
   const beside = join(AUDIO_DIR, "len_300s.lrc")
   const english = join(AUDIO_DIR, "len_45s.lrc")
+  const untimed = join(AUDIO_DIR, "len_20s.lrc")
   const verse = ["紙の舟を川に流した", "窓の外で猫が寝ている", "青い傘をさして歩く", "ラジオの音が小さくなる"]
   const lines = [...verse, "", ...verse, "", ...verse, "", "la la la", ...verse.slice(0, 3)]
   const words = page.locator(".sky-lyrics")
@@ -1603,6 +1604,7 @@ async function translation({ page, lib }) {
   await page.route(engine, (route) => route.fulfill({ body: PRETENDED_ENGINE, contentType: "text/javascript" }))
   writeFileSync(beside, lines.map((l, i) => `[00:${String(i * 3).padStart(2, "0")}.00]${l}`).join("\n"), { flag: "wx" })
   writeFileSync(english, "[00:00.00]The paper boat goes down the river\n[00:04.00]And the cat is asleep", { flag: "wx" })
+  writeFileSync(untimed, Array(10).fill(verse.join("\n")).join("\n\n"), { flag: "wx" })
   try {
     await playQueue(page, [lib.get("len_300s.flac")])
     await page.getByRole("button", { name: "Open Now Playing" }).click()
@@ -1695,6 +1697,33 @@ async function translation({ page, lib }) {
     check("translation: a list scrolled by hand keeps the line at its top", at > 0 && Math.abs(is - was) <= 1, `line ${at}: ${was} → ${is}`)
     await button(panel, "Show translation").click()
     check("translation: is there at once the second time", (await panel.locator(".english-line").count()) === 15 && calls.length === 7, calls.join())
+
+    await playQueue(page, [lib.get("len_20s.flac")])
+    await page.evaluate(() => window.__auroraTest.player.setState({ isPlaying: false }))
+    await page.waitForFunction(() => document.querySelectorAll("[data-side-panel] [data-line] .english-line").length === 40)
+    check("translation: words without times have no sign in the gap between two verses", (await panel.locator("[data-line] svg").count()) === 0)
+    await button(panel, "Hide translation").click()
+    const read = (at) => list.evaluate((view, at) => {
+      const top = view.getBoundingClientRect().top
+      const all = [...view.querySelectorAll("[data-line]")]
+      const line = all[at] ?? all.findLast((el) => el.getBoundingClientRect().top <= top + 0.5)
+      return [all.indexOf(line), line.getBoundingClientRect().top - top]
+    }, at)
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight / 3))
+    const moved = []
+    for (const name of ["Show pronunciation", "Show translation", "Hide pronunciation", "Hide translation"]) {
+      await sleep(100)
+      const [at, was] = await read()
+      await button(panel, name).click()
+      moved.push([at, Math.round((await read(at))[1] - was)])
+    }
+    check("translation: words without times stay where they are read", moved.every(([at, by]) => at > 5 && Math.abs(by) <= 1), JSON.stringify(moved))
+    await button(panel, "Show translation").click()
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight))
+    await sleep(100)
+    await button(panel, "Hide translation").click()
+    const left = await list.evaluate((view) => view.scrollHeight - view.clientHeight - view.scrollTop)
+    check("translation: and at their end they stay at their end", left <= 1, `${left} from it`)
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
 
     await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
@@ -1708,12 +1737,26 @@ async function translation({ page, lib }) {
     await button(panel, "Show translation").waitFor()
     check("translation: and the words stand alone again", (await panel.locator(".english-line").count()) === 0)
 
+    state = { state: "failed", reason: "disk_full", done: 0, here: 40_000_000 }
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+    await page.locator(".night-sidebar").getByRole("button", { name: "Albums", exact: true }).click()
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    await row.getByText("Download not finished, 40 MB").waitFor()
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(panel, "Show translation").click()
+    await panel.getByText("There is not enough room on the disk.").waitFor()
+    const before = calls.length
+    await button(panel, "Not now").click()
+    await row.getByText("Download not finished, 40 MB").waitFor({ state: "detached" })
+    check("translation: a full disk gets its room back", calls.slice(before).join() === "DELETE /ja", calls.slice(before).join())
+
     await playQueue(page, [lib.get("len_45s.flac")])
     await panel.getByText("The paper boat goes down the river").waitFor()
     check("translation: no button for English words", (await panel.getByRole("button", { name: "translation" }).count()) === 0)
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
   } finally {
-    for (const path of [beside, english]) rmSync(path, { force: true })
+    for (const path of [beside, english, untimed]) rmSync(path, { force: true })
     await page.unroute(api)
     await page.unroute(engine)
     await page.evaluate(() => {

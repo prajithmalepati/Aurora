@@ -39,7 +39,7 @@ export function SkyLyrics({ songId }: { songId: number }) {
         {lines.length > 0 ? (
           <SkyLines lines={lines} english={song.english} />
         ) : (
-          <SteadyBox lines={lyrics} grown={song.english} className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
+          <SteadyBox lines={lyrics} grown={[song.english, shown]} className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
             {words ? <p><PlainLines text={words} latin={shown ? lyrics?.latin_plain : null} english={song.english} /></p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
             {loaded && !words && offer}
           </SteadyBox>

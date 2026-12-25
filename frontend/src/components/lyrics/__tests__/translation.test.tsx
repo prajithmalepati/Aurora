@@ -5,12 +5,12 @@ import type { TranslatorLanguage } from "@/stores/translatorStore"
 import { PlainLines, Sung } from "../Pronunciation"
 import { TranslatorAsk, WordTools } from "../Translation"
 import type { SongEnglish } from "../useEnglish"
-import { shiftAt } from "../useSteady"
+import { shiftAt, stoodAt } from "../useSteady"
 
 // the stores read what was kept as they are loaded
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
-const file: TranslatorLanguage = { id: "ja", download: 51_594_117, size: 75_255_499, state: "absent", done: 0 }
+const file: TranslatorLanguage = { id: "ja", download: 51_594_117, size: 75_255_499, here: 0, state: "absent", done: 0 }
 const ask = (more: Partial<TranslatorLanguage>) => renderToStaticMarkup(<TranslatorAsk file={{ ...file, ...more }} />)
 const tools = (more: Partial<SongEnglish>, sounds = false) =>
   renderToStaticMarkup(<WordTools sounds={sounds} song={{ file, waiting: false, english: undefined, state: "off", again: () => {}, ...more }} />)
@@ -28,6 +28,10 @@ describe("what a line says in English", () => {
   it("stands under words without times", () => {
     const html = renderToStaticMarkup(<PlainLines text={"紙の舟\n\n青い傘"} english={["A paper boat", null, "A blue umbrella"]} />)
     expect(html).toContain('青い傘</span><span class="english-line" lang="en">A blue umbrella</span>')
+  })
+  it("words without times have no note sign in the gap between two verses", () => {
+    const html = renderToStaticMarkup(<PlainLines text={"One line\n\n* * *\nAnother"} />)
+    expect(html.replace(/<span[^>]*>|<\/span>/g, "|")).toBe("|One line||||* * *||Another|")
   })
 })
 
@@ -80,5 +84,10 @@ describe("the view, when English comes in above it", () => {
     expect(shiftAt([0, 40, 80, 120], [0, 60, 120, 180], 85)).toBe(40)
     expect(shiftAt([8, 40, 80], [8, 60, 120], 0)).toBe(0)
     expect(shiftAt([0, 40], [0, 40, 80], 50)).toBe(0)
+  })
+  it("a view that its shorter lines pushed up is known to have stood further down", () => {
+    expect(stoodAt({ scrollTop: 700, scrollHeight: 1200, clientHeight: 500 }, 1500)).toBe(1500)
+    expect(stoodAt({ scrollTop: 300, scrollHeight: 1200, clientHeight: 500 }, 1500)).toBe(300)
+    expect(stoodAt({ scrollTop: 700, scrollHeight: 1200, clientHeight: 500 }, 200)).toBe(700)
   })
 })

@@ -1,5 +1,5 @@
 import { LineWords } from "./LineWords"
-import { hasKana, langOf } from "@/lib/lyrics"
+import { hasKana, hasWords, langOf } from "@/lib/lyrics"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { English } from "@/stores/translationStore"
 import type { Lyrics } from "@/types/lyrics"
@@ -21,12 +21,12 @@ export function Sung({ line, latin, english, japanese }: { line: string; japanes
   )
 }
 
-/** Words without times, line by line. */
+/** Words without times, line by line. What has no words, such as the gap between two verses, stays as it is. */
 export function PlainLines({ text, latin, english }: { text: string; latin?: Lyrics["latin_plain"]; english?: English }) {
   const japanese = hasKana(text)
   return text.split("\n").map((line, i) => (
     <span key={i} className="block min-h-[1lh]" data-line="">
-      <Sung line={line} latin={latin?.[i]} english={english?.[i]} japanese={japanese} />
+      {hasWords(line) ? <Sung line={line} latin={latin?.[i]} english={english?.[i]} japanese={japanese} /> : line}
     </span>
   ))
 }
