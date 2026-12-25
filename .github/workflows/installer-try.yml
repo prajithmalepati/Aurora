@@ -24,6 +24,8 @@ jobs:
         part: [update, assistant, back]
         # the released version, and the test build of 2.2
         from: [v2.1.0, '51759888044']
+        include:
+          - { part: fresh, from: v2.1.0 }
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

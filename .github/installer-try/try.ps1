@@ -1,6 +1,6 @@
 # The way of a listener: 2.1.0 with a library, the update as the app starts it, the update with an assistant connected,
 # removing Aurora, putting it back, and the older version over the newer one.
-param([ValidateSet('update', 'assistant', 'back')] $part)
+param([ValidateSet('update', 'assistant', 'back', 'fresh')] $part)
 $ErrorActionPreference = 'Stop'
 $app = "$env:LOCALAPPDATA\Aurora"
 $data = "$app\Aurora"
@@ -30,6 +30,7 @@ function StopApp {
   Get-Process Aurora, app, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 2
 }
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Try -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);'
 # whether the window's lower end, where the player is, lies above the taskbar
 function Fits($name) {
@@ -91,6 +92,25 @@ function Bridge {
   $i = New-Object System.Diagnostics.ProcessStartInfo $server, 'mcp'
   $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
   [System.Diagnostics.Process]::Start($i)
+}
+
+if ($part -eq 'fresh') {
+  '## someone new: no library, and a web view that never ran'
+  Check 'it installs' ((Setup $new '/S') -eq 0) (Version)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  Open; WaitFor { (Get-Process Aurora -ErrorAction SilentlyContinue).MainWindowHandle -ne 0 }
+  "  a window after $($clock.ElapsedMilliseconds) ms"
+  Fits 'the window fits as it opens'
+  foreach ($s in 1, 3, 6, 10, 15, 25) {
+    while ($clock.Elapsed.TotalSeconds -lt $s) { Start-Sleep -Milliseconds 100 }
+    Shot "0-new-$s-s"
+  }
+  Fits 'and later too'
+  Check 'the server runs' ($null -ne (Get-Process aurora_server -ErrorAction SilentlyContinue))
+  StopApp
+  Get-ChildItem "$env:LOCALAPPDATA\com.*aurora*", "$env:LOCALAPPDATA\app.aurora*" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "out\$($_.Name)" }
+  "$script:failed failed"
+  exit $script:failed
 }
 
 '## 2.1.0 with a library'
