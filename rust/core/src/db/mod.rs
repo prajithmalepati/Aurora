@@ -132,6 +132,7 @@ fn write_backup(conn: &Connection, db_path: &Path, before: i64) -> Result<()> {
         anyhow::ensure!(n <= MAX_BACKUPS, fail("no free backup name"));
     }
 
+    clear_leftovers(db_path);
     let mut tmp = first.clone().into_os_string();
     tmp.push(format!(
         ".{}-{}.tmp",
@@ -171,6 +172,21 @@ fn write_backup(conn: &Connection, db_path: &Path, before: i64) -> Result<()> {
     let result = publish();
     let _ = std::fs::remove_file(&tmp);
     result
+}
+
+/// Copies that were cut off, as by a computer switched off meanwhile, are as
+/// large as the library. A young one may still be being written.
+fn clear_leftovers(db_path: &Path) {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let Some(folder) = db_path.parent() else { return };
+    let ours = format!("{}.pre-v", db_path.file_name().unwrap_or_default().to_string_lossy());
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if name.starts_with(&ours) && name.ends_with(".tmp") && age.is_some_and(|a| a > OLD) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
