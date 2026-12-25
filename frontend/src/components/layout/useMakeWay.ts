@@ -19,6 +19,12 @@ function free(head: HTMLElement) {
   head.style.paddingRight = ""
   delete head.dataset.aside
   delete head.dataset.tight
+  delete head.dataset.line
+}
+
+/** Whether the head is a name without a cover and the buttons beside it. */
+function inOneLine({ children: [name, buttons] }: HTMLElement) {
+  return !!name?.matches(".head-name") && name.getBoundingClientRect().bottom > buttons.getBoundingClientRect().top
 }
 
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
@@ -32,6 +38,7 @@ function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   // what sticks out into the head's own padding is no overflow to a browser
   const fits = () =>
     head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
+  if (inOneLine(head)) head.dataset.line = ""
   const title = head.querySelector("h1")
   const titled = () => !title || whole(title)
   head.style.paddingRight = `${room}px`
@@ -69,11 +76,13 @@ function place(head: HTMLElement, parts: string | undefined, out: boolean, move:
   if (!moves || head.dataset.aside === undefined) return free(head)
   const aside = head.style.paddingRight
   const tight = head.dataset.tight !== undefined
+  const line = head.dataset.line !== undefined
   free(head)
   const back = seen()
   head.style.paddingRight = aside
   head.dataset.aside = ""
   if (tight) head.dataset.tight = ""
+  if (line) head.dataset.line = ""
   const ways = rows.map((row, i) =>
     row.animate([{ transform: `translateX(${from[i] - beside[i]}px)` }, { transform: `translateX(${back[i] - beside[i]}px)` }], GOES),
   )
