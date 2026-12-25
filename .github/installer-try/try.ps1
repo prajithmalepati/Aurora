@@ -25,6 +25,15 @@ function StopApp {
   Get-Process Aurora, app, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 2
 }
+Add-Type -Namespace Try -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);'
+# whether the window's lower end, where the player is, lies above the taskbar
+function Fits($name) {
+  $h = (Get-Process Aurora, app -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+  $r = New-Object int[] 4
+  [Try.Win]::GetWindowRect($h, $r) | Out-Null
+  $a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  Check $name ($r[3] -gt 0 -and $r[3] -le $a.Bottom + 8 -and $r[2] -le $a.Right + 8) "window $($r -join ' '), room $($a.Right)x$($a.Bottom)"
+}
 function Shot($name) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -102,6 +111,7 @@ $code = Setup $new '/P /R /UPDATE'
 Check 'the update goes through' ($code -eq 0) "$code $(Version)"
 Check 'the old program file is gone' (-not (Test-Path "$app\app.exe"))
 Start-Sleep 30; Shot '2-updated'
+Fits 'the window fits the screen'
 Check 'Aurora is open again' ($null -ne (Get-Process Aurora -ErrorAction SilentlyContinue))
 Check 'and so is its server' ($null -ne (Get-Process aurora_server -ErrorAction SilentlyContinue))
 Get-ChildItem $data | ForEach-Object { "  $($_.Name) $($_.Length)" }
@@ -120,8 +130,8 @@ Check 'the update goes through' ($code -eq 0) "$code"
 "  the bridge is $(if ($b.HasExited) { 'ended' } else { 'still running' })"
 
 '## the update with an assistant that starts its bridge again at once'
-$again = Start-ThreadJob { param($exe)
-  while ($true) {
+$again = Start-ThreadJob { param($exe, $stop)
+  while (-not (Test-Path $stop)) {
     try {
       $i = New-Object System.Diagnostics.ProcessStartInfo $exe, 'mcp'
       $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
@@ -129,7 +139,7 @@ $again = Start-ThreadJob { param($exe)
     } catch { }
     Start-Sleep -Milliseconds 100
   }
-} -ArgumentList $server
+} -ArgumentList $server, "$PWD\stop"
 Start-Sleep 2
 $want = (Get-FileHash $server).Hash
 # an older server in its place shows whether the file is really replaced
@@ -147,11 +157,17 @@ Start-Sleep 3
 $left = Get-ChildItem $app -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -NotLike "$data\*" | ForEach-Object { $_.FullName.Substring($app.Length) }
 Check 'nothing of the program stays' (-not $left) ($left -join ', ')
 Check 'the library stays' (Test-Path "$data\aurora.db")
-$again | Stop-Job; $again | Remove-Job -Force
-StopApp
+New-Item -ItemType File "$PWD\stop" | Out-Null
+Start-Sleep 1; StopApp
+$again | Wait-Job -Timeout 20 | Out-Null
+Remove-Item "$app\backend" -Recurse -Force -ErrorAction SilentlyContinue
 
 '## back again, and the older version over the newer library'
 Check 'it installs again' ((Setup $new '/S') -eq 0) (Version)
+Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter .window-state.json -ErrorAction SilentlyContinue | Remove-Item
+Open; Start-Sleep 20; Shot '4-first-start'
+Fits 'and fits at a first start'
+StopApp
 Check 'with the same library' ((Library) -eq $before)
 Check 'the older version installs over it' ((Setup $old '/S') -eq 0) (Version)
 Get-ChildItem $app -Filter *.exe | ForEach-Object { "  $($_.Name) $($_.VersionInfo.ProductVersion)" }
