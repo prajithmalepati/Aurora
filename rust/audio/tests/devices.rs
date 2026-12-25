@@ -287,6 +287,78 @@ fn a_paused_song_keeps_its_place_while_devices_change() {
     h.heard(3.0);
 }
 
+/// "a" at its first second, told to play while no output can be opened.
+fn waiting_at_play(before: impl Fn(&Devices)) -> H {
+    let h = start(PATIENCE, before);
+    h.engine.load("a", &tone()).unwrap();
+    h.engine.seek("a", 1.0);
+    h.engine.play("a");
+    sleep(Duration::from_millis(300));
+    let seen: Vec<Event> = h.rx.try_iter().collect();
+    let told = |e: &Event| is_lost(e) || matches!(e, Event::PlayError { .. } | Event::Play { .. });
+    assert!(!seen.iter().any(told), "{seen:?}");
+    h
+}
+
+#[test]
+fn play_waits_a_moment_for_a_device_that_does_not_open() {
+    let h = waiting_at_play(|d| d.refuse(true));
+    h.devices.refuse(false);
+    h.ends_undisturbed();
+    h.opens(&["null"]);
+    h.heard(2.0);
+}
+
+#[test]
+fn play_waits_a_moment_for_any_device() {
+    let h = waiting_at_play(|d| d.pull_out("null"));
+    h.devices.plug_in("headphones");
+    let seen = h.until(is_end);
+    let plays = seen.iter().filter(|e| matches!(e, Event::Play { .. })).count();
+    assert_eq!(plays, 1, "{seen:?}");
+    h.heard(2.0);
+}
+
+#[test]
+fn a_song_that_waits_at_play_can_be_put_elsewhere() {
+    let h = waiting_at_play(|d| d.refuse(true));
+    h.engine.seek("a", 2.0);
+    assert_eq!(h.engine.position("a"), 2.0);
+    h.devices.refuse(false);
+    h.ends_undisturbed();
+    h.heard(1.0);
+}
+
+#[test]
+fn pause_stop_and_unload_end_the_wait_at_play() {
+    let acts: [fn(&Engine); 3] = [|e| e.pause("a"), |e| e.stop("a"), |e| e.unload("a")];
+    for act in acts {
+        let h = waiting_at_play(|d| d.refuse(true));
+        act(&h.engine);
+        assert!(!h.engine.is_playing("a"));
+        h.devices.refuse(false);
+        sleep(PATIENCE);
+        let seen: Vec<Event> = h.rx.try_iter().collect();
+        let calm = |e: &Event| matches!(e, Event::Pause { .. } | Event::Position { .. });
+        assert!(seen.iter().all(calm), "{seen:?}");
+        h.opens(&[]);
+    }
+}
+
+#[test]
+fn a_device_that_goes_during_the_wait_at_play_is_a_loss_not_another_device() {
+    let h = waiting_at_play(|d| {
+        d.plug_in("headphones");
+        d.refuse(true);
+    });
+    h.devices.pull_out("headphones");
+    h.devices.refuse(false);
+    let seen = h.until(is_lost);
+    assert!(matches!(&seen[..], [Event::DeviceLost { at_play: false, .. }]), "{seen:?}");
+    assert!(!h.engine.is_playing("a"));
+    h.opens(&[]);
+}
+
 /// Opens, but takes the engine's thread down when Play asks for the device.
 struct Fatal(NullOutput);
 
