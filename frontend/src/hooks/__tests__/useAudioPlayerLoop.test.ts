@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
 
   type Effect = { deps?: unknown[]; cleanup?: void | (() => void) }
   const hooks = { refs: [] as { current: unknown }[], effects: [] as Effect[], ref: 0, effect: 0 }
-  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>() }
+  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>(), slow: new Set<string>() }
 })
 
 vi.mock("react", () => ({
@@ -77,8 +77,19 @@ class Engine {
     this.source = source
     // as the web engine: a source that does not come fails a moment later and never plays
     if (h.dead.has(source.url)) return void setTimeout(() => this.emit("loaderror", { code: 4, name: "x", message: "", format: "flac" }), 100)
+    if (h.slow.has(source.url)) return
     this.loaded = true
     setTimeout(() => this.emit("load"), 100)
+  }
+  /** The file of a slow song is there. Aurora's own engine now does what it was told meanwhile. */
+  arrive() {
+    if (this.unloaded) return
+    this.loaded = true
+    this.emit("load")
+    if (this.playing) {
+      this.playing = false
+      this.play()
+    }
   }
   position() {
     return this.playing ? Math.min(DURATION, this.from + (Date.now() - this.since) / 1000) : this.from
@@ -97,6 +108,11 @@ class Engine {
     }, (DURATION - this.from) * 1000)
   }
   play() {
+    // as Aurora's own engine: it plays as soon as it is told to, heard or not
+    if (this.source && h.slow.has(this.source.url) && !this.loaded) {
+      this.since = Date.now()
+      this.playing = true
+    }
     if (this.playing || !this.loaded) return
     if (this.from >= DURATION) this.from = 0
     this.run()
@@ -108,7 +124,8 @@ class Engine {
     this.emit("pause")
   }
   stop() { this.halt(); this.from = 0 }
-  unload() { this.halt(); this.loaded = false }
+  unloaded = false
+  unload() { this.halt(); this.loaded = false; this.unloaded = true }
   seek(seconds: number) {
     const was = this.playing
     this.halt()
@@ -118,7 +135,8 @@ class Engine {
   duration() { return DURATION }
   setVolume(v: number) { this.volume = v }
   getVolume() { return this.volume }
-  fade(_from: number, to: number) { this.volume = to }
+  fades = 0
+  fade(_from: number, to: number) { this.volume = to; this.fades++ }
   isPlaying() { return this.playing }
   isLoaded() { return this.loaded }
   resetToStart() {}
@@ -185,6 +203,7 @@ beforeEach(() => {
   h.engines.length = 0
   h.post.mockReset().mockResolvedValue({})
   h.dead.clear()
+  h.slow.clear()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -484,6 +503,102 @@ describe("a sound device that is gone", () => {
     await t.run(1)
     expect(t.player().isPlaying).toBe(true)
     expect(t.toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+describe.each(["linear", "equalpower", "overlap", "lagged"])("a skip with a %s crossfade", (crossfadeCurve) => {
+  const engines = () => h.engines as Engine[]
+  const files = [1, 2, 3].map((id) => song({ id, file_path: `/music/${id}.mp3` }))
+  const slow = (id: number) => h.slow.add(`http://sidecar/api/songs/${id}/stream`)
+
+  async function start() {
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    t.player().playSong(files[0], files)
+    return t
+  }
+
+  it("lets go at once of a song that was never heard", async () => {
+    slow(1)
+    const t = await start()
+    await t.run(1)
+    expect(engines()[0].isPlaying()).toBe(true)
+    t.player().skip()
+    await t.run(0.25)
+    expect(engines()[0].unloaded).toBe(true)
+    expect(engines()[0].fades).toBe(0)
+    expect(t.player().isCrossfading).toBe(false)
+    engines()[0].arrive()
+    await t.run(1)
+    expect(t.sounding()).toEqual([engines()[1]])
+    expect(engines()[1].getVolume()).toBe(t.player().volume)
+  })
+
+  it("fades out of a song that was heard, paused and gone on", async () => {
+    const t = await start()
+    await t.run(5)
+    t.player().togglePlay()
+    await t.run(1)
+    t.player().togglePlay()
+    await t.run(1)
+    t.player().skip()
+    await t.run(1)
+    expect(engines()[0].isPlaying()).toBe(true)
+    expect(t.player().isCrossfading).toBe(true)
+    await t.run(6)
+    expect(engines()[0].unloaded).toBe(true)
+    expect(t.sounding()).toEqual([engines()[1]])
+  })
+
+  it.each([["the old one", [0]], ["the old one first", [0, 1]], ["the new one first", [1, 0]]])(
+    "pauses both songs when the device goes and %s is told", async (_name, told) => {
+      slow(2)
+      const t = await start()
+      await t.run(5)
+      t.player().skip()
+      await t.run(1)
+      const incoming = engines()[1]
+      const lose = (e: Engine) => {
+        e.playing = false
+        clearTimeout(e.endTimer!)
+        e.emit("devicelost", { atPlay: false })
+      }
+      for (const n of told) {
+        lose(engines()[n])
+        await t.run(0.25)
+      }
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.player().currentSong!.id).toBe(2)
+      incoming.arrive()
+      await t.run(1)
+      expect(t.sounding()).toEqual([])
+      t.player().togglePlay()
+      await t.run(1)
+      expect(t.sounding()).toEqual([incoming])
+    })
+
+  it("pauses a song whose address is still looked for when the one before loses the device", async () => {
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    const { api } = await import("@/lib/api")
+    let found: (answer: unknown) => void = () => {}
+    vi.mocked(api.get).mockReturnValue(new Promise((done) => (found = done)) as never)
+    const theirs = song({ id: 2, file_path: null, file_format: "mp3", source: "addon:x" })
+    t.player().playSong(files[0], [files[0], theirs])
+    await t.run(5)
+    t.player().skip()
+    await t.run(1)
+    const [old, incoming] = engines()
+    old.playing = false
+    clearTimeout(old.endTimer!)
+    old.emit("devicelost", { atPlay: false })
+    await t.run(1)
+    expect(t.player().isPlaying).toBe(false)
+    found({ data: { type: "stream", url: "http://addon/b" } })
+    await t.run(8)
+    expect(t.sounding()).toEqual([])
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.sounding()).toEqual([incoming])
+    expect(incoming.getVolume()).toBe(t.player().volume)
   })
 })
 
