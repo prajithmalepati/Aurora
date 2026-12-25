@@ -2292,6 +2292,7 @@ async function waitingRows({ page }) {
     await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
     await page.getByText("Not in your library", { exact: true }).waitFor()
     await headFits(page, "waiting-rows")
+    check("waiting-rows: a placeholder that has no room ends in an ellipsis", await page.locator(".view-search input").evaluate((el) => getComputedStyle(el).textOverflow) === "ellipsis")
     await page.getByRole("button", { name: /^Yes, .* is this one$/ }).click()
     const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
     await row.waitFor()
