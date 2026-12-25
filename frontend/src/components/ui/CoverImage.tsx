@@ -25,6 +25,7 @@ export function CoverImage({ src, alt, className, style, loading, fallback }: Co
       className={className}
       style={style}
       loading={loading}
+      fetchPriority="low"
       onError={() => setState({ src: current.src, failed: true })}
     />
   )
