@@ -285,6 +285,7 @@ export function loadCover(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
     image.crossOrigin = "anonymous"
+    image.fetchPriority = "low"
     image.onload = () => resolve(image)
     image.onerror = () => reject(new Error("cover failed to load"))
     image.src = url

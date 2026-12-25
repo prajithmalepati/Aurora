@@ -3712,6 +3712,117 @@ async function slowPages({ page, lib }) {
   }
 }
 
+/** Songs dragged from a list onto a playlist of the side bar; a click and the grip that sorts do what they did. */
+async function dragToPlaylist({ page }) {
+  await setCrossfade(page, 0)
+  const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 4)
+  const run = Date.now()
+  const lists = []
+  for (const name of [`e2e drag one ${run}`, `e2e drag three ${run}`]) lists.push((await apiCall("POST", "/playlists", { name })).data)
+  const [one, three] = lists
+  const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar")
+  const chip = page.locator("[data-song-drag]")
+  const row = (song) => main.locator(`tr[data-song-id="${song.id}"]`)
+  const entry = (list) => side.locator(`[data-playlist="${list.id}"]`)
+  const inside = async (list) => (await apiCall("GET", `/playlists/${list.id}`)).data.songs.map((s) => s.id).join()
+  const ids = (list) => list.map((s) => s.id).join()
+  const current = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.id ?? null)
+  const allSongs = async () => {
+    await side.getByRole("button", { name: "All Songs", exact: true }).click()
+    await page.getByPlaceholder(/^Search titles/).fill("Tone ")
+    await main.locator("tbody tr").first().filter({ hasText: "Tone " }).waitFor()
+    await row(songs[3]).waitFor()
+    // the answer to the search draws the list anew
+    await sleep(800)
+  }
+  const middle = async (what) => {
+    const box = await what.boundingBox()
+    return [box.x + box.width / 2, box.y + box.height / 2]
+  }
+  /** takes a row by its title and holds it at a point */
+  const hold = async (song, to) => {
+    const [x, y] = await middle(row(song).getByText(song.title, { exact: true }).first())
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 10, y, { steps: 2 })
+    await page.mouse.move(...to, { steps: 8 })
+  }
+  try {
+    await page.reload()
+    await allSongs()
+    const before = await current()
+
+    await entry(one).scrollIntoViewIfNeeded()
+    await hold(songs[1], await middle(entry(one)))
+    const lit = await side.locator("[data-playlist] > button:first-child").evaluateAll((all) => all.filter((b) => b.classList.contains("bg-[var(--fill-2)]")).length)
+    check("drag: the chip names the playlist, which alone lights up", (await chip.innerText()) === `Add to ${one.name}` && lit === 1, `${await chip.innerText()}, ${lit} lit`)
+    await page.mouse.up()
+    await sleep(800)
+    check("drag: the song is in the playlist", (await inside(one)) === `${songs[1].id}`, `[${await inside(one)}]`)
+    check("drag: the chip is gone, and nothing was played", (await chip.count()) === 0 && (await current()) === before)
+
+    // ticked in another order than the list's, and taken by one of them
+    for (const i of [3, 0, 2]) await row(songs[i]).getByText(songs[i].title, { exact: true }).first().click({ modifiers: ["Control"] })
+    const ticked = main.locator("tbody").getByRole("checkbox", { checked: true })
+    const listed = await main.locator("tbody tr[data-selected]").evaluateAll((rows) => rows.map((r) => Number(r.dataset.songId)).join())
+
+    const nowhere = await middle(side.getByRole("button", { name: "Settings", exact: true }))
+    await hold(songs[2], nowhere)
+    check("drag: ticked songs go together", (await chip.innerText()) === "3 songs", await chip.innerText())
+    await page.mouse.up()
+    await sleep(300)
+    check("drag: let go elsewhere, nothing happens", (await ticked.count()) === 3 && (await row(songs[2]).isVisible()) && (await current()) === before && (await inside(three)) === "")
+
+    await entry(three).scrollIntoViewIfNeeded()
+    await hold(songs[2], await middle(entry(three)))
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await sleep(300)
+    check("drag: Escape puts them back and leaves the ticks", (await ticked.count()) === 3 && (await inside(three)) === "", `${await ticked.count()} ticked`)
+
+    await hold(songs[2], await middle(entry(three)))
+    await page.mouse.up()
+    await sleep(1200)
+    check("drag: three ticked songs are added in the list's order", (await inside(three)) === listed && listed.split(",").length === 3, `[${await inside(three)}] of [${listed}]`)
+    check("drag: and the ticks are gone", (await ticked.count()) === 0)
+
+    await page.reload()
+    await allSongs()
+    await row(songs[0]).getByText(songs[0].title, { exact: true }).first().click()
+    await page.waitForFunction((id) => window.__auroraTest.player.getState().currentSong?.id === id, songs[0].id, { timeout: 5000 }).catch(() => {})
+    check("drag: a click still plays", (await current()) === songs[0].id)
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+
+    await row(songs[0]).click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Go to album" }).click()
+    await row(songs[0]).waitFor()
+    await sleep(800)
+    await hold(songs[0], nowhere)
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await sleep(500)
+    check("drag: Escape does not leave the album's page", await row(songs[0]).isVisible())
+
+    await entry(three).getByText(three.name).click()
+    const [first, second, third] = listed.split(",").map((id) => songs.find((s) => s.id === Number(id)))
+    await row(third).waitFor()
+    await sleep(500)
+    const grip = await middle(main.getByRole("button", { name: `Move ${first.title}`, exact: true }))
+    await page.mouse.move(...grip)
+    await page.mouse.down()
+    await page.mouse.move(grip[0], grip[1] + 10, { steps: 2 })
+    await page.mouse.move(grip[0], (await middle(row(second)))[1] + 4, { steps: 8 })
+    check("drag: the grip takes nothing to the side bar", (await chip.count()) === 0)
+    await page.mouse.up()
+    await sleep(800)
+    check("drag: the grip still sorts", (await inside(three)) === ids([second, first, third]), `[${await inside(three)}]`)
+  } finally {
+    await page.mouse.up()
+    for (const list of lists) await apiCall("DELETE", `/playlists/${list.id}`)
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -3773,6 +3884,7 @@ const SCENARIOS = {
   "dropdowns": dropdowns,
   "column-list": columnList,
   "slow-pages": slowPages,
+  "drag-to-playlist": dragToPlaylist,
 }
 
 const wanted = process.argv.slice(2)
