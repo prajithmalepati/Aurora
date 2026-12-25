@@ -1,6 +1,7 @@
 //! HE-AAC keeps the highs (and in its second version the stereo) in an extra part that symphonia
 //! leaves out without a word. Such songs are for another engine.
 
+use symphonia::core::audio::Channels;
 use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters};
 use symphonia::core::errors::Result;
 use symphonia::core::io::{BitReaderLtr, ReadBitsLtr};
@@ -17,6 +18,25 @@ const EXTENSION: u32 = 0x2b7;
 pub(crate) fn is_he(params: &CodecParameters) -> bool {
     params.codec == CODEC_TYPE_AAC
         && params.extra_data.as_deref().is_some_and(|config| says_he(config).unwrap_or(false))
+}
+
+/// The channels in the order they stand in the sound, center first (ISO/IEC 14496-3, table 1.19).
+/// symphonia hands them over like that, while its own list has them in the order of a WAV file.
+pub(crate) fn order(count: usize) -> Vec<Channels> {
+    let mut order = vec![Channels::FRONT_CENTRE];
+    if count == 8 {
+        order.extend([Channels::FRONT_LEFT_CENTRE, Channels::FRONT_RIGHT_CENTRE]);
+    }
+    order.extend([Channels::FRONT_LEFT, Channels::FRONT_RIGHT]);
+    match count {
+        4 => order.push(Channels::REAR_CENTRE),
+        5.. => order.extend([Channels::SIDE_LEFT, Channels::SIDE_RIGHT]),
+        _ => {}
+    }
+    if count >= 6 {
+        order.push(Channels::LFE1);
+    }
+    order
 }
 
 /// An error means that the config ends before it says so.
@@ -86,6 +106,13 @@ mod tests {
         // the rate written out, and a core coder's delay
         let long = [(LC, 5), (15, 4), (22_050, 24), (2, 4), (0, 1), (1, 1), (99, 14), (0, 1)];
         assert!(he(&[&long[..], &extension].concat()));
+    }
+
+    #[test]
+    fn every_channel_of_a_surround_song_has_a_name() {
+        for count in [3, 4, 5, 6, 8] {
+            assert_eq!(order(count).len(), count);
+        }
     }
 
     #[test]
