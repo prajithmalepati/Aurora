@@ -674,6 +674,7 @@ fn from_m3u(data: &[u8], filename: &str) -> Result<ListFile, String> {
             artist: e.artist,
             album: None,
             duration: e.duration,
+            trim: (0, 0),
         })
         .collect();
     Ok(ListFile { name, songs, ..Default::default() })
@@ -691,12 +692,17 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
         .iter()
         .map(|s| {
             let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+            let ms = |key: &str| s.get(key).and_then(Value::as_i64).map_or(0, |ms| ms.max(0));
             ImportSong {
                 file_path: text("file_path"),
                 title: text("title").unwrap_or_default(),
                 artist: text("artist").unwrap_or_default(),
                 album: text("album"),
                 duration: s.get("duration").and_then(Value::as_f64),
+                trim: match (ms("start_time_ms"), ms("end_time_ms")) {
+                    (start, end) if end != 0 && start >= end => (0, 0),
+                    trim => trim,
+                },
             }
         })
         .collect();
