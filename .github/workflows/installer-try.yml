@@ -22,6 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [update, assistant, back]
+        # the released version, and the test build of 2.2
+        from: [v2.1.0, '51759888044']
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -30,7 +32,8 @@ jobs:
       - name: Fetch both installers
         shell: pwsh
         run: |
-          gh release download v2.1.0 -p '*_x64-setup.exe' -D old
+          $from = '${{ matrix.from }}'
+          if ($from -like 'v*') { gh release download $from -p '*_x64-setup.exe' -D old } else { gh run download $from -n aurora-windows -D old }
           gh run download (Get-Content .github/installer-try/run.txt).Trim() -n aurora-windows -D new
           Get-ChildItem old, new -Recurse -File | ForEach-Object { "$($_.Name) $($_.Length)" }
       - name: Try them
@@ -40,5 +43,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-try-${{ matrix.part }}
+          name: installer-try-${{ matrix.part }}-${{ matrix.from }}
           path: out

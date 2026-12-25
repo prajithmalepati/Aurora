@@ -5,8 +5,9 @@ $ErrorActionPreference = 'Stop'
 $app = "$env:LOCALAPPDATA\Aurora"
 $data = "$app\Aurora"
 $server = "$app\backend\aurora_server.exe"
-$old = (Get-ChildItem old -Filter *setup.exe).FullName
+$old = (Get-ChildItem old -Recurse -Filter *setup.exe).FullName
 $new = (Get-ChildItem new -Recurse -Filter *setup.exe).FullName
+$newest = (Split-Path $new -Leaf) -replace '^Aurora_(.+)_x64-setup\.exe$', '$1'
 New-Item -ItemType Directory -Force out | Out-Null
 $script:failed = 0
 
@@ -158,7 +159,7 @@ if ($part -eq 'assistant') {
   $code = Setup $new '/S /UPDATE'
   Check 'the update ends well' ($code -eq 0) "$code"
   Check 'the server is the new one' ((Get-FileHash $server).Hash -eq $want)
-  Check 'and the app too' ((Version) -like 'Aurora.exe 2.2.0*') (Version)
+  Check 'and the app too' ((Version) -like "Aurora.exe $newest") (Version)
 
   '## removing Aurora with that assistant'
   Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
@@ -191,6 +192,7 @@ if ($part -eq 'back') {
   StopApp
   Setup $new '/S' | Out-Null
   Check 'and the newer one still has the library' ((Library) -eq $before)
+  Get-ChildItem $data | ForEach-Object { "  $($_.Name) $($_.Length)" }
 
 }
 
