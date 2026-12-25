@@ -477,7 +477,7 @@ fn decoder_at(files: &Files, fault: &Fault, path: &Path, start: f64) -> Result<B
             Source::try_seek(&mut decoder, Duration::from_secs_f64(start))
                 .map_err(|e| AudioError::Seek(e.to_string()))?;
         }
-        Ok(Box::new(decoder) as BoxedDecoder)
+        Ok(crate::mixdown::to_stereo(Box::new(decoder), || crate::probe::layout(path)))
     })
 }
 

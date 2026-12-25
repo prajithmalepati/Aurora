@@ -10,8 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// An output the test pulls by hand.
-struct Hand(crossbeam_channel::Sender<MixerSource>, u32);
+/// An output the test pulls by hand: its sample rate and its channels.
+struct Hand(crossbeam_channel::Sender<MixerSource>, u32, u16);
 
 impl Output for Hand {
     fn default_device(&self) -> Option<String> {
@@ -19,11 +19,11 @@ impl Output for Hand {
     }
 
     fn open(&self, _: ErrorSink) -> Result<OpenOutput, AudioError> {
-        let (two, rate) = (NonZero::new(2).unwrap(), NonZero::new(self.1).unwrap());
-        let (mixer, source) = mixer(two, rate);
-        mixer.add(rodio::source::Zero::new(two, rate));
+        let (channels, rate) = (NonZero::new(self.2).unwrap(), NonZero::new(self.1).unwrap());
+        let (mixer, source) = mixer(channels, rate);
+        mixer.add(rodio::source::Zero::new(channels, rate));
         self.0.send(source).unwrap();
-        Ok(OpenOutput::new(mixer, two, rate, "hand", "hand".into(), Box::new(())))
+        Ok(OpenOutput::new(mixer, channels, rate, "hand", "hand".into(), Box::new(())))
     }
 }
 
@@ -52,8 +52,12 @@ impl Out {
 }
 
 fn hand(rate: u32) -> (Arc<Engine>, Out) {
+    hand_with(rate, 2)
+}
+
+fn hand_with(rate: u32, channels: u16) -> (Arc<Engine>, Out) {
     let (tx, out) = crossbeam_channel::bounded(1);
-    let (engine, events) = Engine::with_patience(Box::new(Hand(tx, rate)), Duration::MAX).unwrap();
+    let (engine, events) = Engine::with_patience(Box::new(Hand(tx, rate, channels)), Duration::MAX).unwrap();
     let engine = Arc::new(engine);
     (engine.clone(), Out { source: out.recv().unwrap(), engine, events, rate })
 }
@@ -197,6 +201,154 @@ fn the_same_sample_rate_is_untouched() {
     for (i, y) in heard.iter().enumerate() {
         let want = noise(i as u32);
         assert_eq!([y[0].to_bits(), y[1].to_bits()], [want.to_bits(), (-want).to_bits()], "frame {i}");
+    }
+}
+
+// ----------------------------------------------------------- channels
+
+/// Left, right, center, bass, surround left and right: the order in a WAV file.
+const FIVE_ONE: u32 = 0x3f;
+
+/// Writes a 48 kHz file of 32-bit floats, one array per frame; `mask` names the channels.
+fn write_channels<const N: usize>(path: &Path, mask: Option<u32>, frames: &[[f32; N]]) {
+    let (block, bytes) = (N as u32 * 4, (frames.len() * N * 4) as u32);
+    let format: u16 = if mask.is_some() { 0xfffe } else { 3 };
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&format.to_le_bytes());
+    fmt.extend_from_slice(&(N as u16).to_le_bytes());
+    fmt.extend_from_slice(&48_000u32.to_le_bytes());
+    fmt.extend_from_slice(&(48_000 * block).to_le_bytes());
+    fmt.extend_from_slice(&(block as u16).to_le_bytes());
+    fmt.extend_from_slice(&32u16.to_le_bytes());
+    if let Some(mask) = mask {
+        fmt.extend_from_slice(&22u16.to_le_bytes());
+        fmt.extend_from_slice(&32u16.to_le_bytes());
+        fmt.extend_from_slice(&mask.to_le_bytes());
+        // the id of "32-bit float"
+        fmt.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(20 + fmt.len() as u32 + bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+    out.extend_from_slice(&fmt);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&bytes.to_le_bytes());
+    out.extend(frames.iter().flatten().flat_map(|s| s.to_le_bytes()));
+    std::fs::write(path, out).unwrap();
+}
+
+/// Plays the frames on an output of that many channels.
+fn start_channels<const N: usize>(
+    channels: u16,
+    mask: Option<u32>,
+    frames: &[[f32; N]],
+) -> (Arc<Engine>, Out, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_channels(&file, mask, frames);
+    let (engine, out) = hand_with(48_000, channels);
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    assert!(engine.is_playing("a"));
+    (engine, out, dir)
+}
+
+#[test]
+fn a_tone_only_in_the_center_is_heard_on_both_sides() {
+    let tone = sine(1_000.0, 48_000, 0.5);
+    let frames: Vec<[f32; 6]> = (0..4_800).map(|i| [0.0, 0.0, tone(i), 0.0, 0.0, 0.0]).collect();
+    for mask in [Some(FIVE_ONE), Some(0x60f), None] {
+        let (_engine, mut out, _dir) = start_channels(2, mask, &frames);
+        let heard = pull(&mut out, 4_800);
+        assert!(heard.iter().all(|y| y[0] == y[1]), "{mask:?}: the same on both sides");
+        // -3 dB, and what makes room for all channels at once: 1 / (1 + 2 / sqrt(2))
+        let (amplitude, rest) = fit(&heard, 1_000.0, 48_000);
+        let want = 0.5 * 0.5f64.sqrt() / (1.0 + 2f64.sqrt());
+        assert!((amplitude - want).abs() < 1e-5, "{mask:?}: {amplitude}, not {want}");
+        assert!(rest < -90.0, "{mask:?}: {rest}");
+    }
+}
+
+/// How loud a note is on one side.
+fn heard_at(heard: &[[f32; 2]], side: usize, hz: f64) -> f64 {
+    let (mut sin, mut cos) = (0.0, 0.0);
+    for (i, y) in heard.iter().enumerate() {
+        let angle = TAU * hz * i as f64 / 48_000.0;
+        sin += f64::from(y[side]) * angle.sin();
+        cos += f64::from(y[side]) * angle.cos();
+    }
+    sin.hypot(cos) * 2.0 / heard.len() as f64
+}
+
+/// The file holds one note per channel. AAC stores the center first, a WAV file the left side.
+#[test]
+fn each_channel_of_a_surround_aac_song_is_heard_on_its_side() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone_5_1.m4a");
+    let (engine, mut out) = hand(48_000);
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    pull(&mut out, 4_800);
+    let heard = pull(&mut out, 9_600);
+    let full = 0.4 / (1.0 + 2f64.sqrt());
+    let down = full * 0.5f64.sqrt();
+    for (note, hz, want) in [
+        ("left", 400.0, [full, 0.0]),
+        ("right", 600.0, [0.0, full]),
+        ("center", 1_000.0, [down, down]),
+        ("bass", 60.0, [0.0, 0.0]),
+        ("surround left", 1_500.0, [down, 0.0]),
+        ("surround right", 2_100.0, [0.0, down]),
+    ] {
+        for (side, want) in want.into_iter().enumerate() {
+            let is = heard_at(&heard, side, hz);
+            assert!((is - want).abs() < 0.01, "{note} on side {side}: {is}, not {want}");
+        }
+    }
+}
+
+#[test]
+fn surround_at_full_level_does_not_clip() {
+    let frames: Vec<[f32; 6]> = (0..4_800).map(|i| [if i / 48 % 2 == 0 { 1.0 } else { -1.0 }; 6]).collect();
+    let (_engine, mut out, _dir) = start_channels(2, Some(FIVE_ONE), &frames);
+    let loudest = peak(&pull(&mut out, 4_800));
+    assert!(loudest <= 1.0 && loudest > 0.999, "{loudest}");
+}
+
+#[test]
+fn a_surround_song_keeps_its_time() {
+    let (engine, mut out, _dir) = start_channels(2, Some(FIVE_ONE), &vec![[0.1f32; 6]; 9_600]);
+    pull(&mut out, 4_800);
+    let at = engine.position("a");
+    assert!((at - 0.1).abs() < 0.001, "{at}");
+    let rest = pull(&mut out, 9_600);
+    let sounding = rest.iter().filter(|y| y[0] != 0.0).count();
+    assert_eq!(sounding, 4_800);
+}
+
+#[test]
+fn an_output_with_one_channel_gets_the_mean_of_both_sides() {
+    let frames: Vec<[f32; 2]> = (0..4_800).map(|i| [noise(i), noise(i + 9_999)]).collect();
+    let (engine, mut out, _dir) = start_channels(1, None, &frames);
+    out.wait();
+    for (i, [left, right]) in frames.iter().enumerate() {
+        assert_eq!(out.source.next(), Some((left + right) * 0.5), "frame {i}");
+    }
+    let at = engine.position("a");
+    assert!((at - 0.1).abs() < 0.001, "{at}");
+}
+
+#[test]
+fn a_song_with_one_channel_is_untouched() {
+    let frames: Vec<[f32; 1]> = (0..4_800).map(|i| [noise(i)]).collect();
+    let (_engine, mut out, _dir) = start_channels(1, None, &frames);
+    let (_engine2, mut two, _dir2) = start_channels(2, None, &frames);
+    out.wait();
+    for (i, [want]) in frames.iter().enumerate() {
+        assert_eq!(out.source.next().unwrap().to_bits(), want.to_bits(), "frame {i}");
+        let y = pull(&mut two, 1)[0];
+        assert_eq!(y.map(f32::to_bits), [want.to_bits(); 2], "frame {i}");
     }
 }
 

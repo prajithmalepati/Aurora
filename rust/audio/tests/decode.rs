@@ -153,3 +153,34 @@ fn alac_with_an_unbelievable_rate_in_its_own_header_is_refused() {
     std::fs::write(&path, bytes).unwrap();
     assert!(probe_file(&path).is_err());
 }
+
+/// The AAC fixture with another AudioSpecificConfig of five bytes in its header.
+fn with_aac_config(config: [u8; 5]) -> (tempfile::TempDir, PathBuf) {
+    let mut bytes = std::fs::read(fixture("tone.m4a")).unwrap();
+    // LC, 44 100 Hz, stereo, and "no SBR" behind it
+    let old = [0x12, 0x10, 0x56, 0xe5, 0x00];
+    let at = bytes.windows(5).position(|w| w == old).unwrap();
+    bytes[at..at + 5].copy_from_slice(&config);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.m4a");
+    std::fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+#[test]
+fn he_aac_is_refused_and_plain_aac_is_not() {
+    for he in [
+        [0x2b, 0x92, 0x08, 0x00, 0x00], // SBR
+        [0xeb, 0x8a, 0x08, 0x00, 0x00], // SBR and parametric stereo
+        [0x13, 0x90, 0x56, 0xe5, 0xa0], // LC, with SBR announced behind it
+    ] {
+        let (_dir, path) = with_aac_config(he);
+        let r = probe_file(&path);
+        assert!(
+            matches!(&r, Err(AudioError::Unsupported(m)) if m.contains("HE-AAC")),
+            "{he:x?}: {r:?}"
+        );
+    }
+    // LC at a low rate, which HE-AAC would have too
+    let (_dir, path) = with_aac_config([0x13, 0x90, 0x56, 0xe5, 0x00]);
+    assert_eq!(probe_file(&path).unwrap().sample_rate, 22_050);
+}
