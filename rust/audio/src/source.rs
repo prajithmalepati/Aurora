@@ -178,6 +178,9 @@ impl VoiceSource {
         } else if complete {
             ring.drain();
             return false;
+        } else {
+            // The disk was too slow: the sound comes back quietly.
+            self.up = 0;
         }
         if self.sounding {
             self.level = self.gain.now;
@@ -289,6 +292,18 @@ mod tests {
     #[test]
     fn a_place_in_mid_song_begins_quietly() {
         let (_shared, mut source) = ones(1_000, 3.0, 1.0);
+        let up = take(&mut source, 100);
+        assert!(up[0] < 0.013 && up.windows(2).all(|w| w[1] - w[0] < 0.013));
+        assert_eq!(up[EDGE..], [1.0; 20]);
+    }
+
+    #[test]
+    fn after_a_hole_the_sound_comes_back_quietly_from_the_same_place() {
+        let (shared, mut source) = ones(100, 0.0, 1.0);
+        assert_eq!(take(&mut source, 100), [1.0; 100]);
+        assert_eq!(take(&mut source, 50), [0.0; 50]);
+        assert!((shared.position_secs() - 0.01).abs() < 1e-9, "{}", shared.position_secs());
+        (0..200).for_each(|_| shared.ring.push(1.0));
         let up = take(&mut source, 100);
         assert!(up[0] < 0.013 && up.windows(2).all(|w| w[1] - w[0] < 0.013));
         assert_eq!(up[EDGE..], [1.0; 20]);

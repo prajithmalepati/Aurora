@@ -226,7 +226,13 @@ fn a_disk_that_sleeps_makes_a_song_wait_not_end() {
     h.patience = Duration::from_secs(20);
     until("it does not go on", || h.engine.state("a").ready);
     let rest = h.pull(FRAMES as usize - there);
-    assert_eq!(song(&rest, there), FRAMES as usize - there, "every sample of the rest");
+    // it comes back over 8 ms
+    let quiet = 400;
+    for (i, y) in rest[..quiet].iter().enumerate() {
+        assert!(y[0].abs() <= sample((there + i) as u32).abs(), "frame {i} after the hole");
+    }
+    let whole = FRAMES as usize - there - quiet;
+    assert_eq!(song(&rest[quiet..], there + quiet), whole, "every sample of the rest");
     h.pull(1);
     let ends = |h: &H| h.events.try_iter().filter(is_end).count();
     until("no End", || ends(&h) == 1);
