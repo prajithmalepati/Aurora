@@ -2503,11 +2503,13 @@ async function playlistToPlaylist() {
     const title = page.locator("[data-scroll-main] h1")
     await open("e2e long sky")
     await page.locator(".shelf-room").waitFor()
-    /** where the front cover is once it has come to rest: the same place in ten frames of the scene */
+    /** where the front cover is once it has come to rest: the same place in ten frames of the scene. A frame moves it by
+     *  0.05 s at most, so a machine that draws two a second needs half a minute. */
     const front = () => page.evaluate(() => new Promise((done, fail) => {
-      const late = setTimeout(() => fail(new Error("the covers do not come to rest")), 25_000)
-      let last, still = 0
+      let last, still = 0, frames = 0
+      const late = setTimeout(() => fail(new Error(`the covers do not come to rest: ${frames} frames, the front one at ${last}`)), 90_000)
       const off = window.__auroraTest.stage.onFrame((f) => {
+        frames++
         const x = f.shelf.find((s) => s.away < 0.01)?.x
         still = Math.abs(x - last) < 0.02 ? still + 1 : 0
         last = x
