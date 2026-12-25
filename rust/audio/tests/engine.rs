@@ -730,6 +730,8 @@ fn channels_never_swap_across_pause_resume_seek() {
         std::thread::sleep(Duration::from_micros(rng(&mut seed) % 3000));
     }
     h.engine.play("a");
+    // the last seek may still be on its way
+    settle(&h.engine, "a");
     std::thread::sleep(Duration::from_millis(50));
     assert!(h.meter.peak_channel(0) > 0.05, "left carries the tone");
     assert_eq!(h.meter.peak_channel(1), 0.0, "right must stay silent");

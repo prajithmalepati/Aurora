@@ -206,10 +206,17 @@ pub(crate) struct Leash {
     thread: Thread,
 }
 
-impl Drop for Leash {
-    fn drop(&mut self) {
+impl Leash {
+    /// The thread decodes no further. If it has not said [`Command::Ready`] yet, it does so now.
+    pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
         self.thread.unpark();
+    }
+}
+
+impl Drop for Leash {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

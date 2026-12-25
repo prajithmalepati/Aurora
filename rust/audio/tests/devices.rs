@@ -146,7 +146,10 @@ fn when_the_device_is_gone_the_song_waits_at_its_place_for_play() {
         "{seen:?}"
     );
     assert!(!h.engine.is_playing("a"));
-    let (place, heard) = (h.engine.position("a"), h.meter.active_seconds());
+    let place = h.engine.position("a");
+    // the sound goes down over a few milliseconds
+    sleep(Duration::from_millis(50));
+    let heard = h.meter.active_seconds();
     assert!((place - heard).abs() < 0.1, "at {place} after {heard} s of sound");
 
     sleep(Duration::from_millis(700));

@@ -1018,6 +1018,8 @@ impl Control {
         if let Some(next) = &mut l.next {
             next.to = to;
             next.again = true;
+            // Nobody will hear it: the way to the new place begins the sooner.
+            next.leash.stop();
             return;
         }
         l.at = to;
