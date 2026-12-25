@@ -6,6 +6,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
@@ -21,9 +22,30 @@ struct Row {
     refused: Vec<i64>,
 }
 
+/// A row that was removed, with all that is needed to put it back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Removed {
+    pub position: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: Option<i64>,
+    pub isrc: Option<String>,
+    pub mbid: Option<String>,
+    /// The path the row had in the file it came from.
+    pub line: Option<String>,
+    /// The ids of the songs the user said it is not.
+    pub refused: Vec<i64>,
+    pub added_at: String,
+}
+
 /// `playlist_missing.refused`: the ids of the songs the user said it is not, with blanks between them.
 fn ids_of(refused: Option<&str>) -> Vec<i64> {
     refused.unwrap_or_default().split(' ').filter_map(|id| id.parse().ok()).collect()
+}
+
+fn refused_text(ids: &[i64]) -> Option<String> {
+    (!ids.is_empty()).then(|| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" "))
 }
 
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
@@ -141,6 +163,17 @@ pub(super) fn close_gap(conn: &Connection, playlist_id: i64, position: i64) -> r
     for table in ["playlist_songs", "playlist_missing"] {
         conn.execute(
             &format!("UPDATE {table} SET position = position - 1 WHERE playlist_id = ?1 AND position > ?2"),
+            [playlist_id, position],
+        )?;
+    }
+    Ok(())
+}
+
+/// Makes room for a row at `position`: what stands there and after it moves down.
+fn open_gap(conn: &Connection, playlist_id: i64, position: i64) -> rusqlite::Result<()> {
+    for table in ["playlist_songs", "playlist_missing"] {
+        conn.execute(
+            &format!("UPDATE {table} SET position = position + 1 WHERE playlist_id = ?1 AND position >= ?2"),
             [playlist_id, position],
         )?;
     }
@@ -289,25 +322,78 @@ pub fn answer(conn: &Connection, playlist_id: i64, row: i64, song: i64, yes: boo
         if !refused.contains(&song) {
             refused.push(song);
         }
-        let ids: Vec<String> = refused.iter().map(i64::to_string).collect();
-        tx.execute("UPDATE playlist_missing SET refused = ?2 WHERE id = ?1", params![row, ids.join(" ")])?;
+        tx.execute("UPDATE playlist_missing SET refused = ?2 WHERE id = ?1", params![row, refused_text(&refused)])?;
     }
     tx.commit()?;
     Ok(true)
 }
 
-/// False when the playlist has no such row.
-pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<bool> {
+/// The row as it was, for [`restore`]. None when the playlist has no such row.
+pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Removed>> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let position: Option<i64> = tx
-        .prepare("DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 RETURNING position")?
-        .query_row([row, playlist_id], |r| r.get(0))
+    let removed = tx
+        .prepare(
+            "DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 \
+             RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, added_at",
+        )?
+        .query_row([row, playlist_id], |r| {
+            Ok(Removed {
+                position: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                duration: r.get(4)?,
+                isrc: r.get(5)?,
+                mbid: r.get(6)?,
+                line: r.get(7)?,
+                refused: ids_of(r.get::<_, Option<String>>(8)?.as_deref()),
+                added_at: r.get(9)?,
+            })
+        })
         .optional()?;
-    if let Some(position) = position {
-        close_gap(&tx, playlist_id, position)?;
+    if let Some(removed) = &removed {
+        close_gap(&tx, playlist_id, removed.position)?;
     }
     tx.commit()?;
-    Ok(position.is_some())
+    Ok(removed)
+}
+
+/// Puts a removed row back at its place, or at the end of a list that has become shorter. Returns its new id, None when
+/// the playlist is gone or makes its own list.
+pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Option<i64>> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let takes_rows: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM playlists WHERE id = ?1) \
+         AND NOT EXISTS (SELECT 1 FROM smart_playlist_definitions WHERE playlist_id = ?1)",
+        [playlist_id],
+        |r| r.get(0),
+    )?;
+    if !takes_rows {
+        return Ok(None);
+    }
+    let position = row.position.clamp(0, end_of(&tx, playlist_id)?);
+    open_gap(&tx, playlist_id, position)?;
+    tx.execute(
+        "INSERT INTO playlist_missing \
+         (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, added_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            playlist_id,
+            position,
+            row.title,
+            row.artist,
+            row.album,
+            row.duration,
+            row.isrc,
+            row.mbid,
+            row.line,
+            refused_text(&row.refused),
+            row.added_at
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.commit()?;
+    Ok(Some(id))
 }
 
 /// The waiting songs of a playlist as a table. None when nothing waits.
@@ -467,9 +553,83 @@ mod tests {
         assert_eq!(order(&conn, list), "2 b 3 d");
         queries::reorder_playlist_songs(&conn, list, &[2, 3], &[(b, 0), (d, 99)]).unwrap();
         assert_eq!(order(&conn, list), "b 2 3 d");
-        assert!(!remove(&conn, list + 1, b).unwrap());
-        assert!(remove(&conn, list, b).unwrap());
+        assert_eq!(remove(&conn, list + 1, b).unwrap(), None);
+        assert!(remove(&conn, list, b).unwrap().is_some());
         assert_eq!(order(&conn, list), "2 3 d");
+    }
+
+    #[test]
+    fn a_removed_row_comes_back_to_its_place() {
+        let conn = crate::db::open_memory().unwrap();
+        song(&conn, 1, "A");
+        song(&conn, 2, "C");
+        song(&conn, 3, "E");
+        let lines = ["x", "A", "y", "C", "z"].map(line);
+        let list = import_playlist(&conn, "P", None, None, None, None, None, &lines).unwrap().playlist_id;
+        let other = import_playlist(&conn, "Q", None, None, None, None, None, &lines).unwrap().playlist_id;
+        assert_eq!(order(&conn, list), "x 1 y 2 z");
+        for (title, without) in [("x", "1 y 2 z"), ("y", "x 1 2 z"), ("z", "x 1 y 2")] {
+            let id: i64 = conn
+                .query_row("SELECT id FROM playlist_missing WHERE title = ?1 AND playlist_id = ?2", params![title, list], |r| r.get(0))
+                .unwrap();
+            let row = remove(&conn, list, id).unwrap().unwrap();
+            assert_eq!(order(&conn, list), without);
+            let new = restore(&conn, list, &row).unwrap().unwrap();
+            assert_eq!(order(&conn, list), "x 1 y 2 z");
+            assert_eq!(remove(&conn, list, new).unwrap().unwrap(), row, "nothing of the row is lost");
+            restore(&conn, list, &row).unwrap().unwrap();
+        }
+        assert_eq!(order(&conn, other), "x 1 y 2 z", "another playlist is left alone");
+    }
+
+    #[test]
+    fn a_row_comes_back_to_a_list_that_changed_meanwhile() {
+        let (conn, list) = half();
+        song(&conn, 3, "E");
+        let b = remove(&conn, list, row_of(&conn, "b")).unwrap().unwrap();
+        queries::add_song_to_playlist(&conn, list, 3).unwrap();
+        restore(&conn, list, &b).unwrap().unwrap();
+        assert_eq!(order(&conn, list), "1 b 2 d 3");
+
+        let d = remove(&conn, list, row_of(&conn, "d")).unwrap().unwrap();
+        for id in [1, 2, 3] {
+            queries::remove_song_from_playlist(&conn, list, id).unwrap();
+        }
+        restore(&conn, list, &d).unwrap().unwrap();
+        assert_eq!(order(&conn, list), "b d", "the end of a shorter list");
+
+        conn.execute("DELETE FROM playlists WHERE id = ?1", [list]).unwrap();
+        assert_eq!(restore(&conn, list, &d).unwrap(), None);
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM playlist_missing", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_smart_playlist_takes_no_row() {
+        let (conn, list) = half();
+        let b = remove(&conn, list, row_of(&conn, "b")).unwrap().unwrap();
+        conn.execute(
+            "INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at) VALUES (?1, '{}', 'x', 'x')",
+            [list],
+        )
+        .unwrap();
+        assert_eq!(restore(&conn, list, &b).unwrap(), None);
+        assert_eq!(order(&conn, list), "1 2 d");
+    }
+
+    #[test]
+    fn a_refused_song_stays_refused_when_the_row_comes_back() {
+        let (conn, list) = half();
+        song(&conn, 9, "B (Remastered 2011)");
+        let b = row_of(&conn, "b");
+        assert!(answer(&conn, list, b, 9, false).unwrap());
+        let row = remove(&conn, list, b).unwrap().unwrap();
+        assert_eq!(row.refused, [9]);
+        let new = restore(&conn, list, &row).unwrap().unwrap();
+        let shown = of_playlist(&conn, list).unwrap();
+        assert_eq!((&shown[0]["id"], &shown[0]["maybe"]), (&json!(new), &Value::Null));
+        conn.execute_batch("UPDATE songs SET title = 'B' WHERE id = 9").unwrap();
+        assert_eq!(settle(&conn).unwrap(), 0);
     }
 
     #[test]

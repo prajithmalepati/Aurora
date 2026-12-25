@@ -389,8 +389,42 @@ pub async fn remove_waiting(
     Path((playlist_id, row)): Path<(i64, i64)>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    let done = waiting::remove(&conn, playlist_id, row);
-    after_waiting(&conn, playlist_id, done)
+    match waiting::remove(&conn, playlist_id, row) {
+        Ok(Some(removed)) => with_playlist(&conn, playlist_id, serde_json::json!({ "removed": removed })),
+        Ok(None) => envelope::not_found("This row is no longer in the playlist").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST /api/playlists/{id}/waiting — a removed row back at its place, as the removal handed it out.
+pub async fn restore_waiting(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(mut row): Json<waiting::Removed>,
+) -> Response {
+    if row.position < 0 {
+        return envelope::bad_request("position must not be negative").into_response();
+    }
+    if row.title.is_empty() && row.line.as_deref().unwrap_or_default().is_empty() {
+        return envelope::bad_request("The row has no title.").into_response();
+    }
+    row.isrc = row.isrc.and_then(|t| recording::isrc(&t));
+    row.mbid = row.mbid.and_then(|t| recording::mbid(&t));
+    let conn = state.conn.lock().await;
+    match waiting::restore(&conn, playlist_id, &row) {
+        Ok(Some(id)) => with_playlist(&conn, playlist_id, serde_json::json!({ "id": id })),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The whole playlist, with `meta` beside it.
+fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
+    match aurora_core::db::queries::get_playlist(conn, playlist_id) {
+        Ok(Some(pl)) => envelope::ok_meta(pl, "ok", meta).into_response(),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
 }
 
 #[derive(Deserialize)]

@@ -2298,8 +2298,22 @@ async function waitingRows({ page }) {
     const left = (at) => at.evaluate((e) => Math.round(e.getBoundingClientRect().left))
     const [gray, white] = [await left(page.getByText("Nowhere To Be Found", { exact: true })), await left(row.getByText(song.title, { exact: true }))]
     check("waiting-rows: the name of a gray row stands under those of the songs", gray === white, `${gray} and ${white}`)
-    await page.getByRole("button", { name: "Remove Nowhere To Be Found from this playlist" }).click()
-    await page.getByText("Nowhere To Be Found", { exact: true }).waitFor({ state: "detached" })
+    const gone = page.getByText("Nowhere To Be Found", { exact: true })
+    const remove = async () => {
+      await page.getByRole("button", { name: "Remove Nowhere To Be Found from this playlist" }).click()
+      await gone.waitFor({ state: "detached" })
+    }
+    const missing = page.locator("[data-scroll-main] header .count-more")
+    await remove()
+    const none = await missing.count()
+    await page.getByRole("button", { name: "Undo" }).click()
+    await gone.waitFor()
+    const { data: back } = await apiCall("GET", `/playlists/${list.playlist_id}`)
+    const above = (await gone.boundingBox()).y < (await row.boundingBox()).y
+    check("waiting-rows: Undo puts a removed row back in its place, and the head counts it",
+      none === 0 && (await missing.innerText()).includes("1 missing") && above && back.waiting?.[0]?.position === 0 && back.songs[0].position === 1,
+      JSON.stringify({ none, above, waiting: back.waiting, song: back.songs[0]?.position }))
+    await remove()
     const { data: now } = await apiCall("GET", `/playlists/${list.playlist_id}`)
     check("waiting-rows: Yes puts the song in its place, and a row can be removed", now.songs.length === 1 && now.songs[0].id === song.id && !now.waiting)
   } finally {

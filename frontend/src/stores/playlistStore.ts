@@ -1,7 +1,7 @@
 import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { Playlist, PlaylistDetail, ApiResponse } from "@/types"
+import type { Playlist, PlaylistDetail, ApiResponse, RemovedWaiting } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
 import { putBack } from "@/lib/putBack"
@@ -37,6 +37,7 @@ interface PlaylistState {
   reorderSongs: (playlistId: number, songIds: number[], waiting?: [number, number][]) => Promise<void>
   /** Whether a waiting row means the song it was shown with. */
   answerWaiting: (playlistId: number, row: number, songId: number, same: boolean) => Promise<void>
+  /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
   updateSongTiming: (songId: number, startMs: number, endMs: number) => void
   clearActivePlaylist: () => void
@@ -79,15 +80,28 @@ function showIfOpen(playlist: PlaylistDetail) {
   if (usePlaylistStore.getState().activePlaylist?.id === playlist.id) usePlaylistStore.setState({ activePlaylist: playlist })
 }
 
-/** A change to a waiting row, answered with the whole playlist. */
-async function changeWaiting(change: () => Promise<ApiResponse<PlaylistDetail>>): Promise<void> {
+/** A change to a waiting row, answered with the whole playlist. Null when it did not work, which is said. */
+async function changeWaiting(change: () => Promise<ApiResponse<PlaylistDetail>>): Promise<ApiResponse<PlaylistDetail> | null> {
+  let done: ApiResponse<PlaylistDetail> | null = null
   try {
-    showIfOpen((await change()).data)
+    done = await change()
+    showIfOpen(done.data)
   } catch (e: unknown) {
     toast.error(errorMessage(e) ?? "That did not work")
     await rereadOpen()
   }
   await usePlaylistStore.getState().fetchPlaylists()
+  return done
+}
+
+/** Puts a removed waiting row back, once however often it is asked. */
+function waitingBack(playlistId: number, row: RemovedWaiting): () => Promise<void> {
+  let asked = false
+  return async () => {
+    if (asked) return
+    asked = true
+    await changeWaiting(() => api.post(`/playlists/${playlistId}/waiting`, row))
+  }
 }
 
 export const usePlaylistStore = create<PlaylistState>((set, get) => ({
@@ -212,10 +226,15 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
-  answerWaiting: (playlistId, row, songId, same) =>
-    changeWaiting(() => api.post(`/playlists/${playlistId}/waiting/${row}`, { song_id: songId, same })),
+  answerWaiting: async (playlistId, row, songId, same) => {
+    await changeWaiting(() => api.post(`/playlists/${playlistId}/waiting/${row}`, { song_id: songId, same }))
+  },
 
-  removeWaiting: (playlistId, row) => changeWaiting(() => api.delete(`/playlists/${playlistId}/waiting/${row}`)),
+  removeWaiting: async (playlistId, row) => {
+    const done = await changeWaiting(() => api.delete(`/playlists/${playlistId}/waiting/${row}`))
+    const removed = done?.meta?.removed as RemovedWaiting | undefined
+    if (removed) toast.undo("Song removed from playlist", waitingBack(playlistId, removed))
+  },
 
   reorderSongs: async (playlistId, songIds, waiting = []) => {
     try {

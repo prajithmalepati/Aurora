@@ -72,6 +72,9 @@ export interface PlaylistDetail extends Playlist {
   waiting?: WaitingSong[]
 }
 
+/** A waiting row that was removed, as the server handed it out: what puts it back. */
+export type RemovedWaiting = Pick<WaitingSong, "position" | "title"> & Record<string, unknown>
+
 /** A line of a playlist whose song is not in the library. `position` counts songs and these rows together. */
 export interface WaitingSong {
   id: number

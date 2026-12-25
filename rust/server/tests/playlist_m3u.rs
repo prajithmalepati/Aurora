@@ -184,6 +184,38 @@ async fn a_table_makes_a_list_whose_missing_songs_wait_at_their_places() {
 }
 
 #[tokio::test]
+async fn a_removed_row_is_handed_out_and_can_be_put_back() {
+    let app = build_app();
+    let (_, done) = import(&app, "Trip.csv", TABLE.as_bytes()).await;
+    let uri = format!("/api/playlists/{}", done["data"]["playlist_id"]);
+    let titles = |list: &Value| -> Vec<Value> {
+        list["data"]["waiting"].as_array().unwrap().iter().map(|w| json!([w["position"], w["title"]])).collect()
+    };
+    let before = get(&app, &uri).await;
+    let (status, gone) = send(&app, "DELETE", &format!("{uri}/waiting/{}", before["data"]["waiting"][0]["id"]), Value::Null).await;
+    assert_eq!((status, gone["data"]["waiting"].as_array().unwrap().len()), (StatusCode::OK, 2), "{gone}");
+    let row = gone["meta"]["removed"].clone();
+    assert_eq!((&row["position"], &row["title"], &row["isrc"]), (&json!(1), &json!("Far Away"), &json!("USABC1100001")));
+
+    let back = format!("{uri}/waiting");
+    for (key, wrong, expected) in [
+        ("position", json!(-1), StatusCode::BAD_REQUEST),
+        ("title", json!(""), StatusCode::BAD_REQUEST),
+        ("title", Value::Null, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let mut bad = row.clone();
+        bad[key] = wrong;
+        assert_eq!(send(&app, "POST", &back, bad).await.0, expected, "{key}");
+    }
+    assert_eq!(send(&app, "POST", "/api/playlists/999/waiting", row.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(titles(&get(&app, &uri).await), titles(&gone), "nothing was written");
+
+    let (status, after) = send(&app, "POST", &back, row).await;
+    assert_eq!((status, titles(&after)), (StatusCode::OK, titles(&before)), "{after}");
+    assert_eq!(after["meta"]["id"], after["data"]["waiting"][0]["id"]);
+}
+
+#[tokio::test]
 async fn missing_songs_are_saved_as_a_list_and_come_back() {
     let app = build_app();
     let (_, done) = import(&app, "Trip.csv", TABLE.as_bytes()).await;
