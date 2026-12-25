@@ -78,6 +78,7 @@ pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
          FROM song_tags st \
          JOIN songs s ON s.id = st.song_id \
          JOIN tags t ON t.id = st.tag_id \
+         WHERE s.source <> 'server:0' \
          ORDER BY s.file_path, s.id, t.name",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -160,7 +161,9 @@ pub(super) struct Library {
 impl Library {
     pub(super) fn read(conn: &Connection) -> Result<Self> {
         let mut library = Library { by_path: HashMap::new(), by_name: HashMap::new() };
-        let mut stmt = conn.prepare("SELECT id, file_path, title, artist, duration, album FROM songs ORDER BY id")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, file_path, title, artist, duration, album FROM songs WHERE source <> 'server:0' ORDER BY id",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, i64>(0)?,

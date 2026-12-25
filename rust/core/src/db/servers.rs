@@ -46,7 +46,7 @@ pub struct Counts {
     pub restored: usize,
 }
 
-/// What removing a server takes with it.
+/// What removing a server takes out of the library.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Footprint {
     pub songs: i64,
@@ -54,6 +54,10 @@ pub struct Footprint {
     pub tags: i64,
     pub playlist_entries: i64,
 }
+
+/// The `songs.source` of songs whose server was removed: what the listener did with them waits here until a server has
+/// them again. No server has the id 0.
+pub const REMOVED: &str = "server:0";
 
 /// The `songs.source` of a server's songs.
 pub fn source_of(id: i64) -> String {
@@ -569,17 +573,14 @@ fn untouched(conn: &Connection, source: &str) -> Result<HashSet<i64>> {
     Ok(ids)
 }
 
-/// A song that is gone takes the address of a new one that is surely the same, and the new row goes: tags, playlists
-/// and plays stay with their song. Where more than one could be meant, nothing is guessed.
-fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<()> {
-    let source = source_of(server_id);
+fn known(conn: &Connection, source: &str) -> Result<Vec<Known>> {
     let [title, artist, album, disc, track] =
         ["title", "artist", "album", "disc_number", "track_number"].map(edits::said);
     let mut stmt = conn.prepare(&format!(
         "SELECT id, external_id, artwork_url, file_size, file_mtime, {title}, {artist}, {album}, \
          CAST({disc} AS INTEGER), CAST({track} AS INTEGER), duration FROM songs WHERE source = ?1"
     ))?;
-    let songs = stmt.query_map([&source], |r| {
+    let songs = stmt.query_map([source], |r| {
         let word = |i: usize| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.map(|w| w.to_lowercase()));
         Ok(Known {
             id: r.get(0)?,
@@ -593,8 +594,14 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
             duration: r.get(10)?,
         })
     })?;
-    let (mut new, mut gone): (Vec<Known>, Vec<Known>) = songs
-        .collect::<rusqlite::Result<Vec<_>>>()?
+    Ok(songs.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A song that is gone takes the address of a new one that is surely the same, and the new row goes: tags, playlists
+/// and plays stay with their song. Where more than one could be meant, nothing is guessed.
+fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<()> {
+    let source = source_of(server_id);
+    let (mut new, mut gone): (Vec<Known>, Vec<Known>) = known(conn, &source)?
         .into_iter()
         .partition(|s| s.address.as_ref().is_some_and(|a| seen.contains(a)));
     if gone.is_empty() {
@@ -635,11 +642,60 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
     Ok(())
 }
 
+/// What the listener did with songs of a removed server goes to the songs of `source` that are surely the same and that
+/// `there` says yes to. Where more than one could be meant, nothing is guessed and it waits on.
+fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) -> Result<()> {
+    let mut left = known(conn, REMOVED)?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    let mut back = known(conn, source)?;
+    back.retain(there);
+    let refused = waiting::refused_songs(conn)?;
+    // plays of both count; what one of the two alone has is moved with the rest
+    let mut add_plays = conn.prepare(
+        "UPDATE aurora_ext SET play_count = aurora_ext.play_count + o.play_count, \
+         last_played_at = NULLIF(MAX(IFNULL(aurora_ext.last_played_at, ''), IFNULL(o.last_played_at, '')), '') \
+         FROM (SELECT * FROM aurora_ext WHERE song_id = ?1) AS o WHERE aurora_ext.song_id = ?2",
+    )?;
+    let moves: Vec<String> = conn
+        .prepare(
+            "SELECT 'UPDATE OR IGNORE ' || m.name || ' SET ' || f.\"from\" || ' = ?2 WHERE ' || f.\"from\" || ' = ?1' \
+             FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut moves = moves.iter().map(|sql| conn.prepare(sql)).collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut remove = conn.prepare("DELETE FROM songs WHERE id = ?1")?;
+    for key in [same_file, same_name, same_song] {
+        let mut done = HashSet::new();
+        let found = by_key(&back, key);
+        for (key, old) in by_key(&left, key) {
+            let (Some(old), Some(Some(new))) = (old, found.get(&key)) else { continue };
+            // first: new words forget the lyrics looked up by the old ones
+            edits::add_missing(conn, old.id, new.id)?;
+            add_plays.execute([old.id, new.id])?;
+            for one in &mut moves {
+                one.execute([old.id, new.id])?;
+            }
+            if refused.contains(&old.id) {
+                waiting::carry_refused(conn, old.id, new.id)?;
+            }
+            remove.execute([old.id])?;
+            done.extend([old.id, new.id]);
+        }
+        left.retain(|s| !done.contains(&s.id));
+        back.retain(|s| !done.contains(&s.id));
+    }
+    Ok(())
+}
+
 /// Mark the songs not in `seen`, or none when they are too many; those that only
 /// moved are not among them. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>, gone: Gone) -> Result<Marked> {
     let tx = write_tx(conn)?;
     follow_moved(&tx, server_id, seen)?;
+    come_back(&tx, &source_of(server_id), |s| s.address.as_ref().is_some_and(|a| seen.contains(a)))?;
     let (missing, present) = {
         let mut stmt = tx.prepare(
             "SELECT id, external_id FROM songs WHERE source = ?1 AND missing_since IS NULL",
@@ -723,11 +779,31 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Remove the server and its songs; tags go with them. In playlists each song leaves a waiting row at its place.
+/// Remove the server and its songs. In playlists each song leaves a waiting row at its place. A song the listener did
+/// something with stays as a row of [`REMOVED`], for [`come_back`].
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
     let tx = write_tx(conn)?;
+    let source = source_of(id);
+    // what waits from an earlier time goes along: two rows of one song would never be told apart again
+    come_back(&tx, &source, |_| true)?;
     leave_waiting(&tx, id)?;
-    tx.execute("DELETE FROM songs WHERE source = ?1", [source_of(id)])?;
+    tx.execute("DELETE FROM playlist_songs WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)", [&source])?;
+    {
+        let mut remove = tx.prepare("DELETE FROM songs WHERE id = ?1")?;
+        for song in untouched(&tx, &source)? {
+            remove.execute([song])?;
+        }
+    }
+    // a file of cloud storage is known again by its name too, which only its path has
+    tx.execute(
+        "UPDATE songs SET source = ?2, external_id = IIF(file_mtime IS NULL, NULL, external_id), artwork_url = NULL, \
+         missing_since = COALESCE(missing_since, ?3) WHERE source = ?1",
+        params![source, REMOVED, chrono_now()],
+    )?;
+    for table in ["kept_songs", "kept_files"] {
+        let sql = format!("DELETE FROM {table} WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)");
+        tx.execute(&sql, [REMOVED])?;
+    }
     let removed = tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(removed > 0)
@@ -836,7 +912,7 @@ mod tests {
 
         assert!(delete(&conn, id).unwrap());
         assert!(!delete(&conn, id).unwrap());
-        assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs"), "local");
+        assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs WHERE source <> 'server:0'"), "local");
         assert_eq!(footprint(&conn, id).unwrap(), Footprint::default());
     }
 
@@ -1115,6 +1191,202 @@ mod tests {
         assert!(took.as_secs() < 20, "{took:?}");
         assert_eq!(get(&conn, id).unwrap().unwrap().song_count, 50_000);
         assert_eq!(text(&conn, "SELECT MAX(id) || '' FROM songs"), "50000");
+    }
+
+    /// The listener gives a song a tag and hears it at `at`.
+    fn mark(conn: &Connection, song: i64, tag: &str, at: i64) {
+        assert!(crate::db::queries::assign_tags(conn, song, &[tag.to_string()]).unwrap());
+        conn.execute_batch(&format!(
+            "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES ({song}, {at}, 30000);
+             INSERT INTO aurora_ext (song_id, play_count, last_played_at) VALUES ({song}, 1, '{at}')
+               ON CONFLICT (song_id) DO UPDATE SET play_count = play_count + 1, last_played_at = '{at}'"
+        ))
+        .unwrap();
+    }
+
+    /// The tags of a song, when it was heard, and how often and when last.
+    fn marks(conn: &Connection, song: i64) -> String {
+        let all = |what: &str, from: &str| {
+            format!("IFNULL((SELECT group_concat(x, ' ') FROM (SELECT {what} AS x FROM {from} = {song} ORDER BY 1)), '-')")
+        };
+        let tags = all("t.name", "song_tags s JOIN tags t ON t.id = s.tag_id WHERE s.song_id");
+        let heard = all("started_at", "play_events WHERE song_id");
+        let plays = all("play_count || ' ' || last_played_at", "aurora_ext WHERE song_id");
+        text(conn, &format!("SELECT {tags} || '|' || {heard} || '|' || {plays}"))
+    }
+
+    fn typed(conn: &Connection, song: i64, fields: serde_json::Value) {
+        edits::edit(conn, &[song], fields.as_object().unwrap()).unwrap();
+    }
+
+    /// A complete pass over a music server that has exactly `songs`.
+    fn pass(conn: &Connection, id: i64, songs: &[RemoteSong]) {
+        upsert_songs(conn, id, songs).unwrap();
+        mark_missing(conn, id, &songs.iter().map(|s| s.id.clone()).collect(), Gone::HoldBack).unwrap();
+    }
+
+    fn add_again(conn: &Connection) -> i64 {
+        insert(conn, "navidrome", "Home", "http://new:4533", "demo").unwrap()
+    }
+
+    #[test]
+    fn a_music_server_that_comes_back_finds_what_the_listener_did_with_its_songs() {
+        let (conn, id) = setup();
+        pass(&conn, id, &[song("1", "One"), song("2", "Two")]);
+        mark(&conn, 1, "calm", 100);
+        typed(&conn, 1, serde_json::json!({"title": "Typed", "artist": "Me"}));
+        conn.execute_batch(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms)
+               VALUES (1, 2, 0, 'x', 0, 0), (1, 1, 1, 'x', 1500, 9000);
+             INSERT INTO kept_lists (album, added_at) VALUES ('Al', 'x');
+             INSERT INTO kept_songs VALUES (1, 1);
+             INSERT INTO kept_files (song_id, name, stamp, size, kept_at) VALUES (1, 'n', 's', 10, 'x');",
+        )
+        .unwrap();
+        assert!(delete(&conn, id).unwrap());
+        let row = "SELECT group_concat(id || ' ' || source || ' ' || IFNULL(external_id, 'none') || ' ' || \
+                   IFNULL(artwork_url, 'none') || IIF(missing_since IS NULL, '', ' gone')) FROM songs";
+        assert_eq!(text(&conn, row), "1 server:0 none none gone", "an untouched song leaves nothing");
+        let left = "SELECT (SELECT COUNT(*) FROM playlist_songs) || (SELECT COUNT(*) FROM kept_songs) || (SELECT COUNT(*) FROM kept_files)";
+        assert_eq!(text(&conn, left), "000");
+        assert_eq!(marks(&conn, 1), "calm|100|1 100");
+        assert_eq!(waiting::settle(&conn).unwrap(), 0, "a gray row does not take the song that went");
+
+        let again = add_again(&conn);
+        pass(&conn, again, &[song("n1", "One"), song("n2", "Two")]);
+        assert_eq!(rows(&conn), "3 n1, 4 n2");
+        assert_eq!(marks(&conn, 3), "calm|100|1 100");
+        assert_eq!(text(&conn, "SELECT title || artist || IFNULL(artists, '-') FROM songs WHERE id = 3"), "TypedMe-");
+        assert_eq!(waiting::settle(&conn).unwrap(), 2);
+        let places = "SELECT group_concat(song_id || ' ' || position || ' ' || start_time_ms || ' ' || end_time_ms, ', ') \
+                      FROM (SELECT * FROM playlist_songs ORDER BY position)";
+        assert_eq!(text(&conn, places), "4 0 0 0, 3 1 1500 9000");
+        edits::take_file(&conn, 3, None).unwrap();
+        assert_eq!(text(&conn, "SELECT title || artist FROM songs WHERE id = 3"), "OneA", "what the server says is known");
+    }
+
+    #[test]
+    fn cloud_storage_that_comes_back_is_known_by_its_files() {
+        let (conn, id) = setup();
+        look(&conn, id, &[file("Old/One.flac", 10, "a"), file("Old/Two.flac", 20, "b"), file("Old/Three.flac", 30, "c")]);
+        for song in [1, 2, 3] {
+            mark(&conn, song, "calm", song);
+        }
+        assert!(delete(&conn, id).unwrap());
+        let again = add_again(&conn);
+        // the same file elsewhere, the same name with a new date, and another file
+        look(&conn, again, &[file("New/1.flac", 10, "a"), file("New/Two.flac", 20, "new"), file("New/Three.flac", 31, "new")]);
+        assert_eq!([4, 5, 6].map(|song| marks(&conn, song)), ["calm|1|1 1", "calm|2|1 2", "-|-|-"]);
+        assert_eq!(text(&conn, "SELECT group_concat(id) FROM songs WHERE source = 'server:0'"), "3");
+        assert_eq!(marks(&conn, 3), "calm|3|1 3", "it waits on");
+    }
+
+    #[test]
+    fn of_two_songs_with_one_key_none_is_guessed_and_nothing_is_lost() {
+        for marked in [&[1, 2][..], &[1][..]] {
+            let (conn, id) = setup();
+            pass(&conn, id, &[song("1", "One"), song("2", "One")]);
+            for song in marked {
+                mark(&conn, *song, "calm", 100);
+            }
+            assert!(delete(&conn, id).unwrap());
+            let again = add_again(&conn);
+            pass(&conn, again, &[song("n1", "One"), song("n2", "One")]);
+            assert_eq!([3, 4].map(|song| marks(&conn, song)), ["-|-|-", "-|-|-"]);
+            for song in marked {
+                assert_eq!(marks(&conn, *song), "calm|100|1 100");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_song_with_marks_of_its_own_keeps_them_and_gets_the_others() {
+        let (conn, id) = setup();
+        pass(&conn, id, &[song("1", "One")]);
+        mark(&conn, 1, "calm", 100);
+        mark(&conn, 1, "old", 300);
+        typed(&conn, 1, serde_json::json!({"title": "Before", "album": "Typed album"}));
+        assert!(delete(&conn, id).unwrap());
+        conn.execute_batch(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, refused, added_at) VALUES (1, 0, 'x', 'y', '1 77', 'x')",
+        )
+        .unwrap();
+
+        let again = add_again(&conn);
+        upsert_songs(&conn, again, &[song("n", "One")]).unwrap();
+        mark(&conn, 2, "calm", 200);
+        mark(&conn, 2, "new", 250);
+        typed(&conn, 2, serde_json::json!({"title": "After"}));
+        conn.execute_batch("INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 2, 1, 'x')").unwrap();
+        pass(&conn, again, &[song("n", "One")]);
+        assert_eq!(rows(&conn), "2 n");
+        assert_eq!(marks(&conn, 2), "calm new old|100 200 250 300|4 300");
+        assert_eq!(text(&conn, "SELECT title || '|' || album FROM songs"), "After|Typed album");
+        assert_eq!(text(&conn, "SELECT refused FROM playlist_missing"), "2 77");
+        assert_eq!(text(&conn, "SELECT group_concat(song_id || ' ' || position) FROM playlist_songs"), "2 1");
+        edits::take_file(&conn, 2, None).unwrap();
+        assert_eq!(text(&conn, "SELECT title || '|' || album FROM songs"), "One|Al");
+    }
+
+    #[test]
+    fn a_server_removed_twice_before_it_comes_back_keeps_both_times() {
+        let (conn, id) = setup();
+        pass(&conn, id, &[song("1", "One")]);
+        mark(&conn, 1, "first", 100);
+        assert!(delete(&conn, id).unwrap());
+        // this time its pass broke off
+        let second = add_again(&conn);
+        upsert_songs(&conn, second, &[song("b", "One")]).unwrap();
+        mark(&conn, 2, "second", 200);
+        assert!(delete(&conn, second).unwrap());
+        assert_eq!(text(&conn, "SELECT group_concat(id || source) FROM songs"), "2server:0");
+        // and this time it never got to a pass
+        let third = add_again(&conn);
+        assert!(delete(&conn, third).unwrap());
+
+        let last = add_again(&conn);
+        pass(&conn, last, &[song("c", "One")]);
+        assert_eq!(rows(&conn), "3 c");
+        assert_eq!(marks(&conn, 3), "first second|100 200|2 200");
+    }
+
+    #[test]
+    fn songs_of_a_server_that_never_comes_back_are_seen_in_the_history_only() {
+        use crate::db::{history, library_index, queries, tag_io, tag_tidy};
+        let (conn, _) = setup();
+        conn.execute_batch(
+            "INSERT INTO songs (id, title, artist, album, album_artist, genre, duration, source, external_id, missing_since, created_at, updated_at) VALUES
+               (1, 'Here', 'A', 'Al', 'A', 'calm', 100, 'manual', NULL, NULL, 'x', 'x'),
+               (2, 'Went', 'A', 'Al', 'A', 'Rock', 100, 'server:0', 'Al/Went.flac', 'x', 'x', 'x');
+             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, album, duration, added_at) VALUES (1, 0, 'Went', 'A', 'Al', 100, 'x')",
+        )
+        .unwrap();
+        mark(&conn, 1, "calm", 100);
+        mark(&conn, 2, "calm", 200);
+
+        assert_eq!(queries::list_songs(&conn, None, None, "title", "asc", 10, 0).unwrap().1, 1);
+        assert_eq!(queries::list_songs(&conn, Some("Went"), None, "title", "asc", 10, 0).unwrap().1, 0);
+        assert_eq!(queries::filter_songs(&conn, "calm").unwrap().len(), 1);
+        assert_eq!(queries::list_albums(&conn).unwrap().0[0]["song_count"], 1);
+        assert_eq!(library_index::library_index(&conn).unwrap().songs.id, [1]);
+        assert_eq!(queries::list_tags(&conn).unwrap().0[0]["song_count"], 1);
+        let tidy = tag_tidy::tidy_list(&conn).unwrap();
+        assert_eq!((tidy[0].song_count, tidy[0].repeats_genre), (1, false), "for the song that went the tag says more");
+        assert_eq!(list(&conn).unwrap()[0].song_count, 0);
+        assert!(kept::state(&conn).unwrap().1.is_empty());
+
+        let mut tags = tag_io::export_tags(&conn).unwrap();
+        assert_eq!(tags.songs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Here"]);
+        tags.songs[0].title = "Went".into();
+        assert_eq!(tag_io::preview_import(&conn, &tags).unwrap().unmatched.len(), 1);
+
+        assert_eq!(waiting::settle(&conn).unwrap(), 0);
+        assert!(waiting::of_playlist(&conn, 1).unwrap()[0]["maybe"].is_null());
+        let heard = history::list_history(&conn, None, 10).unwrap();
+        assert_eq!(heard.iter().map(|h| h.song["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Went", "Here"]);
     }
 
     #[test]

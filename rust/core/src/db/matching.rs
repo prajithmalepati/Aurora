@@ -178,7 +178,8 @@ impl Matcher {
         let mut found =
             Matcher { songs: HashMap::new(), by_code: HashMap::new(), by_loose: HashMap::new(), paths: PathFinder::default() };
         let mut stmt = conn.prepare(
-            "SELECT id, title, artist, album, duration, file_path, isrc, mbid, missing_since IS NOT NULL FROM songs ORDER BY id",
+            "SELECT id, title, artist, album, duration, file_path, isrc, mbid, missing_since IS NOT NULL FROM songs \
+             WHERE source <> 'server:0' ORDER BY id",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
