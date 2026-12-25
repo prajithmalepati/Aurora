@@ -86,6 +86,12 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
     }
   }
 
+  /** A click beside the dialog must not cost what was typed. */
+  const changed = () => {
+    const fields = typed()
+    return typeof fields === "string" || Object.keys(fields).length > 0
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     const fields = typed()
@@ -95,7 +101,7 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open, { reason }) => !open && !(reason === "outside-press" && changed()) && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>

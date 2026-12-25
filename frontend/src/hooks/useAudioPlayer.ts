@@ -277,6 +277,20 @@ export function useAudioPlayer() {
     }
   }
 
+  /** The song brought back when Aurora starts goes on where it was; one that was at its end starts over. */
+  function goOnWhereItWas(engine: PlaybackEngine, songId: string) {
+    const { broughtBack, currentSong: song, seek } = usePlayerStore.getState()
+    if (broughtBack === null) return
+    usePlayerStore.setState({ broughtBack: null })
+    if (!song || String(song.id) !== songId || broughtBack !== song.id) return
+    const trims = useSettingsStore.getState().respectTrims
+    const start = (trims && song.start_time_ms ? song.start_time_ms : 0) / 1000
+    const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : engine.duration() || Infinity
+    const at = seek > start && seek < end - 1 ? seek : start
+    engine.seek(at)
+    updateSeek(at)
+  }
+
   function stopClock() {
     if (intervalRef.current) window.clearTimeout(intervalRef.current)
     intervalRef.current = null
@@ -763,6 +777,7 @@ export function useAudioPlayer() {
     engine.on("load", () => {
       if (engineRef.current === engine) {
         initEngineAfterLoad(engine)
+        goOnWhereItWas(engine, songId)
       }
     })
 

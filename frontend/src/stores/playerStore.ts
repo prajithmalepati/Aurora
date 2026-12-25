@@ -138,6 +138,8 @@ interface PlayerState {
   currentSong: Song | null
   /** Raised when the queue moves from a song to the same song. */
   songStarts: number
+  /** The song of the last time, until its engine has been told where it was. */
+  broughtBack: number | null
   /** Raised when the queue is replaced or emptied: songs still on their way belong to the old one. */
   queueSeq: number
   /** Add songs around the queue without disturbing what plays. */
@@ -212,6 +214,7 @@ export function shuffleArray<T>(arr: T[]): T[] {
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
   songStarts: 0,
+  broughtBack: null,
   queueSeq: 0,
   sleepTimer: null,
   queue: [],
@@ -588,7 +591,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         queueIndex: newIndex,
         currentSong: nextSong,
         songStarts: songStartsAfter(get(), nextSong),
-        isPlaying: true,
         seek: 0,
         duration: nextSong.duration ?? 0,
         originalQueue: newOrig,
@@ -716,6 +718,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentSong,
       isPlaying: false,
       seek: seekRestored,
+      broughtBack: currentSong?.id ?? null,
       duration: currentSong?.duration ?? 0,
       repeatMode,
       isShuffled: data.shuffle,

@@ -1622,6 +1622,27 @@ mod tests {
         assert_good_v5_backup(&backup_name(&db_path, 1));
     }
 
+    /// Copies cut off long ago go; one that may still be written stays.
+    #[test]
+    fn copies_that_were_cut_off_go_with_the_next_upgrade() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let beside = |ending: &str| {
+            let mut name = db_path.as_os_str().to_os_string();
+            name.push(ending);
+            let path = std::path::PathBuf::from(name);
+            std::fs::write(&path, b"half").unwrap();
+            path
+        };
+        let (old, young, other) = (beside(".pre-v9.bak.77-0.tmp"), beside(".pre-v9.bak.78-0.tmp"), beside(".tmp"));
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        for file in [&old, &other] {
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(long_ago).unwrap();
+        }
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        assert!(!old.exists() && young.exists() && other.exists());
+    }
+
     /// Review M1: a pre-versioning database (user_version 0) that already
     /// holds a library is backed up too; an empty file is not.
     #[test]

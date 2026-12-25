@@ -203,7 +203,7 @@ fn cover_path(server_id: i64, cover_id: &str) -> Option<String> {
 
 /// A write lock from the start: a deferred transaction that reads first fails
 /// when another connection (the scanner) writes in between.
-fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+pub fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
 
@@ -573,6 +573,7 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
             duration: r.get(5)?,
             isrc: r.get(6)?,
             mbid: r.get(7)?,
+            ..Default::default()
         };
         waiting::add(conn, r.get(0)?, r.get(1)?, &song, &now)?;
     }

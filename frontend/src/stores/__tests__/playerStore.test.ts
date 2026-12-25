@@ -610,6 +610,14 @@ describe("playerStore", () => {
       expect(state.isPlaying).toBe(true)
     })
 
+    it("stays paused when the paused song is removed", () => {
+      const songs = [song({ id: 1 }), song({ id: 2 })]
+      usePlayerStore.getState().playSong(songs[0], songs)
+      usePlayerStore.getState().togglePlay()
+      usePlayerStore.getState().removeFromQueue(0)
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 2 }, isPlaying: false, seek: 0 })
+    })
+
     it("stops when removing the last song in queue", () => {
       const s = song({ id: 1 })
       usePlayerStore.getState().playSong(s)

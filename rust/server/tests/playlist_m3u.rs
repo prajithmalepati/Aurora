@@ -260,3 +260,24 @@ async fn a_list_over_two_megabytes_is_read() {
     let (status, done) = import(&app, "long.m3u8", &file).await;
     assert_eq!(status, 200, "{done}");
 }
+
+#[tokio::test]
+async fn json_brings_the_trims_back() {
+    let app = build_app();
+    let song = |id: i64, path: &str, start: Value, end: Value| {
+        json!({"title": format!("{id}"), "artist": "Art", "file_path": path, "start_time_ms": start, "end_time_ms": end})
+    };
+    let file = json!({"playlist": {"name": "J"}, "songs": [
+        song(1, "Art/First/01 Intro.flac", json!(1500), json!(9000)),
+        song(2, "Art/Second/01 Intro.flac", json!(9000), json!(1500)),
+        song(3, "Art/Second/02 Caf\u{e9}.flac", json!(-5), json!("x")),
+    ]});
+    let (status, done) = import(&app, "j.aurora.json", file.to_string().as_bytes()).await;
+    assert_eq!(status, 200, "{done}");
+    let uri = format!("/api/playlists/{}", done["data"]["playlist_id"]);
+    let (_, answer) = call(&app, "GET", &uri, "application/json", Vec::new()).await;
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let trims: Vec<_> = answer["data"]["songs"].as_array().unwrap().iter()
+        .map(|s| (s["start_time_ms"].as_i64().unwrap(), s["end_time_ms"].as_i64().unwrap())).collect();
+    assert_eq!(trims, [(1500, 9000), (0, 0), (0, 0)], "one that cannot be is none");
+}

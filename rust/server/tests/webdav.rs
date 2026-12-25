@@ -332,8 +332,8 @@ async fn no_refusal_empty_folder_or_strange_page_marks_a_song_missing() {
         ("/Music/Band/", "401", status(401), Some("wrong_credentials")),
         ("/Music/Band/", "403", status(403), None),
         ("/Music/Band/", "404", status(404), None),
-        ("/Music/Band/", "500", status(500), Some("server_error")),
-        ("/Music/Band/", "a login page", login(), Some("not_webdav")),
+        ("/Music/Band/", "500", status(500), None),
+        ("/Music/Band/", "a login page", login(), None),
     ];
     let mut all = storage();
     all.0.insert(0, ("/", None));
@@ -362,8 +362,37 @@ async fn a_connection_cut_in_mid_pass_marks_no_song_missing() {
     let start = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/Music/</d:href></d:response>";
     for sized in [true, false] {
         let from = cloud(&cut::cutting("207 Multi-Status", first.clone(), start, sized).await, &state);
-        let out = run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await;
-        assert!(out.is_err(), "{out:?}");
+        let out = run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap();
+        assert!(!out.complete, "{out:?}");
         assert_eq!(marked(&state).await, (3, 0));
     }
+}
+
+#[tokio::test]
+async fn files_that_cannot_be_read_do_not_cost_the_others() {
+    let away = |at: &'static str| {
+        Mock::given(method("GET")).and(path(at))
+            .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0")).with_priority(1)
+    };
+    let server = MockServer::start().await;
+    // the first in line, a whole folder, and the cover of another one
+    const OFF: [&str; 5] = ["/a.wav", "/off/1.wav", "/off/2.wav", "/off/3.wav", "/off/4.wav"];
+    for at in OFF {
+        away(at).mount(&server).await;
+    }
+    away("/on/cover.png").mount(&server).await;
+    let mut files: Vec<_> = OFF.iter().chain(&["/on/b.wav", "/z.wav"]).map(|p| (*p, Some(wav(p, "Band")))).collect();
+    files.extend([("/", None), ("/off/", None), ("/on/", None), ("/on/cover.png", Some(PNG.to_vec()))]);
+    Mock::given(sent("Authorization", AUTH)).respond_with(Storage(files)).with_priority(2).mount(&server).await;
+
+    let (_, state, _dir) = app_with(None);
+    servers::insert(&*state.conn.lock().await, "webdav", "Cloud", &server.uri(), "demo").unwrap();
+    let quick = aurora_core::webdav::Limits { gap: Duration::from_millis(1), ..Default::default() };
+    let client = aurora_core::webdav::Client::with_limits(&server.uri(), "demo", PASS, quick).unwrap();
+    let from = Cloud { client: Arc::new(client), addons: state.addon_state.clone(), key: (state.db_path.clone().unwrap(), 1) };
+    run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap();
+
+    let mut left = unread(&state).await;
+    left.sort();
+    assert_eq!(left, OFF, "they stay for the next pass, and nothing else does");
 }
