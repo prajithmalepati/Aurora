@@ -302,7 +302,11 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
     assert_eq!(a.status, StatusCode::OK, "{}", a.text());
     assert_eq!(a.json()["data"]["songs"], 1);
-    assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::NOT_FOUND);
+    // its tag waits for the server to come back, and is counted nowhere
+    assert_eq!(get(&f.app, "/api/songs/1").await.json()["data"]["tags"], json!(["t"]));
+    assert_eq!(get(&f.app, "/api/songs").await.json()["data"], json!([]));
+    assert_eq!(get(&f.app, "/api/tags").await.json()["data"][0]["song_count"], 0);
+    assert_eq!(get(&f.app, "/api/health").await.json()["song_count"], 0);
     assert_eq!(get(&f.app, "/api/servers").await.json()["data"], json!([]));
     assert!(!cache.exists());
     let stored = std::fs::read_to_string(f.dir.path().join("secrets.json")).unwrap();

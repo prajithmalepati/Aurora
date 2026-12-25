@@ -83,6 +83,30 @@ pub(crate) fn carry_over(conn: &Connection, old_id: i64, new_id: i64) -> rusqlit
     Ok(())
 }
 
+/// What was typed for a song goes to another row of the same song, where nothing was typed in that field.
+pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result<(), EditError> {
+    let old = Row::read(conn, old_id)?;
+    let was_typed = old.marks();
+    if was_typed.is_empty() {
+        return Ok(());
+    }
+    let new = Row::read(conn, new_id)?;
+    let mut marks = new.marks();
+    let mut columns: Vec<(&str, Value)> = Vec::new();
+    for field in FIELDS.into_iter().filter(|f| was_typed.contains_key(*f)) {
+        if marks.contains_key(field) {
+            continue;
+        }
+        marks.insert(field.to_string(), to_json(&new.words[field]));
+        let also = ARTIST_LISTS.into_iter().filter(|_| field == "artist");
+        columns.extend(std::iter::once(field).chain(also).map(|c| (c, old.words[c].clone())));
+    }
+    if !columns.is_empty() {
+        write(conn, new_id, &columns, Some(Json::Object(marks).to_string()), &chrono_now())?;
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub enum EditError {
     /// One of the songs is not in the library; nothing was changed.
