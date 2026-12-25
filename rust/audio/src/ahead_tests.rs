@@ -654,3 +654,120 @@ fn a_song_still_loading_when_the_device_goes_waits_for_play_like_the_others() {
     assert!(!engine.is_playing("b"), "not over the speakers");
     assert_eq!(devices.opened(), ["headphones"]);
 }
+
+/// "b" is to play and still loads, on its own: the song before it was skipped. `rest`: the output
+/// was closed before.
+fn loading_alone(dir: &Path, disk: &Arc<Disk>, rest: bool) -> (Engine, Receiver<Event>, Arc<Devices>) {
+    let file = dir.join("t.wav");
+    write_song(&file);
+    let out = NullOutput::new(1.0);
+    let devices = out.devices();
+    devices.plug_in("headphones");
+    let rest_after = if rest { Duration::from_millis(50) } else { Duration::MAX };
+    let (engine, events) =
+        Engine::with_files(Box::new(out), Duration::from_secs(2), rest_after, disk.files()).unwrap();
+    engine.load("a", &file).unwrap();
+    if rest {
+        sleep(Duration::from_millis(400));
+    } else {
+        engine.play("a");
+        until("not ready", || engine.state("a").ready);
+    }
+    disk.falls_asleep();
+    engine.load_nowait("b", &file);
+    engine.play("b");
+    engine.unload("a");
+    assert!(!engine.is_playing("b"));
+    (engine, events, devices)
+}
+
+fn lost(events: &Receiver<Event>) -> (String, bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match events.recv_deadline(deadline).expect("nobody says that the device is gone") {
+            Event::DeviceLost { voice, at_play, .. } => return (voice, at_play),
+            Event::Play { voice } if voice == "b" => panic!("it plays"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_song_loading_on_its_own_is_told_that_the_device_is_gone() {
+    for tells in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = Disk::new(Some(true));
+        let (engine, events, devices) = loading_alone(dir.path(), &disk, false);
+        if tells {
+            devices.pull_out("headphones");
+        } else {
+            devices.pull_out_without_a_word("headphones");
+        }
+        assert_eq!(lost(&events), ("b".into(), false));
+        disk.becomes(Some(true));
+        until("not loaded", || engine.is_loaded("b"));
+        sleep(Duration::from_millis(300));
+        assert!(!engine.is_playing("b"), "not over the speakers");
+        assert_eq!(devices.opened(), ["headphones"]);
+        engine.play("b");
+        assert!(engine.is_playing("b"), "Play goes on over the speakers");
+    }
+}
+
+#[test]
+fn a_song_that_is_there_just_after_its_device_went_does_not_go_to_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Disk::new(Some(true));
+    let (engine, events, devices) = loading_alone(dir.path(), &disk, false);
+    devices.pull_out_without_a_word("headphones");
+    disk.becomes(Some(true));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !matches!(events.recv_deadline(deadline).unwrap(), Event::DeviceLost { at_play: false, .. }) {}
+    assert!(!engine.is_playing("b"));
+    assert_eq!(devices.opened(), ["headphones"]);
+}
+
+#[test]
+fn a_song_told_to_play_during_the_rest_belongs_to_the_device_of_that_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Disk::new(Some(true));
+    let (engine, events, devices) = loading_alone(dir.path(), &disk, true);
+    devices.pull_out("headphones");
+    assert_eq!(lost(&events), ("b".into(), false));
+    disk.becomes(Some(true));
+    until("not loaded", || engine.is_loaded("b"));
+    sleep(Duration::from_millis(300));
+    assert!(!engine.is_playing("b"));
+    assert!(!devices.opened().contains(&"null".to_string()), "{:?}", devices.opened());
+}
+
+#[test]
+fn a_device_that_went_before_play_was_pressed_is_no_loss_for_a_song_that_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Disk::new(Some(true));
+    let (engine, events, devices) = loading_alone(dir.path(), &disk, false);
+    engine.pause("b");
+    assert!(!engine.is_playing("b"));
+    devices.pull_out_without_a_word("headphones");
+    engine.play("b");
+    disk.becomes(Some(true));
+    until("it does not play", || engine.is_playing("b"));
+    until("no End", || !engine.is_playing("b"));
+    assert_eq!(devices.opened(), ["headphones", "null"]);
+    let trouble = |e: &Event| matches!(e, Event::DeviceLost { .. } | Event::PlayError { .. });
+    assert!(!events.try_iter().any(|e| trouble(&e)));
+}
+
+#[test]
+fn another_device_pulled_out_changes_nothing_for_a_song_that_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = Disk::new(Some(true));
+    let (engine, events, devices) = loading_alone(dir.path(), &disk, false);
+    devices.pull_out("null");
+    sleep(Duration::from_millis(700));
+    disk.becomes(Some(true));
+    until("it does not play", || engine.is_playing("b"));
+    until("no End", || !engine.is_playing("b"));
+    assert_eq!(devices.opened(), ["headphones"]);
+    assert!(!events.try_iter().any(|e| matches!(e, Event::DeviceLost { .. })));
+}

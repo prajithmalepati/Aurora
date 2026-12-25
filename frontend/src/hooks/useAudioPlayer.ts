@@ -177,6 +177,8 @@ export function useAudioPlayer() {
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
+  // Engines that have made a sound: only out of one of these is there something to fade
+  const heardRef = useRef(new WeakSet<PlaybackEngine>())
   // Pending delayed start of the incoming engine (lagged curve) — cleared on
   // transition cleanup so a skip during the delay can't start a ghost engine
   const laggedStartTimerRef = useRef<number | null>(null)
@@ -390,8 +392,6 @@ export function useAudioPlayer() {
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string, carried?: ListenState) {
     const listen = carried ?? newListen(songId)
-    // has this engine made a sound yet
-    let heard = false
     listenRef.current.set(engine, listen)
 
     engine.on("buffering", (buffering) => {
@@ -399,7 +399,7 @@ export function useAudioPlayer() {
     })
 
     engine.on("play", () => {
-      heard = true
+      heardRef.current.add(engine)
       heardFrom(songId, engine.fromShell?.() ?? false)
       serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
@@ -646,10 +646,17 @@ export function useAudioPlayer() {
     })
 
     engine.on("devicelost", ({ atPlay }) => {
-      if (engineRef.current !== engine || !usePlayerStore.getState().isPlaying) return
-      listen.flush()
+      const current = engineRef.current
+      const outgoing = fadingOutRef.current
+      if (!current || (engine !== current && engine !== outgoing)) return
+      // Play goes on with the new song alone
+      outgoing?.stop()
+      outgoing?.unload()
+      fadingOutRef.current = null
+      if (!usePlayerStore.getState().isPlaying) return
+      listenRef.current.get(current)?.flush()
       stopClock()
-      updateSeek(engine.position())
+      if (engine === current) updateSeek(engine.position())
       pauseWithoutDevice(atPlay)
     })
 
@@ -755,7 +762,7 @@ export function useAudioPlayer() {
         const song = usePlayerStore.getState().currentSong
         if (!song || String(song.id) !== songId || engineRef.current !== engine || deadEngineRef.current === engine) return
         const served = sourceOf(song.source).kind === "server"
-        if (served && heard && askOnceMore(engine, songId, song, listen)) return
+        if (served && heardRef.current.has(engine) && askOnceMore(engine, songId, song, listen)) return
         songFailed(engine, song, failure, context)
       })
     }
@@ -894,7 +901,8 @@ export function useAudioPlayer() {
 
     const { enabled, duration: wanted, curve } = resolveXfade()
     const duration = fadeThatFits(wanted, prevSpanRef.current, listenSpanSec(currentSong).durationSec)
-    const crossfadeIn = enabled && (prev?.isPlaying() ?? false)
+    // A song skipped while it loads may say that it plays, and would be heard over the new one once it is there
+    const crossfadeIn = enabled && !!prev && heardRef.current.has(prev) && prev.isPlaying()
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
     if (localStorage.getItem("aurora-debug-audio")) {
