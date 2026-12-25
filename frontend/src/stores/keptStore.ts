@@ -21,6 +21,8 @@ export type KeptStop = "limit" | "disk_full" | "folder" | "sign_in" | "unreachab
 
 export interface KeptStatus {
   lists: KeptList[]
+  /** the songs of these lists that have a whole copy here */
+  here: number[]
   bytes: number
   /** in bytes; null is no limit */
   limit: number | null
@@ -52,6 +54,11 @@ export function keptList(status: KeptStatus | null, offer: KeptOffer, which: Whi
   // which album is meant is said by what there is, not by what is kept: another one of that name may be
   const meant = album(offer.albums, which)
   return meant && status.lists.find((l) => l.album === meant.album && l.album_artist === meant.album_artist)
+}
+
+/** Whether Aurora's own engine may find a copy of this song here. The shell looks again when it opens it. */
+export function isHere(songId: number): boolean {
+  return useKept.getState().status?.here.includes(songId) ?? false
 }
 
 /** What a menu offers for a list: to keep it, to stop keeping it, or nothing. */

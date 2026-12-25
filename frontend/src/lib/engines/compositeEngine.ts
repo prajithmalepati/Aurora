@@ -2,8 +2,8 @@
  * compositeEngine.ts — the engine the orchestrator actually holds.
  *
  * It picks a concrete engine inside `load()`: the native one when the user
- * enabled it, the app runs under Tauri and the source is a local library
- * song; the web engine otherwise. Once per song the other one takes over, at
+ * enabled it, the app runs under Tauri and the source is a file here (a
+ * library song, or the kept copy of a server's); the web engine otherwise. Once per song the other one takes over, at
  * the same second: the web engine whenever the native one fails, the native
  * one when the web engine cannot decode a local library song. An error
  * reported after both failed carries `bothFailed`.

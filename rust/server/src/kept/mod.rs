@@ -5,7 +5,7 @@
 mod fetch;
 mod folder;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -161,6 +161,9 @@ pub struct Shown {
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub lists: Vec<Shown>,
+    /// The songs of these lists that have a whole copy here, of the file the server has now.
+    pub here: BTreeSet<i64>,
+    /// Without the copies no list needs any more, even while one of them still plays.
     pub bytes: u64,
     /// In bytes; `None` is no limit.
     pub limit: Option<u64>,
@@ -174,10 +177,16 @@ pub async fn status(state: &AppState, db_path: &Path) -> anyhow::Result<Status> 
     if !keeper.live().looked {
         keeper.look().await?;
     }
-    let (whole, gone) = kept::state(&*state.conn.lock().await)?;
-    // a folder that cannot be read is told of by `stopped`
-    let bytes = keeper.folder.bytes(&[]).unwrap_or(0);
+    let ((whole, gone), copies) = {
+        let conn = state.conn.lock().await;
+        (kept::state(&conn)?, kept::copies(&conn)?)
+    };
     let live = keeper.live();
+    let needed: HashSet<i64> = live.lists.iter().flat_map(|(_, songs)| songs).copied().collect();
+    let named: Vec<String> = copies.into_iter().filter(|c| needed.contains(&c.song_id)).map(|c| c.name).collect();
+    // a folder that cannot be read is told of by `stopped`
+    let bytes = keeper.folder.leaving(&named).and_then(|leaving| keeper.folder.bytes(&leaving)).unwrap_or(0);
+    let here = needed.intersection(&whole).copied().collect();
     let lists = live.lists.iter().map(|(list, songs)| {
         let kept = songs.iter().filter(|id| whole.contains(id)).count();
         // a song the server has lost will not come any more
@@ -186,6 +195,7 @@ pub async fn status(state: &AppState, db_path: &Path) -> anyhow::Result<Status> 
     });
     Ok(Status {
         lists: lists.collect(),
+        here,
         bytes,
         limit: limit(db_path),
         left: live.left,
@@ -327,7 +337,7 @@ fn plan(db_path: &Path, folder: &Folder, before: &HashMap<i64, Vec<i64>>) -> any
     let mut stays: HashSet<String> = copies.into_values().map(|c| c.name).collect();
     stays.extend(jobs.iter().flat_map(|j| [part_of(j.song.id), note_of(j.song.id)]));
     for name in folder.names()?.iter().filter(|name| !stays.contains(*name)) {
-        // one that is still being read may refuse to go; the next look tries again
+        // one that the own engine has loaded, or that is still being read, stays; the next look tries again
         let _ = folder.remove(name);
     }
     Ok(Plan { lists: wanted.lists, jobs, needed })

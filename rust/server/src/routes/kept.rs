@@ -21,6 +21,7 @@ pub fn router() -> axum::Router<Arc<AppState>> {
         .route("/api/kept", get(show).post(keep))
         .route("/api/kept/offer", get(offer))
         .route("/api/kept/limit", put(limit))
+        .route("/api/kept/songs/{song_id}", get(copy))
         .route("/api/kept/{id}", delete(stop))
 }
 
@@ -44,6 +45,16 @@ async fn show(State(state): State<Arc<AppState>>) -> Response {
     match kept::status(&state, &db_path).await {
         Ok(status) => envelope::ok(json!(status), "ok").into_response(),
         Err(_) => failed(UNREAD),
+    }
+}
+
+/// GET /api/kept/songs/{song_id} — the name of the song's whole copy in the folder of kept songs, for the shell, which
+/// knows where the folder is. Never of one that is half loaded, or of an earlier file of the server's.
+async fn copy(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let found = kept::copy_of(&state, song_id, false).await;
+    match found.as_ref().and_then(|(path, _)| path.file_name()?.to_str()) {
+        Some(name) => envelope::ok(json!({"name": name}), "ok").into_response(),
+        None => envelope::not_found("This song is not kept").into_response(),
     }
 }
 

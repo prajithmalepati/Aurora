@@ -2307,6 +2307,66 @@ async function waitingRows({ page }) {
   }
 }
 
+/** With Aurora's own engine a kept song is opened by the shell; one whose copy is gone by then is streamed. The shell and
+ *  its engine are a stand-in here. */
+async function keptInOwnEngine(page, songs) {
+  const app = await page.context().browser().newPage()
+  try {
+    const streamed = []
+    app.on("request", (r) => {
+      const song = /\/songs\/(\d+)\/remote-stream/.exec(r.url())
+      if (song) streamed.push(Number(song[1]))
+    })
+    await app.addInitScript(({ port, token }) => {
+      if (token) window.__AURORA_TOKEN__ = token
+      localStorage.setItem("aurora-welcome-dismissed", "1")
+      const callbacks = []
+      const listeners = []
+      const tell = (payload) => setTimeout(() => listeners.forEach((id) => callbacks[id - 1]({ event: "aurora-audio", id, payload })))
+      window.__shell = { loads: [], gone: false }
+      const does = {
+        sidecar_endpoint: () => port,
+        "plugin:event|listen": ({ event, handler }) => {
+          if (event === "aurora-audio") listeners.push(handler)
+          return handler
+        },
+        audio_load: ({ voice, songId }) => {
+          window.__shell.loads.push(songId)
+          tell(window.__shell.gone ? { type: "loaderror", voice, reason: "file", message: "gone" } : { type: "load", voice, duration: 20 })
+        },
+        audio_play: ({ voice }) => tell({ type: "play", voice }),
+      }
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        transformCallback: (callback) => callbacks.push(callback),
+        unregisterCallback: () => {},
+        convertFileSrc: (path) => path,
+        invoke: async (cmd, args) => does[cmd]?.(args) ?? null,
+      }
+    }, { port: Number(new URL(API).port), token: TOKEN })
+    await app.goto(APP)
+    await app.waitForFunction(() => window.__auroraTest !== undefined, null, { timeout: 30_000 })
+    await app.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).waitFor()
+    await setCrossfade(app, 0)
+    await app.evaluate(() => window.__auroraTest.settings.setState({ audioEngine: "native" }))
+    const look = async () => ({ ...(await readState(app)), loads: await app.evaluate(() => window.__shell.loads), streamed: [...streamed] })
+
+    await playQueue(app, [songs[0]])
+    await sleep(2500)
+    const own = await look()
+    check("keep-offline: the own engine plays a kept song", own.isPlaying && own.seek > 1 && own.loads.join() === `${songs[0].id}` && !own.streamed.length, JSON.stringify(own))
+
+    await app.evaluate(() => { window.__shell.gone = true })
+    await playQueue(app, [songs[1]])
+    await sleep(2500)
+    const back = await look()
+    check("keep-offline: one whose copy is gone is streamed", back.isPlaying && back.seek > 1 && back.loads[1] === songs[1].id && back.streamed.includes(songs[1].id), JSON.stringify(back))
+    check("keep-offline: and nothing is said of it", (await app.locator("[data-sonner-toast]").count()) === 0)
+  } finally {
+    await app.close()
+  }
+}
+
 /** Songs of cloud storage kept on this computer: from the menu, in the head of the list, in Settings, and playing when the
  *  storage is gone. */
 async function keepOffline({ page }) {
@@ -2342,6 +2402,7 @@ async function keepOffline({ page }) {
     check("keep-offline: the head of the list says how many are kept", true)
     await headFits(page, "keep-offline")
     check("keep-offline: the side bar marks the list", (await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).count()) === 1)
+    await keptInOwnEngine(page, songs)
 
     await fake.close()
     open = false
