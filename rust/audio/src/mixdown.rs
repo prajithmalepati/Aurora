@@ -240,7 +240,9 @@ mod tests {
             for sign in [1.0, -1.0] {
                 let heard = mixed(count, None, &vec![sign; usize::from(count) * 4]);
                 assert_eq!(heard.len(), 8, "{count} channels");
-                assert!(heard.iter().all(|s| s.abs() <= 1.0 && s.abs() > 0.9), "{count}: {heard:?}");
+                // with 10 channels, say, one side has more of them than the other
+                let loudest = heard.iter().fold(0f32, |m, s| m.max(s.abs()));
+                assert!(loudest <= 1.0 && loudest > 0.999, "{count}: {heard:?}");
             }
         }
     }
