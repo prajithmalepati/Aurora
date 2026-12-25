@@ -218,16 +218,22 @@
 }
 /* beside an open panel (see useMakeWay) the search field gives way first, then Play and Shuffle are signs, then the title
    is cut */
-header[data-aside] .shelf-name {
+header[data-line] {
+  flex-wrap: nowrap;
+}
+header[data-aside] .shelf-name,
+header[data-line] .head-name {
   flex: 0 1 auto;
   min-width: 140px;
   max-width: none;
 }
-header[data-aside] .shelf-controls {
+header[data-aside] .shelf-controls,
+header[data-line] .head-controls {
   flex: 1 0 auto;
   justify-content: flex-end;
 }
-header[data-aside] .shelf-controls .view-search {
+header[data-aside] .shelf-controls .view-search,
+header[data-line] .head-controls .view-search {
   flex: 1 1 auto;
   width: 120px;
   max-width: 300px;
@@ -247,7 +253,8 @@ header[data-tight] .view-search {
   flex-basis: 100px;
   min-width: 100px;
 }
-header[data-tight] .shelf-controls .view-search {
+header[data-tight] .shelf-controls .view-search,
+header[data-line][data-tight] .head-controls .view-search {
   width: 100px;
 }
 header[data-tight] .head-spare {

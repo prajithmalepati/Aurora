@@ -828,6 +828,25 @@ async function panelRoom({ page, lib }) {
       }
     }
   }
+  // the search field takes the room the buttons leave, also on a page whose name is long
+  const long = (await apiCall("POST", "/playlists", { name: "E2E a playlist with a name that is longer than its line can be" })).data
+  try {
+    for (const name of ["len_20s.flac", "len_45s.flac"]) await apiCall("POST", `/playlists/${long.id}/songs`, { song_id: lib.get(name).id })
+    for (const [width, view, least] of [[1440, "All Songs", 280], [1100, "All Songs", 120], [1440, long.name, 100], [1280, long.name, 100]]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.reload()
+      await playQueue(page, [lib.get("len_20s.flac")])
+      await page.locator(".night-sidebar").getByRole("button", { name: view, exact: view !== long.name }).first().click()
+      await main.locator("header h1").filter({ hasText: view }).waitFor()
+      await page.getByRole("button", { name: "Open queue" }).click()
+      await sleep(500)
+      const under = await underPanel(page)
+      const field = await main.locator("header .view-search").boundingBox()
+      check(`panel at ${width}, ${view}: the head has room for what it holds`, under.length === 0 && field.width >= least, `${field.width}, under it: ${under.join(", ")}`)
+    }
+  } finally {
+    await apiCall("DELETE", `/playlists/${long.id}`)
+  }
   await page.setViewportSize(before)
 }
 
