@@ -878,3 +878,42 @@ describe("a crossfade that breaks off", () => {
     over(t)
   })
 })
+
+describe("the song brought back when Aurora starts", () => {
+  const songs = [song(), song({ id: 2, start_time_ms: 10_000, end_time_ms: 40_000 })]
+  const start = async (id: number, seek: number) => {
+    const t = await setup()
+    const saved = { queueIds: [1, 2], originalQueueIds: [], currentSongId: id, currentIndex: id - 1, seek, repeatMode: "none", shuffle: false, queuePlaylistId: null }
+    t.player().restoreQueue(songs, saved as never)
+    await t.run(1)
+    expect(t.sounding()).toHaveLength(0)
+    return t
+  }
+
+  for (const [name, id, seek, from] of [
+    ["goes on where it was", 1, 42, 42],
+    ["starts over when it was at its end", 1, 59.5, 0],
+    ["goes on inside its trim", 2, 25, 25],
+    ["starts at its trim when it was not there yet", 2, 0, 10],
+    ["starts over when it was at the end of its trim", 2, 39.5, 10],
+  ] as const) {
+    it(name, async () => {
+      const t = await start(id, seek)
+      expect(t.player().seek).toBe(from)
+      t.player().togglePlay()
+      await t.run(5)
+      expect(t.sounding()).toHaveLength(1)
+      expect(t.sounding()[0].position()).toBeGreaterThan(from + 4)
+      expect(t.sounding()[0].position()).toBeLessThan(from + 6)
+    })
+  }
+
+  it("leaves the songs after it alone", async () => {
+    const t = await start(1, 42)
+    t.player().next()
+    await t.run(1)
+    t.player().previous()
+    await t.run(2)
+    expect(t.sounding()[0].position()).toBeLessThan(3)
+  })
+})
