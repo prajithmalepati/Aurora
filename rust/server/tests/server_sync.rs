@@ -113,6 +113,59 @@ async fn a_pass_gives_waiting_rows_their_songs() {
     assert_eq!(f.count("SELECT position FROM playlist_missing").await, 2);
 }
 
+/// Forty songs under other ids, as a server set up anew gives them.
+fn renamed() -> ResponseTemplate {
+    let list: Vec<Value> = (1..41).map(|i| {
+        let mut s = song(i, &format!("Song {i}"));
+        s["id"] = json!(format!("n{i}"));
+        s
+    }).collect();
+    ok(json!({"searchResult3": {"song": list}}))
+}
+
+const IN_PLAYLIST: &str = "SELECT COUNT(*) FROM playlist_songs p JOIN songs s ON s.id = p.song_id \
+     WHERE s.id = 7 AND s.external_id = 'n7' AND s.missing_since IS NULL";
+
+async fn forty_in_a_playlist() -> Fixture {
+    let f = fixture().await;
+    at(&f.server, 0, page(1..41)).await;
+    at(&f.server, 40, page(0..0)).await;
+    f.sync().await.unwrap();
+    f.db.lock().await.execute_batch(
+        "INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+         INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 7, 0, 'x')",
+    ).unwrap();
+    f.server.reset().await;
+    f
+}
+
+#[tokio::test]
+async fn a_server_that_gives_new_ids_keeps_its_songs() {
+    let f = forty_in_a_playlist().await;
+    at(&f.server, 0, renamed()).await;
+    at(&f.server, 40, page(0..0)).await;
+    let out = f.sync().await.unwrap();
+    assert_eq!((out.counts.added, out.missing, out.held_back, out.complete), (0, 0, 0, true));
+    assert_eq!((f.count(SONGS).await, f.count(MISSING).await, f.count(IN_PLAYLIST).await), (40, 0, 1));
+}
+
+#[tokio::test]
+async fn new_ids_are_followed_after_a_pass_that_broke_off() {
+    let f = forty_in_a_playlist().await;
+    at(&f.server, 0, renamed()).await;
+    at(&f.server, 40, ResponseTemplate::new(500)).await;
+    f.sync().await.unwrap_err();
+    assert_eq!((f.count(SONGS).await, f.count(MISSING).await, f.count(IN_PLAYLIST).await), (80, 0, 0));
+
+    f.server.reset().await;
+    at(&f.server, 0, renamed()).await;
+    at(&f.server, 40, page(50..51)).await;
+    at(&f.server, 41, page(0..0)).await;
+    let out = f.sync().await.unwrap();
+    assert_eq!((out.counts.added, out.missing, out.held_back), (1, 0, 0), "only the one that is new");
+    assert_eq!((f.count(SONGS).await, f.count(MISSING).await, f.count(IN_PLAYLIST).await), (41, 0, 1));
+}
+
 #[tokio::test]
 async fn a_failed_pass_marks_nothing_missing_and_records_why() {
     let f = fixture().await;

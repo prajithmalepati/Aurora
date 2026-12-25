@@ -271,6 +271,7 @@ async fn json_brings_the_trims_back() {
         song(1, "Art/First/01 Intro.flac", json!(1500), json!(9000)),
         song(2, "Art/Second/01 Intro.flac", json!(9000), json!(1500)),
         song(3, "Art/Second/02 Caf\u{e9}.flac", json!(-5), json!("x")),
+        song(4, "Art/Third/not here.flac", json!(700), json!(800)),
     ]});
     let (status, done) = import(&app, "j.aurora.json", file.to_string().as_bytes()).await;
     assert_eq!(status, 200, "{done}");
@@ -280,4 +281,7 @@ async fn json_brings_the_trims_back() {
     let trims: Vec<_> = answer["data"]["songs"].as_array().unwrap().iter()
         .map(|s| (s["start_time_ms"].as_i64().unwrap(), s["end_time_ms"].as_i64().unwrap())).collect();
     assert_eq!(trims, [(1500, 9000), (0, 0), (0, 0)], "one that cannot be is none");
+    let (_, saved) = call(&app, "GET", &format!("{uri}/export?format=json"), "application/json", Vec::new()).await;
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!((&saved["songs"][3]["start_time_ms"], &saved["songs"][3]["end_time_ms"]), (&json!(700), &json!(800)));
 }
