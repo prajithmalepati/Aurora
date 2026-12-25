@@ -52,3 +52,5 @@ e2e/run.sh ../rust/target/debug/aurora_server   # after cargo build -p aurora_se
 ## Installers
 
 A `v*` tag builds and signs the Windows and Linux installers. The workflow "Desktop Build" can also be started by hand for a test build.
+
+The Windows installer's own pages are in `frontend/src-tauri/installer/look.nsh`, with their picture `scene.jpg`; `installer.nsi` beside them is a copy of Tauri's template with each change marked `AURORA`, and `installer-hooks.nsh` one folder up holds what else happens on install and removal. When the Tauri CLI is updated, take the template of the bundler version it uses (the build log names it; tag `tauri-bundler-v<version>` of tauri-apps/tauri), redo the marked changes, name the version in its head comment, and compare `pages/reinstall.nsh` with `AuroraDetect` and `PageLeaveReinstall`'s use in `look.nsh`.
