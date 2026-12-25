@@ -1,9 +1,11 @@
 //! The folder of the copies, `kept/` in the data folder. Nothing in this module or outside it removes a file there but
-//! [`Folder::remove`].
+//! [`OwnFolder::remove`].
 
-use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
-use std::io::{Error, ErrorKind, Result};
-use std::path::{Path, PathBuf};
+use std::io::{Error, Result};
+use std::ops::Deref;
+use std::path::Path;
+
+use crate::own_folder::OwnFolder;
 
 /// The endings a copy may have. Any other format gets the last one.
 const ENDINGS: [&str; 14] = [
@@ -12,7 +14,7 @@ const ENDINGS: [&str; 14] = [
 
 /// Names are `song-<id>-<16 hex digits>.<ending>` for a copy, and `song-<id>.part` and `song-<id>.etag` for one that is
 /// not whole yet. Nothing a server says goes into them but one of [`ENDINGS`].
-pub struct Folder(PathBuf);
+pub struct Folder(OwnFolder);
 
 fn is_id(text: &str) -> bool {
     (1..=19).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0')
@@ -44,76 +46,17 @@ pub fn note_of(song_id: i64) -> String {
     format!("song-{song_id}.etag")
 }
 
-fn refused(why: &'static str) -> Error {
-    Error::new(ErrorKind::InvalidInput, why)
+impl Deref for Folder {
+    type Target = OwnFolder;
+
+    fn deref(&self) -> &OwnFolder {
+        &self.0
+    }
 }
 
 impl Folder {
     pub fn new(data: &Path) -> Self {
-        Self(data.join("kept"))
-    }
-
-    /// Whether the folder is there, as a folder and not as a link to one.
-    fn is_there(&self) -> Result<bool> {
-        match fs::symlink_metadata(&self.0) {
-            Ok(m) if m.is_dir() => Ok(true),
-            Ok(_) => Err(refused("the folder of kept songs is not a folder")),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub fn make(&self) -> Result<()> {
-        if self.is_there()? {
-            return Ok(());
-        }
-        match fs::create_dir(&self.0) {
-            // the song fetched beside this one was quicker
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => self.is_there().map(drop),
-            made => made,
-        }
-    }
-
-    /// Removes one file. The only place that does, and it refuses
-    /// - every name that is not of Aurora's own pattern, so also every path that leads out of the folder;
-    /// - everything when the folder itself is a link;
-    /// - a link, a folder or anything else that is not a plain file;
-    /// - a copy that the own engine has loaded (`WouldBlock`): the shell holds a shared lock on it for as long.
-    ///
-    /// A file that is not there counts as removed.
-    pub fn remove(&self, name: &str) -> Result<()> {
-        if !is_ours(name) {
-            return Err(refused("not a name of a kept song"));
-        }
-        if !self.is_there()? {
-            return Ok(());
-        }
-        let path = self.0.join(name);
-        match fs::symlink_metadata(&path) {
-            Ok(m) if m.is_file() => {
-                // held until the file is gone, so that the shell cannot take it in between
-                let file = File::open(&path).ok();
-                if let Some(Err(TryLockError::WouldBlock)) = file.as_ref().map(File::try_lock) {
-                    return Err(ErrorKind::WouldBlock.into());
-                }
-                fs::remove_file(&path)
-            }
-            Ok(_) => Err(refused("not a plain file")),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// The names of Aurora's pattern in the folder.
-    pub fn names(&self) -> Result<Vec<String>> {
-        if !self.is_there()? {
-            return Ok(Vec::new());
-        }
-        let mut names = Vec::new();
-        for entry in fs::read_dir(&self.0)? {
-            names.extend(entry?.file_name().into_string().ok().filter(|name| is_ours(name)));
-        }
-        Ok(names)
+        Self(OwnFolder::new(data.join("kept"), is_ours))
     }
 
     /// Of these, the copies that are not in `named`: they are to go.
@@ -127,47 +70,23 @@ impl Folder {
         Ok(names.filter_map(|name| self.find(&name)).map(|(_, facts)| facts.len()).sum())
     }
 
-    /// Where a file of the folder is, when it is there as a plain file.
-    pub fn find(&self, name: &str) -> Option<(PathBuf, Metadata)> {
-        if !is_ours(name) || !self.is_there().unwrap_or(false) {
-            return None;
-        }
-        let path = self.0.join(name);
-        let facts = fs::symlink_metadata(&path).ok().filter(Metadata::is_file)?;
-        Some((path, facts))
-    }
-
-    /// An empty file in place of what was there before.
-    pub fn fresh(&self, name: &str) -> Result<File> {
-        self.make()?;
-        self.remove(name)?;
-        OpenOptions::new().write(true).create_new(true).open(self.0.join(name))
-    }
-
-    /// Goes on at the end of a file.
-    pub fn go_on(&self, name: &str) -> Result<File> {
-        let (path, _) = self.find(name).ok_or_else(|| Error::from(ErrorKind::NotFound))?;
-        OpenOptions::new().append(true).open(path)
-    }
-
     /// Gives a whole part the name of a copy, one that was never used before.
     pub fn finish(&self, song_id: i64, format: &str) -> Result<String> {
-        let (part, _) = self.find(&part_of(song_id)).ok_or_else(|| Error::from(ErrorKind::NotFound))?;
+        let part = part_of(song_id);
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).map_err(|_| Error::other("no random numbers"))?;
         let ending = ENDINGS.iter().find(|e| **e == format).unwrap_or(&"audio");
         let name = format!("song-{song_id}-{}.{ending}", aurora_core::hex(&random));
-        let path = self.0.join(&name);
-        if fs::symlink_metadata(&path).is_ok() {
-            return Err(Error::from(ErrorKind::AlreadyExists));
-        }
-        fs::rename(part, path)?;
+        self.rename(&part, &name)?;
         Ok(name)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, File};
+    use std::io::ErrorKind;
+
     use super::*;
 
     const COPY: &str = "song-7-0123456789abcdef.flac";
