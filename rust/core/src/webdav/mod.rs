@@ -27,6 +27,13 @@ use crate::subsonic::{Address, Error};
 const MAX_REDIRECTS: usize = 3;
 const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>"#;
 const BUSY: Error = Error::Unreachable("it says it is too busy");
+const AWAY: Error = Error::Unreachable("it says it is not available right now");
+
+/// Whether this says something about the storage as a whole, and not only about
+/// the one file or folder that was asked for.
+pub fn of_the_whole(e: &Error) -> bool {
+    matches!(e, Error::Auth(_)) || *e == BUSY
+}
 
 /// Caps on answers, waits and how fast the storage is asked.
 #[derive(Debug, Clone, Copy)]
@@ -201,14 +208,16 @@ impl Client {
         F: Future<Output = Result<T, Error>>,
         T: Busy,
     {
+        let mut last = BUSY;
         for attempt in 0..self.limits.tries {
             let _turn = self.pace.turn(self.limits.gap).await?;
             let got = send().await?;
             let Some(asked) = got.busy() else { return Ok(got) };
+            last = got.refused();
             let wait = asked.unwrap_or(Duration::from_secs(1 << attempt.min(6)));
             self.pace.hold(wait.min(self.limits.max_wait)).await;
         }
-        Err(BUSY)
+        Err(last)
     }
 
     /// One folder, not those inside it: many servers refuse `Depth: infinity`.
@@ -320,11 +329,18 @@ pub enum Got {
 /// An answer that may ask to be asked again later; `Some(None)` names no wait.
 pub trait Busy {
     fn busy(&self) -> Option<Option<Duration>>;
+    /// What it is when it stays so.
+    fn refused(&self) -> Error;
 }
 
 impl Busy for reqwest::Response {
     fn busy(&self) -> Option<Option<Duration>> {
         matches!(self.status().as_u16(), 429 | 503).then(|| retry_after(self.headers()))
+    }
+
+    fn refused(&self) -> Error {
+        // a drive that is off answers for its folder alone
+        if self.status().as_u16() == 429 { BUSY } else { AWAY }
     }
 }
 

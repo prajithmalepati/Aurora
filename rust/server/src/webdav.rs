@@ -14,7 +14,7 @@ use aurora_core::subsonic::Error;
 use aurora_core::webdav::names::{cover_rank, from_path};
 use aurora_core::webdav::reader::{Pieces, large_picture, look};
 use aurora_core::webdav::walk::Walk;
-use aurora_core::webdav::{Client, Got, refusal};
+use aurora_core::webdav::{Client, Got, of_the_whole, refusal};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
@@ -26,6 +26,8 @@ const COVER_BYTES: u64 = 10 * 1024 * 1024;
 const TAGS_AT_ONCE: usize = 2;
 /// Files in a row the storage may fail on before the pass gives up.
 const MAX_FAILURES: usize = 10;
+/// In one folder: the rest of it is left for the next pass.
+const FOLDER_FAILURES: usize = 3;
 /// A song counts as loading this long after its last bytes.
 const QUIET: Duration = Duration::from_secs(1);
 
@@ -210,13 +212,30 @@ async fn folder_covers(
     for song in &bare {
         by_folder.entry(folder_of(&song.path)).or_default().push(song.id);
     }
+    let mut failures = 0;
     for (folder, songs) in by_folder {
         let Some((_, path)) = covers.get(folder) else { continue };
-        let Some(art) = picture(from, path).await? else { continue };
+        let art = match picture(from, path).await {
+            Ok(art) => {
+                failures = 0;
+                art
+            }
+            Err(e) => {
+                failures += 1;
+                if of_the_whole(&e) || failures >= MAX_FAILURES {
+                    return Err(e.into());
+                }
+                None
+            }
+        };
+        let Some(art) = art else { continue };
         let conn = db.lock().await;
+        // each on its own would wait for the disk
+        let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
         for id in songs {
-            stored(servers::set_art(&conn, id, &art))?;
+            stored(servers::set_art(&tx, id, &art))?;
         }
+        stored(tx.commit().map_err(Into::into))?;
     }
     Ok(())
 }
@@ -328,12 +347,14 @@ async fn share_covers(db: &Mutex<Connection>, server_id: i64) -> Result<(), Fail
     let all = stored(servers::covers(&conn, server_id))?;
     let key = |c: &Cover| (folder_of(&c.path).to_string(), c.album.clone());
     let with: HashMap<_, i64> = all.iter().filter(|c| c.has_art).map(|c| (key(c), c.id)).collect();
+    // thousands of songs, each on its own, would each wait for the disk, and Aurora with them
+    let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
     for bare in all.iter().filter(|c| !c.has_art) {
         if let Some(from) = with.get(&key(bare)) {
-            stored(servers::copy_art(&conn, *from, bare.id))?;
+            stored(servers::copy_art(&tx, *from, bare.id))?;
         }
     }
-    Ok(())
+    stored(tx.commit().map_err(Into::into))
 }
 
 /// Read the tags still to be read, two files at a time.
@@ -352,13 +373,17 @@ async fn tags(
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
     let mut todo = todo.into_iter();
     let mut running = JoinSet::new();
+    let mut failed: HashMap<String, usize> = HashMap::new();
     loop {
         while running.len() < TAGS_AT_ONCE {
-            let Some(song) = todo.next() else { break };
-            running.spawn(file_tags(from.clone(), song, claimed.clone(), stop.0.clone()));
+            let open = |song: &Unread| failed.get(folder_of(&song.path)).is_none_or(|n| *n < FOLDER_FAILURES);
+            let Some(song) = todo.find(open) else { break };
+            let folder = folder_of(&song.path).to_string();
+            let tags = file_tags(from.clone(), song, claimed.clone(), stop.0.clone());
+            running.spawn(async move { (folder, tags.await) });
         }
         let Some(done) = running.join_next().await else { break };
-        let (id, result) = done.map_err(|_| Failure::Storage)?;
+        let (folder, (id, result)) = done.map_err(|_| Failure::Storage)?;
         match result {
             Ok(got) => {
                 failures = 0;
@@ -372,9 +397,10 @@ async fn tags(
                 }
             }
             // the storage as a whole: go on from here next time
-            Err(e @ (Error::Unreachable(_) | Error::Auth(_))) => return Err(e.into()),
+            Err(e) if of_the_whole(&e) => return Err(e.into()),
             // this file, for now
             Err(e) => {
+                *failed.entry(folder).or_default() += 1;
                 failures += 1;
                 if failures >= MAX_FAILURES {
                     return Err(e.into());
