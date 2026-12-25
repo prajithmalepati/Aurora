@@ -28,6 +28,8 @@ const TICK: Duration = Duration::from_millis(5);
 const POSITION_EVERY: Duration = Duration::from_millis(100);
 /// How long a device may stand still or stay away before the songs stop waiting for it.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The output is closed after so long without a voice that plays or loads. Play opens it again.
+const REST_AFTER: Duration = Duration::from_secs(60);
 /// Between two looks at which device is the default, while something plays.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// Between two tries to open a device that stopped.
@@ -93,6 +95,7 @@ pub struct VoiceState {
     pub position: f64,
     pub volume: f32,
     pub duration: f64,
+    /// False while the song loads, even if Play was pressed: `Play` tells when it begins.
     pub playing: bool,
     pub loaded: bool,
     /// It stands where it was told to and has sound for a moment. False while the way there still
@@ -120,6 +123,13 @@ pub(crate) enum Command {
     },
     SetEqualizer(Option<Gains>),
     State(VoiceId, Sender<VoiceState>),
+    /// What [`Control::load`] found out about the file. If it can be played, `Ready` with the same
+    /// serial follows.
+    Loaded {
+        id: VoiceId,
+        serial: u64,
+        song: Result<(PathBuf, TrackInfo), AudioError>,
+    },
     /// The sound of [`Control::decode`], or why there is none.
     Ready {
         id: VoiceId,
@@ -165,12 +175,13 @@ impl Engine {
         output: Box<dyn Output>,
         patience: Duration,
     ) -> Result<(Engine, Receiver<Event>), AudioError> {
-        Self::with_files(output, patience, real_files())
+        Self::with_files(output, patience, REST_AFTER, real_files())
     }
 
     pub(crate) fn with_files(
         output: Box<dyn Output>,
         patience: Duration,
+        rest_after: Duration,
         files: Files,
     ) -> Result<(Engine, Receiver<Event>), AudioError> {
         let (tx, rx) = unbounded();
@@ -181,6 +192,7 @@ impl Engine {
             .name("aurora-audio-control".into())
             .spawn(move || {
                 let mut control = Control::new(output.into(), self_tx, events_tx, patience, files);
+                control.rest_after = rest_after;
                 // What is wrong with the device is said when a song is to play on it.
                 let _ = control.open_output();
                 let _ = ready_tx.send(control.open.as_ref().map_or("none", |o| o.output.name));
@@ -209,7 +221,8 @@ impl Engine {
     }
 
     /// Decode-probe `path` and attach it to the voice, replacing any previous
-    /// source. Commands sent after this call see the loaded source.
+    /// source. Commands sent after this call see the loaded source. When another load or an
+    /// unload of the voice comes in between, the answer is [`AudioError::NotLoaded`].
     pub fn load(&self, id: &str, path: &Path) -> Result<f64, AudioError> {
         let (reply, rx) = bounded(1);
         self.send(Command::Load {
@@ -220,7 +233,8 @@ impl Engine {
         rx.recv().map_err(|_| AudioError::Closed)?
     }
 
-    /// Like [`Engine::load`] but does not wait; the outcome arrives as an event.
+    /// Like [`Engine::load`] but does not wait; the outcome arrives as an event. What the voice is
+    /// told in the meantime is done once the song is there.
     pub fn load_nowait(&self, id: &str, path: &Path) {
         self.send(Command::Load {
             id: id.into(),
@@ -337,6 +351,56 @@ struct Next {
     leash: Leash,
 }
 
+/// A song whose file is being looked at, on a thread of its own.
+struct Loading {
+    serial: u64,
+    leash: Leash,
+    reply: Option<Sender<Result<f64, AudioError>>>,
+    /// What the voice was told since, in order: done once the song is there.
+    told: Vec<Command>,
+}
+
+impl Loading {
+    /// Only the last of several fades counts, and the last of seeks in a row.
+    fn tell(&mut self, cmd: Command) {
+        match cmd {
+            Command::Fade { .. } => self.forget_fades(),
+            Command::Seek(..) if matches!(self.told.last(), Some(Command::Seek(..))) => {
+                self.told.pop();
+            }
+            _ => {}
+        }
+        self.told.push(cmd);
+    }
+
+    fn forget_fades(&mut self) {
+        self.told.retain(|cmd| !matches!(cmd, Command::Fade { .. }));
+    }
+
+    fn forget_play(&mut self) {
+        self.told.retain(|cmd| !matches!(cmd, Command::Play(_)));
+    }
+
+    /// Whether it is to sound once it is there.
+    fn is_to_play(&self) -> bool {
+        self.told.iter().rev().find_map(|cmd| match cmd {
+            Command::Play(_) => Some(true),
+            Command::Pause(_) | Command::Stop(_) => Some(false),
+            _ => None,
+        }) == Some(true)
+    }
+
+    /// Where it is to stand once it is there.
+    fn place(&self) -> f64 {
+        let place = self.told.iter().rev().find_map(|cmd| match cmd {
+            Command::Seek(_, secs) => Some(*secs),
+            Command::Stop(_) => Some(0.0),
+            _ => None,
+        });
+        place.filter(|secs| secs.is_finite()).map_or(0.0, |secs| secs.max(0.0))
+    }
+}
+
 struct Loaded {
     path: PathBuf,
     info: TrackInfo,
@@ -372,6 +436,8 @@ impl Loaded {
 }
 
 struct Voice {
+    /// `loaded` is empty meanwhile.
+    loading: Option<Loading>,
     loaded: Option<Loaded>,
     /// The load failed and was reported: Play has nothing to add to that.
     refused: bool,
@@ -384,6 +450,7 @@ struct Voice {
 impl Voice {
     fn new() -> Self {
         Voice {
+            loading: None,
             loaded: None,
             refused: false,
             volume: 1.0,
@@ -405,7 +472,11 @@ impl Voice {
     }
 
     fn place(&self) -> f64 {
-        self.loaded.as_ref().map_or(0.0, Loaded::place)
+        match (&self.loading, &self.loaded) {
+            (Some(loading), _) => loading.place(),
+            (None, Some(loaded)) => loaded.place(),
+            (None, None) => 0.0,
+        }
     }
 
     fn shared(&self) -> Option<&Shared> {
@@ -436,6 +507,7 @@ impl Voice {
     }
 
     fn retire(&mut self) {
+        self.loading = None;
         if let Some(mut l) = self.loaded.take() {
             l.drop_source();
         }
@@ -458,7 +530,8 @@ fn contain<T>(f: impl FnOnce() -> Result<T, AudioError>) -> Result<T, AudioError
         .unwrap_or_else(|_| Err(AudioError::Decode("decoder panicked".into())))
 }
 
-/// The decoder of a file, `start` seconds in. For a long MP3 that takes a while: its frames are
+/// The decoder of a file, `start` seconds in: at the nearest frame, so that a place the song was
+/// taken off at is met again. For a long MP3 that takes a while: its frames are
 /// counted one by one.
 fn decoder_at(files: &Files, fault: &Fault, path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
     contain(|| {
@@ -474,7 +547,9 @@ fn decoder_at(files: &Files, fault: &Fault, path: &Path, start: f64) -> Result<B
             .build()
             .map_err(|e| AudioError::Decode(e.to_string()))?;
         if start >= START_EPS {
-            Source::try_seek(&mut decoder, Duration::from_secs_f64(start))
+            // The decoder rounds down, and a frame's time is seldom a whole number of nanoseconds.
+            let half_a_frame = 0.5 / f64::from(decoder.sample_rate().get());
+            Source::try_seek(&mut decoder, Duration::from_secs_f64(start + half_a_frame))
                 .map_err(|e| AudioError::Seek(e.to_string()))?;
         }
         Ok(crate::mixdown::to_stereo(Box::new(decoder), || crate::probe::layout(path)))
@@ -528,6 +603,9 @@ struct Control {
     restarts: u32,
     pulse: Pulse,
     patience: Duration,
+    rest_after: Duration,
+    /// Since when no voice plays or loads.
+    quiet_since: Option<Instant>,
     /// Asks the thread of [`watch`].
     look: Sender<()>,
     last_look: Instant,
@@ -573,6 +651,8 @@ impl Control {
             restarts: 0,
             pulse: Pulse { fetched: 0, still: Duration::ZERO, at: now },
             patience,
+            rest_after: REST_AFTER,
+            quiet_since: None,
             last_look: now,
             refused: None,
             outputs: 0,
@@ -591,6 +671,7 @@ impl Control {
         let output = self.output.open(ErrorSink::new(self.tx.clone(), self.outputs))?;
         self.close_output();
         self.away = None;
+        self.quiet_since = Some(Instant::now());
         self.pulse.fetched = 0;
         self.pulse.still = Duration::ZERO;
         let equalizer = Arc::new(Equalizer::new(output.rate));
@@ -737,6 +818,10 @@ impl Control {
             if v.playing {
                 v.rest();
                 waiting.push((id.clone(), v.place()));
+            } else if let Some(loading) = v.loading.as_mut().filter(|l| l.is_to_play()) {
+                loading.forget_play();
+                loading.tell(Command::Pause(id.clone()));
+                waiting.push((id.clone(), v.place()));
             }
         }
         for (voice, secs) in waiting {
@@ -775,8 +860,15 @@ impl Control {
         loop {
             let busy =
                 self.away.is_some() || self.voices.values().any(|v| v.playing || v.fade.is_some());
-            let next = if busy {
-                match rx.recv_timeout(TICK) {
+            let wait = if busy {
+                Some(TICK)
+            } else {
+                // An open output is closed after a while.
+                let quiet = self.quiet_since.filter(|_| self.open.is_some());
+                quiet.map(|since| self.rest_after.saturating_sub(since.elapsed()))
+            };
+            let next = if let Some(wait) = wait {
+                match rx.recv_timeout(wait) {
                     Ok(c) => Some(c),
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
@@ -839,8 +931,10 @@ impl Control {
         if !self.any_playing() {
             // Play looks for a device by itself.
             self.away = None;
+            self.rest(now);
             return;
         }
+        self.quiet_since = None;
         if self.away.is_some() {
             self.bring_back(now);
             return;
@@ -850,6 +944,19 @@ impl Control {
             let _ = self.look.try_send(());
         }
         self.check_pulse(now);
+    }
+
+    /// While nothing plays: closes the output after a while, without a word. The songs keep their
+    /// places, and Play opens it again.
+    fn rest(&mut self, now: Instant) {
+        if self.voices.values().any(|v| v.loading.is_some()) {
+            self.quiet_since = None;
+            return;
+        }
+        let since = *self.quiet_since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= self.rest_after {
+            self.close_output();
+        }
     }
 
     /// A natural end: the voice stops and `End` fires, once per source.
@@ -869,14 +976,43 @@ impl Control {
         }
     }
 
-    fn handle(&mut self, cmd: Command) {
+    /// Keeps what has to wait until the voice's song is there; anything else is handed back.
+    fn put_off(&mut self, cmd: Command) -> Option<Command> {
+        let (Command::Play(id)
+        | Command::Pause(id)
+        | Command::Stop(id)
+        | Command::Seek(id, _)
+        | Command::SetVolume(id, _)
+        | Command::Fade { id, .. }) = &cmd
+        else {
+            return Some(cmd);
+        };
+        let Some(v) = self.voices.get_mut(id) else {
+            return Some(cmd);
+        };
+        let Some(loading) = &mut v.loading else {
+            return Some(cmd);
+        };
         match cmd {
-            Command::Load { id, path, reply } => {
-                let r = self.load(&id, &path);
-                if let Some(reply) = reply {
-                    let _ = reply.send(r);
-                }
+            // It can be set at once, and ends the fades before it.
+            Command::SetVolume(..) => {
+                loading.forget_fades();
+                return Some(cmd);
             }
+            Command::Fade { from, .. } => {
+                loading.tell(cmd);
+                v.set_volume(from);
+            }
+            _ => loading.tell(cmd),
+        }
+        None
+    }
+
+    fn handle(&mut self, cmd: Command) {
+        let Some(cmd) = self.put_off(cmd) else { return };
+        match cmd {
+            Command::Load { id, path, reply } => self.load(&id, path, reply),
+            Command::Loaded { id, serial, song } => self.loaded(&id, serial, song),
             Command::Play(id) => self.play(&id),
             Command::Pause(id) => {
                 let Some(v) = self.voices.get_mut(&id) else {
@@ -905,6 +1041,9 @@ impl Control {
             }
             Command::Unload(id) => {
                 if let Some(mut v) = self.voices.remove(&id) {
+                    if let Some(Loading { reply: Some(reply), .. }) = v.loading.take() {
+                        let _ = reply.send(Err(AudioError::NotLoaded));
+                    }
                     v.retire();
                 }
             }
@@ -1085,53 +1224,107 @@ impl Control {
         self.play_error(id, e);
     }
 
-    fn load(&mut self, id: &str, path: &Path) -> Result<f64, AudioError> {
+    /// Looks at the file and opens it on the thread that then decodes it: a disk may take long to
+    /// answer. The voice's song before is gone at once.
+    fn load(&mut self, id: &str, path: PathBuf, reply: Option<Sender<Result<f64, AudioError>>>) {
         let voice = self.voices.entry(id.into()).or_insert_with(Voice::new);
+        let overtaken = voice.loading.take();
         voice.retire();
         voice.refused = false;
         voice.buffering = true;
+        if let Some(mut before) = overtaken {
+            if let Some(reply) = before.reply.take() {
+                let _ = reply.send(Err(AudioError::NotLoaded));
+            }
+            // Of what that song was told, the volume stays with the voice.
+            before.forget_play();
+            for cmd in before.told {
+                self.handle(cmd);
+            }
+        }
         self.emit(Event::Buffering {
             voice: id.into(),
             buffering: true,
         });
-        let result = validate_audio_path(path).and_then(|p| {
-            let info = contain(|| probe_file(&p))?;
-            let opened = open_at(&self.files, &p, 0.0)?;
-            Ok((p, info, opened))
-        });
-        let voice = self.voices.get_mut(id).expect("voice exists");
-        match result {
-            Ok((path, info, opened)) => {
-                let d = info.duration_secs;
-                voice.loaded = Some(Loaded {
+        self.next_serial += 1;
+        let serial = self.next_serial;
+        let (files, tx, voice) = (self.files.clone(), self.tx.clone(), id.to_string());
+        let open = move || {
+            let found = contain(|| {
+                let path = validate_audio_path(&path)?;
+                let info = probe_file(&path)?;
+                let opened = open_at(&files, &path, 0.0)?;
+                Ok((path, info, opened))
+            });
+            let (song, opened) = match found {
+                Ok((path, info, opened)) => (Ok((path, info)), Ok(opened)),
+                // Told here; nobody waits for the sound any more.
+                Err(e) => (Err(e), Err(AudioError::NotLoaded)),
+            };
+            let _ = tx.send(Command::Loaded { id: voice, serial, song });
+            opened
+        };
+        match decode_ahead(id.into(), serial, self.tx.clone(), open) {
+            Ok(leash) => {
+                if let Some(v) = self.voices.get_mut(id) {
+                    v.loading = Some(Loading { serial, leash, reply, told: Vec::new() });
+                }
+            }
+            Err(e) => self.not_loaded(id, reply, AudioError::Decode(e.to_string())),
+        }
+    }
+
+    fn loaded(&mut self, id: &str, serial: u64, song: Result<(PathBuf, TrackInfo), AudioError>) {
+        let has_output = self.open.is_some();
+        let Some(v) = self.voices.get_mut(id) else { return };
+        // Another load came in between.
+        let Some(loading) = v.loading.take_if(|l| l.serial == serial) else {
+            return;
+        };
+        let Loading { leash, reply, told, .. } = loading;
+        match song {
+            Ok((path, info)) => {
+                let duration = info.duration_secs;
+                v.loaded = Some(Loaded {
                     path,
                     info,
                     source: None,
-                    next: None,
+                    // Without an output the song only takes note of its place.
+                    next: has_output.then_some(Next { serial, to: 0.0, again: false, leash }),
                     at: 0.0,
                     ended: false,
                 });
-                self.decode(id, 0.0, move || Ok(opened));
                 self.emit(Event::Load {
                     voice: id.into(),
-                    duration: d,
+                    duration,
                 });
-                Ok(d)
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(duration));
+                }
             }
-            Err(e) => {
-                voice.buffering = false;
-                voice.refused = true;
-                self.emit(Event::LoadError {
-                    voice: id.into(),
-                    reason: e.reason(),
-                    message: e.to_string(),
-                });
-                self.emit(Event::Buffering {
-                    voice: id.into(),
-                    buffering: false,
-                });
-                Err(e)
-            }
+            Err(e) => self.not_loaded(id, reply, e),
+        }
+        for cmd in told {
+            self.handle(cmd);
+        }
+    }
+
+    fn not_loaded(&mut self, id: &str, reply: Option<Sender<Result<f64, AudioError>>>, e: AudioError) {
+        if let Some(v) = self.voices.get_mut(id) {
+            v.buffering = false;
+            v.refused = true;
+        }
+        self.emit(Event::LoadError {
+            voice: id.into(),
+            reason: e.reason(),
+            message: e.to_string(),
+        });
+        self.emit(Event::Buffering {
+            voice: id.into(),
+            buffering: false,
+        });
+        if let Some(reply) = reply {
+            let _ = reply.send(Err(e));
         }
     }
 
