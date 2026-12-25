@@ -1,6 +1,9 @@
 //! Device-independent playback engine: a control thread owning a set of
 //! voices mixed into an [`Output`].
 
+mod ahead;
+#[cfg(test)]
+mod ahead_tests;
 mod engine;
 mod equalizer;
 mod error;

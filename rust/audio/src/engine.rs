@@ -1,9 +1,10 @@
+use crate::ahead::{BoxedDecoder, Fault, Files, Leash, Opened, Ring, Watched, decode_ahead, real_files};
 use crate::equalizer::{Equalized, Equalizer, Gains};
 use crate::limiter::Limited;
 use crate::output::{ErrorSink, OpenOutput, Output};
 use crate::probe::{TrackInfo, probe_file};
 use crate::resample::Resampled;
-use crate::source::{BoxedDecoder, Counted, Shared, VoiceSource};
+use crate::source::{Counted, Shared, VoiceSource};
 use crate::{AudioError, Reason, validate_audio_path};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use rodio::Source;
@@ -11,7 +12,6 @@ use rodio::mixer::{Mixer, mixer};
 use rodio::source::Zero;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::BufReader;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -95,7 +95,8 @@ pub struct VoiceState {
     pub duration: f64,
     pub playing: bool,
     pub loaded: bool,
-    /// It stands where it was told to. False while the way there still takes time.
+    /// It stands where it was told to and has sound for a moment. False while the way there still
+    /// takes time, and when the disk is slower than the song.
     pub ready: bool,
 }
 
@@ -119,11 +120,11 @@ pub(crate) enum Command {
     },
     SetEqualizer(Option<Gains>),
     State(VoiceId, Sender<VoiceState>),
-    /// The decoder of [`Control::prepare`], or why there is none.
+    /// The sound of [`Control::decode`], or why there is none.
     Ready {
         id: VoiceId,
         serial: u64,
-        decoder: Result<BoxedDecoder, AudioError>,
+        ring: Result<Arc<Ring>, AudioError>,
     },
     Ended {
         id: VoiceId,
@@ -164,6 +165,14 @@ impl Engine {
         output: Box<dyn Output>,
         patience: Duration,
     ) -> Result<(Engine, Receiver<Event>), AudioError> {
+        Self::with_files(output, patience, real_files())
+    }
+
+    pub(crate) fn with_files(
+        output: Box<dyn Output>,
+        patience: Duration,
+        files: Files,
+    ) -> Result<(Engine, Receiver<Event>), AudioError> {
         let (tx, rx) = unbounded();
         let (events_tx, events_rx) = unbounded();
         let (ready_tx, ready_rx) = bounded(1);
@@ -171,7 +180,7 @@ impl Engine {
         let join = thread::Builder::new()
             .name("aurora-audio-control".into())
             .spawn(move || {
-                let mut control = Control::new(output.into(), self_tx, events_tx, patience);
+                let mut control = Control::new(output.into(), self_tx, events_tx, patience, files);
                 // What is wrong with the device is said when a song is to play on it.
                 let _ = control.open_output();
                 let _ = ready_tx.send(control.open.as_ref().map_or("none", |o| o.output.name));
@@ -315,6 +324,8 @@ struct Fade {
 struct Playing {
     shared: Arc<Shared>,
     serial: u64,
+    /// Dropped with it: the decoder's thread ends, and the sound within a moment.
+    _leash: Leash,
 }
 
 /// A decoder on its way to a place in the song.
@@ -323,6 +334,7 @@ struct Next {
     to: f64,
     /// `to` was changed since: this decoder comes too late.
     again: bool,
+    leash: Leash,
 }
 
 struct Loaded {
@@ -341,7 +353,7 @@ impl Loaded {
     fn place(&self) -> f64 {
         let secs = match (&self.next, &self.source) {
             (Some(next), _) => next.to,
-            _ if self.ended => self.info.duration_secs,
+            _ if self.is_over() => self.info.duration_secs,
             (None, Some(source)) => source.shared.position_secs(),
             (None, None) => self.at,
         };
@@ -350,14 +362,12 @@ impl Loaded {
 
     /// Played to its end, even if the word of it is still on its way.
     fn is_over(&self) -> bool {
-        let exhausted = |s: &Playing| s.shared.exhausted.load(Ordering::Acquire);
+        let exhausted = |s: &Playing| s.shared.ring.is_over();
         self.next.is_none() && (self.ended || self.source.as_ref().is_some_and(exhausted))
     }
 
     fn drop_source(&mut self) {
-        if let Some(source) = self.source.take() {
-            source.shared.retired.store(true, Ordering::Relaxed);
-        }
+        self.source = None;
     }
 }
 
@@ -398,16 +408,16 @@ impl Voice {
         self.loaded.as_ref().map_or(0.0, Loaded::place)
     }
 
-    fn apply_gain(&self, g: f32) {
-        if let Some(source) = self.loaded.as_ref().and_then(|l| l.source.as_ref()) {
-            source.shared.set_gain(g);
-        }
+    fn shared(&self) -> Option<&Shared> {
+        Some(&self.loaded.as_ref()?.source.as_ref()?.shared)
     }
 
     fn set_volume(&mut self, v: f32) {
         self.fade = None;
         self.volume = sanitize(v);
-        self.apply_gain(v);
+        if let Some(shared) = self.shared() {
+            shared.jump_gain(self.volume);
+        }
     }
 
     /// A pause: a fade jumps to its end.
@@ -420,8 +430,8 @@ impl Voice {
 
     fn silence(&mut self) {
         self.playing = false;
-        if let Some(source) = self.loaded.as_ref().and_then(|l| l.source.as_ref()) {
-            source.shared.paused.store(true, Ordering::Relaxed);
+        if let Some(shared) = self.shared() {
+            shared.paused.store(true, Ordering::Relaxed);
         }
     }
 
@@ -450,13 +460,10 @@ fn contain<T>(f: impl FnOnce() -> Result<T, AudioError>) -> Result<T, AudioError
 
 /// The decoder of a file, `start` seconds in. For a long MP3 that takes a while: its frames are
 /// counted one by one.
-fn decoder_at(path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
+fn decoder_at(files: &Files, fault: &Fault, path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
     contain(|| {
-        let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
-        let len = file
-            .metadata()
-            .map_err(|e| AudioError::Decode(e.to_string()))?
-            .len();
+        let (file, len) = files(path).map_err(|e| AudioError::Decode(e.to_string()))?;
+        let file = Watched { file, fault: fault.clone() };
         let mut builder = rodio::Decoder::builder()
             .with_data(BufReader::new(file))
             .with_byte_len(len);
@@ -472,6 +479,12 @@ fn decoder_at(path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
         }
         Ok(Box::new(decoder) as BoxedDecoder)
     })
+}
+
+fn open_at(files: &Files, path: &Path, start: f64) -> Result<Opened, AudioError> {
+    let fault = Fault::default();
+    let decoder = decoder_at(files, &fault, path, start)?;
+    Ok(Opened { decoder, fault })
 }
 
 /// Seeks closer to the end than this are clamped (decoders reject the exact end).
@@ -507,6 +520,7 @@ struct Pulse {
 }
 
 struct Control {
+    files: Files,
     output: Arc<dyn Output>,
     open: Option<Open>,
     away: Option<Away>,
@@ -547,9 +561,11 @@ impl Control {
         tx: Sender<Command>,
         events: Sender<Event>,
         patience: Duration,
+        files: Files,
     ) -> Self {
         let now = Instant::now();
         Control {
+            files,
             look: watch(output.clone(), tx.clone()),
             output,
             open: None,
@@ -623,7 +639,7 @@ impl Control {
         for id in over {
             self.finish(&id);
         }
-        // Closing waits for the audio side, and that may be waiting for a disk.
+        // Closing waits for the audio side.
         let _ = thread::Builder::new()
             .name("aurora-audio-close".into())
             .spawn(move || drop(open));
@@ -801,11 +817,11 @@ impl Control {
         for v in self.voices.values_mut() {
             if let Some(f) = &v.fade {
                 if now.saturating_duration_since(f.started) >= f.len {
-                    let to = f.to;
-                    v.set_volume(to);
-                } else {
-                    let g = v.current_volume(now);
-                    v.apply_gain(g);
+                    v.volume = f.to;
+                    v.fade = None;
+                }
+                if let Some(shared) = v.shared() {
+                    shared.step_gain(v.current_volume(now));
                 }
             }
         }
@@ -905,8 +921,9 @@ impl Control {
                 if ms == 0 {
                     v.set_volume(to);
                 } else {
-                    v.volume = from;
-                    v.apply_gain(from);
+                    if v.current_volume(Instant::now()) != from {
+                        v.set_volume(from);
+                    }
                     v.fade = Some(Fade {
                         from,
                         to,
@@ -931,12 +948,15 @@ impl Control {
                         duration: v.loaded.as_ref().map_or(0.0, |l| l.info.duration_secs),
                         playing: v.playing,
                         loaded: v.loaded.is_some(),
-                        ready: v.loaded.as_ref().is_some_and(|l| l.next.is_none()),
+                        ready: v.loaded.as_ref().is_some_and(|l| {
+                            l.next.is_none()
+                                && l.source.as_ref().is_none_or(|s| s.shared.ring.has_some())
+                        }),
                     },
                 };
                 let _ = reply.send(st);
             }
-            Command::Ready { id, serial, decoder } => self.ready(&id, serial, decoder),
+            Command::Ready { id, serial, ring } => self.ready(&id, serial, ring),
             Command::Ended { id, serial } => {
                 if self.sounds(&id, serial) {
                     self.finish(&id);
@@ -974,9 +994,23 @@ impl Control {
             .is_some_and(|s| s.serial == serial)
     }
 
-    /// Makes a decoder ready at `to`, on a thread of its own: neither the sound nor the other
-    /// voices wait for it. Without an output the song only takes note of its place.
+    /// Makes the song ready at `to`: neither the sound nor the other voices wait for it.
     fn prepare(&mut self, id: &str, to: f64) {
+        let Some(l) = self.voices.get(id).and_then(|v| v.loaded.as_ref()) else {
+            return;
+        };
+        let (files, path) = (self.files.clone(), l.path.clone());
+        self.decode(id, to, move || open_at(&files, &path, to));
+    }
+
+    /// Opens and decodes on a thread of its own, from `to` on. Without an output the song only
+    /// takes note of its place.
+    fn decode(
+        &mut self,
+        id: &str,
+        to: f64,
+        open: impl FnOnce() -> Result<Opened, AudioError> + Send + 'static,
+    ) {
         let Some(l) = self.voices.get_mut(id).and_then(|v| v.loaded.as_mut()) else {
             return;
         };
@@ -992,19 +1026,13 @@ impl Control {
         }
         self.next_serial += 1;
         let serial = self.next_serial;
-        l.next = Some(Next { serial, to, again: false });
-        let (path, voice, tx) = (l.path.clone(), id.to_string(), self.tx.clone());
-        let started = thread::Builder::new().name("aurora-audio-seek".into()).spawn(move || {
-            let decoder = decoder_at(&path, to);
-            let _ = tx.send(Command::Ready { id: voice, serial, decoder });
-        });
-        if let Err(e) = started {
-            l.next = None;
-            self.fail(id, &AudioError::Decode(e.to_string()));
+        match decode_ahead(id.into(), serial, self.tx.clone(), open) {
+            Ok(leash) => l.next = Some(Next { serial, to, again: false, leash }),
+            Err(e) => self.fail(id, &AudioError::Decode(e.to_string())),
         }
     }
 
-    fn ready(&mut self, id: &str, serial: u64, decoder: Result<BoxedDecoder, AudioError>) {
+    fn ready(&mut self, id: &str, serial: u64, ring: Result<Arc<Ring>, AudioError>) {
         let Some(l) = self.voices.get_mut(id).and_then(|v| v.loaded.as_mut()) else {
             return;
         };
@@ -1015,8 +1043,8 @@ impl Control {
             self.prepare(id, next.to);
             return;
         }
-        match decoder {
-            Ok(decoder) => self.attach(id, decoder, next.to),
+        match ring {
+            Ok(ring) => self.attach(id, ring, next),
             Err(e) => {
                 l.drop_source();
                 l.at = next.to;
@@ -1025,23 +1053,20 @@ impl Control {
         }
     }
 
-    /// Puts the decoder into the mixer as the voice's source, in place of the one before. Without
+    /// Puts the ring into the mixer as the voice's source, in place of the one before. Without
     /// an output it is not needed: opening one makes a new decoder.
-    fn attach(&mut self, id: &str, decoder: BoxedDecoder, at: f64) {
+    fn attach(&mut self, id: &str, ring: Arc<Ring>, next: Next) {
         let Some(v) = self.voices.get_mut(id) else {
             return;
         };
         let (gain, paused) = (v.current_volume(Instant::now()), !v.playing);
         let Some(l) = &mut v.loaded else { return };
         l.drop_source();
-        l.at = at;
+        l.at = next.to;
         let Some(open) = &self.open else { return };
-        self.next_serial += 1;
-        let serial = self.next_serial;
-        let shared = Arc::new(Shared::new(gain, paused, l.info.channels, l.info.sample_rate));
-        shared.set_position_secs(at);
-        l.source = Some(Playing { shared: shared.clone(), serial });
-        let voice = VoiceSource::new(decoder, shared, serial, id.into(), self.tx.clone());
+        let shared = Arc::new(Shared::new(gain, paused, next.to, ring));
+        let voice = VoiceSource::new(shared.clone());
+        l.source = Some(Playing { shared, serial: next.serial, _leash: next.leash });
         let voice = Resampled::new(voice, open.output.rate);
         open.voices.add(Equalized::new(voice, open.equalizer.clone()));
     }
@@ -1069,12 +1094,12 @@ impl Control {
         });
         let result = validate_audio_path(path).and_then(|p| {
             let info = contain(|| probe_file(&p))?;
-            let decoder = decoder_at(&p, 0.0)?;
-            Ok((p, info, decoder))
+            let opened = open_at(&self.files, &p, 0.0)?;
+            Ok((p, info, opened))
         });
         let voice = self.voices.get_mut(id).expect("voice exists");
         match result {
-            Ok((path, info, decoder)) => {
+            Ok((path, info, opened)) => {
                 let d = info.duration_secs;
                 voice.loaded = Some(Loaded {
                     path,
@@ -1084,7 +1109,7 @@ impl Control {
                     at: 0.0,
                     ended: false,
                 });
-                self.attach(id, decoder, 0.0);
+                self.decode(id, 0.0, move || Ok(opened));
                 self.emit(Event::Load {
                     voice: id.into(),
                     duration: d,

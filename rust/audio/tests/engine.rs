@@ -504,7 +504,7 @@ fn a_seek_waits_for_nobody() {
     assert!(!rx.try_iter().any(|e| matches!(e, Event::PlayError { .. })));
 }
 
-/// Until the voice stands where it was told to.
+/// Until the voice stands where it was told to, with sound for a moment.
 fn settle(engine: &Engine, id: &str) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !engine.state(id).ready {
@@ -569,7 +569,7 @@ fn two_voices_are_mixed_together() {
             engine.play(id);
             assert!(engine.is_playing(id));
         }
-        let peak = (0..HAND_RATE * 3).filter_map(|_| out.next()).fold(0f32, |m, s| m.max(s.abs()));
+        let peak = pull(&engine, voices, &mut out, 1.5);
         let mut ended = Vec::new();
         while ended.len() < voices.len() {
             if let Event::End { voice } = events.recv_timeout(Duration::from_secs(5)).unwrap() {
@@ -833,10 +833,18 @@ impl aurora_audio::Output for Hand {
     }
 }
 
-fn pull(out: &mut rodio::mixer::MixerSource, secs: f64) {
-    for _ in 0..(secs * f64::from(HAND_RATE)) as usize * 2 {
-        out.next();
+/// Pulls so much sound and tells its peak. A hand is faster than any sound card, so it lets the
+/// decoders go ahead.
+fn pull(engine: &Engine, voices: &[&str], out: &mut rodio::mixer::MixerSource, secs: f64) -> f32 {
+    let mut left = (secs * f64::from(HAND_RATE)) as usize;
+    let mut peak = 0f32;
+    while left > 0 {
+        voices.iter().for_each(|id| settle(engine, id));
+        let now = left.min(HAND_RATE as usize / 10);
+        peak = (0..now * 2).filter_map(|_| out.next()).fold(peak, |m, s| m.max(s.abs()));
+        left -= now;
     }
+    peak
 }
 
 #[test]
@@ -850,7 +858,7 @@ fn position_and_seek_follow_the_file_above_48_khz() {
         near(engine.load("a", &fixture(name)).unwrap(), 1.0);
         engine.play("a");
         assert!(engine.is_playing("a"));
-        pull(&mut out, 0.25);
+        pull(&engine, &["a"], &mut out, 0.25);
         near(engine.position("a"), 0.25);
 
         engine.pause("a");
@@ -859,12 +867,12 @@ fn position_and_seek_follow_the_file_above_48_khz() {
         settle(&engine, "a");
         engine.play("a");
         assert!(engine.is_playing("a"));
-        pull(&mut out, 0.2);
+        pull(&engine, &["a"], &mut out, 0.2);
         near(engine.position("a"), 0.8);
         // 0.2 s are left of the file: not over before, over after
-        pull(&mut out, 0.15);
+        pull(&engine, &["a"], &mut out, 0.15);
         assert!(!events.try_iter().any(|e| matches!(e, Event::End { .. })), "{name}: ended early");
-        pull(&mut out, 0.1);
+        pull(&engine, &["a"], &mut out, 0.1);
         let mut late = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(5)).ok());
         assert!(late.any(|e| matches!(e, Event::End { .. })), "{name}: no End");
     }
