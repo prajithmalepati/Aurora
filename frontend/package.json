@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "2.2.0-test.7",
+  "version": "2.2.0-test.8",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
