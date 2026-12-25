@@ -17,9 +17,12 @@ function Setup($file, $arguments) {
   if (-not $p.WaitForExit(180000)) { $p.Kill(); return 'hung' }
   $p.ExitCode
 }
-function Version { (Get-Item "$app\Aurora.exe").VersionInfo.ProductVersion }
+# up to 2.1.0 the program was called app.exe
+function Program { if (Test-Path "$app\Aurora.exe") { "$app\Aurora.exe" } else { "$app\app.exe" } }
+function Version { "$(Split-Path (Program) -Leaf) $((Get-Item (Program)).VersionInfo.ProductVersion)" }
+function Open { Start-Process (Program) }
 function StopApp {
-  Get-Process Aurora, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process Aurora, app, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 2
 }
 function Shot($name) {
@@ -90,12 +93,14 @@ WithServer {
 $before = Library
 "library: $before"
 Check 'the library lies where it is looked for' (Test-Path "$data\aurora.db")
-Start-Process "$app\Aurora.exe"; Start-Sleep 25; Shot '1-released'
-Check 'the released version runs' ($null -ne (Get-Process Aurora -ErrorAction SilentlyContinue))
+Get-ChildItem $app | ForEach-Object { "  $($_.Name)" }
+Open; Start-Sleep 25; Shot '1-released'
+Check 'the released version runs' ($null -ne (Get-Process app, Aurora -ErrorAction SilentlyContinue))
 
 '## the update as the app starts it, with Aurora open'
 $code = Setup $new '/P /R /UPDATE'
 Check 'the update goes through' ($code -eq 0) "$code $(Version)"
+Check 'the old program file is gone' (-not (Test-Path "$app\app.exe"))
 Start-Sleep 30; Shot '2-updated'
 Check 'Aurora is open again' ($null -ne (Get-Process Aurora -ErrorAction SilentlyContinue))
 Check 'and so is its server' ($null -ne (Get-Process aurora_server -ErrorAction SilentlyContinue))
@@ -133,7 +138,7 @@ Check 'the older version over it ends well' ($code -eq 0) "$code"
 $code = Setup $new '/S /UPDATE'
 Check 'the update ends well' ($code -eq 0) "$code"
 Check 'the server is the new one' ((Get-FileHash $server).Hash -eq $want)
-Check 'and the app too' ((Version) -like '2.2.0*') (Version)
+Check 'and the app too' ((Version) -like 'Aurora.exe 2.2.0*') (Version)
 
 '## removing Aurora with that assistant'
 Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
@@ -149,7 +154,9 @@ StopApp
 Check 'it installs again' ((Setup $new '/S') -eq 0) (Version)
 Check 'with the same library' ((Library) -eq $before)
 Check 'the older version installs over it' ((Setup $old '/S') -eq 0) (Version)
-Start-Process "$app\Aurora.exe"; Start-Sleep 25; Shot '3-older-over-newer'
+Get-ChildItem $app -Filter *.exe | ForEach-Object { "  $($_.Name) $($_.VersionInfo.ProductVersion)" }
+if (Test-Path "$app\app.exe") { Start-Process "$app\app.exe" } else { Open }
+Start-Sleep 25; Shot '3-older-over-newer'
 StopApp
 Setup $new '/S' | Out-Null
 Check 'and the newer one still has the library' ((Library) -eq $before)
