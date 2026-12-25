@@ -2109,6 +2109,12 @@ async function ownServer({ page }) {
     await listed.waitFor()
     const [{ name, id }] = await servers()
     check("own-server: the list names the server on its songs", (await listed.innerText()).includes(name))
+    const size = page.viewportSize()
+    await page.setViewportSize({ width: 1000, height: 640 })
+    await sleep(300)
+    const title = await listed.getByText("Server song 1", { exact: true }).evaluate((e) => ({ needs: e.scrollWidth, has: e.clientWidth }))
+    check("own-server: in a small window its name leaves the title its room", title.has >= title.needs, JSON.stringify(title))
+    await page.setViewportSize(size)
     await page.waitForFunction(() => [...document.querySelectorAll('img[src*="/api/servers/"]')].some((i) => i.naturalWidth > 0))
     check("own-server: and shows their cover", true)
     const song = (await apiCall("GET", `/songs?source=server:${id}&limit=10`)).data.find((s) => s.title === "Server song 1")
@@ -2292,6 +2298,7 @@ async function waitingRows({ page }) {
     await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
     await page.getByText("Not in your library", { exact: true }).waitFor()
     await headFits(page, "waiting-rows")
+    check("waiting-rows: a placeholder that has no room ends in an ellipsis", await page.locator(".view-search input").evaluate((el) => getComputedStyle(el).textOverflow) === "ellipsis")
     await page.getByRole("button", { name: /^Yes, .* is this one$/ }).click()
     const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
     await row.waitFor()
@@ -3299,6 +3306,12 @@ async function dropdowns({ page }) {
     await page.getByRole("button", { name: "Add filter", exact: true }).click()
     await dialog.getByRole("option", { name: "Last played", exact: true }).click()
     await dialog.getByRole("option", { name: "in the last", exact: true }).click()
+    const amount = dialog.getByRole("spinbutton", { name: "Custom amount", exact: true })
+    const look = () => amount.evaluate((el) => ({ line: getComputedStyle(el).outlineStyle, size: `${el.offsetWidth} x ${el.offsetHeight}` }))
+    const calm = await look()
+    await amount.focus()
+    const lit = await look()
+    check("dropdowns: the number beside them shows its focus, at the same size", calm.line === "none" && lit.line === "solid" && lit.size === calm.size, JSON.stringify([calm, lit]))
     const unit = dialog.getByRole("combobox", { name: "Custom unit", exact: true })
     await unit.focus()
     await page.keyboard.press("ArrowDown")
@@ -3313,6 +3326,133 @@ async function dropdowns({ page }) {
   } finally {
     for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
     await page.setViewportSize(before)
+  }
+}
+
+/** The list of columns over everything in a small window: by pointer and keyboard, and a column moved with either. */
+async function columnList({ page }) {
+  const before = page.viewportSize()
+  const main = page.locator("[data-scroll-main]")
+  const button = main.locator("button", { hasText: /^Columns$/ })
+  const list = page.getByRole("dialog", { name: "Columns", exact: true })
+  const gone = () => list.waitFor({ state: "detached" })
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+  const order = () => list.getByRole("checkbox").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")))
+  const grip = (name) => list.getByRole("button", { name: `Move ${name}`, exact: true })
+  const press = async (key) => {
+    await page.keyboard.press(key)
+    await sleep(350)
+  }
+  try {
+    await page.setViewportSize({ width: 1000, height: 640 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await main.locator("tbody tr").first().waitFor()
+    await button.click()
+    await list.waitFor()
+    await sleep(200)
+    const seen = await list.evaluate((el) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect()
+      const middle = (left + right) / 2
+      const over = [top + 12, (top + bottom) / 2, bottom - 12].every((y) => el.contains(document.elementFromPoint(middle, y)))
+      return { over, inside: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight, left, top, right, bottom }
+    })
+    check("column-list: it lies whole within a small window, over everything", seen.over && seen.inside, JSON.stringify(seen))
+    await press("Escape")
+    await gone()
+    check("column-list: Escape closes it, and the focus is back on the button", await focused(button))
+
+    await button.click()
+    await list.waitFor()
+    await main.locator("h1").click()
+    await gone()
+    check("column-list: a press outside closes it", true)
+
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await list.waitFor()
+    const was = await order()
+    const [first, second] = was
+    await grip(first).focus()
+    await press("Space")
+    await press("ArrowDown")
+    await press("Escape")
+    check("column-list: Escape puts back a column that is being moved, and leaves the list open",
+      await list.isVisible() && (await order()).join() === was.join() && await focused(grip(first)), (await order()).join())
+    await press("Space")
+    await press("ArrowDown")
+    await press("Space")
+    const moved = await order()
+    check("column-list: the keyboard moves a column", moved[0] === second && moved[1] === first && await list.isVisible(), moved.join())
+
+    const from = await grip(second).boundingBox()
+    const to = await grip(first).boundingBox()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 8, { steps: 3 })
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 + 4, { steps: 6 })
+    await sleep(200)
+    await page.mouse.up()
+    await sleep(400)
+    check("column-list: and so does the pointer", (await order()).join() === was.join() && await list.isVisible(), (await order()).join())
+
+    await press("Escape")
+    await gone()
+    check("column-list: then Escape closes it", await focused(button))
+  } finally {
+    await page.setViewportSize(before)
+  }
+}
+
+/** Albums and History that take their time: nothing at first, then gray shapes where the real ones come to stand. */
+async function slowPages({ page, lib }) {
+  await apiCall("POST", `/songs/${lib.get("len_300s.flac").id}/played`, { started_at: Math.floor(Date.now() / 1000), listened_ms: 200_000 })
+  await page.reload()
+  const side = page.locator(".night-sidebar")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  const pages = [
+    { name: "Albums", api: /\/api\/albums(\?|$)/, gray: ".wall-gray", real: ".mix-hit" },
+    { name: "History", api: /\/api\/history\?/, gray: "[data-gray]", real: "[data-scroll-main] [data-at]" },
+  ]
+  for (const { name, api, gray, real } of pages) {
+    // seen once, so that it is known how many there are
+    await go(name)
+    await page.locator(real).first().waitFor()
+    await go("All Songs")
+    await main.locator("tbody tr").first().waitFor()
+    await sleep(500)
+    const late = async (route) => {
+      await sleep(2000)
+      await route.continue()
+    }
+    await page.route(api, late)
+    try {
+      const after = await page.evaluate(({ name, gray }) => new Promise((done) => {
+        const from = performance.now()
+        const look = () => {
+          const ms = performance.now() - from
+          if (document.querySelector(gray) || ms > 1900) done(ms)
+          else requestAnimationFrame(look)
+        }
+        ;[...document.querySelectorAll(".night-sidebar button")].find((b) => b.textContent.trim() === name).click()
+        look()
+      }), { name, gray })
+      check(`slow-pages: ${name} shows nothing at first, then gray shapes`, after >= 390 && after < 1900, `after ${Math.round(after)} ms`)
+      const box = (selector) => page.locator(selector).first().evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return [x, y, width, height].map(Math.round)
+      })
+      await sleep(300)
+      const stood = await box(gray)
+      await page.locator(real).first().waitFor()
+      await sleep(500)
+      const stands = await box(real)
+      check(`slow-pages: the first of ${name} stands where its gray shape stood`, stood.every((v, i) => Math.abs(v - stands[i]) <= 1), `${stood} and ${stands}`)
+      check(`slow-pages: and no gray shape of ${name} is left`, (await page.locator(gray).count()) === 0)
+    } finally {
+      await page.unroute(api, late)
+    }
   }
 }
 
@@ -3373,6 +3513,8 @@ const SCENARIOS = {
   "keep-offline": keepOffline,
   "waiting-rows": waitingRows,
   "dropdowns": dropdowns,
+  "column-list": columnList,
+  "slow-pages": slowPages,
 }
 
 const wanted = process.argv.slice(2)

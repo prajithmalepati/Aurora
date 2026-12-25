@@ -282,6 +282,21 @@ export function useAudioPlayer() {
     intervalRef.current = null
   }
 
+  /** The end of a crossfade, whether it ran its time or broke off: the one place that says so. A fade that ran its time
+   *  names the engine it faded out, and does nothing where another fade has begun since. */
+  function endCrossfade(outgoing?: PlaybackEngine) {
+    if (outgoing && fadingOutRef.current !== outgoing) return
+    fadingOutRef.current = null
+    if (xfadeIntervalRef.current) window.clearInterval(xfadeIntervalRef.current)
+    for (const timer of [laggedStartTimerRef, tickFadeCleanupRef, fadeCompletionTimerRef]) {
+      if (timer.current) window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    xfadeIntervalRef.current = null
+    const player = usePlayerStore.getState()
+    if (player.isCrossfading) player.setCrossfading(false)
+  }
+
   /** Passed over after a moment, unless it was paused or started anew by then. */
   function songFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
     deadEngineRef.current = engine
@@ -550,8 +565,7 @@ export function useAudioPlayer() {
                       tickFadeCleanupRef.current = window.setTimeout(() => {
                         tickFadeCleanupRef.current = null
                         oldEngine.stop(); oldEngine.unload()
-                        if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                        usePlayerStore.getState().setCrossfading(false)
+                        endCrossfade(oldEngine)
                       }, 250)
                     }, fadeDurationMs)
                   } else if (xCurve === 'equalpower') {
@@ -568,8 +582,7 @@ export function useAudioPlayer() {
                         clearInterval(eqInterval)
                         xfadeIntervalRef.current = null
                         oldEngine.stop(); oldEngine.unload()
-                        if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                        usePlayerStore.getState().setCrossfading(false)
+                        endCrossfade(oldEngine)
                       }
                     }, 33)
                     xfadeIntervalRef.current = eqInterval as unknown as number
@@ -591,8 +604,7 @@ export function useAudioPlayer() {
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
-                      if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                      usePlayerStore.getState().setCrossfading(false)
+                      endCrossfade(oldEngine)
                     }, fadeDurationMs)
                   } else {
                     // Linear: engine-native fade, deferred to play event (PLAYLOCK TRAP)
@@ -605,8 +617,7 @@ export function useAudioPlayer() {
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
-                      if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                      usePlayerStore.getState().setCrossfading(false)
+                      endCrossfade(oldEngine)
                     }, fadeDurationMs)
                   }
                 } else {
@@ -849,14 +860,11 @@ export function useAudioPlayer() {
         try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
       }
       staleEnginesRef.current = []
-      if (xfadeIntervalRef.current) { window.clearInterval(xfadeIntervalRef.current); xfadeIntervalRef.current = null }
+      endCrossfade()
       if (engineRef.current) { engineRef.current.stop(); engineRef.current.unload() }
       if (prevEngineRef.current) { prevEngineRef.current.stop(); prevEngineRef.current.unload() }
       if (nextEngineRef.current) { nextEngineRef.current.engine.unload(); nextEngineRef.current = null; preloadReadyRef.current = false }
       if (intervalRef.current) window.clearTimeout(intervalRef.current)
-      if (laggedStartTimerRef.current) window.clearTimeout(laggedStartTimerRef.current)
-      if (tickFadeCleanupRef.current) window.clearTimeout(tickFadeCleanupRef.current)
-      if (fadeCompletionTimerRef.current) window.clearTimeout(fadeCompletionTimerRef.current)
     }
   }, [])
 
@@ -1056,9 +1064,6 @@ export function useAudioPlayer() {
           const fadeDurationMs = duration * 1000
           const targetVol = resolveVolume()
           fadingOutRef.current = outgoing
-          const fadeDone = () => {
-            if (fadingOutRef.current === outgoing) fadingOutRef.current = null
-          }
 
           // Howler trap: on an already-loaded engine (promoted preload), play()
           // holds _playLock until the html5 play() promise resolves. volume()/
@@ -1079,8 +1084,7 @@ export function useAudioPlayer() {
                 fadeCompletionTimerRef.current = null
                 outgoing.stop()
                 outgoing.unload()
-                fadeDone()
-                usePlayerStore.getState().setCrossfading(false)
+                endCrossfade(outgoing)
               }, 250)
             }, fadeDurationMs)
           } else if (curve === 'equalpower') {
@@ -1103,8 +1107,7 @@ export function useAudioPlayer() {
                 xfadeIntervalRef.current = null
                 outgoing.stop()
                 outgoing.unload()
-                fadeDone()
-                usePlayerStore.getState().setCrossfading(false)
+                endCrossfade(outgoing)
               }
             }, 33) // ~30fps
             xfadeIntervalRef.current = equalPowerInterval as unknown as number
@@ -1176,8 +1179,7 @@ export function useAudioPlayer() {
               fadeCompletionTimerRef.current = null
               prev.stop()
               prev.unload()
-              if (fadingOutRef.current === prev) fadingOutRef.current = null
-              usePlayerStore.getState().setCrossfading(false)
+              endCrossfade(prev)
             }, fadeDurationMs)
           }
         } else {
@@ -1214,24 +1216,8 @@ export function useAudioPlayer() {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
       }
-      if (xfadeIntervalRef.current) {
-        window.clearInterval(xfadeIntervalRef.current)
-        xfadeIntervalRef.current = null
-        // If crossfade was interrupted, ensure state is cleaned up
-        usePlayerStore.getState().setCrossfading(false)
-      }
-      if (laggedStartTimerRef.current) {
-        window.clearTimeout(laggedStartTimerRef.current)
-        laggedStartTimerRef.current = null
-      }
-      if (tickFadeCleanupRef.current) {
-        window.clearTimeout(tickFadeCleanupRef.current)
-        tickFadeCleanupRef.current = null
-      }
-      if (fadeCompletionTimerRef.current) {
-        window.clearTimeout(fadeCompletionTimerRef.current)
-        fadeCompletionTimerRef.current = null
-      }
+      // a fade under way breaks off here: stopped, skipped, replaced, or its song did not load
+      endCrossfade()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSong?.id, songStarts])

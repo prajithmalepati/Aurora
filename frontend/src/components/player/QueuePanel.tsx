@@ -5,13 +5,11 @@ import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { X, GripVertical, ListMusic, ChevronDown, Trash2, Cloud, Moon } from "lucide-react"
+import { X, GripVertical, ListMusic, ChevronDown, Trash2, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
 import { useState, useCallback, useEffect, useRef } from "react"
-import { useAddonStore } from "@/stores/addonStore"
-import { sourceName, sourceOf } from "@/lib/songSource"
-import { useServerStore } from "@/stores/serverStore"
 import { useListWindow } from "@/lib/listWindow"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -109,18 +107,7 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          {sourceOf(song.source).kind !== "file" && (
-            <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-              }}
-            >
-              <Cloud className="h-2.5 w-2.5" />
-              {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-            </span>
-          )}
+          <SourceMark source={song.source} />
         </div>
         <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
@@ -335,18 +322,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            {sourceOf(currentSong.source).kind !== "file" && (
-                              <span
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                style={{
-                                  background: "var(--fill-soft)",
-                                  color: "var(--text-2)",
-                                }}
-                              >
-                                <Cloud className="h-2.5 w-2.5" />
-                                {sourceName(currentSong.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-                              </span>
-                            )}
+                            <SourceMark source={currentSong.source} />
                           </div>
                           <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
@@ -446,18 +422,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    {sourceOf(song.source).kind !== "file" && (
-                                      <span
-                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                        style={{
-                                          background: "var(--fill-soft)",
-                                          color: "var(--text-2)",
-                                        }}
-                                      >
-                                        <Cloud className="h-2.5 w-2.5" />
-                                        {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-                                      </span>
-                                    )}
+                                    <SourceMark source={song.source} />
                                   </div>
                                   <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}

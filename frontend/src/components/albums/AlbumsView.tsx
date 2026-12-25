@@ -6,6 +6,7 @@ import { albumTarget } from "@/components/menu/targets"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"
 import { api } from "@/lib/api"
+import { useSlow } from "@/lib/useSlow"
 import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
@@ -22,6 +23,9 @@ import { askAlbum, fetchAlbum } from "./fetchAlbum"
 /** How far the wall was scrolled: it is there again when coming back. */
 let scrolled = 0
 const memory = { read: () => scrolled, keep: (scroll: number) => void (scrolled = scroll) }
+
+/** How many albums there were when last seen: as many gray covers stand where the real ones will. */
+let counted = 60
 
 const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
@@ -45,10 +49,14 @@ export function AlbumsView() {
       (res) => {
         setError(null)
         setAlbums(res.data)
+        if (res.data.length) counted = res.data.length
       },
       (reason: Error) => setError(reason.message),
     )
   }, [revision, attempt])
+
+  const waits = !albums && !error
+  const slow = useSlow(waits, 400)
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -102,10 +110,11 @@ export function AlbumsView() {
   if (albums && openAt >= 0) return <AlbumPage albums={albums} at={openAt} onAlbum={show} onBack={() => setOpen(null)} />
 
   return (
-    <div className="mix" data-flat={flat || undefined}>
+    <div className="mix" data-flat={flat || undefined} data-waiting={waits || undefined}>
       <CoverWall
         named
         wall={wall}
+        gray={slow ? counted : 0}
         layOut={albumLayout}
         memory={memory}
         header={
