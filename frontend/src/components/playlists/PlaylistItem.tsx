@@ -10,6 +10,7 @@ import { playlistTarget } from "@/components/menu/targets"
 import { entry } from "@/components/layout/sidebarEntry"
 import { ListPlayButton } from "@/components/layout/ListPlayButton"
 import { playList } from "@/components/layout/listPlay"
+import { useSongDrag } from "@/components/songs/songDrag"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -22,14 +23,16 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
   const tile = playlistThumbnail(playlist.name)
 
   const target = () => playlistTarget(playlist)
+  // songs held over it light it like the open one
+  const lit = useSongDrag((s) => s.over?.id === playlist.id) || isActive
 
   return (
-    <div className="group has-more relative" {...menuProps(target)}>
+    <div className="group has-more relative" data-playlist={playlist.id} {...menuProps(target)}>
     <button
       onClick={() => onSelect(playlist.id)}
       onDoubleClick={() => playlist.song_count > 0 && playList(playlist.id, target)}
       aria-current={isActive ? "page" : undefined}
-      className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(isActive)}`}
+      className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(lit)}`}
     >
       {/* Thumbnail — 32x32 square */}
       <span className="flex-shrink-0">
@@ -51,7 +54,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
+        <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${lit ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
           {/* the colour the user gave this playlist */}
           {playlist.color && (
             <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />

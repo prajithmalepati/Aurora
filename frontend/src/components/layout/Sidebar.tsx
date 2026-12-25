@@ -184,7 +184,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         )}
 
         {/* Scrollable middle: Playlists + Tags */}
-        <div ref={lists} className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
+        <div ref={lists} data-playlists="" className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-4 pt-5">
           <div>
           <SectionHead label="Playlists" count={playlists.length} className="px-6">
             <button
