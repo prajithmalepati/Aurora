@@ -17,10 +17,20 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
     const { check } = await import("@tauri-apps/plugin-updater")
     const update = await check()
     if (update) {
+      // offered in two places, the start's toast and Settings: only one of them may start it
       const install = async () => {
+        const { status } = useUpdateStore.getState()
+        if (status === "downloading" || status === "installed") return
         store.setDownloading()
         toast("Downloading update…")
-        await update.downloadAndInstall()
+        try {
+          await update.downloadAndInstall()
+        } catch (e) {
+          console.error("[Aurora] update:", e)
+          store.setAvailable(update.version, install)
+          toast.error("The update did not get through. Try again from Settings.")
+          return
+        }
         store.setInstalled()
         toast("Update installed — restart Aurora to apply")
       }

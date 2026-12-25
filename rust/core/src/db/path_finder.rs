@@ -129,7 +129,7 @@ mod tests {
     }
 
     fn song(title: &str, artist: &str, duration: Option<f64>) -> ImportSong {
-        ImportSong { file_path: None, title: title.into(), artist: artist.into(), album: None, duration }
+        ImportSong { file_path: None, title: title.into(), artist: artist.into(), album: None, duration, trim: (0, 0) }
     }
 
     fn library(paths: &[&str]) -> Connection {

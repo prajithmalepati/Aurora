@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
 
   type Effect = { deps?: unknown[]; cleanup?: void | (() => void) }
   const hooks = { refs: [] as { current: unknown }[], effects: [] as Effect[], ref: 0, effect: 0 }
-  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>() }
+  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>(), slow: new Set<string>() }
 })
 
 vi.mock("react", () => ({
@@ -77,8 +77,19 @@ class Engine {
     this.source = source
     // as the web engine: a source that does not come fails a moment later and never plays
     if (h.dead.has(source.url)) return void setTimeout(() => this.emit("loaderror", { code: 4, name: "x", message: "", format: "flac" }), 100)
+    if (h.slow.has(source.url)) return
     this.loaded = true
     setTimeout(() => this.emit("load"), 100)
+  }
+  /** The file of a slow song is there. Aurora's own engine now does what it was told meanwhile. */
+  arrive() {
+    if (this.unloaded) return
+    this.loaded = true
+    this.emit("load")
+    if (this.playing) {
+      this.playing = false
+      this.play()
+    }
   }
   position() {
     return this.playing ? Math.min(DURATION, this.from + (Date.now() - this.since) / 1000) : this.from
@@ -97,6 +108,11 @@ class Engine {
     }, (DURATION - this.from) * 1000)
   }
   play() {
+    // as Aurora's own engine: it plays as soon as it is told to, heard or not
+    if (this.source && h.slow.has(this.source.url) && !this.loaded) {
+      this.since = Date.now()
+      this.playing = true
+    }
     if (this.playing || !this.loaded) return
     if (this.from >= DURATION) this.from = 0
     this.run()
@@ -108,7 +124,8 @@ class Engine {
     this.emit("pause")
   }
   stop() { this.halt(); this.from = 0 }
-  unload() { this.halt(); this.loaded = false }
+  unloaded = false
+  unload() { this.halt(); this.loaded = false; this.unloaded = true }
   seek(seconds: number) {
     const was = this.playing
     this.halt()
@@ -118,7 +135,8 @@ class Engine {
   duration() { return DURATION }
   setVolume(v: number) { this.volume = v }
   getVolume() { return this.volume }
-  fade(_from: number, to: number) { this.volume = to }
+  fades = 0
+  fade(_from: number, to: number) { this.volume = to; this.fades++ }
   isPlaying() { return this.playing }
   isLoaded() { return this.loaded }
   resetToStart() {}
@@ -185,6 +203,7 @@ beforeEach(() => {
   h.engines.length = 0
   h.post.mockReset().mockResolvedValue({})
   h.dead.clear()
+  h.slow.clear()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -487,6 +506,102 @@ describe("a sound device that is gone", () => {
   })
 })
 
+describe.each(["linear", "equalpower", "overlap", "lagged"])("a skip with a %s crossfade", (crossfadeCurve) => {
+  const engines = () => h.engines as Engine[]
+  const files = [1, 2, 3].map((id) => song({ id, file_path: `/music/${id}.mp3` }))
+  const slow = (id: number) => h.slow.add(`http://sidecar/api/songs/${id}/stream`)
+
+  async function start() {
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    t.player().playSong(files[0], files)
+    return t
+  }
+
+  it("lets go at once of a song that was never heard", async () => {
+    slow(1)
+    const t = await start()
+    await t.run(1)
+    expect(engines()[0].isPlaying()).toBe(true)
+    t.player().skip()
+    await t.run(0.25)
+    expect(engines()[0].unloaded).toBe(true)
+    expect(engines()[0].fades).toBe(0)
+    expect(t.player().isCrossfading).toBe(false)
+    engines()[0].arrive()
+    await t.run(1)
+    expect(t.sounding()).toEqual([engines()[1]])
+    expect(engines()[1].getVolume()).toBe(t.player().volume)
+  })
+
+  it("fades out of a song that was heard, paused and gone on", async () => {
+    const t = await start()
+    await t.run(5)
+    t.player().togglePlay()
+    await t.run(1)
+    t.player().togglePlay()
+    await t.run(1)
+    t.player().skip()
+    await t.run(1)
+    expect(engines()[0].isPlaying()).toBe(true)
+    expect(t.player().isCrossfading).toBe(true)
+    await t.run(6)
+    expect(engines()[0].unloaded).toBe(true)
+    expect(t.sounding()).toEqual([engines()[1]])
+  })
+
+  it.each([["the old one", [0]], ["the old one first", [0, 1]], ["the new one first", [1, 0]]])(
+    "pauses both songs when the device goes and %s is told", async (_name, told) => {
+      slow(2)
+      const t = await start()
+      await t.run(5)
+      t.player().skip()
+      await t.run(1)
+      const incoming = engines()[1]
+      const lose = (e: Engine) => {
+        e.playing = false
+        clearTimeout(e.endTimer!)
+        e.emit("devicelost", { atPlay: false })
+      }
+      for (const n of told) {
+        lose(engines()[n])
+        await t.run(0.25)
+      }
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.player().currentSong!.id).toBe(2)
+      incoming.arrive()
+      await t.run(1)
+      expect(t.sounding()).toEqual([])
+      t.player().togglePlay()
+      await t.run(1)
+      expect(t.sounding()).toEqual([incoming])
+    })
+
+  it("pauses a song whose address is still looked for when the one before loses the device", async () => {
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    const { api } = await import("@/lib/api")
+    let found: (answer: unknown) => void = () => {}
+    vi.mocked(api.get).mockReturnValue(new Promise((done) => (found = done)) as never)
+    const theirs = song({ id: 2, file_path: null, file_format: "mp3", source: "addon:x" })
+    t.player().playSong(files[0], [files[0], theirs])
+    await t.run(5)
+    t.player().skip()
+    await t.run(1)
+    const [old, incoming] = engines()
+    old.playing = false
+    clearTimeout(old.endTimer!)
+    old.emit("devicelost", { atPlay: false })
+    await t.run(1)
+    expect(t.player().isPlaying).toBe(false)
+    found({ data: { type: "stream", url: "http://addon/b" } })
+    await t.run(8)
+    expect(t.sounding()).toEqual([])
+    t.player().togglePlay()
+    await t.run(1)
+    expect(t.sounding()).toEqual([incoming])
+    expect(incoming.getVolume()).toBe(t.player().volume)
+  })
+})
+
 describe("songs of the user's server", () => {
   const served = (id: number) => song({ id, title: `S${id}`, file_path: null, file_format: "flac", source: "server:3" })
   const three = () => [served(1), served(2), served(3)]
@@ -683,5 +798,123 @@ describe("an add-on song on repeat-one with a crossfade", () => {
     expect((h.engines as Engine[]).map((e) => e.source?.url)).toEqual(["http://addon/a"])
     expect(t.sounding()).toHaveLength(1)
     expect(t.counted()).toHaveLength(2)
+  })
+})
+
+describe("a crossfade that breaks off", () => {
+  const three = () => [song(), song({ id: 2 }), song({ id: 3 })]
+  const curves = ["overlap", "equalpower", "lagged", "linear"] as const
+  /** In the middle of the fade into the second song. */
+  const midFade = async (crossfadeCurve: (typeof curves)[number], repeatMode: "none" | "one" = "none", at = DURATION - 2) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 206 }))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    t.usePlayerStore.setState({ repeatMode })
+    t.player().playSong(three()[0], three())
+    await t.run(at)
+    expect(t.player().isCrossfading).toBe(true)
+    return t
+  }
+  const over = (t: Awaited<ReturnType<typeof setup>>) => {
+    const { isCrossfading, crossfadeFromTitle } = t.player()
+    expect({ isCrossfading, crossfadeFromTitle }).toEqual({ isCrossfading: false, crossfadeFromTitle: null })
+  }
+
+  describe.each(curves)("%s", (curve) => {
+    it("is over when it has run its time", async () => {
+      const t = await midFade(curve)
+      await t.run(4)
+      over(t)
+      expect(t.sounding()).toHaveLength(1)
+    })
+
+    it("is over after Stop", async () => {
+      const t = await midFade(curve)
+      t.player().stop()
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(0)
+    })
+
+    it("is over after Stop while a song fades into itself", async () => {
+      const t = await midFade(curve, "one")
+      t.player().stop()
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(0)
+    })
+
+    it("is over when another queue begins without one", async () => {
+      const t = await midFade(curve)
+      const { useSettingsStore } = await import("@/stores/settingsStore")
+      useSettingsStore.setState({ crossfadeEnabled: false })
+      t.player().playSong(song({ id: 9 }), [song({ id: 9 })])
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(1)
+    })
+
+    it("is over when the song that comes does not load and is passed over", async () => {
+      h.dead.add("http://sidecar/api/songs/2/stream")
+      const t = await midFade(curve, "none", DURATION - 4)
+      await t.run(3)
+      expect(t.player().currentSong?.id).toBe(3)
+      over(t)
+    })
+
+    it("is over when the player goes", async () => {
+      const t = await midFade(curve)
+      for (const effect of h.hooks.effects) effect.cleanup?.()
+      over(t)
+    })
+  })
+
+  it("is not ended by the one before it", async () => {
+    const t = await midFade("linear")
+    t.player().next()
+    await t.run(3)
+    expect(t.player().isCrossfading).toBe(true)
+    await t.run(3)
+    over(t)
+  })
+})
+
+describe("the song brought back when Aurora starts", () => {
+  const songs = [song(), song({ id: 2, start_time_ms: 10_000, end_time_ms: 40_000 })]
+  const start = async (id: number, seek: number) => {
+    const t = await setup()
+    const saved = { queueIds: [1, 2], originalQueueIds: [], currentSongId: id, currentIndex: id - 1, seek, repeatMode: "none", shuffle: false, queuePlaylistId: null }
+    t.player().restoreQueue(songs, saved as never)
+    await t.run(1)
+    expect(t.sounding()).toHaveLength(0)
+    return t
+  }
+
+  for (const [name, id, seek, from] of [
+    ["goes on where it was", 1, 42, 42],
+    ["starts over when it was at its end", 1, 59.5, 0],
+    ["goes on inside its trim", 2, 25, 25],
+    ["starts at its trim when it was not there yet", 2, 0, 10],
+    ["starts over when it was at the end of its trim", 2, 39.5, 10],
+  ] as const) {
+    it(name, async () => {
+      const t = await start(id, seek)
+      expect(t.player().seek).toBe(from)
+      t.player().togglePlay()
+      await t.run(5)
+      expect(t.sounding()).toHaveLength(1)
+      expect(t.sounding()[0].position()).toBeGreaterThan(from + 4)
+      expect(t.sounding()[0].position()).toBeLessThan(from + 6)
+    })
+  }
+
+  it("leaves the songs after it alone", async () => {
+    const t = await start(1, 42)
+    t.player().next()
+    await t.run(1)
+    t.player().jumpTo(0)
+    await t.run(2)
+    expect(t.player().currentSong?.id).toBe(1)
+    expect(t.sounding()[0].position()).toBeLessThan(3)
   })
 })

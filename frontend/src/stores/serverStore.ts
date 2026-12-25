@@ -138,7 +138,7 @@ function leaveQueue(id: number) {
   }
   const player = () => usePlayerStore.getState()
   for (let i = player().queue.length - 1; i >= 0; i--) {
-    if (i !== player().queueIndex && gone(player().queue[i].source)) player().removeFromQueue(i)
+    if (i !== player().queueIndex && gone(player().queue[i].source)) player().removeFromQueue(i, { quiet: true })
   }
   const { currentSong, queueIndex } = player()
   if (currentSong && gone(currentSong.source)) player().removeFromQueue(queueIndex)

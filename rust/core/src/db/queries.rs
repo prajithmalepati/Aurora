@@ -1458,6 +1458,8 @@ pub struct ImportSong {
     pub artist: String,
     pub album: Option<String>,
     pub duration: Option<f64>,
+    /// Where it starts and ends in the playlist, in ms; 0 for the song's own.
+    pub trim: (i64, i64),
 }
 
 /// Import: create a playlist with songs matched by file_path, and those without one by what they are.
@@ -1484,13 +1486,13 @@ pub fn import_playlist(
             }
             // two songs alike in all four are one to the listener: the older is taken
             match library.find(&song.title, &song.artist, song.album.as_deref(), song.duration, false).first() {
-                Some(&id) => matched_ids.push(id),
+                Some(&id) => matched_ids.push((id, song.trim)),
                 None => unmatched_paths.push(format!("{} - {}", song.artist, song.title)),
             }
             continue;
         };
         match finder.find(fp, song) {
-            Some(id) => matched_ids.push(id),
+            Some(id) => matched_ids.push((id, song.trim)),
             None => unmatched_paths.push(fp.clone()),
         }
     }
@@ -1501,9 +1503,9 @@ pub fn import_playlist(
 
     // Deduplicate preserving order
     let mut seen = std::collections::HashSet::new();
-    let unique_ids: Vec<i64> = matched_ids
+    let unique_ids: Vec<(i64, (i64, i64))> = matched_ids
         .into_iter()
-        .filter(|id| seen.insert(*id))
+        .filter(|(id, _)| seen.insert(*id))
         .collect();
 
     // Handle name collision
@@ -1532,11 +1534,11 @@ pub fn import_playlist(
     )?;
     let playlist_id = tx.last_insert_rowid();
 
-    for (pos, sid) in unique_ids.iter().enumerate() {
+    for (pos, (sid, (start, end))) in unique_ids.iter().enumerate() {
         tx.execute(
             "INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
-             VALUES (?1, ?2, ?3, ?4, 0, 0)",
-            rusqlite::params![playlist_id, sid, pos as i64, now],
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![playlist_id, sid, pos as i64, now, start, end],
         )?;
     }
 
