@@ -90,7 +90,7 @@ export function removalText({ songs: n, tags, playlist_entries }: Footprint): st
   ].filter(Boolean)
   return [
     goes.length ? `This takes ${goes.join(" and ")} out of your library.` : "It has no songs in your library.",
-    tags && `The ${tags === 1 ? "tag" : "tags"} cannot be brought back.`,
+    n && `${tags ? "Tags and play counts" : "Play counts"} cannot be brought back.`,
     playlist_entries && (playlist_entries === 1
       ? "1 place in playlists stays as a gray row until the song is back."
       : `${counted(playlist_entries, "place")} in playlists stay as gray rows until the songs are back.`),
