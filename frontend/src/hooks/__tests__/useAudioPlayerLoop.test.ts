@@ -810,3 +810,81 @@ describe("an add-on song on repeat-one with a crossfade", () => {
     expect(t.counted()).toHaveLength(2)
   })
 })
+
+describe("a crossfade that breaks off", () => {
+  const three = () => [song(), song({ id: 2 }), song({ id: 3 })]
+  const curves = ["overlap", "equalpower", "lagged", "linear"] as const
+  /** In the middle of the fade into the second song. */
+  const midFade = async (crossfadeCurve: (typeof curves)[number], repeatMode: "none" | "one" = "none", at = DURATION - 2) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 206 }))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const t = await setup({ crossfadeEnabled: true, crossfadeCurve })
+    t.usePlayerStore.setState({ repeatMode })
+    t.player().playSong(three()[0], three())
+    await t.run(at)
+    expect(t.player().isCrossfading).toBe(true)
+    return t
+  }
+  const over = (t: Awaited<ReturnType<typeof setup>>) => {
+    const { isCrossfading, crossfadeFromTitle } = t.player()
+    expect({ isCrossfading, crossfadeFromTitle }).toEqual({ isCrossfading: false, crossfadeFromTitle: null })
+  }
+
+  describe.each(curves)("%s", (curve) => {
+    it("is over when it has run its time", async () => {
+      const t = await midFade(curve)
+      await t.run(4)
+      over(t)
+      expect(t.sounding()).toHaveLength(1)
+    })
+
+    it("is over after Stop", async () => {
+      const t = await midFade(curve)
+      t.player().stop()
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(0)
+    })
+
+    it("is over after Stop while a song fades into itself", async () => {
+      const t = await midFade(curve, "one")
+      t.player().stop()
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(0)
+    })
+
+    it("is over when another queue begins without one", async () => {
+      const t = await midFade(curve)
+      const { useSettingsStore } = await import("@/stores/settingsStore")
+      useSettingsStore.setState({ crossfadeEnabled: false })
+      t.player().playSong(song({ id: 9 }), [song({ id: 9 })])
+      await t.run(1)
+      over(t)
+      expect(t.sounding()).toHaveLength(1)
+    })
+
+    it("is over when the song that comes does not load and is passed over", async () => {
+      h.dead.add("http://sidecar/api/songs/2/stream")
+      const t = await midFade(curve, "none", DURATION - 4)
+      await t.run(3)
+      expect(t.player().currentSong?.id).toBe(3)
+      over(t)
+    })
+
+    it("is over when the player goes", async () => {
+      const t = await midFade(curve)
+      for (const effect of h.hooks.effects) effect.cleanup?.()
+      over(t)
+    })
+  })
+
+  it("is not ended by the one before it", async () => {
+    const t = await midFade("linear")
+    t.player().next()
+    await t.run(3)
+    expect(t.player().isCrossfading).toBe(true)
+    await t.run(3)
+    over(t)
+  })
+})

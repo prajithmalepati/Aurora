@@ -34,11 +34,17 @@ interface ViewHeaderProps {
   shelf?: ShelfOf | AlbumsOf
   /** The page's songs are not here yet: the ground it is going to have stays. */
   pending?: boolean
+  /** While they are pending, the covers' room stands empty above the list, so that nothing below it moves when they come. */
+  roomy?: boolean
 }
 
+const SOME = [0]
+
 // one tree with and without the covers: the search field keeps its focus and its text when they go and come
-export function ViewHeader({ shelf, pending, title, count, above, lead, ...controls }: ViewHeaderProps) {
-  const shown = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+export function ViewHeader({ shelf, pending, roomy, title, count, above, lead, ...controls }: ViewHeaderProps) {
+  const covers = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+  const empty = useShelfShown(pending && roomy ? SOME : undefined) && !covers
+  const shown = covers || empty
   // a page that turns out to have no covers says so: what a page before it left on the ground goes
   const bare = !!shelf && !shown && !pending
   useEffect(() => {
@@ -48,7 +54,8 @@ export function ViewHeader({ shelf, pending, title, count, above, lead, ...contr
   useMakeWay(head, [shown, title, !!controls.onPlay, !!controls.onShuffle, !!controls.search, !!controls.actions])
   return (
     <>
-      {shown && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
+      {empty && <div className="shelf-room" />}
+      {covers && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
       <header ref={head} className={shown ? "shelf-head" : "sticky left-0 flex flex-wrap items-center gap-x-5 gap-y-2 px-4 pt-2 pb-4 md:px-8 md:pt-8"}>
         {above && (shown ? above : <div className="basis-full">{above}</div>)}
         <div className={shown ? "shelf-name" : "flex min-w-0 flex-1 basis-[220px] items-center gap-5"} {...(controls.menu && menuProps(controls.menu))}>

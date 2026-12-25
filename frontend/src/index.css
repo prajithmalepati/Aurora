@@ -352,6 +352,7 @@
   color: var(--text-2);
 }
 .field-box input {
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
   background: none;
