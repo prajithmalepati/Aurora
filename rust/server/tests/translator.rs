@@ -119,6 +119,7 @@ fn packed(raw: &[u8]) -> Vec<u8> {
 const ENGINE: &str = "engine.wasm";
 const JA: [&str; 2] = ["ja-lex.bin", "ja-model.bin"];
 const KO: [&str; 1] = ["ko-model.bin"];
+const INDIC: [&str; 2] = ["indic-encoder.bin", "own-engine.wasm"];
 
 fn raw(name: &str) -> Vec<u8> {
     match name {
@@ -126,6 +127,8 @@ fn raw(name: &str) -> Vec<u8> {
         "ja-lex.bin" => bytes(2, 40_000),
         "ja-model.bin" => bytes(3, 200_000),
         "ko-model.bin" => bytes(4, 150_000),
+        "own-engine.wasm" => bytes(5, 60_000),
+        "indic-encoder.bin" => bytes(6, 120_000),
         _ => panic!("{name}"),
     }
 }
@@ -148,8 +151,20 @@ fn file(kind: &'static str, name: &str) -> File {
 fn table() -> &'static Table {
     let ja = vec![file("lex", JA[0]), file("model", JA[1])].leak();
     let ko = vec![file("model", KO[0])].leak();
-    let languages = vec![Language { id: "ja", files: ja }, Language { id: "ko", files: ko }].leak();
-    Box::leak(Box::new(Table { engine: file("wasm", ENGINE), languages }))
+    let languages =
+        vec![Language { id: "ja", needs_engine: true, files: ja }, Language { id: "ko", needs_engine: true, files: ko }];
+    Box::leak(Box::new(Table { engine: file("wasm", ENGINE), languages: languages.leak() }))
+}
+
+/// Japanese, and a language that brings its own engine.
+fn table_with_indic() -> &'static Table {
+    let ja = vec![file("lex", JA[0]), file("model", JA[1])].leak();
+    let indic = vec![file("encoder", INDIC[0]), file("engine", INDIC[1])].leak();
+    let languages = vec![
+        Language { id: "ja", needs_engine: true, files: ja },
+        Language { id: "indic", needs_engine: false, files: indic },
+    ];
+    Box::leak(Box::new(Table { engine: file("wasm", ENGINE), languages: languages.leak() }))
 }
 
 struct App {
@@ -171,13 +186,17 @@ fn router(url: &str, table: &'static Table, dir: &tempfile::TempDir) -> axum::Ro
 }
 
 async fn app() -> App {
+    app_of(table()).await
+}
+
+async fn app_of(table: &'static Table) -> App {
     let server = Pretend::start().await;
     server.set(|d| {
-        for name in [ENGINE, JA[0], JA[1], KO[0]] {
+        for name in [ENGINE, JA[0], JA[1], KO[0], INDIC[0], INDIC[1]] {
             d.files.insert(gz(name), packed(&raw(name)));
         }
     });
-    let (table, dir) = (table(), tempfile::tempdir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
     App { router: router(&server.url, table, &dir), server, table, dir }
 }
 
@@ -516,6 +535,67 @@ async fn a_waiting_one_can_be_stopped_too() {
     assert_eq!(app.server.asked(), [ENGINE, JA[0], JA[1]].map(gz));
 }
 
+// ── A language with an engine of its own ─────────────────────────────
+
+#[tokio::test]
+async fn a_language_with_its_own_engine_leaves_the_other_one_alone() {
+    let app = app_of(table_with_indic()).await;
+    let indic = app.table.languages[1].files.iter().fold((0, 0), |(d, s), f| (d + f.download, s + f.size));
+    let said = |l: &Value| (l["download"].as_u64().unwrap(), l["size"].as_u64().unwrap());
+    assert_eq!(said(of(&app.status().await, "indic")), indic, "the engine it does not need is not counted");
+    app.load("indic").await;
+    let ready = app.until_state("indic", "ready").await;
+    assert_eq!(said(&ready), indic);
+    assert_eq!(app.server.asked(), INDIC.map(gz));
+    assert_eq!(app.names(), INDIC);
+    let status = app.status().await;
+    assert_eq!((&status["engine_ready"], &of(&status, "ja")["state"]), (&Value::from(false), &Value::from("absent")));
+    let ja = app.table.languages[0].files.iter().map(|f| f.download).sum::<u64>();
+    assert_eq!(said(of(&status, "ja")).0, ja + app.table.engine.download);
+    for (kind, name) in [("encoder", INDIC[0]), ("engine", INDIC[1])] {
+        let answer = app.ask("GET", &format!("/api/translator/indic/files/{kind}")).await;
+        assert!(answer.status == StatusCode::OK && answer.body == raw(name), "{kind}");
+    }
+    assert_eq!(app.ask("GET", "/api/translator/engine").await.status, StatusCode::NOT_FOUND);
+    app.load("indic").await;
+    assert_eq!(app.server.asked().len(), 2, "what is here is not asked for again");
+}
+
+#[tokio::test]
+async fn the_engine_goes_with_the_last_language_that_needs_it() {
+    let app = app_of(table_with_indic()).await;
+    for id in ["indic", "ja"] {
+        app.load(id).await;
+        app.until_state(id, "ready").await;
+    }
+    app.remove("ja").await;
+    assert_eq!(app.names(), INDIC, "the other one does not keep it");
+    assert_eq!(of(&app.status().await, "indic")["state"], "ready");
+
+    app.load("ja").await;
+    app.until_state("ja", "ready").await;
+    app.remove("indic").await;
+    assert_eq!(app.names(), [ENGINE, JA[0], JA[1]]);
+    assert_eq!(of(&app.status().await, "ja")["state"], "ready");
+    app.remove("ja").await;
+    assert!(app.names().is_empty(), "{:?}", app.names());
+}
+
+#[tokio::test]
+async fn one_that_loads_without_the_engine_does_not_keep_it() {
+    let app = app_of(table_with_indic()).await;
+    app.load("ja").await;
+    app.until_state("ja", "ready").await;
+    app.server.set(|d| d.held.push(gz(INDIC[1])));
+    app.load("indic").await;
+    app.until_part(INDIC[1]).await;
+    app.remove("ja").await;
+    assert!(!app.names().iter().any(|n| n == ENGINE), "{:?}", app.names());
+    app.server.set(|d| d.held.clear());
+    app.until_state("indic", "ready").await;
+    assert_eq!(app.names(), INDIC);
+}
+
 // ── Who may ask ──────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -545,7 +625,7 @@ async fn only_the_app_s_own_token_opens_it() {
     let ours = ask("GET", "/api/translator", "x-aurora-token", TOKEN).await;
     assert_eq!(ours.status, StatusCode::OK);
     let ids: Vec<_> = ours.json()["data"]["languages"].as_array().unwrap().iter().map(|l| l["id"].clone()).collect();
-    assert_eq!(ids, ["ja", "ko", "ru", "es", "zh-Hans", "zh-Hant"]);
+    assert_eq!(ids, ["ja", "ko", "ru", "es", "zh-Hans", "zh-Hant", "indic"]);
     assert!(!dir.path().join("models").exists());
     drop(window);
 }
