@@ -1,5 +1,6 @@
 # The way of a listener: 2.1.0 with a library, the update as the app starts it, the update with an assistant connected,
 # removing Aurora, putting it back, and the older version over the newer one.
+param([ValidateSet('update', 'assistant', 'back')] $part)
 $ErrorActionPreference = 'Stop'
 $app = "$env:LOCALAPPDATA\Aurora"
 $data = "$app\Aurora"
@@ -21,6 +22,9 @@ function Setup($file, $arguments) {
 function Program { if (Test-Path "$app\Aurora.exe") { "$app\Aurora.exe" } else { "$app\app.exe" } }
 function Version { "$(Split-Path (Program) -Leaf) $((Get-Item (Program)).VersionInfo.ProductVersion)" }
 function Open { Start-Process (Program) }
+function WaitFor($what, $seconds = 60) {
+  for ($i = 0; $i -lt $seconds * 2 -and -not (& $what); $i++) { Start-Sleep -Milliseconds 500 }
+}
 function StopApp {
   Get-Process Aurora, app, aurora_server -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 2
@@ -103,79 +107,92 @@ $before = Library
 "library: $before"
 Check 'the library lies where it is looked for' (Test-Path "$data\aurora.db")
 Get-ChildItem $app | ForEach-Object { "  $($_.Name)" }
-Open; Start-Sleep 25; Shot '1-released'
+Open; WaitFor { (Get-Process app, Aurora -ErrorAction SilentlyContinue).MainWindowHandle -ne 0 }; Start-Sleep 6; Shot '1-released'
 Check 'the released version runs' ($null -ne (Get-Process app, Aurora -ErrorAction SilentlyContinue))
 
-'## the update as the app starts it, with Aurora open'
-$code = Setup $new '/P /R /UPDATE'
-Check 'the update goes through' ($code -eq 0) "$code $(Version)"
-Check 'the old program file is gone' (-not (Test-Path "$app\app.exe"))
-Start-Sleep 30; Shot '2-updated'
-Fits 'the window fits the screen'
-Check 'Aurora is open again' ($null -ne (Get-Process Aurora -ErrorAction SilentlyContinue))
-Check 'and so is its server' ($null -ne (Get-Process aurora_server -ErrorAction SilentlyContinue))
-Get-ChildItem $data | ForEach-Object { "  $($_.Name) $($_.Length)" }
-StopApp
-$after = Library
-"library: $after"
-Check 'songs, playlist and its songs are the same' ($after -eq $before)
+if ($part -eq 'update') {
+  '## the update as the app starts it, with Aurora open'
+  $code = Setup $new '/P /R /UPDATE'
+  Check 'the update goes through' ($code -eq 0) "$code $(Version)"
+  Check 'the old program file is gone' (-not (Test-Path "$app\app.exe"))
+  WaitFor { (Get-Process Aurora -ErrorAction SilentlyContinue).MainWindowHandle -ne 0 }; Start-Sleep 6; Shot '2-updated'
+  Fits 'the window fits the screen'
+  Check 'Aurora is open again' ($null -ne (Get-Process Aurora -ErrorAction SilentlyContinue))
+  Check 'and so is its server' ($null -ne (Get-Process aurora_server -ErrorAction SilentlyContinue))
+  Get-ChildItem $data | ForEach-Object { "  $($_.Name) $($_.Length)" }
+  StopApp
+  $after = Library
+  "library: $after"
+  Check 'songs, playlist and its songs are the same' ($after -eq $before)
 
-'## the update with an assistant connected'
-$b = Bridge; Start-Sleep 2
-Check 'the bridge runs' (-not $b.HasExited)
-Remove-Item "$app\backend\*.txt" -ErrorAction SilentlyContinue
-$was = (Get-Item $server).LastWriteTime
-$code = Setup $new '/S /UPDATE'
-Check 'the update goes through' ($code -eq 0) "$code"
-"  the bridge is $(if ($b.HasExited) { 'ended' } else { 'still running' })"
+}
+if ($part -ne 'update') {
+  Check 'the new version installs' ((Setup $new '/S') -eq 0) (Version)
+}
+if ($part -eq 'assistant') {
+  '## the update with an assistant connected'
+  $b = Bridge; Start-Sleep 2
+  Check 'the bridge runs' (-not $b.HasExited)
+  Remove-Item "$app\backend\*.txt" -ErrorAction SilentlyContinue
+  $was = (Get-Item $server).LastWriteTime
+  $code = Setup $new '/S /UPDATE'
+  Check 'the update goes through' ($code -eq 0) "$code"
+  "  the bridge is $(if ($b.HasExited) { 'ended' } else { 'still running' })"
 
-'## the update with an assistant that starts its bridge again at once'
-$again = Start-ThreadJob { param($exe, $stop)
-  while (-not (Test-Path $stop)) {
-    try {
-      $i = New-Object System.Diagnostics.ProcessStartInfo $exe, 'mcp'
-      $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
-      $p = [System.Diagnostics.Process]::Start($i); $p.WaitForExit()
-    } catch { }
-    Start-Sleep -Milliseconds 100
-  }
-} -ArgumentList $server, "$PWD\stop"
-Start-Sleep 2
-$want = (Get-FileHash $server).Hash
-# an older server in its place shows whether the file is really replaced
-$code = Setup $old '/S /UPDATE'
-Check 'the older version over it ends well' ($code -eq 0) "$code"
-$code = Setup $new '/S /UPDATE'
-Check 'the update ends well' ($code -eq 0) "$code"
-Check 'the server is the new one' ((Get-FileHash $server).Hash -eq $want)
-Check 'and the app too' ((Version) -like 'Aurora.exe 2.2.0*') (Version)
+  '## the update with an assistant that starts its bridge again at once'
+  $again = Start-ThreadJob { param($exe, $stop)
+    while (-not (Test-Path $stop)) {
+      try {
+        $i = New-Object System.Diagnostics.ProcessStartInfo $exe, 'mcp'
+        $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($i); $p.WaitForExit()
+      } catch { }
+      Start-Sleep -Milliseconds 100
+    }
+  } -ArgumentList $server, "$PWD\stop"
+  Start-Sleep 2
+  $want = (Get-FileHash $server).Hash
+  # an older server in its place shows whether the file is really replaced
+  $code = Setup $old '/S /UPDATE'
+  Check 'the older version over it ends well' ($code -eq 0) "$code"
+  $code = Setup $new '/S /UPDATE'
+  Check 'the update ends well' ($code -eq 0) "$code"
+  Check 'the server is the new one' ((Get-FileHash $server).Hash -eq $want)
+  Check 'and the app too' ((Version) -like 'Aurora.exe 2.2.0*') (Version)
 
-'## removing Aurora with that assistant'
-Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
-for ($i = 0; $i -lt 30 -and (Test-Path "$app\uninstall.exe"); $i++) { Start-Sleep 1 }
-Start-Sleep 3
-$left = Get-ChildItem $app -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -NotLike "$data\*" | ForEach-Object { $_.FullName.Substring($app.Length) }
-Check 'nothing of the program stays' (-not $left) ($left -join ', ')
-Check 'the library stays' (Test-Path "$data\aurora.db")
-New-Item -ItemType File "$PWD\stop" | Out-Null
-Start-Sleep 1; StopApp
-$again | Wait-Job -Timeout 20 | Out-Null
-Remove-Item "$app\backend" -Recurse -Force -ErrorAction SilentlyContinue
+  '## removing Aurora with that assistant'
+  Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
+  for ($i = 0; $i -lt 30 -and (Test-Path "$app\uninstall.exe"); $i++) { Start-Sleep 1 }
+  Start-Sleep 3
+  $left = Get-ChildItem $app -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -NotLike "$data\*" | ForEach-Object { $_.FullName.Substring($app.Length) }
+  Check 'nothing of the program stays' (-not $left) ($left -join ', ')
+  Check 'the library stays' (Test-Path "$data\aurora.db")
+  New-Item -ItemType File "$PWD\stop" | Out-Null
+  Start-Sleep 1; StopApp
+  $again | Wait-Job -Timeout 20 | Out-Null
+  Remove-Item "$app\backend" -Recurse -Force -ErrorAction SilentlyContinue
 
-'## back again, and the older version over the newer library'
-Check 'it installs again' ((Setup $new '/S') -eq 0) (Version)
-Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter .window-state.json -ErrorAction SilentlyContinue | Remove-Item
-Open; Start-Sleep 20; Shot '4-first-start'
-Fits 'and fits at a first start'
-StopApp
-Check 'with the same library' ((Library) -eq $before)
-Check 'the older version installs over it' ((Setup $old '/S') -eq 0) (Version)
-Get-ChildItem $app -Filter *.exe | ForEach-Object { "  $($_.Name) $($_.VersionInfo.ProductVersion)" }
-if (Test-Path "$app\app.exe") { Start-Process "$app\app.exe" } else { Open }
-Start-Sleep 25; Shot '3-older-over-newer'
-StopApp
-Setup $new '/S' | Out-Null
-Check 'and the newer one still has the library' ((Library) -eq $before)
+}
+if ($part -eq 'back') {
+  '## back again, and the older version over the newer library'
+  Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait
+  WaitFor { -not (Test-Path "$app\uninstall.exe") } 30
+  Check 'removed, with the library left' (-not (Test-Path "$app\Aurora.exe") -and (Test-Path "$data\aurora.db"))
+  Check 'it installs again' ((Setup $new '/S') -eq 0) (Version)
+  Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -Filter .window-state.json -ErrorAction SilentlyContinue | Remove-Item
+  Open; WaitFor { (Get-Process Aurora -ErrorAction SilentlyContinue).MainWindowHandle -ne 0 }; Start-Sleep 6; Shot '4-first-start'
+  Fits 'and fits at a first start'
+  StopApp
+  Check 'with the same library' ((Library) -eq $before)
+  Check 'the older version installs over it' ((Setup $old '/S') -eq 0) (Version)
+  Get-ChildItem $app -Filter *.exe | ForEach-Object { "  $($_.Name) $($_.VersionInfo.ProductVersion)" }
+  if (Test-Path "$app\app.exe") { Start-Process "$app\app.exe" } else { Open }
+  Start-Sleep 25; Shot '3-older-over-newer'
+  StopApp
+  Setup $new '/S' | Out-Null
+  Check 'and the newer one still has the library' ((Library) -eq $before)
+
+}
 
 Get-ChildItem "$env:LOCALAPPDATA\com.*aurora*" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "out\$($_.Name)" }
 "$script:failed failed"

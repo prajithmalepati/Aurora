@@ -17,7 +17,11 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [update, assistant, back]
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -31,10 +35,10 @@ jobs:
           Get-ChildItem old, new -Recurse -File | ForEach-Object { "$($_.Name) $($_.Length)" }
       - name: Try them
         shell: pwsh
-        run: ./.github/installer-try/try.ps1
+        run: ./.github/installer-try/try.ps1 ${{ matrix.part }}
       - name: Pictures and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-try
+          name: installer-try-${{ matrix.part }}
           path: out
