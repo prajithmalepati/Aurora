@@ -33,6 +33,11 @@ const OTHERS = {
   "Marathi without its own letter": ["मला झोप येत नाही", "खिडकीत दिवा आहे", "तुझा आवाज", "पाऊस पडतो", "रात्र संपली", "गाणे वाजते"],
   Nepali: ["कागजको डुङ्गा खोलामा बग्छ", "झ्यालमा बिरालो सुतेको छ", "भोलि हामी समुद्रसम्म हिँड्छौं", "रेडियो बिस्तारै बज्छ", "निलो छाता", "घडी रोकियो"],
   "Nepali with few small words": ["मेरो डुङ्गा", "तिम्रो आवाज", "पानी पर्‍यो", "रात बित्यो", "निलो छाता", "बिरालो सुत्यो"],
+  "Nepali without small words": ["फूल फुल्यो वनमा", "चरा गाउँदै डाँडामा", "घाम लाग्यो आँगनमा"],
+  "Marathi without small words": ["चंद्र उगवला आकाशात", "फुले उमलली बागेत", "वारा सुटला रानात", "दिवा लागला घरात"],
+  "Marathi and Nepali with words that Hindi has too": ["तू की मी", "के भयो", "का रे", "उंच डाँडा"],
+  "Croatian without its signs": ["Papirni brod ide niz rijeku", "Macka spava na prozoru", "Sutra idemo do mora", "Moja mi je lampa ugasla", "Nema te u mojoj ulici", "Ti si daleko a ja sam tu"],
+  Esperanto: ["La papera boato iras sur la rivero", "La kato dormas en mia domo", "Mi vidas vin en la nokto", "Kaj la stelo brilas al mi", "Ni iros kune al la maro", "La horloĝo ne plu iras"],
   Bengali: ["কাগজের নৌকা নদীতে ভাসে", "জানালায় বিড়াল ঘুমায়", "কাল আমরা সাগরে যাব", "রেডিও আস্তে বাজে", "নীল ছাতা", "ঘড়ি থেমে গেছে"],
   Kannada: ["ಕಾಗದದ ದೋಣಿ ನದಿಯಲ್ಲಿ ಹೋಯಿತು", "ಕಿಟಕಿಯ ಬಳಿ ಬೆಕ್ಕು ಮಲಗಿದೆ", "ನಾಳೆ ಸಮುದ್ರದವರೆಗೆ ನಡೆಯೋಣ", "ರೇಡಿಯೋ ಮೆಲ್ಲಗೆ ಹಾಡುತ್ತಿದೆ", "ನೀಲಿ ಛತ್ರಿ", "ಗಡಿಯಾರ ನಿಂತಿತು"],
   "Hindi in Latin letters": ["kaagaz ki naav nadi mein chali", "khidki par billi so gayi", "kal hum samundar tak chalenge", "radio dheere bajta hai", "neeli chhatri", "ghadi ruk gayi"],
@@ -48,7 +53,7 @@ describe("which language a song is in", () => {
     for (const [from, lines] of [["te", TE], ["ta", TA], ["hi", HI]] as const) expect(lyricsLanguage(lines)).toMatchObject({ language: "indic", from })
     expect(lyricsLanguage(JA).from).toBeUndefined()
   })
-  it("takes Devanagari for Hindi, also where no small word says so", () => {
+  it("takes Devanagari for Hindi where some lines say so and no more say otherwise", () => {
     expect(of(["नीली छतरी", "कागज़ के फूल", "बारिश की रात", "धीरे धीरे", "चलो घर चलें", "एक पुराना गीत"])).toBe("indic")
     expect(of(["स्वच्छ हवा", "मुझे कुछ याद है", "तेरी कलाई", "अच्छा होता", "हवा आई", "तो चलो"])).toBe("indic")
   })

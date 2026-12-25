@@ -24,11 +24,14 @@ const NOT_HINDI = [
 ]
 const HINDI = new Set("है हैं हूँ हूं था थे थी में मैं से और नहीं मेरा मेरे मेरी तेरा तेरे तेरी मुझे तुझे मुझको तुझको हम तुम वो क्या भी रहा रहे रही गया गई गए कोई कुछ".split(" "))
 
+/** A dot under one of these, for sounds of borrowed words: Marathi and Nepali do not write it. */
+const HINDI_DOT = /[कखगजफ]\u093c/u
+
 /** What the words of a line in Devanagari speak for; undefined where they leave it open. */
 function devanagariLanguage(line: string): "hi" | "another" | undefined {
   const words = line.normalize("NFC").match(/[\p{L}\p{M}]+/gu) ?? []
   const other = words.filter((w) => NOT_HINDI.some((sign) => sign.test(w))).length
-  const hindi = words.filter((w) => HINDI.has(w)).length
+  const hindi = words.filter((w) => HINDI.has(w) || HINDI_DOT.test(w)).length
   return other > hindi ? "another" : hindi > other ? "hi" : undefined
 }
 
@@ -42,6 +45,8 @@ const SMALL_WORDS = Object.entries({
   ca: "i amb els el les per però jo meu meva tinc aquest aquesta què que molt quan sense dels del als al més ets nit et em res són vull ara un una la de es és no a hi ha pel si tu en com",
   ro: "și nu în să cu e mai pe din este o un la de ca sunt eu tu mă te se ce când",
   de: "und der die das nicht du ist ein eine mein dein ich wir es den dem auf mit zu im am an",
+  hr: "je i u na se da ne mi ti si su sam za od do kad ali samo moja tvoja moj tvoj što sve bez te me ja nije još sad smo ovo gdje kao",
+  eo: "la mi vi li ni estas kaj en de al ne mia via kun por sed kiel kie tiu kiu ke se jam nun ĝi ŝi",
   tl: "ang ng sa mga ko mo na ay ako ikaw ka at pa hindi kung lang si may pero",
   romaji: "wa ga no ni wo o mo de kimi boku kara nai yo ne to e made",
   en: "the and you to of my is it in we your on for with that be are was this not don't so all but when what just like have i i'm it's me no a at there does by",
@@ -63,7 +68,7 @@ function latinLanguage(line: string): { language?: string; hits: number } {
   return best.hits === 0 && foreign ? { language: "another", hits: 1 } : best
 }
 
-const NEAR_SPANISH = ["pt", "gl", "it", "fr", "ca", "another"]
+const NEAR_SPANISH = ["pt", "gl", "it", "fr", "ca", "hr", "eo", "another"]
 
 /** What language a song is in, if it is one that can be translated for certain, and which of its lines are. */
 export function lyricsLanguage(lines: readonly string[]): { language: TranslatorId | null; from?: IndicLanguage; wanted: boolean[] } {
@@ -108,10 +113,10 @@ export function lyricsLanguage(lines: readonly string[]): { language: Translator
     case "ta":
       return { language: "indic", from: most, wanted }
     case "hi": {
-      // short lines say nothing: a Marathi song has more of them than of those that show it
+      // most short lines say nothing, and a dozen languages are written like this: some have to say that it is Hindi
       const signs = lines.map((line, i) => (wanted[i] ? devanagariLanguage(line) : undefined))
       const others = signs.filter((s) => s === "another").length
-      if (others > 0 && others >= signs.filter((s) => s === "hi").length) return none
+      if (others >= signs.filter((s) => s === "hi").length) return none
       return { language: "indic", from: "hi", wanted: wanted.map((w, i) => w && signs[i] !== "another") }
     }
     default:
