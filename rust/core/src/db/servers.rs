@@ -46,7 +46,7 @@ pub struct Counts {
     pub restored: usize,
 }
 
-/// What removing a server takes with it.
+/// What removing a server takes out of the library.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Footprint {
     pub songs: i64,
@@ -54,6 +54,10 @@ pub struct Footprint {
     pub tags: i64,
     pub playlist_entries: i64,
 }
+
+/// The `songs.source` of songs whose server was removed: what the listener did with them waits here until a server has
+/// them again. No server has the id 0.
+pub const REMOVED: &str = "server:0";
 
 /// The `songs.source` of a server's songs.
 pub fn source_of(id: i64) -> String {
@@ -569,17 +573,14 @@ fn untouched(conn: &Connection, source: &str) -> Result<HashSet<i64>> {
     Ok(ids)
 }
 
-/// A song that is gone takes the address of a new one that is surely the same, and the new row goes: tags, playlists
-/// and plays stay with their song. Where more than one could be meant, nothing is guessed.
-fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<()> {
-    let source = source_of(server_id);
+fn known(conn: &Connection, source: &str) -> Result<Vec<Known>> {
     let [title, artist, album, disc, track] =
         ["title", "artist", "album", "disc_number", "track_number"].map(edits::said);
     let mut stmt = conn.prepare(&format!(
         "SELECT id, external_id, artwork_url, file_size, file_mtime, {title}, {artist}, {album}, \
          CAST({disc} AS INTEGER), CAST({track} AS INTEGER), duration FROM songs WHERE source = ?1"
     ))?;
-    let songs = stmt.query_map([&source], |r| {
+    let songs = stmt.query_map([source], |r| {
         let word = |i: usize| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.map(|w| w.to_lowercase()));
         Ok(Known {
             id: r.get(0)?,
@@ -593,8 +594,14 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
             duration: r.get(10)?,
         })
     })?;
-    let (mut new, mut gone): (Vec<Known>, Vec<Known>) = songs
-        .collect::<rusqlite::Result<Vec<_>>>()?
+    Ok(songs.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A song that is gone takes the address of a new one that is surely the same, and the new row goes: tags, playlists
+/// and plays stay with their song. Where more than one could be meant, nothing is guessed.
+fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<()> {
+    let source = source_of(server_id);
+    let (mut new, mut gone): (Vec<Known>, Vec<Known>) = known(conn, &source)?
         .into_iter()
         .partition(|s| s.address.as_ref().is_some_and(|a| seen.contains(a)));
     if gone.is_empty() {
@@ -635,11 +642,60 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
     Ok(())
 }
 
+/// What the listener did with songs of a removed server goes to the songs of `source` that are surely the same and that
+/// `there` says yes to. Where more than one could be meant, nothing is guessed and it waits on.
+fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) -> Result<()> {
+    let mut left = known(conn, REMOVED)?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    let mut back = known(conn, source)?;
+    back.retain(there);
+    let refused = waiting::refused_songs(conn)?;
+    // plays of both count; what one of the two alone has is moved with the rest
+    let mut add_plays = conn.prepare(
+        "UPDATE aurora_ext SET play_count = aurora_ext.play_count + o.play_count, \
+         last_played_at = NULLIF(MAX(IFNULL(aurora_ext.last_played_at, ''), IFNULL(o.last_played_at, '')), '') \
+         FROM (SELECT * FROM aurora_ext WHERE song_id = ?1) AS o WHERE aurora_ext.song_id = ?2",
+    )?;
+    let moves: Vec<String> = conn
+        .prepare(
+            "SELECT 'UPDATE OR IGNORE ' || m.name || ' SET ' || f.\"from\" || ' = ?2 WHERE ' || f.\"from\" || ' = ?1' \
+             FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut moves = moves.iter().map(|sql| conn.prepare(sql)).collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut remove = conn.prepare("DELETE FROM songs WHERE id = ?1")?;
+    for key in [same_file, same_name, same_song] {
+        let mut done = HashSet::new();
+        let found = by_key(&back, key);
+        for (key, old) in by_key(&left, key) {
+            let (Some(old), Some(Some(new))) = (old, found.get(&key)) else { continue };
+            // first: new words forget the lyrics looked up by the old ones
+            edits::add_missing(conn, old.id, new.id)?;
+            add_plays.execute([old.id, new.id])?;
+            for one in &mut moves {
+                one.execute([old.id, new.id])?;
+            }
+            if refused.contains(&old.id) {
+                waiting::carry_refused(conn, old.id, new.id)?;
+            }
+            remove.execute([old.id])?;
+            done.extend([old.id, new.id]);
+        }
+        left.retain(|s| !done.contains(&s.id));
+        back.retain(|s| !done.contains(&s.id));
+    }
+    Ok(())
+}
+
 /// Mark the songs not in `seen`, or none when they are too many; those that only
 /// moved are not among them. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>, gone: Gone) -> Result<Marked> {
     let tx = write_tx(conn)?;
     follow_moved(&tx, server_id, seen)?;
+    come_back(&tx, &source_of(server_id), |s| s.address.as_ref().is_some_and(|a| seen.contains(a)))?;
     let (missing, present) = {
         let mut stmt = tx.prepare(
             "SELECT id, external_id FROM songs WHERE source = ?1 AND missing_since IS NULL",
@@ -723,11 +779,31 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Remove the server and its songs; tags go with them. In playlists each song leaves a waiting row at its place.
+/// Remove the server and its songs. In playlists each song leaves a waiting row at its place. A song the listener did
+/// something with stays as a row of [`REMOVED`], for [`come_back`].
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
     let tx = write_tx(conn)?;
+    let source = source_of(id);
+    // what waits from an earlier time goes along: two rows of one song would never be told apart again
+    come_back(&tx, &source, |_| true)?;
     leave_waiting(&tx, id)?;
-    tx.execute("DELETE FROM songs WHERE source = ?1", [source_of(id)])?;
+    tx.execute("DELETE FROM playlist_songs WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)", [&source])?;
+    {
+        let mut remove = tx.prepare("DELETE FROM songs WHERE id = ?1")?;
+        for song in untouched(&tx, &source)? {
+            remove.execute([song])?;
+        }
+    }
+    // a file of cloud storage is known again by its name too, which only its path has
+    tx.execute(
+        "UPDATE songs SET source = ?2, external_id = IIF(file_mtime IS NULL, NULL, external_id), artwork_url = NULL, \
+         missing_since = COALESCE(missing_since, ?3) WHERE source = ?1",
+        params![source, REMOVED, chrono_now()],
+    )?;
+    for table in ["kept_songs", "kept_files"] {
+        let sql = format!("DELETE FROM {table} WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)");
+        tx.execute(&sql, [REMOVED])?;
+    }
     let removed = tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(removed > 0)

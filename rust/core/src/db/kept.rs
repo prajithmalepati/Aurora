@@ -57,7 +57,7 @@ pub type AlbumKey = (String, String);
 
 const FACTS: &str = "s.id, s.source, s.external_id, s.file_size, s.file_mtime, s.file_format, s.bitrate, \
      s.missing_since IS NOT NULL";
-const SERVED: &str = "s.source LIKE 'server:%' AND s.external_id IS NOT NULL";
+const SERVED: &str = "s.source LIKE 'server:%' AND s.source <> 'server:0' AND s.external_id IS NOT NULL";
 
 fn song(r: &Row) -> rusqlite::Result<Option<Song>> {
     let source: String = r.get(1)?;

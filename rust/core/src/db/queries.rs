@@ -446,11 +446,12 @@ pub fn create_tag(conn: &Connection, name: &str) -> Result<(i64, String)> {
     }
 }
 
-/// List all tags with song_count, ordered by name ASC.
+/// List all tags with song_count, ordered by name ASC. Songs of a removed server are not counted.
 pub fn list_tags(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.name, COUNT(st.tag_id) AS song_count, t.created_at \
          FROM tags t LEFT JOIN song_tags st ON t.id = st.tag_id \
+         AND st.song_id NOT IN (SELECT id FROM songs WHERE source = 'server:0') \
          GROUP BY t.id ORDER BY t.name ASC",
     )?;
     let rows = stmt.query_map([], |row| {

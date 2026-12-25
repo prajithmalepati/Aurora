@@ -68,7 +68,7 @@ pub async fn health(
     }
     let conn = state.conn.lock().await;
     let song_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM songs WHERE source <> 'server:0'", [], |r| r.get(0))
         .unwrap_or(0);
     let tag_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))

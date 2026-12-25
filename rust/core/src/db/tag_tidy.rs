@@ -27,10 +27,10 @@ pub struct RemovedTag {
 
 /// All tags by name.
 pub fn tidy_list(conn: &Connection) -> Result<Vec<TidyTag>> {
-    // songs of a tag, and those of them whose genre says the same
-    let mut counts: HashMap<i64, (i64, i64)> = HashMap::new();
+    // songs of a tag, those of them whose genre says the same, and those of a removed server, which are not shown
+    let mut counts: HashMap<i64, (i64, i64, i64)> = HashMap::new();
     let mut links = conn.prepare(
-        "SELECT st.tag_id, t.name, s.genre FROM song_tags st \
+        "SELECT st.tag_id, t.name, s.genre, s.source = 'server:0' FROM song_tags st \
          JOIN tags t ON t.id = st.tag_id JOIN songs s ON s.id = st.song_id",
     )?;
     let mut rows = links.query([])?;
@@ -41,13 +41,15 @@ pub fn tidy_list(conn: &Connection) -> Result<Vec<TidyTag>> {
         entry.0 += 1;
         // the same normalisation as tag creation
         entry.1 += i64::from(genre.is_some_and(|g| g.to_lowercase().trim() == name));
+        entry.2 += row.get::<_, i64>(3)?;
     }
     let mut stmt = conn.prepare("SELECT id, name FROM tags ORDER BY name, id")?;
     let tags = stmt
         .query_map([], |r| {
             let id: i64 = r.get(0)?;
-            let (song_count, same) = counts.get(&id).copied().unwrap_or_default();
-            Ok(TidyTag { id, name: r.get(1)?, song_count, repeats_genre: song_count > 0 && same == song_count })
+            let (all, same, removed) = counts.get(&id).copied().unwrap_or_default();
+            let song_count = all - removed;
+            Ok(TidyTag { id, name: r.get(1)?, song_count, repeats_genre: song_count > 0 && same == all })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(tags)
