@@ -73,6 +73,21 @@ describe("CompositeEngine routing", () => {
     expect(webs).toHaveLength(0)
   })
 
+  it("streams a kept song whose copy is gone, without an error", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const engine = make()
+    const failed = vi.fn()
+    engine.on("loaderror", failed)
+    const kept = { url: "http://sidecar/api/songs/5/remote-stream", songId: "5", local: true }
+    engine.load(kept)
+    engine.play()
+    natives[0].fire("loaderror", { code: 3, name: "native file error", message: "", reason: "file" })
+    expect(webs[0].load).toHaveBeenCalledWith(kept)
+    expect(webs[0].play).toHaveBeenCalled()
+    expect(natives[0].unload).toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
+  })
+
   it("uses web when the setting is web", () => {
     useSettingsStore.setState({ audioEngine: "web" })
     make().load(local)

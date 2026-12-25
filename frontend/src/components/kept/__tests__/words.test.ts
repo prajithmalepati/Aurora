@@ -4,7 +4,7 @@ import { keptWords, limitOf, listWords, sizeWords } from "../words"
 
 const GB = 1024 ** 3
 const list = { id: 1, playlist_id: 1, album: null, album_artist: "", songs: 24, kept: 12 }
-const status = (more: Partial<KeptStatus>): KeptStatus => ({ lists: [list], bytes: 3.2 * GB, limit: 10 * GB, left: 0, stopped: null, ...more })
+const status = (more: Partial<KeptStatus>): KeptStatus => ({ lists: [list], here: [], bytes: 3.2 * GB, limit: 10 * GB, left: 0, stopped: null, ...more })
 
 describe("the words about kept songs", () => {
   it("say sizes as people do", () => {

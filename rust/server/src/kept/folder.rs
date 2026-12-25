@@ -1,7 +1,7 @@
 //! The folder of the copies, `kept/` in the data folder. Nothing in this module or outside it removes a file there but
 //! [`Folder::remove`].
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,11 @@ fn is_ours(name: &str) -> bool {
             is_id(id) && random.len() == 16 && random.bytes().all(hex) && ENDINGS.contains(&ending)
         }
     }
+}
+
+/// Whether the name is that of a whole copy.
+pub fn is_copy(name: &str) -> bool {
+    is_ours(name) && name.matches('-').count() == 2
 }
 
 pub fn part_of(song_id: i64) -> String {
@@ -72,7 +77,8 @@ impl Folder {
     /// Removes one file. The only place that does, and it refuses
     /// - every name that is not of Aurora's own pattern, so also every path that leads out of the folder;
     /// - everything when the folder itself is a link;
-    /// - a link, a folder or anything else that is not a plain file.
+    /// - a link, a folder or anything else that is not a plain file;
+    /// - a copy that the own engine has loaded (`WouldBlock`): the shell holds a shared lock on it for as long.
     ///
     /// A file that is not there counts as removed.
     pub fn remove(&self, name: &str) -> Result<()> {
@@ -84,7 +90,14 @@ impl Folder {
         }
         let path = self.0.join(name);
         match fs::symlink_metadata(&path) {
-            Ok(m) if m.is_file() => fs::remove_file(&path),
+            Ok(m) if m.is_file() => {
+                // held until the file is gone, so that the shell cannot take it in between
+                let file = File::open(&path).ok();
+                if let Some(Err(TryLockError::WouldBlock)) = file.as_ref().map(File::try_lock) {
+                    return Err(ErrorKind::WouldBlock.into());
+                }
+                fs::remove_file(&path)
+            }
             Ok(_) => Err(refused("not a plain file")),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
@@ -101,6 +114,11 @@ impl Folder {
             names.extend(entry?.file_name().into_string().ok().filter(|name| is_ours(name)));
         }
         Ok(names)
+    }
+
+    /// Of these, the copies that are not in `named`: they are to go.
+    pub fn leaving(&self, named: &[String]) -> Result<Vec<String>> {
+        Ok(self.names()?.into_iter().filter(|name| is_copy(name) && !named.contains(name)).collect())
     }
 
     /// The bytes of all copies and parts that lie there, but for the files named in `but`.
@@ -203,6 +221,23 @@ mod tests {
         }
         fs::remove_dir(data.path().join("kept")).unwrap();
         folder.remove(COPY).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_is_held_stays_until_it_is_let_go() {
+        let (data, folder) = folder();
+        let path = data.path().join("kept").join(COPY);
+        fs::write(&path, "x").unwrap();
+        let (one, two) = (File::open(&path).unwrap(), File::open(&path).unwrap());
+        one.try_lock_shared().unwrap();
+        two.try_lock_shared().unwrap();
+        for held in [one, two] {
+            assert_eq!(folder.remove(COPY).unwrap_err().kind(), ErrorKind::WouldBlock);
+            assert_eq!(fs::read(&path).unwrap(), b"x", "and can be read");
+            drop(held);
+        }
+        folder.remove(COPY).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

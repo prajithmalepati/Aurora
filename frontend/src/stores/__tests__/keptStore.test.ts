@@ -12,7 +12,7 @@ import { useServerStore } from "@/stores/serverStore"
 import type { Server } from "@/types"
 
 const list = { id: 4, playlist_id: 1, album: null, album_artist: "", songs: 3, kept: 1 }
-const status: KeptStatus = { lists: [list], bytes: 0, limit: null, left: 2, stopped: null }
+const status: KeptStatus = { lists: [list], here: [], bytes: 0, limit: null, left: 2, stopped: null }
 const offer = {
   playlists: [1, 2],
   albums: [

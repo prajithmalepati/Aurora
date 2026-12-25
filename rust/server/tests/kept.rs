@@ -318,6 +318,78 @@ async fn a_kept_playlist_is_copied_and_plays_from_the_copy() {
 }
 
 #[tokio::test]
+async fn the_shell_is_told_the_name_of_a_whole_copy_only() {
+    let k = cloud(2).await;
+    let name_of = async |song: i64| {
+        let answer = get(&k.app, &format!("/api/kept/songs/{song}")).await;
+        (answer.status == StatusCode::OK).then(|| answer.json()["data"].clone())
+    };
+    std::fs::create_dir(k.folder()).unwrap();
+    std::fs::write(k.folder().join("song-1.part"), "half").unwrap();
+    assert_eq!(name_of(1).await, None, "half a file is no copy");
+    k.sql("DELETE FROM playlist_songs WHERE song_id = 2").await;
+    let running = k.keep().await;
+    let done = k.until_kept(1).await;
+    assert_eq!(done["here"], json!([1]));
+    assert_eq!(name_of(1).await, Some(json!({"name": k.names()[0]})), "the name and nothing else");
+    assert_eq!((name_of(2).await, name_of(77).await), (None, None));
+    running.abort();
+    let _ = running.await;
+
+    k.sql("UPDATE songs SET file_mtime = 5").await;
+    assert_eq!((name_of(1).await, &k.status().await["here"]), (None, &json!([])), "the server has another one");
+    kept::start(k.state.clone());
+    k.until_kept(1).await;
+    std::fs::remove_file(k.folder().join(&k.names()[0])).unwrap();
+    assert_eq!(name_of(1).await, None, "and none that is gone");
+}
+
+/// The own engine has the file open and opens it again to seek, so it stays while the numbers say it is gone.
+#[tokio::test]
+async fn a_copy_the_engine_has_loaded_goes_once_it_is_let_go() {
+    let k = cloud(2).await;
+    k.keep().await;
+    let id = k.until_kept(2).await["lists"][0]["id"].clone();
+    let name = k.names().into_iter().find(|n| n.starts_with("song-1-")).unwrap();
+    let held = std::fs::File::open(k.folder().join(&name)).unwrap();
+    held.try_lock_shared().unwrap();
+
+    let stopped = k.ask("DELETE", &format!("/api/kept/{id}"), json!({})).await.json()["data"].clone();
+    let numbers = |s: &Value| (s["lists"].clone(), s["here"].clone(), s["bytes"].clone());
+    assert_eq!(numbers(&stopped), (json!([]), json!([]), json!(0)), "at once");
+    k.until_there("only the one that plays", |names| *names == [name.clone()]).await;
+    kept::wake(&k.state, false);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(k.only() == sound(1, LEN), "it stays whole");
+    assert_eq!(numbers(&k.status().await), (json!([]), json!([]), json!(0)));
+    assert_eq!(get(&k.app, "/api/kept/songs/1").await.status, StatusCode::NOT_FOUND);
+
+    drop(held);
+    kept::wake(&k.state, false);
+    k.until_there("nothing", <[String]>::is_empty).await;
+}
+
+#[tokio::test]
+async fn a_newer_copy_comes_beside_one_that_plays() {
+    let k = cloud(1).await;
+    k.keep().await;
+    k.until_kept(1).await;
+    let old = k.names().remove(0);
+    let held = std::fs::File::open(k.folder().join(&old)).unwrap();
+    held.try_lock_shared().unwrap();
+    k.server.set(|d| *d.files.get_mut("1.flac").unwrap() = (sound(2, LEN), "\"v2\"".into()));
+    k.sql("UPDATE songs SET file_mtime = 5").await;
+    kept::wake(&k.state, false);
+    let now = k.until_kept(1).await;
+    assert_eq!(now["bytes"], json!(LEN), "the old one no longer counts");
+    assert!(k.names().len() == 2 && k.names().contains(&old));
+    drop(held);
+    kept::wake(&k.state, false);
+    k.until_there("only the new one", |names| names.len() == 1 && names[0] != old).await;
+    assert!(k.only() == sound(2, LEN));
+}
+
+#[tokio::test]
 async fn a_music_server_s_album_is_kept_and_a_429_is_waited_for() {
     let k = library("subsonic").await;
     k.server.set(|d| {
