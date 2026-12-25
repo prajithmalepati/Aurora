@@ -54,8 +54,8 @@ export function useLyrics(): Setting[] {
     },
     {
       id: "lyrics-translation", group: "connections", section: "Lyrics", name: "Show translation",
-      line: "Under each line, what it says in English, for songs in Japanese, Korean, Chinese, Russian and Spanish. Made on this computer; it can be wrong.",
-      words: "lyrics words translate english japanese korean chinese russian spanish language",
+      line: "Under each line, what it says in English, for songs in Japanese, Korean, Chinese, Russian, Spanish, Telugu, Hindi and Tamil. Made on this computer; it can be wrong.",
+      words: "lyrics words translate english japanese korean chinese russian spanish telugu hindi tamil language",
       control: <Switch label="Show translation" on={english} onChange={setEnglish} />,
       press: () => setEnglish(!english),
       below: here.length > 0 && <TranslatorLanguages languages={here} />,

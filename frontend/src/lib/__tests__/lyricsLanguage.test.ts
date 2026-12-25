@@ -7,6 +7,9 @@ const HANS = ["纸船顺着小河走", "窗外的猫睡着了", "明天我们走
 const HANT = ["紙船順著小河走", "窗外的貓睡著了", "明天我們走到海邊", "收音機的聲音變小", "一把藍色的傘", "山上有風"]
 const RU = ["Бумажный кораблик плывёт по реке", "За окном уснула кошка", "Завтра мы пойдём к морю", "Радио играет тихо", "Синий зонт у двери", "Часы стоят"]
 const ES = ["El barco de papel baja por el río", "Un gato duerme en la ventana", "Mañana vamos hasta el mar", "La radio suena muy bajito", "Hay un paraguas azul en la puerta", "Y el reloj no quiere andar"]
+const HI = ["कागज़ की नाव नदी में चली", "खिड़की पर बिल्ली सो गई", "कल हम समुद्र तक चलेंगे", "रेडियो धीरे बजता है", "नीली छतरी", "घड़ी रुक गई"]
+const TE = ["కాగితం పడవ నదిలో వెళ్ళింది", "కిటికీ దగ్గర పిల్లి నిద్రపోయింది", "రేపు సముద్రం దాకా నడుద్దాం", "రేడియో మెల్లగా మోగుతోంది", "నీలి గొడుగు", "గడియారం ఆగిపోయింది"]
+const TA = ["காகிதப் படகு ஆற்றில் போகிறது", "ஜன்னல் அருகே பூனை தூங்குகிறது", "நாளை கடல் வரை நடப்போம்", "வானொலி மெதுவாகப் பாடுகிறது", "நீலக் குடை", "கடிகாரம் நின்றது"]
 const EN = ["A paper boat goes down the river", "The cat is asleep by the window", "Tomorrow we walk to the sea", "And the radio plays so low", "There is a blue umbrella at my door", "The clock does not want to go"]
 const LA = ["Oh oh oh", "La la la", "Na na na na"]
 
@@ -26,8 +29,13 @@ const OTHERS = {
   Serbian: ["Чамац од папира плови реком", "Мачка спава крај прозора", "Сутра идемо до мора", "Радио свира тихо", "Плави кишобран", "Сат неће да иде"],
   Bulgarian: ["Хартиена лодка плава по реката", "Котката спи до прозореца", "Утре ще вървим до морето", "Радиото свири тихо", "Син чадър до вратата", "Часовникът спря"],
   "Bulgarian without its hard sign": ["Хартиена лодка плава", "Котката спи до прозореца", "Утре ще отидем до морето", "Радиото свири тихо"],
-  Hindi: ["कागज़ की नाव नदी में चली", "खिड़की पर बिल्ली सो गई", "कल हम समुद्र तक चलेंगे", "रेडियो धीरे बजता है", "नीली छतरी", "घड़ी रुक गई"],
-  Telugu: ["కాగితం పడవ నదిలో వెళ్ళింది", "కిటికీ దగ్గర పిల్లి నిద్రపోయింది"],
+  Marathi: ["कागदाची होडी नदीत चालली आहे", "खिडकीजवळ मांजर झोपली आहे", "उद्या आपण समुद्रापर्यंत चालू", "रेडिओ हळू वाजतो", "निळी छत्री", "घड्याळ थांबले"],
+  "Marathi without its own letter": ["मला झोप येत नाही", "खिडकीत दिवा आहे", "तुझा आवाज", "पाऊस पडतो", "रात्र संपली", "गाणे वाजते"],
+  Nepali: ["कागजको डुङ्गा खोलामा बग्छ", "झ्यालमा बिरालो सुतेको छ", "भोलि हामी समुद्रसम्म हिँड्छौं", "रेडियो बिस्तारै बज्छ", "निलो छाता", "घडी रोकियो"],
+  "Nepali with few small words": ["मेरो डुङ्गा", "तिम्रो आवाज", "पानी पर्‍यो", "रात बित्यो", "निलो छाता", "बिरालो सुत्यो"],
+  Bengali: ["কাগজের নৌকা নদীতে ভাসে", "জানালায় বিড়াল ঘুমায়", "কাল আমরা সাগরে যাব", "রেডিও আস্তে বাজে", "নীল ছাতা", "ঘড়ি থেমে গেছে"],
+  Kannada: ["ಕಾಗದದ ದೋಣಿ ನದಿಯಲ್ಲಿ ಹೋಯಿತು", "ಕಿಟಕಿಯ ಬಳಿ ಬೆಕ್ಕು ಮಲಗಿದೆ", "ನಾಳೆ ಸಮುದ್ರದವರೆಗೆ ನಡೆಯೋಣ", "ರೇಡಿಯೋ ಮೆಲ್ಲಗೆ ಹಾಡುತ್ತಿದೆ", "ನೀಲಿ ಛತ್ರಿ", "ಗಡಿಯಾರ ನಿಂತಿತು"],
+  "Hindi in Latin letters": ["kaagaz ki naav nadi mein chali", "khidki par billi so gayi", "kal hum samundar tak chalenge", "radio dheere bajta hai", "neeli chhatri", "ghadi ruk gayi"],
 }
 
 const of = (lines: string[]) => lyricsLanguage(lines).language
@@ -35,6 +43,20 @@ const of = (lines: string[]) => lyricsLanguage(lines).language
 describe("which language a song is in", () => {
   it("tells the ones that can be translated", () => {
     expect([JA, KO, HANS, HANT, RU, ES].map(of)).toEqual(["ja", "ko", "zh-Hans", "zh-Hant", "ru", "es"])
+  })
+  it("tells the Indian ones, which one model reads, and which of them it is", () => {
+    for (const [from, lines] of [["te", TE], ["ta", TA], ["hi", HI]] as const) expect(lyricsLanguage(lines)).toMatchObject({ language: "indic", from })
+    expect(lyricsLanguage(JA).from).toBeUndefined()
+  })
+  it("takes Devanagari for Hindi, also where no small word says so", () => {
+    expect(of(["नीली छतरी", "कागज़ के फूल", "बारिश की रात", "धीरे धीरे", "चलो घर चलें", "एक पुराना गीत"])).toBe("indic")
+    expect(of(["स्वच्छ हवा", "मुझे कुछ याद है", "तेरी कलाई", "अच्छा होता", "हवा आई", "तो चलो"])).toBe("indic")
+  })
+  it("goes by the most lines where Hindi and Marathi are both sung", () => {
+    const [marathi] = Object.values(OTHERS).filter((l) => l[0].startsWith("कागदाची"))
+    expect(of([...HI, ...marathi.slice(0, 1)])).toBe("indic")
+    expect(lyricsLanguage([...HI, marathi[0]]).wanted.at(-1)).toBe(false)
+    expect(of([...marathi, HI[0]])).toBeNull()
   })
   it("tells plain Spanish without accents or signs", () => {
     expect(of(["Te vas y no vuelves", "Me quedo con la lluvia", "Solo una luz en la calle", "No me digas que es tarde", "Vuelve a casa", "Baila, baila"])).toBe("es")
@@ -76,6 +98,7 @@ describe("which lines are to be translated", () => {
   })
   it("a line with both is one of them", () => {
     expect(lyricsLanguage([...KO, "안녕 baby"]).wanted.at(-1)).toBe(true)
+    expect(lyricsLanguage([...TE, "పడవ baby", "Come on baby", "la la la"]).wanted.slice(-3)).toEqual([true, false, false])
   })
   it("in a Spanish song, all but the English ones", () => {
     expect(lyricsLanguage([...ES, "Corazón", EN[1], ""]).wanted).toEqual([true, true, true, true, true, true, true, false, false])

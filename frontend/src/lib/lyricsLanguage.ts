@@ -1,7 +1,8 @@
 import { hasKana, hasWords, langOf } from "@/lib/lyrics"
+import type { IndicLanguage } from "@/lib/translate/indic"
 
-/** The languages the words can be translated from. */
-export type TranslatorId = "ja" | "ko" | "ru" | "es" | "zh-Hans" | "zh-Hant"
+/** The languages the words can be translated from. `indic`: Telugu, Hindi and Tamil, which one model reads. */
+export type TranslatorId = "ja" | "ko" | "ru" | "es" | "zh-Hans" | "zh-Hant" | "indic"
 
 /** Common characters that only the simplified or only the traditional script has. */
 const SIMPLIFIED = new Set("爱们个这来时为说对会过还没从让给谁问话语听声见觉梦飞风云阳阴泪伤记忆难离开关门间闭闪闷闲静远边连运进选迟违转轻辆车辈红绿蓝纯纸线细终结绝经绕继续缘编缠缝纷纪约级纵练组织绍绵网罗万与东丝丢两严丧丰临丽举义乌乐乔习乡书买乱争亏亚产亲亿仅仪价众优伞伟传伦伪体佣侠侣侧俩债倾偿储儿兑党兰兴养兽内冈册写军农冲决况冻净凉减凑凤凭凯击刘则刚创删别剑剧劝办务动励劲劳势匀华协单卖卢卫厂厅历厉压厌厕厨县双发变叙叶号叹吓吗吨启吴呐呕员呜咏响哑唤啸喷嘱团园围国图圆圣场坏块坚坛坝坟坠垄垒垫尘墙壮壶处备复够头夹夺奋奖妆妇妈娇娱婴婶孙学宁宝实宠审宪宫宽宾寝寻导寿将尔尝尽层屉届属岁岂岗岛岭峡币帅师帐帘带帮库应庙废广庆张弥弯弹强归录彻径忧怀态怜总恋恳恶恼悦悬惊惧惨惯愤愿懒戏战户扑执扩扫扬扰抚抛抢护报担拟拥择挂挡挣挤挥捞损换据掷摄摆摇撑敌数斗断无旧旷显晒晓晕暂术机杀杂权条杨极构枪柜标栋栏树样桥检楼欢欧残毁毕毙气汇汉汤沟泽洁洒浅测济浏浑浓涂涛润涨渐渔温湾湿满滚滞滥滨滩灭灯灵灾炉点炼烁烂烛烟烦烧热焕爷牵犹狈独狭狮狱猎猫献玛环现珑琐电画畅疗疯痒皱盏盐监盖盗盘睁矫矿码砖确碍礼祸种积称稳穷窃窍窜窝竖竞笔笼筑签简篮类粮纠纤绪绽缓罚职联聪肃肠肤肿胀胁胆胜脉脏脑脚脱脸腾舰艰艳艺节芦苍苏苹范茎荐荡荣药莲获萝营萧蒋虏虑虚虫虽蚀蚁蛮蜡补装袭裤观规视览觅订认讨训议讯讲许论设访证评识诉词译试诗诚详误诱请诸读课调谅谈谊谋谎谜谢谱贝负贡财责贤败货质贩贪贫购贯贱贴贵费贺贼资赌赏赐赔赖赚赛赞赠赢赶趋跃踪躯轨轮软载较输辞达迁迈迹适递逻遗邓邮邻郑酱释针钉钓钟钢钥钩钱钻铁铃铜银铺链销锁锅锈错锦键镇镜长闯闹闻阁队阶际陆陈险随隐雾韩页顶顺须顽顾顿预领颇频颗题颜额颤飘饭饮饰饱饼馆马驰驱驶驻驾骂骄骑骗骚鱼鲜鸟鸡鸣鸭鸽鹅鹰麦黄龄龙龟")
@@ -11,6 +12,25 @@ const TRADITIONAL = new Set("妳麼裡裏後於隻鬆愛們個這來時為說對
 const NOT_RUSSIAN = /(?![а-яё])\p{sc=Cyrillic}|ъ(?![еёюя])/iu
 /** Russian cannot do without these for long; Bulgarian has none of them. */
 const RUSSIAN = /[ыэё]|ь(?!о)/i
+
+/** Words and endings that Marathi or Nepali has and Hindi does not, and small words that only Hindi has. */
+const NOT_HINDI = [
+  /ळ|च्या/u,
+  /[^च]्छ(ु|न्|ौ|ौं)?$/u,
+  new RegExp(`^(${[
+    "आहे आहेस आहेत आहोत आणि नाही मला तुला मी माझा माझी माझे माझ्या तुझा तुझ्या आम्ही तुम्ही आपण काय कसा कशी कसे नको कुठे कधी असा असे झाला झाली झाले गेला गेली गेले",
+    "छ छन् छु छौ छौं छैन छैनन् थियो थिए मेरो तेरो तिम्रो हाम्रो मलाई तिमी तिमीलाई म यो त्यो पनि भने अनि किन कसरी हामी उनी र",
+  ].join(" ").replaceAll(" ", "|")})$`, "u"),
+]
+const HINDI = new Set("है हैं हूँ हूं था थे थी में मैं से और नहीं मेरा मेरे मेरी तेरा तेरे तेरी मुझे तुझे मुझको तुझको हम तुम वो क्या भी रहा रहे रही गया गई गए कोई कुछ".split(" "))
+
+/** What the words of a line in Devanagari speak for; undefined where they leave it open. */
+function devanagariLanguage(line: string): "hi" | "another" | undefined {
+  const words = line.normalize("NFC").match(/[\p{L}\p{M}]+/gu) ?? []
+  const other = words.filter((w) => NOT_HINDI.some((sign) => sign.test(w))).length
+  const hindi = words.filter((w) => HINDI.has(w)).length
+  return other > hindi ? "another" : hindi > other ? "hi" : undefined
+}
 
 /** Small words by which languages in Latin letters are told apart. One that several of them have stands in each. */
 const SMALL_WORDS = Object.entries({
@@ -46,7 +66,7 @@ function latinLanguage(line: string): { language?: string; hits: number } {
 const NEAR_SPANISH = ["pt", "gl", "it", "fr", "ca", "another"]
 
 /** What language a song is in, if it is one that can be translated for certain, and which of its lines are. */
-export function lyricsLanguage(lines: readonly string[]): { language: TranslatorId | null; wanted: boolean[] } {
+export function lyricsLanguage(lines: readonly string[]): { language: TranslatorId | null; from?: IndicLanguage; wanted: boolean[] } {
   const none = { language: null, wanted: lines.map(() => false) }
   let spanishHits = 0
   const told = lines.map((line) => {
@@ -83,6 +103,16 @@ export function lyricsLanguage(lines: readonly string[]): { language: Translator
       const near = NEAR_SPANISH.reduce((n, l) => n + count(l), 0)
       if (spanishHits < 4 || near * 3 > first[1]) return none
       return { language: "es", wanted: lines.map((line, i) => hasWords(line) && told[i] !== "en" && !langOf(line, false)) }
+    }
+    case "te":
+    case "ta":
+      return { language: "indic", from: most, wanted }
+    case "hi": {
+      // short lines say nothing: a Marathi song has more of them than of those that show it
+      const signs = lines.map((line, i) => (wanted[i] ? devanagariLanguage(line) : undefined))
+      const others = signs.filter((s) => s === "another").length
+      if (others > 0 && others >= signs.filter((s) => s === "hi").length) return none
+      return { language: "indic", from: "hi", wanted: wanted.map((w, i) => w && signs[i] !== "another") }
     }
     default:
       return none

@@ -24,7 +24,7 @@ export function useEnglish(lyrics: Lyrics | null, open: boolean): SongEnglish {
     () => (lyrics?.synced?.length ? lyrics.synced.map((l) => l.line) : lyrics?.plain?.split("\n") ?? NO_LINES),
     [lyrics],
   )
-  const { language, wanted } = useMemo(() => lyricsLanguage(lines), [lines])
+  const { language, from, wanted } = useMemo(() => lyricsLanguage(lines), [lines])
   const key = useMemo(() => (language ? songKey(language, lines) : ""), [language, lines])
   const file = useTranslatorLanguage(language)
   const on = useSettingsStore((s) => s.showTranslation) && file?.state === "ready"
@@ -38,8 +38,8 @@ export function useEnglish(lyrics: Lyrics | null, open: boolean): SongEnglish {
   }, [missing])
 
   useEffect(() => {
-    if (open && on && language) return useTranslationStore.getState().translate(language, lines, wanted)
-  }, [open, on, language, lines, wanted, turn])
+    if (open && on && language) return useTranslationStore.getState().translate(language, lines, wanted, from)
+  }, [open, on, language, from, lines, wanted, turn])
 
   return {
     file,

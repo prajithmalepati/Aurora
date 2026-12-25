@@ -19,6 +19,7 @@ type Answer = { data: { languages: TranslatorLanguage[]; engine_ready: boolean }
 
 export const LANGUAGE_NAMES: Record<TranslatorId, string> = {
   ja: "Japanese", ko: "Korean", ru: "Russian", es: "Spanish", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese",
+  indic: "Telugu, Hindi and Tamil",
 }
 
 /** The number and its unit stay on one line. */

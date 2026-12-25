@@ -81,7 +81,7 @@ self.onmessage = async ({ data }: MessageEvent<Order>) => {
     if (data.do === "load") {
       await load(data)
       answer({ text: "" })
-    } else answer({ text: translate!(data.text) })
+    } else if (data.do === "translate") answer({ text: translate!(data.text) })
   } catch (e) {
     answer({ wrong: String(e) })
   }

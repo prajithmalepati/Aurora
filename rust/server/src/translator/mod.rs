@@ -167,14 +167,14 @@ impl Translator {
         let languages = self.table.languages.iter().map(|language| {
             let (state, done, reason) = if let Some(done) = loading.get(language.id) {
                 (State::Loading, *done, None)
-            } else if engine_ready && all_here(&folder, language) {
+            } else if (engine_ready || !language.needs_engine) && all_here(&folder, language) {
                 (State::Ready, 1.0, None)
             } else if let Some(reason) = failed.get(language.id) {
                 (State::Failed, 0.0, Some(*reason))
             } else {
                 (State::Absent, 0.0, None)
             };
-            let files = || language.files.iter().chain(missing);
+            let files = || language.files.iter().chain(missing.filter(|_| language.needs_engine));
             let (download, size) = (files().map(|f| f.download).sum(), files().map(|f| f.size).sum());
             Shown { id: language.id, download, size, state, done, reason }
         });
@@ -190,7 +190,9 @@ impl Translator {
     pub fn file(&self, data: &Path, id: &str, kind: &str) -> Option<PathBuf> {
         let language = self.language(id)?;
         let file = language.files.iter().find(|f| f.kind == kind)?;
-        self.engine(data)?;
+        if language.needs_engine {
+            self.engine(data)?;
+        }
         let folder = self.folder(data);
         all_here(&folder, language).then(|| folder.find(file.name()))?.map(|(path, _)| path)
     }
@@ -203,7 +205,7 @@ pub async fn start(addons: &Arc<AddonState>, data: &Path, language: &'static Lan
     let mut live = translator.live();
     let folder = translator.folder(data);
     let engine = &translator.table.engine;
-    let engine = (!is_here(&folder, engine)).then_some(engine);
+    let engine = (language.needs_engine && !is_here(&folder, engine)).then_some(engine);
     if live.jobs.contains_key(language.id) || (engine.is_none() && all_here(&folder, language)) {
         return;
     }
@@ -224,7 +226,8 @@ pub async fn start(addons: &Arc<AddonState>, data: &Path, language: &'static Lan
     live.jobs.insert(language.id, Job { stop, came, total, task });
 }
 
-/// Stops a language that loads and removes its files, and the engine when no other language is here or on its way.
+/// Stops a language that loads and removes its files, and the engine when no other language that needs it is here or on
+/// its way.
 /// To be run to its end.
 pub async fn remove(addons: &AddonState, data: &Path, language: &'static Language) -> io::Result<()> {
     let translator = &addons.translator;
@@ -238,10 +241,10 @@ pub async fn remove(addons: &AddonState, data: &Path, language: &'static Languag
     let on_its_way = {
         let mut live = translator.live();
         live.failed.remove(language.id);
-        !live.jobs.is_empty()
+        live.jobs.keys().any(|id| translator.language(id).is_some_and(|l| l.needs_engine))
     };
     // looked at after the jobs: one that has just ended is here
-    let mut others = translator.table.languages.iter().filter(|l| l.id != language.id);
+    let mut others = translator.table.languages.iter().filter(|l| l.needs_engine && l.id != language.id);
     let engine = (!on_its_way && !others.any(|l| all_here(&folder, l))).then_some(&translator.table.engine);
     let files = language.files.iter().chain(engine);
     files.map(|f| folder.remove(&f.part()).and(folder.remove(f.name()))).fold(Ok(()), io::Result::and)

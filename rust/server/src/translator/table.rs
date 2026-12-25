@@ -1,4 +1,5 @@
-//! What there is to download: Mozilla's translation engine and its models, packed one by one with gzip.
+//! What there is to download, packed one by one with gzip: Mozilla's translation engine and its models, and a model for
+//! Indian languages that brings an engine of its own.
 
 /// Where the files of [`TABLE`] lie: a prerelease of Aurora's own, never the latest one.
 pub const ADDRESS: &str = "https://github.com/prajithmalepati/Aurora/releases/download/lyrics-models-1/";
@@ -18,6 +19,8 @@ pub struct File {
 #[derive(Debug)]
 pub struct Language {
     pub id: &'static str,
+    /// Whether [`Table::engine`] runs it. If not, what does is among its files.
+    pub needs_engine: bool,
     pub files: &'static [File],
 }
 
@@ -60,6 +63,7 @@ pub static TABLE: Table = Table {
     languages: &[
         Language {
             id: "ja",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -86,6 +90,7 @@ pub static TABLE: Table = Table {
         },
         Language {
             id: "ko",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -112,6 +117,7 @@ pub static TABLE: Table = Table {
         },
         Language {
             id: "ru",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -138,6 +144,7 @@ pub static TABLE: Table = Table {
         },
         Language {
             id: "es",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -164,6 +171,7 @@ pub static TABLE: Table = Table {
         },
         Language {
             id: "zh-Hans",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -190,6 +198,7 @@ pub static TABLE: Table = Table {
         },
         Language {
             id: "zh-Hant",
+            needs_engine: true,
             files: &[
                 File {
                     kind: "lex",
@@ -218,6 +227,68 @@ pub static TABLE: Table = Table {
                     download: 412_799,
                     size: 812_572,
                     sha256: "7bf002db37c10d3b114cc5588d7fdcb16c57d0fd1e2c34354c22cc9f0b6c3c29",
+                },
+            ],
+        },
+        Language {
+            id: "indic",
+            needs_engine: false,
+            files: &[
+                File {
+                    kind: "engine",
+                    asset: "ort-1.31.1.wasm.gz",
+                    download: 3_798_999,
+                    size: 14_848_852,
+                    sha256: "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+                },
+                File {
+                    kind: "encoder",
+                    asset: "indic-en-encoder.onnx.gz",
+                    download: 188_719,
+                    size: 829_672,
+                    sha256: "b1982b252bdf1c4b5602402eed71fefbcc67099751c9b29d8e23eab64a606db2",
+                },
+                File {
+                    kind: "encoder-data",
+                    asset: "indic-en-encoder.onnx.data.gz",
+                    download: 102_406_772,
+                    size: 120_068_096,
+                    sha256: "6c402df00dfc45a69607e0231e1e5fd884508b19ca664836c94dd61bfa1ba137",
+                },
+                File {
+                    kind: "cross",
+                    asset: "indic-en-cross.onnx.gz",
+                    download: 8_960_781,
+                    size: 9_784_452,
+                    sha256: "976a0d55c06585545cc6ea47de505978556d8dbfd0fb3db34ffe5c3c77e3c289",
+                },
+                File {
+                    kind: "decoder",
+                    asset: "indic-en-decoder.onnx.gz",
+                    download: 298_860,
+                    size: 1_389_676,
+                    sha256: "a18687e644beb701ba482512364b48608cfe7b65621053d93d19e18a52f4c336",
+                },
+                File {
+                    kind: "decoder-data",
+                    asset: "indic-en-decoder.onnx.data.gz",
+                    download: 90_713_768,
+                    size: 100_502_216,
+                    sha256: "b5426a62ce7ceb09ec943cf76108009a7915a2296b44a181e45fa31544ed9a06",
+                },
+                File {
+                    kind: "words-in",
+                    asset: "indic-en-words-in.json.gz",
+                    download: 3_098_179,
+                    size: 23_876_630,
+                    sha256: "d15ba1265a61b3b66122aab74e888442093a2c711f51b0f9896108661e1d346c",
+                },
+                File {
+                    kind: "words-out",
+                    asset: "indic-en-words-out.json.gz",
+                    download: 690_451,
+                    size: 3_899_748,
+                    sha256: "053e948b03403ad9adc43a08e7e5c5d83854fffeddf1aae85e3ca82258698575",
                 },
             ],
         },

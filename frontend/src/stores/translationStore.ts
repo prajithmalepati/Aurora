@@ -2,6 +2,7 @@
 import { create } from "zustand"
 import type { TranslatorId } from "@/lib/lyricsLanguage"
 import { stopEngine, translateAll } from "@/lib/translate/engine"
+import type { IndicLanguage } from "@/lib/translate/indic"
 import { englishOf, textOf, versesOf } from "@/lib/translate/verses"
 import { useSettingsStore } from "@/stores/settingsStore"
 
@@ -21,14 +22,14 @@ interface TranslationState {
   /** by what was translated, the last used at the end */
   songs: Map<string, Translation>
   /** Translates what is still missing. Returns what stops it; what came in until then is kept. */
-  translate: (id: TranslatorId, lines: readonly string[], wanted: readonly boolean[]) => () => void
+  translate: (id: TranslatorId, lines: readonly string[], wanted: readonly boolean[], from?: IndicLanguage) => () => void
 }
 
 export const songKey = (id: TranslatorId, lines: readonly string[]) => `${id}\n${lines.join("\n")}`
 
 export const useTranslationStore = create<TranslationState>((set, get) => ({
   songs: new Map(),
-  translate: (id, lines, wanted) => {
+  translate: (id, lines, wanted, from) => {
     const key = songKey(id, lines)
     const verses = versesOf(lines, wanted)
     const now = () => get().songs.get(key) ?? { english: lines.map(() => null), verses: 0, finished: verses.length === 0, failed: false }
@@ -57,7 +58,7 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
       const english = [...song.english]
       englishOf(text, answer).forEach((line, i) => (english[verses[song.verses][i]] = line))
       keep({ english, verses: song.verses + 1, finished: song.verses + 1 === verses.length, failed: false })
-    }).catch(() => {
+    }, from).catch(() => {
       if (!stopped) keep({ ...now(), failed: true })
     })
     return () => {
