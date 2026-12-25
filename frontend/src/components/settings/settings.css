@@ -96,6 +96,8 @@
 }
 .set-reset:hover { color: var(--text); background: var(--fill); }
 .set-below { grid-column: 1 / -1; margin-top: 12px; cursor: default; }
+.set-languages { display: grid; gap: 4px; font-size: 14px; }
+.set-languages li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; min-height: 36px; }
 
 .set-more {
   display: flex;
