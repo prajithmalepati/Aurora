@@ -209,6 +209,13 @@ if ($part -eq 'back') {
   Get-ChildItem $app -Filter *.exe | ForEach-Object { "  $($_.Name) $($_.VersionInfo.ProductVersion)" }
   if (Test-Path "$app\app.exe") { Start-Process "$app\app.exe" } else { Open }
   Start-Sleep 25; Shot '3-older-over-newer'
+  if (Test-Path "$app\Aurora.exe") {
+    Check 'the message is up, and Aurora with it' (@(Get-Process Aurora -ErrorAction SilentlyContinue).Count -gt 0)
+    (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')
+    for ($i = 0; $i -lt 15 -and (Get-Process Aurora -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    Shot '3-after-ok'
+    Check 'OK closes Aurora' (-not (Get-Process Aurora, aurora_server -ErrorAction SilentlyContinue)) "after $i s"
+  }
   StopApp
   Setup $new '/S' | Out-Null
   Check 'and the newer one still has the library' ((Library) -eq $before)
