@@ -241,6 +241,12 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
                 .delete(routes::delete_playlist),
         )
         .route(
+            "/api/playlists/{playlist_id}/waiting",
+            axum::routing::post(routes::restore_waiting)
+                // whatever line the import took can come back
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
             "/api/playlists/{playlist_id}/waiting/{row}",
             axum::routing::post(routes::answer_waiting).delete(routes::remove_waiting),
         )

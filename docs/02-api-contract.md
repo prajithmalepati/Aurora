@@ -486,10 +486,11 @@ In a playlist with waiting rows, `waiting` may say where they stand: pairs of a 
 A line of an imported playlist without a certain song waits in the playlist. `GET /api/playlists/{id}` then has `waiting`, a list of `{id, position, title, artist, album, duration, maybe}`; `position` counts together with that of the songs, and `maybe` is a song that may be the one, or null. `GET /api/playlists` then has `waiting_count` on the playlist, and once `meta.placed`, the number of rows that found their song since the last request.
 
 - `POST /api/playlists/{id}/waiting/{row}` with `{"song_id": 5, "same": true}`: the row is this song and it takes its place. With `false`, this song is not suggested for the row again.
-- `DELETE /api/playlists/{id}/waiting/{row}`: removes the row.
+- `DELETE /api/playlists/{id}/waiting/{row}`: removes the row. `meta.removed` is the whole row as it was.
+- `POST /api/playlists/{id}/waiting` with that row: puts it back at its `position`, or at the end if the list is shorter now. `meta.id` is its new id. `400` for a negative position or a row without a title, `404` if the playlist is gone.
 - `GET /api/playlists/{id}/export?format=missing`: the waiting rows as CSV.
 
-The first two return the full playlist, or `404` if the row or the song is gone.
+The first three return the full playlist; the first two `404` if the row or the song is gone.
 
 ---
 
