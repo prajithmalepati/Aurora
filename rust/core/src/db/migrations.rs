@@ -353,9 +353,9 @@ fn run_migrations_to(conn: &Connection, target: i64) -> Result<()> {
 
     if current > CURRENT_VERSION {
         anyhow::bail!(
-            "Database is at schema version {current}, but this code only \
-             understands up to version {CURRENT_VERSION}. \
-             Upgrade Aurora before using this database."
+            "This library was last opened by a newer Aurora, and this older one cannot read it. \
+             Install the newer one again: your songs and playlists are all still there. \
+             (library version {current}, this Aurora reads up to {CURRENT_VERSION})"
         );
     }
 
@@ -584,7 +584,7 @@ mod tests {
             result
                 .unwrap_err()
                 .to_string()
-                .contains("schema version 99")
+                .contains("library version 99")
         );
     }
 
