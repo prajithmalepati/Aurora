@@ -784,6 +784,7 @@ fn from_csv(data: &[u8], filename: &str) -> Result<ListFile, String> {
             duration: e.duration,
             isrc: e.isrc,
             mbid: e.mbid,
+            ..Default::default()
         })
         .collect();
     Ok(ListFile { name: name_from(filename), songs, ..Default::default() })
