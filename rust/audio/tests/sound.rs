@@ -1,15 +1,17 @@
 //! What comes out of the engine, measured sample by sample.
 
-use aurora_audio::{AudioError, BANDS, Engine, ErrorSink, Gains, OpenOutput, Output};
+use aurora_audio::{AudioError, BANDS, Engine, ErrorSink, Event, Gains, OpenOutput, Output};
+use crossbeam_channel::Receiver;
 use rodio::mixer::{MixerSource, mixer};
 use std::f64::consts::TAU;
 use std::io::Write;
 use std::num::NonZero;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-/// An output the test pulls by hand.
-struct Hand(crossbeam_channel::Sender<MixerSource>, u32);
+/// An output the test pulls by hand: its sample rate and its channels.
+struct Hand(crossbeam_channel::Sender<MixerSource>, u32, u16);
 
 impl Output for Hand {
     fn default_device(&self) -> Option<String> {
@@ -17,18 +19,47 @@ impl Output for Hand {
     }
 
     fn open(&self, _: ErrorSink) -> Result<OpenOutput, AudioError> {
-        let (two, rate) = (NonZero::new(2).unwrap(), NonZero::new(self.1).unwrap());
-        let (mixer, source) = mixer(two, rate);
-        mixer.add(rodio::source::Zero::new(two, rate));
+        let (channels, rate) = (NonZero::new(self.2).unwrap(), NonZero::new(self.1).unwrap());
+        let (mixer, source) = mixer(channels, rate);
+        mixer.add(rodio::source::Zero::new(channels, rate));
         self.0.send(source).unwrap();
-        Ok(OpenOutput::new(mixer, two, rate, "hand", "hand".into(), Box::new(())))
+        Ok(OpenOutput::new(mixer, channels, rate, "hand", "hand".into(), Box::new(())))
     }
 }
 
-fn hand(rate: u32) -> (Engine, MixerSource) {
+/// What the hand holds. It pulls faster than any sound card, so it lets the decoder go ahead.
+struct Out {
+    source: MixerSource,
+    engine: Arc<Engine>,
+    events: Receiver<Event>,
+    rate: u32,
+}
+
+impl Out {
+    fn wait(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for id in ["a", "b"] {
+            loop {
+                let voice = self.engine.state(id);
+                if voice.ready || !voice.loaded {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "no sound comes");
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+}
+
+fn hand(rate: u32) -> (Arc<Engine>, Out) {
+    hand_with(rate, 2)
+}
+
+fn hand_with(rate: u32, channels: u16) -> (Arc<Engine>, Out) {
     let (tx, out) = crossbeam_channel::bounded(1);
-    let (engine, _) = Engine::with_patience(Box::new(Hand(tx, rate)), Duration::MAX).unwrap();
-    (engine, out.recv().unwrap())
+    let (engine, events) = Engine::with_patience(Box::new(Hand(tx, rate, channels)), Duration::MAX).unwrap();
+    let engine = Arc::new(engine);
+    (engine.clone(), Out { source: out.recv().unwrap(), engine, events, rate })
 }
 
 /// Writes a stereo file of 32-bit floats: `sample(frame)` on the left, its negative on the right.
@@ -55,10 +86,15 @@ fn write_wav(path: &Path, rate: u32, frames: u32, sample: impl Fn(u32) -> f32) {
     std::fs::write(path, out).unwrap();
 }
 
-fn pull(out: &mut MixerSource, frames: usize) -> Vec<[f32; 2]> {
-    (0..frames)
-        .map(|_| [out.next().unwrap(), out.next().unwrap()])
-        .collect()
+fn pull(out: &mut Out, frames: usize) -> Vec<[f32; 2]> {
+    let moment = out.rate as usize / 10;
+    let mut heard = Vec::with_capacity(frames);
+    while heard.len() < frames {
+        out.wait();
+        let next = (frames - heard.len()).min(moment);
+        heard.extend((0..next).map(|_| [out.source.next().unwrap(), out.source.next().unwrap()]));
+    }
+    heard
 }
 
 /// Plays a file written by `sample` and returns what the output gets.
@@ -168,6 +204,117 @@ fn the_same_sample_rate_is_untouched() {
     }
 }
 
+// ----------------------------------------------------------- channels
+
+/// Left, right, center, bass, surround left and right: the order in a WAV file.
+const FIVE_ONE: u32 = 0x3f;
+
+/// Writes a 48 kHz file of 32-bit floats, one array per frame; `mask` names the channels.
+fn write_channels<const N: usize>(path: &Path, mask: Option<u32>, frames: &[[f32; N]]) {
+    let (block, bytes) = (N as u32 * 4, (frames.len() * N * 4) as u32);
+    let format: u16 = if mask.is_some() { 0xfffe } else { 3 };
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&format.to_le_bytes());
+    fmt.extend_from_slice(&(N as u16).to_le_bytes());
+    fmt.extend_from_slice(&48_000u32.to_le_bytes());
+    fmt.extend_from_slice(&(48_000 * block).to_le_bytes());
+    fmt.extend_from_slice(&(block as u16).to_le_bytes());
+    fmt.extend_from_slice(&32u16.to_le_bytes());
+    if let Some(mask) = mask {
+        fmt.extend_from_slice(&22u16.to_le_bytes());
+        fmt.extend_from_slice(&32u16.to_le_bytes());
+        fmt.extend_from_slice(&mask.to_le_bytes());
+        // the id of "32-bit float"
+        fmt.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(20 + fmt.len() as u32 + bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+    out.extend_from_slice(&fmt);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&bytes.to_le_bytes());
+    out.extend(frames.iter().flatten().flat_map(|s| s.to_le_bytes()));
+    std::fs::write(path, out).unwrap();
+}
+
+/// Plays the frames on an output of that many channels.
+fn start_channels<const N: usize>(
+    channels: u16,
+    mask: Option<u32>,
+    frames: &[[f32; N]],
+) -> (Arc<Engine>, Out, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_channels(&file, mask, frames);
+    let (engine, out) = hand_with(48_000, channels);
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    assert!(engine.is_playing("a"));
+    (engine, out, dir)
+}
+
+#[test]
+fn a_tone_only_in_the_center_is_heard_on_both_sides() {
+    let tone = sine(1_000.0, 48_000, 0.5);
+    let frames: Vec<[f32; 6]> = (0..4_800).map(|i| [0.0, 0.0, tone(i), 0.0, 0.0, 0.0]).collect();
+    for mask in [Some(FIVE_ONE), Some(0x60f), None] {
+        let (_engine, mut out, _dir) = start_channels(2, mask, &frames);
+        let heard = pull(&mut out, 4_800);
+        assert!(heard.iter().all(|y| y[0] == y[1]), "{mask:?}: the same on both sides");
+        // -3 dB, and what makes room for all channels at once: 1 / (1 + 2 / sqrt(2))
+        let (amplitude, rest) = fit(&heard, 1_000.0, 48_000);
+        let want = 0.5 * 0.5f64.sqrt() / (1.0 + 2f64.sqrt());
+        assert!((amplitude - want).abs() < 1e-5, "{mask:?}: {amplitude}, not {want}");
+        assert!(rest < -90.0, "{mask:?}: {rest}");
+    }
+}
+
+#[test]
+fn surround_at_full_level_does_not_clip() {
+    let frames: Vec<[f32; 6]> = (0..4_800).map(|i| [if i / 48 % 2 == 0 { 1.0 } else { -1.0 }; 6]).collect();
+    let (_engine, mut out, _dir) = start_channels(2, Some(FIVE_ONE), &frames);
+    let loudest = peak(&pull(&mut out, 4_800));
+    assert!(loudest <= 1.0 && loudest > 0.999, "{loudest}");
+}
+
+#[test]
+fn a_surround_song_keeps_its_time() {
+    let (engine, mut out, _dir) = start_channels(2, Some(FIVE_ONE), &vec![[0.1f32; 6]; 9_600]);
+    pull(&mut out, 4_800);
+    let at = engine.position("a");
+    assert!((at - 0.1).abs() < 0.001, "{at}");
+    let rest = pull(&mut out, 9_600);
+    let sounding = rest.iter().filter(|y| y[0] != 0.0).count();
+    assert_eq!(sounding, 4_800);
+}
+
+#[test]
+fn an_output_with_one_channel_gets_the_mean_of_both_sides() {
+    let frames: Vec<[f32; 2]> = (0..4_800).map(|i| [noise(i), noise(i + 9_999)]).collect();
+    let (engine, mut out, _dir) = start_channels(1, None, &frames);
+    out.wait();
+    for (i, [left, right]) in frames.iter().enumerate() {
+        assert_eq!(out.source.next(), Some((left + right) * 0.5), "frame {i}");
+    }
+    let at = engine.position("a");
+    assert!((at - 0.1).abs() < 0.001, "{at}");
+}
+
+#[test]
+fn a_song_with_one_channel_is_untouched() {
+    let frames: Vec<[f32; 1]> = (0..4_800).map(|i| [noise(i)]).collect();
+    let (_engine, mut out, _dir) = start_channels(1, None, &frames);
+    let (_engine2, mut two, _dir2) = start_channels(2, None, &frames);
+    out.wait();
+    for (i, [want]) in frames.iter().enumerate() {
+        assert_eq!(out.source.next().unwrap().to_bits(), want.to_bits(), "frame {i}");
+        let y = pull(&mut two, 1)[0];
+        assert_eq!(y.map(f32::to_bits), [want.to_bits(); 2], "frame {i}");
+    }
+}
+
 // ----------------------------------------------------------- equalizer
 
 const CENTRES: [f64; BANDS] = [
@@ -175,7 +322,7 @@ const CENTRES: [f64; BANDS] = [
 ];
 
 /// Loads and starts a 48 kHz file on a 48 kHz output, with the equalizer set before.
-fn start(gains: Option<Gains>, frames: u32, sample: impl Fn(u32) -> f32) -> (Engine, MixerSource, tempfile::TempDir) {
+fn start(gains: Option<Gains>, frames: u32, sample: impl Fn(u32) -> f32) -> (Arc<Engine>, Out, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("t.wav");
     write_wav(&file, 48_000, frames, sample);
@@ -311,7 +458,7 @@ fn a_song_that_starts_later_gets_the_same_sound() {
     let (_a, mut before, _dir) = start(Some(gains), 48_000, tone());
     let (engine, mut after, _dir2) = start(None, 48_000, tone());
     set(&engine, Some(gains));
-    let level = |out: &mut MixerSource| db(fit(&pull(out, 48_000)[24_000..], 1_000.0, 48_000).0);
+    let level = |out: &mut Out| db(fit(&pull(out, 48_000)[24_000..], 1_000.0, 48_000).0);
     let (before, after) = (level(&mut before), level(&mut after));
     assert!((before - after).abs() < 0.01, "{before} and {after} dB");
 }
@@ -486,4 +633,80 @@ fn the_limiter_loses_nothing_of_a_song() {
     assert_eq!(at, [240, 240 + 4_799], "5 ms late, and all of it there");
     assert!(heard[16_000..].iter().all(|y| *y == [0.0; 2]), "silent after the end");
     assert_eq!(engine.position("a"), engine.duration("a"));
+}
+
+// ----------------------------------------------------------- quiet edges
+
+/// The largest step from one frame to the next.
+fn step(heard: &[[f32; 2]]) -> f32 {
+    heard.windows(2).fold(0f32, |m, w| m.max((w[1][0] - w[0][0]).abs()))
+}
+
+#[test]
+fn pause_seek_and_a_volume_jump_do_not_click() {
+    // A sine of 200 Hz at half level moves by 0.0131 a frame at most; cut off at its top it would jump by 0.5.
+    let (engine, mut out, _dir) = start(None, 144_000, sine(200.0, 48_000, 0.5));
+    let top = 4_800 + 60;
+    let mut heard = pull(&mut out, top);
+    assert!(heard[top - 1][0] > 0.49, "at the top of the wave");
+    let mut wrong = Vec::new();
+    let mut check = |what: &str, heard: &mut Vec<[f32; 2]>, more: Vec<[f32; 2]>| {
+        let last = heard[heard.len() - 1];
+        let largest = step(&[&[last][..], &more[..]].concat());
+        note(&format!("{what}: largest step {largest:.4}"));
+        if largest > 0.016 {
+            wrong.push(format!("{what}: {largest}"));
+        }
+        *heard = more;
+    };
+
+    engine.pause("a");
+    assert!(!engine.is_playing("a"));
+    let more = pull(&mut out, 4_800);
+    assert!(more[384..].iter().all(|y| *y == [0.0; 2]), "silent after 8 ms");
+    let place = engine.position("a");
+    assert!((place - (top + 384) as f64 / 48_000.0).abs() < 0.001, "{place}");
+    check("pause", &mut heard, more);
+
+    engine.play("a");
+    assert!(engine.is_playing("a"));
+    check("resume", &mut heard, pull(&mut out, 4_860));
+    for volume in [0.1, 1.0] {
+        engine.set_volume("a", volume);
+        engine.position("a");
+        check("volume", &mut heard, pull(&mut out, 4_861));
+    }
+    for place in [1.00125, 0.50125, 2.0] {
+        engine.seek("a", place);
+        let more = pull(&mut out, 4_861);
+        assert!((engine.position("a") - place - 4_861.0 / 48_000.0).abs() < 0.001);
+        check("seek", &mut heard, more);
+    }
+    engine.unload("a");
+    engine.position("a");
+    check("unload", &mut heard, pull(&mut out, 4_800));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_song_and_the_next_one_keep_every_sample() {
+    let (engine, mut out, dir) = start(None, 100_000, noise);
+    let next = dir.path().join("next.wav");
+    write_wav(&next, 48_000, 90_000, |i| noise(i + 500_000));
+    engine.load("b", &next).unwrap();
+    let same = |heard: &[[f32; 2]], first: u32| {
+        for (y, i) in heard.iter().zip(first..) {
+            assert_eq!(y[0].to_bits(), noise(i).to_bits(), "frame {i}");
+        }
+    };
+    same(&pull(&mut out, 100_000), 0);
+    assert!(!out.events.try_iter().any(|e| matches!(e, Event::End { .. })), "not over yet");
+    // one frame more, and the engine hears of the end
+    pull(&mut out, 1);
+    let ends = |e: Event| matches!(e, Event::End { voice } if voice == "a");
+    while !ends(out.events.recv_timeout(Duration::from_secs(10)).unwrap()) {}
+    engine.play("b");
+    assert!(engine.is_playing("b"));
+    same(&pull(&mut out, 90_000), 500_000);
+    assert!(!out.events.try_iter().any(ends), "reported once");
 }
