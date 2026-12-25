@@ -248,6 +248,7 @@ pub fn replace_song(
         }
 
         crate::db::edits::carry_over(conn, old_id, new_id)?;
+        crate::db::waiting::carry_refused(conn, old_id, new_id)?;
         set_recording(conn, new_id, metadata)?;
 
         // Delete old song
@@ -1537,7 +1538,9 @@ mod tests {
              INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 2000, 60000);
              INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
               VALUES (1, 'listenbrainz', 'Song', 'Artist', 'pending');
-             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'lrc', 'la', 5);",
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'lrc', 'la', 5);
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, refused, added_at) VALUES
+              (1, 1, 'a', 'Artist', '11 1 21', 'x'), (1, 2, 'b', 'Artist', '11 21', 'x'), (1, 3, 'c', 'Artist', NULL, 'x');",
         )
         .unwrap();
 
@@ -1589,6 +1592,10 @@ mod tests {
         assert_eq!(q("SELECT COUNT(*) FROM lyrics_cache WHERE song_id = ?1"), 1);
         assert_eq!(q("SELECT COUNT(*) FROM song_tags WHERE song_id = ?1"), 1);
         assert_eq!(q("SELECT COUNT(*) FROM playlist_songs WHERE song_id = ?1"), 1);
+        let refused: String = conn
+            .query_row("SELECT group_concat(COALESCE(refused, '-'), ',') FROM playlist_missing", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(refused, format!("11 {new_id} 21,11 21,-"));
         let old_rows: i64 = conn
             .query_row(
                 "SELECT (SELECT COUNT(*) FROM songs WHERE id = 1)

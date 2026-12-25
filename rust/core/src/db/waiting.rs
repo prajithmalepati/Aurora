@@ -48,6 +48,24 @@ fn refused_text(ids: &[i64]) -> Option<String> {
     (!ids.is_empty()).then(|| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" "))
 }
 
+fn refused_of(conn: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
+    let refused: Option<Option<String>> = conn
+        .prepare_cached("SELECT refused FROM playlist_missing WHERE id = ?1")?
+        .query_row([row], |r| r.get(0))
+        .optional()?;
+    Ok(ids_of(refused.flatten().as_deref()))
+}
+
+/// A song that takes the place of another is refused where that one was.
+pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE playlist_missing SET refused = trim(replace(' ' || refused || ' ', ' ' || ?1 || ' ', ' ' || ?2 || ' ')) \
+         WHERE instr(' ' || refused || ' ', ' ' || ?1 || ' ')",
+        [old_id, new_id],
+    )?;
+    Ok(())
+}
+
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused FROM playlist_missing \
@@ -274,6 +292,10 @@ pub fn settle(conn: &Connection) -> Result<usize> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let mut placed = 0;
     for (row, song) in certain {
+        // the user may have said no since the rows were read
+        if refused_of(&tx, row)?.contains(&song) {
+            continue;
+        }
         placed += usize::from(place(&tx, row, song, &now)?);
     }
     tx.commit()?;
@@ -649,6 +671,51 @@ mod tests {
         song(&conn, 1, "A");
         settle_after_change(&conn);
         assert_eq!((take_placed(&conn), take_placed(&conn)), (1, 0));
+    }
+
+    /// Starts `work` on a connection of its own while another one holds an open change, `meanwhile`, to the list
+    /// "1 b 2 d" (song 3 is in the library only), then lets that one finish. Returns the order after both.
+    fn beside(meanwhile: &str, work: fn(&Connection, i64)) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let conn = crate::db::open_and_migrate(&path).unwrap();
+        song(&conn, 1, "A");
+        song(&conn, 2, "C");
+        song(&conn, 3, "E");
+        let lines = ["A", "b", "C", "d"].map(line);
+        let list = import_playlist(&conn, "P", None, None, None, None, None, &lines).unwrap().playlist_id;
+        song(&conn, 9, "B");
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        conn.execute_batch(meanwhile).unwrap();
+        let other = crate::db::open_and_migrate(&path).unwrap();
+        let working = std::thread::spawn(move || work(&other, list));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        conn.execute_batch("COMMIT").unwrap();
+        working.join().unwrap();
+        order(&conn, list)
+    }
+
+    const FIRST_GOES: &str = "DELETE FROM playlist_songs WHERE song_id = 1; \
+         UPDATE playlist_songs SET position = position - 1; UPDATE playlist_missing SET position = position - 1;";
+
+    #[test]
+    fn a_song_is_added_at_the_end_another_connection_left() {
+        let order = beside(FIRST_GOES, |conn, list| assert_eq!(queries::add_song_to_playlist(conn, list, 3).unwrap(), 3));
+        assert_eq!(order, "b 2 d 3");
+    }
+
+    #[test]
+    fn a_song_is_removed_from_where_another_connection_left_it() {
+        let order = beside(FIRST_GOES, |conn, list| queries::remove_song_from_playlist(conn, list, 2).unwrap());
+        assert_eq!(order, "b d");
+    }
+
+    #[test]
+    fn a_no_given_while_songs_are_placed_counts() {
+        let no = "UPDATE playlist_missing SET refused = '9' WHERE title = 'b'";
+        assert_eq!(beside(no, |conn, _| assert_eq!(settle(conn).unwrap(), 0)), "1 b 2 d");
+        let yes = |conn: &Connection, list: i64| assert!(answer(conn, list, row_of(conn, "b"), 9, true).unwrap());
+        assert_eq!(beside(no, yes), "1 9 2 d", "the user's yes is the last word");
     }
 
     #[test]
