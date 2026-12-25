@@ -198,6 +198,8 @@ export function useAudioPlayer() {
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
   // Songs of the user's server that failed one after the other
   const serverFailsRef = useRef(0)
+  // The engine that was told before it loaded where its song goes on
+  const placedRef = useRef<PlaybackEngine | null>(null)
   // The engine of a song that failed: Play starts the song anew
   const deadEngineRef = useRef<PlaybackEngine | null>(null)
   // The engine of a broken-off song that waits to be asked for again; `due` once the wait is over
@@ -270,6 +272,14 @@ export function useAudioPlayer() {
    *  Called from both the load event and after promoting a preloaded engine. */
   function initEngineAfterLoad(engine: PlaybackEngine) {
     setDuration(engine.duration())
+    if (placedRef.current === engine) {
+      placedRef.current = null
+      usePlayerStore.setState({ broughtBack: null })
+      // the other engine took over before the song was there, and starts at 0
+      const { seek } = usePlayerStore.getState()
+      if (Math.abs(engine.position() - seek) > 1) engine.seek(seek)
+      return
+    }
     const song = usePlayerStore.getState().currentSong
     const { respectTrims } = useSettingsStore.getState()
     if (respectTrims && song?.start_time_ms && song.start_time_ms > 0) {
@@ -277,16 +287,20 @@ export function useAudioPlayer() {
     }
   }
 
-  /** The song brought back when Aurora starts goes on where it was; one that was at its end starts over. */
+  /** The song brought back when Aurora starts goes on where it was; one that was at its end starts over. Told before
+   *  it has loaded: Play may be pressed by then, and the song would start at 0 and jump. */
   function goOnWhereItWas(engine: PlaybackEngine, songId: string) {
     const { broughtBack, currentSong: song, seek } = usePlayerStore.getState()
     if (broughtBack === null) return
-    usePlayerStore.setState({ broughtBack: null })
-    if (!song || String(song.id) !== songId || broughtBack !== song.id) return
+    if (!song || String(song.id) !== songId || broughtBack !== song.id) {
+      usePlayerStore.setState({ broughtBack: null })
+      return
+    }
     const trims = useSettingsStore.getState().respectTrims
     const start = (trims && song.start_time_ms ? song.start_time_ms : 0) / 1000
-    const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : engine.duration() || Infinity
+    const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : song.duration || Infinity
     const at = seek > start && seek < end - 1 ? seek : start
+    placedRef.current = engine
     engine.seek(at)
     updateSeek(at)
   }
@@ -775,10 +789,7 @@ export function useAudioPlayer() {
     })
 
     engine.on("load", () => {
-      if (engineRef.current === engine) {
-        initEngineAfterLoad(engine)
-        goOnWhereItWas(engine, songId)
-      }
+      if (engineRef.current === engine) initEngineAfterLoad(engine)
     })
 
     for (const [event, context] of [["loaderror", "load"], ["playerror", "play"]] as const) {
@@ -1002,6 +1013,7 @@ export function useAudioPlayer() {
       if (ready) {
         engine.load(ready)
         engineRef.current = engine
+        goOnWhereItWas(engine, songId)
       } else {
         // Addon resolve-then-load (§2b: guarded async inside the effect)
         // load() emits buffering:true via the bound handler — reuse it for the resolve gap
@@ -1039,6 +1051,7 @@ export function useAudioPlayer() {
               const format = currentSong.file_format ?? undefined
               engine.load({ url, format })
             }
+            goOnWhereItWas(engine, songId)
             // Start playback after load — engine.play() is a no-op before load
             startPlayback(engine)
           } catch (err) {
