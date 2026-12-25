@@ -74,6 +74,8 @@ async function take(kind: string, file: ArrayBuffer) {
 
 const whole = (rows: number[][]) => new ort.Tensor("int64", BigInt64Array.from(rows.flat(), BigInt), [rows.length, rows[0].length])
 
+const short = (ids: number[]) => (ids.length > LONGEST ? [...ids.slice(0, LONGEST - 1), END] : ids)
+
 /** The best next word for each line. */
 function best({ data, dims }: ort.Tensor): number[] {
   const [lines, , known] = dims
@@ -89,7 +91,7 @@ function best({ data, dims }: ort.Tensor): number[] {
 /** The lines of a verse at once, each on its own: as many come back as went in. */
 async function translate(lines: string[], from: IndicLanguage): Promise<string[]> {
   const ids = lines.map((line) =>
-    wordsIn.encode(modelText(line, from), { truncation: true, max_length: LONGEST }).ids.map((id) => (id < WORDS_IN ? id : UNKNOWN)))
+    short(wordsIn.encode(modelText(line, from)).ids).map((id) => (id < WORDS_IN ? id : UNKNOWN)))
   const wide = Math.max(...ids.map((row) => row.length))
   const fill = (row: number[], sign: number) => Array<number>(wide - row.length).fill(sign)
   const attention_mask = whole(ids.map((row) => [...fill(row, 0), ...row.map(() => 1)]))
