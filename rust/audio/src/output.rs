@@ -1,5 +1,6 @@
 use crate::AudioError;
 use crate::engine::Command;
+use crate::mixdown::{Mean, STEREO};
 use crossbeam_channel::Sender;
 use rodio::mixer::{Mixer, mixer};
 use rodio::source::Zero;
@@ -56,7 +57,8 @@ impl ErrorSink {
 /// alive for the output to keep running.
 pub struct OpenOutput {
     pub(crate) mixer: Mixer,
-    /// The mixer's own channels and sample rate, which it does not tell.
+    /// The mixer's own channels and sample rate, which it does not tell. Never one channel: a
+    /// device with one gets the mean of both sides.
     pub(crate) channels: ChannelCount,
     pub(crate) rate: SampleRate,
     pub(crate) name: &'static str,
@@ -73,6 +75,11 @@ impl OpenOutput {
         device: String,
         guard: Box<dyn Any + Send>,
     ) -> Self {
+        let (mixer, channels) = if channels.get() == 1 {
+            (both_sides(&mixer, rate), STEREO)
+        } else {
+            (mixer, channels)
+        };
         Self {
             mixer,
             channels,
@@ -82,6 +89,15 @@ impl OpenOutput {
             _guard: guard,
         }
     }
+}
+
+/// A stereo mixer in front of one with a single channel.
+fn both_sides(one: &Mixer, rate: SampleRate) -> Mixer {
+    let (stereo, mix) = mixer(STEREO, rate);
+    // Without a never-ending source the mix is over before the first song comes.
+    stereo.add(Zero::new(STEREO, rate));
+    one.add(Mean(mix));
+    stereo
 }
 
 impl dyn Output {

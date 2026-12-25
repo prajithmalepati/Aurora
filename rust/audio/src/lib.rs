@@ -1,11 +1,13 @@
 //! Device-independent playback engine: a control thread owning a set of
 //! voices mixed into an [`Output`].
 
+mod aac;
 mod engine;
 mod equalizer;
 mod error;
 mod guard;
 mod limiter;
+mod mixdown;
 mod output;
 mod path;
 mod probe;

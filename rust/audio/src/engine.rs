@@ -470,7 +470,7 @@ fn decoder_at(path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
             Source::try_seek(&mut decoder, Duration::from_secs_f64(start))
                 .map_err(|e| AudioError::Seek(e.to_string()))?;
         }
-        Ok(Box::new(decoder) as BoxedDecoder)
+        Ok(crate::mixdown::to_stereo(Box::new(decoder), || crate::probe::layout(path)))
     })
 }
 
@@ -1068,8 +1068,9 @@ impl Control {
             buffering: true,
         });
         let result = validate_audio_path(path).and_then(|p| {
-            let info = contain(|| probe_file(&p))?;
+            let mut info = contain(|| probe_file(&p))?;
             let decoder = decoder_at(&p, 0.0)?;
+            info.channels = decoder.channels().get();
             Ok((p, info, decoder))
         });
         let voice = self.voices.get_mut(id).expect("voice exists");
