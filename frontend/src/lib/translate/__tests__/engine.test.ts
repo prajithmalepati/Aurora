@@ -18,7 +18,11 @@ class FakeWorker {
   texts: string[] = []
   loaded: Extract<Order, { do: "load" }> | null = null
   waiting: (() => void)[] = []
-  constructor() {
+  taken: string[] = []
+  froms: (string | undefined)[] = []
+  type: string | undefined
+  constructor(_: URL, options?: WorkerOptions) {
+    this.type = options?.type
     FakeWorker.all.push(this)
   }
   postMessage(order: Order) {
@@ -26,7 +30,13 @@ class FakeWorker {
       this.loaded = order
       return void Promise.resolve().then(() => this.onmessage({ data: { text: "" } }))
     }
+    if (order.do === "take") {
+      asked.push(`took ${order.kind}`)
+      this.taken.push(order.kind)
+      return void Promise.resolve().then(() => this.onmessage({ data: { text: "" } }))
+    }
     this.texts.push(order.text)
+    this.froms.push(order.from)
     const reply = () => {
       try {
         this.onmessage({ data: { text: FakeWorker.answer(order.text) } })
@@ -45,7 +55,7 @@ class FakeWorker {
 const asked: string[] = []
 const { useTranslationStore, songKey, KEPT_SONGS } = await import("@/stores/translationStore")
 const { useSettingsStore } = await import("@/stores/settingsStore")
-const { IDLE_MS, stopEngine } = await import("../engine")
+const { IDLE_MS, INDIC_KINDS, stopEngine } = await import("../engine")
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 const translate = (lines: string[], id: "es" | "ja" | "zh-Hant" = "es") => useTranslationStore.getState().translate(id, lines, lines.map(Boolean))
@@ -157,6 +167,38 @@ describe("a song in English", () => {
     await settle()
     expect(english(A)?.failed).toBe(true)
     expect(FakeWorker.live()).toHaveLength(0)
+  })
+})
+
+describe("a song in Telugu, Hindi or Tamil", () => {
+  const TE = ["పడవ", "వాన", "", "పిల్లి"]
+  const sing = (from: "te" | "ta" | "hi", lines: string[]) =>
+    useTranslationStore.getState().translate("indic", lines, lines.map(Boolean), from)
+  const said = (lines: string[]) => useTranslationStore.getState().songs.get(songKey("indic", lines))
+
+  it("has its files fetched one by one, each when the one before it was taken", async () => {
+    sing("te", TE)
+    await settle()
+    expect(asked).toEqual(INDIC_KINDS.flatMap((kind) => [`indic/files/${kind}`, `took ${kind}`]))
+    expect(FakeWorker.all[0].type).toBe("module")
+  })
+  it("comes verse by verse, and the worker is told which of them it is", async () => {
+    FakeWorker.answer = (text) => text.split("\n").map((_, i) => `Line ${i}`).join("\n")
+    sing("te", TE)
+    await settle()
+    sing("hi", ["नाव"])
+    await settle()
+    expect(FakeWorker.all).toHaveLength(1)
+    expect(FakeWorker.all[0].texts).toEqual(["పడవ\nవాన", "పిల్లి", "नाव"])
+    expect(FakeWorker.all[0].froms).toEqual(["te", "te", "hi"])
+    expect(said(TE)?.english).toEqual(["Line 0", "Line 1", null, "Line 0"])
+  })
+  it("asks for no more files once it is stopped", async () => {
+    sing("te", TE)
+    stopEngine()
+    await settle()
+    expect(asked).toEqual(["indic/files/engine"])
+    expect(FakeWorker.all[0].taken).toEqual([])
   })
 })
 

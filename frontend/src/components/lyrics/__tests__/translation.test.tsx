@@ -60,6 +60,7 @@ describe("the download", () => {
     const html = ask({})
     expect(html).toContain("To translate Japanese, Aurora downloads 52\u00a0MB once. Nothing is sent.")
     expect(html).toMatch(/Download<\/button>.*Not now<\/button>/)
+    expect(ask({ id: "indic", download: 210_156_529 })).toContain("To translate Telugu, Hindi and Tamil, Aurora downloads 210\u00a0MB once. Nothing is sent.")
   })
   it("shows how far it is, and can be stopped", () => {
     const html = ask({ state: "loading", done: 0.468 })
