@@ -51,14 +51,14 @@ export function ViewHeader({ shelf, pending, title, count, above, lead, ...contr
       {shown && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
       <header ref={head} className={shown ? "shelf-head" : "sticky left-0 flex flex-wrap items-center gap-x-5 gap-y-2 px-4 pt-2 pb-4 md:px-8 md:pt-8"}>
         {above && (shown ? above : <div className="basis-full">{above}</div>)}
-        <div className={shown ? "shelf-name" : "flex min-w-0 flex-1 basis-[220px] items-center gap-5"} {...(controls.menu && menuProps(controls.menu))}>
+        <div className={shown ? "shelf-name" : `${lead ? "" : "head-name "}flex min-w-0 flex-1 basis-[220px] items-center gap-5`} {...(controls.menu && menuProps(controls.menu))}>
           {!shown && lead}
           <div className={shown ? "shelf-title" : "min-w-0"}>
             <h1 className={shown ? undefined : "view-title truncate text-[var(--text)]"}>{title}</h1>
             {count != null && <p className={shown ? undefined : "mt-0.5 text-[13px] tabular-nums text-[var(--text-2)]"}>{count}</p>}
           </div>
         </div>
-        <Controls title={title} {...controls} className={shown ? "shelf-controls" : "flex flex-wrap items-center gap-2"} />
+        <Controls title={title} {...controls} className={shown ? "shelf-controls" : "head-controls flex flex-wrap items-center gap-2"} />
       </header>
     </>
   )
