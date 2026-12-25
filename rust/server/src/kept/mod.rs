@@ -388,9 +388,12 @@ impl Work {
         };
         let made = match made {
             Ok(made) => made,
-            Err(_) => {
+            Err(e) => {
                 // nothing is known, so nothing is stopped or started
-                self.disk = Some((Stop::Folder, Instant::now() + LOOK_AGAIN));
+                let code = e.downcast_ref().and_then(rusqlite::Error::sqlite_error_code);
+                if code != Some(rusqlite::ErrorCode::DatabaseBusy) {
+                    self.disk = Some((Stop::Folder, Instant::now() + LOOK_AGAIN));
+                }
                 return Vec::new();
             }
         };
