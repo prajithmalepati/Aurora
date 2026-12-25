@@ -506,6 +506,7 @@ pub fn import_scanned_songs_opts(
                     }
                 }
                 tx.commit()?;
+                crate::db::leave_a_turn();
                 continue;
             }
             if in_flight == 0 {

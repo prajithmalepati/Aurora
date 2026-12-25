@@ -23,7 +23,8 @@ pub mod tag_tidy;
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 /// Where the one-time copy of a pre-v6 database is written. When that name is
 /// taken by a file that is not a usable backup, `.pre-v6.2.bak`,
@@ -207,12 +208,12 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     }
 
     let existed = db_path.is_file();
-    let conn = Connection::open(db_path)
+    let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open DB at {}", db_path.display()))?;
 
     // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    wait_for_others(&mut conn)?;
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
@@ -229,6 +230,31 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     migrations::run_migrations(&conn)?;
 
     Ok(conn)
+}
+
+/// A write waits for a job that holds the database.
+static SOMEONE_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// Up to 5 s for the database, as `busy_timeout` would, and [`leave_a_turn`] hears of it.
+fn wait_for_others(conn: &mut Connection) -> Result<()> {
+    let mut since = Instant::now();
+    conn.busy_handler(Some(move |tries: i32| {
+        if tries == 0 {
+            since = Instant::now();
+        }
+        SOMEONE_WAITS.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(10));
+        since.elapsed() < Duration::from_secs(5)
+    }))?;
+    Ok(())
+}
+
+/// For a job that writes one batch after the other: SQLite keeps no line, and a job that takes the database back at
+/// once may win until the write that waits gives up.
+pub(crate) fn leave_a_turn() {
+    if SOMEONE_WAITS.swap(false, Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(40));
+    }
 }
 
 /// Open an existing DB read-only (for health/read proofs).
@@ -258,4 +284,43 @@ pub fn open_memory() -> Result<Connection> {
     conn.execute_batch(migrations::INIT_SQL)?;
     migrations::run_migrations(&conn)?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use rusqlite::{Transaction, TransactionBehavior};
+
+    /// How many batches of a job, whose next one is always ready, each of ten writes had to wait for at most.
+    #[test]
+    fn a_write_does_not_wait_for_a_job_of_many_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("aurora.db");
+        let job = open_and_migrate(&path).unwrap();
+        let writer = open_and_migrate(&path).unwrap();
+        let (batches, done) = (AtomicU32::new(0), AtomicBool::new(false));
+        let waited: Vec<rusqlite::Result<u32>> = std::thread::scope(|scope| {
+            let (batches, done) = (&batches, &done);
+            scope.spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let tx = Transaction::new_unchecked(&job, TransactionBehavior::Immediate).unwrap();
+                    std::thread::sleep(Duration::from_millis(40));
+                    tx.commit().unwrap();
+                    batches.fetch_add(1, Ordering::Relaxed);
+                    leave_a_turn();
+                }
+            });
+            let waited = (0..10)
+                .map(|_| {
+                    std::thread::sleep(Duration::from_millis(15));
+                    let before = batches.load(Ordering::Relaxed);
+                    writer.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+                    Ok(batches.load(Ordering::Relaxed) - before)
+                })
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            waited
+        });
+        assert!(waited.iter().all(|w| matches!(w, Ok(0..=4))), "{waited:?}");
+    }
 }
