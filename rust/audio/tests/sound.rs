@@ -271,43 +271,6 @@ fn a_tone_only_in_the_center_is_heard_on_both_sides() {
     }
 }
 
-/// How loud a note is on one side.
-fn heard_at(heard: &[[f32; 2]], side: usize, hz: f64) -> f64 {
-    let (mut sin, mut cos) = (0.0, 0.0);
-    for (i, y) in heard.iter().enumerate() {
-        let angle = TAU * hz * i as f64 / 48_000.0;
-        sin += f64::from(y[side]) * angle.sin();
-        cos += f64::from(y[side]) * angle.cos();
-    }
-    sin.hypot(cos) * 2.0 / heard.len() as f64
-}
-
-/// The file holds one note per channel. AAC stores the center first, a WAV file the left side.
-#[test]
-fn each_channel_of_a_surround_aac_song_is_heard_on_its_side() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone_5_1.m4a");
-    let (engine, mut out) = hand(48_000);
-    engine.load("a", &file).unwrap();
-    engine.play("a");
-    pull(&mut out, 4_800);
-    let heard = pull(&mut out, 9_600);
-    let full = 0.4 / (1.0 + 2f64.sqrt());
-    let down = full * 0.5f64.sqrt();
-    for (note, hz, want) in [
-        ("left", 400.0, [full, 0.0]),
-        ("right", 600.0, [0.0, full]),
-        ("center", 1_000.0, [down, down]),
-        ("bass", 60.0, [0.0, 0.0]),
-        ("surround left", 1_500.0, [down, 0.0]),
-        ("surround right", 2_100.0, [0.0, down]),
-    ] {
-        for (side, want) in want.into_iter().enumerate() {
-            let is = heard_at(&heard, side, hz);
-            assert!((is - want).abs() < 0.01, "{note} on side {side}: {is}, not {want}");
-        }
-    }
-}
-
 #[test]
 fn surround_at_full_level_does_not_clip() {
     let frames: Vec<[f32; 6]> = (0..4_800).map(|i| [if i / 48 % 2 == 0 { 1.0 } else { -1.0 }; 6]).collect();

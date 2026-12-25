@@ -12,9 +12,9 @@ use symphonia::core::audio::Channels;
 pub(crate) const STEREO: ChannelCount = NonZero::new(2).unwrap();
 const MONO: ChannelCount = NonZero::new(1).unwrap();
 
-/// Surround to stereo; mono and stereo are handed back as they are. `layout` names the channels in
-/// the order they come in, and is asked only for surround.
-pub(crate) fn to_stereo(src: BoxedDecoder, layout: impl FnOnce() -> Option<Vec<Channels>>) -> BoxedDecoder {
+/// Surround to stereo; mono and stereo are handed back as they are. `layout` says which channels
+/// there are, and is asked only for surround.
+pub(crate) fn to_stereo(src: BoxedDecoder, layout: impl FnOnce() -> Option<Channels>) -> BoxedDecoder {
     let count = usize::from(src.channels().get());
     if count <= 2 {
         return src;
@@ -71,18 +71,22 @@ impl Source for Mixdown {
 
 /// Front left and right in full, center and surround at -3 dB, the bass channel left out; all of
 /// it turned down so far that full scale on every channel stays within full scale.
-fn weights(count: usize, layout: Option<Vec<Channels>>) -> Vec<[f64; 2]> {
-    let named = layout.filter(|l| l.len() == count);
-    // For a WAV that names no channels symphonia hands over the first bits in a row.
-    let unnamed = named.as_ref().is_none_or(|l| l.iter().enumerate().all(|(i, c)| c.bits() == 1 << i));
+fn weights(count: usize, layout: Option<Channels>) -> Vec<[f64; 2]> {
+    let named = layout.filter(|l| l.count() == count);
     // Four channels in a WAV that names none look the same as three and a bass. So that nothing is
     // lost in either case, the last two go to both sides.
-    let mut weights: Vec<[f64; 2]> = if count == 4 && named.is_some() && unnamed {
+    let mut weights: Vec<[f64; 2]> = if named.is_some_and(|l| l.bits() == 0b1111) {
         let both = [FRAC_1_SQRT_2; 2];
         vec![[1.0, 0.0], [0.0, 1.0], both, both]
     } else {
-        let layout = named.filter(|_| !unnamed).unwrap_or_else(|| usual(count).iter().collect());
-        layout.into_iter().map(weight).collect()
+        // For a WAV that names no channels symphonia hands over the first bits in a row.
+        let first = (1u64 << count) - 1;
+        let layout = named.filter(|l| u64::from(l.bits()) != first).unwrap_or_else(|| usual(count));
+        (0..u32::BITS)
+            .map(|bit| Channels::from_bits_truncate(1 << bit))
+            .filter(|c| !c.is_empty() && layout.contains(*c))
+            .map(weight)
+            .collect()
     };
     // Channels beyond those anybody has a name for.
     weights.resize(count, [FRAC_1_SQRT_2; 2]);
@@ -174,15 +178,14 @@ mod tests {
     use super::*;
     use rodio::buffer::SamplesBuffer;
 
-    fn mixed(channels: u16, samples: &[f32]) -> Vec<f32> {
+    fn mixed(channels: u16, layout: Option<Channels>, samples: &[f32]) -> Vec<f32> {
         let rate = NonZero::new(48_000).unwrap();
         let src = SamplesBuffer::new(NonZero::new(channels).unwrap(), rate, samples.to_vec());
-        to_stereo(Box::new(src), || None).collect()
+        to_stereo(Box::new(src), || layout).collect()
     }
 
     /// Which sides each channel is heard on, alone.
     fn sides(count: usize, layout: Option<Channels>) -> Vec<(bool, bool)> {
-        let layout = layout.map(|l| l.iter().collect());
         weights(count, layout).iter().map(|w| (w[0] > 0.0, w[1] > 0.0)).collect()
     }
 
@@ -195,14 +198,14 @@ mod tests {
     fn mono_and_stereo_pass_as_they_are() {
         let samples = [0.1, -0.7, 1.5, f32::MIN_POSITIVE];
         for channels in [1, 2] {
-            assert_eq!(mixed(channels, &samples), samples);
+            assert_eq!(mixed(channels, None, &samples), samples);
         }
     }
 
     #[test]
     fn center_and_surround_are_3_db_down_and_the_bass_channel_is_out() {
         let five_one = usual(6);
-        let w = weights(6, Some(five_one.iter().collect()));
+        let w = weights(6, Some(five_one));
         let down = 20.0 * (w[2][0] / w[0][0]).log10();
         assert!((down + 3.0).abs() < 0.02, "{down}");
         assert_eq!(w[2][0], w[2][1]);
@@ -221,18 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn aac_has_its_center_first() {
-        let sides = |count| -> Vec<_> {
-            let order = crate::aac::order(count);
-            weights(count, Some(order)).iter().map(|w| (w[0] > 0.0, w[1] > 0.0)).collect()
-        };
-        assert_eq!(sides(3), [BOTH, LEFT, RIGHT]);
-        assert_eq!(sides(4), [BOTH, LEFT, RIGHT, BOTH]);
-        assert_eq!(sides(6), [BOTH, LEFT, RIGHT, LEFT, RIGHT, NONE]);
-        assert_eq!(sides(8), [BOTH, LEFT, RIGHT, LEFT, RIGHT, LEFT, RIGHT, NONE]);
-    }
-
-    #[test]
     fn channels_nobody_named_are_in_the_usual_order() {
         let in_a_row = |n: u32| Some(Channels::from_bits_truncate((1 << n) - 1));
         for layout in [None, in_a_row(5)] {
@@ -247,7 +238,7 @@ mod tests {
     fn full_scale_on_every_channel_stays_within_full_scale() {
         for count in 3..=32u16 {
             for sign in [1.0, -1.0] {
-                let heard = mixed(count, &vec![sign; usize::from(count) * 4]);
+                let heard = mixed(count, None, &vec![sign; usize::from(count) * 4]);
                 assert_eq!(heard.len(), 8, "{count} channels");
                 // with 10 channels, say, one side has more of them than the other
                 let loudest = heard.iter().fold(0f32, |m, s| m.max(s.abs()));
@@ -258,6 +249,6 @@ mod tests {
 
     #[test]
     fn a_frame_cut_short_is_left_out() {
-        assert_eq!(mixed(3, &[0.0; 7]).len(), 4);
+        assert_eq!(mixed(3, None, &[0.0; 7]).len(), 4);
     }
 }

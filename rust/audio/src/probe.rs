@@ -2,7 +2,7 @@ use crate::{AudioError, validate_audio_path};
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::audio::{Channels, SignalSpec};
-use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, DecoderOptions};
+use symphonia::core::codecs::{CodecParameters, DecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
@@ -61,7 +61,7 @@ fn first_sound(
 }
 
 /// Which channels a file that passed [`probe_file`] holds, in the order they are decoded in.
-pub(crate) fn layout(path: &Path) -> Option<Vec<Channels>> {
+pub(crate) fn layout(path: &Path) -> Option<Channels> {
     let mut format = open(path).ok()?;
     let track = format.default_track()?;
     let (id, params) = (track.id, track.codec_params.clone());
@@ -69,12 +69,7 @@ pub(crate) fn layout(path: &Path) -> Option<Vec<Channels>> {
         return None;
     }
     let (heard, _) = first_sound(&mut *format, id, &params).ok()?;
-    let channels = heard?.channels;
-    Some(if params.codec == CODEC_TYPE_AAC {
-        crate::aac::order(channels.count())
-    } else {
-        channels.iter().collect()
-    })
+    heard.map(|spec| spec.channels)
 }
 
 /// Open `path` (validated first) and read its stream parameters. When the
