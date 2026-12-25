@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, RunEvent};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, RunEvent};
 
 #[derive(Default)]
 struct SidecarState {
@@ -100,6 +100,9 @@ fn run_bridge(package: &tauri::PackageInfo) -> ! {
     std::process::exit(1)
 }
 
+/// The window's size where there is room for it.
+const FIRST_SIZE: LogicalSize<f64> = LogicalSize { width: 1280.0, height: 800.0 };
+
 /// A window larger than the room beside the taskbar would hide the player: 1280x800 on a small screen, or a size saved
 /// on another one.
 fn fit_on_screen(window: &tauri::WebviewWindow) -> tauri::Result<()> {
@@ -132,6 +135,19 @@ fn fitted(
         let y = within(at.y, room.position.y, room.size.height - fit.height);
         (PhysicalPosition::new(x, y), fit)
     })
+}
+
+/// The window as it opens on a screen without room for all of it. [`fit_on_screen`] has its turn only once the web view
+/// is there, which takes seconds at the very first start. None: there is room.
+fn first_place(room: &PhysicalRect<i32, u32>, scale: f64) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)> {
+    // what Windows puts around it
+    const FRAME: LogicalSize<f64> = LogicalSize { width: 16.0, height: 39.0 };
+    let outer: PhysicalSize<u32> =
+        LogicalSize::new(FIRST_SIZE.width + FRAME.width, FIRST_SIZE.height + FRAME.height).to_physical(scale);
+    let middle = room.position.x + room.size.width.saturating_sub(outer.width) as i32 / 2;
+    let (at, size) = fitted(room, PhysicalPosition::new(middle, room.position.y), outer)?;
+    let size: LogicalSize<f64> = size.to_logical(scale);
+    Some((at.to_logical(scale), LogicalSize::new(size.width - FRAME.width, size.height - FRAME.height)))
 }
 
 /// Switch the assistant's door off, so that its key's file does not outlive the
@@ -505,7 +521,7 @@ fn error_dialog(
     msg: &str,
 ) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
     use tauri_plugin_dialog::DialogExt;
-    let dialog = app.dialog().message(msg).title("Aurora — Backend Error");
+    let dialog = app.dialog().message(msg).title("Aurora");
     match app.get_webview_window("main") {
         Some(window) => dialog.parent(&window),
         None => dialog,
@@ -731,15 +747,21 @@ pub fn run() {
             // `sidecar_endpoint` for its port. The token is injected before page
             // JS on every navigation.
             let init = format!("window.__AURORA_TOKEN__ = \"{token}\";");
-            let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let mut window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 .title("Aurora")
-                .inner_size(1280.0, 800.0)
+                .inner_size(FIRST_SIZE.width, FIRST_SIZE.height)
                 .min_inner_size(960.0, 600.0)
                 // the page's ground (--ground), so that no white is ever seen
                 .background_color(tauri::window::Color(5, 6, 9, 255))
-                .initialization_script(&init)
-                .build()?;
+                .initialization_script(&init);
             // elsewhere the desktop sees to it
+            if cfg!(windows)
+                && let Ok(Some(screen)) = app.primary_monitor()
+                && let Some((at, size)) = first_place(screen.work_area(), screen.scale_factor())
+            {
+                window = window.position(at.x, at.y).inner_size(size.width, size.height);
+            }
+            let window = window.build()?;
             if cfg!(windows) && let Err(e) = fit_on_screen(&window) {
                 log::warn!("the window's size could not be checked: {e}");
             }
@@ -777,6 +799,16 @@ mod tests {
         assert_eq!(fitted(&room(0), at(300, 26), size(1296, 839)), Some((at(70, 0), size(1296, 720))));
         assert_eq!(fitted(&room(-1366), at(-1400, 10), size(1936, 1056)), Some((at(-1366, 0), size(1366, 720))));
         assert_eq!(fitted(&room(0), at(900, 400), size(1296, 720)), None, "it fits, and stays where it was put");
+    }
+
+    #[test]
+    fn the_first_window_opens_as_large_as_there_is_room() {
+        let room = |w, h| PhysicalRect { position: PhysicalPosition::new(0, 0), size: PhysicalSize::new(w, h) };
+        let (at, size) = (LogicalPosition::new, LogicalSize::new);
+        assert_eq!(first_place(&room(1920, 1032), 1.0), None);
+        assert_eq!(first_place(&room(1366, 720), 1.0), Some((at(35.0, 0.0), size(1280.0, 681.0))));
+        // 1920x1080 at 150 %
+        assert_eq!(first_place(&room(1920, 1008), 1.5), Some((at(0.0, 0.0), size(1264.0, 633.0))));
     }
 
     #[test]
