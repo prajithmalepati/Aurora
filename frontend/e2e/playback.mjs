@@ -3241,6 +3241,81 @@ async function dropdowns({ page }) {
   }
 }
 
+/** The list of columns over everything in a small window: by pointer and keyboard, and a column moved with either. */
+async function columnList({ page }) {
+  const before = page.viewportSize()
+  const main = page.locator("[data-scroll-main]")
+  const button = main.locator("button", { hasText: /^Columns$/ })
+  const list = page.getByRole("dialog", { name: "Columns", exact: true })
+  const gone = () => list.waitFor({ state: "detached" })
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+  const order = () => list.getByRole("checkbox").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")))
+  const grip = (name) => list.getByRole("button", { name: `Move ${name}`, exact: true })
+  const press = async (key) => {
+    await page.keyboard.press(key)
+    await sleep(350)
+  }
+  try {
+    await page.setViewportSize({ width: 1000, height: 640 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await main.locator("tbody tr").first().waitFor()
+    await button.click()
+    await list.waitFor()
+    await sleep(200)
+    const seen = await list.evaluate((el) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect()
+      const middle = (left + right) / 2
+      const over = [top + 12, (top + bottom) / 2, bottom - 12].every((y) => el.contains(document.elementFromPoint(middle, y)))
+      return { over, inside: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight, left, top, right, bottom }
+    })
+    check("column-list: it lies whole within a small window, over everything", seen.over && seen.inside, JSON.stringify(seen))
+    await press("Escape")
+    await gone()
+    check("column-list: Escape closes it, and the focus is back on the button", await focused(button))
+
+    await button.click()
+    await list.waitFor()
+    await main.locator("h1").click()
+    await gone()
+    check("column-list: a press outside closes it", true)
+
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await list.waitFor()
+    const was = await order()
+    const [first, second] = was
+    await grip(first).focus()
+    await press("Space")
+    await press("ArrowDown")
+    await press("Escape")
+    check("column-list: Escape puts back a column that is being moved, and leaves the list open",
+      await list.isVisible() && (await order()).join() === was.join() && await focused(grip(first)), (await order()).join())
+    await press("Space")
+    await press("ArrowDown")
+    await press("Space")
+    const moved = await order()
+    check("column-list: the keyboard moves a column", moved[0] === second && moved[1] === first && await list.isVisible(), moved.join())
+
+    const from = await grip(second).boundingBox()
+    const to = await grip(first).boundingBox()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 8, { steps: 3 })
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 + 4, { steps: 6 })
+    await sleep(200)
+    await page.mouse.up()
+    await sleep(400)
+    check("column-list: and so does the pointer", (await order()).join() === was.join() && await list.isVisible(), (await order()).join())
+
+    await press("Escape")
+    await gone()
+    check("column-list: then Escape closes it", await focused(button))
+  } finally {
+    await page.setViewportSize(before)
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -3298,6 +3373,7 @@ const SCENARIOS = {
   "keep-offline": keepOffline,
   "waiting-rows": waitingRows,
   "dropdowns": dropdowns,
+  "column-list": columnList,
 }
 
 const wanted = process.argv.slice(2)

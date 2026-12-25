@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect, useMemo } from "react"
+import { useState, useRef, useCallback, useMemo } from "react"
+import { Popover } from "@base-ui/react/popover"
 import { GripVertical, RotateCcw, Columns3 } from "lucide-react"
 import {
   DndContext,
@@ -7,6 +8,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type DragCancelEvent,
   type DragEndEvent,
 } from "@dnd-kit/core"
 import {
@@ -58,6 +60,7 @@ function SortableColumnItem({
     >
       <button
         type="button"
+        aria-label={`Move ${col.label}`}
         className="flex-shrink-0 cursor-grab active:cursor-grabbing"
         {...attributes}
         {...listeners}
@@ -67,6 +70,7 @@ function SortableColumnItem({
       <button
         type="button"
         role="checkbox"
+        aria-label={col.label}
         aria-checked={!isHidden}
         onClick={onToggle}
         className="h-3.5 w-3.5 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color] duration-150 flex-shrink-0"
@@ -99,38 +103,13 @@ interface ColumnPickerProps {
 
 export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
   const [open, setOpen] = useState(false)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
+  /** a column is being moved: Escape puts it back and leaves the list open */
+  const moving = useRef(false)
 
   const config = useColumnStore((s) => s.getConfig(columnContext))
   const toggleVisible = useColumnStore((s) => s.toggleVisible)
   const setOrder = useColumnStore((s) => s.setOrder)
   const reset = useColumnStore((s) => s.reset)
-
-  // Close on click outside
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (
-        panelRef.current && !panelRef.current.contains(e.target as Node) &&
-        buttonRef.current && !buttonRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", handler)
-    return () => document.removeEventListener("mousedown", handler)
-  }, [open])
-
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
-    }
-    document.addEventListener("keydown", handler)
-    return () => document.removeEventListener("keydown", handler)
-  }, [open])
 
   // dnd-kit sensors
   const sensors = useSensors(
@@ -147,6 +126,7 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
+      moving.current = false
       const { active, over } = event
       if (!over || active.id === over.id) return
 
@@ -167,13 +147,27 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
     [orderedIds, columnContext, setOrder]
   )
 
+  // the same press of Escape is still on its way to the list, and to the app, which takes the focus away
+  const handleDragCancel = ({ activatorEvent }: DragCancelEvent) => {
+    requestAnimationFrame(() => {
+      moving.current = false
+      if (activatorEvent instanceof KeyboardEvent) (activatorEvent.target as HTMLElement).focus()
+    })
+  }
+
   const hiddenSet = new Set(config.hidden)
 
   return (
-    <div className="relative">
-      <button
-        ref={buttonRef}
-        onClick={() => setOpen(!open)}
+    <Popover.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details.reason === "escape-key" && moving.current) {
+          details.cancel()
+          details.allowPropagation()
+        } else setOpen(next)
+      }}
+    >
+      <Popover.Trigger
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
           open
             ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
@@ -182,52 +176,55 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
       >
         <Columns3 className="h-3.5 w-3.5" />
         Columns
-      </button>
-
-      {open && (
-        <div
-          ref={panelRef}
-          className="menu absolute right-0 top-full mt-1 z-50 min-w-[200px] max-w-[260px] max-h-[min(420px,44vh)] overflow-y-auto p-1.5"
-        >
-          <div className="px-3 pb-1 pt-1.5">
-            <span className="text-[13px] font-medium text-[var(--text-2)]">
-              Columns
-            </span>
-          </div>
-
-          {/* Column list — dnd-kit sortable */}
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-[70]">
+          <Popover.Popup
+            aria-label="Columns"
+            className="menu max-h-[min(420px,var(--available-height))] min-w-[200px] max-w-[min(260px,var(--available-width))] overflow-y-auto overscroll-contain p-1.5 outline-none"
           >
-            <SortableContext items={orderedIds} strategy={verticalListSortingStrategy}>
-              <div className="py-0.5">
-                {orderedIds.map((id) => (
-                  <SortableColumnItem
-                    key={id}
-                    id={id}
-                    isHidden={hiddenSet.has(id)}
-                    noRoom={noRoom.includes(id)}
-                    onToggle={() => toggleVisible(columnContext, id)}
-                  />
-                ))}
-              </div>
-            </SortableContext>
-          </DndContext>
+            <div className="px-3 pb-1 pt-1.5">
+              <span className="text-[13px] font-medium text-[var(--text-2)]">
+                Columns
+              </span>
+            </div>
 
-          {/* Reset */}
-          <div className="border-t border-[var(--hair)] mt-1 pt-1">
-            <button
-              onClick={() => { reset(columnContext); setOpen(false) }}
-              className="menu-item !min-h-[30px] !text-[13px] text-[var(--text-2)]"
+            {/* Column list — dnd-kit sortable */}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={() => { moving.current = true }}
+              onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset to default
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+              <SortableContext items={orderedIds} strategy={verticalListSortingStrategy}>
+                <div className="py-0.5">
+                  {orderedIds.map((id) => (
+                    <SortableColumnItem
+                      key={id}
+                      id={id}
+                      isHidden={hiddenSet.has(id)}
+                      noRoom={noRoom.includes(id)}
+                      onToggle={() => toggleVisible(columnContext, id)}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+
+            {/* Reset */}
+            <div className="border-t border-[var(--hair)] mt-1 pt-1">
+              <button
+                onClick={() => { reset(columnContext); setOpen(false) }}
+                className="menu-item !min-h-[30px] !text-[13px] text-[var(--text-2)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset to default
+              </button>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
