@@ -95,10 +95,10 @@ describe("what is said", () => {
   it("about removing", async () => {
     const { removalText } = await import("@/stores/serverStore")
     expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3 })).toBe(
-      "This takes 1,200 songs and 1 tag on them out of your library. Tags and play counts cannot be brought back. 3 places in playlists stay as gray rows until the songs are back. Nothing changes on the server.",
+      "This takes 1,200 songs and 1 tag on them out of your library. Tags and plays come back when the same songs do. 3 places in playlists stay as gray rows until the songs are back. Nothing changes on the server.",
     )
     expect(removalText({ songs: 1, tags: 2, playlist_entries: 1 })).toBe(
-      "This takes 1 song and 2 tags on them out of your library. Tags and play counts cannot be brought back. 1 place in playlists stays as a gray row until the song is back. Nothing changes on the server.",
+      "This takes 1 song and 2 tags on them out of your library. Tags and plays come back when the same songs do. 1 place in playlists stays as a gray row until the song is back. Nothing changes on the server.",
     )
     expect(removalText({ songs: 0, tags: 0, playlist_entries: 0 })).toBe(
       "It has no songs in your library. Nothing changes on the server.",
