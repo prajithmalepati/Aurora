@@ -331,6 +331,14 @@ pub fn set_copy(conn: &Connection, copy: &Copy) -> Result<()> {
     Ok(())
 }
 
+/// The song has another address, and its file is the same: the copy is of the file the server has now.
+pub(super) fn follow(conn: &Connection, song_id: i64) -> Result<()> {
+    for song in served(conn, &[song_id])? {
+        conn.execute("UPDATE kept_files SET stamp = ?2 WHERE song_id = ?1", params![song_id, song.stamp])?;
+    }
+    Ok(())
+}
+
 pub fn forget_copy(conn: &Connection, name: &str) -> Result<()> {
     conn.execute("DELETE FROM kept_files WHERE name = ?1", [name])?;
     Ok(())

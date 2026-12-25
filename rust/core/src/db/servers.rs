@@ -11,7 +11,7 @@ use rusqlite::{
 };
 
 use super::queries::{ImportSong, chrono_now};
-use super::{edits, waiting};
+use super::{edits, kept, waiting};
 use crate::scanner::remote::{Art, FileTags};
 use crate::subsonic::RemoteSong;
 use crate::webdav::names::Named;
@@ -550,12 +550,14 @@ fn by_key(songs: &[Known], key: fn(&Known) -> Option<String>) -> HashMap<String,
     out
 }
 
-/// The songs of a server that nothing of the listener's points at, in whatever table.
+/// The songs of a server that nothing of the listener's points at, in whatever table. What is kept on this computer
+/// is noted by Aurora itself, in the middle of a pass too, and follows the lists.
 fn untouched(conn: &Connection, source: &str) -> Result<HashSet<i64>> {
     let nowhere: Vec<String> = conn
         .prepare(
             "SELECT 'AND id NOT IN (SELECT ' || f.\"from\" || ' FROM ' || m.name || ')' \
-             FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs'",
+             FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'songs' \
+             AND m.name NOT IN ('kept_songs', 'kept_files')",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -599,6 +601,7 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
         return Ok(());
     }
     let free = untouched(conn, &source)?;
+    let (copied, _) = kept::state(conn)?;
     new.retain(|s| free.contains(&s.id));
 
     let now = chrono_now();
@@ -621,6 +624,8 @@ fn follow_moved(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Re
             take.execute(params![old.id, new.address, new.cover, new.size, new.stamp, now])?;
             if old.stamp != new.stamp {
                 read_again.execute([old.id])?;
+            } else if copied.contains(&old.id) && old.size.is_some() && old.size == new.size {
+                kept::follow(conn, old.id)?;
             }
             done.extend([old.id, new.id]);
         }
@@ -989,6 +994,33 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_copy_follows_the_same_file_and_no_other() {
+        let (conn, id) = setup();
+        look(&conn, id, &[file("a.flac", 10, "a"), file("b.flac", 20, "b"), file("c.flac", 30, "c")]);
+        // the third one was out of date before
+        conn.execute_batch("INSERT INTO kept_files (song_id, name, stamp, size, kept_at) SELECT id, id || 'n', 's', file_size, 'x' FROM songs")
+            .unwrap();
+        for song in [1, 2] {
+            kept::follow(&conn, song).unwrap();
+        }
+        let current = || [1, 2, 3].map(|song| kept::copy(&conn, song).unwrap().unwrap().1);
+        assert_eq!(current(), [true, true, false]);
+        let next = [file("D/a.flac", 10, "a"), file("D/b.flac", 20, "new"), file("D/c.flac", 30, "c")];
+        upsert_files(&conn, id, &next).unwrap();
+        // a look at the kept lists came in between
+        conn.execute_batch(
+            "INSERT INTO kept_lists (album, added_at) VALUES ('a', 'x');
+             INSERT INTO kept_songs SELECT 1, id FROM songs;
+             INSERT INTO kept_files (song_id, name, stamp, size, kept_at) SELECT id, id || 'n', 's', 1, 'x' FROM songs WHERE id > 3",
+        )
+        .unwrap();
+        look(&conn, id, &next);
+        assert_eq!(rows(&conn), "1 D/a.flac, 2 D/b.flac, 3 D/c.flac");
+        assert_eq!(current(), [true, false, false]);
+        assert_eq!(text(&conn, "SELECT group_concat(song_id) FROM kept_songs"), "1,2,3");
+    }
+
+    #[test]
     fn of_equal_files_none_is_guessed() {
         let (conn, id) = setup();
         look(&conn, id, &[file("a.flac", 10, "a")]);
@@ -1022,8 +1054,6 @@ mod tests {
             "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (2, 1, 1)",
             "INSERT INTO aurora_ext (song_id, play_count) VALUES (2, 1)",
             "INSERT INTO lyrics_cache (song_id, source, fetched_at) VALUES (2, 'x', 1)",
-            "INSERT INTO kept_lists (album, added_at) VALUES ('a', 'x'); INSERT INTO kept_songs VALUES (1, 2)",
-            "INSERT INTO kept_files (song_id, name, stamp, size, kept_at) VALUES (2, 'n', 's', 1, 'x')",
             "INSERT INTO playlist_missing (playlist_id, position, title, artist, refused, added_at) VALUES (1, 0, 't', 'a', '7 2', 'x')",
             "UPDATE songs SET user_edits = '{\"title\": \"x\"}' WHERE id = 2",
         ] {
