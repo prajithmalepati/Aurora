@@ -815,6 +815,8 @@ html:not([data-shelf]) .song-list { container-type: inline-size; }
   opacity: clamp(0, (var(--aside, 0) - 0.4) * 2, 1);
   transform: translateX(calc((1 - var(--aside, 0)) * 9vw));
 }
+/* a word can be wider than its line */
+.sky-lyrics, .side-panel { overflow-wrap: anywhere; }
 .sky-page { position: relative; flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent); }
 .sky-lines { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .sky-lines > div { padding: 40vh 4px 52vh; }
