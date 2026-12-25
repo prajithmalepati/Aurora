@@ -9,7 +9,7 @@ export function Cover({ song, large = false }: { song: CoverSong; large?: boolea
   const [failed, setFailed] = useState<string | null>(null)
   if (url && url !== failed) {
     // the same request mode as the scene's, or one would be refused what the other cached
-    return <img src={url} alt="" crossOrigin="anonymous" draggable={false} onError={() => setFailed(url)} />
+    return <img src={url} alt="" fetchPriority="low" crossOrigin="anonymous" draggable={false} onError={() => setFailed(url)} />
   }
   return (
     <span className="night-sleeve" style={{ background: `oklch(.32 .07 ${cover.hue})` }} aria-hidden="true">
