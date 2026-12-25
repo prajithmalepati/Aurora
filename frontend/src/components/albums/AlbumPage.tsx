@@ -21,8 +21,8 @@ function useBackKeys(onBack: () => void) {
     const onKey = (e: KeyboardEvent) => {
       const back = e.key === "Escape" || (e.altKey && e.key === "ArrowLeft")
       if (!back || useStage.getState().lifted) return
-      // a dialog, a menu, a panel or rows being ticked have it first
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel]')) return
+      // a dialog, a menu, a panel, rows being ticked or songs being dragged have it first
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel], [data-song-drag]')) return
       // and so has a box being typed into
       if ((e.target as HTMLElement).closest?.("input, textarea")) return
       e.preventDefault()

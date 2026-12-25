@@ -8,6 +8,7 @@ import type { Target } from "@/components/menu/types"
 import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
+import { pressSongs } from "./songDrag"
 
 /** What a row asks of its list. */
 export interface RowActions {
@@ -73,6 +74,7 @@ export const SongRow = memo(function SongRow({
   }
 
   const canPlay = isPlayable(song)
+  const menu = menuProps(menuTarget)
 
   // Build cell context for registry render functions
   const cellCtx: CellCtx = {
@@ -90,7 +92,11 @@ export const SongRow = memo(function SongRow({
       <tr
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
-        {...menuProps(menuTarget)}
+        {...menu}
+        onPointerDown={(e) => {
+          menu.onPointerDown(e)
+          pressSongs(e, menuTarget)
+        }}
         data-at={index}
         data-song-id={song.id}
         data-current={isCurrentSong || undefined}
