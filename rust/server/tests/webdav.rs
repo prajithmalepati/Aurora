@@ -313,6 +313,32 @@ async fn marked(state: &AppState) -> (i64, i64) {
     (s.song_count, s.song_count - s.present_count)
 }
 
+#[tokio::test]
+async fn a_renamed_folder_is_neither_new_nor_missing() {
+    let (server, state, from, _dir) = folders().await;
+    const SONG: &str = "SELECT id || ' ' || title || ' ' || external_id FROM songs WHERE title = 'Tag title'";
+    let song = async || state.conn.lock().await.query_row(SONG, [], |r| r.get::<_, String>(0)).unwrap();
+    let was = song().await;
+    let mut moved = storage();
+    moved.0.insert(0, ("/", None));
+    for (path, _) in &mut moved.0 {
+        *path = match *path {
+            "/Music/Band/Album/" => "/Music/Band/Renamed/",
+            "/Music/Band/Album/01%20-%20Path%20name.wav" => "/Music/Band/Renamed/01%20-%20Path%20name.wav",
+            "/Music/Band/Album/cover.png" => "/Music/Band/Renamed/cover.png",
+            "/Music/Band/Album/notes.txt" => "/Music/Band/Renamed/notes.txt",
+            other => other,
+        };
+    }
+    server.reset().await;
+    Mock::given(sent("Authorization", AUTH)).respond_with(moved).mount(&server).await;
+    let out = run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap();
+    assert_eq!((out.counts.added, out.missing, out.held_back, out.complete), (0, 0, 0, true));
+    assert_eq!(marked(&state).await, (3, 0));
+    assert_eq!(song().await, was.replace("/Album/", "/Renamed/"));
+    assert_eq!(gets(&server).await, 0, "nothing is read again");
+}
+
 /// Whatever the storage answers for its first folder or for one inside, with the
 /// user's yes or without: only a listing says that a song is gone.
 #[tokio::test]

@@ -410,6 +410,7 @@ pub async fn restore_waiting(
     }
     row.isrc = row.isrc.and_then(|t| recording::isrc(&t));
     row.mbid = row.mbid.and_then(|t| recording::mbid(&t));
+    (row.start_time_ms, row.end_time_ms) = trim_of(row.start_time_ms, row.end_time_ms);
     let conn = state.conn.lock().await;
     match waiting::restore(&conn, playlist_id, &row) {
         Ok(Some(id)) => with_playlist(&conn, playlist_id, serde_json::json!({ "id": id })),
@@ -769,6 +770,14 @@ fn name_from(filename: &str) -> String {
     if stem.is_empty() { UNNAMED } else { stem }.to_string()
 }
 
+/// Start and end as a file or a window names them; ones that cannot be are none.
+fn trim_of(start: i64, end: i64) -> (i64, i64) {
+    match (start.max(0), end.max(0)) {
+        (start, end) if end != 0 && start >= end => (0, 0),
+        trim => trim,
+    }
+}
+
 fn from_csv(data: &[u8], filename: &str) -> Result<ListFile, String> {
     if data.contains(&0) {
         return Err(Error::NotAPlaylist.to_string());
@@ -819,7 +828,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
         .iter()
         .map(|s| {
             let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-            let ms = |key: &str| s.get(key).and_then(Value::as_i64).map_or(0, |ms| ms.max(0));
+            let ms = |key: &str| s.get(key).and_then(Value::as_i64).unwrap_or(0);
             ImportSong {
                 file_path: text("file_path"),
                 title: text("title").unwrap_or_default(),
@@ -828,10 +837,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
                 duration: s.get("duration").and_then(Value::as_f64),
                 isrc: text("isrc").and_then(|t| recording::isrc(&t)),
                 mbid: text("mbid").and_then(|t| recording::mbid(&t)),
-                trim: match (ms("start_time_ms"), ms("end_time_ms")) {
-                    (start, end) if end != 0 && start >= end => (0, 0),
-                    trim => trim,
-                },
+                trim: trim_of(ms("start_time_ms"), ms("end_time_ms")),
             }
         })
         .collect();

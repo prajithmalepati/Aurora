@@ -36,6 +36,11 @@ pub struct Removed {
     pub line: Option<String>,
     /// The ids of the songs the user said it is not.
     pub refused: Vec<i64>,
+    /// Where the song starts and ends in the playlist.
+    #[serde(default)]
+    pub start_time_ms: i64,
+    #[serde(default)]
+    pub end_time_ms: i64,
     pub added_at: String,
 }
 
@@ -56,6 +61,13 @@ fn refused_of(conn: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
     Ok(ids_of(refused.flatten().as_deref()))
 }
 
+/// The songs the user said no to, in whatever playlist.
+pub(super) fn refused_songs(conn: &Connection) -> rusqlite::Result<HashSet<i64>> {
+    let mut stmt = conn.prepare("SELECT refused FROM playlist_missing WHERE refused IS NOT NULL")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.iter().flat_map(|ids| ids_of(Some(ids))).collect())
+}
+
 /// A song that takes the place of another is refused where that one was.
 pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusqlite::Result<()> {
     conn.execute(
@@ -68,7 +80,8 @@ pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusq
 
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
-        "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused FROM playlist_missing \
+        "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
+         start_time_ms, end_time_ms FROM playlist_missing \
          WHERE ?1 IS NULL OR playlist_id = ?1 ORDER BY playlist_id, position, id",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
@@ -84,7 +97,7 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
                 duration: r.get(6)?,
                 isrc: r.get(7)?,
                 mbid: r.get(8)?,
-                ..Default::default()
+                trim: (r.get(11)?, r.get(12)?),
             },
             refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
         })
@@ -107,8 +120,8 @@ pub(super) fn add(conn: &Connection, playlist_id: i64, position: i64, song: &Imp
     let path = song.file_path.as_deref().filter(|p| !p.is_empty());
     let title = if song.title.is_empty() { path.map(name_of).unwrap_or_default() } else { song.title.clone() };
     conn.prepare_cached(
-        "INSERT INTO playlist_missing (playlist_id, position, title, artist, album, duration, isrc, mbid, line, added_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO playlist_missing (playlist_id, position, title, artist, album, duration, isrc, mbid, line, \
+         start_time_ms, end_time_ms, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute(params![
         playlist_id,
@@ -120,6 +133,8 @@ pub(super) fn add(conn: &Connection, playlist_id: i64, position: i64, song: &Imp
         song.isrc,
         song.mbid,
         path,
+        song.trim.0,
+        song.trim.1,
         now
     ])?;
     Ok(())
@@ -249,17 +264,20 @@ pub(super) fn put_in_order(
 /// Gives the row's place to the song. False when the row or the song is gone, or the playlist has the song already; the
 /// row has nothing more to wait for then either.
 fn place(tx: &Connection, row: i64, song: i64, now: &str) -> rusqlite::Result<bool> {
-    let place: Option<(i64, i64)> = tx
+    let place: Option<(i64, i64, i64, i64)> = tx
         .prepare_cached(
             "DELETE FROM playlist_missing WHERE id = ?1 AND EXISTS (SELECT 1 FROM songs WHERE id = ?2) \
-             RETURNING playlist_id, position",
+             RETURNING playlist_id, position, start_time_ms, end_time_ms",
         )?
-        .query_row([row, song], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row([row, song], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
-    let Some((playlist, position)) = place else { return Ok(false) };
+    let Some((playlist, position, start, end)) = place else { return Ok(false) };
     let placed = tx
-        .prepare_cached("INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)")?
-        .execute(params![playlist, song, position, now])?
+        .prepare_cached(
+            "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![playlist, song, position, now, start, end])?
         > 0;
     if !placed {
         close_gap(tx, playlist, position)?;
@@ -357,7 +375,8 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
     let removed = tx
         .prepare(
             "DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 \
-             RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, added_at",
+             RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, \
+             start_time_ms, end_time_ms, added_at",
         )?
         .query_row([row, playlist_id], |r| {
             Ok(Removed {
@@ -370,7 +389,9 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
                 mbid: r.get(6)?,
                 line: r.get(7)?,
                 refused: ids_of(r.get::<_, Option<String>>(8)?.as_deref()),
-                added_at: r.get(9)?,
+                start_time_ms: r.get(9)?,
+                end_time_ms: r.get(10)?,
+                added_at: r.get(11)?,
             })
         })
         .optional()?;
@@ -398,8 +419,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
     open_gap(&tx, playlist_id, position)?;
     tx.execute(
         "INSERT INTO playlist_missing \
-         (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, added_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
+         start_time_ms, end_time_ms, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             playlist_id,
             position,
@@ -411,6 +432,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
             row.mbid,
             row.line,
             refused_text(&row.refused),
+            row.start_time_ms,
+            row.end_time_ms,
             row.added_at
         ],
     )?;
@@ -450,6 +473,7 @@ pub fn among(conn: &Connection, playlist_id: i64, songs: Vec<Value>) -> Result<V
         let song = json!({
             "title": s.title, "artist": s.artist, "album": s.album, "duration": s.duration.map(|d| d as i64),
             "file_path": s.file_path, "isrc": s.isrc, "mbid": s.mbid,
+            "start_time_ms": s.trim.0, "end_time_ms": s.trim.1,
         });
         (position, song)
     }));
@@ -603,6 +627,21 @@ mod tests {
             restore(&conn, list, &row).unwrap().unwrap();
         }
         assert_eq!(order(&conn, other), "x 1 y 2 z", "another playlist is left alone");
+    }
+
+    #[test]
+    fn start_and_end_wait_with_the_row() {
+        let conn = crate::db::open_memory().unwrap();
+        let trimmed = ImportSong { trim: (1500, 9000), ..line("A") };
+        let list = import_playlist(&conn, "P", None, None, None, None, None, &[trimmed]).unwrap().playlist_id;
+        let row = remove(&conn, list, row_of(&conn, "A")).unwrap().unwrap();
+        restore(&conn, list, &row).unwrap().unwrap();
+        let saved = among(&conn, list, Vec::new()).unwrap();
+        assert_eq!((&saved[0]["start_time_ms"], &saved[0]["end_time_ms"]), (&json!(1500), &json!(9000)));
+        song(&conn, 1, "A");
+        assert_eq!(settle(&conn).unwrap(), 1);
+        let trim = conn.query_row("SELECT start_time_ms, end_time_ms FROM playlist_songs", [], |r| Ok((r.get(0)?, r.get(1)?)));
+        assert_eq!(trim.unwrap(), (1500i64, 9000i64));
     }
 
     #[test]

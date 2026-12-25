@@ -171,6 +171,7 @@ async fn pass(
     mut progress: impl FnMut(Step) + Send,
 ) -> Result<Outcome, Failure> {
     let server_id = from.key.1;
+    let newest = stored(servers::newest(&*db.lock().await))?;
     let mut out = Outcome::default();
     let mut seen = HashSet::new();
     // by folder, the picture whose name says most that it is the cover
@@ -205,7 +206,10 @@ async fn pass(
         && stored(servers::get(&*db.lock().await, server_id))?.is_some_and(|s| s.song_count > 0);
     out.complete = walk.complete() && !emptied;
     if out.complete {
-        let marked = stored(servers::mark_missing(&*db.lock().await, server_id, &seen, gone))?;
+        let conn = db.lock().await;
+        let marked = stored(servers::mark_missing(&conn, server_id, &seen, gone))?;
+        // without the rows of files that only moved
+        out.counts.added = stored(servers::added_since(&conn, server_id, newest))?;
         (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     let found = seen.len();
