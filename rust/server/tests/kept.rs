@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aurora_core::db::kept as db;
 use aurora_core::db::servers::{self, FileSong, stamp_of};
 use aurora_core::scrobble::secrets::{self, ServerSecret};
 use aurora_core::subsonic::RemoteSong;
@@ -741,4 +742,63 @@ async fn a_song_two_lists_need_stays_for_the_other_and_goes_with_its_server() {
     assert_eq!(k.names(), name);
     assert!(k.ask("DELETE", "/api/servers/1?confirm=true", json!({})).await.status.is_success());
     k.until_there("nothing", <[String]>::is_empty).await;
+}
+
+/// An album of two songs, kept and copied.
+async fn kept_album() -> (Kept, Vec<String>) {
+    let k = cloud(2).await;
+    k.sql("UPDATE songs SET album = 'One', album_artist = 'A', track_number = id").await;
+    let kept = k.ask("POST", "/api/kept", json!({"album": "One", "album_artist": "A"})).await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text());
+    let running = kept::start(k.state.clone()).unwrap();
+    k.until_kept(2).await;
+    running.abort();
+    let _ = running.await;
+    let names = k.names();
+    (k, names)
+}
+
+#[tokio::test]
+async fn a_new_name_costs_a_kept_album_no_copy_even_when_another_list_is_kept_meanwhile() {
+    let (k, names) = kept_album().await;
+    k.sql("UPDATE songs SET missing_since = 'x' WHERE id = 2").await;
+    k.sql("UPDATE songs SET album = 'Won' WHERE id = 1").await;
+    let both = k.ask("POST", "/api/kept", json!({"playlist_id": 1})).await.json()["data"]["lists"].clone();
+    assert_eq!((&both[0]["album"], &both[0]["kept"], &both[1]["kept"]), (&json!("Won"), &json!(2), &json!(2)), "{both}");
+    k.ask("DELETE", &format!("/api/kept/{}", both[1]["id"]), json!({})).await;
+    kept::start(k.state.clone());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((k.names(), k.server.asked().len()), (names, 2));
+}
+
+#[tokio::test]
+async fn a_song_with_a_new_id_takes_the_place_of_the_old_copy_only_once_it_is_whole() {
+    let (k, names) = kept_album().await;
+    k.sql("UPDATE songs SET missing_since = 'x' WHERE id = 1").await;
+    k.sql(
+        "INSERT INTO songs (title, artist, album, album_artist, track_number, source, external_id, file_size, file_mtime, created_at, updated_at)
+         SELECT upper(title), artist, album, album_artist, 1, source, 'new.flac', file_size, 5, 'x', 'x' FROM songs WHERE id = 1",
+    )
+    .await;
+    // a row without its file is no copy
+    {
+        let conn = k.state.conn.lock().await;
+        let wanted = db::wanted(&conn).unwrap();
+        let stamp = wanted.songs.iter().find(|s| s.id == 3).unwrap().stamp.clone();
+        db::set_copy(&conn, &db::Copy { song_id: 3, name: "not there".into(), stamp, size: 1 }).unwrap();
+    }
+    k.server.set(|d| d.always = Some(500));
+    kept::start(k.state.clone());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(k.names(), names);
+    k.server.set(|d| {
+        d.always = None;
+        d.files.insert("new.flac".into(), (sound(3, LEN), "\"n\"".into()));
+    });
+    kept::wake(&k.state, true);
+    k.until_there("the new copy", |now| now.iter().any(|n| n.starts_with("song-3-") && n.ends_with(".flac"))).await;
+    kept::wake(&k.state, true);
+    k.until_there("no old copy", |now| now.len() == 2 && !now.iter().any(|n| n.starts_with("song-1-"))).await;
+    let list = k.until_kept(2).await["lists"][0].clone();
+    assert_eq!((&list["songs"], &list["kept"]), (&json!(2), &json!(2)));
 }

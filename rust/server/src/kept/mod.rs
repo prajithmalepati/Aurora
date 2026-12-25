@@ -234,7 +234,7 @@ impl Keeper {
     async fn look(&self) -> anyhow::Result<()> {
         let db_path = self.db_path.clone();
         let wanted = tokio::task::spawn_blocking(move || {
-            kept::wanted(&aurora_core::db::open_and_migrate(&db_path)?, &HashMap::new())
+            kept::wanted(&aurora_core::db::open_and_migrate(&db_path)?)
         })
         .await??;
         let mut live = self.live();
@@ -313,15 +313,20 @@ struct Plan {
     needed: HashSet<i64>,
 }
 
-/// Brings rows and folder in line with the lists, and says what is missing. `before` as in [`kept::wanted`].
-fn plan(db_path: &Path, folder: &Folder, before: &HashMap<i64, Vec<i64>>) -> anyhow::Result<Plan> {
+/// Brings rows and folder in line with the lists, and says what is missing.
+fn plan(db_path: &Path, folder: &Folder) -> anyhow::Result<Plan> {
     let conn = aurora_core::db::open_and_migrate(db_path)?;
-    let wanted = kept::wanted(&conn, before)?;
+    // before the lists are read: a missing song goes for a copy that is whole, not for its row
+    for copy in kept::copies(&conn)? {
+        if folder.find(&copy.name).is_none_or(|(_, facts)| facts.len() != copy.size) {
+            kept::forget_copy(&conn, &copy.name)?;
+        }
+    }
+    let wanted = kept::wanted(&conn)?;
     let needed: HashSet<i64> = wanted.songs.iter().map(|s| s.id).collect();
     let mut copies = HashMap::new();
     for copy in kept::copies(&conn)? {
-        let whole = folder.find(&copy.name).is_some_and(|(_, facts)| facts.len() == copy.size);
-        if needed.contains(&copy.song_id) && whole {
+        if needed.contains(&copy.song_id) {
             copies.insert(copy.song_id, copy);
         } else {
             kept::forget_copy(&conn, &copy.name)?;
@@ -377,9 +382,8 @@ impl Work {
         let made = if nothing {
             Ok(Plan::default())
         } else {
-            let before: HashMap<_, _> = self.keeper.live().lists.iter().map(|(l, songs)| (l.id, songs.clone())).collect();
             let keeper = self.keeper.clone();
-            let made = tokio::task::spawn_blocking(move || plan(&keeper.db_path, &keeper.folder, &before));
+            let made = tokio::task::spawn_blocking(move || plan(&keeper.db_path, &keeper.folder));
             made.await.unwrap_or_else(|e| Err(e.into()))
         };
         let made = match made {

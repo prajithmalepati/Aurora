@@ -373,6 +373,13 @@ const MIGRATIONS: &[Migration] = &[
                 UNIQUE(album, album_artist),
                 CHECK((playlist_id IS NULL) <> (album IS NULL))
             )",
+            // the songs a kept album had when it was last looked at
+            "CREATE TABLE IF NOT EXISTS kept_songs (
+                list_id INTEGER NOT NULL REFERENCES kept_lists(id) ON DELETE CASCADE,
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                PRIMARY KEY (list_id, song_id)
+            ) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS idx_kept_songs_song ON kept_songs(song_id)",
             // stamp and size are the remote file's when the copy was made
             "CREATE TABLE IF NOT EXISTS kept_files (
                 song_id        INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
@@ -1272,7 +1279,7 @@ mod tests {
         db_path
     }
 
-    const V11_TABLES: [&str; 3] = ["playlist_missing", "kept_lists", "kept_files"];
+    const V11_TABLES: [&str; 4] = ["playlist_missing", "kept_lists", "kept_songs", "kept_files"];
 
     #[test]
     fn a_v10_library_is_backed_up_once_and_keeps_every_row() {
