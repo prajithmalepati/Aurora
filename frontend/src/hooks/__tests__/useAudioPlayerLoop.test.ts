@@ -126,8 +126,11 @@ class Engine {
   stop() { this.halt(); this.from = 0 }
   unloaded = false
   unload() { this.halt(); this.loaded = false; this.unloaded = true }
+  /** Times it was put elsewhere while it played. */
+  jumps = 0
   seek(seconds: number) {
     const was = this.playing
+    if (was) this.jumps++
     this.halt()
     this.from = seconds
     if (was) this.run()
@@ -907,6 +910,19 @@ describe("the song brought back when Aurora starts", () => {
       expect(t.sounding()[0].position()).toBeLessThan(from + 6)
     })
   }
+
+  it("starts at its place, and not at 0 to jump there, when Play is pressed while it loads", async () => {
+    h.slow.add("http://sidecar/api/songs/1/stream")
+    const t = await start(1, 42)
+    t.player().togglePlay()
+    await t.run(1)
+    const engine = h.engines.at(-1) as Engine
+    engine.arrive()
+    await t.run(5)
+    expect(t.sounding()).toEqual([engine])
+    expect(engine.position()).toBeGreaterThan(46)
+    expect(engine.jumps).toBe(0)
+  })
 
   it("leaves the songs after it alone", async () => {
     const t = await start(1, 42)
