@@ -1650,6 +1650,13 @@ async function earlyPlay({ page, lib }) {
   for (const presses of [1, 3]) {
     await page.reload()
     await page.waitForFunction(() => window.__auroraTest?.player.getState().currentSong)
+    // where the sound itself starts, each time it does
+    const place = await page.evaluate(() => {
+      const node = window.Howler._howls.at(-1)._sounds[0]._node
+      window.__starts = []
+      node.addEventListener("playing", () => window.__starts.push(node.currentTime))
+      return window.__auroraTest.player.getState().seek
+    })
     for (let i = 0; i < presses; i++) {
       await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
       await sleep(120)
@@ -1659,11 +1666,13 @@ async function earlyPlay({ page, lib }) {
       const far = (c, d) => c.reduce((sum, v, i) => sum + Math.abs(v - d[i]), 0)
       check("early play: the halo round a waiting Play button touches it", far(gap, bare) > far(disc, bare) / 4, `beside it ${gap}, button ${disc}, bar ${bare}`)
     }
-    await sleep(3000)
-    const a = await readState(page)
-    await sleep(600)
-    const b = await readState(page)
-    check(`early play, ${presses} press${presses > 1 ? "es" : ""}: the song starts once it is there`, b.isPlaying && b.playingHowls === 1 && b.seek > a.seek, JSON.stringify(b))
+    const pressed = Date.now()
+    const on = (place) => window.__auroraTest.player.getState().seek > place + 0.5 && window.Howler._howls.filter((h) => h.playing()).length === 1
+    const came = await page.waitForFunction(on, place, { timeout: 15_000 }).then(() => true, () => false)
+    const now = JSON.stringify({ ...(await readState(page)), place, starts: await page.evaluate(() => window.__starts), afterMs: Date.now() - pressed })
+    const name = `early play, ${presses} press${presses > 1 ? "es" : ""}`
+    check(`${name}: the song starts once it is there`, came, now)
+    check(`${name}: at its place, not at 0 first`, await page.evaluate((place) => window.__starts.length > 0 && window.__starts.every((s) => s > place - 0.2), place), now)
     await page.evaluate(() => window.__auroraTest.player.getState().togglePlay())
   }
   await page.unroute("**/stream*", slow)
