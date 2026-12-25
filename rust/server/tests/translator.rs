@@ -354,6 +354,13 @@ async fn a_download_that_breaks_off_leaves_no_part_and_can_be_tried_again() {
     assert_eq!(failed["reason"], "offline");
     assert_eq!(app.names(), [ENGINE, JA[0]]);
     assert_eq!(app.ask("GET", "/api/translator/ja/files/lex").await.status, StatusCode::NOT_FOUND);
+    let [lex, model] = app.table.languages[0].files else { panic!() };
+    assert_eq!((&failed["here"], &failed["download"]), (&Value::from(lex.size), &Value::from(model.download)));
+    // also after a restart: it can be gone on with, or removed
+    let later = router(&app.server.url, app.table, &app.dir);
+    let status = get(&later, "/api/translator").await.json()["data"].clone();
+    assert_eq!((&of(&status, "ja")["state"], &of(&status, "ja")["here"]), (&Value::from("absent"), &Value::from(lex.size)));
+    assert_eq!(of(&status, "ko")["here"], 0);
 
     app.server.set(|d| d.cut.clear());
     let again = app.load("ja").await;
@@ -470,6 +477,18 @@ async fn one_language_loads_at_a_time_and_the_engine_comes_once() {
     app.until_state("ko", "ready").await;
     assert_eq!(app.server.asked(), [ENGINE, JA[0], JA[1], KO[0]].map(gz));
     assert_eq!(app.server.does.lock().unwrap().most, 1);
+}
+
+#[tokio::test]
+async fn removing_one_that_broke_off_leaves_nothing() {
+    let app = app().await;
+    app.server.set(|d| d.cut.push(gz(JA[1])));
+    app.load("ja").await;
+    app.until_state("ja", "failed").await;
+    app.remove("ja").await;
+    assert!(app.names().is_empty(), "{:?}", app.names());
+    let status = app.status().await;
+    assert_eq!((&of(&status, "ja")["state"], &of(&status, "ja")["here"]), (&Value::from("absent"), &Value::from(0)));
 }
 
 #[tokio::test]

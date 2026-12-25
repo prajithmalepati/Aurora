@@ -52,8 +52,11 @@ pub enum State {
 #[derive(Debug, Serialize)]
 pub struct Shown {
     id: &'static str,
+    /// Of a language that is not whole, only what is still to come.
     download: u64,
     size: u64,
+    /// What its files here take up, whole or not all there yet.
+    here: u64,
     state: State,
     done: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,8 +178,10 @@ impl Translator {
                 (State::Absent, 0.0, None)
             };
             let files = || language.files.iter().chain(missing.filter(|_| language.needs_engine));
-            let (download, size) = (files().map(|f| f.download).sum(), files().map(|f| f.size).sum());
-            Shown { id: language.id, download, size, state, done, reason }
+            let to_come = |f: &&File| matches!(state, State::Ready) || !is_here(&folder, f);
+            let download = files().filter(to_come).map(|f| f.download).sum();
+            let here = language.files.iter().filter(|f| is_here(&folder, f)).map(|f| f.size).sum();
+            Shown { id: language.id, download, size: files().map(|f| f.size).sum(), here, state, done, reason }
         });
         Status { languages: languages.collect(), engine_ready }
     }

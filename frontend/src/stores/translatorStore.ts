@@ -7,9 +7,11 @@ import { useSettingsStore } from "@/stores/settingsStore"
 
 export interface TranslatorLanguage {
   id: TranslatorId
-  /** in bytes, with the engine while it is not here */
+  /** what is still to be downloaded, in bytes, with the engine while it is not here */
   download: number
   size: number
+  /** what its files take up here, also those of a download that did not get to its end */
+  here: number
   state: "absent" | "loading" | "ready" | "failed"
   done: number
   reason?: "offline" | "disk_full" | "damaged" | "other"

@@ -19,7 +19,7 @@ export function useLyrics(): Setting[] {
   const english = useSettingsStore((s) => s.showTranslation)
   const setEnglish = useSettingsStore((s) => s.setShowTranslation)
   const languages = useTranslatorStore((s) => s.languages)
-  const here = languages.filter((l) => l.state === "ready")
+  const here = languages.filter((l) => l.state === "ready" || (l.state !== "loading" && l.here > 0))
   const address = useLyricsAddressStore((s) => s.address)
   const host = useLyricsHost()
   const [changing, setChanging] = useState(false)

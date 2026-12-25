@@ -35,6 +35,11 @@ export function TranslatorAsk({ file }: { file: TranslatorLanguage }) {
     ask(null)
     remove(file.id).catch(() => toast.error("The download could not be stopped"))
   }
+  const later = () => {
+    ask(null)
+    // what did come in would only take up the room that was missing
+    if (file.state === "failed" && file.reason === "disk_full") remove(file.id).catch(() => {})
+  }
   return (
     <div ref={box} className="translator-ask" role="group" aria-label="Translation" tabIndex={-1}>
       <p role="status">
@@ -56,7 +61,7 @@ export function TranslatorAsk({ file }: { file: TranslatorLanguage }) {
       ) : (
         <div>
           <button key="start" type="button" className="btn-go btn-sm" onClick={start}>{file.state === "failed" ? "Try again" : "Download"}</button>
-          <button type="button" className="btn-quiet btn-sm" onClick={() => ask(null)}>Not now</button>
+          <button type="button" className="btn-quiet btn-sm" onClick={later}>Not now</button>
         </div>
       )}
     </div>
