@@ -1,14 +1,14 @@
 //! Songs on disks that are slow, broken or do not answer at all.
 
 use crate::ahead::{Files, Input};
-use crate::{AudioError, Engine, ErrorSink, Event, OpenOutput, Output, Reason};
+use crate::{AudioError, Devices, Engine, ErrorSink, Event, NullOutput, OpenOutput, Output, Reason};
 use crossbeam_channel::Receiver;
 use rodio::mixer::{MixerSource, mixer};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -22,13 +22,20 @@ struct Disk {
     /// None: it does not answer. Some(false): an error. Some(true): in order.
     state: Mutex<Option<bool>>,
     changed: Condvar,
+    /// Up to this byte of a file it is in order whatever the state.
+    good: AtomicU64,
     /// Files that are open.
     open: AtomicUsize,
 }
 
 impl Disk {
     fn new(state: Option<bool>) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(state), changed: Condvar::new(), open: AtomicUsize::new(0) })
+        Arc::new(Self {
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+            good: AtomicU64::new(GOOD_BYTES),
+            open: AtomicUsize::new(0),
+        })
     }
 
     fn becomes(&self, state: Option<bool>) {
@@ -57,6 +64,12 @@ impl Disk {
         })
     }
 
+    /// From now on it does not even answer when a song is opened.
+    fn falls_asleep(&self) {
+        self.good.store(0, Ordering::SeqCst);
+        self.becomes(None);
+    }
+
     /// Every file is closed, so every decoder is gone.
     fn all_closed(&self) {
         until("a file stays open", || self.open.load(Ordering::SeqCst) == 0);
@@ -72,8 +85,9 @@ struct OnDisk {
 impl Read for OnDisk {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut most = buf.len();
-        if self.at < GOOD_BYTES {
-            most = most.min((GOOD_BYTES - self.at) as usize);
+        let good = self.disk.good.load(Ordering::SeqCst);
+        if self.at < good {
+            most = most.min((good - self.at) as usize);
         } else {
             self.disk.answer()?;
         }
@@ -97,7 +111,11 @@ impl Drop for OnDisk {
 }
 
 /// An output the test pulls by hand.
-struct Hand(crossbeam_channel::Sender<MixerSource>);
+struct Hand {
+    out: crossbeam_channel::Sender<MixerSource>,
+    /// Held by the test, by this and by every output that is open.
+    held: Arc<()>,
+}
 
 impl Output for Hand {
     fn default_device(&self) -> Option<String> {
@@ -108,8 +126,8 @@ impl Output for Hand {
         let (two, rate) = (NonZero::new(2).unwrap(), NonZero::new(RATE).unwrap());
         let (mixer, source) = mixer(two, rate);
         mixer.add(rodio::source::Zero::new(two, rate));
-        self.0.send(source).unwrap();
-        Ok(OpenOutput::new(mixer, two, rate, "hand", "hand".into(), Box::new(())))
+        self.out.send(source).unwrap();
+        Ok(OpenOutput::new(mixer, two, rate, "hand", "hand".into(), Box::new(self.held.clone())))
     }
 }
 
@@ -117,6 +135,9 @@ struct H {
     engine: Engine,
     events: Receiver<Event>,
     out: MixerSource,
+    /// Outputs opened later.
+    outs: Receiver<MixerSource>,
+    held: Arc<()>,
     file: PathBuf,
     /// How long to wait for sound: short while the disk does not answer.
     patience: Duration,
@@ -128,10 +149,8 @@ fn sample(i: u32) -> f32 {
     (i % 1_000 + 1) as f32 / 2_000.0
 }
 
-/// A song on that disk, loaded and playing as "a".
-fn playing(disk: &Arc<Disk>) -> H {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("t.wav");
+/// Three seconds of [`sample`].
+fn write_song(file: &Path) {
     let bytes = FRAMES * 8;
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
@@ -150,15 +169,30 @@ fn playing(disk: &Arc<Disk>) -> H {
         wav.extend_from_slice(&sample(i).to_le_bytes());
         wav.extend_from_slice(&(-sample(i)).to_le_bytes());
     }
-    std::fs::write(&file, wav).unwrap();
+    std::fs::write(file, wav).unwrap();
+}
 
-    let (tx, out) = crossbeam_channel::bounded(1);
-    let (engine, events) = Engine::with_files(Box::new(Hand(tx)), Duration::MAX, disk.files()).unwrap();
+/// A song on that disk, loaded and playing as "a".
+fn playing(disk: &Arc<Disk>) -> H {
+    playing_until_rest(disk, Duration::MAX)
+}
+
+/// The same; the output is closed after `rest_after` of quiet.
+fn playing_until_rest(disk: &Arc<Disk>, rest_after: Duration) -> H {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_song(&file);
+    let (tx, outs) = crossbeam_channel::bounded(1);
+    let held = Arc::new(());
+    let hand = Hand { out: tx, held: held.clone() };
+    let (engine, events) =
+        Engine::with_files(Box::new(hand), Duration::MAX, rest_after, disk.files()).unwrap();
     engine.load("a", &file).unwrap();
     engine.play("a");
     assert!(engine.is_playing("a"));
     until("not ready", || engine.state("a").ready);
-    H { engine, events, out: out.recv().unwrap(), file, patience: Duration::from_millis(200), _dir: dir }
+    let out = outs.recv().unwrap();
+    H { engine, events, out, outs, held, file, patience: Duration::from_millis(200), _dir: dir }
 }
 
 fn until(what: &str, done: impl Fn() -> bool) {
@@ -177,6 +211,15 @@ fn at_once(what: &str, act: impl FnOnce()) {
 }
 
 impl H {
+    /// The events so far, without the clock.
+    fn seen(&self) -> Vec<Event> {
+        self.events.try_iter().filter(|e| !matches!(e, Event::Position { .. })).collect()
+    }
+
+    fn output_is_open(&self) -> bool {
+        Arc::strong_count(&self.held) > 2
+    }
+
     /// So many frames, a tenth of a second at a time as long as the decoder keeps up.
     fn pull(&mut self, frames: usize) -> Vec<[f32; 2]> {
         let mut heard = Vec::new();
@@ -317,4 +360,297 @@ fn a_song_is_not_read_further_than_its_ring() {
     h.engine.unload("a");
     disk.all_closed();
     h.pull(10);
+}
+
+// ------------------------------------------------------------- loading
+
+fn loads(events: &[Event], id: &str) -> usize {
+    events.iter().filter(|e| matches!(e, Event::Load { voice, .. } if voice == id)).count()
+}
+
+#[test]
+fn a_song_that_does_not_load_holds_up_nobody_else() {
+    let disk = Disk::new(Some(true));
+    let mut h = playing(&disk);
+    h.pull(4_800);
+    // "a" gets the time to read ahead: it is not to need the disk here
+    sleep(Duration::from_millis(300));
+    disk.falls_asleep();
+    h.engine.load_nowait("b", &h.file);
+    until("not opened", || disk.open.load(Ordering::SeqCst) == 2);
+
+    at_once("volume", || {
+        h.engine.set_volume("a", 0.5);
+        assert_eq!(h.engine.volume("a"), 0.5);
+    });
+    at_once("a fade", || {
+        h.engine.fade("a", 0.5, 1.0, 50);
+        until("the fade stands", || h.engine.volume("a") == 1.0);
+    });
+    let place = h.engine.position("a");
+    let heard = h.pull(9_600);
+    assert!(heard.iter().all(|y| *y != [0.0; 2]), "the sound goes on");
+    assert!((h.engine.position("a") - place - 0.2).abs() < 1e-6);
+    at_once("pause", || {
+        h.engine.pause("a");
+        assert!(!h.engine.is_playing("a"));
+    });
+    assert!(!h.engine.is_loaded("b"));
+    assert_eq!(loads(&h.seen(), "b"), 0);
+    let H { engine, .. } = h;
+    at_once("the engine's end", || drop(engine));
+    disk.becomes(Some(true));
+    disk.all_closed();
+}
+
+#[test]
+fn what_a_loading_voice_is_told_is_done_once_the_song_is_there() {
+    let disk = Disk::new(Some(true));
+    let mut h = playing(&disk);
+    h.engine.unload("a");
+    h.pull(1_000);
+    h.seen();
+    disk.falls_asleep();
+    h.engine.load_nowait("b", &h.file);
+    h.engine.play("b");
+    h.engine.pause("b");
+    h.engine.seek("b", 2.0);
+    h.engine.seek("b", 1.0);
+    h.engine.set_volume("b", 0.5);
+    h.engine.play("b");
+    let state = h.engine.state("b");
+    assert!(!state.playing && !state.loaded && !state.ready, "{state:?}");
+    assert_eq!((state.position, state.volume), (1.0, 0.5));
+    let voice = || "b".to_string();
+    assert_eq!(h.seen(), [Event::Buffering { voice: voice(), buffering: true }]);
+
+    disk.becomes(Some(true));
+    until("it does not play", || h.engine.is_playing("b"));
+    assert_eq!(
+        h.seen(),
+        [
+            Event::Load { voice: voice(), duration: 3.0 },
+            Event::Buffering { voice: voice(), buffering: false },
+            Event::Play { voice: voice() },
+            Event::Pause { voice: voice() },
+            Event::Play { voice: voice() },
+        ]
+    );
+    until("not ready", || h.engine.state("b").ready);
+    let heard = h.pull(4_800);
+    // it comes in over 8 ms
+    for (i, y) in heard.iter().enumerate().skip(400) {
+        let want = sample(RATE + i as u32) * 0.5;
+        assert!((y[0] - want).abs() < 1e-6, "frame {i}: {} for {want}", y[0]);
+    }
+}
+
+#[test]
+fn a_second_load_wins_over_the_first() {
+    let disk = Disk::new(Some(true));
+    let h = playing(&disk);
+    h.engine.unload("a");
+    disk.all_closed();
+    h.seen();
+    disk.falls_asleep();
+    std::thread::scope(|s| {
+        let first = s.spawn(|| h.engine.load("b", &h.file));
+        until("not opened", || disk.open.load(Ordering::SeqCst) == 1);
+        h.engine.play("b");
+        h.engine.fade("b", 1.0, 0.25, 0);
+        h.engine.load_nowait("b", &h.file);
+        assert!(matches!(first.join().unwrap(), Err(AudioError::NotLoaded)));
+    });
+    disk.becomes(Some(true));
+    until("not loaded", || h.engine.is_loaded("b"));
+    until("the first one is still there", || disk.open.load(Ordering::SeqCst) == 1);
+    let seen = h.seen();
+    assert_eq!(loads(&seen, "b"), 1, "{seen:?}");
+    assert!(!seen.iter().any(|e| matches!(e, Event::Play { .. })), "Play was for the first: {seen:?}");
+    assert!(!h.engine.is_playing("b"));
+    assert_eq!(h.engine.volume("b"), 0.25, "the volume is the voice's");
+}
+
+#[test]
+fn an_unload_ends_the_loading() {
+    let disk = Disk::new(Some(true));
+    let mut h = playing(&disk);
+    h.engine.unload("a");
+    h.seen();
+    disk.falls_asleep();
+    h.engine.load_nowait("b", &h.file);
+    h.engine.play("b");
+    h.engine.unload("b");
+    assert!(!h.engine.is_loaded("b"));
+    disk.becomes(Some(true));
+    disk.all_closed();
+    let heard = h.pull(4_800);
+    assert!(heard[1_000..].iter().all(|y| *y == [0.0; 2]));
+    assert_eq!(h.seen(), [Event::Buffering { voice: "b".into(), buffering: true }]);
+    assert!(!h.engine.is_playing("b"));
+}
+
+#[test]
+fn a_song_that_cannot_be_read_says_so_and_play_adds_nothing() {
+    let disk = Disk::new(Some(true));
+    let h = playing(&disk);
+    h.engine.unload("a");
+    h.seen();
+    disk.falls_asleep();
+    h.engine.load_nowait("b", &h.file);
+    h.engine.play("b");
+    disk.becomes(Some(false));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut seen = Vec::new();
+    while seen.len() < 3 {
+        seen.push(h.events.recv_deadline(deadline).unwrap());
+    }
+    assert!(
+        matches!(
+            &seen[..],
+            [
+                Event::Buffering { buffering: true, .. },
+                Event::LoadError { reason: Reason::File | Reason::Format, .. },
+                Event::Buffering { buffering: false, .. },
+            ]
+        ),
+        "{seen:?}"
+    );
+    assert!(!h.engine.is_playing("b"));
+    assert_eq!(h.seen(), []);
+}
+
+// ------------------------------------------------- the output at rest
+
+#[test]
+fn an_output_nobody_needs_is_closed_and_play_goes_on_at_the_same_sample() {
+    let disk = Disk::new(Some(true));
+    let mut h = playing_until_rest(&disk, Duration::from_millis(100));
+    h.patience = Duration::from_secs(20);
+    h.pull(20_011);
+    sleep(Duration::from_millis(300));
+    assert!(h.output_is_open(), "it plays");
+    h.seen();
+    h.engine.pause("a");
+    until("it stays open", || !h.output_is_open());
+    disk.all_closed();
+    assert_eq!(h.seen(), [Event::Pause { voice: "a".into() }]);
+    let place = h.engine.position("a");
+    let first = (place * f64::from(RATE)).round() as usize;
+    assert!((20_011..20_500).contains(&first), "stands at frame {first}");
+    assert!(h.engine.is_loaded("a"));
+    assert!(h.outs.is_empty(), "nobody opens it");
+
+    h.engine.play("a");
+    h.out = h.outs.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(h.engine.is_playing("a"));
+    until("not ready", || h.engine.state("a").ready);
+    let rest = h.pull(FRAMES as usize - first);
+    // it comes back over 8 ms
+    let quiet = 400;
+    assert_eq!(song(&rest[quiet..], first + quiet), rest.len() - quiet, "every sample of the rest");
+    assert_eq!(h.seen(), [Event::Play { voice: "a".into() }]);
+}
+
+#[test]
+fn an_output_is_not_closed_while_a_song_loads() {
+    let disk = Disk::new(Some(true));
+    let h = playing_until_rest(&disk, Duration::from_millis(100));
+    disk.falls_asleep();
+    h.engine.load_nowait("b", &h.file);
+    h.engine.unload("a");
+    sleep(Duration::from_millis(400));
+    assert!(h.output_is_open());
+    disk.becomes(Some(true));
+    until("it stays open", || !h.output_is_open());
+    assert!(h.engine.is_loaded("b"));
+}
+
+/// An engine on pretended devices whose output is closed after a moment of quiet.
+fn at_rest(dir: &Path) -> (Engine, Receiver<Event>, Arc<Devices>, Arc<crate::Meter>, PathBuf) {
+    let file = dir.join("t.wav");
+    write_song(&file);
+    let out = NullOutput::new(1.0);
+    let (devices, meter) = (out.devices(), out.meter());
+    let files = crate::ahead::real_files();
+    let rest_after = Duration::from_millis(100);
+    let (engine, events) =
+        Engine::with_files(Box::new(out), Duration::from_secs(2), rest_after, files).unwrap();
+    engine.load("a", &file).unwrap();
+    engine.seek("a", 2.0);
+    sleep(Duration::from_millis(500));
+    (engine, events, devices, meter, file)
+}
+
+fn quiet_events(events: &Receiver<Event>) -> Vec<Event> {
+    let trouble = |e: &Event| {
+        matches!(e, Event::DeviceLost { .. } | Event::PlayError { .. } | Event::Pause { .. })
+    };
+    events.try_iter().filter(trouble).collect()
+}
+
+#[test]
+fn a_device_that_becomes_the_default_during_the_rest_gets_the_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, events, devices, meter, _) = at_rest(dir.path());
+    devices.plug_in("headphones");
+    sleep(Duration::from_millis(200));
+    assert_eq!(devices.opened(), ["null"], "nothing opens it during the rest");
+    assert_eq!(engine.position("a"), 2.0);
+    engine.play("a");
+    assert!(engine.is_playing("a"));
+    until("no End", || !engine.is_playing("a"));
+    assert_eq!(devices.opened(), ["null", "headphones"]);
+    let heard = meter.active_seconds();
+    assert!((heard - 1.0).abs() < 0.2, "{heard} s of the last second");
+    assert_eq!(quiet_events(&events), []);
+}
+
+#[test]
+fn a_song_loaded_during_the_rest_opens_the_output_with_play() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, events, devices, _, file) = at_rest(dir.path());
+    engine.load("b", &file).unwrap();
+    engine.seek("b", 2.5);
+    sleep(Duration::from_millis(200));
+    assert_eq!(devices.opened(), ["null"]);
+    engine.play("b");
+    assert!(engine.is_playing("b"));
+    until("no End", || !engine.is_playing("b"));
+    assert_eq!(devices.opened(), ["null", "null"]);
+    assert_eq!(quiet_events(&events), []);
+}
+
+#[test]
+fn a_song_still_loading_when_the_device_goes_waits_for_play_like_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_song(&file);
+    let disk = Disk::new(Some(true));
+    let out = NullOutput::new(1.0);
+    let devices = out.devices();
+    devices.plug_in("headphones");
+    let (engine, events) =
+        Engine::with_files(Box::new(out), Duration::from_secs(2), Duration::MAX, disk.files()).unwrap();
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    until("not ready", || engine.state("a").ready);
+    disk.falls_asleep();
+    engine.load_nowait("b", &file);
+    engine.play("b");
+    assert!(engine.is_playing("a"));
+    devices.pull_out("headphones");
+    let mut lost = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while lost.len() < 2 {
+        if let Event::DeviceLost { voice, at_play: false, .. } = events.recv_deadline(deadline).unwrap() {
+            lost.push(voice);
+        }
+    }
+    lost.sort();
+    assert_eq!(lost, ["a", "b"]);
+    disk.becomes(Some(true));
+    until("not loaded", || engine.is_loaded("b"));
+    assert!(!engine.is_playing("b"), "not over the speakers");
+    assert_eq!(devices.opened(), ["headphones"]);
 }
