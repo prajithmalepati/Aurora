@@ -166,6 +166,7 @@ fn with_aac_config(config: [u8; 5]) -> (tempfile::TempDir, PathBuf) {
     std::fs::write(&path, bytes).unwrap();
     (dir, path)
 }
+
 #[test]
 fn he_aac_is_refused_and_plain_aac_is_not() {
     for he in [
@@ -183,4 +184,12 @@ fn he_aac_is_refused_and_plain_aac_is_not() {
     // LC at a low rate, which HE-AAC would have too
     let (_dir, path) = with_aac_config([0x13, 0x90, 0x56, 0xe5, 0x00]);
     assert_eq!(probe_file(&path).unwrap().sample_rate, 22_050);
+}
+
+/// symphonia decodes AAC up to two channels. Once it takes more, `mixdown` has to learn that AAC
+/// has its center first.
+#[test]
+fn surround_aac_is_refused_so_that_the_other_engine_plays_it() {
+    let r = probe_file(&fixture("tone_5_1.m4a"));
+    assert!(matches!(r, Err(AudioError::Unsupported(_))), "{r:?}");
 }
