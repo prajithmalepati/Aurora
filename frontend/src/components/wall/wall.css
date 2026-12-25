@@ -32,6 +32,28 @@
   font-weight: 620;
   color: #fff;
 }
+/* covers and names that are still on their way */
+.wall-gray,
+.wall-gray::before,
+.wall-gray::after {
+  position: absolute;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.06);
+}
+.wall-gray::before,
+.wall-gray::after {
+  content: "";
+  left: 0;
+  top: calc(100% + 11px);
+  width: 62%;
+  height: 12px;
+  border-radius: 6px;
+}
+.wall-gray::after {
+  top: calc(100% + 31px);
+  width: 44%;
+  height: 11px;
+}
 .mix button.wall-play {
   position: absolute;
   width: 44px;

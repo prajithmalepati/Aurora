@@ -3322,6 +3322,58 @@ async function columnList({ page }) {
   }
 }
 
+/** Albums and History that take their time: nothing at first, then gray shapes where the real ones come to stand. */
+async function slowPages({ page, lib }) {
+  await apiCall("POST", `/songs/${lib.get("len_300s.flac").id}/played`, { started_at: Math.floor(Date.now() / 1000), listened_ms: 200_000 })
+  await page.reload()
+  const side = page.locator(".night-sidebar")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  const pages = [
+    { name: "Albums", api: /\/api\/albums(\?|$)/, gray: ".wall-gray", real: ".mix-hit" },
+    { name: "History", api: /\/api\/history\?/, gray: "[data-gray]", real: "[data-scroll-main] [data-at]" },
+  ]
+  for (const { name, api, gray, real } of pages) {
+    // seen once, so that it is known how many there are
+    await go(name)
+    await page.locator(real).first().waitFor()
+    await go("All Songs")
+    await main.locator("tbody tr").first().waitFor()
+    await sleep(500)
+    const late = async (route) => {
+      await sleep(2000)
+      await route.continue()
+    }
+    await page.route(api, late)
+    try {
+      const after = await page.evaluate(({ name, gray }) => new Promise((done) => {
+        const from = performance.now()
+        const look = () => {
+          const ms = performance.now() - from
+          if (document.querySelector(gray) || ms > 1900) done(ms)
+          else requestAnimationFrame(look)
+        }
+        ;[...document.querySelectorAll(".night-sidebar button")].find((b) => b.textContent.trim() === name).click()
+        look()
+      }), { name, gray })
+      check(`slow-pages: ${name} shows nothing at first, then gray shapes`, after >= 390 && after < 1900, `after ${Math.round(after)} ms`)
+      const box = (selector) => page.locator(selector).first().evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return [x, y, width, height].map(Math.round)
+      })
+      await sleep(300)
+      const stood = await box(gray)
+      await page.locator(real).first().waitFor()
+      await sleep(500)
+      const stands = await box(real)
+      check(`slow-pages: the first of ${name} stands where its gray shape stood`, stood.every((v, i) => Math.abs(v - stands[i]) <= 1), `${stood} and ${stands}`)
+      check(`slow-pages: and no gray shape of ${name} is left`, (await page.locator(gray).count()) === 0)
+    } finally {
+      await page.unroute(api, late)
+    }
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -3380,6 +3432,7 @@ const SCENARIOS = {
   "waiting-rows": waitingRows,
   "dropdowns": dropdowns,
   "column-list": columnList,
+  "slow-pages": slowPages,
 }
 
 const wanted = process.argv.slice(2)
