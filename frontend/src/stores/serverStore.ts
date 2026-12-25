@@ -87,11 +87,15 @@ export function removalText({ songs: n, tags, playlist_entries }: Footprint): st
   const goes = [
     n && songs(n),
     tags && `${counted(tags, "tag")} on them`,
-    playlist_entries && `${counted(playlist_entries, "place")} in playlists`,
-  ].filter((part): part is string => !!part)
-  const last = goes.pop()
-  const what = last ? `This takes ${goes.length ? `${goes.join(", ")} and ${last}` : last} out of your library.` : "It has no songs in your library."
-  return `${what} This cannot be undone. Nothing changes on the server.`
+  ].filter(Boolean)
+  return [
+    goes.length ? `This takes ${goes.join(" and ")} out of your library.` : "It has no songs in your library.",
+    tags && `The ${tags === 1 ? "tag" : "tags"} cannot be brought back.`,
+    playlist_entries && (playlist_entries === 1
+      ? "1 place in playlists stays as a gray row until the song is back."
+      : `${counted(playlist_entries, "place")} in playlists stay as gray rows until the songs are back.`),
+    "Nothing changes on the server.",
+  ].filter(Boolean).join(" ")
 }
 
 /** `emptyStorage`: cloud storage that had no song before this pass. */
