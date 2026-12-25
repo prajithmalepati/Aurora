@@ -25,7 +25,7 @@ const ROW =
 // Fields and chips use the same quiet-button vocabulary as the Mix action buttons.
 const FIELD_INPUT =
   "h-8 w-full rounded-md bg-white/[0.02] px-2.5 text-[13px] tabular-nums text-[var(--text)] " +
-  "shadow-[inset_0_0_0_1px_var(--hair)] focus-visible:outline-none " +
+  "shadow-[inset_0_0_0_1px_var(--hair)] focus-visible:outline-offset-1 " +
   "placeholder:text-[var(--text-3)]"
 const NO_SPIN = "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 const QUIET_BTN =
