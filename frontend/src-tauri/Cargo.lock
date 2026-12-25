@@ -79,7 +79,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "2.2.0-test.6"
+version = "2.2.0-test.7"
 dependencies = [
  "aurora_audio",
  "getrandom 0.4.4",

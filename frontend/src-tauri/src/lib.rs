@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager, RunEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, RunEvent};
 
 #[derive(Default)]
 struct SidecarState {
@@ -98,6 +98,40 @@ fn run_bridge(package: &tauri::PackageInfo) -> ! {
     };
     eprintln!("Aurora could not start its server program: {failed}");
     std::process::exit(1)
+}
+
+/// A window larger than the room beside the taskbar would hide the player: 1280x800 on a small screen, or a size saved
+/// on another one.
+fn fit_on_screen(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    if window.is_maximized()? || window.is_fullscreen()? {
+        return Ok(());
+    }
+    let Some(monitor) = window.current_monitor()? else { return Ok(()) };
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    if let Some((at, size)) = fitted(monitor.work_area(), window.outer_position()?, outer) {
+        window.set_size(PhysicalSize::new(
+            size.width.saturating_sub(outer.width.saturating_sub(inner.width)),
+            size.height.saturating_sub(outer.height.saturating_sub(inner.height)),
+        ))?;
+        window.set_position(at)?;
+    }
+    Ok(())
+}
+
+/// Place and size of a window that is too large for its room. None for one that fits: its owner may have put it so that
+/// it sticks out.
+fn fitted(
+    room: &PhysicalRect<i32, u32>,
+    at: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let fit = PhysicalSize::new(size.width.min(room.size.width), size.height.min(room.size.height));
+    let within = |at: i32, start: i32, spare: u32| at.clamp(start, start + spare as i32);
+    (fit != size).then(|| {
+        let x = within(at.x, room.position.x, room.size.width - fit.width);
+        let y = within(at.y, room.position.y, room.size.height - fit.height);
+        (PhysicalPosition::new(x, y), fit)
+    })
 }
 
 /// Switch the doors for an assistant and for tools off, so that their keys' files
@@ -699,7 +733,7 @@ pub fn run() {
             // `sidecar_endpoint` for its port. The token is injected before page
             // JS on every navigation.
             let init = format!("window.__AURORA_TOKEN__ = \"{token}\";");
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+            let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 .title("Aurora")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(960.0, 600.0)
@@ -707,6 +741,10 @@ pub fn run() {
                 .background_color(tauri::window::Color(5, 6, 9, 255))
                 .initialization_script(&init)
                 .build()?;
+            // elsewhere the desktop sees to it
+            if cfg!(windows) && let Err(e) = fit_on_screen(&window) {
+                log::warn!("the window's size could not be checked: {e}");
+            }
 
             // The server starts, and is watched, beside the window.
             let ui = AppUi { app: app.handle().clone(), bin: bin.clone(), token };
@@ -731,6 +769,17 @@ pub fn run() {
 mod tests {
     use super::*;
     use reqwest::StatusCode;
+
+    #[test]
+    fn a_window_too_large_for_the_screen_is_made_to_fit() {
+        // 1366x768 with a taskbar of 48 at the bottom, and a second screen left of it
+        let room = |x| PhysicalRect { position: PhysicalPosition::new(x, 0), size: PhysicalSize::new(1366, 720) };
+        let (at, size) = (PhysicalPosition::new, PhysicalSize::new);
+        assert_eq!(fitted(&room(0), at(26, 26), size(1296, 839)), Some((at(26, 0), size(1296, 720))));
+        assert_eq!(fitted(&room(0), at(300, 26), size(1296, 839)), Some((at(70, 0), size(1296, 720))));
+        assert_eq!(fitted(&room(-1366), at(-1400, 10), size(1936, 1056)), Some((at(-1366, 0), size(1366, 720))));
+        assert_eq!(fitted(&room(0), at(900, 400), size(1296, 720)), None, "it fits, and stays where it was put");
+    }
 
     #[test]
     fn valid_health_accepted() {
