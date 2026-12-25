@@ -10,8 +10,8 @@ use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
 };
 
-use super::edits;
-use super::queries::chrono_now;
+use super::queries::{ImportSong, chrono_now};
+use super::{edits, waiting};
 use crate::scanner::remote::{Art, FileTags};
 use crate::subsonic::RemoteSong;
 use crate::webdav::names::Named;
@@ -557,9 +557,32 @@ pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
     })
 }
 
-/// Remove the server and its songs; tags and playlist entries go with them.
+fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT p.playlist_id, p.position, s.title, s.artist, s.album, s.duration, s.isrc, s.mbid \
+         FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE s.source = ?1",
+    )?;
+    let mut rows = stmt.query([source_of(id)])?;
+    let now = chrono_now();
+    while let Some(r) = rows.next()? {
+        let song = ImportSong {
+            file_path: None,
+            title: r.get(2)?,
+            artist: r.get(3)?,
+            album: r.get(4)?,
+            duration: r.get(5)?,
+            isrc: r.get(6)?,
+            mbid: r.get(7)?,
+        };
+        waiting::add(conn, r.get(0)?, r.get(1)?, &song, &now)?;
+    }
+    Ok(())
+}
+
+/// Remove the server and its songs; tags go with them. In playlists each song leaves a waiting row at its place.
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
     let tx = write_tx(conn)?;
+    leave_waiting(&tx, id)?;
     tx.execute("DELETE FROM songs WHERE source = ?1", [source_of(id)])?;
     let removed = tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
     tx.commit()?;
@@ -671,6 +694,45 @@ mod tests {
         assert!(!delete(&conn, id).unwrap());
         assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs"), "local");
         assert_eq!(footprint(&conn, id).unwrap(), Footprint::default());
+    }
+
+    #[test]
+    fn a_removed_server_leaves_gray_rows_that_fill_when_it_is_back() {
+        let (conn, id) = setup();
+        let coded = RemoteSong { isrc: Some("USABC1100001".into()), mbid: Some("m".into()), ..song("2", "Two") };
+        upsert_songs(&conn, id, &[song("1", "One"), coded.clone()]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO songs (id, title, artist, source, created_at, updated_at) VALUES (50, 'local', 'A', 'manual', 'x', 'x');
+             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x'), ('Q', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at) VALUES (1, 1, 'gray', 'G', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 50, 2, 'x'), (2, 50, 0, 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
+               SELECT 1, id, CASE external_id WHEN '2' THEN 0 ELSE 3 END, 'x' FROM songs WHERE external_id IS NOT NULL;
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
+               SELECT 2, id, 1, 'x' FROM songs WHERE external_id = '1';",
+        )
+        .unwrap();
+        let order = |playlist: i64| {
+            let sql = format!(
+                "SELECT group_concat(position || ' ' || title, ', ') FROM (
+                   SELECT p.position, s.title FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE playlist_id = {playlist}
+                   UNION ALL SELECT position, title FROM playlist_missing WHERE playlist_id = {playlist} ORDER BY 1)"
+            );
+            text(&conn, &sql)
+        };
+        let was = [order(1), order(2)];
+        assert_eq!(was, ["0 Two, 1 gray, 2 local, 3 One", "0 local, 1 One"]);
+        assert!(delete(&conn, id).unwrap());
+        assert_eq!([order(1), order(2)], was);
+        let row = "SELECT artist || '|' || album || '|' || duration || '|' || isrc || '|' || mbid FROM playlist_missing WHERE title = 'Two'";
+        assert_eq!(text(&conn, row), "A|Al|100|USABC1100001|m");
+        assert_eq!(text(&conn, "SELECT group_concat(id) FROM songs"), "50");
+
+        let again = insert(&conn, "navidrome", "Home", "http://h:4533", "demo").unwrap();
+        upsert_songs(&conn, again, &[song("1", "One"), coded]).unwrap();
+        assert_eq!(crate::db::waiting::settle(&conn).unwrap(), 3);
+        assert_eq!([order(1), order(2)], was);
+        assert_eq!(text(&conn, "SELECT group_concat(title) FROM playlist_missing"), "gray");
     }
 
     #[test]

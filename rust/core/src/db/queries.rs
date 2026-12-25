@@ -6,8 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
-use rusqlite::Connection;
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::filter;
 use crate::serializer;
@@ -1179,8 +1178,9 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, Play
 /// Add a song to a playlist.
 /// Returns Ok(new_position), Err("playlist_not_found"), Err("song_not_found"), or Err("duplicate").
 pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<i64, PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     // Check playlist exists
-    let pl_exists: bool = conn.query_row(
+    let pl_exists: bool = tx.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
         [playlist_id],
         |r| r.get::<_, i64>(0),
@@ -1189,19 +1189,19 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
         return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
-    if is_smart_playlist(conn, playlist_id)? {
+    if is_smart_playlist(&tx, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
     // Check song exists
     let song_exists: bool =
-        conn.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
+        tx.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
             r.get::<_, i64>(0)
         })? > 0;
     if !song_exists {
         return Err(PlaylistError::SongNotFound);
     }
     // Check not already in playlist
-    let dup: bool = conn.query_row(
+    let dup: bool = tx.query_row(
         "SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = ?1 AND song_id = ?2",
         rusqlite::params![playlist_id, song_id],
         |r| r.get::<_, i64>(0),
@@ -1209,21 +1209,23 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
     if dup {
         return Err(PlaylistError::DuplicateSong);
     }
-    let new_pos = super::waiting::end_of(conn, playlist_id)?;
+    let new_pos = super::waiting::end_of(&tx, playlist_id)?;
     let now = chrono_now();
-    conn.execute(
+    tx.execute(
         "INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
          VALUES (?1, ?2, ?3, ?4, 0, 0)",
         rusqlite::params![playlist_id, song_id, new_pos, now],
     )?;
+    tx.commit()?;
     Ok(new_pos)
 }
 
 /// Remove a song from a playlist and recompact positions.
 /// Returns Ok(()), Err("playlist_not_found"), Err("song_not_found"), or Err("not_in_playlist").
 pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<(), PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     // Check playlist
-    let pl_exists: bool = conn.query_row(
+    let pl_exists: bool = tx.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
         [playlist_id],
         |r| r.get::<_, i64>(0),
@@ -1232,19 +1234,19 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
         return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
-    if is_smart_playlist(conn, playlist_id)? {
+    if is_smart_playlist(&tx, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
     // Check song
     let song_exists: bool =
-        conn.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
+        tx.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
             r.get::<_, i64>(0)
         })? > 0;
     if !song_exists {
         return Err(PlaylistError::SongNotFound);
     }
     // Get position
-    let position: Option<i64> = conn
+    let position: Option<i64> = tx
         .query_row(
             "SELECT position FROM playlist_songs WHERE playlist_id = ?1 AND song_id = ?2",
             rusqlite::params![playlist_id, song_id],
@@ -1257,11 +1259,12 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
         None => return Err(PlaylistError::NotInPlaylist),
     };
     // Delete + recompact
-    conn.execute(
+    tx.execute(
         "DELETE FROM playlist_songs WHERE playlist_id = ?1 AND song_id = ?2",
         rusqlite::params![playlist_id, song_id],
     )?;
-    super::waiting::close_gap(conn, playlist_id, position)?;
+    super::waiting::close_gap(&tx, playlist_id, position)?;
+    tx.commit()?;
     Ok(())
 }
 

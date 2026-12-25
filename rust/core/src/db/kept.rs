@@ -1,11 +1,11 @@
 //! Lists kept on this computer (`kept_lists`) and the copies made for them (`kept_files`). Only songs of the user's
 //! servers are ever kept.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use md5::{Digest, Md5};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 use super::queries::{album_members, chrono_now};
 use super::servers::id_of;
@@ -134,63 +134,134 @@ fn served(conn: &Connection, ids: &[i64]) -> Result<Vec<Song>> {
     Ok(out)
 }
 
-/// What the kept lists ask for now. `before` holds the songs they had: an album that has got another name is still kept.
-pub fn wanted(conn: &Connection, before: &HashMap<i64, Vec<i64>>) -> Result<Wanted> {
+/// What the kept lists ask for now. A kept album is followed when its name changes, by the songs it had at the last look.
+pub fn wanted(conn: &Connection) -> Result<Wanted> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let out = wanted_in(&tx)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+fn wanted_in(conn: &Connection) -> Result<Wanted> {
+    let mut albums = Albums::default();
+    let kept_albums: Vec<List> = lists(conn)?.into_iter().filter(|l| l.album.is_some()).collect();
+    if !kept_albums.is_empty() {
+        albums = Albums { wall: album_members(conn, false)?, all: album_members(conn, true)?, whole: state(conn)?.0 };
+    }
+    for list in &kept_albums {
+        follow(conn, list, &albums.wall)?;
+    }
     let mut out = Wanted::default();
-    let mut lists = lists(conn)?;
-    let of_albums = lists.iter().any(|l| l.album.is_some());
-    // a song the server has lost is no longer on the wall, and its copy is what is left of it
-    let albums = if of_albums { [album_members(conn, false)?, album_members(conn, true)?] } else { Default::default() };
     let mut seen = HashSet::new();
-    for list in &mut lists {
-        let songs = match (list.playlist_id, list.album.clone()) {
-            (Some(playlist), _) => playlist_songs(conn, playlist)?,
-            (None, Some(album)) => {
-                let mut key = (album, list.album_artist.clone());
-                if albums.iter().all(|a| !a.contains_key(&key))
-                    && let Some(had) = before.get(&list.id).filter(|had| !had.is_empty())
-                {
-                    match renamed(conn, list.id, had, &albums[0])? {
-                        Some(now) => key = now,
-                        None => continue,
-                    }
-                    list.album = Some(key.0.clone());
-                    list.album_artist = key.1.clone();
+    for list in lists(conn)? {
+        let songs = match list.playlist_id {
+            Some(playlist) => playlist_songs(conn, playlist)?,
+            None => {
+                let songs = album_songs(conn, &list, &albums)?;
+                if songs.is_empty() {
+                    stop_keeping(conn, list.id)?;
+                    continue;
                 }
-                let mut ids: Vec<i64> = albums.iter().filter_map(|a| a.get(&key)).flatten().copied().collect();
-                ids.sort_unstable();
-                ids.dedup();
-                served(conn, &ids)?
+                without_replaced(conn, songs, &albums.whole)?
             }
-            (None, None) => Vec::new(),
         };
-        out.lists.push((list.clone(), songs.iter().map(|s| s.id).collect()));
+        out.lists.push((list, songs.iter().map(|s| s.id).collect()));
         out.songs.extend(songs.into_iter().filter(|s| seen.insert(s.id)));
     }
     Ok(out)
 }
 
-/// Follows a kept album to the one name its songs have now. One whose songs have all left the library is forgotten.
-fn renamed(
-    conn: &Connection,
-    list_id: i64,
-    had: &[i64],
-    albums: &HashMap<AlbumKey, Vec<i64>>,
-) -> Result<Option<AlbumKey>> {
-    let mut now = albums.iter().filter(|(_, songs)| songs.iter().any(|id| had.contains(id))).map(|(key, _)| key);
-    let (Some(key), None) = (now.next(), now.next()) else {
-        if served(conn, had)?.is_empty() {
-            stop_keeping(conn, list_id)?;
-        }
-        return Ok(None);
-    };
-    let sql = "UPDATE OR IGNORE kept_lists SET album = ?2, album_artist = ?3 WHERE id = ?1";
-    if conn.execute(sql, params![list_id, key.0, key.1])? == 0 {
-        // that album is kept already
-        stop_keeping(conn, list_id)?;
-        return Ok(None);
+#[derive(Default)]
+struct Albums {
+    /// As the wall shows them.
+    wall: HashMap<AlbumKey, Vec<i64>>,
+    /// With the songs marked missing.
+    all: HashMap<AlbumKey, Vec<i64>>,
+    /// The songs with a copy of the file the server has now.
+    whole: HashSet<i64>,
+}
+
+fn key_of(list: &List) -> AlbumKey {
+    (list.album.clone().unwrap_or_default(), list.album_artist.clone())
+}
+
+/// Whether the wall shows a song of a server under this name.
+fn on_the_wall(conn: &Connection, wall: &HashMap<AlbumKey, Vec<i64>>, key: &AlbumKey) -> Result<bool> {
+    Ok(!served(conn, wall.get(key).map_or(&[], Vec::as_slice))?.is_empty())
+}
+
+fn remembered(conn: &Connection, list_id: i64) -> Result<BTreeSet<i64>> {
+    let mut stmt = conn.prepare_cached("SELECT song_id FROM kept_songs WHERE list_id = ?1")?;
+    Ok(stmt.query_map([list_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Gives a kept album whose name is no longer on the wall the one name its songs have there now.
+fn follow(conn: &Connection, list: &List, wall: &HashMap<AlbumKey, Vec<i64>>) -> Result<()> {
+    if on_the_wall(conn, wall, &key_of(list))? {
+        return Ok(());
     }
-    Ok(Some(key.clone()))
+    let had = remembered(conn, list.id)?;
+    let mut now = wall.iter().filter(|(_, songs)| songs.iter().any(|id| had.contains(id))).map(|(key, _)| key);
+    let (Some(key), None) = (now.next(), now.next()) else { return Ok(()) };
+    let sql = "UPDATE OR IGNORE kept_lists SET album = ?2, album_artist = ?3 WHERE id = ?1";
+    if conn.execute(sql, params![list.id, key.0, key.1])? == 0 {
+        // that album is kept already, and takes over the songs
+        conn.execute(
+            "INSERT OR IGNORE INTO kept_songs (list_id, song_id) SELECT l.id, k.song_id FROM kept_lists l, kept_songs k \
+             WHERE l.album = ?2 AND l.album_artist = ?3 AND k.list_id = ?1",
+            params![list.id, key.0, key.1],
+        )?;
+        stop_keeping(conn, list.id)?;
+    }
+    Ok(())
+}
+
+/// The songs of a kept album, which are remembered: those of its name, and of those it had the missing ones, or all while
+/// none on the wall has the name.
+fn album_songs(conn: &Connection, list: &List, albums: &Albums) -> Result<Vec<Song>> {
+    let key = key_of(list);
+    let named = on_the_wall(conn, &albums.wall, &key)?;
+    let had = remembered(conn, list.id)?;
+    let mut ids: BTreeSet<i64> = [&albums.wall, &albums.all].iter().filter_map(|a| a.get(&key)).flatten().copied().collect();
+    let before: Vec<i64> = had.iter().copied().collect();
+    ids.extend(served(conn, &before)?.iter().filter(|s| s.gone || !named).map(|s| s.id));
+    let songs = served(conn, &ids.into_iter().collect::<Vec<_>>())?;
+    let now: BTreeSet<i64> = songs.iter().map(|s| s.id).collect();
+    for id in had.difference(&now) {
+        conn.execute("DELETE FROM kept_songs WHERE list_id = ?1 AND song_id = ?2", [list.id, *id])?;
+    }
+    for id in now.difference(&had) {
+        conn.execute("INSERT INTO kept_songs (list_id, song_id) VALUES (?1, ?2)", [list.id, *id])?;
+    }
+    Ok(songs)
+}
+
+/// Without the missing songs whose place on the album another one has taken that is copied already. One without a track
+/// number has no place to go by.
+fn without_replaced(conn: &Connection, mut songs: Vec<Song>, whole: &HashSet<i64>) -> Result<Vec<Song>> {
+    if songs.iter().all(|s| !s.gone) {
+        return Ok(songs);
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT NULLIF(CAST(disc_number AS INTEGER), 0), CAST(track_number AS INTEGER), title FROM songs \
+         WHERE id = ?1 AND CAST(track_number AS INTEGER) > 0",
+    )?;
+    let mut place = |id: i64| {
+        let row = |r: &Row| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?.to_lowercase()));
+        stmt.query_row([id], row).optional()
+    };
+    let mut taken = HashSet::new();
+    for song in songs.iter().filter(|s| !s.gone && whole.contains(&s.id)) {
+        taken.extend(place(song.id)?);
+    }
+    let mut replaced = HashSet::new();
+    for song in songs.iter().filter(|s| s.gone) {
+        if place(song.id)?.is_some_and(|p| taken.contains(&p)) {
+            replaced.insert(song.id);
+        }
+    }
+    songs.retain(|s| !replaced.contains(&s.id));
+    Ok(songs)
 }
 
 /// The playlists and albums that have songs of a server.
@@ -299,7 +370,7 @@ mod tests {
         keep_playlist(&conn, 1).unwrap();
         keep_album(&conn, "One", "B").unwrap();
         keep_album(&conn, "One", "B").unwrap();
-        let w = wanted(&conn, &HashMap::new()).unwrap();
+        let w = wanted(&conn).unwrap();
         assert_eq!(ids(&w), [vec![2, 1], vec![1, 2]]);
         assert_eq!(w.songs.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 1], "each once, in the list's order");
         assert_eq!(w.songs[0].size, Some(20));
@@ -326,23 +397,131 @@ mod tests {
         let conn = library();
         keep_album(&conn, "One", "B").unwrap();
         conn.execute("UPDATE songs SET missing_since = 'x' WHERE id IN (1, 2)", []).unwrap();
-        let w = wanted(&conn, &HashMap::new()).unwrap();
+        let w = wanted(&conn).unwrap();
         assert_eq!(ids(&w), [vec![1, 2]]);
         assert!(w.songs.iter().all(|s| s.gone));
     }
 
-    #[test]
-    fn a_kept_album_is_followed_to_its_new_name_and_forgotten_with_its_songs() {
+    fn name(w: &Wanted) -> Option<&str> {
+        w.lists[0].0.album.as_deref()
+    }
+
+    /// The album "One" is kept and was looked at.
+    fn kept_album() -> Connection {
         let conn = library();
         keep_album(&conn, "One", "B").unwrap();
-        let before = HashMap::from([(1, vec![1, 2])]);
-        conn.execute("UPDATE songs SET album = 'Won' WHERE album = 'One'", []).unwrap();
-        let w = wanted(&conn, &before).unwrap();
-        assert_eq!((ids(&w), w.lists[0].0.album.as_deref()), (vec![vec![1, 2]], Some("Won")));
-        assert_eq!(lists(&conn).unwrap()[0].album.as_deref(), Some("Won"));
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![1, 2]]);
+        conn
+    }
+
+    fn have_copy(conn: &Connection, id: i64) {
+        let song = served(conn, &[id]).unwrap().remove(0);
+        set_copy(conn, &Copy { song_id: id, name: format!("n{id}"), stamp: song.stamp, size: 10 }).unwrap();
+    }
+
+    #[test]
+    fn a_kept_album_is_followed_to_its_new_name() {
+        for renamed in ["album = 'One'", "source = 'server:1'"] {
+            let conn = kept_album();
+            conn.execute(&format!("UPDATE songs SET album = 'Won' WHERE {renamed}"), []).unwrap();
+            for _ in 0..2 {
+                let w = wanted(&conn).unwrap();
+                assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2]], Some("Won")), "{renamed}");
+            }
+            assert_eq!(lists(&conn).unwrap()[0].album.as_deref(), Some("Won"));
+        }
+    }
+
+    #[test]
+    fn a_missing_song_does_not_hinder_a_new_name_and_stays() {
+        let conn = kept_album();
+        conn.execute_batch(
+            "UPDATE songs SET missing_since = 'x' WHERE id = 2; UPDATE songs SET album = 'Won' WHERE id = 1;",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let w = wanted(&conn).unwrap();
+            assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2]], Some("Won")));
+        }
+    }
+
+    #[test]
+    fn an_album_that_fell_into_two_names_keeps_its_own_and_its_songs() {
+        let conn = kept_album();
+        conn.execute_batch("UPDATE songs SET album = 'Won' WHERE id = 1; UPDATE songs SET album = 'Wan' WHERE id = 2;").unwrap();
+        for _ in 0..2 {
+            let w = wanted(&conn).unwrap();
+            assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2]], Some("One")));
+        }
+        conn.execute("UPDATE songs SET album = 'Won' WHERE id = 2", []).unwrap();
+        let w = wanted(&conn).unwrap();
+        assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2]], Some("Won")));
+    }
+
+    #[test]
+    fn an_album_whose_songs_are_all_missing_keeps_them() {
+        let conn = kept_album();
+        conn.execute("UPDATE songs SET missing_since = 'x', album = 'Won' WHERE source = 'server:1'", []).unwrap();
+        for _ in 0..2 {
+            let w = wanted(&conn).unwrap();
+            assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2]], Some("One")));
+        }
+    }
+
+    #[test]
+    fn an_album_whose_songs_have_left_the_library_is_forgotten() {
+        let conn = kept_album();
         conn.execute("DELETE FROM songs WHERE source = 'server:1'", []).unwrap();
-        conn.execute("DELETE FROM songs WHERE id = 3", []).unwrap();
-        assert!(wanted(&conn, &before).unwrap().songs.is_empty());
+        assert!(wanted(&conn).unwrap().lists.is_empty());
         assert!(lists(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_kept_albums_that_become_one_are_one_list_with_all_songs() {
+        let conn = library();
+        conn.execute("UPDATE songs SET album = 'Won' WHERE id = 1", []).unwrap();
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, album, album_artist, source, external_id, created_at, updated_at) \
+             VALUES (5, 'e', 'B', 'One', 'B', 'server:1', 'r5', 'x', 'x')",
+            [],
+        )
+        .unwrap();
+        keep_album(&conn, "Won", "B").unwrap();
+        keep_album(&conn, "One", "B").unwrap();
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![1], vec![2, 5]]);
+        conn.execute_batch(
+            "UPDATE songs SET missing_since = 'x' WHERE id = 5; UPDATE songs SET album = 'Won' WHERE id = 2;",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let w = wanted(&conn).unwrap();
+            assert_eq!((ids(&w), name(&w)), (vec![vec![1, 2, 5]], Some("Won")));
+        }
+    }
+
+    #[test]
+    fn a_missing_song_goes_once_the_one_in_its_place_has_a_whole_copy() {
+        let conn = kept_album();
+        have_copy(&conn, 1);
+        conn.execute_batch(
+            "UPDATE songs SET track_number = 7 WHERE id = 1; UPDATE songs SET missing_since = 'x' WHERE id = 1;
+             INSERT INTO songs (id, title, artist, album, album_artist, track_number, source, external_id, file_size, created_at, updated_at)
+               VALUES (6, 'A', 'B', 'One', 'B', 7, 'server:1', 'new', 10, 'x', 'x');",
+        )
+        .unwrap();
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![1, 2, 6]], "the new one has no copy yet");
+        have_copy(&conn, 6);
+        for other in ["track_number = 8", "disc_number = 2", "title = 'Z'", "file_size = 11"] {
+            conn.execute_batch(&format!("SAVEPOINT s; UPDATE songs SET {other} WHERE id = 6")).unwrap();
+            let there = wanted_in(&conn).unwrap();
+            assert_eq!(ids(&there), [vec![1, 2, 6]], "{other}");
+            conn.execute_batch("ROLLBACK TO s; RELEASE s").unwrap();
+        }
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![2, 6]]);
+        forget_copy(&conn, "n6").unwrap();
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![1, 2, 6]], "the new copy was not whole after all");
+        have_copy(&conn, 6);
+        conn.execute("UPDATE songs SET track_number = NULL WHERE id IN (1, 6)", []).unwrap();
+        assert_eq!(ids(&wanted(&conn).unwrap()), [vec![1, 2, 6]], "without a number nothing says it is the same");
     }
 }
