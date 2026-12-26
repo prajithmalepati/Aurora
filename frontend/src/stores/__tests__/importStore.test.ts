@@ -80,6 +80,14 @@ describe("importStore", () => {
     expect(h.post).not.toHaveBeenCalled()
   })
 
+  it("does not call a song new that only moved or was read again", async () => {
+    const s = server()
+    void useImportStore.getState().start(REQUEST, false)
+    await s.send({ ...DONE, imported: 6, new_songs: 0, moved: 2, playlists_created: 0 })
+    await s.end()
+    expect(h.toast.success).toHaveBeenCalledWith("Imported: 2 found again, 4 updated")
+  })
+
   it("takes new songs into the lists at most every two seconds", async () => {
     const s = server()
     void useImportStore.getState().start(REQUEST, false)

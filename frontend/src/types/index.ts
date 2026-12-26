@@ -145,7 +145,12 @@ export interface FilterResult {
 }
 export interface ScanResult {
   scanned: number
+  /** new, found again and read again */
   imported: number
+  /** songs the library did not have */
+  new_songs?: number
+  /** songs found again at another path */
+  moved?: number
   replaced: number
   skipped: number
   skipped_exact: number

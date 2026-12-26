@@ -114,7 +114,11 @@ async function watchFolder(request: ScanRequest) {
 
 function announce(result: ScanResult) {
   const parts: string[] = []
-  if (result.imported) parts.push(`${result.imported} new`)
+  const { imported, new_songs: added = imported, moved = 0 } = result
+  const updated = imported - added - moved
+  if (added) parts.push(`${added} new`)
+  if (moved) parts.push(`${moved} found again`)
+  if (updated > 0) parts.push(`${updated} updated`)
   if (result.replaced) parts.push(`${result.replaced} upgraded`)
   if (result.playlists_created) parts.push(result.playlists_created === 1 ? "1 playlist" : `${result.playlists_created} playlists`)
   toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
