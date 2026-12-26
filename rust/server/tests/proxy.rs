@@ -199,8 +199,8 @@ async fn lyrics_go_through_it_and_it_looks_the_name_up() {
 async fn when_it_is_off_the_lookup_fails_and_nobody_hears_of_it() {
     let _alone = alone().await;
     let server = words().await;
-    // counts as outside, and leads here on most systems: a request beside the proxy would arrive
-    lyrics_at(&format!("http://words.localhost:{}", server.address().port()));
+    // counts as outside, and leads here on Linux: a request beside the proxy would arrive
+    lyrics_at(&format!("http://0.0.0.0:{}", server.address().port()));
     let (app, state, _dir) = app_with(None);
     with_a_song(&state).await;
     let off = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
@@ -216,7 +216,7 @@ async fn when_it_is_off_the_lookup_fails_and_nobody_hears_of_it() {
 async fn while_the_setting_cannot_be_read_nothing_goes_online() {
     let _alone = alone().await;
     let server = words().await;
-    lyrics_at(&format!("http://words.localhost:{}", server.address().port()));
+    lyrics_at(&format!("http://0.0.0.0:{}", server.address().port()));
     for broken in ["{ not json", r#"{"proxy": 5}"#, r#"{"proxy": "nonsense"}"#] {
         let (app, state, dir) = app_with(None);
         with_a_song(&state).await;
@@ -315,11 +315,56 @@ async fn an_add_on_does_not_lead_home_and_its_name_is_not_looked_up_here() {
     let pretend = Pretend::start(None).await;
     lyrics_at("https://words.example");
     set(&app, &format!("socks5://127.0.0.1:{}", pretend.port)).await;
-    for address in ["https://nas", "https://nas.local", "https://192.168.1.20", "https://[fd12::1]", "http://shelf.example:8123"] {
+    for address in ["https://nas", "https://nas.local", "https://x.localhost", "https://192.168.1.20", "https://[fd12::1]"] {
         let answer = call(&app, "POST", "/api/addons", json!({"base_url": address})).await;
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{address}: {}", answer.text());
     }
     assert!(pretend.places().iter().all(|p| p == "words.example:443"), "{:?}", pretend.places());
+}
+
+const NEEDS_HTTPS: &str = "With a proxy set, an add-on's address has to start with https://";
+
+#[tokio::test]
+async fn an_add_on_outside_is_asked_by_https_only_wherever_it_leads() {
+    let _alone = alone().await;
+    let (app, state, _dir) = app_with(None);
+    let add = |address: String| call(&app, "POST", "/api/addons", json!({"base_url": address}));
+
+    // refused without a proxy too, in other words
+    let before = add("http://shelf.example:8123".into()).await;
+    assert_eq!(before.status, StatusCode::BAD_REQUEST);
+    assert!(!before.text().contains("proxy"), "{}", before.text());
+
+    // an add-on on this computer is asked directly, and what it leads to is not
+    let addon = MockServer::start().await;
+    let leads = |to: &str| ResponseTemplate::new(302).insert_header("location", to);
+    for (from, to) in [("/plain", "http://shelf.example/a"), ("/home", "https://192.168.1.1/a"), ("/away", "https://cdn.example/a")] {
+        Mock::given(path(format!("{from}/manifest.json"))).respond_with(leads(to)).mount(&addon).await;
+        Mock::given(path(format!("{from}.jpg"))).respond_with(leads(to)).mount(&addon).await;
+    }
+    aurora_core::db::queries::insert_addon(&*state.conn.lock().await, "x", &addon.uri(), None, None, "{}").unwrap();
+
+    let device = MockServer::start().await;
+    let pretend = Pretend::start(Some(*device.address())).await;
+    lyrics_at("https://words.example");
+    set(&app, &format!("socks5://127.0.0.1:{}", pretend.port)).await;
+    let refused = add("http://shelf.example:8123".into()).await;
+    assert_eq!((refused.status, &refused.json()["detail"]), (StatusCode::BAD_REQUEST, &json!(NEEDS_HTTPS)));
+    let refused = add(format!("{}/plain", addon.uri())).await;
+    assert_eq!((refused.status, &refused.json()["detail"]), (StatusCode::BAD_REQUEST, &json!(NEEDS_HTTPS)));
+    assert_eq!(add(format!("{}/home", addon.uri())).await.status, StatusCode::BAD_REQUEST);
+    for address in ["http://shelf.example/a.jpg".to_string(), format!("{}/plain.jpg", addon.uri())] {
+        let picture = get(&app, &format!("/api/addons/artwork?addon=x&url={address}")).await;
+        assert_eq!((picture.status, &picture.json()["detail"]), (StatusCode::BAD_REQUEST, &json!(NEEDS_HTTPS)), "{address}");
+    }
+    let picture = get(&app, &format!("/api/addons/artwork?addon=x&url={}/home.jpg", addon.uri())).await;
+    assert_eq!(picture.status, StatusCode::BAD_REQUEST);
+    assert!(pretend.places().iter().all(|p| p == "words.example:443"), "{:?}", pretend.places());
+
+    // https goes on, and a device that cannot prove the name gets no request
+    assert_eq!(add(format!("{}/away", addon.uri())).await.status, StatusCode::BAD_GATEWAY);
+    assert!(pretend.places().contains(&"cdn.example:443".to_string()));
+    assert!(device.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

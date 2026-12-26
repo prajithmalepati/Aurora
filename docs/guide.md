@@ -161,9 +161,10 @@ Every service you reach on the internet sees the address the question comes from
 
 - **What goes through it:** looking up lyrics, listens, add-ons, music servers and cloud storage outside your home, loading languages for the translation, and Aurora's updates. The proxy also looks up their names.
 - **When it does not answer:** the request fails. Aurora never tries again without it. Remove the proxy to go online directly.
-- **What does not:** this computer and your home network. An address counts as home when it is a number of a home network, a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.internal` or `.home.arpa`. Any other name goes through the proxy, also when it leads to a device at home.
+- **What does not:** this computer and your home network. An address counts as home when it is a number of a home network, a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`, `.localhost` or `.localdomain`. Any other name goes through the proxy, also when it leads to a device at home.
 - **Links** open in your browser, which has settings of its own.
 - A change counts from the next request on. A song or a download that is already running ends the way it began.
+- **Add-ons outside your home** need an address that starts with `https://`, and so does everything they lead to: songs, pictures and lyrics.
 - An add-on's address on your home network has to be typed as a number, or as a name that counts as home.
 
 The address, user name and password are kept in `secrets.json` in the data folder. The user name and password are never shown again.

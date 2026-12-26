@@ -253,11 +253,16 @@ async fn validate_url_for_ssrf(
         return Ok(Place::Home);
     }
 
+    // With a proxy this is also what keeps a name from leading into the home: the
+    // proxy looks it up, but no device there has a certificate for it.
     if scheme == "http" && !loopback {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "HTTP is only allowed for localhost; use HTTPS for remote addons".to_string(),
-        ));
+        let outside = parsed.host_str().is_some_and(|h| !is_at_home(h));
+        let why = if outside && proxy::is_set() {
+            "With a proxy set, an add-on's address has to start with https://"
+        } else {
+            "HTTP is only allowed for localhost; use HTTPS for remote addons"
+        };
+        return Err((StatusCode::BAD_REQUEST, why.to_string()));
     }
 
     if loopback {
@@ -1554,6 +1559,13 @@ mod tests {
         assert_eq!(check_hop(target, Some(&owner), None).await, Ok(Place::Loopback));
         assert_eq!(check_hop(target, Some(&owner), Some(Place::Loopback)).await, Ok(Place::Loopback));
         assert!(check_hop(target, Some(&owner), Some(Place::Remote)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn redirect_from_https_to_http_or_into_the_home_is_refused() {
+        for target in ["http://shelf.example/x", "http://8.8.8.8/x", "https://192.168.1.1/x", "http://192.168.1.1/x"] {
+            assert!(check_hop(target, None, Some(Place::Remote)).await.is_err(), "{target}");
+        }
     }
 
     #[tokio::test]

@@ -85,7 +85,8 @@ pub fn is_at_home(host: &str) -> bool {
         }
         Err(_) => {
             !name.contains('.')
-                || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|end| name.ends_with(end))
+                || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost", ".localdomain"]
+                    .iter().any(|end| name.ends_with(end))
         }
     }
 }
