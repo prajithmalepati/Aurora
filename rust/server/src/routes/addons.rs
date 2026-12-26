@@ -457,10 +457,33 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
 
 // ── Response Normalization ────────────────────────────────────────────
 
+const _SEARCH_FIELDS: &[&str] = &["tracks", "albums", "artists", "playlists"];
+const _STREAM_FIELDS: &[&str] = &["url"];
+const _LYRICS_FIELDS: &[&str] = &["lyrics"];
+
+/// An add-on answers with the fields themselves or with the same fields inside `data`.
+fn payload<'a>(raw: &'a Value, fields: &[&str]) -> &'a Value {
+    let bare = fields.iter().any(|f| raw.get(f).is_some_and(|v| !v.is_null()));
+    raw.get("data").filter(|d| !bare && d.is_object()).unwrap_or(raw)
+}
+
+/// The window reads a cover from `artworkURL` only.
+fn with_artwork(track: &Value) -> Value {
+    let mut track = track.clone();
+    let text = |key: &str| track.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let cover = ["artworkURL", "image", "cover", "albumCover"].into_iter().find_map(text).map(str::to_string);
+    if let (Some(cover), Some(fields)) = (cover, track.as_object_mut()) {
+        fields.insert("artworkURL".into(), cover.into());
+    }
+    track
+}
+
 fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _SEARCH_FIELDS);
+    let tracks: Vec<Value> = raw.get("tracks").and_then(Value::as_array).into_iter().flatten().map(with_artwork).collect();
     serde_json::json!({
         "data": {
-            "tracks": raw.get("tracks").cloned().unwrap_or(Value::Array(vec![])),
+            "tracks": tracks,
             "albums": raw.get("albums").cloned().unwrap_or(Value::Array(vec![])),
             "artists": raw.get("artists").cloned().unwrap_or(Value::Array(vec![])),
             "playlists": raw.get("playlists").cloned().unwrap_or(Value::Array(vec![])),
@@ -471,6 +494,7 @@ fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _STREAM_FIELDS);
     serde_json::json!({
         "data": {
             "url": raw.get("url"),
@@ -484,6 +508,7 @@ fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _LYRICS_FIELDS);
     serde_json::json!({
         "data": {
             "lyrics": raw.get("lyrics").cloned().unwrap_or(Value::String(String::new())),
@@ -905,11 +930,12 @@ pub async fn save_addon_track(
             Ok(v) => v,
             Err(resp) => return *resp,
         };
-        let url = raw["url"].as_str().unwrap_or("").to_string();
+        let answer = payload(&raw, _STREAM_FIELDS);
+        let url = answer["url"].as_str().unwrap_or("").to_string();
         if url.is_empty() {
             return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
         }
-        (url, stream_expires_at(&raw, &manifest))
+        (url, stream_expires_at(answer, &manifest))
     };
 
     let conn = state.conn.lock().await;
@@ -1004,12 +1030,13 @@ pub async fn resolve_stream(
         Err(resp) => return *resp,
     };
 
-    let new_url = raw["url"].as_str().unwrap_or("");
+    let answer = payload(&raw, _STREAM_FIELDS);
+    let new_url = answer["url"].as_str().unwrap_or("");
     if new_url.is_empty() {
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
     }
 
-    let new_expires = stream_expires_at(&raw, &manifest);
+    let new_expires = stream_expires_at(answer, &manifest);
 
     let conn = state.conn.lock().await;
     // the player is handed the kept address, not this one

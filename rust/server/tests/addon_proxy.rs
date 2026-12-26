@@ -189,3 +189,37 @@ async fn a_new_address_that_could_not_be_kept_is_an_error() {
     assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(!answer.text().contains("SECRET"), "{}", answer.text());
 }
+
+#[tokio::test]
+async fn answers_are_read_with_and_without_the_data_around_them() {
+    let search = json!({"tracks": [{"id": "t1", "title": "Paper boats", "artist": "A", "image": "https://a.example/c.jpg"}], "albums": [{"id": "al"}]});
+    let stream = json!({"url": "https://cdn.example/a.mp3", "format": "mp3", "quality": "320kbps"});
+    let lyrics = json!({"lyrics": "[00:01.00]go by"});
+    let around = |inner: &Value| json!({"data": inner, "meta": {"addon_id": "x"}, "message": "ok"});
+    // beside its own fields, a `data` of another kind is nothing to Aurora
+    let beside = |inner: &Value| {
+        let mut all = inner.clone();
+        all["data"] = json!({"served_by": "node 3"});
+        all
+    };
+    for shape in [&(|inner: &Value| inner.clone()) as &dyn Fn(&Value) -> Value, &around, &beside] {
+        let addon = MockServer::start().await;
+        answers(&addon, "/search", shape(&search)).await;
+        answers(&addon, "/stream/t1", shape(&stream)).await;
+        answers(&addon, "/lyrics", shape(&lyrics)).await;
+        let (app, state, _dir) = app_with(None);
+        register(&state, &addon.uri(), json!({})).await;
+
+        let found = get(&app, "/api/addons/x/search?q=a").await.json();
+        assert_eq!(found["data"]["tracks"][0]["title"], "Paper boats");
+        assert_eq!(found["data"]["tracks"][0]["artworkURL"], "https://a.example/c.jpg");
+        assert_eq!(found["data"]["albums"][0]["id"], "al");
+        assert_eq!(get(&app, "/api/addons/x/stream/t1").await.json()["data"]["url"], "https://cdn.example/a.mp3");
+        let words = get(&app, "/api/addons/x/lyrics?artist=A&title=T").await.json();
+        assert_eq!(words["data"]["lyrics"], "[00:01.00]go by");
+        assert_eq!(save(&app).await.status, StatusCode::OK);
+        old_song(&state).await;
+        assert_eq!(get(&app, "/api/songs/7/resolve").await.status, StatusCode::OK);
+        assert_eq!(stored(&state, 7).await.0, "https://cdn.example/a.mp3");
+    }
+}
