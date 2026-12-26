@@ -637,3 +637,22 @@ fn a_better_file_beside_the_copy_is_the_songs_own() {
     assert_eq!(lib.look(""), 0);
     assert_eq!(sorted_members(&lib), WITH_THE_COPY);
 }
+
+#[test]
+fn copies_follow_a_watched_folder_to_its_new_place() {
+    let lib = a_copy_in_h();
+    lib.watch(false);
+    let new = lib.root.path().join("Moved");
+    std::fs::rename(lib.music(), &new).unwrap();
+    let new_root = crate::scanner::stored_path(&new);
+    crate::scanner::moved_folder::move_watched_folder(&lib.conn, 1, &new_root).unwrap();
+    let copy = std::path::Path::new(&new_root).join("H").join("a.wav");
+    let noted: String =
+        lib.conn.query_row("SELECT copy_path FROM playlist_songs WHERE copy_path IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(noted, copy.to_string_lossy());
+
+    std::fs::remove_file(copy).unwrap();
+    // `look` joins its folder to the old place unless it is a whole path
+    assert_eq!(lib.look(&new_root), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}

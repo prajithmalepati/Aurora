@@ -46,7 +46,8 @@ pub fn move_watched_folder(conn: &Connection, id: i64, new_root: &str) -> Result
     }
     let songs = song_changes(conn, &old_root, new_root)?;
     let playlists = playlist_changes(conn, &old_root, new_root)?;
-    apply(conn, id, &old_root, new_root, &songs, &playlists)
+    let copies = copy_changes(conn, new_root, &playlists)?;
+    apply(conn, id, &old_root, new_root, &songs, &playlists, &copies)
 }
 
 fn watched_path(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
@@ -110,6 +111,27 @@ fn playlist_changes(conn: &Connection, old_root: &str, new_root: &str) -> rusqli
     Ok(changes)
 }
 
+/// The copies that brought songs into these playlists, where they are in the new place.
+fn copy_changes(conn: &Connection, new_root: &str, playlists: &[Change]) -> rusqlite::Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    let mut copies = conn.prepare("SELECT id, copy_path FROM playlist_songs WHERE playlist_id = ?1 AND copy_path IS NOT NULL")?;
+    for list in playlists {
+        let rows = copies.query_map([list.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, old) = row?;
+            let Some(name) = Path::new(&old).file_name() else { continue };
+            let file = Path::new(&list.new).join(name);
+            if !std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+                continue;
+            }
+            if let Some(new) = stored_below(new_root, &file) {
+                changes.push(Change { id, old, new });
+            }
+        }
+    }
+    Ok(changes)
+}
+
 /// Paths that name one file on this system compare equal.
 fn key(path: &str) -> String {
     if cfg!(windows) { path.to_ascii_lowercase() } else { path.to_string() }
@@ -122,6 +144,7 @@ fn apply(
     new_root: &str,
     songs: &[Change],
     playlists: &[Change],
+    copies: &[Change],
 ) -> Result<Moved, MoveError> {
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     if watched_path(&tx, id)?.as_deref() != Some(old_root) {
@@ -149,6 +172,14 @@ fn apply(
             "UPDATE playlists SET folder_path = ?1 WHERE id = ?2 AND folder_path = ?3
              AND NOT EXISTS (SELECT 1 FROM playlists WHERE folder_path = ?1)",
             rusqlite::params![list.new, list.id, list.old],
+        )?;
+    }
+    for copy in copies {
+        let folder = Path::new(&copy.new).parent().map(|p| p.to_string_lossy().into_owned());
+        tx.execute(
+            "UPDATE playlist_songs SET copy_path = ?1 WHERE id = ?2 AND copy_path = ?3
+             AND playlist_id IN (SELECT id FROM playlists WHERE folder_path = ?4)",
+            rusqlite::params![copy.new, copy.id, copy.old, folder],
         )?;
     }
 
