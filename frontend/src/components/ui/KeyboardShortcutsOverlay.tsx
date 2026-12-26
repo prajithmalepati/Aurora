@@ -27,6 +27,19 @@ function Kbd({ children, outlined = false }: { children: React.ReactNode; outlin
   )
 }
 
+function Combination({ keys }: { keys: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      {keys.split(" + ").map((part, i) => (
+        <span key={i} className="flex items-center gap-1">
+          {i > 0 && <span className="text-[13px] text-[var(--text-3)]">+</span>}
+          <Kbd>{part}</Kbd>
+        </span>
+      ))}
+    </span>
+  )
+}
+
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"])
 
 /** what the line under a row says, and with which key the other shortcut could trade */
@@ -136,31 +149,28 @@ function Shortcuts() {
                     {entry.action}
                   </span>
                   {entry.id ? (
-                    <button
-                      type="button"
-                      className="rounded-md cursor-pointer hover:brightness-150"
-                      data-change={entry.id}
-                      aria-label={`Change the key for ${entry.action}`}
-                      aria-describedby={`key-of-${entry.id}`}
-                      onClick={(e) => wait(entry.id!, e.currentTarget)}
-                    >
-                      <span id={`key-of-${entry.id}`} className="flex">
-                        <Kbd outlined>{waiting === entry.id ? "Press a key" : entry.keys}</Kbd>
-                      </span>
-                    </button>
-                  ) : (
                     <span className="flex items-center gap-1">
-                      {entry.keys.split(" + ").map((part, i) => (
-                        <span key={i} className="flex items-center gap-1">
-                          <Kbd>{part}</Kbd>
-                          {i < entry.keys.split(" + ").length - 1 && (
-                            <span className="text-[13px] text-[var(--text-3)]">
-                              +
-                            </span>
-                          )}
+                      <button
+                        type="button"
+                        className="rounded-md cursor-pointer hover:brightness-150"
+                        data-change={entry.id}
+                        aria-label={`Change the key for ${entry.action}`}
+                        aria-describedby={`key-of-${entry.id}`}
+                        onClick={(e) => wait(entry.id!, e.currentTarget)}
+                      >
+                        <span id={`key-of-${entry.id}`} className="flex">
+                          <Kbd outlined>{waiting === entry.id ? "Press a key" : entry.keys}</Kbd>
                         </span>
-                      ))}
+                      </button>
+                      {entry.also && (
+                        <>
+                          <span className="text-[13px] text-[var(--text-3)]">or</span>
+                          <Combination keys={entry.also} />
+                        </>
+                      )}
                     </span>
+                  ) : (
+                    <Combination keys={entry.keys} />
                   )}
                 </div>
                 {entry.id && note?.row === entry.id && (

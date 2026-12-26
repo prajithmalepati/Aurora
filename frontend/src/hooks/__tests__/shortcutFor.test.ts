@@ -106,6 +106,11 @@ describe("with changed keys", () => {
     const keyOf = (id: string) => rows.find((r) => r.id === id)?.keys
     expect([keyOf("next"), keyOf("mute"), keyOf("volume-down"), keyOf("find"), keyOf("previous")]).toEqual(["X", "F4", "N", ",", "P"])
   })
+  it("the list names every action once, search with both its keys", () => {
+    const rows = shortcutCategories("Ctrl", changed).flatMap((c) => c.shortcuts)
+    expect(new Set(rows.map((r) => r.action)).size).toBe(rows.length)
+    expect(rows.find((r) => r.id === "find")).toMatchObject({ keys: ",", also: "Ctrl + F" })
+  })
   it("a broken stored value means the usual keys", () => {
     for (const broken of [null, 3, "n", [], { next: 5 }, { next: "ab" }, { next: "7" }, { next: "?" }, { next: "p" }, { next: "x", mute: "x" }])
       expect(toKeys(broken)).toEqual({})
