@@ -517,6 +517,15 @@ describe("playerStore", () => {
     })
   })
 
+  it("playNext while shuffled stands behind the same song once shuffle is off", () => {
+    const [a, b, c, x] = [1, 2, 3, 9].map((id) => song({ id }))
+    usePlayerStore.setState({ currentSong: b, queue: [b, c, a], queueIndex: 0, isShuffled: true, originalQueue: [a, b, c] })
+    usePlayerStore.getState().playNext(x)
+    expect(usePlayerStore.getState().queue).toEqual([b, x, c, a])
+    usePlayerStore.getState().toggleShuffle()
+    expect(usePlayerStore.getState().queue).toEqual([a, b, x, c])
+  })
+
   // ── addToQueue ───────────────────────────────────────────────────────────
 
   describe("addToQueue", () => {

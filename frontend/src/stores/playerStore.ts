@@ -526,7 +526,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playNext: (songs) => {
     const added = [songs].flat().filter(isPlayable)
     if (added.length === 0) return
-    const { queue, queueIndex, isShuffled, originalQueue } = get()
+    const { queue, queueIndex, isShuffled, originalQueue, currentSong } = get()
     set({ queueByHand: get().queueByHand.concat(added.map((s) => s.id)) })
     // Insert after current song
     const newQueue = [...queue]
@@ -534,7 +534,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // If shuffled, also update originalQueue so toggling off preserves the insert
     if (isShuffled && originalQueue.length > 0) {
       const newOrig = [...originalQueue]
-      newOrig.splice(queueIndex + 1, 0, ...added)
+      newOrig.splice(originalQueue.findIndex((s) => s.id === currentSong?.id) + 1, 0, ...added)
       set({ queue: newQueue, originalQueue: newOrig })
     } else {
       set({ queue: newQueue })
