@@ -25,6 +25,11 @@ export function previewTrim(song: Song, startMs: number, endMs: number): void {
   if (same) requestSeek(startMs / 1000)
 }
 
+/** The headphones are gone: what comes back must not start over the speakers. */
+export function comeBackPaused(): void {
+  if (kept) kept.isPlaying = false
+}
+
 /** Back to what was there, unless something else has been started since. */
 export function endPreview(): void {
   const was = kept

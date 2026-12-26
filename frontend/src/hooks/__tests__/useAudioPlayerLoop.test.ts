@@ -1138,6 +1138,33 @@ describe("a trim tried before it is saved", () => {
     })
   }
 
+  it("leaves a sleep timer that waits for the end of the song to the music", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    t.player().setSleepTimer({ mode: "end-of-track" })
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 15_000)
+    await t.run(5)
+    expect(t.player()).toMatchObject({ isPlaying: false, sleepTimer: { mode: "end-of-track" } })
+    t.endPreview()
+    await t.run(DURATION)
+    expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0, sleepTimer: null })
+  })
+
+  it("brings the music back paused when the headphones went meanwhile", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    ;(await import("@/lib/soundDevice")).pauseWithoutDevice()
+    t.endPreview()
+    await t.run(2)
+    expect(t.player().currentSong?.id).toBe(1)
+    expect(t.player().isPlaying).toBe(false)
+    expect(t.sounding()).toHaveLength(0)
+  })
+
   it("is heard from the handle on, without a fade", async () => {
     const t = await trial({ crossfadeEnabled: true })
     t.player().playSong(song(), list())

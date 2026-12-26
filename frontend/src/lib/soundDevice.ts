@@ -3,10 +3,12 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { toast } from "@/lib/toast"
+import { comeBackPaused } from "@/lib/trimPreview"
 import { usePlayerStore } from "@/stores/playerStore"
 
 /** `atPlay`: there was no device when Play was pressed. */
 export function pauseWithoutDevice(atPlay = false): void {
+  comeBackPaused()
   if (!usePlayerStore.getState().isPlaying) return
   usePlayerStore.getState().togglePlay()
   toast.warning(

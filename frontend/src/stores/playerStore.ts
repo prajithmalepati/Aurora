@@ -374,7 +374,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   next: () => {
     const { queue, queueIndex, repeatMode, currentSong, queueHistory, sleepTimer } = get()
     // The audio hook calls next() at natural end of track: stop there instead
-    if (sleepTimer?.mode === "end-of-track") {
+    if (sleepTimer?.mode === "end-of-track" && !isPreviewing(get())) {
       set({ isPlaying: false, sleepTimer: null })
       saveQueueToStorage(get)
       return
