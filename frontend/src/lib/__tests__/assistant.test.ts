@@ -86,13 +86,12 @@ describe("an assistant's commands", () => {
     await expect(run({ do: "control", action: "resume" })).rejects.toThrow("Nothing to play")
   })
 
-  it("says quietly what was added and tagged, without Undo", async () => {
+  it("says quietly what was added, without Undo", async () => {
     const said = vi.spyOn(toast, "message")
     usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
     await run({ do: "changed", added: 3, playlist: "Evening walk" })
-    await run({ do: "changed", tagged: 1 })
     await run({ do: "changed", added: 0, playlist: "Evening walk" })
-    expect(said.mock.calls).toEqual([["Your assistant added 3 songs to Evening walk"], ["Your assistant tagged 1 song"]])
+    expect(said.mock.calls).toEqual([["Your assistant added 3 songs to Evening walk"]])
   })
 
   it("says a playlist was made, with Undo", async () => {
@@ -105,6 +104,94 @@ describe("an assistant's commands", () => {
     expect(options.action.label).toBe("Undo")
     options.action.onClick()
     expect(remove).toHaveBeenCalledWith(9)
+  })
+})
+
+describe("tags an assistant puts on or takes off", () => {
+  const tag = (id: number, song_ids: number[], made = false) => ({ id, name: `tag ${id}`, created_at: "then", song_ids, made })
+  const put = (...tags: object[]) => obey({ do: "tagged", on: true, tags } as Command)
+  const take = (...tags: object[]) => obey({ do: "tagged", on: false, tags } as Command)
+  type Options = { id: string; duration: number; action: { label: string; onClick: () => void } }
+  let later = 0
+  let said: ReturnType<typeof vi.fn>
+  const last = () => said.mock.calls.at(-1) as [string, Options]
+  const undone = () => vi.mocked(api.post).mock.calls.filter(([path]) => path.startsWith("/tags/"))
+  const undo = async (options: Options) => {
+    options.action.onClick()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    said = vi.spyOn(toast, "message").mockReturnValue(1) as never
+    vi.spyOn(api, "get").mockResolvedValue({ data: [] })
+    usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
+    // the round of the test before is over
+    vi.setSystemTime(Date.now() + (later += 60_000))
+  })
+  afterEach(() => void vi.useRealTimers())
+
+  it("are said with Undo, which puts back what changed", async () => {
+    await put(tag(1, [1, 2]), tag(2, [2], true))
+    expect(last()[0]).toBe("Your assistant tagged 2 songs")
+    expect(last()[1].action.label).toBe("Undo")
+    await undo(last()[1])
+    expect(undone()).toEqual([["/tags/untag", { tags: [tag(1, [1, 2]), tag(2, [2], true)] }]])
+  })
+
+  it("come back when they were taken off", async () => {
+    await take(tag(1, [3]))
+    expect(last()[0]).toBe("Your assistant took tags off 1 song")
+    await undo(last()[1])
+    expect(undone()).toEqual([["/tags/restore", { tags: [tag(1, [3])] }]])
+  })
+
+  it("are one message and one Undo while calls follow within ten seconds", async () => {
+    await put(tag(1, [1, 2]))
+    const first = last()[1]
+    await vi.advanceTimersByTimeAsync(9000)
+    await put(tag(1, [3]), tag(2, [1]))
+    const second = last()
+    expect(second[0]).toBe("Your assistant tagged 3 songs")
+    expect(second[1].id).toBe(first.id)
+    // the message starts its time again only when that is another one
+    expect(second[1].duration).not.toBe(first.duration)
+    await vi.advanceTimersByTimeAsync(9000)
+    await take(tag(1, [2]), tag(3, [4]))
+    expect(last()[0]).toBe("Your assistant changed the tags of 4 songs")
+    expect(last()[1].id).toBe(first.id)
+    await undo(last()[1])
+    expect(undone()).toEqual([
+      ["/tags/untag", { tags: [tag(1, [1, 3]), tag(2, [1])] }],
+      ["/tags/restore", { tags: [tag(3, [4])] }],
+    ])
+  })
+
+  it("are another message after ten seconds, and after Undo", async () => {
+    await put(tag(1, [1]))
+    const first = last()[1]
+    await vi.advanceTimersByTimeAsync(10_001)
+    await put(tag(1, [2]))
+    const second = last()[1]
+    expect(second.id).not.toBe(first.id)
+    await undo(second)
+    expect(undone()).toEqual([["/tags/untag", { tags: [tag(1, [2])] }]])
+    await put(tag(1, [3]))
+    expect(last()[0]).toBe("Your assistant tagged 1 song")
+    expect(last()[1].id).not.toBe(second.id)
+  })
+
+  it("are not mentioned when nothing changed", async () => {
+    await put()
+    expect(said).not.toHaveBeenCalled()
+  })
+
+  it("say so when they cannot be put back", async () => {
+    const failed = vi.spyOn(toast, "error").mockReturnValue(1)
+    await put(tag(1, [1]))
+    vi.mocked(api.post).mockRejectedValue(new Error("No"))
+    await undo(last()[1])
+    expect(failed).toHaveBeenCalledWith("The tags could not be put back")
   })
 })
 
@@ -215,10 +302,10 @@ describe("a command that comes too late", () => {
     usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
     const come = slowPlaylist()
     say({ id: 1, do: "play", playlist: 7, shuffle: false })
-    say({ do: "changed", tagged: 1 })
+    say({ do: "changed", added: 1, playlist: "Evening walk" })
     await vi.advanceTimersByTimeAsync(5100)
     come()
     await vi.advanceTimersByTimeAsync(100)
-    expect(said).toHaveBeenCalledWith("Your assistant tagged 1 song")
+    expect(said).toHaveBeenCalledWith("Your assistant added 1 song to Evening walk")
   })
 })

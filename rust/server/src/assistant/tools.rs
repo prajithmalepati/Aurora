@@ -2,9 +2,11 @@
 //! together field by field, so no path, setting or sign-in can ride along.
 //! Titles and names come from files; they travel as data, cut to a length.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use aurora_core::db::queries::{self, FilterPage, PlaylistError};
+use aurora_core::db::tag_tidy;
 use aurora_core::rusqlite::Connection;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -36,6 +38,7 @@ pub(super) async fn run(state: &AppState, door: &Visit<'_>, tool: &str, args: Va
         "add_to_playlist" => add_to_playlist(state, door, read(args)?).await,
         "list_tags" => tags(&*door.library(state).await?, read(args)?),
         "tag_songs" => tag_songs(state, door, read(args)?).await,
+        "untag_songs" => untag_songs(state, door, read(args)?).await,
         "lyrics" => lyrics(state, door, read(args)?).await,
         _ => Err("Aurora has no such tool".into()),
     }
@@ -359,19 +362,42 @@ struct TagSongs {
     tags: Vec<String>,
 }
 
-async fn tag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer {
-    let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
-    if args.tags.is_empty() || args.tags.len() > MOST_TAGS || !args.tags.iter().all(fits) {
-        return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+impl TagSongs {
+    fn fit(&self) -> Result<(), String> {
+        let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
+        if self.tags.is_empty() || self.tags.len() > MOST_TAGS || !self.tags.iter().all(fits) {
+            return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+        }
+        Ok(())
     }
+}
+
+async fn tag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer {
+    args.fit()?;
     let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
-    for &id in &args.song_ids {
-        queries::assign_tags(&conn, id, &args.tags).map_err(broken)?;
-    }
+    let changes = tag_tidy::tag_songs(&conn, &args.song_ids, &args.tags).map_err(broken)?;
     drop(conn);
-    door.tell(json!({"do": "changed", "tagged": args.song_ids.len()}));
+    door.tell(json!({"do": "tagged", "on": true, "tags": changes}));
     Ok(json!({"tagged": args.song_ids.len()}))
+}
+
+async fn untag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer {
+    args.fit()?;
+    let conn = door.library(state).await?;
+    known(&conn, &args.song_ids)?;
+    let (all, _) = queries::list_tags(&conn).map_err(broken)?;
+    let mut ids = Vec::new();
+    for asked in &args.tags {
+        let name = asked.to_lowercase();
+        let tag = all.iter().find(|t| t["name"] == name.trim()).and_then(|t| t["id"].as_i64());
+        ids.push(tag.ok_or_else(|| format!("There is no tag \"{}\"", asked.trim()))?);
+    }
+    let changes = tag_tidy::untag_songs(&conn, &args.song_ids, &ids).map_err(broken)?;
+    drop(conn);
+    let songs: HashSet<i64> = changes.iter().flat_map(|c| c.song_ids.iter().copied()).collect();
+    door.tell(json!({"do": "tagged", "on": false, "tags": changes}));
+    Ok(json!({"untagged": songs.len()}))
 }
 
 #[derive(Deserialize)]

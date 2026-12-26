@@ -202,7 +202,9 @@ async fn answers_hold_no_paths() {
     assert_eq!(now["data"]["song"]["title"], "Alpha");
     assert_eq!(now["data"]["queue"]["total"], 2);
     assert_eq!(now["data"]["volume"], 50);
-    for answer in [found, filtered, now] {
+    let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    let untagged = app.tool("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    for answer in [found, filtered, now, tagged, untagged] {
         assert!(!answer.to_string().contains("secret"), "{answer}");
     }
 }
@@ -286,13 +288,63 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
     assert_eq!((told["do"].as_str(), told["playlist"].as_str(), told["added"].as_i64()), (Some("changed"), Some("Night"), Some(0)));
     let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
     assert_eq!(tagged["data"]["tagged"], 1);
-    assert_eq!(window.next().await["tagged"], 1);
+    let told = window.next().await;
+    assert_eq!((&told["do"], &told["on"]), (&json!("tagged"), &json!(true)));
+    assert_eq!((&told["tags"][0]["name"], &told["tags"][0]["song_ids"]), (&json!("calm"), &json!([1])));
     let tags = app.tool("list_tags", json!({})).await;
     assert_eq!(tags["data"]["tags"][0]["name"], "calm");
     let unknown = app.tool("make_playlist", json!({"name": "Ghost", "song_ids": [99]})).await;
     assert!(unknown["error"].is_string());
     let lists = app.tool("list_playlists", json!({})).await;
     assert_eq!(lists["data"]["total"], 1);
+}
+
+#[tokio::test]
+async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
+    let app = app();
+    let (_, mut window) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    window.next().await;
+    let tags = || async { app.tool("list_tags", json!({})).await["data"]["tags"].clone() };
+    let before = tags().await;
+
+    app.tool("tag_songs", json!({"song_ids": [1, 2], "tags": ["Calm", "late"]})).await;
+    let put = window.next().await["tags"].clone();
+    let said: Vec<_> = put.as_array().unwrap().iter().map(|t| (&t["name"], &t["song_ids"], &t["made"])).collect();
+    assert_eq!(said, [(&json!("calm"), &json!([2]), &json!(false)), (&json!("late"), &json!([1, 2]), &json!(true))]);
+    let undone = app.ours("POST", "/api/tags/untag", json!({"tags": put})).await;
+    assert_eq!(undone.0, StatusCode::OK, "{}", undone.1);
+    assert_eq!(tags().await, before);
+
+    let taken = app.tool("untag_songs", json!({"song_ids": [1, 2], "tags": [" CALM "]})).await;
+    assert_eq!(taken, json!({"data": {"untagged": 1}}));
+    assert_eq!(tags().await, json!([{"name": "calm", "songs": 0}]));
+    let told = window.next().await;
+    assert_eq!((&told["on"], &told["tags"][0]["song_ids"]), (&json!(false), &json!([1])));
+    let undone = app.ours("POST", "/api/tags/restore", json!({"tags": told["tags"]})).await;
+    assert_eq!(undone.0, StatusCode::OK, "{}", undone.1);
+    assert_eq!(tags().await, before);
+}
+
+#[tokio::test]
+async fn untagging_is_all_or_nothing() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    let missing = app.tool("untag_songs", json!({"song_ids": [1], "tags": ["calm", "loud"]})).await;
+    assert_eq!(missing["error"], "There is no tag \"loud\"");
+    let unknown = app.tool("untag_songs", json!({"song_ids": [1, 99], "tags": ["calm"]})).await;
+    assert_eq!(unknown["error"], "There is no song with the id 99");
+    for args in [
+        json!({"song_ids": [], "tags": ["calm"]}),
+        json!({"song_ids": vec![1; 501], "tags": ["calm"]}),
+        json!({"song_ids": [1], "tags": []}),
+        json!({"song_ids": [1], "tags": vec!["calm"; 11]}),
+    ] {
+        assert!(app.tool("untag_songs", args).await["error"].is_string());
+    }
+    let tags = app.tool("list_tags", json!({})).await;
+    assert_eq!(tags["data"]["tags"], json!([{"name": "calm", "songs": 1}]));
 }
 
 #[tokio::test]
@@ -307,6 +359,7 @@ async fn a_door_without_a_window_answers_nothing() {
         ("list_tags", json!({})),
         ("lyrics", json!({"song_id": 1})),
         ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+        ("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
     ] {
         assert_eq!(app.tool(tool, args).await, json!({"error": NOT_OPEN}), "{tool}");
     }
@@ -320,6 +373,7 @@ async fn a_door_that_closes_during_a_call_leaves_it_without_an_answer() {
             ("lyrics", json!({"song_id": 1})),
             ("make_playlist", json!({"name": "Night", "song_ids": [1]})),
             ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+            ("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
         ] {
             let app = app();
             let (_, _stream) = app.window().await;
