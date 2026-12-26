@@ -626,7 +626,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ queueSeq: get().queueSeq + 1 })
     const current = get().currentSong
     if (current) {
-      set({ queue: [current], queueIndex: 0, queueByHand: [] })
+      set({ queue: [current], queueIndex: 0, queueByHand: [], isShuffled: false, originalQueue: [] })
       saveQueueToStorage(get)
       if (old.queue.length > 1) toast.undo("Queue cleared", () => bringBack(old))
     } else {

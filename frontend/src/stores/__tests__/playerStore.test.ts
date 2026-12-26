@@ -663,6 +663,17 @@ describe("playerStore", () => {
       expect(state.queueIndex).toBe(0)
     })
 
+    it("leaves nothing of a shuffled queue for the end of shuffle to bring back", () => {
+      const songs = [song({ id: 1 }), song({ id: 2 }), song({ id: 3 })]
+      usePlayerStore.getState().playSong(songs[1], songs)
+      usePlayerStore.getState().toggleShuffle()
+      usePlayerStore.getState().clearQueue()
+      expect(usePlayerStore.getState()).toMatchObject({ isShuffled: false, originalQueue: [] })
+      usePlayerStore.getState().toggleShuffle()
+      usePlayerStore.getState().toggleShuffle()
+      expect(usePlayerStore.getState().queue).toEqual([songs[1]])
+    })
+
     it("calls stop when no current song", () => {
       usePlayerStore.getState().clearQueue()
       expect(usePlayerStore.getState().currentSong).toBeNull()
