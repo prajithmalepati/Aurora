@@ -26,7 +26,8 @@ vi.mock("@/components/ui/KeyboardShortcutsOverlay", () => ({ KeyboardShortcutsOv
 vi.mock("@/components/ui/ToastClickDismiss", () => ({ ToastClickDismiss: nothing }))
 vi.mock("@/components/layout/Sidebar", () => ({ Sidebar: nothing }))
 vi.mock("@/components/layout/PlayerBar", () => ({ PlayerBar: nothing }))
-vi.mock("@/components/welcome/WelcomeOverlay", () => ({ WelcomeOverlay: nothing, dismissWelcome: () => {}, isWelcomeDismissed: () => true }))
+const welcome = vi.hoisted(() => ({ dismissed: true }))
+vi.mock("@/components/welcome/WelcomeOverlay", () => ({ WelcomeOverlay: () => "Welcome", dismissWelcome: () => {}, isWelcomeDismissed: () => welcome.dismissed }))
 vi.mock("@/components/songs/OnlineResults", () => ({ OnlineResults: nothing }))
 vi.mock("@/components/songs/SongTable", () => ({ SongTable: nothing }))
 vi.mock("sonner", () => ({ Toaster: nothing }))
@@ -83,5 +84,19 @@ describe("the screen while music plays", () => {
     await draw(<App />)
     expect(request).not.toHaveBeenCalled()
     player.isPlaying = false
+  })
+})
+
+describe("the first start", () => {
+  it("is not what a list that could not be read looks like", async () => {
+    vi.mocked(api.get).mockRejectedValue(new Error("down"))
+    welcome.dismissed = false
+    useSongStore.setState({ songs: [], view: { kind: "all-songs" } })
+    const app = await draw(<App />)
+    await act(async () => {})
+    expect(app.text()).not.toContain("Welcome")
+    vi.mocked(api.get).mockResolvedValue({ data: [], meta: { total: 0 } })
+    await act(() => useSongStore.getState().fetchSongs())
+    expect(app.text()).toContain("Welcome")
   })
 })

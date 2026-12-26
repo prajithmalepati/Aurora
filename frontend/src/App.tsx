@@ -178,7 +178,7 @@ function App() {
   const renderMainContent = () => {
     // Show welcome overlay when library is empty and not yet dismissed
     // it stays while the import it began brings in the first songs
-    if (importing || (songs.length === 0 && !songsLoading && !isWelcomeDismissed())) {
+    if (importing || (songs.length === 0 && !songsLoading && !songsError && !isWelcomeDismissed())) {
       return <WelcomeOverlay />
     }
 
