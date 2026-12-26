@@ -128,4 +128,4 @@ An assistant that speaks MCP (the Model Context Protocol), running on the same c
 | Linux | `~/.local/share/Aurora` |
 | Windows | `%LOCALAPPDATA%\Aurora\Aurora` |
 
-It holds the library database, cover pictures and playlist pictures. Your music stays where it is. Before an update changes the database, Aurora saves a copy next to it.
+It holds the library database, cover pictures and playlist pictures. Your music stays where it is. Before an update changes the database, Aurora saves a copy next to it. `secrets.json` there holds your sign-ins: leave it out if you share the folder.
