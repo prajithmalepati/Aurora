@@ -35,15 +35,19 @@ function fit(head: HTMLElement, rows: HTMLElement[], end: number, height: number
   const fits = () =>
     head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
   const title = head.querySelector("h1")
+  // where the line under the name says more than a count, its lengths go before a word of it is cut
+  const line = head.querySelector(".count-more")?.closest("p")
   const most = head.matches(".shelf-head") ? 5 : 1
   for (const by of most === 1 ? [0, 1] : [0, 1, 2, 3]) {
     tighten(head, by)
-    if (fits() && (!title || whole(title))) return true
+    if (fits() && (!title || whole(title)) && (!line || whole(line))) return true
   }
   // a long title is cut, and nothing more goes for it
-  for (let by = most === 1 ? 0 : 3; by <= most; by++) {
-    tighten(head, by)
-    if (fits()) return true
+  for (const all of line ? [true, false] : [false]) {
+    for (let by = most === 1 ? 0 : 3; by <= most; by++) {
+      tighten(head, by)
+      if (fits() && (!all || whole(line!))) return true
+    }
   }
   return false
 }
