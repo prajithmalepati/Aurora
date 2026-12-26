@@ -78,7 +78,7 @@ The covers beside the song are the queue. Press one to play it, or drag it to an
 - **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Headphones:** when they are pulled out or Bluetooth goes, the song is paused at its place. On Windows, headphones that share one device with the speakers cannot be told apart from them.
 - **Covers:** from the song's file. A song without a picture of its own takes `cover`, `folder` or `front` (`.jpg`, `.jpeg` or `.png`) from its folder. In a folder named like `CD1` or `Disc 2`, the one above counts too. Songs already in your library get theirs the next time their folder is scanned.
-- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. Then Aurora sends the song's title, artist, album and length to lrclib.net, with its own name and version, and nothing else. Like every website, lrclib.net also sees the internet address the question comes from. Another address can be set under **Settings, Connections, Look up lyrics at**.
+- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. Then Aurora sends the song's title, artist, album and length to lrclib.net, with its own name and version, and nothing else. Like every website, lrclib.net also sees the internet address the question comes from. Another address can be set under **Settings, Connections, Look up lyrics at**. To hide yours, see [Going online through a proxy](#going-online-through-a-proxy).
 - **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. If you run a server of your own that speaks its protocol, give its address too; the token is sent to that address only. Listens wait while you are offline, and go only to the server they were made for. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
@@ -154,6 +154,19 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 - **On your home network:** when the address starts with `http://` and belongs to another device at home, Aurora asks first. With your yes it reaches exactly that address and port for this add-on, and nothing else on your network. If you typed a name, Aurora keeps the number it stands for, so give that device a fixed address.
 - **With a key:** if the add-on asks for one, press **It needs a key**, or **Key for this add-on** in its row, and type the header's name and value. The key is kept in `secrets.json` in the data folder, sent to that add-on's own address only, and never shown again. Over `http://` it travels unprotected on your network. Removing the add-on erases it.
 - **When a link ends in the middle of a song:** Aurora asks the add-on once for a new one and goes on where it was, if it is the same file.
+
+## Going online through a proxy
+
+Every service you reach on the internet sees the address the question comes from. If you have a proxy, such as one of your VPN, one of your own, or Tor on this computer, the services see its address instead. Aurora brings none. Type it under **Settings, Connections, Proxy**: `socks5://127.0.0.1:9050` for Tor, or an address that starts with `http://` or `https://`, and a user name and password if it needs them. Aurora tries it once and says whether it works.
+
+- **What goes through it:** looking up lyrics, listens, add-ons, music servers and cloud storage outside your home, loading languages for the translation, and Aurora's updates. The proxy also looks up their names.
+- **When it does not answer:** the request fails. Aurora never tries again without it. Remove the proxy to go online directly.
+- **What does not:** this computer and your home network. An address counts as home when it is a number of a home network, a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.internal` or `.home.arpa`. Any other name goes through the proxy, also when it leads to a device at home.
+- **Links** open in your browser, which has settings of its own.
+- A change counts from the next request on. A song or a download that is already running ends the way it began.
+- An add-on's address on your home network has to be typed as a number, or as a name that counts as home.
+
+The address, user name and password are kept in `secrets.json` in the data folder. The user name and password are never shown again.
 
 ## Keyboard
 

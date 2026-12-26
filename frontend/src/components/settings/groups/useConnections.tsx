@@ -6,6 +6,7 @@ import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
 import { AddonAdd, AddonKeyForm } from "../AddonForms"
 import { ScrobbleRow } from "../ScrobbleRow"
+import { useProxy } from "./useProxy"
 import type { Setting } from "../setting"
 
 /** Rows that are not a `Setting` of one line and one control draw themselves. */
@@ -50,6 +51,7 @@ export function useConnections(): DrawnSetting[] {
   const { addons, fetchAddons, toggleAddon, removeAddon } = useAddonStore()
   const { places, busy, errors, connect, disconnect } = useScrobbling()
   useEffect(() => void fetchAddons(), [fetchAddons])
+  const proxy = useProxy()
 
   return [
     ...addons.map((a): DrawnSetting => {
@@ -79,5 +81,6 @@ export function useConnections(): DrawnSetting[] {
       words: "scrobble scrobbling history lastfm listenbrainz account login",
       row: <ScrobbleRow status={status} busy={busy === status.provider} error={errors[status.provider] ?? null} onConnect={connect} onDisconnect={disconnect} />,
     })),
+    proxy,
   ]
 }
