@@ -33,12 +33,12 @@ const CONTEXT_DEFAULTS: Record<ColumnContext, { order: ColumnId[]; hidden: Colum
   },
   playlist: {
     // R13: trimmed — no Artist/Album/Type by default
-    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
     hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   album: {
     // Album redundant inside an album
-    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
     hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   folder: {
