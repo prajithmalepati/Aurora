@@ -509,6 +509,11 @@ export class Scene {
     return this.room !== NO_ROOM
   }
 
+  /** how many covers the graphics can hold, once a renderer is there */
+  get layers(): number {
+    return this.room.layers
+  }
+
   // ---------- inputs ----------
 
   /** The covers to hold. One that stays keeps its layer, its place and its picture; only new ones are loaded, into

@@ -19,14 +19,17 @@ use aurora_core::home_address;
 use aurora_core::lyrics::latin::latin_lines;
 use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
+use aurora_core::proxy;
 use aurora_core::scrobble::secrets;
 
 use super::envelope;
 use crate::AppState;
 
-const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
+pub(super) const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
 const LRCLIB: &str = "lrclib";
 const SERVER: &str = "server";
+pub(super) const USER_AGENT: &str =
+    concat!("Aurora/", env!("CARGO_PKG_VERSION"), " (+https://github.com/prajithmalepati/Aurora)");
 /// Twenty hits of a search with all their words stay far below this.
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 /// A search hit is this song only if their lengths differ by no more.
@@ -49,7 +52,7 @@ fn own_address(state: &AppState) -> Option<String> {
 }
 
 /// Where lyrics are looked up: the environment, the user's own address, lrclib.net.
-fn lookup_address(state: &AppState) -> String {
+pub(super) fn lookup_address(state: &AppState) -> String {
     std::env::var("AURORA_LRCLIB_URL")
         .ok()
         .or_else(|| own_address(state))
@@ -232,7 +235,7 @@ async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Fou
 }
 
 fn client() -> Option<reqwest::Client> {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         // what is asked goes to the address the user knows of, and nowhere else
         .redirect(reqwest::redirect::Policy::custom(|next| {
@@ -242,13 +245,8 @@ fn client() -> Option<reqwest::Client> {
             }
             next.follow()
         }))
-        .user_agent(concat!(
-            "Aurora/",
-            env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/prajithmalepati/Aurora)"
-        ))
-        .build()
-        .ok()
+        .user_agent(USER_AGENT);
+    proxy::on(builder).build().ok()
 }
 
 /// One GET. `Ok(None)` is LRCLIB's "no such track".

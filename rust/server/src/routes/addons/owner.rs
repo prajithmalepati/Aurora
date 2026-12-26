@@ -3,6 +3,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
+use aurora_core::home_address::is_at_home;
+use aurora_core::proxy;
 use reqwest::header::{HeaderName, HeaderValue};
 
 const LOCALHOST_HOSTNAMES: &[&str] = &["localhost", "127.0.0.1", "::1"];
@@ -90,6 +92,10 @@ pub(super) async fn at_home(base_url: &str) -> Option<AtHome> {
         url::Host::Domain(name) if url.scheme() == "http" && !is_localhost_name(name) => name.to_string(),
         _ => return None,
     };
+    // to look it up would tell who asks
+    if proxy::is_set() && !is_at_home(&name) {
+        return None;
+    }
     let mut found = tokio::net::lookup_host((name.as_str(), 0u16)).await.ok()?.map(|a| a.ip());
     let address = found.find(|ip| is_home(*ip) && !is_this_computer(*ip))?;
     url.set_ip_host(address).ok()?;

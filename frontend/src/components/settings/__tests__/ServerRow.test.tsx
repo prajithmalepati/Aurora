@@ -25,6 +25,11 @@ describe("a server's row", () => {
     expect(text).not.toContain("|Look now|")
   })
 
+  it("counts the songs that are there, and says how many are no longer there", async () => {
+    expect((await drawn({ song_count: 2, present_count: 1 })).text).toContain("1 song, 1 no longer there, read ")
+    expect((await drawn({ song_count: 900 })).text).toContain("900 songs, read ")
+  })
+
   it("says nothing of it otherwise", async () => {
     const { text } = await drawn({})
     expect(text).not.toContain("kept them")
@@ -35,7 +40,7 @@ describe("a server's row", () => {
     expect((await drawn({})).text).not.toContain("econd address")
     expect((await drawn({ kind: "navidrome" })).text).toContain("|Add a second address|")
     const { text } = await drawn({ kind: "jellyfin", second_url: "https://music.example.test" })
-    expect(text).toContain("Jellyfin · 950 songs")
+    expect(text).toContain("Jellyfin · 900 songs")
     expect(text).toContain("|Change second address|")
     expect(text).toContain("|https://music.example.test|")
     expect((await drawn({ kind: "jellyfin", sign_in_again: true })).text).not.toContain("econd address")
