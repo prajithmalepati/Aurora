@@ -32,7 +32,8 @@ SELECT
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
-    s.user_edits IS NOT NULL AS edited
+    s.user_edits IS NOT NULL AS edited,
+    s.missing_since IS NOT NULL AS missing
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -96,7 +97,7 @@ mod col {
 
 /// Serialize a rusqlite Row into the canonical song JSON.
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
-/// last seven columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
+/// last nine columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
 fn push_v21_fields(
     mut song: serde_json::Value,
     row: &rusqlite::Row,
@@ -113,6 +114,10 @@ fn push_v21_fields(
         // there only when something was typed for this song
         if row.get::<_, bool>(first + 7)? {
             obj.insert("edited".into(), true.into());
+        }
+        // there only when its file is gone, or its server no longer has it
+        if row.get::<_, bool>(first + 8)? {
+            obj.insert("missing".into(), true.into());
         }
     }
     Ok(song)
@@ -863,7 +868,8 @@ SELECT
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
-    s.user_edits IS NOT NULL AS edited
+    s.user_edits IS NOT NULL AS edited,
+    s.missing_since IS NOT NULL AS missing
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id

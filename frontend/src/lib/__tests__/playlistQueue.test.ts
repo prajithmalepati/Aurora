@@ -36,6 +36,12 @@ describe("buildPlaylistQueue", () => {
     expect(buildPlaylistQueue(songs).map((s) => s.source)).toEqual(sources)
   })
 
+  it("leaves out a song that is gone, wherever it came from", () => {
+    const songs = ["local", "server:1"].flatMap((source, i) =>
+      [false, true].map((missing) => makePlaylistSong({ id: i * 2 + Number(missing), title: source, source, missing })))
+    expect(buildPlaylistQueue(songs).map((s) => s.id)).toEqual([0, 2])
+  })
+
   it("returns songs in display order (sorted by title ascending)", () => {
     const sortedSongs: PlaylistSong[] = [
       makePlaylistSong({ id: 3, title: "Alpha" }),

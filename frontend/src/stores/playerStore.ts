@@ -67,9 +67,9 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
   store(QUEUE_SAVE_KEY, JSON.stringify(shape))
 }
 
-/** A song is playable if it has a local file or is streamed from an add-on or a server. */
-export function isPlayable(song: { file_path?: string | null; source?: string }): boolean {
-  return !!song.file_path || sourceOf(song.source).kind !== "file"
+/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. */
+export function isPlayable(song: { file_path?: string | null; source?: string; missing?: boolean }): boolean {
+  return !song.missing && (!!song.file_path || sourceOf(song.source).kind !== "file")
 }
 
 /** Where a song starts, in seconds: at its cut, where cuts are used. */
@@ -89,12 +89,15 @@ function nearestCopy(queue: Song[], id: number, from: number): number {
   return queue.findIndex((s, i) => i >= from && s.id === id)
 }
 
-/** The current song's place in the restored `queue`. The saved data is untrusted: its
- *  `currentIndex` counts only when it is a place that holds that song, or when no place does. */
-function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>, id: number): number {
+/** The current song's place in the restored `queue`, or that of the song after it when it is not among the `known` ones.
+ *  The saved data is untrusted: its `currentIndex` counts only when it is a place that holds that song, or when no place
+ *  does. */
+function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>): number {
+  const id = data.currentSongId
   const saved = Number.isInteger(data.currentIndex) && data.currentIndex >= 0 ? data.currentIndex : 0
-  // its place once the songs that no longer exist are left out
+  // its place once the songs that cannot play are left out
   const at = data.queueIds.slice(0, saved).filter((i) => known.has(i)).length
+  if (!known.has(id)) return Math.min(at, queue.length - 1)
   if (data.queueIds[saved] === id) return at
   const copy = nearestCopy(queue, id, at)
   return copy >= 0 ? copy : at
@@ -770,9 +773,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return
     }
     // Build ID → Song lookup
-    const songMap = new Map(allSongs.map((s) => [s.id, withCut(s, data.cuts)]))
+    const songMap = new Map(allSongs.filter(isPlayable).map((s) => [s.id, withCut(s, data.cuts)]))
 
-    // Map queue IDs, silently drop missing
+    // Map queue IDs, silently drop those that are gone
     const queue = data.queueIds
       .map((id) => songMap.get(id))
       .filter((s): s is Song => s !== undefined)
@@ -784,9 +787,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       .map((id) => songMap.get(id))
       .filter((s): s is Song => s !== undefined)
 
-    // Find current song — may have been deleted
-    const currentSong = songMap.get(data.currentSongId) ?? queue[0]
-    const at = { queue, originalQueue, queueIndex: restoredIndex(data, queue, songMap, currentSong.id), isShuffled: data.shuffle === true }
+    const queueIndex = restoredIndex(data, queue, songMap)
+    // Find current song — may be gone
+    const currentSong = songMap.get(data.currentSongId) ?? queue[queueIndex]
+    const at = { queue, originalQueue, queueIndex, isShuffled: data.shuffle === true }
     // 2.1 could save a song that plays outside its queue
     const placed = queue.some((s) => s.id === currentSong.id) ? at : placeOfHeard(at, currentSong)
 
