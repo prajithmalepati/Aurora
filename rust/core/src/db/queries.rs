@@ -168,7 +168,14 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
     let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
     let mut params: SqlParams = Vec::new();
 
-    if let Some(q) = search {
+    if let Some(q) = search.filter(|q| !q.is_ascii()) {
+        // LIKE knows the capitals of A to Z only. The two small sigmas are one letter.
+        let has = ["title", "album", "artist", "artists", "featured_artists"]
+            .map(|column| format!("instr(replace(aurora_lower(s.{column}), 'ς', 'σ'), ?) > 0"));
+        conditions.push(format!("({})", has.join(" OR ")));
+        let lowered = q.to_lowercase().replace('ς', "σ");
+        params.extend(has.iter().map(|_| Box::new(lowered.clone()) as Box<dyn rusqlite::types::ToSql>));
+    } else if let Some(q) = search {
         let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let pattern = format!("%{}%", escaped);
         conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.album LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
@@ -3041,6 +3048,46 @@ mod tests {
             assert_eq!((total, data.len()), (1, 1), "recursive: {recursive}");
         }
         assert_eq!(list_watched_folders(&conn).unwrap()[0]["song_count"], 1);
+    }
+
+    #[test]
+    fn search_knows_no_capitals_in_any_script() {
+        let conn = test_db();
+        for (id, column, value) in [
+            (1, "title", "Été"),
+            (2, "album", "Бах"),
+            (3, "artist", "Άρης"),
+            (4, "artists", "[\"Østby\"]"),
+            (5, "featured_artists", "[\"Æther\"]"),
+            (6, "title", "ΟΔΟΣ"),
+            (7, "title", "50% été"),
+        ] {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+            conn.execute(&format!("UPDATE songs SET {column} = ?1 WHERE id = ?2"), rusqlite::params![value, id]).unwrap();
+        }
+        for (search, found) in [
+            ("été", vec![1, 7]),
+            ("ÉTÉ", vec![1, 7]),
+            ("бах", vec![2]),
+            ("БАХ", vec![2]),
+            ("άρης", vec![3]),
+            ("ΆΡΗΣ", vec![3]),
+            ("ØSTBY", vec![4]),
+            ("æther", vec![5]),
+            // a sigma at the end of a word is another letter only when small
+            ("οδος", vec![6]),
+            ("οδοσ", vec![6]),
+            ("0% É", vec![7]),
+            ("_té", vec![]),
+            ("%", vec![7]),
+            ("song", vec![2, 3, 4, 5]),
+        ] {
+            let mut ids = list_song_ids(&conn, Some(search), None, "title", "asc").unwrap();
+            ids.sort();
+            assert_eq!(ids, found, "{search}");
+            let (songs, total) = list_songs(&conn, Some(search), None, "title", "asc", 50, 0).unwrap();
+            assert_eq!((songs.len(), total), (found.len(), found.len() as i64), "{search}");
+        }
     }
 
     /// Playlist 1 with songs 1 to 3 of a minute each, in that order.
