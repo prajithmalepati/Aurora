@@ -2086,6 +2086,9 @@ async function historyLive({ page, lib }) {
   await sleep(500)
   const first = await rows.first().textContent()
   check("history: it stands on top, with how much was heard", /0:0[3-7] of 5:00/.test(first), first)
+  const times = await rows.locator(".w-\\[72px\\]").evaluateAll((els) => els.map((el) => ({ text: el.textContent, fits: el.scrollWidth <= el.clientWidth, high: el.offsetHeight })))
+  check("history: the times are written as the language does, each on one line",
+    times.length > 3 && times.every((t) => /^\d{1,2}:\d\d [AP]M$/.test(t.text) && t.fits && t.high < 24), JSON.stringify(times.slice(0, 3)))
 }
 
 /** A playlist's own fade, and a save that does not speak of the fade. */

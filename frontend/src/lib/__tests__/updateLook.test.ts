@@ -82,9 +82,10 @@ describe("a look for a newer version", () => {
     const { lookedWhen } = await started()
     const now = new Date(2026, 11, 24, 15, 0)
     const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 2).getTime()
-    expect(lookedWhen(at(24, 7), now)).toBe("today at 7:02 AM")
-    expect(lookedWhen(at(23, 19), now)).toBe("yesterday at 7:02 PM")
-    expect(lookedWhen(at(21, 7), now)).toBe("on Dec 21 at 7:02 AM")
+    expect(lookedWhen(at(24, 7), now, "en-US")).toBe("today at 7:02 AM")
+    expect(lookedWhen(at(23, 19), now, "en-US")).toBe("yesterday at 7:02 PM")
+    expect(lookedWhen(at(23, 19), now, "de-DE")).toBe("yesterday at 19:02")
+    expect(lookedWhen(at(21, 7), now, "en-US")).toBe("on Dec 21 at 7:02 AM")
   })
 
   it("asked for while one is under way is that one, and the start's toast still comes", async () => {
