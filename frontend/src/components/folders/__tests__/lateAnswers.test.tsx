@@ -115,9 +115,9 @@ describe("folders, when an answer is late", () => {
 
   it("shows what the switch for subfolders says now", async () => {
     const view = await draw(<FoldersView />)
-    await view.press("Songs of subfolders too")
-    await view.press("Songs of subfolders too")
-    await view.press("Songs of subfolders too")
+    await view.press("Include subfolders")
+    await view.press("Include subfolders")
+    await view.press("Include subfolders")
     expect(view.text()).toContain("pending")
     await waiting[3].answer("without")
     await waiting[2].answer("with")
@@ -130,7 +130,7 @@ describe("folders, when an answer is late", () => {
     const view = await draw(<FoldersView />)
     await waiting[0].answer("with")
     await act(async () => useMenu.setState({ revision: 1 }))
-    await view.press("Songs of subfolders too")
+    await view.press("Include subfolders")
     await waiting[2].answer("without")
     await waiting[1].answer("with")
     expect(view.text()).toContain("(without)")
@@ -140,7 +140,7 @@ describe("folders, when an answer is late", () => {
 describe("the page's own menu", () => {
   it("is about the songs the switch shows", async () => {
     const view = await draw(<FoldersView />)
-    await view.press("Songs of subfolders too")
+    await view.press("Include subfolders")
     await view.press("More")
     expect(folderTarget).toHaveBeenLastCalledWith("/m/A", false)
   })

@@ -322,12 +322,12 @@ export function FoldersView() {
       <div className="folder-tree w-full flex-shrink-0 max-h-[35vh] flex flex-col md:w-52 lg:w-60 min-[1100px]:!w-72 md:sticky md:top-0 md:max-h-none md:h-[calc(100vh-var(--night-dock,102px)-var(--head-h,0px)-24px)]">
         {currentPath && (
           <label className="flex items-center justify-between gap-2 px-4 pb-2 text-[13px] text-[var(--text-2)] md:pl-8 md:pr-2">
-            Songs of subfolders too
+            Include subfolders
             <button
               type="button"
               role="switch"
               aria-checked={recursive}
-              aria-label="Songs of subfolders too"
+              aria-label="Include subfolders"
               onClick={() => setRecursive(!recursive)}
               className="switch"
             />
