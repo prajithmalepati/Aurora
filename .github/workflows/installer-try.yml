@@ -23,7 +23,11 @@ jobs:
       matrix:
         # from: the version already there, a release or the run of a build; to: the run of the build to try
         include:
-          - { part: back, from: '51766845763', to: '51763353475' }
+          - { part: update, from: 'v2.1.0', to: '51877328994' }
+          - { part: assistant, from: 'v2.1.0', to: '51877328994' }
+          - { part: back, from: 'v2.1.0', to: '51877328994' }
+          - { part: fresh, from: 'v2.1.0', to: '51877328994' }
+          - { part: update, from: '51759888044', to: '51877328994' }
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
