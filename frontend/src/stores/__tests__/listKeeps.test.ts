@@ -88,3 +88,14 @@ describe("a next page that cannot be read", () => {
     expect(store().error).toBeNull()
   })
 })
+
+describe("songs that arrive after a failed load", () => {
+  it("take the error down with them", async () => {
+    void store().fetchSongs("x")
+    await waiting[0].fail()
+    expect(store().error).toBe("no")
+    void store().takeInNewSongs()
+    await waiting[1].answer([7], 1)
+    expect(store().error).toBeNull()
+  })
+})

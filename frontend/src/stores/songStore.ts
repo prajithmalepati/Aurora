@@ -170,7 +170,7 @@ export const useSongStore = create<SongState>((set, get) => ({
       const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
       if (myId !== fetchId) return
       const total = res.meta?.total ?? res.data.length
-      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0 })
+      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0, error: null })
     } catch {
       // the list stays as it is; the next round asks again
     } finally {
