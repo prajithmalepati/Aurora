@@ -32,6 +32,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { CoverStack } from "@/components/playlists/CoverStack"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
@@ -325,6 +326,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
     </div>
   )
+  // without the grid, the covers there are stand as in the side bar, also when the picture was just removed
+  const editFallback = showArtGrid || !activePlaylist.songs.some((s) => s.album_art_path || s.artwork_url) ? heroFallback : (
+    <div className="w-full h-full flex items-center justify-center" style={{ background: "var(--panel)" }}>
+      <CoverStack kind="playlists" id={activePlaylist.id}>{null}</CoverStack>
+    </div>
+  )
 
   return (
     <div className="pb-4">
@@ -502,7 +509,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       </div>
 
       {editDialogOpen && (
-        <EditPlaylistDialog playlist={activePlaylist} fallback={heroFallback} onClose={() => setEditDialogOpen(false)} />
+        <EditPlaylistDialog playlist={activePlaylist} fallback={editFallback} onClose={() => setEditDialogOpen(false)} />
       )}
 
       {/* Delete Confirmation */}

@@ -11,7 +11,8 @@ interface PlaylistImagePickerProps {
 
 export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: PlaylistImagePickerProps) {
   const inputRef = useRef<HTMLInputElement>(null)
-  const gradient = playlistThumbnail(name || "untitled")
+  // as the side bar draws a playlist without songs; the color comes from the name
+  const tile = name.trim() ? playlistThumbnail(name.trim()) : "var(--panel)"
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -31,13 +32,13 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        className="relative w-16 h-16 rounded-md overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--hair-2)]"
+        className="relative w-16 h-16 rounded-[14px] shadow-[inset_0_0_0_1px_var(--hair)] overflow-hidden group transition-[box-shadow] duration-150 hover:ring-1 hover:ring-[var(--hair-2)]"
       >
         <CoverImage
           src={imageDataUrl}
           alt=""
           className="w-full h-full object-cover"
-          fallback={<span className="block w-full h-full" style={{ background: gradient }} />}
+          fallback={<span className="block w-full h-full" style={{ background: tile, boxShadow: "inherit" }} />}
         />
         <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
           <ImagePlus className="h-5 w-5 text-white/80" />
@@ -49,7 +50,7 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
           onClick={() => inputRef.current?.click()}
           className="text-[13px] text-[var(--night-lit)] hover:underline text-left"
         >
-          Upload image
+          Choose a picture
         </button>
         {imageDataUrl && (
           <button
