@@ -3,6 +3,9 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore } from "@/stores/updateStore"
 
 let startupCheckDone = false
+let looking: Promise<void> | null = null
+/** only the Settings button has asked for the look under way */
+let byHand = true
 
 /**
  * Check for app updates. Tries the native Tauri updater first;
@@ -11,11 +14,17 @@ let startupCheckDone = false
  *
  * @param manual  true when triggered from the Settings button, whose row says what came of it: no toast then
  */
-export async function checkForUpdates(manual: boolean): Promise<void> {
+export function checkForUpdates(manual: boolean): Promise<void> {
+  byHand = manual && (looking === null || byHand)
+  looking ??= look().finally(() => (looking = null))
+  return looking
+}
+
+async function look(): Promise<void> {
   const store = useUpdateStore.getState()
   try {
     const { check } = await import("@tauri-apps/plugin-updater")
-    const update = await check()
+    const update = await check({ timeout: 15_000 })
     if (update) {
       // offered in two places, the start's toast and Settings: only one of them may start it
       const install = async () => {
@@ -24,10 +33,11 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
         store.setDownloading()
         toast("Downloading update…")
         try {
-          await update.downloadAndInstall()
+          // else the plugin gives the download the look's time
+          await update.downloadAndInstall(undefined, { timeout: 3_600_000 })
         } catch (e) {
           console.error("[Aurora] update:", e)
-          store.setAvailable(update.version, install)
+          store.setDownloadFailed()
           toast.error("The update did not get through. Try again from Settings.")
           return
         }
@@ -35,7 +45,7 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
         toast("Update installed — restart Aurora to apply")
       }
       store.setAvailable(update.version, install)
-      if (!manual) showUpdateToast(update.version, install)
+      if (!byHand) showUpdateToast(update.version, install)
       return
     }
     // check() returned null — no update (or already latest)
@@ -43,7 +53,7 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
     store.setNewest(await getVersion())
   } catch {
     // Updater not available (Linux deb, no APPIMAGE) — try GitHub fallback
-    await githubFallbackCheck(manual)
+    await githubFallbackCheck()
   }
 }
 
@@ -82,7 +92,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
 /**
  * Linux deb fallback: compare running version against latest GitHub release.
  */
-async function githubFallbackCheck(manual: boolean): Promise<void> {
+async function githubFallbackCheck(): Promise<void> {
   const store = useUpdateStore.getState()
   try {
     const { getVersion } = await import("@tauri-apps/api/app")
@@ -90,6 +100,7 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
 
     const resp = await fetch(
       "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest",
+      { signal: AbortSignal.timeout(15_000) },
     )
     if (!resp.ok) return store.setLookFailed()
 
@@ -104,7 +115,7 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
       const htmlUrl: string = data.html_url ?? ""
       const install = async () => { await openUrl(htmlUrl) }
       store.setAvailable(latestClean, install)
-      if (!manual) showUpdateToast(latestClean, install)
+      if (!byHand) showUpdateToast(latestClean, install)
     } else {
       store.setNewest(current)
     }

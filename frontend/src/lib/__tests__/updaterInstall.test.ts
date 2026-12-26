@@ -11,6 +11,7 @@ const state = () => useUpdateStore.getState()
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  useUpdateStore.setState({ status: "idle" })
   await checkForUpdates(true)
 })
 
