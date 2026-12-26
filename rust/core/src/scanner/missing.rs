@@ -21,15 +21,21 @@ pub fn folder_prefix(folder_path: &str) -> String {
 
 /// Whether the file was deleted, alone or with its folder, and is not only out
 /// of reach: every step up from it says "not there", up to a folder that can be
-/// listed and holds something. An unmounted drive leaves an empty folder, a dead
-/// one gives an error. If `root` itself is not there, nothing is known.
-fn is_gone(file: &Path, root: &Path) -> bool {
+/// listed. A dead drive gives an error, an unmounted one leaves an empty folder:
+/// that one was last changed before its songs came (`added`, in seconds), one
+/// that somebody emptied after. If `root` itself is not there or empty, nothing
+/// is known.
+fn is_gone(file: &Path, root: &Path, added: Option<i64>) -> bool {
     for step in file.ancestors().take_while(|step| step.starts_with(root)) {
         // a link that leads nowhere is there: what it leads to may come back
         match step.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Ok(_) if step != file => {
-                return std::fs::read_dir(step).is_ok_and(|mut entries| matches!(entries.next(), Some(Ok(_))));
+                return match std::fs::read_dir(step).map(|mut entries| entries.next()) {
+                    Ok(Some(Ok(_))) => true,
+                    Ok(None) if step != root => added.zip(super::file_mtime(step)).is_some_and(|(a, b)| b > a as f64),
+                    _ => false,
+                };
             }
             _ => return false,
         }
@@ -60,13 +66,13 @@ pub fn mark_missing_under(
 ) -> rusqlite::Result<usize> {
     let prefix = folder_prefix(folder_path);
 
-    let rows: Vec<(i64, String, Option<String>)> = conn
+    let rows: Vec<(i64, String, Option<String>, Option<i64>)> = conn
         .prepare(
-            "SELECT id, file_path, missing_since FROM songs
+            "SELECT id, file_path, missing_since, unixepoch(created_at) FROM songs
              WHERE file_path IS NOT NULL AND source NOT LIKE 'server:%'
                AND substr(file_path, 1, length(?1)) = ?1",
         )?
-        .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
 
     // A watched folder below may be a drive of its own: if it is not there, its
@@ -85,7 +91,7 @@ pub fn mark_missing_under(
     // transaction below only applies the outcome.
     let mut to_flag: Vec<i64> = Vec::new();
     let mut to_clear: Vec<i64> = Vec::new();
-    for (id, path, missing_since) in rows {
+    for (id, path, missing_since, added) in rows {
         let p = Path::new(&path);
         match p.try_exists() {
             Ok(true) => {
@@ -94,7 +100,7 @@ pub fn mark_missing_under(
                 }
             }
             // A dead mount or unreadable directory must not hide songs.
-            Ok(false) if missing_since.is_none() && is_gone(p, root_of(p)) => to_flag.push(id),
+            Ok(false) if missing_since.is_none() && is_gone(p, root_of(p), added) => to_flag.push(id),
             _ => {}
         }
     }
@@ -266,6 +272,18 @@ mod tests {
         assert!(rows.mark().is_empty());
         put(dir.path().join("usb/other.txt"));
         assert_eq!(rows.mark(), ["usb/Album/CD 1/c.mp3", "usb/b.mp3"]);
+    }
+
+    #[test]
+    fn a_folder_emptied_since_its_songs_came_hides_them() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Artist")).unwrap();
+        let rows = Rows::new(dir.path(), &["Artist/a.mp3", "Artist/Album/b.mp3"]);
+        let came = |when: &str| rows.conn.execute("UPDATE songs SET created_at = ?1", [when]).unwrap();
+        came("2999-01-01T00:00:00.123456+00:00");
+        assert!(rows.mark().is_empty(), "the folder is older than its songs: something was mounted there");
+        came("2020-01-01T00:00:00.123456+00:00");
+        assert_eq!(rows.mark(), ["Artist/Album/b.mp3", "Artist/a.mp3"]);
     }
 
     #[test]
