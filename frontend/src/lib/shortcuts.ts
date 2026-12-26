@@ -101,3 +101,21 @@ export function shortcutCategories(mod: string = MOD, changed: ChangedKeys = {})
     },
   ]
 }
+
+type Pressed = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> &
+  Partial<Pick<KeyboardEvent, "getModifierState">>
+
+/** What a press would be saved as, or null if that key cannot be given to a shortcut. */
+export function keyName(press: Pressed): string | null {
+  const { key, code, ctrlKey, altKey, shiftKey } = press
+  // AltGr arrives from Windows as Ctrl with Alt, from Linux as a state of its own
+  const altGr = (ctrlKey && altKey) || press.getModifierState?.("AltGraph") === true
+  if (press.metaKey || (!altGr && (ctrlKey || altKey))) return null
+  if (F_KEY.test(key)) return altKey || shiftKey ? null : key
+  if (key.length !== 1 || /[\s?\d]/.test(key)) return null
+  // the playlist keys, also where the layout types something else there
+  if (/^Digit\d$/.test(code) && !shiftKey && !altGr) return null
+  // on a layout without Latin letters, the one a US keyboard has in that place
+  if (!/[a-z]/i.test(key) && /\p{L}/u.test(key) && /^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
+  return key.toLowerCase()
+}
