@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react"
 import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable, loopsCurrentSong, shuffleArray } from "@/stores/playerStore"
+import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong, shuffleArray } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -257,7 +257,8 @@ export function useAudioPlayer() {
       }
     }
     return {
-      enabled: settings.crossfadeEnabled,
+      // a trim is tried to hear its first second
+      enabled: settings.crossfadeEnabled && !isPreviewing(usePlayerStore.getState()),
       duration: settings.crossfadeDuration,
       curve: settings.crossfadeCurve,
     }
@@ -276,8 +277,7 @@ export function useAudioPlayer() {
       return
     }
     const song = usePlayerStore.getState().currentSong
-    const { respectTrims } = useSettingsStore.getState()
-    if (respectTrims && song?.start_time_ms && song.start_time_ms > 0) {
+    if (cutsAreUsed() && song?.start_time_ms && song.start_time_ms > 0) {
       engine.seek(song.start_time_ms / 1000)
     }
   }
@@ -291,7 +291,7 @@ export function useAudioPlayer() {
       usePlayerStore.setState({ broughtBack: null })
       return
     }
-    const trims = useSettingsStore.getState().respectTrims
+    const trims = cutsAreUsed()
     const start = (trims && song.start_time_ms ? song.start_time_ms : 0) / 1000
     const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : song.duration || Infinity
     const at = seek > start && seek < end - 1 ? seek : start
@@ -322,8 +322,9 @@ export function useAudioPlayer() {
 
   /** With "Keep playing", songs of the library follow the last one of the queue. */
   function keepsPlaying(): boolean {
-    const { queue, queueIndex, repeatMode } = usePlayerStore.getState()
-    return queueIndex >= queue.length - 1 && repeatMode !== "all" && useSettingsStore.getState().continuePlayback
+    const player = usePlayerStore.getState()
+    if (player.queueIndex < player.queue.length - 1 || player.repeatMode === "all" || isPreviewing(player)) return false
+    return useSettingsStore.getState().continuePlayback
   }
 
   /** On from a song that has played to its end, or to its cut. */
@@ -500,9 +501,8 @@ export function useAudioPlayer() {
           // Trim-out as effective end (Apple Music "Stop Time" convention),
           // only when the user wants trims respected
           const song = usePlayerStore.getState().currentSong
-          const { respectTrims } = useSettingsStore.getState()
           const trimEndSec =
-            respectTrims && song?.end_time_ms && song.end_time_ms > 0
+            cutsAreUsed() && song?.end_time_ms && song.end_time_ms > 0
               ? Math.min(song.end_time_ms / 1000, engineRef.current.duration() || Infinity)
               : null
 

@@ -33,7 +33,7 @@ interface PlaylistState {
   /** With Undo, which puts them back where they were. */
   removeSongsFromPlaylist: (playlistId: number, songIds: number[]) => Promise<void>
   reorderSongs: (playlistId: number, songIds: number[]) => Promise<void>
-  updateSongTiming: (songId: number, startMs: number, endMs: number) => void
+  updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
   clearActivePlaylist: () => void
 }
 
@@ -208,9 +208,10 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
 
   // Local-only update after the timing PATCH succeeds — avoids a full detail
   // refetch, which remounts the song list and throws away scroll position.
-  updateSongTiming: (songId, startMs, endMs) => {
+  updateSongTiming: (playlistId, songId, startMs, endMs) => {
+    usePlayerStore.getState().setCut(playlistId, songId, startMs, endMs)
     const ap = get().activePlaylist
-    if (!ap) return
+    if (ap?.id !== playlistId) return
     set({
       activePlaylist: {
         ...ap,

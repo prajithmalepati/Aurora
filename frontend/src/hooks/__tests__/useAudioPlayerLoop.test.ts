@@ -167,10 +167,11 @@ async function setup(settings: object = {}) {
     crossfadeEnabled: false, crossfadeDuration: 5, crossfadeCurve: "linear",
     continuePlayback: false, respectTrims: true, replaygainMode: "off", ...settings,
   })
+  const { registerSeek } = await import("@/lib/seekBridge")
   const render = () => {
     h.hooks.ref = 0
     h.hooks.effect = 0
-    runAudioPlayerHook()
+    registerSeek(runAudioPlayerHook().seekTo)
   }
   render()
   usePlayerStore.subscribe(() => queueMicrotask(render))
@@ -1070,4 +1071,118 @@ describe("Keep playing", () => {
       })
     })
   }
+})
+
+describe("a trim tried before it is saved", () => {
+  const saved = { start_time_ms: 5000, end_time_ms: 30_000 }
+  const list = () => [song(), song({ id: 2, ...saved }), song({ id: 3 })]
+  const trial = async (settings: object = {}) => {
+    const t = await setup({ continuePlayback: true, ...settings })
+    const trim = await import("@/lib/trimPreview")
+    return { ...t, ...trim, place: () => t.sounding()[0]?.position() }
+  }
+
+  for (const respectTrims of [true, false]) {
+    describe(`with "Use your cuts" ${respectTrims ? "on" : "off"}`, () => {
+      it("plays another song between the handles, and then the queue goes on where it was", async () => {
+        const t = await trial({ respectTrims })
+        t.player().playSong(song(), list(), 9)
+        t.usePlayerStore.setState({ repeatMode: "all" })
+        await t.run(20)
+        const before = t.player()
+        t.previewTrim(song({ id: 2, ...saved }), 12_000, 50_000)
+        await t.run(1)
+        expect(t.sounding()).toHaveLength(1)
+        expect(t.place()).toBeGreaterThan(12.5)
+        expect(t.place()).toBeLessThan(13.5)
+        await t.run(36)
+        expect(t.place()).toBeGreaterThan(48)
+        await t.run(3)
+        expect(t.sounding()).toHaveLength(0)
+        expect(h.get).not.toHaveBeenCalled()
+        t.endPreview()
+        await t.run(1)
+        expect(t.player()).toMatchObject({ queuePlaylistId: 9, queueIndex: 0, repeatMode: "all", isPlaying: true })
+        expect(t.player().queue).toEqual(before.queue)
+        expect(t.player().currentSong?.id).toBe(1)
+        expect(t.sounding()).toHaveLength(1)
+        expect(t.place()).toBeGreaterThan(before.seek + 0.5)
+        expect(t.place()).toBeLessThan(before.seek + 1.5)
+      })
+
+      it("plays the paused song itself from the handle, and puts it back paused at its place", async () => {
+        const t = await trial({ respectTrims })
+        t.player().playSong(song({ id: 2, ...saved }), list())
+        await t.run(10)
+        t.player().togglePlay()
+        await t.run(1)
+        const { seek, queue } = t.player()
+        for (const from of [40, 45]) {
+          t.previewTrim(song({ id: 2, ...saved }), from * 1000, 50_000)
+          await t.run(1)
+          expect(t.place()).toBeGreaterThan(from + 0.5)
+          expect(t.place()).toBeLessThan(from + 1.5)
+          t.player().togglePlay()
+          await t.run(1)
+        }
+        t.endPreview()
+        await t.run(1)
+        expect(t.sounding()).toHaveLength(0)
+        expect(t.player()).toMatchObject({ queue, seek, queueIndex: 1, isPlaying: false })
+        expect(t.player().currentSong).toMatchObject(saved)
+        t.player().togglePlay()
+        await t.run(1)
+        expect(t.place()).toBeGreaterThan(seek + 0.5)
+        expect(t.place()).toBeLessThan(seek + 1.5)
+      })
+    })
+  }
+
+  it("is heard from the handle on, without a fade", async () => {
+    const t = await trial({ crossfadeEnabled: true })
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(1)
+    expect(t.sounding()).toHaveLength(1)
+    expect((t.sounding()[0] as Engine).fades).toBe(0)
+  })
+
+  it("leaves the saved queue alone meanwhile", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    const ids = () => JSON.parse(h.storage.get("aurora-queue-v1")!).queueIds
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(12)
+    t.player().togglePlay()
+    expect(ids()).toEqual([1, 2, 3])
+    t.endPreview()
+    await t.run(12)
+    expect(ids()).toEqual([1, 2, 3])
+  })
+
+  it("leaves a queue that came meanwhile alone", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    t.player().playSong(song({ id: 3 }), [song({ id: 3 })])
+    await t.run(1)
+    t.endPreview()
+    await t.run(1)
+    expect(t.player().queue.map((s) => s.id)).toEqual([3])
+    expect(t.player().currentSong?.id).toBe(3)
+  })
+
+  it("leaves nothing behind where nothing was chosen", async () => {
+    const t = await trial()
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    t.endPreview()
+    await t.run(1)
+    expect(t.player()).toMatchObject({ currentSong: null, queue: [], isPlaying: false })
+    expect(t.sounding()).toHaveLength(0)
+  })
 })

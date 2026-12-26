@@ -50,7 +50,7 @@ const SEEK_SAVE_INTERVAL_MS = 5000
 /** Write current queue state to localStorage. */
 function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void {
   const s = get()
-  if (!s.currentSong || s.queue.length === 0) return
+  if (!s.currentSong || s.queue.length === 0 || isPreviewing(s)) return
   const shape: QueuePersistShape = {
     queueIds: s.queue.map((song) => song.id),
     originalQueueIds: s.originalQueue.map((song) => song.id),
@@ -72,9 +72,15 @@ export function isPlayable(song: { file_path?: string | null; source?: string; m
   return !song.missing && (!!song.file_path || sourceOf(song.source).kind !== "file")
 }
 
+/** A trim is being tried: the queue is that song alone, until another one comes. */
+export const isPreviewing = (s: Pick<PlayerState, "queueSeq" | "previewSeq">) => s.previewSeq === s.queueSeq
+
+/** Songs play between their cuts: always while a trim is tried. */
+export const cutsAreUsed = () => useSettingsStore.getState().respectTrims || isPreviewing(usePlayerStore.getState())
+
 /** Where a song starts, in seconds: at its cut, where cuts are used. */
 export function songStart(song: Song | null): number {
-  return useSettingsStore.getState().respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
+  return cutsAreUsed() ? (song?.start_time_ms ?? 0) / 1000 : 0
 }
 
 /** Repeat-one, or repeat-all over a single entry: the song follows itself, so
@@ -111,7 +117,7 @@ const removeOneById = (list: Song[], id: number) => {
 /** What Undo needs of a queue that is about to go. */
 type KeptQueue = Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "isShuffled" | "queuePlaylistId" | "queueByHand" | "queueFrom" | "currentSong">
 
-const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong }: PlayerState): KeptQueue =>
+export const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong }: PlayerState): KeptQueue =>
   ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong })
 
 const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at), song, ...list.slice(at)]
@@ -190,6 +196,8 @@ interface PlayerState {
   broughtBack: number | null
   /** Raised when the queue is replaced or emptied: songs still on their way belong to the old one. */
   queueSeq: number
+  /** The `queueSeq` of the queue a trim is tried in. */
+  previewSeq: number | null
   /** Add songs around the queue without disturbing what plays. */
   extendQueue: (before: Song[], after: Song[]) => void
   queue: Song[]
@@ -242,6 +250,8 @@ interface PlayerState {
   removeFromQueue: (index: number, options?: { quiet?: boolean }) => void
   /** Take songs that are no longer in the library out of the queue and its history. */
   forget: (gone: (song: Song) => boolean) => void
+  /** The new cut of a song of a playlist, where the queue is that playlist. */
+  setCut: (playlistId: number, songId: number, startMs: number, endMs: number) => void
   clearQueue: () => void
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => void
   restoreQueueFromServer: () => Promise<void>
@@ -268,6 +278,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   songStarts: 0,
   broughtBack: null,
   queueSeq: 0,
+  previewSeq: null,
   sleepTimer: null,
   queue: [],
   queueIndex: 0,
@@ -707,6 +718,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isShuffled: isShuffled && old.length > 0,
       ...(currentSong && gone(currentSong) ? { currentSong: kept[at], seek: 0, duration: kept[at].duration ?? 0 } : {}),
     })
+    saveQueueToStorage(get)
+  },
+
+  setCut: (playlistId, songId, startMs, endMs) => {
+    if (get().queuePlaylistId !== playlistId) return
+    const cut = (song: Song) => (song.id === songId ? { ...song, start_time_ms: startMs, end_time_ms: endMs } : song)
+    set((s) => ({
+      currentSong: s.currentSong && cut(s.currentSong),
+      queue: s.queue.map(cut),
+      originalQueue: s.originalQueue.map(cut),
+    }))
     saveQueueToStorage(get)
   },
 
