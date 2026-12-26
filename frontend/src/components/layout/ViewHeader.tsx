@@ -1,7 +1,7 @@
 /* The head of every view: Play and Shuffle at its left edge, always at the same place, then title and count; on the right
    the search field, the list's own tools (see SongTable) and the view's actions. It stays when the page is scrolled. Above a list of songs their covers stand on the ground; the room and the head
    under it stay when the list is scrolled. */
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
 import { AlbumShelf, type AlbumsOf } from "@/components/shelf/AlbumShelf"
 import { CoverShelf, type ShelfOf } from "@/components/shelf/CoverShelf"
@@ -42,9 +42,29 @@ interface ViewHeaderProps {
 
 const SOME = [0]
 
+type Shelf = ViewHeaderProps["shelf"]
+const listOf = (shelf: Shelf): unknown[] | undefined => shelf && ("songs" in shelf ? shelf.songs : shelf.albums)
+
+/** While a search finds nothing, the covers from before stay, so that the field does not move under who is typing. A
+    page with a search gives the same array for as long as its list is the same. */
+function useKeptShelf(shelf: Shelf, search: ViewHeaderProps["search"]): Shelf {
+  const list = listOf(shelf)
+  const [had, setHad] = useState<{ shelf: Shelf; none?: unknown[] }>({ shelf })
+  if (!search || !list) return shelf
+  if (list.length) {
+    if (listOf(had.shelf) !== list) setHad({ shelf })
+    return shelf
+  }
+  if (search.value && had.none !== list) setHad({ ...had, none: list })
+  // the field was emptied, and the whole list is still on its way
+  const searched = search.value || had.none === list
+  return searched && listOf(had.shelf)?.length ? had.shelf : shelf
+}
+
 // one tree with and without the covers: the search field keeps its focus and its text when they go and come
-export function ViewHeader({ shelf, pending, roomy, title, count, above, lead, ...controls }: ViewHeaderProps) {
-  const covers = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+export function ViewHeader({ shelf: given, pending, roomy, title, count, above, lead, ...controls }: ViewHeaderProps) {
+  const shelf = useKeptShelf(given, controls.search)
+  const covers = useShelfShown(listOf(shelf))
   const empty = useShelfShown(pending && roomy ? SOME : undefined) && !covers
   const shown = covers || empty
   // a page that turns out to have no covers says so: what a page before it left on the ground goes

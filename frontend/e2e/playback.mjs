@@ -1859,7 +1859,7 @@ async function sideBarMark({ page }) {
   }
 }
 
-/** Typing until nothing is found, and back, keeps the field's focus and every letter. */
+/** Typing until nothing is found, and back, keeps the field's focus, its place and every letter. */
 async function nothingFound({ page }) {
   const main = page.locator("[data-scroll-main]")
   await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
@@ -1879,9 +1879,21 @@ async function nothingFound({ page }) {
       }
     })
   }
+  // where the field stands in every frame; on a page that can show covers it has to stay under them
+  const covers = await page.locator(".shelf-room").count()
+  await page.evaluate(() => {
+    const seen = (window.__fieldTops = new Set())
+    const look = () => {
+      if (window.__fieldTops !== seen) return
+      seen.add(Math.round(document.querySelector(".view-search").getBoundingClientRect().top))
+      requestAnimationFrame(look)
+    }
+    look()
+  })
   await page.keyboard.type("Tone", { delay: 80 })
   await page.keyboard.type("qqqq", { delay: 400 })
   const none = await state()
+  if (covers) check("nothing found: the covers stay", (await page.locator(".shelf-room").count()) === 1)
   check("nothing found: the field keeps focus and text", none.focused === "Toneqqqq", `${none.focused}`)
   check("nothing found: it says so", none.text.includes("Nothing matches “Toneqqqq”."))
   check("nothing found: no table head and no Play to press", none.head === 0 && !none.play, JSON.stringify([none.head, none.play]))
@@ -1892,7 +1904,17 @@ async function nothingFound({ page }) {
   const back = await state()
   check("nothing found: back again with focus and text", back.focused === "Tone", `${back.focused}`)
   check("nothing found: and the songs are there", back.rows > 0 && back.play, JSON.stringify([back.rows, back.play]))
+  // emptied at once from nothing found
+  await page.keyboard.type("qqqq", { delay: 80 })
+  await state()
   await page.getByPlaceholder(/^Search titles/).fill("")
+  await state()
+  const tops = await page.evaluate(() => {
+    const seen = [...window.__fieldTops]
+    delete window.__fieldTops
+    return seen
+  })
+  if (covers) check("nothing found: the field never moves", tops.length === 1, tops.join(" → "))
 }
 
 /** A busy machine can say "ready to play" and never "ready to play to the end": the next song has to start all the same. */
