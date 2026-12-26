@@ -20,6 +20,8 @@ export interface CellCtx {
   isCurrentlyPlaying: boolean
   index: number
   onPlay: (e?: React.MouseEvent) => void
+  /** then the artist is not said under the title */
+  artistShown: boolean
   menuTarget?: () => Target
 }
 
@@ -93,9 +95,11 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
               </span>
               <SourceMark source={song.source} />
             </div>
-            <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
-              {displayArtist(song)}
-            </span>
+            {!ctx.artistShown && (
+              <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
+                {displayArtist(song)}
+              </span>
+            )}
           </div>
           {ctx.menuTarget && <MoreButton target={ctx.menuTarget} label={`More for ${song.title}`} className="ml-auto" />}
         </div>

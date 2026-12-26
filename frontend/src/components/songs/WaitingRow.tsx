@@ -16,6 +16,8 @@ interface WaitingRowProps {
   /** Columns before the title, and from it on. */
   before: number
   colSpan: number
+  /** The cell of the Artist column, -1 while it is not shown. */
+  artistAt: number
   actions: WaitingActions
   /** Songs can be dragged past it; it does not move by itself. */
   isDraggable?: boolean
@@ -24,26 +26,35 @@ interface WaitingRowProps {
 const facts = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(" · ")
 
 /** A line of a playlist that has no song yet. */
-export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actions, isDraggable }: WaitingRowProps) {
+export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, artistAt, actions, isDraggable }: WaitingRowProps) {
   const { setNodeRef, transform, transition, isOver } = useSortable({
     id: -row.id,
     disabled: { draggable: true, droppable: !isDraggable },
   })
   const { maybe } = row
   const found = maybe && facts(maybe.title, maybe.artist, maybe.album, !!maybe.duration && formatDuration(maybe.duration))
+  const under = facts(artistAt < 0 && row.artist, row.album, !!row.duration && formatDuration(row.duration))
+  const gap = (cells: number) => cells > 0 && <td colSpan={cells} />
+  const artist = (
+    <td className="px-4 py-2 text-[13px] text-[var(--text-3)]">
+      <div className="truncate">{row.artist}</div>
+    </td>
+  )
+  const artistFirst = artistAt >= 0 && artistAt < before
+  const artistLater = artistAt >= before
   return (
     <tr
       ref={isDraggable ? setNodeRef : undefined}
       className="song-row group h-14"
       style={isDraggable ? { transform: CSS.Transform.toString(transform), transition, ...(isOver ? { borderTop: "2px solid var(--night-lit)" } : {}) } : undefined}
     >
-      {before > 0 && <td colSpan={before} />}
-      <td colSpan={colSpan} className="px-4 py-2">
+      {artistFirst ? <>{gap(artistAt)}{artist}{gap(before - artistAt - 1)}</> : gap(before)}
+      <td colSpan={artistLater ? artistAt - before : colSpan} className="px-4 py-2">
         <div className="flex items-center gap-4">
           <div className="-mr-1 h-10 w-10 flex-none rounded-[8px] border border-dashed border-[var(--hair)]" aria-hidden="true" />
           <div className="min-w-0 flex-1 text-[var(--text-3)]">
             <div className="truncate text-[14px]">{row.title}</div>
-            <div className="truncate text-[13px]">{facts(row.artist, row.album, !!row.duration && formatDuration(row.duration))}</div>
+            {under && <div className="truncate text-[13px]">{under}</div>}
           </div>
           {maybe ? (
             <>
@@ -70,6 +81,7 @@ export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actio
           </button>
         </div>
       </td>
+      {artistLater && <>{artist}{gap(before + colSpan - artistAt - 1)}</>}
     </tr>
   )
 })

@@ -29,7 +29,7 @@ const OPTIONAL_HIDDEN = OPTIONAL_COLUMN_IDS
 const CONTEXT_DEFAULTS: Record<ColumnContext, { order: ColumnId[]; hidden: ColumnId[] }> = {
   "all-songs": {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
   playlist: {
     // R13: trimmed — no Artist/Album/Type by default
@@ -43,11 +43,11 @@ const CONTEXT_DEFAULTS: Record<ColumnContext, { order: ColumnId[]; hidden: Colum
   },
   folder: {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
   tags: {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
 }
 

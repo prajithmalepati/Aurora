@@ -3400,12 +3400,16 @@ async function dialogs({ page, lib }) {
   check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
 }
 
+/** The Artist column is off to begin with: ticked, from the next reload on. */
+const tickArtist = (page) => page.evaluate(() => localStorage.setItem("aurora-cols-all-songs", JSON.stringify({ order: [], hidden: [], widths: {} })))
+
 /** Sorting never takes the rows off the page: every frame is watched, with an answer that comes late, and with none. */
 async function sortRows({ page }) {
   for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
     await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
   }
   await page.setViewportSize({ width: 1280, height: 700 })
+  await tickArtist(page)
   await page.reload()
   await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
   const main = page.locator("[data-scroll-main]")
@@ -3462,6 +3466,7 @@ async function sortRows({ page }) {
   await sleep(1500)
   check("sort rows: an error leaves the rows and the arrow", (await seen()).least > 0 && (await sorted()) === "Title descending", await sorted())
   await page.unroute("**/api/songs?*")
+  await page.evaluate(() => localStorage.removeItem("aurora-cols-all-songs"))
 }
 
 /** Buttons and the seek bar are never white or silver: a grey cover, a coloured one, none, and nothing on. */
@@ -3693,6 +3698,9 @@ async function columnWidths({ page, lib }) {
   }
 
   try {
+    await tickArtist(page)
+    await page.reload()
+    await page.waitForFunction(() => window.__auroraTest !== undefined)
     for (const [where, label] of [["All Songs", "Artist"], ["a playlist", "Tags"]]) {
       await open[where]()
       await grip(label).waitFor({ state: "attached" })
