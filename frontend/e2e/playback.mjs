@@ -3812,7 +3812,9 @@ async function dropdowns({ page }) {
     await focusOn("Artist A–Z")
     await page.keyboard.press("Enter")
     await gone()
-    check("dropdowns: the arrows and Enter choose", (await sort.innerText()) === "Artist A–Z", await sort.innerText())
+    // its word changes with the rows, a moment after the list has closed
+    const chosen = await sort.filter({ hasText: "Artist A–Z" }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    check("dropdowns: the arrows and Enter choose", chosen, await sort.innerText())
     check("dropdowns: the focus is back on the control", await sort.evaluate((el) => el === document.activeElement))
 
     await page.keyboard.press("ArrowDown")
