@@ -101,6 +101,25 @@ describe("restoreQueueFromServer", () => {
     expect(s.isPlaying).toBe(true)
   })
 
+  it.each([
+    ["addToQueue", [1, 2, 3, 99]],
+    ["playNext", [1, 2, 99, 3]],
+  ] as const)("%s while the queue is on its way joins it", async (add, expected) => {
+    save(range(3), { currentSongId: 2, currentIndex: 1, seek: 42 })
+    let resolve!: (v: unknown) => void
+    post.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const pending = usePlayerStore.getState().restoreQueueFromServer()
+    usePlayerStore.getState()[add](makeSong(99) as never)
+    resolve({ data: range(3).map(makeSong), message: "ok" })
+    await pending
+    await Promise.resolve()
+    const s = usePlayerStore.getState()
+    expect(s.queue.map((x) => x.id)).toEqual(expected)
+    expect(s).toMatchObject({ currentSong: { id: 2 }, queueIndex: 1, seek: 42 })
+    expect(JSON.parse(store["aurora-queue-v1"]).queueIds).toEqual(expected)
+  })
+
   it("does nothing without saved data", async () => {
     const { usePlayerStore } = await import("@/stores/playerStore")
     await usePlayerStore.getState().restoreQueueFromServer()
@@ -150,6 +169,20 @@ describe("restoreQueueFromServer", () => {
     save([1, 7, 2, 7, 3], { currentSongId: 7, currentIndex })
     serverKnows(() => true)
     expect((await restore()).queueIndex).toBe(expected)
+  })
+
+  it.each([
+    ["in order", {}, [1, 9, 2, 3]],
+    ["shuffled", { shuffle: true, originalQueueIds: [3, 2, 1] }, [3, 9, 2, 1]],
+  ])("gives a song that was saved outside its queue a place in front of the one that comes next (%s)", async (_name, extra, listed) => {
+    save([1, 2, 3], { currentSongId: 9, currentIndex: 1, seek: 42, ...extra })
+    serverKnows(() => true)
+    const s = await restore()
+    expect(s.queue.map((x) => x.id)).toEqual([1, 9, 2, 3])
+    expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([1, 9, 42])
+    if (s.isShuffled) s.toggleShuffle()
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    expect(usePlayerStore.getState().queue.map((x) => x.id)).toEqual(listed)
   })
 
   it("starts at the top when the current song is gone", async () => {

@@ -4,7 +4,7 @@ import { refresh } from "@/components/menu/actions"
 import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { toast } from "@/lib/toast"
 import { playMix } from "@/mix/play"
@@ -69,13 +69,11 @@ async function queueSongs(ids: number[], where: "next" | "end"): Promise<void> {
 
 /** As the transport's buttons do. */
 function act(action: "pause" | "resume" | "next" | "previous"): void {
-  const { currentSong, isPlaying, seek } = player()
+  const { currentSong, isPlaying } = player()
   if (!currentSong) throw new Error("Nothing to play")
   if (action === "next") player().skip()
-  else if (action === "previous") {
-    requestSeek(0)
-    if (seek <= 3) player().previous()
-  } else if (isPlaying === (action === "pause")) player().togglePlay()
+  else if (action === "previous") goBack()
+  else if (isPlaying === (action === "pause")) player().togglePlay()
 }
 
 function control(command: Extract<Command, { do: "control" }>): void {

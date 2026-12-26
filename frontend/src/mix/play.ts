@@ -44,8 +44,8 @@ export function newLoad() {
   return {
     stale: () => mine !== latest || player().queueSeq !== queue,
     /** play, and take the queue this makes as the load's own */
-    play: (song: Song, songs: Song[], playlistId?: number | null, from?: PlayPlace) => {
-      player().playSong(song, songs, playlistId, undefined, from)
+    play: (song: Song, songs: Song[], playlistId?: number | null, from?: PlayPlace, at?: number) => {
+      player().playSong(song, songs, playlistId, at, from)
       queue = player().queueSeq
     },
   }
@@ -159,11 +159,11 @@ async function olderPlays(before: number | null, stale: () => boolean): Promise<
 export async function playHistory(
   loaded: Song[],
   before: number | null,
-  { at = 0, shuffle = false }: { at?: number; shuffle?: boolean } = {},
+  { at, shuffle = false }: { at?: number; shuffle?: boolean } = {},
 ): Promise<void> {
   const load = newLoad()
   // what is on screen need not wait for the rest
-  if (!shuffle) load.play(loaded[at], loaded)
+  if (!shuffle) load.play(loaded[at ?? 0], loaded, null, undefined, at)
   try {
     const older = await olderPlays(before, load.stale)
     if (load.stale()) return
