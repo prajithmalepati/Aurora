@@ -71,7 +71,7 @@ impl Address {
 }
 
 /// Whether a host is this computer or in the home network, by its name or number.
-fn is_at_home(host: &str) -> bool {
+pub fn is_at_home(host: &str) -> bool {
     let name = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
     match name.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
         Ok(IpAddr::V4(ip)) => {

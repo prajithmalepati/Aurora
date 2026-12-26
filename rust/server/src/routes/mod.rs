@@ -10,6 +10,7 @@ pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
+pub(crate) mod proxy;
 pub mod scanner;
 pub(crate) mod scrobble;
 pub(crate) mod servers;

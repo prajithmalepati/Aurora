@@ -9,12 +9,14 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, IF_RANGE, LOCATION, 
 use serde_json::Value;
 
 use super::{Address, Error};
+use crate::proxy;
 
 const MAX_REDIRECTS: usize = 3;
 const NO_ANSWER: &str = "it did not answer in time";
 const NO_CONNECTION: &str = "the connection failed";
 const NOT_SECURE: &str = "the secure connection failed, its certificate may be wrong or out of date";
 const BROKE: &str = "the connection broke";
+const NO_CLIENT: Error = Error::Unreachable("the connection could not be set up");
 
 /// Caps on every answer.
 #[derive(Debug, Clone, Copy)]
@@ -137,16 +139,17 @@ pub(crate) fn part(range: Option<&str>, if_range: Option<&str>) -> HeaderMap {
 pub(crate) struct Wire {
     pub base: Address,
     pub limits: Limits,
-    api: reqwest::Client,
-    audio: reqwest::Client,
+    api: proxy::Client,
+    audio: proxy::Client,
 }
 
 impl Wire {
     pub fn new(base_url: &str, limits: Limits) -> Result<Self, Error> {
         let base = Address::parse(base_url)?;
-        // Redirects are followed by hand, and there is no proxy or Referer:
-        // each could hand the address, token included, to another host.
-        let builder = || {
+        // Redirects are followed by hand, and there is no Referer and no proxy
+        // but the listener's own: each could hand the address, token included,
+        // to another host.
+        let builder = move || {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .referer(false)
@@ -154,17 +157,17 @@ impl Wire {
                 .connect_timeout(limits.connect)
                 .user_agent(concat!("Aurora/", env!("CARGO_PKG_VERSION")))
         };
-        let failed = |_| Error::Unreachable("the connection could not be set up");
         Ok(Self {
             base,
             limits,
-            api: builder().timeout(limits.timeout).build().map_err(failed)?,
-            audio: builder().read_timeout(limits.idle).build().map_err(failed)?,
+            api: proxy::Client::new(move || builder().timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
+            audio: proxy::Client::new(move || builder().read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
         })
     }
 
     /// GET, following redirects that stay on the typed origin.
-    async fn send(&self, http: &reqwest::Client, mut url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
+    async fn send(&self, http: &proxy::Client, mut url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
+        let http = http.now().map_err(|_| NO_CLIENT)?;
         for _ in 0..=MAX_REDIRECTS {
             let resp = http.get(url.clone()).headers(headers.clone()).send().await.map_err(|e| transport(&e))?;
             if !resp.status().is_redirection() {
@@ -193,7 +196,7 @@ impl Wire {
 
     /// POST, to this very address: a redirect is an answer like any other.
     pub async fn post(&self, url: Url, headers: HeaderMap, body: &Value) -> Result<reqwest::Response, Error> {
-        self.api.post(url).headers(headers).json(body).send().await.map_err(|e| transport(&e))
+        self.api.now().map_err(|_| NO_CLIENT)?.post(url).headers(headers).json(body).send().await.map_err(|e| transport(&e))
     }
 
     pub async fn json_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {

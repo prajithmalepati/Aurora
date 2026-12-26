@@ -71,6 +71,9 @@ pub struct Secrets {
     /// Where lyrics are looked up instead of lrclib.net. Not secret; it is kept with the other addresses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lyrics_url: Option<String>,
+    /// The way out, with its name and password in it, see [`crate::proxy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -99,6 +102,12 @@ pub fn load(path: &Path) -> Secrets {
         }
         Secrets::default()
     })
+}
+
+/// The proxy. Here an unreadable store is an error, as it may name one.
+pub fn proxy(path: &Path) -> std::io::Result<Option<String>> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    read(path).map(|s| s.proxy)
 }
 
 /// Read-modify-write under a process-wide lock; fails if the store is unreadable.

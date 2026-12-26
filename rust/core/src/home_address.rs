@@ -2,6 +2,7 @@
 //! http is for this computer and the home network only: what is sent there
 //! could be read on its way through the internet.
 
+pub use crate::subsonic::address::is_at_home;
 use crate::subsonic::{Address, Error};
 
 pub const NEEDS_HTTPS: &str = "An address outside your home network has to start with https://";
