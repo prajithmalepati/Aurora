@@ -27,7 +27,7 @@ pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{
-    add_song_to_playlist, answer_waiting, create_playlist, delete_playlist, delete_playlist_image,
+    add_song_to_playlist, add_songs_to_playlist, answer_waiting, create_playlist, delete_playlist, delete_playlist_image,
     export_playlist, get_playlist, import_playlist, list_playlists, remove_song_from_playlist,
     remove_waiting, reorder_playlist_songs, restore_waiting, serve_playlist_image, update_playlist,
     update_song_timing, upload_playlist_image,
@@ -38,7 +38,8 @@ pub use smart_playlists::{
 };
 pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
 pub use tags::{
-    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags, undo_tagging,
+    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tag_songs, tidy_tags,
+    undo_tagging, untag_songs,
 };
 
 use axum::Json;

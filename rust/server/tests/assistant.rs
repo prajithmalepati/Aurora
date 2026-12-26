@@ -306,6 +306,20 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
 }
 
 #[tokio::test]
+async fn a_playlist_that_fails_halfway_leaves_nothing() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    let full = "CREATE TRIGGER no_room BEFORE INSERT ON playlist_songs WHEN NEW.song_id = 2 BEGIN SELECT RAISE(ABORT, 'full'); END";
+    app.state.conn.lock().await.execute_batch(full).unwrap();
+    let failed = app.tool("make_playlist", json!({"name": "Night", "song_ids": [1, 2]})).await;
+    assert!(failed["error"].is_string(), "{failed}");
+    assert_eq!(app.tool("list_playlists", json!({})).await["data"]["total"], 0);
+    // and the name is free
+    let made = app.tool("make_playlist", json!({"name": "Night", "song_ids": [1]})).await;
+    assert_eq!(made["data"]["added"], 1);
+}
+
+#[tokio::test]
 async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
     let app = app();
     let (_, mut window) = app.window().await;
@@ -330,6 +344,18 @@ async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
     let undone = app.ours("POST", "/api/tags/restore", json!({"tags": told["tags"]})).await;
     assert_eq!(undone.0, StatusCode::OK, "{}", undone.1);
     assert_eq!(tags().await, before);
+}
+
+#[tokio::test]
+async fn a_comma_ends_the_name_of_a_tag() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["Calm, late"]})).await;
+    for tags in [",", "a,b,c,d,e,f,g,h,i,j,k"] {
+        assert!(app.tool("tag_songs", json!({"song_ids": [1], "tags": [tags]})).await["error"].is_string(), "{tags}");
+    }
+    let tags = app.tool("list_tags", json!({})).await;
+    assert_eq!(tags["data"]["tags"], json!([{"name": "calm", "songs": 1}, {"name": "late", "songs": 1}]));
 }
 
 #[tokio::test]

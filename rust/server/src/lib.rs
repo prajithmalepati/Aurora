@@ -214,6 +214,17 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route("/api/tags/restore", axum::routing::post(routes::restore_tags))
         .route("/api/tags/untag", axum::routing::post(routes::undo_tagging))
         .route(
+            "/api/tags/songs",
+            axum::routing::post(routes::tag_songs)
+                // the ids of a whole library
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
+            "/api/tags/songs/remove",
+            axum::routing::post(routes::untag_songs)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
             "/api/tags/{tag_id}",
             axum::routing::delete(routes::delete_tag),
         )
@@ -256,6 +267,12 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route(
             "/api/playlists/{playlist_id}/songs",
             axum::routing::post(routes::add_song_to_playlist),
+        )
+        .route(
+            "/api/playlists/{playlist_id}/songs/batch",
+            axum::routing::post(routes::add_songs_to_playlist)
+                // the ids of a whole library
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/api/playlists/{playlist_id}/songs/reorder",

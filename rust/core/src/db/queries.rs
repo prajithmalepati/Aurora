@@ -435,27 +435,46 @@ pub fn delete_song(conn: &Connection, song_id: i64) -> Result<bool> {
 
 // ── Tag queries ───────────────────────────────────────────────────────────
 
-/// Create a tag. Returns Ok((id, created_at)) or Err("duplicate").
-pub fn create_tag(conn: &Connection, name: &str) -> Result<(i64, String)> {
-    let name = name.to_lowercase().trim().to_string();
-    if name.is_empty() {
-        return Err(anyhow::anyhow!("empty_name"));
-    }
-    let now = chrono_now();
-    match conn.execute(
-        "INSERT INTO tags (name, created_at) VALUES (?1, ?2)",
-        rusqlite::params![name, now],
-    ) {
-        Ok(_) => Ok((conn.last_insert_rowid(), now.to_string())),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE constraint failed") {
-                Err(anyhow::anyhow!("duplicate_tag"))
-            } else {
-                Err(e.into())
+/// The tag names in what was given, in order and each once: lower case, trimmed, and a comma ends a name.
+/// A tag from before with a comma in its name is still one name.
+pub fn tag_names(conn: &Connection, given: &[String]) -> rusqlite::Result<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for raw in given {
+        let whole = raw.to_lowercase().trim().to_string();
+        let there = whole.contains(',')
+            && conn.query_row("SELECT EXISTS (SELECT 1 FROM tags WHERE name = ?1)", [&whole], |r| r.get::<_, bool>(0))?;
+        let pieces: Vec<&str> = if there { vec![whole.as_str()] } else { whole.split(',').map(str::trim).collect() };
+        for name in pieces {
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
             }
         }
     }
+    Ok(names)
+}
+
+/// Create a tag, or several with commas between them; those that exist already stay as they are.
+/// Returns the id, name and created_at of the first new one, or Err("duplicate_tag") if none is new.
+pub fn create_tag(conn: &Connection, name: &str) -> Result<(i64, String, String)> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let names = tag_names(&tx, &[name.to_string()])?;
+    if names.is_empty() {
+        return Err(anyhow::anyhow!("empty_name"));
+    }
+    let now = chrono_now();
+    let mut first = None;
+    for name in names {
+        let made = tx.execute(
+            "INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, ?2)",
+            rusqlite::params![name, now],
+        )? > 0;
+        if made && first.is_none() {
+            first = Some((tx.last_insert_rowid(), name, now.clone()));
+        }
+    }
+    let first = first.ok_or_else(|| anyhow::anyhow!("duplicate_tag"))?;
+    tx.commit()?;
+    Ok(first)
 }
 
 /// List all tags with song_count, ordered by name ASC. Songs of a removed server are not counted.
@@ -500,26 +519,7 @@ pub fn assign_tags(conn: &Connection, song_id: i64, tag_names: &[String]) -> Res
         return Ok(false);
     }
 
-    let now = chrono_now();
-    for raw_name in tag_names {
-        let name = raw_name.to_lowercase().trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        // Insert tag if not exists
-        conn.execute(
-            "INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, ?2)",
-            rusqlite::params![name, now],
-        )?;
-        // Get tag id
-        let tag_id: i64 =
-            conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))?;
-        // Insert song_tag link if not exists
-        conn.execute(
-            "INSERT OR IGNORE INTO song_tags (song_id, tag_id) VALUES (?1, ?2)",
-            rusqlite::params![song_id, tag_id],
-        )?;
-    }
+    super::tag_tidy::tag_songs(conn, &[song_id], tag_names)?;
     Ok(true)
 }
 
@@ -1189,12 +1189,17 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, Play
     Ok(affected > 0)
 }
 
-/// Add a song to a playlist.
-/// Returns Ok(new_position), Err("playlist_not_found"), Err("song_not_found"), or Err("duplicate").
-pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<i64, PlaylistError> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    // Check playlist exists
-    let pl_exists: bool = tx.query_row(
+/// What became of many songs that were to go into a playlist.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+pub struct AddedSongs {
+    pub added: usize,
+    pub already_there: Vec<i64>,
+    pub not_found: Vec<i64>,
+}
+
+/// Whether songs can be put into this playlist by hand.
+fn takes_songs(conn: &Connection, playlist_id: i64) -> Result<(), PlaylistError> {
+    let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
         [playlist_id],
         |r| r.get::<_, i64>(0),
@@ -1203,19 +1208,24 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
         return Err(PlaylistError::NotFound);
     }
     // Reject smart playlists — they have dynamic membership
-    if is_smart_playlist(&tx, playlist_id)? {
+    if is_smart_playlist(conn, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
+    Ok(())
+}
+
+/// Put one song at `position`, the end of a playlist that takes songs.
+fn put_song(conn: &Connection, playlist_id: i64, song_id: i64, position: i64) -> Result<(), PlaylistError> {
     // Check song exists
     let song_exists: bool =
-        tx.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
+        conn.query_row("SELECT COUNT(*) FROM songs WHERE id = ?1", [song_id], |r| {
             r.get::<_, i64>(0)
         })? > 0;
     if !song_exists {
         return Err(PlaylistError::SongNotFound);
     }
     // Check not already in playlist
-    let dup: bool = tx.query_row(
+    let dup: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = ?1 AND song_id = ?2",
         rusqlite::params![playlist_id, song_id],
         |r| r.get::<_, i64>(0),
@@ -1223,15 +1233,59 @@ pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -
     if dup {
         return Err(PlaylistError::DuplicateSong);
     }
-    let new_pos = super::waiting::end_of(&tx, playlist_id)?;
-    let now = chrono_now();
-    tx.execute(
+    conn.execute(
         "INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
          VALUES (?1, ?2, ?3, ?4, 0, 0)",
-        rusqlite::params![playlist_id, song_id, new_pos, now],
+        rusqlite::params![playlist_id, song_id, position, chrono_now()],
     )?;
+    Ok(())
+}
+
+/// Add a song to a playlist.
+/// Returns Ok(new_position), Err("playlist_not_found"), Err("song_not_found"), or Err("duplicate").
+pub fn add_song_to_playlist(conn: &Connection, playlist_id: i64, song_id: i64) -> Result<i64, PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    takes_songs(&tx, playlist_id)?;
+    let new_pos = super::waiting::end_of(&tx, playlist_id)?;
+    put_song(&tx, playlist_id, song_id, new_pos)?;
     tx.commit()?;
     Ok(new_pos)
+}
+
+/// Add many songs to a playlist, in this order, each as [`add_song_to_playlist`] does. Songs that are
+/// there already or do not exist are passed over; any other error adds none.
+pub fn add_songs_to_playlist(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<AddedSongs, PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let done = put_songs(&tx, playlist_id, song_ids)?;
+    tx.commit()?;
+    Ok(done)
+}
+
+/// Create a playlist with these songs, or nothing at all.
+pub fn create_playlist_with(conn: &Connection, name: &str, song_ids: &[i64]) -> Result<(i64, AddedSongs), PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let id = create_playlist(&tx, name, None, None)?;
+    let done = put_songs(&tx, id, song_ids)?;
+    tx.commit()?;
+    Ok((id, done))
+}
+
+fn put_songs(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<AddedSongs, PlaylistError> {
+    takes_songs(conn, playlist_id)?;
+    let mut position = super::waiting::end_of(conn, playlist_id)?;
+    let mut done = AddedSongs::default();
+    for &id in song_ids {
+        match put_song(conn, playlist_id, id, position) {
+            Ok(()) => {
+                done.added += 1;
+                position += 1;
+            }
+            Err(PlaylistError::DuplicateSong) => done.already_there.push(id),
+            Err(PlaylistError::SongNotFound) => done.not_found.push(id),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(done)
 }
 
 /// Remove a song from a playlist and recompact positions.
@@ -3133,6 +3187,34 @@ mod tests {
         }
     }
 
+    fn names_of_tags(conn: &rusqlite::Connection) -> Vec<String> {
+        list_tags(conn).unwrap().0.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_comma_ends_the_name_of_a_new_tag() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/m/1.mp3");
+        let (_, name, _) = create_tag(&conn, " B, a,,b ").unwrap();
+        assert_eq!((name.as_str(), names_of_tags(&conn)), ("b", vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(create_tag(&conn, "a, b").unwrap_err().to_string(), "duplicate_tag");
+        assert_eq!(create_tag(&conn, " , ").unwrap_err().to_string(), "empty_name");
+        // one of them is new
+        assert_eq!(create_tag(&conn, "a, c").unwrap().1, "c");
+        assign_tags(&conn, 1, &["C, D".to_string(), "d".to_string()]).unwrap();
+        assert_eq!(get_song(&conn, 1).unwrap().unwrap()["tags"], serde_json::json!(["c", "d"]));
+    }
+
+    #[test]
+    fn a_tag_that_has_a_comma_already_stays_one() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/m/1.mp3");
+        conn.execute("INSERT INTO tags (name, created_at) VALUES ('road, trip', 'then')", []).unwrap();
+        assert_eq!(create_tag(&conn, "Road, Trip").unwrap_err().to_string(), "duplicate_tag");
+        assign_tags(&conn, 1, &["Road, Trip".to_string()]).unwrap();
+        assert_eq!(names_of_tags(&conn), ["road, trip"]);
+    }
+
     /// Playlist 1 with songs 1 to 3 of a minute each, in that order.
     fn playlist_of_three() -> rusqlite::Connection {
         let conn = test_db();
@@ -3152,6 +3234,38 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn many_songs_go_to_the_end_in_their_order() {
+        let conn = playlist_of_three();
+        for id in 4..=6 {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+        }
+        let done = add_songs_to_playlist(&conn, 1, &[6, 2, 99, 4, 6]).unwrap();
+        assert_eq!(done, AddedSongs { added: 2, already_there: vec![2, 6], not_found: vec![99] });
+        assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2), (6, 3), (4, 4)]);
+        assert!(matches!(add_songs_to_playlist(&conn, 9, &[5]), Err(PlaylistError::NotFound)));
+        let smart = create_smart_playlist(&conn, "S", None, None, "played:0").unwrap();
+        assert!(matches!(add_songs_to_playlist(&conn, smart, &[5]), Err(PlaylistError::IsSmart)));
+    }
+
+    #[test]
+    fn many_songs_are_added_together_or_not_at_all() {
+        let conn = playlist_of_three();
+        for id in 4..=5 {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+        }
+        conn.execute_batch(
+            "CREATE TRIGGER no_room BEFORE INSERT ON playlist_songs WHEN NEW.song_id = 5 BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+        assert!(add_songs_to_playlist(&conn, 1, &[4, 5]).is_err());
+        assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)]);
+        assert!(create_playlist_with(&conn, "New", &[4, 5]).is_err());
+        assert_eq!(list_playlists(&conn).unwrap().len(), 1);
+        let (id, done) = create_playlist_with(&conn, "New", &[4, 1]).unwrap();
+        assert_eq!((id, done.added), (2, 2));
     }
 
     #[test]

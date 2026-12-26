@@ -19,7 +19,7 @@
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["playlist_id", "song_ids"], "properties": {"playlist_id": {"type": "integer"}, "song_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 500}}}},
   {"name": "list_tags", "description": "The tags and how many songs each has, 50 at a time with the total.",
    "inputSchema": {"type": "object", "additionalProperties": false, "properties": {"offset": {"type": "integer", "minimum": 0}}}},
-  {"name": "tag_songs", "description": "Give songs one or more tags. A tag that does not exist is made. The user is told and can undo it.",
+  {"name": "tag_songs", "description": "Give songs one or more tags. A tag that does not exist is made. A comma ends a tag's name. The user is told and can undo it.",
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["song_ids", "tags"], "properties": {"song_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 500}, "tags": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 50}, "minItems": 1, "maxItems": 10}}}},
   {"name": "untag_songs", "description": "Take one or more tags off songs. The tags themselves stay; a tag that does not exist is an error. The user is told and can undo it.",
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["song_ids", "tags"], "properties": {"song_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 500}, "tags": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 50}, "minItems": 1, "maxItems": 10}}}},

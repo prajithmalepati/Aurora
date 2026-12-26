@@ -116,12 +116,7 @@ pub struct TagChange {
 pub fn tag_songs(conn: &Connection, song_ids: &[i64], names: &[String]) -> Result<Vec<TagChange>> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let mut changes = Vec::new();
-    for name in names {
-        // the same normalisation as tag creation
-        let name = name.to_lowercase().trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
+    for name in crate::db::queries::tag_names(&tx, names)? {
         let made = tx.execute(
             "INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, ?2)",
             rusqlite::params![name, crate::db::queries::chrono_now()],
@@ -138,8 +133,11 @@ pub fn tag_songs(conn: &Connection, song_ids: &[i64], names: &[String]) -> Resul
                 changed.push(song);
             }
         }
-        if made || !changed.is_empty() {
+        if !changed.is_empty() {
             changes.push(TagChange { id, name, created_at, song_ids: changed, made });
+        } else if made {
+            // none of the songs is there any more
+            tx.execute("DELETE FROM tags WHERE id = ?1", [id])?;
         }
     }
     tx.commit()?;
@@ -274,6 +272,25 @@ mod tests {
         assert!(tag_songs(&conn, &[1, 2], &names).unwrap().is_empty());
         undo_tagging(&conn, &changes).unwrap();
         assert_eq!((ticked(&conn), links(&conn)), (before_tags, before_links));
+    }
+
+    #[test]
+    fn a_comma_makes_two_tags_that_are_undone_together() {
+        let conn = db();
+        let (before_tags, before_links) = (ticked(&conn), links(&conn));
+        let changes = tag_songs(&conn, &[1, 2], &["Rock, calm,".to_string()]).unwrap();
+        let said: Vec<_> = changes.iter().map(|c| (c.name.as_str(), c.song_ids.as_slice(), c.made)).collect();
+        assert_eq!(said, [("rock", &[1][..], false), ("calm", &[1, 2][..], true)]);
+        undo_tagging(&conn, &changes).unwrap();
+        assert_eq!((ticked(&conn), links(&conn)), (before_tags, before_links));
+    }
+
+    #[test]
+    fn songs_that_left_the_library_leave_no_empty_tag() {
+        let conn = db();
+        let before = ticked(&conn);
+        assert!(tag_songs(&conn, &[99], &["calm".to_string()]).unwrap().is_empty());
+        assert_eq!(ticked(&conn), before);
     }
 
     #[test]
