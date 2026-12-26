@@ -34,6 +34,7 @@ interface UpdateState {
   setLookFailed: () => void
   setAvailable: (version: string, install: () => Promise<void>) => void
   setDownloading: () => void
+  setDownloadFailed: () => void
   setInstalled: () => void
 }
 
@@ -54,8 +55,10 @@ export const useUpdateStore = create<UpdateState>((set) => ({
     set({ newest, lookFailed: false })
   },
   setLookFailed: () => set({ lookFailed: true }),
+  // a look that answers late says nothing about a download that runs or is done
   setAvailable: (version, install) =>
-    set({ status: "available", availableVersion: version, install, lookFailed: false }),
+    set((s) => (s.status === "downloading" || s.status === "installed" ? s : { status: "available", availableVersion: version, install, lookFailed: false })),
   setDownloading: () => set({ status: "downloading" }),
+  setDownloadFailed: () => set({ status: "available" }),
   setInstalled: () => set({ status: "installed", install: null }),
 }))

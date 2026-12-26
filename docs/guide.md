@@ -91,7 +91,7 @@ Both are in **Settings, Connections**. Their songs join your library, and search
 
 While Aurora is open it looks for changes every hour. In the server's row you can choose **Every 15 minutes** or **Only when I ask**, and **Look now** looks at once. When the server cannot be reached, Aurora waits longer each time, up to six hours.
 
-When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way.
+When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way. The row counts the songs that are there, and says how many are no longer there.
 
 If you reach your music server at one address at home and at another when you are away, press **Add a second address** in the server's row, type the other one and enter your password or API key again. Aurora first checks that it is the same server and that the sign-in works there. An address outside your home network has to start with `https://`. It uses the second address only when nobody answers at the first, and tries the first again after five minutes. Cloud storage has one address.
 

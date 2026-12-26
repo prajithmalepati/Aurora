@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 const check = vi.fn()
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }))
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: (options: unknown) => check(options) }))
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "2.2.0" }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
 vi.mock("@/lib/toast", () => ({ toast: vi.fn() }))
@@ -69,5 +69,41 @@ describe("a look for a newer version", () => {
     expect(lookedWhen(at(24, 7), now)).toBe("today at 7:02 AM")
     expect(lookedWhen(at(23, 19), now)).toBe("yesterday at 7:02 PM")
     expect(lookedWhen(at(21, 7), now)).toBe("on Dec 21 at 7:02 AM")
+  })
+
+  it("asked for while one is under way is that one, and the start's toast still comes", async () => {
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall: vi.fn() })
+    const { checkForUpdates } = await started()
+    await Promise.all([checkForUpdates(true), checkForUpdates(false)])
+    expect(check).toHaveBeenCalledOnce()
+    expect(toast).toHaveBeenCalledOnce()
+    await checkForUpdates(true)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(toast).toHaveBeenCalledOnce()
+  })
+
+  it("that answers late leaves a download alone", async () => {
+    const { checkForUpdates, store } = await started()
+    store.getState().setDownloading()
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall: vi.fn() })
+    await checkForUpdates(true)
+    expect(store.getState().status).toBe("downloading")
+    store.getState().setInstalled()
+    await checkForUpdates(true)
+    expect(store.getState()).toMatchObject({ status: "installed", install: null })
+  })
+
+  it("gives up on an answer that does not come, and the download has longer", async () => {
+    const downloadAndInstall = vi.fn()
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall })
+    const { checkForUpdates, store } = await started()
+    await checkForUpdates(true)
+    expect(check).toHaveBeenCalledWith({ timeout: 15_000 })
+    await store.getState().install!()
+    // else the plugin gives the download the look's time
+    expect(downloadAndInstall).toHaveBeenCalledWith(undefined, { timeout: 3_600_000 })
+    check.mockRejectedValue(new Error("offline"))
+    await checkForUpdates(true)
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), { signal: expect.any(AbortSignal) })
   })
 })
