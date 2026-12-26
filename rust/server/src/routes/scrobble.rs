@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use aurora_core::home_address;
-use aurora_core::scrobble::{self, LASTFM, LISTENBRAINZ, Runtime, lastfm, listenbrainz, secrets};
+use aurora_core::scrobble::{self, LASTFM, LISTENBRAINZ, Runtime, lastfm, listenbrainz, queue_name, secrets};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -69,7 +69,39 @@ struct TokenBody {
     address: Option<String>,
 }
 
-fn save(rt: &Runtime, provider: &str, credential: String, user: String, base_url: Option<String>) -> Response {
+/// Keep a sign-in. Waiting plays belong to the person they were waiting for: for anybody else at that server they go
+/// before the new sign-in is there to send them with. What waits for another server stays.
+async fn save(
+    state: &AppState,
+    rt: &Runtime,
+    provider: &str,
+    credential: String,
+    user: String,
+    base_url: Option<String>,
+) -> Response {
+    let queue = queue_name(provider, base_url.as_deref());
+    // held throughout, so that no play is queued in between
+    let conn = state.conn.lock().await;
+    let same = secrets::update(&rt.secrets_path, |s| {
+        let now = s.connections.get(provider).map(|c| (queue_name(provider, c.base_url.as_deref()), c.user_name.clone()));
+        let here = now.as_ref().is_some_and(|(q, _)| *q == queue);
+        if let Some((q, Some(name))) = now {
+            s.waiting_for.insert(q, name);
+        }
+        let same = s.waiting_for.get(&queue).is_some_and(|name| name.to_lowercase() == user.to_lowercase());
+        if !same && here {
+            s.connections.remove(provider);
+        }
+        same
+    });
+    let ready = match same {
+        Ok(true) => true,
+        Ok(false) => aurora_core::db::scrobble::delete_queue(&conn, &queue).is_ok(),
+        Err(_) => false,
+    };
+    if !ready {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
+    }
     let r = secrets::update(&rt.secrets_path, |s| {
         s.connections.insert(
             provider.to_string(),
@@ -101,7 +133,7 @@ async fn connect_listenbrainz(State(state): State<Arc<AppState>>, Json(body): Js
     let checked = tokio::task::spawn_blocking(move || listenbrainz::validate_token(&url, &t)).await;
     match checked {
         Ok(Ok(Some(user))) => {
-            if save(&rt, LISTENBRAINZ, token, user, own).status() != StatusCode::OK {
+            if save(&state, &rt, LISTENBRAINZ, token, user, own).await.status() != StatusCode::OK {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
             }
             envelope::ok(status_of(&state, &rt, LISTENBRAINZ).await, "connected").into_response()
@@ -130,7 +162,7 @@ async fn connect_lastfm(State(state): State<Arc<AppState>>, Json(body): Json<Log
     let r = tokio::task::spawn_blocking(move || lastfm::mobile_session(&url, &key, &secret, &u, &p)).await;
     match r {
         Ok(Ok((sk, name))) => {
-            if save(&rt, LASTFM, sk, name, None).status() != StatusCode::OK {
+            if save(&state, &rt, LASTFM, sk, name, None).await.status() != StatusCode::OK {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
             }
             envelope::ok(status_of(&state, &rt, LASTFM).await, "connected").into_response()
@@ -147,11 +179,18 @@ async fn disconnect(State(state): State<Arc<AppState>>, Path(provider): Path<Str
         return envelope::not_found("Unknown provider").into_response();
     }
     let conn = state.conn.lock().await;
+    // first, so that nothing is lost while the account is still connected
+    let erased = secrets::update(&rt.secrets_path, |s| {
+        s.connections.remove(&provider);
+        let others = format!("{provider} ");
+        s.waiting_for.retain(|queue, _| *queue != provider && !queue.starts_with(&others));
+    });
+    if erased.is_err() {
+        let detail = "The sign-in could not be erased, so nothing was changed";
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": detail}))).into_response();
+    }
     if let Err(e) = aurora_core::db::scrobble::delete_provider(&conn, &provider) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": e.to_string()}))).into_response();
-    }
-    if secrets::update(&rt.secrets_path, |s| s.connections.remove(&provider)).is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not remove the credential"}))).into_response();
     }
     let v = scrobble::status(&conn, &rt).into_iter().find(|v| v["provider"] == provider.as_str()).unwrap_or(Value::Null);
     envelope::ok(v, "disconnected").into_response()

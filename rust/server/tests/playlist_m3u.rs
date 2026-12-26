@@ -285,3 +285,25 @@ async fn json_brings_the_trims_back() {
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!((&saved["songs"][3]["start_time_ms"], &saved["songs"][3]["end_time_ms"]), (&json!(700), &json!(800)));
 }
+
+/// The songs of this library are 100 s long.
+#[tokio::test]
+async fn json_trims_are_held_to_the_length_of_the_song_here() {
+    let app = build_app();
+    let song = |path: &str, start: i64, end: i64| {
+        json!({"title": "x", "artist": "Art", "file_path": path, "start_time_ms": start, "end_time_ms": end})
+    };
+    let file = json!({"playlist": {"name": "J"}, "songs": [
+        song("Art/First/01 Intro.flac", 120_000, 130_000),
+        song("Art/Second/01 Intro.flac", 20_000, 130_000),
+        song("Art/Second/02 Caf\u{e9}.flac", 120_000, 0),
+    ]});
+    let (status, done) = import(&app, "j.aurora.json", file.to_string().as_bytes()).await;
+    assert_eq!(status, 200, "{done}");
+    let uri = format!("/api/playlists/{}", done["data"]["playlist_id"]);
+    let (_, answer) = call(&app, "GET", &uri, "application/json", Vec::new()).await;
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let trims: Vec<_> = answer["data"]["songs"].as_array().unwrap().iter()
+        .map(|s| (s["start_time_ms"].as_i64().unwrap(), s["end_time_ms"].as_i64().unwrap())).collect();
+    assert_eq!(trims, [(0, 0), (20_000, 100_000), (0, 0)]);
+}

@@ -101,6 +101,25 @@ describe("restoreQueueFromServer", () => {
     expect(s.isPlaying).toBe(true)
   })
 
+  it.each([
+    ["addToQueue", [1, 2, 3, 99]],
+    ["playNext", [1, 2, 99, 3]],
+  ] as const)("%s while the queue is on its way joins it", async (add, expected) => {
+    save(range(3), { currentSongId: 2, currentIndex: 1, seek: 42 })
+    let resolve!: (v: unknown) => void
+    post.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const pending = usePlayerStore.getState().restoreQueueFromServer()
+    usePlayerStore.getState()[add](makeSong(99) as never)
+    resolve({ data: range(3).map(makeSong), message: "ok" })
+    await pending
+    await Promise.resolve()
+    const s = usePlayerStore.getState()
+    expect(s.queue.map((x) => x.id)).toEqual(expected)
+    expect(s).toMatchObject({ currentSong: { id: 2 }, queueIndex: 1, seek: 42 })
+    expect(JSON.parse(store["aurora-queue-v1"]).queueIds).toEqual(expected)
+  })
+
   it("does nothing without saved data", async () => {
     const { usePlayerStore } = await import("@/stores/playerStore")
     await usePlayerStore.getState().restoreQueueFromServer()
@@ -152,11 +171,66 @@ describe("restoreQueueFromServer", () => {
     expect((await restore()).queueIndex).toBe(expected)
   })
 
-  it("starts at the top when the current song is gone", async () => {
-    save(range(5), { currentSongId: 4, currentIndex: 3 })
-    serverKnows((id) => id !== 4)
+  it.each([
+    ["in order", {}, [1, 9, 2, 3]],
+    ["shuffled", { shuffle: true, originalQueueIds: [3, 2, 1] }, [3, 9, 2, 1]],
+  ])("gives a song that was saved outside its queue a place in front of the one that comes next (%s)", async (_name, extra, listed) => {
+    save([1, 2, 3], { currentSongId: 9, currentIndex: 1, seek: 42, ...extra })
+    serverKnows(() => true)
     const s = await restore()
-    expect([s.queueIndex, s.currentSong?.id]).toEqual([0, 1])
+    expect(s.queue.map((x) => x.id)).toEqual([1, 9, 2, 3])
+    expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([1, 9, 42])
+    if (s.isShuffled) s.toggleShuffle()
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    expect(usePlayerStore.getState().queue.map((x) => x.id)).toEqual(listed)
+  })
+
+  describe("songs that are gone", () => {
+    const gone = (...ids: number[]) =>
+      post.mockImplementation(async (_path: string, body: { ids: number[] }) => ({
+        data: body.ids.map((id) => ({ ...makeSong(id), ...(ids.includes(id) && { missing: true }) })),
+      }))
+
+    it("are left out, and the place is counted over the rest", async () => {
+      save([1, 2, 3, 4, 5], { currentSongId: 4, currentIndex: 3, seek: 42, shuffle: true, originalQueueIds: [5, 4, 3, 2, 1] })
+      gone(1, 3)
+      const s = await restore()
+      expect(s.queue.map((x) => x.id)).toEqual([2, 4, 5])
+      expect(s.originalQueue.map((x) => x.id)).toEqual([5, 4, 2])
+      expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([1, 4, 42])
+    })
+
+    it.each([
+      ["the next one that can play", [2, 3], [1, 4, 1, 5], 1, 4],
+      ["the copy after it and not the one before", [2, 3, 4], [1, 1, 5], 1, 1],
+    ])("were one of them playing: %s waits at its start", async (_name, ids, queue, index, current) => {
+      save([1, 2, 3, 4, 1, 5], { currentSongId: 2, currentIndex: 1, seek: 42 })
+      gone(...ids)
+      const s = await restore()
+      expect(s.queue.map((x) => x.id)).toEqual(queue)
+      expect([s.queueIndex, s.currentSong?.id, s.seek, s.isPlaying]).toEqual([index, current, 0, false])
+    })
+
+    it("leave the last one that can play when none comes after", async () => {
+      save(range(3), { currentSongId: 3, currentIndex: 2, seek: 42 })
+      gone(3)
+      const s = await restore()
+      expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([1, 2, 0])
+    })
+
+    it("are the same as songs the library no longer knows", async () => {
+      save(range(5), { currentSongId: 4, currentIndex: 3 })
+      serverKnows((id) => id !== 4)
+      const s = await restore()
+      expect([s.queueIndex, s.currentSong?.id]).toEqual([3, 5])
+    })
+
+    it("bring nothing back when no other is left", async () => {
+      save([1, 2])
+      gone(1, 2)
+      expect((await restore()).currentSong).toBeNull()
+      expect(store["aurora-queue-v1"]).toBeDefined()
+    })
   })
 
   it("restores nothing and keeps the saved data when a later batch fails", async () => {

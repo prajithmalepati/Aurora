@@ -167,15 +167,9 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
         } else setOpen(next)
       }}
     >
-      <Popover.Trigger
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
-          open
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
-        }`}
-      >
-        <Columns3 className="h-3.5 w-3.5" />
-        Columns
+      <Popover.Trigger title="Columns" className="tool">
+        <Columns3 className="h-4 w-4" aria-hidden="true" />
+        <span className="head-word">Columns</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-[70]">

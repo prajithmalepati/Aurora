@@ -92,6 +92,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
         }
         onPlay={playable.length ? () => playAll(playable) : undefined}
         onShuffle={playable.length ? () => playAll(shuffled(playable)) : undefined}
+        pending={!here}
         shelf={{
           albums,
           at,

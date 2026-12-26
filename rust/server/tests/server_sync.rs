@@ -219,6 +219,29 @@ async fn an_incomplete_pass_marks_nothing_missing() {
 }
 
 #[tokio::test]
+async fn an_incomplete_pass_does_not_count_as_read() {
+    let f = fixture().await;
+    f.db.lock().await.execute_batch("UPDATE servers SET last_sync_at = 'before', last_error = 'x'").unwrap();
+    at(&f.server, 0, page(0..0)).await;
+    Mock::given(path("/rest/getAlbumList2"))
+        .and(query_param("offset", "0"))
+        .respond_with(ok(json!({"albumList2": {"album": [{"id": "gone"}]}})))
+        .mount(&f.server)
+        .await;
+    Mock::given(path("/rest/getAlbumList2"))
+        .respond_with(ok(json!({"albumList2": {}})))
+        .mount(&f.server)
+        .await;
+    Mock::given(path("/rest/getAlbum"))
+        .respond_with(ok(json!({"status": "failed", "error": {"code": 70}})))
+        .mount(&f.server)
+        .await;
+    assert!(!f.sync().await.unwrap().complete);
+    let s = f.record().await;
+    assert_eq!((s.last_sync_at.as_deref(), s.last_error), (Some("before"), None));
+}
+
+#[tokio::test]
 async fn cancel_stops_a_waiting_pass_and_the_library_stays_usable() {
     let f = fixture().await;
     at(&f.server, 0, page(1..3)).await;

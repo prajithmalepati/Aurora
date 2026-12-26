@@ -78,7 +78,7 @@ The covers beside the song are the queue. Press one to play it, or drag it to an
 - **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Headphones:** when they are pulled out or Bluetooth goes, the song is paused at its place. On Windows, headphones that share one device with the speakers cannot be told apart from them.
 - **Covers:** from the song's file. A song without a picture of its own takes `cover`, `folder` or `front` (`.jpg`, `.jpeg` or `.png`) from its folder. In a folder named like `CD1` or `Disc 2`, the one above counts too. Songs already in your library get theirs the next time their folder is scanned.
-- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. They are looked up at lrclib.net, or at another address you set under **Settings, Connections, Look up lyrics at**.
+- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. Then Aurora sends the song's title, artist, album and length to lrclib.net, with its own name and version, and nothing else. Like every website, lrclib.net also sees the internet address the question comes from. Another address can be set under **Settings, Connections, Look up lyrics at**.
 - **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. If you run a server of your own that speaks its protocol, give its address too; the token is sent to that address only. Listens wait while you are offline, and go only to the server they were made for. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
@@ -179,4 +179,4 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 | Linux | `~/.local/share/Aurora` |
 | Windows | `%LOCALAPPDATA%\Aurora\Aurora` |
 
-It holds the library database, cover pictures and playlist pictures. Your music stays where it is. Before an update changes the database, Aurora saves a copy next to it.
+It holds the library database, cover pictures and playlist pictures. Your music stays where it is. Before an update changes the database, Aurora saves a copy next to it. `secrets.json` there holds your sign-ins: leave it out if you share the folder.

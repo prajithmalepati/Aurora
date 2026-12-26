@@ -12,7 +12,7 @@ import { QueuePanel } from "@/components/player/QueuePanel"
 import { usePanelStore } from "@/stores/panelStore"
 import { LyricsButton } from "@/components/lyrics/LyricsButton"
 import { useState, useEffect } from "react"
-import { registerSeek } from "@/lib/seekBridge"
+import { goBack, registerSeek } from "@/lib/seekBridge"
 import { formatFileSize, formatLabel, qualityLabel } from "@/lib/utils"
 import type { Song } from "@/types"
 import { displayArtist } from "@/lib/displayArtist"
@@ -76,7 +76,8 @@ function useBarGlass() {
 /** stable, so that React does not take the cover away and give it back on every render */
 const miniRef = (element: HTMLElement | null) => stage.setMini(element)
 
-/** The cover and title of what plays, on every page; they open and close Now Playing. */
+/** The cover and title of what plays, on every page. The button lies under the whole bar: a click on any empty place of it
+ *  opens and closes Now Playing. */
 function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const lifted = useStage((s) => s.lifted)
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
@@ -87,11 +88,13 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
 
   return (
     <div className="night-who has-more" {...menuProps(target)}>
-      <button
-        className="night-open"
-        onClick={() => stage.lift(!lifted)}
-        aria-label={lifted ? "Close Now Playing" : "Open Now Playing"}
-      />
+      {(hasSong || lifted) && (
+        <button
+          className="night-open"
+          onClick={() => stage.lift(!lifted)}
+          aria-label={lifted ? "Close Now Playing" : "Open Now Playing"}
+        />
+      )}
       <span className="night-mini" ref={miniRef} style={{ clipPath: MINI_CLIP }}>
         <Cover song={song} />
       </span>
@@ -162,11 +165,10 @@ function IdleBar() {
   )
 }
 
-function Transport({ hasSong, seekTo }: { hasSong: boolean; seekTo: (s: number) => void }) {
+function Transport({ hasSong }: { hasSong: boolean }) {
   const isPlaying = usePlayerStore((state) => state.isPlaying)
   const togglePlay = usePlayerStore((state) => state.togglePlay)
   const next = usePlayerStore((state) => state.skip)
-  const previous = usePlayerStore((state) => state.previous)
   const repeatMode = usePlayerStore((state) => state.repeatMode)
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat)
   const isShuffled = usePlayerStore((state) => state.isShuffled)
@@ -189,7 +191,7 @@ function Transport({ hasSong, seekTo }: { hasSong: boolean; seekTo: (s: number) 
       </button>
       <button
         className="night-ib"
-        onClick={() => { if (usePlayerStore.getState().seek > 3) seekTo(0); else { seekTo(0); previous() } }}
+        onClick={goBack}
         disabled={!hasSong}
         aria-label="Previous"
       >
@@ -253,7 +255,7 @@ export function PlayerBar() {
         ) : (
           <>
             <WhoIsPlaying song={currentSong} hasSong={hasSong} />
-            <Transport hasSong={hasSong} seekTo={seekTo} />
+            <Transport hasSong={hasSong} />
             <PlayerSeek song={currentSong} hasSong={hasSong} seekTo={seekTo} />
             <div className="night-side">
               <SleepTimerIndicator />

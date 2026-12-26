@@ -19,6 +19,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use aurora_core::rusqlite::Connection;
+
 use crate::AppState;
 use crate::door_key::DoorKey;
 
@@ -159,6 +161,32 @@ impl Door {
     }
 }
 
+/// One call of the assistant's, good only while the door it came through is open.
+struct Visit<'a> {
+    door: &'a Door,
+    key: &'a str,
+}
+
+impl std::ops::Deref for Visit<'_> {
+    type Target = Door;
+    fn deref(&self) -> &Door {
+        self.door
+    }
+}
+
+impl Visit<'_> {
+    /// Closed and opened again, it is another door with another key.
+    fn still(&self) -> Result<(), String> {
+        if self.door.key.opens(self.key) { self.there() } else { Err(NOT_OPEN.into()) }
+    }
+
+    /// The library, if the door is still open when its turn comes.
+    async fn library<'s>(&self, state: &'s AppState) -> Result<tokio::sync::MutexGuard<'s, Connection>, String> {
+        let conn = state.conn.lock().await;
+        self.still().map(|()| conn)
+    }
+}
+
 /// The window's own calls; they sit behind the app's token like the rest.
 pub(crate) fn window_routes(door: Arc<Door>) -> axum::Router<Arc<AppState>> {
     axum::Router::new()
@@ -267,10 +295,14 @@ async fn tool(
     if let Some(status) = door.key.refuses(&headers, KEY_HEADER) {
         return status.into_response();
     }
+    let key = headers.get(KEY_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let visit = Visit { door: &door, key };
     let answer = match serde_json::from_value::<Call>(call) {
-        Ok(call) => tools::run(&state, &door, &call.tool, call.args).await,
+        Ok(call) => tools::run(&state, &visit, &call.tool, call.args).await,
         Err(_) => Err("That is not a tool call".into()),
     };
+    // it may have been closed meanwhile
+    let answer = visit.still().and(answer);
     Json(match answer {
         Ok(data) => json!({"data": data}),
         Err(error) => json!({"error": error}),

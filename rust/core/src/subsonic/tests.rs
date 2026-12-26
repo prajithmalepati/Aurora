@@ -221,7 +221,7 @@ async fn songs_are_read_from_search_and_albums() {
     on(&server, "getAlbum", ok(json!({"album": {"id": "al-1", "name": "Test", "song": [song]}}))).await;
 
     let c = client(&server.uri());
-    let songs = c.search_songs(0, 500).await.unwrap();
+    let songs = c.search_songs(0, 500).await.unwrap().songs;
     assert_eq!(songs.len(), 1);
     let s = &songs[0];
     assert_eq!((s.id.as_str(), s.title.as_str(), s.artist.as_str()), ("082f435a", "Trigger", "Kanye"));

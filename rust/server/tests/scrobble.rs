@@ -657,3 +657,95 @@ async fn a_redirect_takes_neither_token_nor_listens_along() {
     assert!(elsewhere.received_requests().await.unwrap().is_empty());
     assert_eq!(queue(&env)[0].1, "pending", "the listen is not lost");
 }
+
+/// The stand-in accepts any token as this person's.
+async fn connect_as(env: &Env, name: &str, token: &str) -> StatusCode {
+    env.mock.reset().await;
+    let who = json!({"code": 200, "message": "Token valid.", "valid": true, "user_name": name});
+    Mock::given(method("GET")).and(path("/1/validate-token")).respond_with(ResponseTemplate::new(200).set_body_json(who)).mount(&env.mock).await;
+    let (status, body) = call(&env.app, "POST", "/api/scrobble/listenbrainz/connect", Some(json!({"token": token}))).await;
+    assert!(!body.contains(token), "token leaked in connect response");
+    status
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_plays_go_to_the_same_person_and_never_to_another() {
+    let env = setup().await;
+    assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
+    play(&env, 1, now() - 300).await;
+    mock_submit(&env, ResponseTemplate::new(401)).await;
+    pass(&env, now()).await;
+
+    // refused, then the same person with a new token
+    assert_eq!(connect_as(&env, "Alice", "tok-2").await, StatusCode::OK);
+    assert_eq!(queue(&env).len(), 1);
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    pass(&env, now()).await;
+    assert_eq!(submits(&env).await.len(), 1);
+
+    // refused again, then somebody else
+    play(&env, 1, now() - 200).await;
+    assert_eq!(connect_as(&env, "bob", "tok-3").await, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    pass(&env, now()).await;
+    assert!(submits(&env).await.is_empty());
+    play(&env, 1, now() - 100).await;
+    pass(&env, now()).await;
+    assert_eq!(submits(&env).await.len(), 1, "the new person's own plays are sent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plays_of_somebody_who_went_to_an_own_server_never_go_to_another_person() {
+    let env = setup().await;
+    assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
+    play(&env, 1, now() - 300).await;
+    let own = own_server("me", 200).await;
+    let address = format!("{}/lb", own.uri());
+    assert_eq!(sign_in_at(&env, "own-token", Some(&address)).await.0, StatusCode::OK);
+    play(&env, 1, now() - 200).await;
+
+    assert_eq!(connect_as(&env, "bob", "tok-2").await, StatusCode::OK);
+    let left = queue(&env);
+    assert_eq!(left.len(), 1, "alice's is gone, what waits for the own server stays: {left:?}");
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    pass(&env, now()).await;
+    assert!(heard(&env.mock).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plays_left_without_a_sign_in_are_not_given_to_the_next_one() {
+    let env = setup().await;
+    connect(&env).await;
+    play(&env, 1, now() - 100).await;
+    scrobble::secrets::update(&env.rt.secrets_path, |s| *s = Default::default()).unwrap();
+    assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+}
+
+/// Nothing can be written to the sign-ins, which can still be read.
+fn block_secrets(env: &Env) -> PathBuf {
+    let in_the_way = env.rt.secrets_path.with_extension("json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    in_the_way
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_ins_that_cannot_be_written_leave_everything_as_it_was() {
+    let env = setup().await;
+    connect(&env).await;
+    play(&env, 1, now() - 100).await;
+    let in_the_way = block_secrets(&env);
+
+    let (s, b) = call(&env.app, "DELETE", "/api/scrobble/listenbrainz", None).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(b.contains("could not be erased") && !b.contains(TOKEN), "{b}");
+    assert_eq!(connect_as(&env, "bob", "tok-2").await, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(queue(&env).len(), 1);
+    let kept = scrobble::secrets::load(&env.rt.secrets_path).connections["listenbrainz"].clone();
+    assert!(kept.credential == TOKEN && kept.user_name.as_deref() == Some("alice"));
+
+    std::fs::remove_dir(in_the_way).unwrap();
+    assert_eq!(call(&env.app, "DELETE", "/api/scrobble/listenbrainz", None).await.0, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+}

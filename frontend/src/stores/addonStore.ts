@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Addon, AddonSearchTrack, AddonSearchResponse, ApiResponse } from "@/types"
 import { toast } from "@/lib/toast"
+import { useSongStore } from "@/stores/songStore"
 
 // ── Online search result, keyed per addon ───────────────────────────────
 
@@ -31,7 +32,6 @@ interface AddonState {
 
   // Online search: results keyed by addon_id
   searchResults: Record<string, AddonSearchState>
-  searchQuery: string
 
   // ── Actions ─────────────────────────────────────────────────────────
 
@@ -45,18 +45,23 @@ interface AddonState {
   removeAddon: (addonId: string) => Promise<void>
 
   // Online search
-  searchAll: (query: string) => Promise<void>
+  /** Ask these add-ons and no others. */
+  searchAll: (query: string, addonIds: string[]) => Promise<void>
+  /** The words or the source have changed: answers still to come are dropped. */
+  leaveSearch: () => void
   clearSearch: () => void
 
-  // Save track to library
-  saveTrack: (addonId: string, track: AddonSearchTrack) => Promise<void>
+  // Save track to library; false when that failed
+  saveTrack: (addonId: string, track: AddonSearchTrack) => Promise<boolean>
 }
+
+/** Raised with every search and whenever one is left: an answer to an older one is not shown. */
+let run = 0
 
 export const useAddonStore = create<AddonState>((set, get) => ({
   addons: [],
   addonsLoading: false,
   searchResults: {},
-  searchQuery: "",
 
   // ── Fetch installed addons ──────────────────────────────────────────
 
@@ -134,38 +139,30 @@ export const useAddonStore = create<AddonState>((set, get) => ({
     }
   },
 
-  // ── Search all enabled addons ───────────────────────────────────────
+  // ── Search the addons of the chosen source ──────────────────────────
 
-  searchAll: async (query: string) => {
-    const { addons } = get()
-    const enabled = addons.filter((a) => a.enabled)
-    if (enabled.length === 0 || query.trim().length < 2) {
-      set({ searchResults: {}, searchQuery: "" })
-      return
-    }
-
-    set({ searchQuery: query })
+  searchAll: async (query, addonIds) => {
+    const mine = ++run
 
     // Initialize loading state for each addon
     const initial: Record<string, AddonSearchState> = {}
-    for (const addon of enabled) {
-      initial[addon.id] = { tracks: [], loading: true, error: null, stale: false }
+    for (const id of addonIds) {
+      initial[id] = { tracks: [], loading: true, error: null, stale: false }
     }
     set({ searchResults: initial })
 
     // Fan out searches in parallel
     await Promise.allSettled(
-      enabled.map(async (addon) => {
+      addonIds.map(async (id) => {
         try {
           const res = await api.get<AddonSearchResponse>(
-            `/addons/${addon.id}/search?q=${encodeURIComponent(query)}&limit=20`
+            `/addons/${id}/search?q=${encodeURIComponent(query)}&limit=20`
           )
-          // Check if query is still current (user may have typed more)
-          if (get().searchQuery !== query) return
+          if (mine !== run) return
           set((s) => ({
             searchResults: {
               ...s.searchResults,
-              [addon.id]: {
+              [id]: {
                 tracks: res.data.tracks,
                 loading: false,
                 error: null,
@@ -174,13 +171,13 @@ export const useAddonStore = create<AddonState>((set, get) => ({
             },
           }))
         } catch (e: unknown) {
-          if (get().searchQuery !== query) return
+          if (mine !== run) return
           const msg = e instanceof Error ? e.message : "Search failed"
           const isStale = (e as { status?: number })?.status === 503
           set((s) => ({
             searchResults: {
               ...s.searchResults,
-              [addon.id]: {
+              [id]: {
                 tracks: [],
                 loading: false,
                 error: msg,
@@ -195,8 +192,13 @@ export const useAddonStore = create<AddonState>((set, get) => ({
 
   // ── Clear search ────────────────────────────────────────────────────
 
+  leaveSearch: () => {
+    run++
+  },
+
   clearSearch: () => {
-    set({ searchResults: {}, searchQuery: "" })
+    run++
+    set({ searchResults: {} })
   },
 
   // ── Save track to library ───────────────────────────────────────────
@@ -217,10 +219,13 @@ export const useAddonStore = create<AddonState>((set, get) => ({
       const status = (e as { status?: number })?.status
       if (status === 409) {
         toast.info(`"${track.title}" is already in your library`)
-        return
+      } else {
+        const msg = e instanceof Error ? e.message : "Failed to save track"
+        toast.error(msg)
+        return false
       }
-      const msg = e instanceof Error ? e.message : "Failed to save track"
-      toast.error(msg)
     }
+    void useSongStore.getState().takeInNewSongs()
+    return true
   },
 }))

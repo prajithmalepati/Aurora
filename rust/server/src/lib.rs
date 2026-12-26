@@ -336,6 +336,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
                 .post(routes::watcher::add_watched_folder),
         )
         .route(
+            "/api/watch/changes",
+            axum::routing::get(routes::watcher::library_changes),
+        )
+        .route(
             "/api/watch/{folder_id}",
             axum::routing::delete(routes::watcher::remove_watched_folder)
                 .put(routes::watcher::move_watched_folder),

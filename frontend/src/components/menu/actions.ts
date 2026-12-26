@@ -4,6 +4,7 @@ import { errorMessage } from "@/lib/errorMessage"
 import { savePlaylist } from "@/lib/savePlaylist"
 import { toast } from "@/lib/toast"
 import { emptyState, setPick } from "@/mix/model"
+import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
@@ -58,8 +59,9 @@ async function playable(t: MusicTarget): Promise<Song[] | null> {
 async function play(t: MusicTarget) {
   if (t.kind === "queue") return usePlayerStore.getState().jumpTo(t.index)
   if ((t.kind === "songs" || t.kind === "album") && t.play) return t.play()
+  const load = newLoad()
   const list = await playable(t)
-  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId, undefined, t.music.from)
+  if (list && !load.stale()) load.play(list[0], list, t.music.playlistId, t.music.from)
 }
 
 async function playNext(t: MusicTarget) {

@@ -27,7 +27,7 @@ export function LyricsOffer({ lyrics, online, looking }: Props) {
       <button type="button" className="btn-sec" onClick={() => useSettingsStore.getState().setLyricsOnlineLookup(true)}>
         {words ? "Find timed lyrics online" : "Find lyrics online"}
       </button>
-      <p>Sends the title, artist, album and duration to {host}</p>
+      <p>Sends only the title, artist, album and length to {host}</p>
     </div>
   )
 }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::jellyfin;
 use crate::lyrics::lrc::ParsedLrc;
+use crate::subsonic::client::Page;
 use crate::subsonic::{self, Error, Limits, RemoteSong};
 
 #[cfg(test)]
@@ -110,7 +111,7 @@ impl Music {
         of_either_kind!(&*self.first, c => c.limits())
     }
 
-    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Vec<RemoteSong>, Error> {
+    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Page, Error> {
         ask!(self, c => c.search_songs(offset, size))
     }
 

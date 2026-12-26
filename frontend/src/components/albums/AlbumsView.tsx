@@ -13,12 +13,12 @@ import { useStage } from "@/night/stage"
 import { Nothing } from "@/components/ui/Nothing"
 import { keptList, useKept } from "@/stores/keptStore"
 import { useImportStore } from "@/stores/importStore"
-import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { AlbumInfo, ApiResponse } from "@/types"
 import { AlbumPage } from "./AlbumPage"
 import { albumSong } from "./albumSong"
-import { askAlbum, fetchAlbum } from "./fetchAlbum"
+import { askAlbum } from "./fetchAlbum"
+import { playAlbum } from "./playAlbum"
 
 /** How far the wall was scrolled: it is there again when coming back. */
 let scrolled = 0
@@ -28,11 +28,6 @@ const memory = { read: () => scrolled, keep: (scroll: number) => void (scrolled 
 let counted = 60
 
 const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
-
-async function playAlbum({ album_name: name, album_artist: artist }: AlbumInfo) {
-  const playable = (await fetchAlbum(name, artist)).filter(isPlayable)
-  if (playable.length) usePlayerStore.getState().playSong(playable[0], playable, null, undefined, { kind: "album", name, by: artist })
-}
 
 export function AlbumsView() {
   const [albums, setAlbums] = useState<AlbumInfo[] | null>(null)
@@ -127,7 +122,7 @@ export function AlbumsView() {
         song={song}
         menu={menu}
         onPress={show}
-        onPlay={(at) => void playAlbum(albums![at]).catch(() => {})}
+        onPlay={(at) => void playAlbum(albums![at])}
       />
       {(error || albums?.length === 0) && (
         <Nothing

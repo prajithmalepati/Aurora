@@ -45,12 +45,16 @@ function goTo(place: ListPlace): void {
   const { view, setView, sourceFilter, setSourceFilter } = useSongStore.getState()
   if (place.kind === "album") useMenu.setState({ visit: { album: place.name, by: place.by } })
   if (place.kind === "folder") useMenu.setState({ visit: { folder: place.path } })
-  if (place.kind === "all-songs" && sourceFilter !== null) setSourceFilter(null)
   // asking for the page that is there would scroll it to its top and close an album
-  if (isAt(view, place)) return
+  if (isAt(view, place)) {
+    if (place.kind === "all-songs" && sourceFilter !== null) setSourceFilter(null)
+    return
+  }
   if (place.kind === "playlist") setView({ kind: "playlist", playlistId: place.id })
   else if (place.kind === "smart") setView({ kind: "smart-playlist", playlistId: place.id })
   else setView({ kind: place.kind === "album" ? "albums" : place.kind === "folder" ? "folders" : "all-songs" })
+  // after the page: All Songs comes back with the source it was left with
+  if (place.kind === "all-songs" && useSongStore.getState().sourceFilter !== null) setSourceFilter(null)
 }
 
 export function showInList(): void {

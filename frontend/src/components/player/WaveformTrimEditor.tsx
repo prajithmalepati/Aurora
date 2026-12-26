@@ -13,7 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Play, Pause } from "lucide-react"
-import { usePlayerStore } from "@/stores/playerStore"
+import { endPreview, previewTrim } from "@/lib/trimPreview"
+import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 
 interface WaveformTrimEditorProps {
   song: PlaylistSong
@@ -340,26 +341,12 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     return () => window.removeEventListener("mousemove", handleGlobalMove)
   }, [dragging, xToMs, startMs, endMs, durationMs])
 
-  // Playback preview
-  const handlePreview = useCallback(() => {
-    if (!song.file_path) return
-    const isCurrentlyPlaying = isCurrent && isPlaying
-    if (isCurrentlyPlaying) {
-      usePlayerStore.getState().togglePlay()
-    } else {
-      if (!isCurrent) {
-        const asSong = playlistSongToSong(song)
-        usePlayerStore.getState().playSong(asSong, [asSong])
-      }
-      // Seek to start position
-      setTimeout(() => {
-        usePlayerStore.getState().setSeek(startMs / 1000)
-        if (!usePlayerStore.getState().isPlaying) {
-          usePlayerStore.getState().togglePlay()
-        }
-      }, 100)
-    }
-  }, [song, isCurrent, isPlaying, startMs])
+  const handlePreview = () => {
+    if (isCurrent && isPlaying) usePlayerStore.getState().togglePlay()
+    else previewTrim(playlistSongToSong(song), startMs, endMs)
+  }
+  // closed in whatever way: the queue comes back
+  useEffect(() => endPreview, [])
 
   const isInvalid = startMs >= endMs
   const trimDurationMs = endMs - startMs
@@ -377,6 +364,8 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
         { start_time_ms: start, end_time_ms: end },
       )
       toast.success("Trim saved")
+      // first, so that the queue that comes back gets the new cut
+      endPreview()
       onSaved(res.data.start_time_ms, res.data.end_time_ms)
       onClose()
     } catch {
@@ -469,7 +458,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
           <div className="flex items-center gap-2 w-full">
             <button
               onClick={handlePreview}
-              disabled={!song.file_path}
+              disabled={!song.file_path || !isPlayable(song)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-medium text-[var(--text-2)] hover:text-[var(--text)] hover:bg-white/[0.06] transition-colors duration-150 disabled:opacity-30 disabled:pointer-events-none"
             >
               {isCurrent && isPlaying ? (

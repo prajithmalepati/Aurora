@@ -111,19 +111,6 @@ function App() {
 
   useEffect(followKept, [])
 
-  // a watched folder brings songs without a word to the window: while a playlist waits for some, it asks
-  const waits = usePlaylistStore((state) => state.playlists.some((p) => p.waiting_count))
-  useEffect(() => {
-    if (!waits) return
-    const ask = () => void (document.visibilityState === "visible" && fetchPlaylists())
-    const timer = setInterval(ask, 60_000)
-    window.addEventListener("focus", ask)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener("focus", ask)
-    }
-  }, [waits, fetchPlaylists])
-
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
     restoreQueueFromServer()
@@ -138,34 +125,10 @@ function App() {
   // Debounced search handler
   const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
+    if ((useSongStore.getState().lastSearch ?? "") === activeSearch) return
     const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
-
-  const isPlaying = usePlayerStore((state) => state.isPlaying)
-
-  // Wake lock — prevent tab suspension while audio plays
-  useEffect(() => {
-    let wakeLock: WakeLockSentinel | null = null
-
-    async function requestWakeLock() {
-      if ("wakeLock" in navigator && isPlaying) {
-        try {
-          wakeLock = await navigator.wakeLock.request("screen")
-        } catch {
-          // Wake lock request can fail (e.g. tab not visible)
-        }
-      }
-    }
-
-    if (isPlaying) {
-      requestWakeLock()
-    }
-
-    return () => {
-      wakeLock?.release()
-    }
-  }, [isPlaying])
 
   // Dismiss welcome overlay once songs exist
   useEffect(() => {
@@ -225,7 +188,7 @@ function App() {
   const renderMainContent = () => {
     // Show welcome overlay when library is empty and not yet dismissed
     // it stays while the import it began brings in the first songs
-    if (importing || (songs.length === 0 && !songsLoading && !isWelcomeDismissed())) {
+    if (importing || (songs.length === 0 && !songsLoading && !songsError && !isWelcomeDismissed())) {
       return <WelcomeOverlay />
     }
 
@@ -277,7 +240,7 @@ function App() {
               ))}
             </div>
           )}
-          <OnlineResults searchQuery={searchQuery} />
+          <OnlineResults searchQuery={searchQuery} source={sourceFilter} />
           <SongTable
             songs={songs}
             // typing on from nothing found: what it says stays until the answer is there

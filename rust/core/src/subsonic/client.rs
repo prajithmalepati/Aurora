@@ -137,9 +137,24 @@ fn song(v: &Value) -> Result<Option<RemoteSong>, Error> {
     }))
 }
 
+fn entries(list: &Value) -> Result<&[Value], Error> {
+    match list {
+        Value::Null => Ok(&[]),
+        Value::Array(list) => Ok(list),
+        _ => Err(Error::NotSubsonic("its song list cannot be read")),
+    }
+}
+
 fn songs(list: &Value) -> Result<Vec<RemoteSong>, Error> {
-    let list = list.as_array().into_iter().flatten();
-    list.filter_map(|v| song(v).transpose()).collect()
+    entries(list)?.iter().filter_map(|v| song(v).transpose()).collect()
+}
+
+/// One page of a search.
+#[derive(Debug)]
+pub struct Page {
+    pub songs: Vec<RemoteSong>,
+    /// How many the server listed, videos and folders too: the next page starts after them.
+    pub listed: usize,
 }
 
 /// The first synced main entry, else the first with any text.
@@ -260,7 +275,7 @@ impl Client {
     }
 
     /// One page of every song: `search3` with an empty query.
-    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Vec<RemoteSong>, Error> {
+    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Page, Error> {
         let (offset, size) = (offset.to_string(), size.to_string());
         let params = [
             ("query", ""),
@@ -270,7 +285,8 @@ impl Client {
             ("songOffset", offset.as_str()),
         ];
         let r = self.call("search3", &params).await?;
-        songs(&r["searchResult3"]["song"])
+        let list = &r["searchResult3"]["song"];
+        Ok(Page { songs: songs(list)?, listed: entries(list)?.len() })
     }
 
     pub async fn album_ids(&self, offset: usize, size: usize) -> Result<Vec<String>, Error> {

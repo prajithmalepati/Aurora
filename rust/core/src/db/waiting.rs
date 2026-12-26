@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
-use super::queries::{ImportSong, chrono_now};
+use super::queries::{ImportSong, chrono_now, fitting_trim};
 use crate::csv_list::{self, Entry};
 use crate::m3u;
 
@@ -217,12 +217,11 @@ fn open_gap(conn: &Connection, playlist_id: i64, position: i64) -> rusqlite::Res
 /// Songs in the order of `song_ids` around the waiting rows, which stand where `places` (row, place in the whole list) says
 /// or where they stood.
 pub(super) fn put_in_order(
-    conn: &Connection,
+    tx: &Connection,
     playlist_id: i64,
     song_ids: &[i64],
     places: &[(i64, i64)],
 ) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
     let stood: Vec<(Option<i64>, i64)> = tx
         .prepare(
             "SELECT NULL, position, song_id FROM playlist_songs WHERE playlist_id = ?1 \
@@ -257,8 +256,7 @@ pub(super) fn put_in_order(
             break;
         }
     }
-    drop((set_song, set_row));
-    tx.commit()
+    Ok(())
 }
 
 /// Gives the row's place to the song. False when the row or the song is gone, or the playlist has the song already; the
@@ -272,6 +270,8 @@ fn place(tx: &Connection, row: i64, song: i64, now: &str) -> rusqlite::Result<bo
         .query_row([row, song], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
     let Some((playlist, position, start, end)) = place else { return Ok(false) };
+    let duration = tx.query_row("SELECT duration FROM songs WHERE id = ?1", [song], |r| r.get(0))?;
+    let (start, end) = fitting_trim((start, end), duration);
     let placed = tx
         .prepare_cached(
             "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \

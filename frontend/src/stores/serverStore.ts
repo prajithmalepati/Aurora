@@ -38,6 +38,7 @@ export interface Footprint {
   songs: number
   tags: number
   playlist_entries: number
+  plays: number
 }
 
 /** What one pass over a server did. */
@@ -157,18 +158,12 @@ function reloadLibrary(inPlace = false) {
   void useSmartPlaylistStore.getState().fetchSmartPlaylists()
 }
 
-/** Takes a removed server's songs out of the queue, the playing one last. */
+/** Takes a removed server's songs out of the queue. */
 function leaveQueue(id: number) {
-  const gone = (source: string) => {
-    const from = sourceOf(source)
+  usePlayerStore.getState().forget((song) => {
+    const from = sourceOf(song.source)
     return from.kind === "server" && from.id === id
-  }
-  const player = () => usePlayerStore.getState()
-  for (let i = player().queue.length - 1; i >= 0; i--) {
-    if (i !== player().queueIndex && gone(player().queue[i].source)) player().removeFromQueue(i, { quiet: true })
-  }
-  const { currentSong, queueIndex } = player()
-  if (currentSong && gone(currentSong.source)) player().removeFromQueue(queueIndex)
+  })
 }
 
 interface ServerState {

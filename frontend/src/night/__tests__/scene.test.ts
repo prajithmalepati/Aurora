@@ -65,7 +65,7 @@ function world(gpu = true) {
     picture: () => ({}) as HTMLCanvasElement,
     palette: () => PLACEHOLDER_PALETTE,
   }
-  const flush = () => new Promise((resolve) => setTimeout(resolve))
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
   /** run the browser for `seconds` at 60 Hz */
   const run = async (seconds: number, gap = 1000 / 60) => {
     for (let i = 0; i < (seconds * 1000) / gap; i++) {

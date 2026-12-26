@@ -1026,7 +1026,7 @@ async fn stream_range_tests() {
     assert_eq!(s, 404);
     assert_body("stream_404_no_file", &b, &load_golden("songs_stream_404_no_file"));
 
-    // ── T3: Multi-range → 416 (documented exception, HERMES_N39_BRIEF.md §T3) ──
+    // ── T3: Multi-range → 416 (an exception on purpose) ──
     // Starlette multipart is non-RFC-7233; no real audio client sends multi-range.
     // Rust returns 416 for multi-range instead of replicating the bug.
     let req = Request::builder()

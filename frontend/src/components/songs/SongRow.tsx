@@ -64,13 +64,12 @@ export const SongRow = memo(function SongRow({
     : {}
 
   const handlePlay = (e?: React.MouseEvent) => {
-    if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
       onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (!actions.play(song, index)) playSong(song)
+    if (isPlayable(song) && !actions.play(song, index)) playSong(song)
   }
 
   const canPlay = isPlayable(song)
@@ -102,8 +101,8 @@ export const SongRow = memo(function SongRow({
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}
         className={`song-row group has-more relative transition-opacity duration-100 ${
-          canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        }`}
+          canPlay || selectMode ? "cursor-pointer" : "cursor-not-allowed"
+        } ${canPlay ? "" : "opacity-40"}`}
         style={{
           ...sortableStyle,
         }}

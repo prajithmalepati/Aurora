@@ -6,6 +6,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { useSorted } from "@/lib/useSorted"
 import { api } from "@/lib/api"
+import { shuffled } from "@/lib/shuffled"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Pencil } from "lucide-react"
@@ -151,10 +152,15 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
 
   // after the menu changed songs, read the matches again
   const revision = useMenu((s) => s.revision)
+  const [openedAt] = useState(revision)
   useEffect(() => {
-    if (!revision) return
-    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
-  }, [revision, playlistId])
+    if (revision === openedAt) return
+    let cancelled = false
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => {
+      if (!cancelled) setSongs(res.data)
+    }, () => {})
+    return () => { cancelled = true }
+  }, [revision, openedAt, playlistId])
 
   const playable = buildSmartPlaylistQueue(songs)
   const from = useMemo(() => ({ kind: "smart", id: playlistId }) as const, [playlistId])
@@ -170,8 +176,8 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
 
   const handleShuffle = useCallback(() => {
     if (playable.length > 0) {
-      const shuffled = [...playable].sort(() => Math.random() - 0.5)
-      playSong(shuffled[0], shuffled, playlistId, undefined, from)
+      const mixed = shuffled(playable)
+      playSong(mixed[0], mixed, playlistId, undefined, from)
     }
   }, [playable, playSong, playlistId, from])
 
@@ -202,9 +208,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         onShuffle={!loading && !error && playable.length > 0 ? handleShuffle : undefined}
         actions={
           definition && !loading && !error && songs.length > 0 ? (
-            <button onClick={handleEditInMix} className="btn-sec">
+            <button onClick={handleEditInMix} title="Edit in Mix" className="btn-sec btn-sm">
               <Pencil className="h-4 w-4" strokeWidth={1.5} />
-              Edit in Mix
+              <span className="head-word">Edit in Mix</span>
             </button>
           ) : undefined
         }

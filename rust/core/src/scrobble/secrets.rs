@@ -23,7 +23,7 @@ pub struct Connection {
 }
 
 /// The sign-in for one of the user's music servers. No `Debug`, as above.
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 pub struct ServerSecret {
     /// The address this was entered for; it is never used for another.
     pub base_url: String,
@@ -38,7 +38,7 @@ pub struct ServerSecret {
     pub jellyfin: Option<JellyfinSignIn>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct JellyfinSignIn {
     /// By which the server is known at another address.
     pub server_id: String,
@@ -59,6 +59,9 @@ pub struct AddonKey {
 pub struct Secrets {
     #[serde(default)]
     pub connections: HashMap<String, Connection>,
+    /// Whose plays wait, by queue: one is kept for each ListenBrainz server while another is signed in to.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub waiting_for: HashMap<String, String>,
     /// By server id.
     #[serde(default)]
     pub servers: HashMap<String, ServerSecret>,

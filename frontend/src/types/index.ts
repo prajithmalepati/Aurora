@@ -39,6 +39,8 @@ export interface Song {
   album_artist?: string | null
   /** Something was typed for it in "Edit details". */
   edited?: boolean
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null
@@ -104,6 +106,8 @@ export interface PlaylistSong {
   featured_artists?: string[] | null
   start_time_ms?: number
   end_time_ms?: number
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   tags: string[]
   position: number
   bitrate?: number | null
@@ -164,15 +168,18 @@ export interface FilterResult {
 }
 export interface ScanResult {
   scanned: number
+  /** new, found again and read again */
   imported: number
+  /** songs the library did not have */
+  new_songs?: number
+  /** songs found again at another path */
+  moved?: number
   replaced: number
   skipped: number
   skipped_exact: number
   skipped_same_format: number
   skipped_lower_quality: number
   errors: { file: string; error: string }[]
-  songs: Song[]
-  replaced_songs: { id: number; replaced_path: string; title: string; artist: string }[]
   art_extracted: number
   playlists_created: number
 }

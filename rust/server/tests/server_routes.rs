@@ -285,7 +285,8 @@ async fn removing_says_what_goes_and_needs_confirmation() {
             "INSERT INTO tags (name, created_at) VALUES ('t', 'x');
              INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
              INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
-             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');",
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 100, 60000);",
         )
         .unwrap();
     let cache = f.dir.path().join("cache/server-covers/1");
@@ -294,7 +295,7 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     for uri in ["/api/servers/1", "/api/servers/1?confirm=false"] {
         let a = send(&f.app, request("DELETE", uri, "")).await;
         assert_eq!(a.status, StatusCode::CONFLICT);
-        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1}));
+        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1, "plays": 1}));
     }
     assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
     assert!(cache.exists());
@@ -313,6 +314,27 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     assert!(!stored.contains(PASSWORD));
     let again = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_server_whose_sign_in_cannot_be_erased_stays_as_it_was() {
+    let f = fixture().await;
+    let cache = f.dir.path().join("cache/server-covers/1");
+    std::fs::create_dir_all(&cache).unwrap();
+    // nothing can be written to the sign-ins, which can still be read
+    let in_the_way = f.dir.path().join("secrets.json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", a.text());
+    assert!(a.text().contains("was not removed") && !a.text().contains(PASSWORD), "{}", a.text());
+    assert_eq!(get(&f.app, "/api/servers").await.json()["data"][0]["sign_in_again"], false);
+    assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
+    assert!(cache.exists());
+
+    std::fs::remove_dir(in_the_way).unwrap();
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
 }
 
 #[tokio::test]

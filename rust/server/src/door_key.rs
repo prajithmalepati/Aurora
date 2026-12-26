@@ -75,7 +75,11 @@ impl DoorKey {
             return Some(StatusCode::FORBIDDEN);
         }
         let key = headers.get(name).and_then(|v| v.to_str().ok());
-        let opens = key.is_some_and(|k| self.lock().as_deref().is_some_and(|ours| crate::constant_time_eq(ours, k)));
-        (!opens).then_some(StatusCode::UNAUTHORIZED)
+        (!key.is_some_and(|k| self.opens(k))).then_some(StatusCode::UNAUTHORIZED)
+    }
+
+    /// Whether this is the key of the door as it is open now.
+    pub fn opens(&self, key: &str) -> bool {
+        self.lock().as_deref().is_some_and(|ours| crate::constant_time_eq(ours, key))
     }
 }

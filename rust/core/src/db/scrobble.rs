@@ -206,6 +206,11 @@ pub fn delete_provider(conn: &Connection, provider: &str) -> rusqlite::Result<us
     )
 }
 
+/// Drop the rows of one queue: what waits for the provider's other servers stays.
+pub fn delete_queue(conn: &Connection, queue: &str) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM scrobble_queue WHERE provider = ?1", [queue])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

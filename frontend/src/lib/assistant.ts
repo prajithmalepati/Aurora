@@ -5,7 +5,7 @@ import { api } from "@/lib/api"
 import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { errorMessage } from "@/lib/errorMessage"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { toast } from "@/lib/toast"
 import { playMix } from "@/mix/play"
@@ -32,6 +32,14 @@ export type Command = { id?: number } & (
 const player = () => usePlayerStore.getState()
 const NOTHING = "No playable files"
 
+/** As long as the server waits for an answer. */
+const WAIT = 5000
+/** Whether the one who asked is still there: looked at again after every wait, before anything changes. */
+type Still = () => boolean
+const inTime = (still: Still) => {
+  if (!still()) throw new Error("Too late")
+}
+
 /** `playMix` goes on loading long after the music starts: the answer is due at the start. */
 async function playIds(ids: number[]): Promise<void> {
   const before = player().queueSeq
@@ -45,7 +53,7 @@ async function playIds(ids: number[]): Promise<void> {
 }
 
 /** A playlist is opened as its page opens it, so that its fades and trims go with it. */
-async function playList(command: Extract<Command, { do: "play" }>): Promise<void> {
+async function playList(command: Extract<Command, { do: "play" }>, still: Still): Promise<void> {
   const id = command.playlist ?? command.smart
   if (id === undefined) {
     const ids = command.ids ?? []
@@ -57,25 +65,25 @@ async function playList(command: Extract<Command, { do: "play" }>): Promise<void
       : buildSmartPlaylistQueue((await api.get<ApiResponse<Song[]>>(`/smart-playlists/${id}/songs`)).data)
   const queue = command.shuffle ? shuffleArray(songs) : songs
   if (!queue.length) throw new Error(NOTHING)
+  inTime(still)
   player().playSong(queue[0], queue, id)
 }
 
-async function queueSongs(ids: number[], where: "next" | "end"): Promise<void> {
+async function queueSongs(ids: number[], where: "next" | "end", still: Still): Promise<void> {
   const songs = (await api.post<{ data: Song[] }>("/songs/by-ids", { ids })).data.filter(isPlayable)
   if (!songs.length) throw new Error(NOTHING)
+  inTime(still)
   if (where === "next") player().playNext(songs)
   else player().addToQueue(songs)
 }
 
 /** As the transport's buttons do. */
 function act(action: "pause" | "resume" | "next" | "previous"): void {
-  const { currentSong, isPlaying, seek } = player()
+  const { currentSong, isPlaying } = player()
   if (!currentSong) throw new Error("Nothing to play")
   if (action === "next") player().skip()
-  else if (action === "previous") {
-    requestSeek(0)
-    if (seek <= 3) player().previous()
-  } else if (isPlaying === (action === "pause")) player().togglePlay()
+  else if (action === "previous") goBack()
+  else if (isPlaying === (action === "pause")) player().togglePlay()
 }
 
 function control(command: Extract<Command, { do: "control" }>): void {
@@ -103,12 +111,12 @@ function sayChanged({ added, playlist, tagged }: Extract<Command, { do: "changed
   if (tagged) toast.message(`Your assistant tagged ${songs(tagged)}`)
 }
 
-export async function obey(command: Command): Promise<void> {
+export async function obey(command: Command, still: Still = () => true): Promise<void> {
   switch (command.do) {
     case "play":
-      return playList(command)
+      return playList(command, still)
     case "queue":
-      return queueSongs(command.ids, command.where)
+      return queueSongs(command.ids, command.where, still)
     case "control":
       return control(command)
     case "made":
@@ -177,10 +185,14 @@ async function listen(signal: AbortSignal): Promise<void> {
   let report: ReturnType<typeof reporter> | undefined
   // one command after another, in the order they came
   let before = Promise.resolve()
-  const answer = async (command: Command) => {
+  let ended = false
+  const answer = async (command: Command, came: number) => {
+    const still = () => !ended && !signal.aborted && Date.now() - came < WAIT
+    // what has no number is news of something already done
+    if (command.id && !still()) return
     let error: string | undefined
     try {
-      await obey(command)
+      await obey(command, still)
     } catch (e) {
       error = errorMessage(e) ?? "That did not work"
     }
@@ -194,9 +206,13 @@ async function listen(signal: AbortSignal): Promise<void> {
       if (message.window !== undefined) {
         window = message.window
         report = reporter(window)
-      } else before = before.then(() => answer(message))
+      } else {
+        const came = Date.now()
+        before = before.then(() => answer(message, came))
+      }
     })
   } finally {
+    ended = true
     report?.stop()
   }
 }

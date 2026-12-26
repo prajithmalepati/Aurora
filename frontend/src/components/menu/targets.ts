@@ -79,8 +79,9 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
   }
 }
 
-export function folderTarget(path: string): Target {
-  const params = new URLSearchParams({ path, recursive: "true", limit: ALL_SONGS })
+export function folderTarget(path: string, recursive = true): Target {
+  const params = new URLSearchParams({ path, limit: ALL_SONGS })
+  if (recursive) params.set("recursive", "true")
   const load = async () => (await api.get<{ data: Song[] }>(`/folders/songs?${params}`)).data
   return { kind: "folder", path, music: { ...lazy(load), from: { kind: "folder", path } } }
 }

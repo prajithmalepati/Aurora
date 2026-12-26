@@ -50,7 +50,7 @@ describe("footprint and remove", () => {
   it("asks without confirm, then removes with it", async () => {
     const { useServerStore } = await import("@/stores/serverStore")
     useServerStore.setState({ servers: [server] })
-    const data = { songs: 2, tags: 1, playlist_entries: 0 }
+    const data = { songs: 2, tags: 1, playlist_entries: 0, plays: 0 }
     fetching((url) => (url.endsWith("/servers/1") ? answer(409, { detail: "needs confirm", data }) : answer(200, { data })))
     expect(await useServerStore.getState().footprint(1)).toEqual(data)
     expect(useServerStore.getState().servers).toHaveLength(1)
@@ -76,6 +76,20 @@ describe("a second address", () => {
   })
 })
 
+describe("a removal that is refused", () => {
+  it("leaves the server and the queue, and gives the reason", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const queue = [{ id: 1, title: "1", artist: "A", duration: 60, file_path: null, source: "server:1" }] as never[]
+    useServerStore.setState({ servers: [server] })
+    usePlayerStore.setState({ queue, queueIndex: 0, currentSong: queue[0], isPlaying: false })
+    fetching(() => answer(500, { detail: "The sign-in could not be erased" }))
+    await expect(useServerStore.getState().remove(1)).rejects.toThrow("The sign-in could not be erased")
+    expect(useServerStore.getState().servers).toHaveLength(1)
+    expect(usePlayerStore.getState().queue).toHaveLength(1)
+  })
+})
+
 describe("what is said", () => {
   it("about a pass", async () => {
     const { passMessage } = await import("@/stores/serverStore")
@@ -94,13 +108,13 @@ describe("what is said", () => {
 
   it("about removing", async () => {
     const { removalText } = await import("@/stores/serverStore")
-    expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3 })).toBe(
+    expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3, plays: 5 })).toBe(
       "This takes 1,200 songs and 1 tag on them out of your library. Tags and plays come back when the same songs do. 3 places in playlists stay as gray rows until the songs are back. Nothing changes on the server.",
     )
-    expect(removalText({ songs: 1, tags: 2, playlist_entries: 1 })).toBe(
+    expect(removalText({ songs: 1, tags: 2, playlist_entries: 1, plays: 5 })).toBe(
       "This takes 1 song and 2 tags on them out of your library. Tags and plays come back when the same songs do. 1 place in playlists stays as a gray row until the song is back. Nothing changes on the server.",
     )
-    expect(removalText({ songs: 0, tags: 0, playlist_entries: 0 })).toBe(
+    expect(removalText({ songs: 0, tags: 0, playlist_entries: 0, plays: 5 })).toBe(
       "It has no songs in your library. Nothing changes on the server.",
     )
   })
@@ -275,10 +289,11 @@ describe("removing the server a queue comes from", () => {
     const song = (id: number, source: string) => ({ id, title: `${id}`, artist: "A", duration: 60, file_path: source === "local" ? "/a.mp3" : null, source }) as never
     const queue = [song(1, "server:1"), song(2, "local"), song(3, "server:1"), song(4, "server:1")]
     useServerStore.setState({ servers: [server] })
-    usePlayerStore.setState({ queue, queueIndex: 2, currentSong: queue[2], isPlaying: false, isShuffled: false, originalQueue: [] })
+    usePlayerStore.setState({ queue, queueIndex: 2, queueHistory: [queue[0]], currentSong: queue[2], isPlaying: false, isShuffled: false, originalQueue: [] })
     fetching(() => answer(200, { data: [] }))
     await useServerStore.getState().remove(1)
     expect(usePlayerStore.getState()).toMatchObject({ queue: [{ id: 2 }], currentSong: { id: 2 }, isPlaying: false })
+    expect(usePlayerStore.getState().queueHistory).toEqual([])
     expect(undo).not.toHaveBeenCalled()
   })
 })

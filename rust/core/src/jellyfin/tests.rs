@@ -138,7 +138,7 @@ async fn songs_come_in_pages_with_all_they_say() {
         .respond_with(json(json!({"Items": [item("s1")], "TotalRecordCount": 401, "StartIndex": 400})))
         .mount(&server)
         .await;
-    let songs = client(&server).search_songs(400, 500).await.unwrap();
+    let songs = client(&server).search_songs(400, 500).await.unwrap().songs;
     let want = RemoteSong {
         id: "s1".into(),
         title: "Paper Boats".into(),

@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
 
   type Effect = { deps?: unknown[]; cleanup?: void | (() => void) }
   const hooks = { refs: [] as { current: unknown }[], effects: [] as Effect[], ref: 0, effect: 0 }
-  return { hooks, storage, engines: [] as unknown[], post: vi.fn(), dead: new Set<string>(), slow: new Set<string>() }
+  return { hooks, storage, engines: [] as unknown[], get: vi.fn(), post: vi.fn(), dead: new Set<string>(), slow: new Set<string>() }
 })
 
 vi.mock("react", () => ({
@@ -41,7 +41,7 @@ vi.mock("zustand", async () => {
 })
 
 vi.mock("@/lib/api", () => ({
-  api: { get: vi.fn(), post: h.post },
+  api: { get: h.get, post: h.post },
   getAuroraToken: () => undefined,
   getBaseUrl: () => "http://sidecar",
   withToken: (url: string) => url,
@@ -167,10 +167,11 @@ async function setup(settings: object = {}) {
     crossfadeEnabled: false, crossfadeDuration: 5, crossfadeCurve: "linear",
     continuePlayback: false, respectTrims: true, replaygainMode: "off", ...settings,
   })
+  const { registerSeek } = await import("@/lib/seekBridge")
   const render = () => {
     h.hooks.ref = 0
     h.hooks.effect = 0
-    runAudioPlayerHook()
+    registerSeek(runAudioPlayerHook().seekTo)
   }
   render()
   usePlayerStore.subscribe(() => queueMicrotask(render))
@@ -204,6 +205,7 @@ beforeEach(() => {
   h.hooks.refs.length = 0
   h.hooks.effects.length = 0
   h.engines.length = 0
+  h.get.mockReset()
   h.post.mockReset().mockResolvedValue({})
   h.dead.clear()
   h.slow.clear()
@@ -942,5 +944,282 @@ describe("the song brought back when Aurora starts", () => {
     await t.run(2)
     expect(t.player().currentSong?.id).toBe(1)
     expect(t.sounding()[0].position()).toBeLessThan(3)
+  })
+})
+
+describe("Keep playing", () => {
+  const cut = { end_time_ms: 40_000 }
+  /** A library of the songs 1 to `size`; its list is answered after `wait` seconds. */
+  const library = (size: number, { wait = 0, cannotPlay = [] as number[] } = {}) => {
+    h.get.mockImplementation(async () => {
+      if (wait) await new Promise((r) => setTimeout(r, wait * 1000))
+      return { data: Array.from({ length: size }, (_, i) => i + 1) }
+    })
+    h.post.mockImplementation(async (path: string, body: { ids: number[] }) =>
+      path === "/songs/by-ids" ? { data: body.ids.map((id) => song({ id, missing: cannotPlay.includes(id) })) } : {})
+  }
+  const ids = (songs: { id: number }[]) => songs.map((s) => s.id)
+
+  for (const [name, extra, end] of [["to its end", {}, DURATION], ["to its cut", cut, 40]] as const) {
+    describe(`after a last song that played ${name}`, () => {
+      it("goes on with all others of a small library, each once", async () => {
+        library(5)
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 2)
+        expect(t.player().queueIndex).toBe(1)
+        expect(t.player().isPlaying).toBe(true)
+        expect(ids(t.player().queue).sort()).toEqual([1, 2, 3, 4, 5])
+        expect(t.sounding()).toHaveLength(1)
+        expect(t.sounding()[0].position()).toBeLessThan(3)
+        expect(t.listens()).toHaveLength(1)
+      })
+
+      it("takes ten from anywhere in a large one", async () => {
+        library(3000)
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 2)
+        const added = ids(t.player().queue).slice(1)
+        expect(new Set(added).size).toBe(10)
+        expect(added).not.toContain(1)
+        expect(Math.max(...added) - Math.min(...added)).toBeGreaterThan(100)
+      })
+
+      it("looks further when those it came upon cannot play", async () => {
+        library(900, { cannotPlay: Array.from({ length: 898 }, (_, i) => i + 2) })
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 2)
+        expect(ids(t.player().queue)).toEqual([1, 900])
+        expect(t.player().currentSong?.id).toBe(900)
+      })
+
+      it("stops when none is left, and Play starts the song again", async () => {
+        library(1)
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 2)
+        expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0 })
+        expect(t.sounding()).toHaveLength(0)
+        t.player().togglePlay()
+        await t.run(5)
+        expect(t.sounding()[0].position()).toBeLessThan(6)
+        await t.run(end)
+        expect(t.player().isPlaying).toBe(false)
+        expect(t.listens()).toHaveLength(2)
+      })
+
+      it("stops when the library cannot be read", async () => {
+        h.get.mockRejectedValue(new Error("down"))
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 2)
+        expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0 })
+      })
+
+      it("stays paused when Pause is pressed while it looks, with the songs behind it", async () => {
+        library(5, { wait: 3 })
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 1)
+        expect(t.sounding()).toHaveLength(0)
+        t.player().togglePlay()
+        await t.run(5)
+        expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0 })
+        expect(t.player().queue).toHaveLength(5)
+        expect(t.sounding()).toHaveLength(0)
+        t.player().togglePlay()
+        await t.run(end + 2)
+        expect(t.player()).toMatchObject({ isPlaying: true, queueIndex: 1 })
+      })
+
+      it("leaves a song chosen meanwhile alone", async () => {
+        library(5, { wait: 3 })
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 1)
+        t.player().playSong(song({ id: 77 }), [song({ id: 77 })])
+        await t.run(5)
+        expect(ids(t.player().queue)).toEqual([77])
+        expect(t.player().isPlaying).toBe(true)
+      })
+
+      it("goes on with what was added meanwhile, and not with others", async () => {
+        library(5, { wait: 3 })
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        await t.run(end + 1)
+        t.player().addToQueue(song({ id: 77 }))
+        await t.run(5)
+        expect(ids(t.player().queue)).toEqual([1, 77])
+        expect(t.player().currentSong?.id).toBe(77)
+      })
+
+      it("keeps the songs when shuffle is switched off during them", async () => {
+        library(5)
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        t.player().toggleShuffle()
+        await t.run(end + 2)
+        const now = t.player().currentSong?.id
+        expect(now).not.toBe(1)
+        t.player().toggleShuffle()
+        expect(t.player().queue).toHaveLength(5)
+        expect(t.player().queue[t.player().queueIndex].id).toBe(now)
+      })
+
+      it("stops there when the sleep timer waits for the end of the song", async () => {
+        library(5)
+        const t = await setup({ continuePlayback: true })
+        t.player().playSong(song(extra), [song(extra)])
+        t.player().setSleepTimer({ mode: "end-of-track" })
+        await t.run(end + 2)
+        expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0 })
+        expect(t.sounding()).toHaveLength(0)
+        expect(h.get).not.toHaveBeenCalled()
+      })
+    })
+  }
+})
+
+describe("a trim tried before it is saved", () => {
+  const saved = { start_time_ms: 5000, end_time_ms: 30_000 }
+  const list = () => [song(), song({ id: 2, ...saved }), song({ id: 3 })]
+  const trial = async (settings: object = {}) => {
+    const t = await setup({ continuePlayback: true, ...settings })
+    const trim = await import("@/lib/trimPreview")
+    return { ...t, ...trim, place: () => t.sounding()[0]?.position() }
+  }
+
+  for (const respectTrims of [true, false]) {
+    describe(`with "Use your cuts" ${respectTrims ? "on" : "off"}`, () => {
+      it("plays another song between the handles, and then the queue goes on where it was", async () => {
+        const t = await trial({ respectTrims })
+        t.player().playSong(song(), list(), 9)
+        t.usePlayerStore.setState({ repeatMode: "all" })
+        await t.run(20)
+        const before = t.player()
+        t.previewTrim(song({ id: 2, ...saved }), 12_000, 50_000)
+        await t.run(1)
+        expect(t.sounding()).toHaveLength(1)
+        expect(t.place()).toBeGreaterThan(12.5)
+        expect(t.place()).toBeLessThan(13.5)
+        await t.run(36)
+        expect(t.place()).toBeGreaterThan(48)
+        await t.run(3)
+        expect(t.sounding()).toHaveLength(0)
+        expect(h.get).not.toHaveBeenCalled()
+        t.endPreview()
+        await t.run(1)
+        expect(t.player()).toMatchObject({ queuePlaylistId: 9, queueIndex: 0, repeatMode: "all", isPlaying: true })
+        expect(t.player().queue).toEqual(before.queue)
+        expect(t.player().currentSong?.id).toBe(1)
+        expect(t.sounding()).toHaveLength(1)
+        expect(t.place()).toBeGreaterThan(before.seek + 0.5)
+        expect(t.place()).toBeLessThan(before.seek + 1.5)
+      })
+
+      it("plays the paused song itself from the handle, and puts it back paused at its place", async () => {
+        const t = await trial({ respectTrims })
+        t.player().playSong(song({ id: 2, ...saved }), list())
+        await t.run(10)
+        t.player().togglePlay()
+        await t.run(1)
+        const { seek, queue } = t.player()
+        for (const from of [40, 45]) {
+          t.previewTrim(song({ id: 2, ...saved }), from * 1000, 50_000)
+          await t.run(1)
+          expect(t.place()).toBeGreaterThan(from + 0.5)
+          expect(t.place()).toBeLessThan(from + 1.5)
+          t.player().togglePlay()
+          await t.run(1)
+        }
+        t.endPreview()
+        await t.run(1)
+        expect(t.sounding()).toHaveLength(0)
+        expect(t.player()).toMatchObject({ queue, seek, queueIndex: 1, isPlaying: false })
+        expect(t.player().currentSong).toMatchObject(saved)
+        t.player().togglePlay()
+        await t.run(1)
+        expect(t.place()).toBeGreaterThan(seek + 0.5)
+        expect(t.place()).toBeLessThan(seek + 1.5)
+      })
+    })
+  }
+
+  it("leaves a sleep timer that waits for the end of the song to the music", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    t.player().setSleepTimer({ mode: "end-of-track" })
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 15_000)
+    await t.run(5)
+    expect(t.player()).toMatchObject({ isPlaying: false, sleepTimer: { mode: "end-of-track" } })
+    t.endPreview()
+    await t.run(DURATION)
+    expect(t.player()).toMatchObject({ isPlaying: false, queueIndex: 0, sleepTimer: null })
+  })
+
+  it("brings the music back paused when the headphones went meanwhile", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    ;(await import("@/lib/soundDevice")).pauseWithoutDevice()
+    t.endPreview()
+    await t.run(2)
+    expect(t.player().currentSong?.id).toBe(1)
+    expect(t.player().isPlaying).toBe(false)
+    expect(t.sounding()).toHaveLength(0)
+  })
+
+  it("is heard from the handle on, without a fade", async () => {
+    const t = await trial({ crossfadeEnabled: true })
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(1)
+    expect(t.sounding()).toHaveLength(1)
+    expect((t.sounding()[0] as Engine).fades).toBe(0)
+  })
+
+  it("leaves the saved queue alone meanwhile", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    const ids = () => JSON.parse(h.storage.get("aurora-queue-v1")!).queueIds
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(12)
+    t.player().togglePlay()
+    expect(ids()).toEqual([1, 2, 3])
+    t.endPreview()
+    await t.run(12)
+    expect(ids()).toEqual([1, 2, 3])
+  })
+
+  it("leaves a queue that came meanwhile alone", async () => {
+    const t = await trial()
+    t.player().playSong(song(), list())
+    await t.run(20)
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    t.player().playSong(song({ id: 3 }), [song({ id: 3 })])
+    await t.run(1)
+    t.endPreview()
+    await t.run(1)
+    expect(t.player().queue.map((s) => s.id)).toEqual([3])
+    expect(t.player().currentSong?.id).toBe(3)
+  })
+
+  it("leaves nothing behind where nothing was chosen", async () => {
+    const t = await trial()
+    t.previewTrim(song({ id: 2 }), 12_000, 50_000)
+    await t.run(2)
+    t.endPreview()
+    await t.run(1)
+    expect(t.player()).toMatchObject({ currentSong: null, queue: [], isPlaying: false })
+    expect(t.sounding()).toHaveLength(0)
   })
 })

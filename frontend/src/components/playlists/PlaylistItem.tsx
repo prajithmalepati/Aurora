@@ -55,10 +55,6 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.name}
         </span>
         <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${lit ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
-          {/* the colour the user gave this playlist */}
-          {playlist.color && (
-            <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />
-          )}
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
           <KeptMark of={{ playlist: playlist.id }} />
         </span>

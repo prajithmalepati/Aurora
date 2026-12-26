@@ -9,6 +9,7 @@ import { displayArtist } from "@/lib/displayArtist"
 import { groupByDay, heardLittle, playTime, withNewest } from "@/lib/historyGroups"
 import { onPlaysChanged } from "@/lib/playsChanged"
 import { useSlow } from "@/lib/useSlow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -226,7 +227,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
       {...menu}
       onKeyDown={(e) => {
         menu.onKeyDown(e)
-        if (e.target === e.currentTarget && e.key === "Enter") onPlay(entry)
+        onPressKeys(e, () => onPlay(entry))
       }}
     >
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />

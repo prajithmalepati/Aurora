@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react"
+import { useState, type KeyboardEvent, type ReactNode } from "react"
 import { Select } from "@base-ui/react/select"
 import { ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -19,6 +19,8 @@ interface DropdownProps<V extends string> {
   id?: string
   /** What stands in the closed control when the value is not among the options. */
   shown?: string
+  /** What stands in it instead of the chosen option and the arrow; `label` is its tooltip then too. */
+  face?: ReactNode
   /** The look of the closed control. */
   className?: string
   align?: "start" | "end"
@@ -32,7 +34,7 @@ function leaveLetters(e: KeyboardEvent<HTMLElement> & { preventBaseUIHandler: ()
 
 /** The app's one dropdown: a button with the chosen option, and a list over everything else. */
 export function Dropdown<V extends string>({
-  options, value, onChange, label, id, shown, className, align = "start", autoFocus,
+  options, value, onChange, label, id, shown, face, className, align = "start", autoFocus,
 }: DropdownProps<V>) {
   const [open, setOpen] = useState(false)
   const chosen = options.find((o) => o.value === value)
@@ -51,12 +53,17 @@ export function Dropdown<V extends string>({
       <Select.Trigger
         id={id}
         aria-label={label}
+        title={face ? label : undefined}
         autoFocus={autoFocus}
         onKeyDown={leaveLetters}
         className={cn("inline-flex cursor-pointer items-center gap-1.5 text-left", className)}
       >
-        <span className="min-w-0 flex-1 truncate">{chosen?.label ?? shown ?? value}</span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        {face ?? (
+          <>
+            <span className="min-w-0 flex-1 truncate">{chosen?.label ?? shown ?? value}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          </>
+        )}
       </Select.Trigger>
       {/* not kept while closed: the album page leaves Escape to any list it finds */}
       {open && (

@@ -11,7 +11,7 @@ export default defineConfig({
     // without it the 15 MB of ONNX Runtime's WebAssembly are built into the window; they come with the model's files
     conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
 })

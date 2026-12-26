@@ -148,11 +148,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
   const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
 
-  // The tile without a picture: flat, with a little of the colour the user gave the playlist
-  const heroTileColor = activePlaylist?.color
-    ? `color-mix(in oklab, ${activePlaylist.color} 30%, var(--panel))`
-    : "var(--panel)"
-
   const totalDuration = useMemo(() => {
     if (!activePlaylist) return 0
     return activePlaylist.songs.reduce((sum, s) => sum + (s.duration ?? 0), 0)
@@ -326,7 +321,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     heroArtGrid
   ) : (
     // Paints its own ground: the tile behind it has none when an image was expected
-    <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
+    <div className="w-full h-full flex items-center justify-center" style={{ background: "var(--panel)" }}>
       {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
     </div>
   )
@@ -336,8 +331,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       <ViewHeader
         lead={
           <div
-            className="relative h-[96px] w-[96px] flex-shrink-0 overflow-hidden rounded-[16px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-3xl"
-            style={{ background: heroImage || showArtGrid ? undefined : heroTileColor }}
+            className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-2xl"
+            style={{ background: heroImage || showArtGrid ? undefined : "var(--panel)" }}
           >
             <CoverImage
               src={heroImage}
@@ -544,7 +539,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             open={true}
             onClose={() => setOpenTrimId(null)}
             onSaved={(startMs, endMs) =>
-              usePlaylistStore.getState().updateSongTiming(trimSong.id, startMs, endMs)
+              usePlaylistStore.getState().updateSongTiming(playlistId, trimSong.id, startMs, endMs)
             }
           />
         )
@@ -560,7 +555,7 @@ function FadeChip({ playlist, onPress }: { playlist: PlaylistDetailType; onPress
   const curve = useSettingsStore((s) => s.crossfadeCurve)
   const words = fadeWords(playlist, { enabled, duration, curve })
   return (
-    <button type="button" className="btn-quiet btn-sm" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
+    <button type="button" className="btn-quiet btn-sm head-spare" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
       {words}
     </button>
   )

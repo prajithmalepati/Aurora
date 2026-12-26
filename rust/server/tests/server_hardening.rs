@@ -154,6 +154,7 @@ async fn register_addon(state: &AppState, id: &str, base_url: &str) {
 #[tokio::test]
 async fn resolve_returns_sidecar_url_for_remote_streams() {
     let (app, state) = app_with(Some("tok"));
+    register_addon(&state, "x", "https://addon.example").await;
     insert_remote_song(&state, 7, "https://cdn.example/a.mp3").await;
     let req = Request::builder()
         .uri("/api/songs/7/resolve")

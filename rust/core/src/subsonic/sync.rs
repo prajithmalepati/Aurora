@@ -3,6 +3,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use super::client::Page;
 use super::{Error, RemoteSong};
 use crate::music::Music;
 
@@ -111,19 +112,22 @@ impl<'a> Pager<'a> {
 
     async fn search_page(&mut self, offset: usize) -> Result<Vec<RemoteSong>, Error> {
         self.spend()?;
-        let page = match self.client.search_songs(offset, SONG_PAGE).await {
+        let Page { songs, listed } = match self.client.search_songs(offset, SONG_PAGE).await {
             Ok(page) => page,
             // Some servers refuse an empty query.
-            Err(Error::Server(_) | Error::NotFound) if offset == 0 => Vec::new(),
+            Err(Error::Server(_) | Error::NotFound) if offset == 0 => Page { songs: Vec::new(), listed: 0 },
             Err(e) => return Err(e),
         };
-        let len = page.len();
-        let fresh = self.unseen(page);
+        let next = State::Search { offset: offset + listed };
+        let no_songs = songs.is_empty();
+        let fresh = self.unseen(songs);
         // Nothing at all, or the same page again (the offset is ignored).
         self.state = match () {
-            _ if len == 0 && offset > 0 => State::Done,
+            _ if listed == 0 && offset > 0 => State::Done,
+            // only videos or folders
+            _ if no_songs && offset > 0 => next,
             _ if fresh.is_empty() => albums(),
-            _ => State::Search { offset: offset + len },
+            _ => next,
         };
         Ok(fresh)
     }

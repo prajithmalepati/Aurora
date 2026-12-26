@@ -94,12 +94,15 @@ pub(crate) async fn recorded(
         r = pass => r,
         () = cancel => Err(Failure::Cancelled),
     };
-    let why = result.as_ref().err().map(Failure::to_string);
     let recorded = {
         let conn = db.lock().await;
         // also after a pass that broke off: what came in stays
         aurora_core::db::waiting::settle_after_change(&conn);
-        servers::finish_sync(&conn, server_id, why.as_deref())
+        match &result {
+            Ok(out) if !out.complete => servers::finish_incomplete(&conn, server_id),
+            Ok(_) => servers::finish_sync(&conn, server_id, None),
+            Err(why) => servers::finish_sync(&conn, server_id, Some(&why.to_string())),
+        }
     };
     match recorded {
         Ok(()) => result,

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
 use crate::recording;
-use crate::subsonic::client::{int, text};
+use crate::subsonic::client::{Page, int, text};
 use crate::subsonic::wire::{Limits, Wire, is_audio, part, picture_type};
 use crate::subsonic::{Error, RemoteSong};
 
@@ -292,8 +292,9 @@ impl Client {
         Ok(items.clone())
     }
 
-    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Vec<RemoteSong>, Error> {
-        self.page("Audio", offset, size).await?.iter().map(song).collect()
+    pub async fn search_songs(&self, offset: usize, size: usize) -> Result<Page, Error> {
+        let items = self.page("Audio", offset, size).await?;
+        Ok(Page { songs: items.iter().map(song).collect::<Result<_, _>>()?, listed: items.len() })
     }
 
     pub async fn album_ids(&self, offset: usize, size: usize) -> Result<Vec<String>, Error> {

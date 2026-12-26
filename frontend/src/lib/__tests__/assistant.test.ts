@@ -75,6 +75,11 @@ describe("an assistant's commands", () => {
     expect(player().currentSong?.id).toBe(2)
     await run({ do: "control", action: "previous" })
     expect(player().currentSong?.id).toBe(1)
+    player().playSong({ ...songs[1], start_time_ms: 60_000 }, songs)
+    player().setSeek(80)
+    await run({ do: "control", action: "previous" })
+    expect(seek).toHaveBeenLastCalledWith(60)
+    expect(player().currentSong?.id).toBe(2)
   })
 
   it("says so when there is nothing to play", async () => {
@@ -135,5 +140,85 @@ describe("what the window tells the server", () => {
     expect(sent.at(-1)?.path).toBe("/assistant/off")
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+})
+
+describe("a command that comes too late", () => {
+  let line: ReadableStreamDefaultController<Uint8Array>
+  let close: () => void
+  const say = (message: object) => line.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`))
+  const replies = () => vi.mocked(api.post).mock.calls.filter(([path]) => path === "/assistant/reply").map(([, body]) => (body as { id: number }).id)
+  /** A playlist whose songs come when the returned function is called. */
+  const slowPlaylist = () => {
+    let come = () => {}
+    vi.spyOn(api, "get").mockReturnValue(new Promise((done) => (come = () => done({ data: { id: 7, songs } }))))
+    return () => come()
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    const stream = new ReadableStream<Uint8Array>({ start: (c) => void (line = c) })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(stream)).mockReturnValue(new Promise(() => {})))
+    close = openDoor()
+    say({ window: 4 })
+    await vi.advanceTimersByTimeAsync(200)
+  })
+  afterEach(() => {
+    close()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("is not carried out after the server has given up on it", async () => {
+    const come = slowPlaylist()
+    say({ id: 1, do: "play", playlist: 7, shuffle: false })
+    say({ id: 2, do: "control", volume: 10 })
+    await vi.advanceTimersByTimeAsync(5100)
+    say({ id: 3, do: "control", volume: 30 })
+    come()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(player().currentSong).toBeNull()
+    expect(player().volume).toBe(0.3)
+    expect(replies()).toEqual([1, 3])
+  })
+
+  it("is carried out while the server still waits", async () => {
+    const come = slowPlaylist()
+    say({ id: 1, do: "play", playlist: 7, shuffle: false })
+    say({ id: 2, do: "control", volume: 10 })
+    await vi.advanceTimersByTimeAsync(3000)
+    come()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(player().currentSong?.id).toBe(1)
+    expect(player().volume).toBe(0.1)
+    expect(replies()).toEqual([1, 2])
+  })
+
+  it.each([
+    ["switched off", () => close()],
+    ["ended by the server", () => line.close()],
+  ])("is not carried out once the door is %s", async (_how, end) => {
+    const come = slowPlaylist()
+    say({ id: 1, do: "play", playlist: 7, shuffle: false })
+    say({ id: 2, do: "control", volume: 10 })
+    await vi.advanceTimersByTimeAsync(100)
+    end()
+    await vi.advanceTimersByTimeAsync(0)
+    come()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(player().currentSong).toBeNull()
+    expect(player().volume).toBe(0.7)
+  })
+
+  it("still says what was already done in the library", async () => {
+    const said = vi.spyOn(toast, "message").mockReturnValue(1)
+    usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
+    const come = slowPlaylist()
+    say({ id: 1, do: "play", playlist: 7, shuffle: false })
+    say({ do: "changed", tagged: 1 })
+    await vi.advanceTimersByTimeAsync(5100)
+    come()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(said).toHaveBeenCalledWith("Your assistant tagged 1 song")
   })
 })

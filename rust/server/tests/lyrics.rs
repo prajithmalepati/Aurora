@@ -446,3 +446,83 @@ async fn words_in_latin_letters_come_with_nothing_more() {
     assert_eq!(body["data"]["latin"], Value::Null);
     assert_eq!(body["data"]["latin_plain"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_answer_from_lrclib_without_end_is_not_read_to_the_end() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    let long = format!("{}{}", serde_json::json!({ "syncedLyrics": TIMED }), " ".repeat(5 * 1024 * 1024));
+    Mock::given(path("/api/get")).respond_with(ResponseTemplate::new(200).set_body_string(long)).mount(&server).await;
+    let f = fixture();
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["failed"], true);
+    assert_eq!(v["data"]["synced"], Value::Null);
+}
+
+/// Put a file beside the song that is older than anything Aurora has kept.
+fn copy_in(f: &Fixture, words: &str) {
+    let lrc = f.dir.path().join("song.lrc");
+    std::fs::write(&lrc, words).unwrap();
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+    std::fs::File::options().write(true).open(&lrc).unwrap().set_modified(then).unwrap();
+}
+
+#[tokio::test]
+async fn an_old_file_copied_in_stands_above_words_from_the_internet() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "syncedLyrics": TIMED })).await;
+    let f = fixture();
+    assert_eq!(get(&f.app, ONLINE).await.1["data"]["source"], "lrclib");
+    copy_in(&f, "[00:01.00]my own");
+    for uri in [ONLINE, URI] {
+        let (_, v) = get(&f.app, uri).await;
+        assert_eq!(v["data"]["source"], "lrc_file", "{uri}");
+        assert_eq!(v["data"]["synced"][0]["line"], "my own");
+    }
+    assert_eq!(asked(&server).await, ["/api/get"]);
+}
+
+#[tokio::test]
+async fn an_old_file_without_times_is_seen_where_nothing_was_found() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    let f = fixture();
+    assert_eq!(get(&f.app, ONLINE).await.1["data"]["source"], Value::Null);
+    copy_in(&f, "my own words");
+    for _ in 0..3 {
+        assert_eq!(get(&f.app, ONLINE).await.1["data"]["plain"], "my own words");
+    }
+    // asked once more for words with times, then not again
+    assert_eq!(asked(&server).await.len(), 4);
+}
+
+#[tokio::test]
+async fn an_old_file_that_takes_the_place_of_another_is_seen() {
+    let f = fixture();
+    copy_in(&f, "[00:01.00]first");
+    assert_eq!(get(&f.app, URI).await.1["data"]["synced"][0]["line"], "first");
+    copy_in(&f, "[00:01.00]second");
+    assert_eq!(get(&f.app, URI).await.1["data"]["synced"][0]["line"], "second");
+}
+
+#[tokio::test]
+async fn words_aurora_did_not_take_by_itself_are_never_replaced() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    answers(&server, "/api/get", serde_json::json!({ "syncedLyrics": TIMED })).await;
+    let f = fixture();
+    // a kind this version does not know, older than every file
+    f.state
+        .conn
+        .lock()
+        .await
+        .execute("INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'typed', 'as I hear it', 1)", [])
+        .unwrap();
+    std::fs::write(f.dir.path().join("song.lrc"), "[00:01.00]from a file").unwrap();
+    for uri in [URI, ONLINE, URI] {
+        let (_, v) = get(&f.app, uri).await;
+        assert_eq!(v["data"]["plain"], "as I hear it", "{uri}");
+    }
+    assert!(asked(&server).await.is_empty());
+}

@@ -1,5 +1,5 @@
 // Browser harness for playback checks. It starts nothing itself: it expects a
-// sidecar on AURORA_E2E_API and the dev frontend on AURORA_E2E_APP (see README).
+// sidecar on AURORA_E2E_API and the dev frontend on AURORA_E2E_APP (see docs/development.md).
 import { chromium } from "playwright"
 
 export const API = process.env.AURORA_E2E_API ?? "http://127.0.0.1:8011"
@@ -23,6 +23,16 @@ async function api(method, path, body) {
   })
   if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${await res.text()}`)
   return res.json()
+}
+
+/** Notes the servers that are there, and gives back what removes only those added since. */
+export async function keepServers() {
+  const before = new Set((await api("GET", "/servers")).data.map((s) => s.id))
+  return async () => {
+    for (const s of (await api("GET", "/servers")).data) {
+      if (!before.has(s.id)) await api("DELETE", `/servers/${s.id}?confirm=true`)
+    }
+  }
 }
 
 /** Scan AUDIO_DIR into the sidecar's library (idempotent). */

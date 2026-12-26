@@ -102,6 +102,7 @@ async function postUploadRequest<T>(path: string, formData: FormData): Promise<T
     const err = await res.json().catch(() => ({ detail: "Unknown error" }))
     throw new ApiError(err.detail || res.statusText, res.status)
   }
+  if (changesLibrary("POST", path)) libraryChanged()
   return res.json()
 }
 

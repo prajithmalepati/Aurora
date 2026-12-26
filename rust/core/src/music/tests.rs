@@ -38,7 +38,7 @@ async fn asked(server: &MockServer) -> (usize, usize) {
 }
 
 async fn who(music: &Music) -> Result<String, Error> {
-    Ok(music.search_songs(0, 1).await?.remove(0).id)
+    Ok(music.search_songs(0, 1).await?.songs.remove(0).id)
 }
 
 /// Nobody answers here in time.

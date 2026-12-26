@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react"
 import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
+import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong, shuffleArray } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -11,12 +11,14 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
+import { queueIds } from "@/lib/queueIds"
 import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
 import { isHere } from "@/stores/keptStore"
 import { useServerStore } from "@/stores/serverStore"
+import { firstSongs } from "@/mix/play"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
@@ -147,19 +149,13 @@ async function reportServerFailure(songId: string, song: Song, failure: EngineFa
   else void reportFailure(songId, song, failure, context)
 }
 
-/** Fetch random songs from the library for queue-end continuation.
- *  Excludes songs already in the queue to avoid duplicates. */
-async function fetchContinuationSongs(excludeIds: number[]): Promise<Song[]> {
+/** Up to ten songs from anywhere in the library that are not in the queue; none when there are no others. */
+async function fetchContinuationSongs(queue: Song[]): Promise<Song[]> {
   try {
-    // Fetch total count first to compute a random offset
-    const countRes = await api.get<{ meta: { total: number } }>("/songs?limit=1")
-    const total = countRes.meta?.total ?? 0
-    if (total <= 20) return []
-    const maxOffset = Math.max(0, total - 20)
-    const offset = Math.floor(Math.random() * maxOffset)
-    const res = await api.get<{ data: Song[] }>(`/songs?limit=20&offset=${offset}`)
-    const songs = (res.data ?? []).filter(s => isPlayable(s) && !excludeIds.includes(s.id))
-    return songs.slice(0, 10)
+    const queued = queueIds(queue)
+    const { data } = await api.get<{ data: number[] }>("/songs?ids_only=true")
+    const found = await firstSongs(shuffleArray(data.filter((id) => !queued.has(id))), 0)
+    return found?.songs.slice(0, 10) ?? []
   } catch {
     return []
   }
@@ -262,7 +258,8 @@ export function useAudioPlayer() {
       }
     }
     return {
-      enabled: settings.crossfadeEnabled,
+      // a trim is tried to hear its first second
+      enabled: settings.crossfadeEnabled && !isPreviewing(usePlayerStore.getState()),
       duration: settings.crossfadeDuration,
       curve: settings.crossfadeCurve,
     }
@@ -281,8 +278,7 @@ export function useAudioPlayer() {
       return
     }
     const song = usePlayerStore.getState().currentSong
-    const { respectTrims } = useSettingsStore.getState()
-    if (respectTrims && song?.start_time_ms && song.start_time_ms > 0) {
+    if (cutsAreUsed() && song?.start_time_ms && song.start_time_ms > 0) {
       engine.seek(song.start_time_ms / 1000)
     }
   }
@@ -296,7 +292,7 @@ export function useAudioPlayer() {
       usePlayerStore.setState({ broughtBack: null })
       return
     }
-    const trims = useSettingsStore.getState().respectTrims
+    const trims = cutsAreUsed()
     const start = (trims && song.start_time_ms ? song.start_time_ms : 0) / 1000
     const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : song.duration || Infinity
     const at = seek > start && seek < end - 1 ? seek : start
@@ -323,6 +319,31 @@ export function useAudioPlayer() {
     xfadeIntervalRef.current = null
     const player = usePlayerStore.getState()
     if (player.isCrossfading) player.setCrossfading(false)
+  }
+
+  /** With "Keep playing", songs of the library follow the last one of the queue. */
+  function keepsPlaying(): boolean {
+    const player = usePlayerStore.getState()
+    if (player.queueIndex < player.queue.length - 1 || player.repeatMode === "all" || isPreviewing(player)) return false
+    return useSettingsStore.getState().continuePlayback
+  }
+
+  /** On from a song that has played to its end, or to its cut. */
+  function goOn() {
+    if (!keepsPlaying()) return next()
+    const { queue, currentSong: ended, songStarts: starts } = usePlayerStore.getState()
+    void fetchContinuationSongs(queue).then((songs) => {
+      const now = usePlayerStore.getState()
+      // The user may have picked another song while this ran
+      if (now.currentSong?.id !== ended?.id || now.songStarts !== starts) return
+      // songs added meanwhile come first, and need no others
+      if (songs.length && now.queueIndex >= now.queue.length - 1) {
+        now.extendQueue([], songs)
+        if (now.isPlaying) toast(`Continuing with ${songs.length} ${songs.length === 1 ? "song" : "songs"} from your library`, { duration: 3000 })
+      }
+      // paused meanwhile, it stays paused: next() would play
+      if (now.isPlaying) next()
+    })
   }
 
   /** Passed over after a moment, unless it was paused or started anew by then. */
@@ -481,9 +502,8 @@ export function useAudioPlayer() {
           // Trim-out as effective end (Apple Music "Stop Time" convention),
           // only when the user wants trims respected
           const song = usePlayerStore.getState().currentSong
-          const { respectTrims } = useSettingsStore.getState()
           const trimEndSec =
-            respectTrims && song?.end_time_ms && song.end_time_ms > 0
+            cutsAreUsed() && song?.end_time_ms && song.end_time_ms > 0
               ? Math.min(song.end_time_ms / 1000, engineRef.current.duration() || Infinity)
               : null
 
@@ -512,7 +532,8 @@ export function useAudioPlayer() {
                   engineRef.current.off(ev)
                 }
               }
-              next()
+              const goesOn = !willAdvance && !sleepAtTrackEnd() && keepsPlaying()
+              if (!goesOn) next()
               // next() only paused at the end of the queue. No `end` event
               // fires at a trim point, so finish the play here and rewind:
               // playing the song again is then a new, whole listen.
@@ -521,6 +542,8 @@ export function useAudioPlayer() {
                 engine.pause()
                 engine.seek((song?.start_time_ms ?? 0) / 1000)
               }
+              // silent by now: the songs that follow take a moment to come
+              if (goesOn) goOn()
             }
             return
           }
@@ -754,37 +777,7 @@ export function useAudioPlayer() {
           updateSeek(startSec)
         }
       } else {
-        // Queue-end continuation: if at last track and continuePlayback is on,
-        // fetch random songs to extend the queue before advancing
-        const state = usePlayerStore.getState()
-        const { queue, queueIndex, repeatMode: rm } = state
-        const atQueueEnd = queueIndex >= queue.length - 1 && rm !== "all"
-        if (atQueueEnd && useSettingsStore.getState().continuePlayback) {
-          const excludeIds = queue.map(s => s.id)
-          const curId = state.currentSong?.id
-          const starts = state.songStarts
-          // The user may pick another song while this fetch runs: only
-          // advance if the song that ended is still the current one.
-          const stillCurrent = () => {
-            const now = usePlayerStore.getState()
-            return now.currentSong?.id === curId && now.songStarts === starts
-          }
-          fetchContinuationSongs(excludeIds).then(songs => {
-            if (!stillCurrent()) return
-            if (songs.length === 0) {
-              next()
-              return
-            }
-            const curState = usePlayerStore.getState()
-            usePlayerStore.setState({
-              queue: [...curState.queue, ...songs]
-            })
-            toast(`Continuing with ${songs.length} songs from your library`, { duration: 3000 })
-            next()
-          }).catch(() => { if (stillCurrent()) next() })
-        } else {
-          next()
-        }
+        goOn()
       }
     })
 

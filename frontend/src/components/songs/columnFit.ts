@@ -12,7 +12,8 @@ export function columnsWithoutRoom(columns: { id: ColumnId; width: number }[], r
   let needed = columns.reduce((sum, c) => sum + c.width, 0)
   const out: ColumnId[] = []
   for (const id of queue) {
-    if (needed <= room) break
+    // pulled widths can add up to a hair more than they were
+    if (needed <= room + 0.01) break
     needed -= columns.find((c) => c.id === id)!.width
     out.push(id)
   }
