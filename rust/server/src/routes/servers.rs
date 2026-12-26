@@ -992,7 +992,7 @@ async fn store_cover(dir: &std::path::Path, file: &std::path::Path, bytes: &[u8]
 mod tests {
     use super::*;
 
-    async fn music(state: &AppState) -> Arc<Client> {
+    async fn music(state: &AppState) -> Arc<Music> {
         match client_for(state, 1).await {
             Ok(Remote::Music(client)) => client,
             _ => panic!("no client for the server"),
@@ -1013,8 +1013,8 @@ mod tests {
             aurora_token: None,
         };
         let sign_in = |url: &str, password: &str| {
-            let cred = Credential::Password { username: "demo".into(), password: password.into() };
-            save_sign_in(&db_path, 1, url, &cred).unwrap();
+            let secret = ServerSecret { base_url: url.into(), secret: password.into(), ..ServerSecret::default() };
+            save_sign_in(&db_path, 1, &secret).unwrap();
         };
 
         sign_in("http://127.0.0.1:1", "first");
