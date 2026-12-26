@@ -9,6 +9,7 @@ vi.mock("@/lib/api", () => ({ api: { get: vi.fn().mockResolvedValue({ data: [], 
 
 // the app as its search: the page's head types, the rest is not drawn
 const nothing = vi.hoisted(() => () => null)
+const player = vi.hoisted(() => ({ isPlaying: false, restoreQueueFromServer: () => {} }))
 const store = vi.hoisted(() => (state: object) => Object.assign((pick: (s: object) => unknown) => pick(state), { getState: () => state, subscribe: () => () => {} }))
 vi.mock("@/components/layout/ViewHeader", () => ({
   ViewHeader: ({ search }: { search?: { onChange: (v: string) => void } }) => (
@@ -34,7 +35,7 @@ vi.mock("@/lib/updater", () => ({ scheduleStartupUpdateCheck: () => {} }))
 vi.mock("@/hooks/useKeyboardShortcuts", () => ({ useKeyboardShortcuts: () => ({ isOverlayOpen: false }) }))
 vi.mock("@/hooks/useMediaSession", () => ({ useMediaSession: () => {} }))
 vi.mock("@/mix/play", () => ({ playListed: vi.fn() }))
-vi.mock("@/stores/playerStore", () => ({ isPlayable: () => true, usePlayerStore: store({ restoreQueueFromServer: () => {} }) }))
+vi.mock("@/stores/playerStore", () => ({ isPlayable: () => true, usePlayerStore: store(player) }))
 vi.mock("@/stores/filterStore", () => ({ useFilterStore: store({ query: "" }) }))
 vi.mock("@/stores/playlistStore", () => ({ usePlaylistStore: store({ fetchPlaylists: () => {} }) }))
 vi.mock("@/stores/tagStore", () => ({ useTagStore: store({ fetchTags: () => {} }) }))
@@ -71,5 +72,16 @@ describe("the list at the start and while typing", () => {
     await app.press("type ")
     await wait(500)
     expect(listsAsked()).toBe(3)
+  })
+})
+
+describe("the screen while music plays", () => {
+  it("may go dark", async () => {
+    const request = vi.fn().mockResolvedValue({ release: () => {} })
+    vi.stubGlobal("navigator", { wakeLock: { request } })
+    player.isPlaying = true
+    await draw(<App />)
+    expect(request).not.toHaveBeenCalled()
+    player.isPlaying = false
   })
 })

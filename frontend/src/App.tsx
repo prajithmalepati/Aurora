@@ -120,31 +120,6 @@ function App() {
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
 
-  const isPlaying = usePlayerStore((state) => state.isPlaying)
-
-  // Wake lock — prevent tab suspension while audio plays
-  useEffect(() => {
-    let wakeLock: WakeLockSentinel | null = null
-
-    async function requestWakeLock() {
-      if ("wakeLock" in navigator && isPlaying) {
-        try {
-          wakeLock = await navigator.wakeLock.request("screen")
-        } catch {
-          // Wake lock request can fail (e.g. tab not visible)
-        }
-      }
-    }
-
-    if (isPlaying) {
-      requestWakeLock()
-    }
-
-    return () => {
-      wakeLock?.release()
-    }
-  }, [isPlaying])
-
   // Dismiss welcome overlay once songs exist
   useEffect(() => {
     if (songs.length > 0 && !songsLoading) {
