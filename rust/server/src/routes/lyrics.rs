@@ -16,7 +16,7 @@ use aurora_core::db::lyrics::{
     self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
 use aurora_core::lyrics::latin::latin_lines;
-use aurora_core::lyrics::local::resolve_local;
+use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
 
 use super::envelope;
@@ -61,8 +61,24 @@ fn mtime_secs(p: &Path) -> i64 {
 /// True when the audio file or a `.lrc` beside it changed after `fetched_at`.
 fn local_files_newer(audio: &Path, fetched_at: i64) -> bool {
     mtime_secs(audio) > fetched_at
-        || aurora_core::lyrics::local::find_lrc(audio)
+        || find_lrc(audio)
             .is_some_and(|p| mtime_secs(&p) > fetched_at)
+}
+
+/// Words Aurora took from a file or the internet by itself: only these are looked at again.
+/// Any others are the listener's own, and no file replaces them.
+fn taken_by_itself(source: &str) -> bool {
+    [SOURCE_NONE, LRCLIB, SERVER, LocalSource::LrcFile.as_str(), LocalSource::Embedded.as_str()].contains(&source)
+}
+
+/// Whether the words in the song's files stand above the kept ones, or are the same file's with other words.
+fn stand_above(own: &Found, kept: &CachedLyrics) -> bool {
+    let asked = kept.synced.as_deref() == Some(NONE_TIMED);
+    if own.source == kept.source {
+        let now = to_cache(Some(own), asked);
+        return (now.synced, now.plain) != (kept.synced.clone(), kept.plain.clone());
+    }
+    own.synced.is_some() || asked || kept.synced.is_none()
 }
 
 /// How each line sounds in Latin letters, or null for words that need none.
@@ -106,6 +122,9 @@ fn from_cache(c: &CachedLyrics) -> Option<Found> {
 /// The stored row, when it answers this request without looking anywhere.
 /// `Some(None)` is a remembered "nothing".
 fn cached_answer(c: &CachedLyrics, online: bool) -> Option<Option<Found>> {
+    if !taken_by_itself(&c.source) {
+        return Some(from_cache(c));
+    }
     let fresh = now_secs() - c.fetched_at < NEGATIVE_TTL_SECS;
     let asked = c.synced.as_deref() == Some(NONE_TIMED);
     let timed = !asked && c.synced.is_some();
@@ -310,10 +329,18 @@ async fn get_lyrics(
 
     // A cache row is usable only if neither the audio file nor a .lrc beside
     // it changed since it was written.
-    let cached = cached.filter(|c| match &audio {
-        Some(a) => !local_files_newer(a, c.fetched_at),
+    let mut cached = cached.filter(|c| match &audio {
+        Some(a) => !taken_by_itself(&c.source) || !local_files_newer(a, c.fetched_at),
         None => true,
     });
+    // A .lrc copied in may be older than the row: what it holds is looked at, not its date.
+    if let (Some(kept), Some(file)) = (&cached, &audio)
+        && taken_by_itself(&kept.source)
+        && find_lrc(file).is_some()
+        && own_words(audio.clone()).await.is_some_and(|own| stand_above(&own, kept))
+    {
+        cached = None;
+    }
     if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
         return reply(found).await;
     }
