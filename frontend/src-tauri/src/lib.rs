@@ -2,6 +2,7 @@ mod audio;
 mod media;
 mod parent_death;
 mod supervisor;
+mod update;
 #[cfg(test)]
 mod sidecar_tests;
 
@@ -20,6 +21,8 @@ struct SidecarState {
     /// 0 until a server has passed its health check. The page waits for that.
     port: Mutex<u16>,
     token: Mutex<String>,
+    /// Where the server keeps the sign-ins and the proxy, once it has said so.
+    secrets: Mutex<Option<std::path::PathBuf>>,
     shutting_down: AtomicBool,
 }
 
@@ -718,6 +721,7 @@ pub fn run() {
             audio::audio_watch_device,
             media::media_show,
             sidecar_endpoint,
+            update::look_for_update,
         ])
         .manage(SidecarState::default())
         .setup(|app| {

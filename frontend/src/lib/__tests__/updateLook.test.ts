@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 const check = vi.fn()
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string) => check(command) }))
+vi.mock("@tauri-apps/plugin-updater", () => ({
+  Update: class {
+    constructor(found: object) { Object.assign(this, found) }
+  },
+}))
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "2.2.0" }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
 vi.mock("@/lib/toast", () => ({ toast: vi.fn() }))
@@ -60,6 +65,17 @@ describe("a look for a newer version", () => {
     expect(toast).not.toHaveBeenCalled()
     await checkForUpdates(false)
     expect(toast).toHaveBeenCalledTimes(1)
+  })
+
+  it("is left to the shell, and then to the server: the window itself asks nobody", async () => {
+    check.mockRejectedValue(new Error("no updater here"))
+    const fetched = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { version: "v2.3.0", page: "https://example.com" } }) })
+    vi.stubGlobal("fetch", fetched)
+    const { checkForUpdates, store } = await started()
+    await checkForUpdates(true)
+    expect(check).toHaveBeenCalledWith("look_for_update")
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual(["http://localhost:8001/api/update/newest"])
+    expect(store.getState()).toMatchObject({ status: "available", availableVersion: "2.3.0" })
   })
 
   it("is timed in words", async () => {

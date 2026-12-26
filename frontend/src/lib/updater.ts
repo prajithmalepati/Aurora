@@ -1,3 +1,4 @@
+import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore } from "@/stores/updateStore"
@@ -7,16 +8,19 @@ let startupCheckDone = false
 /**
  * Check for app updates. Tries the native Tauri updater first;
  * on Linux deb installs (no APPIMAGE env), falls back to a
- * GitHub API version comparison.
+ * GitHub API version comparison. Both ways go through the listener's
+ * proxy: the shell and the server know it, the window does not.
  *
  * @param manual  true when triggered from the Settings button, whose row says what came of it: no toast then
  */
 export async function checkForUpdates(manual: boolean): Promise<void> {
   const store = useUpdateStore.getState()
   try {
-    const { check } = await import("@tauri-apps/plugin-updater")
-    const update = await check()
-    if (update) {
+    const { invoke } = await import("@tauri-apps/api/core")
+    const { Update } = await import("@tauri-apps/plugin-updater")
+    const found = await invoke<ConstructorParameters<typeof Update>[0] | null>("look_for_update")
+    if (found) {
+      const update = new Update(found)
       // offered in two places, the start's toast and Settings: only one of them may start it
       const install = async () => {
         const { status } = useUpdateStore.getState()
@@ -38,7 +42,7 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
       if (!manual) showUpdateToast(update.version, install)
       return
     }
-    // check() returned null — no update (or already latest)
+    // nothing was found — no update (or already latest)
     const { getVersion } = await import("@tauri-apps/api/app")
     store.setNewest(await getVersion())
   } catch {
@@ -88,21 +92,14 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
     const { getVersion } = await import("@tauri-apps/api/app")
     const current = await getVersion()
 
-    const resp = await fetch(
-      "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest",
-    )
-    if (!resp.ok) return store.setLookFailed()
-
-    const data = await resp.json()
-    const latest: string = data.tag_name ?? ""
+    const { data } = await api.get<{ data: { version: string; page: string } }>("/update/newest")
     // Strip leading 'v' for comparison
-    const latestClean = latest.replace(/^v/, "")
+    const latestClean = data.version.replace(/^v/, "")
     const currentClean = current.replace(/^v/, "")
 
     if (!latestClean) return store.setLookFailed()
     if (isNewerVersion(latestClean, currentClean)) {
-      const htmlUrl: string = data.html_url ?? ""
-      const install = async () => { await openUrl(htmlUrl) }
+      const install = async () => { await openUrl(data.page) }
       store.setAvailable(latestClean, install)
       if (!manual) showUpdateToast(latestClean, install)
     } else {

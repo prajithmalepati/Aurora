@@ -19,6 +19,7 @@ mod songs;
 pub(crate) mod tag_io;
 mod tags;
 pub(crate) mod translator;
+pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
