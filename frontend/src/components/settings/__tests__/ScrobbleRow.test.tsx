@@ -43,4 +43,7 @@ describe("ScrobbleRow", () => {
     expect(html({ connected: true, valid: false }, "no")).toContain(">Disconnect<")
     expect(html({})).not.toContain("Disconnect")
   })
+  it("connected: says why Disconnect did not work", () => {
+    expect(html({ connected: true, valid: true, user_name: "alice" }, "The sign-in could not be erased")).toContain("The sign-in could not be erased")
+  })
 })

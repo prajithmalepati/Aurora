@@ -593,3 +593,30 @@ async fn plays_left_without_a_sign_in_are_not_given_to_the_next_one() {
     assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
     assert!(queue(&env).is_empty());
 }
+
+/// Nothing can be written to the sign-ins, which can still be read.
+fn block_secrets(env: &Env) -> PathBuf {
+    let in_the_way = env.rt.secrets_path.with_extension("json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    in_the_way
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_ins_that_cannot_be_written_leave_everything_as_it_was() {
+    let env = setup().await;
+    connect(&env).await;
+    play(&env, 1, now() - 100).await;
+    let in_the_way = block_secrets(&env);
+
+    let (s, b) = call(&env.app, "DELETE", "/api/scrobble/listenbrainz", None).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(b.contains("could not be erased") && !b.contains(TOKEN), "{b}");
+    assert_eq!(connect_as(&env, "bob", "tok-2").await, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(queue(&env).len(), 1);
+    let kept = scrobble::secrets::load(&env.rt.secrets_path).connections["listenbrainz"].clone();
+    assert!(kept.credential == TOKEN && kept.user_name.as_deref() == Some("alice"));
+
+    std::fs::remove_dir(in_the_way).unwrap();
+    assert_eq!(call(&env.app, "DELETE", "/api/scrobble/listenbrainz", None).await.0, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+}

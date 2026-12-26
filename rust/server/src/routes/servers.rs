@@ -397,19 +397,20 @@ async fn remove(
             let body = json!({"detail": "Removing this server needs confirm=true", "data": footprint});
             return (StatusCode::CONFLICT, Json(body)).into_response();
         }
+        // first: a server without its sign-in can be removed again, a sign-in without its server cannot
+        let erased = secrets::update(&secrets::path_for(&db_path), |s| {
+            s.servers.remove(&id.to_string());
+        });
+        if erased.is_err() {
+            let detail = "The sign-in could not be erased from secrets.json, so the server was not removed";
+            return problem(StatusCode::INTERNAL_SERVER_ERROR, detail);
+        }
         if servers::delete(&conn, id).is_err() {
             return broken();
         }
         footprint
     };
     let _ = tokio::fs::remove_dir_all(cover_dir(&db_path, id)).await;
-    let erased = secrets::update(&secrets::path_for(&db_path), |s| {
-        s.servers.remove(&id.to_string());
-    });
-    if erased.is_err() {
-        let detail = "The server was removed, but its sign-in could not be erased from secrets.json";
-        return problem(StatusCode::INTERNAL_SERVER_ERROR, detail);
-    }
     envelope::ok(json!(footprint), "ok").into_response()
 }
 

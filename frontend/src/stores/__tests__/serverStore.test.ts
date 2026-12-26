@@ -60,6 +60,20 @@ describe("footprint and remove", () => {
   })
 })
 
+describe("a removal that is refused", () => {
+  it("leaves the server and the queue, and gives the reason", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const queue = [{ id: 1, title: "1", artist: "A", duration: 60, file_path: null, source: "server:1" }] as never[]
+    useServerStore.setState({ servers: [server] })
+    usePlayerStore.setState({ queue, queueIndex: 0, currentSong: queue[0], isPlaying: false })
+    fetching(() => answer(500, { detail: "The sign-in could not be erased" }))
+    await expect(useServerStore.getState().remove(1)).rejects.toThrow("The sign-in could not be erased")
+    expect(useServerStore.getState().servers).toHaveLength(1)
+    expect(usePlayerStore.getState().queue).toHaveLength(1)
+  })
+})
+
 describe("what is said", () => {
   it("about a pass", async () => {
     const { passMessage } = await import("@/stores/serverStore")

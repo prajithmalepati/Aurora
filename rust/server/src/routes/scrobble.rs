@@ -154,11 +154,13 @@ async fn disconnect(State(state): State<Arc<AppState>>, Path(provider): Path<Str
         return envelope::not_found("Unknown provider").into_response();
     }
     let conn = state.conn.lock().await;
+    // first, so that nothing is lost while the account is still connected
+    if secrets::update(&rt.secrets_path, |s| s.connections.remove(&provider)).is_err() {
+        let detail = "The sign-in could not be erased, so nothing was changed";
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": detail}))).into_response();
+    }
     if let Err(e) = aurora_core::db::scrobble::delete_provider(&conn, &provider) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": e.to_string()}))).into_response();
-    }
-    if secrets::update(&rt.secrets_path, |s| s.connections.remove(&provider)).is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not remove the credential"}))).into_response();
     }
     let v = scrobble::status(&conn, &rt).into_iter().find(|v| v["provider"] == provider.as_str()).unwrap_or(Value::Null);
     envelope::ok(v, "disconnected").into_response()

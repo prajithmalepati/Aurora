@@ -250,6 +250,27 @@ async fn removing_says_what_goes_and_needs_confirmation() {
 }
 
 #[tokio::test]
+async fn a_server_whose_sign_in_cannot_be_erased_stays_as_it_was() {
+    let f = fixture().await;
+    let cache = f.dir.path().join("cache/server-covers/1");
+    std::fs::create_dir_all(&cache).unwrap();
+    // nothing can be written to the sign-ins, which can still be read
+    let in_the_way = f.dir.path().join("secrets.json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", a.text());
+    assert!(a.text().contains("was not removed") && !a.text().contains(PASSWORD), "{}", a.text());
+    assert_eq!(get(&f.app, "/api/servers").await.json()["data"][0]["sign_in_again"], false);
+    assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
+    assert!(cache.exists());
+
+    std::fs::remove_dir(in_the_way).unwrap();
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+}
+
+#[tokio::test]
 async fn the_write_routes_have_the_usual_guards() {
     let writes = [
         ("POST", "/api/servers"),
