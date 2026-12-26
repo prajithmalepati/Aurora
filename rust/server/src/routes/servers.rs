@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
 use axum::Json;
 use axum::body::Body;
@@ -31,8 +32,60 @@ const WEBDAV: &str = "webdav";
 
 /// A registered server, ready to be asked.
 pub(super) enum Remote {
-    Music(Client),
+    Music(Arc<Client>),
     Storage(Storage),
+}
+
+#[derive(Clone)]
+enum Connected {
+    Music(Arc<Client>),
+    Storage(Arc<webdav::Client>),
+}
+
+/// The client made for a sign-in, so that its connections are used again. No
+/// `Debug`: it holds the password or key.
+struct Kept {
+    place: servers::Place,
+    secret: ServerSecret,
+    used: SystemTime,
+    client: Connected,
+}
+
+/// By the clock on the wall, which goes on while the computer sleeps: the
+/// connections from before that are dead, and the first song would wait for one.
+const KEPT_FOR: Duration = Duration::from_secs(60);
+
+/// By database file and server id.
+static KEPT: LazyLock<Mutex<HashMap<(PathBuf, i64), Kept>>> = LazyLock::new(Default::default);
+
+fn kept() -> std::sync::MutexGuard<'static, HashMap<(PathBuf, i64), Kept>> {
+    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The kept client if it is for this very sign-in, else a new one.
+fn connected(key: &(PathBuf, i64), place: servers::Place, secret: &ServerSecret) -> Result<Connected, Error> {
+    let now = SystemTime::now();
+    let mut all = kept();
+    if let Some(k) = all.get_mut(key)
+        && k.place == place
+        && (k.secret.api_key, &k.secret.secret) == (secret.api_key, &secret.secret)
+        && now.duration_since(k.used).is_ok_and(|quiet| quiet < KEPT_FOR)
+    {
+        k.used = now;
+        return Ok(k.client.clone());
+    }
+    let client = if place.kind == WEBDAV {
+        Connected::Storage(Arc::new(webdav::Client::new(&place.base_url, &place.username, &secret.secret)?))
+    } else {
+        let cred = if secret.api_key {
+            Credential::ApiKey(secret.secret.clone())
+        } else {
+            Credential::Password { username: place.username.clone(), password: secret.secret.clone() }
+        };
+        Connected::Music(Arc::new(Client::new(&place.base_url, cred)?))
+    };
+    all.insert(key.clone(), Kept { place, secret: secret.clone(), used: now, client: client.clone() });
+    Ok(client)
 }
 
 pub fn router() -> axum::Router<Arc<AppState>> {
@@ -73,27 +126,20 @@ fn db_path(state: &AppState) -> Result<PathBuf, Response> {
 
 /// A client for a registered server, with the sign-in entered for its address.
 pub(super) async fn client_for(state: &AppState, id: i64) -> Result<Remote, Response> {
-    let server = servers::get(&*state.conn.lock().await, id)
+    let place = servers::place(&*state.conn.lock().await, id)
         .map_err(|_| broken())?
         .ok_or_else(|| envelope::not_found("Server not found").into_response())?;
-    let db_path = db_path(state)?;
-    let store = secrets::load(&secrets::path_for(&db_path));
+    let key = (db_path(state)?, id);
+    let store = secrets::load(&secrets::path_for(&key.0));
     let secret = store
         .servers
         .get(&id.to_string())
-        .filter(|s| s.base_url == server.base_url)
+        .filter(|s| s.base_url == place.base_url)
         .ok_or_else(|| problem(StatusCode::CONFLICT, "Enter the sign-in for this server again"))?;
-    if server.kind == WEBDAV {
-        let client = webdav::Client::new(&server.base_url, &server.username, &secret.secret).map_err(failed)?;
-        let key = (db_path, id);
-        return Ok(Remote::Storage(Storage { client: Arc::new(client), addons: state.addon_state.clone(), key }));
-    }
-    let cred = if secret.api_key {
-        Credential::ApiKey(secret.secret.clone())
-    } else {
-        Credential::Password { username: server.username, password: secret.secret.clone() }
-    };
-    Client::new(&server.base_url, cred).map(Remote::Music).map_err(failed)
+    Ok(match connected(&key, place, secret).map_err(failed)? {
+        Connected::Music(client) => Remote::Music(client),
+        Connected::Storage(client) => Remote::Storage(Storage { client, addons: state.addon_state.clone(), key }),
+    })
 }
 
 // ── Adding, listing, removing ────────────────────────────────────────
@@ -411,6 +457,7 @@ async fn remove(
         footprint
     };
     let _ = tokio::fs::remove_dir_all(cover_dir(&db_path, id)).await;
+    kept().remove(&(db_path, id));
     envelope::ok(json!(footprint), "ok").into_response()
 }
 
@@ -623,18 +670,12 @@ async fn cover(
         Some("480") => Some(480),
         Some(_) => return envelope::bad_request("size must be 160 or 480").into_response(),
     };
-    // Looked up first, so a removed server's cache is not served.
-    let client = match client_for(&state, id).await {
-        Ok(Remote::Music(c)) => c,
-        // its covers are ordinary album art
-        Ok(Remote::Storage(_)) => return envelope::not_found("No cover here").into_response(),
-        Err(resp) => return resp,
-    };
     let dir = match db_path(&state) {
         Ok(p) => cover_dir(&p, id),
         Err(resp) => return resp,
     };
-    // The name is a hash, so the server's id never becomes part of a path.
+    // Given out without a look at the library: the folder goes with the server
+    // and with its address. The name is a hash, so the server's id never becomes part of a path.
     let file = dir.join(format!(
         "{}.{}",
         aurora_core::hex(&Md5::digest(cover_id.as_bytes())),
@@ -645,6 +686,12 @@ async fn cover(
     {
         return picture(ct, bytes);
     }
+    let client = match client_for(&state, id).await {
+        Ok(Remote::Music(c)) => c,
+        // its covers are ordinary album art
+        Ok(Remote::Storage(_)) => return envelope::not_found("No cover here").into_response(),
+        Err(resp) => return resp,
+    };
     let bytes = match client.cover_art(&cover_id, size).await {
         Ok((_, bytes)) => bytes,
         Err(e) => return failed(e),
@@ -653,6 +700,11 @@ async fn cover(
         return failed(Error::NotSubsonic("the answer is not a picture"));
     };
     store_cover(&dir, &file, &bytes).await;
+    // looked up after storing: a server that went meanwhile may have taken its folder before that
+    let place = servers::place(&*state.conn.lock().await, id);
+    if !matches!(place, Ok(Some(p)) if p.base_url == client.base_url()) {
+        let _ = tokio::fs::remove_file(&file).await;
+    }
     picture(ct, bytes)
 }
 
@@ -666,5 +718,53 @@ async fn store_cover(dir: &std::path::Path, file: &std::path::Path, bytes: &[u8]
     }
     if tokio::fs::write(&tmp, bytes).await.is_err() || tokio::fs::rename(&tmp, file).await.is_err() {
         let _ = tokio::fs::remove_file(&tmp).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn music(state: &AppState) -> Arc<Client> {
+        match client_for(state, 1).await {
+            Ok(Remote::Music(client)) => client,
+            _ => panic!("no client for the server"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_is_kept_for_its_sign_in_and_address_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("aurora.db");
+        let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
+        servers::insert(&conn, "navidrome", "Home", "http://127.0.0.1:1", "demo").unwrap();
+        let state = AppState {
+            conn: tokio::sync::Mutex::new(conn),
+            db_path: Some(db_path.clone()),
+            addon_state: Arc::new(crate::routes::addons::AddonState::new()),
+            watcher_handle: None,
+            aurora_token: None,
+        };
+        let sign_in = |url: &str, password: &str| {
+            let cred = Credential::Password { username: "demo".into(), password: password.into() };
+            save_sign_in(&db_path, 1, url, &cred).unwrap();
+        };
+
+        sign_in("http://127.0.0.1:1", "first");
+        let first = music(&state).await;
+        assert!(Arc::ptr_eq(&first, &music(&state).await));
+
+        sign_in("http://127.0.0.1:1", "second");
+        let second = music(&state).await;
+        assert!(!Arc::ptr_eq(&first, &second), "another password");
+
+        servers::update(&*state.conn.lock().await, 1, "navidrome", "Home", "http://127.0.0.1:2", "demo").unwrap();
+        assert!(client_for(&state, 1).await.is_err(), "the sign-in was for the old address");
+        sign_in("http://127.0.0.1:2", "second");
+        let moved = music(&state).await;
+        assert_eq!(moved.base_url(), "http://127.0.0.1:2");
+
+        kept().get_mut(&(db_path.clone(), 1)).unwrap().used -= KEPT_FOR;
+        assert!(!Arc::ptr_eq(&moved, &music(&state).await), "nothing was asked for a while");
     }
 }

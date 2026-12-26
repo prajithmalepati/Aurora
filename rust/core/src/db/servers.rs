@@ -97,6 +97,21 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Server>> {
     Ok(conn.query_row(&format!("{SELECT} WHERE id = ?1"), [id], server).optional()?)
 }
 
+/// Where a server is and who signs in there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub kind: String,
+    pub base_url: String,
+    pub username: String,
+}
+
+/// Like `get`, without counting the songs.
+pub fn place(conn: &Connection, id: i64) -> Result<Option<Place>> {
+    let mut stmt = conn.prepare_cached("SELECT kind, base_url, username FROM servers WHERE id = ?1")?;
+    let found = stmt.query_row([id], |r| Ok(Place { kind: r.get(0)?, base_url: r.get(1)?, username: r.get(2)? }));
+    Ok(found.optional()?)
+}
+
 pub fn list(conn: &Connection) -> Result<Vec<Server>> {
     let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY id"))?;
     let rows = stmt.query_map([], server)?;
