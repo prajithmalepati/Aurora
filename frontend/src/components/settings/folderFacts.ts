@@ -1,7 +1,10 @@
 import type { FolderNode, WatchedFolder } from "@/types"
 
 /** what the server tells beside the folder itself; an older one does not */
-export type Watched = WatchedFolder & { exists?: boolean; song_count?: number }
+export type Watched = WatchedFolder & { exists?: boolean; song_count?: number; folder_playlists?: boolean }
+
+/** A Windows path or share with forward slashes; anywhere else a backslash is part of a name. */
+export const slashed = (path: string) => (/^([a-z]:|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path)
 
 /** The deepest folder that holds every song. */
 export function commonRoot(tree: FolderNode[]): string | null {

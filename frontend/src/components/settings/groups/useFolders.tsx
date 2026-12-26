@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
+import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
 import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
@@ -9,9 +10,9 @@ import { showNewSongs, showNewSongsLater, useImportStore } from "@/stores/import
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
-import { Action } from "../controls"
+import { Action, Switch } from "../controls"
 import type { Setting } from "../setting"
-import { commonRoot, folderFacts, type Watched } from "../folderFacts"
+import { commonRoot, folderFacts, slashed, type Watched } from "../folderFacts"
 import { useTagFile } from "../useTagFile"
 import { useTidyTags } from "../useTidyTags"
 
@@ -102,6 +103,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const [tree, setTree] = useState<FolderNode[]>([])
   const [looks, setLooks] = useState<Record<number, Look>>({})
   const [choosing, setChoosing] = useState<number | null>(null)
+  /** the folders whose playlist switch is on its way */
+  const [turning, setTurning] = useState<number[]>([])
   const [songOpen, setSongOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const stops = useRef(new Map<number, AbortController>())
@@ -184,6 +187,15 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
+  const wantPlaylists = async (id: number, path: string, on: boolean) => {
+    setTurning((ids) => [...ids, id])
+    // making them sets the wish too, and says itself how it went
+    if (on) await makeFolderPlaylists(slashed(path))
+    else await api.post("/watch", { path, folder_playlists: false }).catch(() => toast.error("The setting could not be changed"))
+    await refresh()
+    setTurning((ids) => ids.filter((i) => i !== id))
+  }
+
   const chooseAgain = async (old: Watched, typed?: string) => {
     let path = typed
     if (path === undefined) {
@@ -237,11 +249,11 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
-  const rows: Setting[] = (folders ?? []).map((folder) => {
+  const rows: Setting[] = (folders ?? []).flatMap((folder) => {
     const { id, folder_path: path } = folder
     const step = looks[id]
     const { gone, songs: count, looked } = folderFacts(folder)
-    return {
+    const row: Setting = {
       id: `folder-${id}`,
       group: "folders",
       section: "Your folders",
@@ -273,6 +285,17 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
         </form>
       ) : undefined,
     }
+    if (gone) return row
+    const name = `Playlists from ${nameOf(path)}`
+    return [row, {
+      id: `folder-playlists-${id}`,
+      group: "folders",
+      section: "Your folders",
+      name,
+      line: "Every folder in it is a playlist, new ones too.",
+      words: `watch automatic ${path}`,
+      control: <Switch label={name} on={folder.folder_playlists === true} busy={turning.includes(id)} onChange={(on) => void wantPlaylists(id, path, on)} />,
+    }]
   })
 
   const all = tree.reduce((n, f) => n + f.song_count, 0)

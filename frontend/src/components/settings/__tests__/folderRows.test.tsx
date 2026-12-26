@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useEffect } from "react"
 import { act, draw, takeDown } from "@/test/miniDom"
 import { useFolders } from "../groups/useFolders"
+import { findSettings, type Setting } from "../setting"
 import { SettingRow } from "../SettingRow"
 
 const h = vi.hoisted(() => ({
@@ -68,5 +70,61 @@ describe("Look now", () => {
 
   it("says that nothing is new when nothing came", async () => {
     expect(await look(2, {})).toEqual([["Nothing new in Music"]])
+  })
+})
+
+describe("Playlists from a watched folder", () => {
+  const NAME = "Playlists from Music"
+  type View = Awaited<ReturnType<typeof draw>>
+  const at = (view: View) => ({ on: view.button(NAME)!["aria-checked"], waits: view.button(NAME)!.disabled })
+
+  it("stands right under every folder that is there, and is found by the search", async () => {
+    watched = [music, { ...music, id: 2, folder_path: "/m/Old", exists: false }, { ...music, id: 3, folder_path: "/m/Pop" }]
+    let settings: Setting[] = []
+    function Probe() {
+      const now = useFolders().settings
+      useEffect(() => void (settings = now))
+      return null
+    }
+    await draw(<Probe />)
+    expect(settings.map((s) => s.name).slice(0, 5)).toEqual(["Music", NAME, "Old", "Pop", "Playlists from Pop"])
+    expect(new Set(settings.map((s) => s.id)).size).toBe(settings.length)
+    expect(findSettings(settings, "playlists music", () => "Music folders")[0].name).toBe(NAME)
+  })
+
+  it("makes the missing ones when it is turned on, and waits until they are there", async () => {
+    let made = () => {}
+    h.post.mockReturnValue(new Promise((done) => (made = () => done({ data: { created: 2 } }))))
+    const view = await draw(<Rows />)
+    expect(at(view)).toEqual({ on: false, waits: false })
+
+    await view.press(NAME)
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("/folders/playlists", { path: "/m/Music" })
+    expect(at(view).waits).toBe(true)
+
+    watched = [{ ...music, folder_playlists: true }]
+    await act(async () => made())
+    expect(at(view)).toEqual({ on: true, waits: false })
+    expect(h.playlists).toHaveBeenCalledOnce()
+    expect(h.toast.success).toHaveBeenCalledWith("Made 2 playlists")
+  })
+
+  it("only forgets the wish when it is turned off", async () => {
+    watched = [{ ...music, folder_playlists: true }]
+    h.post.mockImplementation(async () => void (watched = [music]))
+    const view = await draw(<Rows />)
+    await view.press(NAME)
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("/watch", { path: "/m/Music", folder_playlists: false })
+    expect(at(view)).toEqual({ on: false, waits: false })
+  })
+
+  it.each([true, false])("shows what the server holds after a failure (it was %s)", async (was) => {
+    watched = [{ ...music, folder_playlists: was }]
+    h.post.mockRejectedValue(new Error("disk full"))
+    const view = await draw(<Rows />)
+    await view.press(NAME)
+    expect(at(view)).toEqual({ on: was, waits: false })
+    expect(h.toast.error).toHaveBeenCalledOnce()
+    expect(h.get.mock.calls.filter(([url]) => url === "/watch")).toHaveLength(2)
   })
 })
