@@ -13,6 +13,8 @@ import type { ApiResponse, ScanResult } from "@/types"
 const REFRESH_MS = 2000
 /** After a stop the backend still writes the files it was reading. */
 const SETTLE_MS = 1500
+/** A long file takes longer. */
+const SETTLE_LONG_MS = 6000
 /** How often the window asks whether a watched folder brought something. */
 const ASK_MS = 10_000
 
@@ -51,6 +53,7 @@ export function showNewSongs() {
 /** After a stop: what had been read by then is written a moment later. */
 export function showNewSongsLater() {
   setTimeout(showNewSongs, SETTLE_MS)
+  setTimeout(showNewSongs, SETTLE_LONG_MS)
 }
 
 /** The number of changes the lists on screen have; the first answer is only where it stands. */
@@ -148,6 +151,8 @@ export const useImportStore = create<ImportState>((set, get) => ({
     set({ running: true, folderPath: request.folder_path, progress: null, result: null, error: null })
     if (get().welcoming) get().closeDialog()
     let refreshed = Date.now()
+    // from here on another import may run, whose state this one leaves alone
+    let ended = false
     try {
       const token = getAuroraToken()
       const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
@@ -172,6 +177,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
           }
         } else if (event.type === "done") {
           const result = event as unknown as ScanResult
+          ended = true
           set({ running: false, progress: null, result })
           showNewSongs()
           announce(result)
@@ -181,8 +187,9 @@ export const useImportStore = create<ImportState>((set, get) => ({
         }
       }
       // A stream that ends without saying how it went
-      if (get().running) throw new Error("The scan was interrupted")
+      if (!ended) throw new Error("The scan was interrupted")
     } catch (err: unknown) {
+      if (ended) return
       if (controller.signal.aborted) {
         set({ running: false, progress: null, error: "Scan cancelled." })
         showNewSongsLater()

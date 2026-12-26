@@ -128,6 +128,27 @@ describe("importStore", () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(h.songs).toHaveBeenCalledOnce()
     expect(h.post).not.toHaveBeenCalled()
+    // a long file is written later still
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(h.songs).toHaveBeenCalledTimes(2)
+  })
+
+  it("lets an import begin while the folder of the last one goes on the watch list", async () => {
+    const first = server()
+    let added = () => {}
+    h.post.mockReturnValue(new Promise<void>((done) => (added = done)))
+    void useImportStore.getState().start(REQUEST, true)
+    await first.send(DONE)
+    expect(useImportStore.getState().running).toBe(false)
+
+    const second = server()
+    void useImportStore.getState().start({ folder_path: "/other" }, false)
+    await second.send(progress(1))
+    added()
+    await first.end()
+
+    expect(useImportStore.getState()).toMatchObject({ running: true, folderPath: "/other", error: null })
+    expect(h.toast.error).not.toHaveBeenCalled()
   })
 
   it("does not start a second scan beside a running one", async () => {
