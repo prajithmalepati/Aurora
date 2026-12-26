@@ -39,6 +39,8 @@ export interface Song {
   album_artist?: string | null
   /** Something was typed for it in "Edit details". */
   edited?: boolean
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null
@@ -85,6 +87,8 @@ export interface PlaylistSong {
   featured_artists?: string[] | null
   start_time_ms?: number
   end_time_ms?: number
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   tags: string[]
   position: number
   bitrate?: number | null

@@ -176,7 +176,9 @@ async function queueRestore250(ctx) {
   const { page } = ctx
   const existing = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e restore "))
   for (let i = existing.length; i < 250; i++) {
-    await apiCall("POST", "/songs", { title: `e2e restore ${String(i).padStart(3, "0")}`, artist: "e2e" })
+    const name = `e2e restore ${String(i).padStart(3, "0")}`
+    // a song without a file would be left out of the queue
+    await apiCall("POST", "/songs", { title: name, artist: "e2e", file_path: join(tmpdir(), `${name}.flac`) })
   }
   const songs = (await apiCall("GET", "/songs?limit=1000")).data
     .filter((s) => s.title.startsWith("e2e restore "))
@@ -201,6 +203,8 @@ async function queueRestore250(ctx) {
   check("queue restore: index and current song", st.idx === 180 && st.cur === ids[180], `idx ${st.idx} cur ${st.cur}`)
   check("queue restore: seek", Math.abs(st.seek - 42) < 0.5, `seek ${st.seek}`)
   await page.evaluate(() => localStorage.removeItem("aurora-queue-v1"))
+  // there is nothing to play in them for the checks that follow
+  for (const { id } of songs) await apiCall("DELETE", `/songs/${id}`)
 }
 
 /** The posts of one song as the server keeps them: one listen per start, with the most that was heard. */

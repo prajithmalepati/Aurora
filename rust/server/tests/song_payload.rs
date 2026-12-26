@@ -18,6 +18,10 @@ fn app() -> axum::Router {
          VALUES (1, 'T', 'A', 200, '/m/t.flac', 'local_scan', 'x', 'x', 1999, 'Jazz', 3, 1, 'AA');",
     )
     .unwrap();
+    app_of(conn)
+}
+
+fn app_of(conn: rusqlite::Connection) -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
@@ -65,4 +69,30 @@ async fn song_payload_carries_tag_fields_and_play_stats() {
     assert!(after["data"]["last_played_at"].is_string());
     let list = call(&app, Request::builder().uri("/api/songs?sort=play_count&order=desc").body(Body::empty()).unwrap()).await;
     assert_eq!(list["data"][0]["play_count"], 1);
+}
+
+#[tokio::test]
+async fn a_song_that_is_gone_says_so_in_a_playlist_and_by_its_id() {
+    let conn = aurora_core::db::open_memory().unwrap();
+    conn.execute_batch(
+        "INSERT INTO songs (id, title, artist, file_path, source, created_at, updated_at, missing_since)
+         VALUES (1, 'Here', 'A', '/m/1.flac', 'local_scan', 'x', 'x', NULL),
+                (2, 'Gone', 'A', '/m/2.flac', 'local_scan', 'x', 'x', '2026-01-01');
+         INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'P', 'x', 'x');
+         INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x'), (1, 2, 1, 'x');",
+    )
+    .unwrap();
+    let app = app_of(conn);
+    let playlist = call(&app, Request::builder().uri("/api/playlists/1").body(Body::empty()).unwrap()).await;
+    let by_ids = Request::builder()
+        .method("POST")
+        .uri("/api/songs/by-ids")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"ids":[1,2]}"#))
+        .unwrap();
+    let by_ids = call(&app, by_ids).await;
+    for songs in [&playlist["data"]["songs"], &by_ids["data"]] {
+        assert!(songs[0].get("missing").is_none(), "{songs}");
+        assert_eq!(songs[1]["missing"], true, "{songs}");
+    }
 }

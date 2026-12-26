@@ -32,7 +32,8 @@ SELECT
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
-    s.user_edits IS NOT NULL AS edited
+    s.user_edits IS NOT NULL AS edited,
+    s.missing_since IS NOT NULL AS missing
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -96,7 +97,7 @@ mod col {
 
 /// Serialize a rusqlite Row into the canonical song JSON.
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
-/// last seven columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
+/// last nine columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
 fn push_v21_fields(
     mut song: serde_json::Value,
     row: &rusqlite::Row,
@@ -113,6 +114,10 @@ fn push_v21_fields(
         // there only when something was typed for this song
         if row.get::<_, bool>(first + 7)? {
             obj.insert("edited".into(), true.into());
+        }
+        // there only when its file is gone, or its server no longer has it
+        if row.get::<_, bool>(first + 8)? {
+            obj.insert("missing".into(), true.into());
         }
     }
     Ok(song)
@@ -863,7 +868,8 @@ SELECT
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
-    s.user_edits IS NOT NULL AS edited
+    s.user_edits IS NOT NULL AS edited,
+    s.missing_since IS NOT NULL AS missing
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id
@@ -1348,20 +1354,15 @@ pub fn update_song_timing(
     if !link_exists {
         return Err(PlaylistError::NotInPlaylist);
     }
-    // Clamp end_time_ms to duration
-    let mut final_end = end_time_ms;
-    if final_end > 0 {
-        let duration: Option<i64> =
-            conn.query_row("SELECT duration FROM songs WHERE id = ?1", [song_id], |r| {
-                r.get(0)
-            })?;
-        if let Some(dur) = duration {
-            let max_ms = dur * 1000;
-            if final_end > max_ms {
-                final_end = max_ms;
-            }
-        }
+    let duration: Option<i64> =
+        conn.query_row("SELECT duration FROM songs WHERE id = ?1", [song_id], |r| r.get(0))?;
+    // 0 is a length nobody could read
+    let length = duration.filter(|d| *d > 0).map(|d| d * 1000);
+    if length.is_some_and(|length| start_time_ms >= length) {
+        return Err(PlaylistError::InvalidTiming);
     }
+    // 0 stands for the end of the song
+    let final_end = length.map_or(end_time_ms, |length| end_time_ms.min(length));
     conn.execute(
         "UPDATE playlist_songs SET start_time_ms = ?1, end_time_ms = ?2 WHERE playlist_id = ?3 AND song_id = ?4",
         rusqlite::params![start_time_ms, final_end, playlist_id, song_id],
@@ -3162,5 +3163,19 @@ mod tests {
             assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
         }
         assert_eq!(update_song_timing(&conn, 1, 1, 10_000, 90_000).unwrap(), (10_000, 60_000));
+    }
+
+    #[test]
+    fn a_trim_past_the_end_is_refused() {
+        let conn = playlist_of_three();
+        for (start, end) in [(60_000, 0), (70_000, 0), (70_000, 80_000)] {
+            let refused = update_song_timing(&conn, 1, 1, start, end);
+            assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
+        }
+        assert_eq!(update_song_timing(&conn, 1, 1, 59_000, 0).unwrap(), (59_000, 0));
+        for unknown in ["NULL", "0"] {
+            conn.execute(&format!("UPDATE songs SET duration = {unknown} WHERE id = 1"), []).unwrap();
+            assert_eq!(update_song_timing(&conn, 1, 1, 70_000, 80_000).unwrap(), (70_000, 80_000));
+        }
     }
 }

@@ -24,7 +24,7 @@ async function songsOf(ids: number[]): Promise<Song[]> {
 }
 
 /** The first playable songs at or after `from`, or failing that before it. */
-async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[]; start: number; end: number } | null> {
+export async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[]; start: number; end: number } | null> {
   for (const [first, last] of [[from, ids.length], [0, from]]) {
     for (let start = first; start < last; start += FIRST_BATCH) {
       const end = Math.min(last, start + FIRST_BATCH)
@@ -154,7 +154,7 @@ async function olderPlays(before: number | null, stale: () => boolean): Promise<
   return songs
 }
 
-/** Play the history: the `loaded` plays from the one at `at`, with the older ones behind them.
+/** Play the history: the `loaded` plays from the one at `at` that can play, with the older ones behind them.
     Shuffled, it is every song ever played, each once. */
 export async function playHistory(
   loaded: Song[],
@@ -162,14 +162,16 @@ export async function playHistory(
   { at, shuffle = false }: { at?: number; shuffle?: boolean } = {},
 ): Promise<void> {
   const load = newLoad()
+  const first = shuffle ? -1 : loaded.findIndex((s, i) => i >= (at ?? 0) && isPlayable(s))
   // what is on screen need not wait for the rest
-  if (!shuffle) load.play(loaded[at ?? 0], loaded, null, undefined, at)
+  if (first >= 0) load.play(loaded[first], loaded, null, undefined, at === undefined ? undefined : first)
   try {
     const older = await olderPlays(before, load.stale)
     if (load.stale()) return
-    if (!shuffle) return player().extendQueue([], older.filter(isPlayable))
+    if (first >= 0) return player().extendQueue([], older.filter(isPlayable))
     // a song heard five times is still one song
-    const songs = shuffleArray([...new Map([...loaded, ...older].map((s) => [s.id, s])).values()].filter(isPlayable))
+    const each = () => shuffleArray([...new Map([...loaded, ...older].map((s) => [s.id, s])).values()])
+    const songs = (shuffle ? each() : older).filter(isPlayable)
     if (songs.length) load.play(songs[0], songs)
     else toast.error("No playable songs here")
   } catch (error) {

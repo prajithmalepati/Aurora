@@ -559,7 +559,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             open={true}
             onClose={() => setOpenTrimId(null)}
             onSaved={(startMs, endMs) =>
-              usePlaylistStore.getState().updateSongTiming(trimSong.id, startMs, endMs)
+              usePlaylistStore.getState().updateSongTiming(playlistId, trimSong.id, startMs, endMs)
             }
           />
         )

@@ -1,6 +1,7 @@
 /* A song taken off a playlist comes back to its place. */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/lib/api"
+import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import type { PlaylistDetail, PlaylistSong } from "@/types"
 
@@ -48,5 +49,20 @@ describe("removing from a playlist", () => {
     expect(undos.map((u) => u.message)).toEqual(["3 songs removed from playlist"])
     await undos[0].undo()
     expect(ids()).toEqual([1, 2, 3, 4])
+  })
+
+  it("brings all of them back when a trim is refused", async () => {
+    const patch = vi.mocked(api.patch).getMockImplementation()!
+    songs[2].start_time_ms = 900
+    await usePlaylistStore.getState().fetchPlaylistDetail(5)
+    await usePlaylistStore.getState().removeSongsFromPlaylist(5, [2, 3, 4])
+    vi.mocked(api.patch).mockImplementation(async (path, body) => {
+      if (idOf(path) === 2) throw new Error("start_time_ms must be less than end_time_ms")
+      return patch(path, body)
+    })
+    await undos[0].undo()
+    expect(ids()).toEqual([1, 2, 3, 4])
+    expect(songs.map((s) => s.start_time_ms)).toEqual([0, 0, 900, 0])
+    expect(toast.error).toHaveBeenCalledWith("A trim could not be put back")
   })
 })
