@@ -55,6 +55,11 @@ describe("many songs into a playlist", () => {
     answer = () => ({ added: 2, already_there: [3], not_found: [] })
     await addToPlaylist(some(many(3)), walk)
     expect(toast.success).toHaveBeenLastCalledWith('2 songs added to "Evening, walk", 1 not: Song already in playlist')
+    answer = () => ({ added: 1, already_there: [2], not_found: [3] })
+    await addToPlaylist(some(many(3)), walk)
+    expect(toast.success).toHaveBeenLastCalledWith(
+      '1 song added to "Evening, walk", 2 not: Song already in playlist, Song not found',
+    )
     answer = () => ({ added: 0, already_there: [], not_found: [1] })
     await addToPlaylist(some(many(1)), walk)
     expect(toast.error).toHaveBeenLastCalledWith('Failed to add to "Evening, walk": Song not found')
@@ -82,6 +87,12 @@ describe("a tag on many songs", () => {
     expect(sent).toEqual([["/tags/songs", { song_ids: without, tag_names: ["calm"] }]])
     expect(libraryVersion()).toBe(before + 1)
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('Tag "calm" added to 250 songs')
+  })
+
+  it("names each of the tags a comma made", async () => {
+    answer = () => [change([1, 2]), { ...change([2]), name: "rock" }]
+    await setTag(many(2), "calm, rock", true)
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Tags "calm", "rock" added to 2 songs')
   })
 
   it("is taken off in one request", async () => {

@@ -96,7 +96,9 @@ export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name
         song_ids: list.map((song) => song.id),
       })
       added = data.added
-      reason = data.not_found.length ? "Song not found" : "Song already in playlist"
+      reason = [data.already_there.length && "Song already in playlist", data.not_found.length && "Song not found"]
+        .filter(Boolean)
+        .join(", ")
     } catch (e) {
       reason = errorMessage(e) ?? ""
     }
@@ -114,7 +116,7 @@ export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
 }
 
 /** Which songs got a tag they did not have, or lost it. */
-type TagChange = { song_ids: number[] }
+type TagChange = { name: string; song_ids: number[] }
 
 /** Give `list` the tag, or take it from them. Says which songs it now is on. */
 export async function setTag(list: Song[], name: string, on: boolean): Promise<Song[]> {
@@ -131,7 +133,9 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
       ? api.post<ApiResponse<TagChange[]>>("/tags/songs", { song_ids, tag_names: [name] })
       : api.post<ApiResponse<TagChange[]>>("/tags/songs/remove", { song_ids, tag_ids: [tagId] }))
     const changed = new Set(data.flatMap((tag) => tag.song_ids)).size
-    if (changed) toast.success(`Tag "${name}" ${on ? "added to" : "removed from"} ${songs(changed)}`)
+    // a comma in the name made several of it
+    const tags = `${data.length > 1 ? "Tags" : "Tag"} ${data.map((tag) => `"${tag.name}"`).join(", ")}`
+    if (changed) toast.success(`${tags} ${on ? "added to" : "removed from"} ${songs(changed)}`)
   } catch {
     toast.error(on ? "Failed to add tag" : "Failed to remove tag")
   }
