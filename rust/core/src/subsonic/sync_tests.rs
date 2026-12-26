@@ -4,6 +4,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::sync::{Bounds, Pager};
 use super::*;
+use crate::music::Music;
 
 fn ok(mut body: Value) -> ResponseTemplate {
     let mut r = json!({"status": "ok", "version": "1.16.1"});
@@ -51,7 +52,7 @@ fn with_songs(ids: &[&str]) -> ResponseTemplate {
 
 async fn walk(server: &MockServer) -> Result<(Vec<String>, bool), Error> {
     let cred = Credential::Password { username: "u".into(), password: "p".into() };
-    let client = Client::new(&server.uri(), cred).unwrap();
+    let client = Music::from(Client::new(&server.uri(), cred).unwrap());
     let mut pager = Pager::new(&client);
     let mut ids = Vec::new();
     while let Some(batch) = pager.next().await? {
@@ -73,6 +74,26 @@ async fn search_is_paged_until_an_empty_page() {
     search(&server, 2, page(&["3"])).await;
     search(&server, 3, page(&[])).await;
     assert_eq!(walk(&server).await.unwrap(), (strings(&["1", "2", "3"]), true));
+}
+
+#[tokio::test]
+async fn pages_with_videos_do_not_end_the_walk() {
+    let video = |id: &str| json!({"id": id, "title": id, "isVideo": true});
+    let listing = |list: Value| ok(json!({"searchResult3": {"song": list}}));
+    let server = MockServer::start().await;
+    search(&server, 0, listing(json!([{"id": "1", "title": "1"}, video("v1")]))).await;
+    search(&server, 2, listing(json!([video("v2"), video("v3")]))).await;
+    search(&server, 4, page(&["2"])).await;
+    search(&server, 5, page(&[])).await;
+    assert_eq!(walk(&server).await.unwrap(), (strings(&["1", "2"]), true));
+}
+
+#[tokio::test]
+async fn a_song_list_that_is_none_is_an_error() {
+    let server = MockServer::start().await;
+    search(&server, 0, page(&["1"])).await;
+    search(&server, 1, ok(json!({"searchResult3": {"song": {"id": "2", "title": "2"}}}))).await;
+    assert!(matches!(walk(&server).await, Err(Error::NotSubsonic(_))));
 }
 
 #[tokio::test]
@@ -156,7 +177,7 @@ async fn endless_albums(server: &MockServer, per_page: usize) {
 /// The error a bounded walk ends with, and the requests it made.
 async fn walk_bounded(server: &MockServer, bounds: Bounds) -> (Option<Error>, usize) {
     let cred = Credential::Password { username: "u".into(), password: "p".into() };
-    let client = Client::new(&server.uri(), cred).unwrap();
+    let client = Music::from(Client::new(&server.uri(), cred).unwrap());
     let mut pager = Pager::with_bounds(&client, bounds);
     let walk = async {
         loop {

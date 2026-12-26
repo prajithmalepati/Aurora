@@ -2,6 +2,7 @@
    whether the canvas exists yet, and it never puts a frame into React state. */
 import { create } from "zustand"
 import type { Song } from "@/types"
+import { carried, indexAfter, landing, type Way } from "./carry"
 import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
@@ -11,7 +12,8 @@ export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
-  | "wake" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
+  | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
+  | "setHeld" | "placeAt"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -21,9 +23,11 @@ interface StageState {
   lifted: boolean
   /** no 3D graphics: the page shows plain covers */
   flat: boolean
+  /** a cover of the queue is in the hand: where its song stands, and where it goes if it is let go now */
+  held: Way | null
 }
 
-export const useStage = create<StageState>()(() => ({ lifted: false, flat: false }))
+export const useStage = create<StageState>()(() => ({ lifted: false, flat: false, held: null }))
 
 interface Wall {
   covers: SceneCover[]
@@ -57,6 +61,10 @@ export class Stage {
   private queue: Song[] = []
   private index = 0
   private loop = false
+  /** the queue as the scene knows it */
+  private songs: SceneSong[] = []
+  /** the cover in the hand: its middle, how far that is from the pointer, its size, and the place it would stand in */
+  private grip: { x: number; y: number; dx: number; dy: number; size: number; place: number } | null = null
   private picked: SceneCover[] = []
   /** which pictures the scene holds */
   private held = ""
@@ -73,6 +81,7 @@ export class Stage {
   private shelfPlace: ShelfPlace | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
+  private copies = new Set<(scene: HTMLCanvasElement) => void>()
   private last: SceneFrame | null = null
   private observer: ResizeObserver | null = null
 
@@ -100,15 +109,84 @@ export class Stage {
   }
 
   detach(): void {
+    this.putBack()
     this.scene = null
     this.last = null
   }
 
   setQueue(queue: Song[], index: number, loop = false): void {
+    const { held } = useStage.getState()
+    const id = held && this.queue[held.from].id
     this.queue = queue
     this.index = index
     this.loop = loop
+    if (held) {
+      // the song in the hand may have another index now; when it is the one that plays, or gone, nothing is moved
+      const from = queue[held.from]?.id === id ? held.from : queue.findIndex((s) => s.id === id)
+      if (from < 0 || from === index) this.release()
+      else this.hold(from)
+    }
     this.feed()
+    if (held) this.showHeld()
+  }
+
+  /** Take the cover of a song in the queue into the hand, with the pointer at x, y. Returns whether it could be. */
+  take(from: number, x: number, y: number): boolean {
+    const spot = this.last?.queue.filter((q) => q.index === from).sort((a, b) => a.away - b.away)[0]
+    if (!spot || from === this.index || useStage.getState().held) return false
+    this.grip = { x: spot.x, y: spot.y, dx: spot.x - x, dy: spot.y - y, size: spot.size, place: 0 }
+    this.hold(from)
+    this.pushSongs()
+    this.showHeld()
+    return true
+  }
+
+  /** Carry it on. The others stand as they would with it let go here; the player hears of it only when it is. */
+  carry(x: number, y: number): void {
+    const { held } = useStage.getState()
+    if (!held || !this.grip) return
+    this.grip.x = x + this.grip.dx
+    this.grip.y = y + this.grip.dy
+    this.hold(held.from)
+    if (useStage.getState().held !== held) this.pushSongs()
+    this.showHeld()
+  }
+
+  /** Let it go. Returns the way its song goes in the queue, for the player to be told. */
+  letGo(): Way | null {
+    const held = this.release()
+    if (held) this.showHeld()
+    return held
+  }
+
+  /** Let it go, and it returns to where it was. */
+  putBack(): void {
+    if (!this.release()) return
+    this.pushSongs()
+    this.showHeld()
+  }
+
+  /** Work out where the song at `from` goes when its cover is let go where it is. */
+  private hold(from: number): void {
+    const grip = this.grip!
+    const { held } = useStage.getState()
+    const { to, place } = landing(this.queue.length, this.index, from, this.scene?.placeAt(grip.x) ?? 1, this.loop)
+    grip.place = place
+    if (held?.from !== from || held.to !== to) useStage.setState({ held: { from, to } })
+  }
+
+  private release(): Way | null {
+    const { held } = useStage.getState()
+    this.grip = null
+    if (held) useStage.setState({ held: null })
+    return held
+  }
+
+  private showHeld(): void {
+    const { held } = useStage.getState()
+    if (!held || !this.grip) return this.scene?.setHeld(null)
+    const { x, y, size, place } = this.grip
+    this.scene?.setHeld({ index: held.to, place, x, y, size })
   }
 
   setPlaying(playing: boolean): void {
@@ -164,6 +242,7 @@ export class Stage {
   }
 
   lift(on: boolean): void {
+    if (!on) this.putBack()
     useStage.setState({ lifted: on })
     this.scene?.lift(on)
   }
@@ -265,6 +344,22 @@ export class Stage {
     for (const listener of this.listeners) listener(frame)
   }
 
+  /** `copy` is called in every frame while the scene's picture can be read. */
+  onPicture(copy: (scene: HTMLCanvasElement) => void): () => void {
+    this.copies.add(copy)
+    this.redraw()
+    return () => void this.copies.delete(copy)
+  }
+
+  picture(scene: HTMLCanvasElement): void {
+    for (const copy of this.copies) copy(scene)
+  }
+
+  /** The next frame is drawn whatever it was left out for. */
+  redraw(): void {
+    this.scene?.redraw()
+  }
+
   private watch(element: Element): void {
     if (typeof ResizeObserver === "undefined") return
     this.observer ??= new ResizeObserver(() => this.measure())
@@ -273,9 +368,16 @@ export class Stage {
 
   private feed(): void {
     this.pushCovers()
-    const songs: SceneSong[] = this.queue.map((s) => ({ id: s.id, coverId: coverId(s), duration: s.duration ?? 0 }))
-    this.scene?.setSong(songs, this.index, this.loop)
+    this.songs = this.queue.map((s) => ({ id: s.id, coverId: coverId(s), duration: s.duration ?? 0 }))
+    this.pushSongs()
     this.askLevels()
+  }
+
+  /** The queue as it is, or as it would be with the cover in the hand let go. */
+  private pushSongs(): void {
+    const { held } = useStage.getState()
+    if (held) this.scene?.setSong(carried(this.songs, held), indexAfter(this.index, held), this.loop)
+    else this.scene?.setSong(this.songs, this.index, this.loop)
   }
 
   /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than 600. */

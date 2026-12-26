@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react"
-import { ExternalLink } from "lucide-react"
+import { Check, ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { resetWelcome } from "@/components/welcome/WelcomeOverlay"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
-import { checkForUpdates } from "@/lib/updater"
+import { checkForUpdates, lookedWhen } from "@/lib/updater"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { Action } from "../controls"
@@ -45,7 +45,7 @@ const copy = (text: string, what: string) => void navigator.clipboard.writeText(
 
 export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   const { zoomLevel, zoomIn, zoomOut, setZoomLevel } = useSettingsStore()
-  const { status, availableVersion, install } = useUpdateStore()
+  const { status, availableVersion, install, newest, lookFailed } = useUpdateStore()
   const { version, health } = useFacts()
   const [keysOpen, setKeysOpen] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -63,13 +63,19 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
       `DB: ${health ? health.db_path : `${HOME}/aurora.db`}`, `Data dir: ${folder}`].join("\n"), "Details")
   }
 
-  const update = {
-    idle: ["Look for updates", asking ? "Looking…" : "Aurora also looks when it starts."],
-    error: ["Look for updates", "The last look did not work."],
+  // a time kept from before an update says nothing about this version
+  const when = newest && newest.version === version ? lookedWhen(newest.at) : null
+  const looked = lookFailed ? <>The last look did not work.{when && ` This was the newest version ${when}.`}</>
+    : when ? <><Check className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />This is the newest version. Looked {when}.</>
+    : "Aurora also looks when it starts."
+  const current: [string, React.ReactNode] = [version ? `Aurora ${version}` : "Aurora", looked]
+  const update: [string, React.ReactNode] = {
+    idle: current,
+    error: current,
     available: [`Aurora ${availableVersion} is ready`, "Your library and settings stay as they are."],
     downloading: [`Aurora ${availableVersion} is on its way`, "You can go on listening."],
     installed: ["The update is in place", "Close Aurora and open it again to use it."],
-  }[status]
+  }[status] as [string, React.ReactNode]
 
   const link = (id: string, name: string, line: string, words: string, href: string): Setting => ({
     id, group: "app", section: "Help", name, line, words, press: () => window.open(href, "_blank", "noopener"),
@@ -82,7 +88,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
         control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
           : status === "downloading" || status === "installed" ? <span className="set-value">{status === "installed" ? "Done" : "Loading…"}</span>
-          : <Action busy={asking} onClick={() => void check()}>Look now</Action>,
+          : <Action busy={asking} onClick={() => void check()}>{asking ? "Looking…" : when || lookFailed ? "Look again" : "Look now"}</Action>,
       },
       {
         id: "zoom", group: "app", section: "This app", name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",
@@ -97,7 +103,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         ...differs(zoomLevel, 100, setZoomLevel),
       },
       {
-        id: "keys", group: "app", section: "Help", name: "Keyboard shortcuts", line: "Press ? anywhere to see them.", words: "keys hotkeys shortcut keyboard help",
+        id: "keys", group: "app", section: "Help", name: "Keyboard shortcuts", line: "See them all and change the keys. Pressing ? opens the list anywhere.", words: "keys hotkeys shortcut keyboard help",
         press: () => setKeysOpen(true),
       },
       {

@@ -1,4 +1,7 @@
 import { create } from "zustand"
+import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
+import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
+import { store, stored } from "@/lib/storage"
 
 export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
@@ -19,11 +22,17 @@ interface SettingsState {
   continuePlayback: boolean
   zoomLevel: number
   audioEngine: AudioEngine
+  /** works in Aurora's own engine only */
+  equalizer: Equalizer
   lyricsOnlineLookup: boolean
   /** Under each line of the words, how it sounds in Latin letters. */
   showPronunciation: boolean
+  /** Under each line of the words, what it says in English. */
+  showTranslation: boolean
   /** an assistant on this computer may control the player */
   assistant: boolean
+  /** other programs on this computer may ask for a look at new songs */
+  tools: boolean
   lightShow: LightShow
   /** the ring of light a new song sends out */
   pulse: Pulse
@@ -33,7 +42,10 @@ interface SettingsState {
   coversAbove: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
+  /** the shortcuts that have another key than usual */
+  shortcutKeys: ChangedKeys
 
+  setShortcutKeys: (keys: ChangedKeys) => void
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
   setCrossfadeCurve: (curve: CrossfadeCurve) => void
@@ -41,9 +53,12 @@ interface SettingsState {
   setRespectTrims: (respect: boolean) => void
   setContinuePlayback: (continuePlayback: boolean) => void
   setAudioEngine: (engine: AudioEngine) => void
+  setEqualizer: (equalizer: Equalizer) => void
   setLyricsOnlineLookup: (on: boolean) => void
   setShowPronunciation: (on: boolean) => void
+  setShowTranslation: (on: boolean) => void
   setAssistant: (on: boolean) => void
+  setTools: (on: boolean) => void
   setLightShow: (lightShow: LightShow) => void
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
@@ -72,11 +87,11 @@ function snapZoom(level: number): number {
   return Math.round(clamped / 10) * 10
 }
 
+/** What was saved, or `fallback` where that is nothing, or of another type. */
 function load<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key)
-    if (raw === null) return fallback
-    return JSON.parse(raw) as T
+    const value: unknown = JSON.parse(stored(key) ?? "null")
+    return typeof value === typeof fallback ? (value as T) : fallback
   } catch {
     return fallback
   }
@@ -94,9 +109,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   respectTrims: load("aurora-respect-trims", true),
   continuePlayback: load("aurora-continue-playback", true),
   audioEngine: load<string>("aurora-audio-engine", "web") === "native" ? "native" : "web",
+  equalizer: toEqualizer(load<unknown>("aurora-equalizer", { on: false, gains: FLAT })),
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
   showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
+  showTranslation: load<boolean>("aurora-translation", false) === true,
   assistant: load<boolean>("aurora-assistant", false) === true,
+  tools: load<boolean>("aurora-tools", false) === true,
 
   lightShow: (() => {
     const raw = load<string>("aurora-light-show", "full")
@@ -113,116 +131,139 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
+  shortcutKeys: toKeys(load<unknown>("aurora-shortcut-keys", {})),
+  setShortcutKeys: (keys) => {
+    const shortcutKeys = toKeys(keys)
+    set({ shortcutKeys })
+    store("aurora-shortcut-keys", JSON.stringify(shortcutKeys))
+  },
   setPulse: (pulse) => {
-    localStorage.setItem("aurora-pulse", JSON.stringify(pulse))
     set({ pulse })
+    store("aurora-pulse", JSON.stringify(pulse))
   },
   setCoverBass: (coverBass) => {
-    localStorage.setItem("aurora-cover-bass", JSON.stringify(coverBass))
     set({ coverBass })
+    store("aurora-cover-bass", JSON.stringify(coverBass))
   },
   setCoversAbove: (coversAbove) => {
-    localStorage.setItem("aurora-covers-above", JSON.stringify(coversAbove))
     set({ coversAbove })
+    store("aurora-covers-above", JSON.stringify(coversAbove))
   },
   setFloorCovers: (floorCovers) => {
-    localStorage.setItem("aurora-floor-covers", JSON.stringify(floorCovers))
     set({ floorCovers })
+    store("aurora-floor-covers", JSON.stringify(floorCovers))
   },
   setAuroraBrightness: (percent) => {
     const auroraBrightness = clampBrightness(percent)
-    localStorage.setItem("aurora-brightness", JSON.stringify(auroraBrightness))
     set({ auroraBrightness })
+    store("aurora-brightness", JSON.stringify(auroraBrightness))
   },
   setDimWhenIdle: (dimWhenIdle) => {
-    localStorage.setItem("aurora-dim-idle", JSON.stringify(dimWhenIdle))
     set({ dimWhenIdle })
+    store("aurora-dim-idle", JSON.stringify(dimWhenIdle))
   },
 
   setLightShow: (lightShow) => {
-    localStorage.setItem("aurora-light-show", JSON.stringify(lightShow))
     set({ lightShow })
+    store("aurora-light-show", JSON.stringify(lightShow))
   },
 
   setCrossfadeEnabled: (enabled) => {
-    localStorage.setItem("aurora-xfade-enabled", JSON.stringify(enabled))
     set({ crossfadeEnabled: enabled })
+    store("aurora-xfade-enabled", JSON.stringify(enabled))
   },
 
   setCrossfadeDuration: (seconds) => {
     const clamped = Math.max(1, Math.min(12, seconds))
-    localStorage.setItem("aurora-xfade-duration", JSON.stringify(clamped))
     set({ crossfadeDuration: clamped })
+    store("aurora-xfade-duration", JSON.stringify(clamped))
   },
 
   setCrossfadeCurve: (curve) => {
-    localStorage.setItem("aurora-xfade-curve", JSON.stringify(curve))
     set({ crossfadeCurve: curve })
+    store("aurora-xfade-curve", JSON.stringify(curve))
   },
 
   setReplaygainMode: (mode) => {
-    localStorage.setItem("aurora-rg-mode", JSON.stringify(mode))
     set({ replaygainMode: mode })
+    store("aurora-rg-mode", JSON.stringify(mode))
   },
 
   setRespectTrims: (respect) => {
-    localStorage.setItem("aurora-respect-trims", JSON.stringify(respect))
     set({ respectTrims: respect })
+    store("aurora-respect-trims", JSON.stringify(respect))
   },
 
   setContinuePlayback: (v) => {
-    localStorage.setItem("aurora-continue-playback", JSON.stringify(v))
     set({ continuePlayback: v })
+    store("aurora-continue-playback", JSON.stringify(v))
   },
 
   setAudioEngine: (engine) => {
-    localStorage.setItem("aurora-audio-engine", JSON.stringify(engine))
     set({ audioEngine: engine })
+    store("aurora-audio-engine", JSON.stringify(engine))
+  },
+
+  setEqualizer: (value) => {
+    const equalizer = toEqualizer(value)
+    set({ equalizer })
+    store("aurora-equalizer", JSON.stringify(equalizer))
   },
 
   setShowPronunciation: (on) => {
-    localStorage.setItem("aurora-pronunciation", JSON.stringify(on))
     set({ showPronunciation: on })
+    store("aurora-pronunciation", JSON.stringify(on))
+  },
+
+  setShowTranslation: (on) => {
+    localStorage.setItem("aurora-translation", JSON.stringify(on))
+    set({ showTranslation: on })
   },
 
   setLyricsOnlineLookup: (on) => {
-    localStorage.setItem("aurora-lyrics-online", JSON.stringify(on))
     set({ lyricsOnlineLookup: on })
+    store("aurora-lyrics-online", JSON.stringify(on))
   },
 
   setAssistant: (assistant) => {
-    localStorage.setItem("aurora-assistant", JSON.stringify(assistant))
+    // stored first: the assistant's door opens with the state, and looks here whether it is wanted
+    store("aurora-assistant", JSON.stringify(assistant))
     set({ assistant })
+  },
+
+  setTools: (tools) => {
+    localStorage.setItem("aurora-tools", JSON.stringify(tools))
+    set({ tools })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),
 
   setZoomLevel: (level) => {
     const snapped = snapZoom(level)
-    localStorage.setItem("aurora-zoom", JSON.stringify(snapped))
     set({ zoomLevel: snapped })
+    store("aurora-zoom", JSON.stringify(snapped))
     applyWebviewZoom(snapped)
   },
 
   zoomIn: () => {
     const current = useSettingsStore.getState().zoomLevel
     const next = snapZoom(current + 10)
-    localStorage.setItem("aurora-zoom", JSON.stringify(next))
     set({ zoomLevel: next })
+    store("aurora-zoom", JSON.stringify(next))
     applyWebviewZoom(next)
   },
 
   zoomOut: () => {
     const current = useSettingsStore.getState().zoomLevel
     const next = snapZoom(current - 10)
-    localStorage.setItem("aurora-zoom", JSON.stringify(next))
     set({ zoomLevel: next })
+    store("aurora-zoom", JSON.stringify(next))
     applyWebviewZoom(next)
   },
 
   zoomReset: () => {
-    localStorage.setItem("aurora-zoom", JSON.stringify(100))
     set({ zoomLevel: 100 })
+    store("aurora-zoom", JSON.stringify(100))
     applyWebviewZoom(100)
   },
 

@@ -12,9 +12,11 @@ pub mod sync;
 mod sync_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod wire;
 
 pub use address::Address;
-pub use client::{Client, Limits};
+pub use client::Client;
+pub use wire::Limits;
 
 /// How to sign in. `Debug` never prints the value.
 #[derive(Clone)]
@@ -47,7 +49,7 @@ pub enum Error {
     BadAddress(&'static str),
     #[error("Cannot reach the server: {0}")]
     Unreachable(&'static str),
-    #[error("This is not a Subsonic server: {0}")]
+    #[error("This is not a Subsonic or Jellyfin server: {0}")]
     NotSubsonic(&'static str),
     #[error("This is not WebDAV storage: {0}")]
     NotWebdav(&'static str),
@@ -60,7 +62,7 @@ pub enum Error {
 }
 
 /// Every [`Error::Auth`] text, so that one kept as text is still told apart.
-const AUTH: [&str; 7] = [
+const AUTH: [&str; 8] = [
     "Wrong user name or password",
     "The server does not accept token sign-in for this user; use an API key",
     "The server does not accept this way of signing in",
@@ -68,6 +70,7 @@ const AUTH: [&str; 7] = [
     "This user is not allowed to do that on the server",
     "The server refused the sign-in",
     "This server does not offer API key sign-in",
+    crate::jellyfin::NO_KEYS,
 ];
 
 impl Error {
@@ -124,4 +127,7 @@ pub struct RemoteSong {
     pub replaygain_track_peak: Option<f64>,
     pub replaygain_album_gain: Option<f64>,
     pub replaygain_album_peak: Option<f64>,
+    pub isrc: Option<String>,
+    /// MusicBrainz' id of the recording.
+    pub mbid: Option<String>,
 }

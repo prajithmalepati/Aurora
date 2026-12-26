@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Outcome, classify, http_client};
+use super::{Outcome, classify, staying_client};
 use crate::db::scrobble::{Listen, Snapshot};
 
 fn track_metadata(title: &str, artist: &str, album: Option<&str>, duration_s: Option<i64>) -> Value {
@@ -41,7 +41,7 @@ pub fn build_now_playing(s: &Snapshot) -> Value {
 }
 
 fn post(base: &str, token: &str, body: &Value) -> Outcome {
-    let client = match http_client() {
+    let client = match staying_client() {
         Ok(c) => c,
         Err(e) => return Outcome::Transient(e),
     };
@@ -67,7 +67,7 @@ pub fn now_playing(base: &str, token: &str, s: &Snapshot) -> Outcome {
 
 /// Ok(Some(user_name)) = valid, Ok(None) = rejected, Err = could not ask.
 pub fn validate_token(base: &str, token: &str) -> Result<Option<String>, String> {
-    let client = http_client()?;
+    let client = staying_client()?;
     let url = format!("{}/1/validate-token", base.trim_end_matches('/'));
     let resp = client
         .get(url)
@@ -79,9 +79,9 @@ pub fn validate_token(base: &str, token: &str) -> Result<Option<String>, String>
         return Ok(None);
     }
     if status != 200 {
-        return Err(format!("ListenBrainz answered HTTP {status}"));
+        return Err(format!("the server answered HTTP {status}"));
     }
-    let v: Value = resp.json().map_err(|_| "unreadable ListenBrainz response".to_string())?;
+    let v: Value = resp.json().map_err(|_| "the answer is not one of a ListenBrainz server".to_string())?;
     if v["valid"].as_bool() == Some(true) {
         Ok(Some(v["user_name"].as_str().unwrap_or("").to_string()))
     } else {

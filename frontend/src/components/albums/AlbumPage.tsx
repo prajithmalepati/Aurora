@@ -1,6 +1,7 @@
 /* One album: its cover above, its songs below. */
 import { useEffect, useMemo, useState } from "react"
 import { ChevronLeft, Music } from "lucide-react"
+import { KeptCount } from "@/components/kept/KeptCount"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { albumTarget } from "@/components/menu/targets"
 import { openWith } from "@/components/shelf/openWith"
@@ -20,8 +21,8 @@ function useBackKeys(onBack: () => void) {
     const onKey = (e: KeyboardEvent) => {
       const back = e.key === "Escape" || (e.altKey && e.key === "ArrowLeft")
       if (!back || useStage.getState().lifted) return
-      // a dialog, a menu, a panel or rows being ticked have it first
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel]')) return
+      // a dialog, a menu, a panel, rows being ticked or songs being dragged have it first
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel], [data-song-drag]')) return
       // and so has a box being typed into
       if ((e.target as HTMLElement).closest?.("input, textarea")) return
       e.preventDefault()
@@ -63,7 +64,8 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   const given = useMemo(() => here?.songs ?? [], [here])
   const { songs, sorting } = useSorted(given, key)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
-  const playAll = (list: Song[]) => playSong(list[0], list)
+  const from = { kind: "album", name: album.album_name, by: album.album_artist } as const
+  const playAll = (list: Song[]) => playSong(list[0], list, null, undefined, from)
 
   return (
     <div className="album-page pb-4">
@@ -82,9 +84,15 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
             load: here ? () => Promise.resolve(songs) : undefined,
           })
         }
-        count={`${album.album_artist}, ${album.song_count} ${album.song_count === 1 ? "song" : "songs"}, ${duration(album.total_duration)}`}
+        count={
+          <>
+            {`${album.album_artist}, ${album.song_count} ${album.song_count === 1 ? "song" : "songs"}, ${duration(album.total_duration)}`}
+            <KeptCount of={{ album: album.album_name, artist: album.album_artist }} />
+          </>
+        }
         onPlay={playable.length ? () => playAll(playable) : undefined}
         onShuffle={playable.length ? () => playAll(shuffled(playable)) : undefined}
+        pending={!here}
         shelf={{
           albums,
           at,
@@ -109,7 +117,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
             songs={songs}
             loading={false}
             error={null}
-            onPlay={(song) => playSong(song, songs)}
+            onPlay={(song) => playSong(song, songs, null, undefined, from)}
             {...sorting}
             showSort={false}
             disableInfiniteScroll

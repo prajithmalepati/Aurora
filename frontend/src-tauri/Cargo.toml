@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.2.0-test.1"
+version = "2.2.0-test.10"
 license = "GPL-3.0-or-later"
 description = "Aurora music player"
 authors = ["Prajith"]
@@ -35,6 +35,11 @@ aurora_audio = { path = "../../rust/audio", features = ["device"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+zbus = "5.9"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Media_Control", "Win32_UI_WindowsAndMessaging"] }

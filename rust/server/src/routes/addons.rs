@@ -20,8 +20,18 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use aurora_core::addons::is_private_ip;
+use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
+use crate::translator::Translator;
 use super::envelope;
+
+mod owner;
+mod renew;
+#[cfg(test)]
+mod home_tests;
+
+use owner::{Owner, Place, is_allowed_loopback, is_localhost_name};
+use renew::{Heard, Renewal};
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -30,7 +40,6 @@ const _MAX_BODY_MANIFEST: u64 = 1024 * 1024; // 1 MB
 const _MAX_BODY_PROXY: u64 = 4 * 1024 * 1024;    // 4 MB
 const _COOLDOWN_SECONDS: i64 = 300; // 5 min
 const _FAIL_THRESHOLD: i64 = 3;
-const _LOCALHOST_HOSTNAMES: &[&str] = &["localhost", "127.0.0.1", "::1"];
 
 // ── SSRF-Validating DNS Resolver ──────────────────────────────────────
 
@@ -75,35 +84,6 @@ async fn resolve_and_vet(host: &str) -> Result<Vec<SocketAddr>, String> {
     Ok(vetted)
 }
 
-/// True for the loopback hosts the dev allow-list permits. IPv6 literals are
-/// matched on the parsed address, so `[::1]` (the form the url crate yields)
-/// is recognised.
-fn is_allowed_loopback(host: &url::Host<&str>) -> bool {
-    match host {
-        url::Host::Domain(d) => _LOCALHOST_HOSTNAMES.contains(d),
-        url::Host::Ipv4(ip) => *ip == Ipv4Addr::LOCALHOST,
-        url::Host::Ipv6(ip) => ip.is_loopback() && ip.to_string() == "::1",
-    }
-}
-
-/// The loopback address an addon was registered with. Addons are third party,
-/// so this is the only thing on this machine their URLs may reach.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LoopbackOrigin {
-    host: url::Host<String>,
-    port: u16,
-}
-
-/// The origin of `url` when it names a loopback host, else `None`.
-fn loopback_origin(url: &str) -> Option<LoopbackOrigin> {
-    let parsed = url::Url::parse(url).ok()?;
-    let host = parsed.host()?;
-    if !is_allowed_loopback(&host) {
-        return None;
-    }
-    Some(LoopbackOrigin { host: host.to_owned(), port: parsed.port_or_known_default()? })
-}
-
 /// reqwest DNS resolver that blocks private/resolved IPs.
 /// Implements the connect-time anti-rebinding defense (F2).
 struct SsrfResolver {
@@ -116,7 +96,7 @@ impl reqwest::dns::Resolve for SsrfResolver {
         let allow_localhost = self.allow_localhost;
         Box::pin(async move {
             let host = name.as_str().to_string();
-            if allow_localhost && _LOCALHOST_HOSTNAMES.contains(&host.as_str()) {
+            if allow_localhost && is_localhost_name(&host) {
                 let addrs = tokio::net::lookup_host((host.as_str(), 0u16))
                     .await
                     .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
@@ -168,24 +148,41 @@ impl TokenBucket {
 
 // ── Shared State ──────────────────────────────────────────────────────
 
-/// A client for remote hosts and one for an addon's own loopback origin, so a
-/// strict connection can never resolve or reuse a path to this machine.
+/// A client for remote hosts, one for an addon's own loopback origin and one for
+/// its origin at home, so a strict connection can never resolve or reuse a path
+/// to this machine or network. The last two never go through a proxy.
 struct Clients {
     remote: reqwest::Client,
     loopback: reqwest::Client,
+    home: reqwest::Client,
 }
 
+const NO_CLIENT: &str = "failed to build SSRF-safe HTTP client";
+type Configure = fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder;
+
 impl Clients {
-    fn new(configure: fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> Self {
-        let build = |allow_localhost| {
-            let builder = reqwest::Client::builder()
-                .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
-                .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
-                .connect_timeout(Duration::from_secs(10))
-                .pool_max_idle_per_host(5);
-            configure(builder).build().expect("failed to build SSRF-safe HTTP client")
-        };
-        Self { remote: build(false), loopback: build(true) }
+    fn new(configure: Configure) -> Self {
+        Self {
+            remote: configure(Self::builder(false)).build().expect(NO_CLIENT),
+            loopback: configure(Self::builder(true).no_proxy()).build().expect(NO_CLIENT),
+            home: configure(Self::builder(false).no_proxy()).build().expect(NO_CLIENT),
+        }
+    }
+
+    fn builder(allow_localhost: bool) -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
+            .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
+            .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
+            .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(5)
+    }
+
+    fn at(&self, place: Place) -> &reqwest::Client {
+        match place {
+            Place::Remote => &self.remote,
+            Place::Loopback => &self.loopback,
+            Place::Home => &self.home,
+        }
     }
 }
 
@@ -196,14 +193,22 @@ pub struct AddonState {
     /// bodies are not cut off (only connect and per-read timeouts apply).
     stream: Clients,
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
+    heard: Heard,
+    pub translator: Translator,
 }
 
 impl AddonState {
     pub fn new() -> Self {
+        Self::with_translator(Translator::default())
+    }
+
+    pub fn with_translator(translator: Translator) -> Self {
         Self {
             http: Clients::new(|b| b.timeout(Duration::from_secs(30))),
             stream: Clients::new(|b| b.read_timeout(Duration::from_secs(30))),
             rate_limiters: Mutex::new(HashMap::new()),
+            heard: Heard::default(),
+            translator,
         }
     }
 }
@@ -217,12 +222,13 @@ impl Default for AddonState {
 // ── SSRF Validation (pre-flight) ─────────────────────────────────────
 
 /// Validate a URL against SSRF. Returns error detail string on rejection, else
-/// whether the URL is on loopback. Loopback is refused unless it is exactly
-/// `owner`, the origin the requesting addon was registered with.
+/// where the URL is. Loopback, and an address at home, are refused unless they
+/// are exactly the origin the requesting addon, `owner`, was registered with;
+/// at home the user must have said yes to it as well.
 async fn validate_url_for_ssrf(
     url: &str,
-    owner: Option<&LoopbackOrigin>,
-) -> Result<bool, (StatusCode, String)> {
+    owner: Option<&Owner>,
+) -> Result<Place, (StatusCode, String)> {
     let parsed = match url::Url::parse(url) {
         Ok(u) => u,
         Err(_) => return Err((StatusCode::BAD_REQUEST, "Invalid URL".to_string())),
@@ -240,6 +246,10 @@ async fn validate_url_for_ssrf(
 
     let loopback = is_allowed_loopback(&host);
 
+    if owner.is_some_and(|o| o.owns_at_home(&parsed)) {
+        return Ok(Place::Home);
+    }
+
     if scheme == "http" && !loopback {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -248,13 +258,13 @@ async fn validate_url_for_ssrf(
     }
 
     if loopback {
-        if owner.is_none() || loopback_origin(url).as_ref() != owner {
+        if !owner.is_some_and(|o| o.owns_loopback(&parsed)) {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "Loopback URLs are only allowed for the local addon that owns them".to_string(),
             ));
         }
-        return Ok(true);
+        return Ok(Place::Loopback);
     }
 
     match host {
@@ -273,37 +283,37 @@ async fn validate_url_for_ssrf(
         }
     }
 
-    Ok(false)
+    Ok(Place::Remote)
 }
 
-/// Validate one request of a redirect chain. `from_loopback` describes the hop
+/// Validate one request of a redirect chain. `from` is where the hop was
 /// that redirected here (`None` for the first request).
 async fn check_hop(
     url: &str,
-    owner: Option<&LoopbackOrigin>,
-    from_loopback: Option<bool>,
-) -> Result<bool, (StatusCode, String)> {
-    let loopback = validate_url_for_ssrf(url, owner).await?;
-    if loopback && from_loopback == Some(false) {
+    owner: Option<&Owner>,
+    from: Option<Place>,
+) -> Result<Place, (StatusCode, String)> {
+    let place = validate_url_for_ssrf(url, owner).await?;
+    if place != Place::Remote && from == Some(Place::Remote) {
         return Err((
             StatusCode::BAD_REQUEST,
-            "Redirect from a remote host to loopback refused".to_string(),
+            "Redirect from a remote host to loopback or the home network refused".to_string(),
         ));
     }
-    Ok(loopback)
+    Ok(place)
 }
 
 // ── Safe Fetch with Redirect + Size Cap ───────────────────────────────
 
 /// Read the response body with a running byte count, aborting past max_bytes.
 /// Mirrors Python's chunked read + abort (addons.py:140-147).
-async fn read_body_capped(
+pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
-        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e))
+        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e.without_url()))
     })? {
         if (body.len() as u64) + (chunk.len() as u64) > max_bytes {
             return Err((
@@ -317,37 +327,45 @@ async fn read_body_capped(
 }
 
 /// Fetch a URL with manual redirect following + SSRF validation on every hop.
+/// An address may hold a key: no error, here or later, names it.
 async fn safe_get(
     clients: &Clients,
-    owner: Option<&LoopbackOrigin>,
+    owner: Option<&Owner>,
     url: &str,
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
-    safe_get_ranged(clients, owner, url, params, max_body_bytes, None).await
+    safe_get_ranged(clients, owner, url, params, max_body_bytes, None, None).await
 }
 
-/// `safe_get` with an optional `Range` header forwarded on every hop.
+/// `safe_get` with an optional `Range` header, and its `If-Range`, forwarded on every hop.
 async fn safe_get_ranged(
     clients: &Clients,
-    owner: Option<&LoopbackOrigin>,
+    owner: Option<&Owner>,
     url: &str,
     params: Option<&[(&str, &str)]>,
     max_body_bytes: u64,
     range: Option<&str>,
+    if_range: Option<&str>,
 ) -> Result<reqwest::Response, (StatusCode, String)> {
     let mut current_url = url.to_string();
     let mut current_params = params;
-    let mut from_loopback = None;
+    let mut from = None;
+    let mut own = true;
 
     for _hop in 0..=_MAX_REDIRECTS {
-        let loopback = check_hop(&current_url, owner, from_loopback).await?;
-        from_loopback = Some(loopback);
-        let client = if loopback { &clients.loopback } else { &clients.remote };
+        let place = check_hop(&current_url, owner, from).await?;
+        from = Some(place);
 
-        let mut req = client.get(&current_url);
+        let mut req = clients.at(place).get(&current_url);
+        if let Some((name, value)) = owner.and_then(|o| o.key_for(&current_url, &mut own)) {
+            req = req.header(name.clone(), value.clone());
+        }
         if let Some(r) = range {
             req = req.header(reqwest::header::RANGE, r);
+        }
+        if let Some(etag) = if_range {
+            req = req.header(reqwest::header::IF_RANGE, etag);
         }
         if let Some(p) = current_params {
             req = req.query(p);
@@ -355,7 +373,7 @@ async fn safe_get_ranged(
         current_params = None;
 
         let resp = req.send().await.map_err(|e| {
-            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e))
+            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e.without_url()))
         })?;
 
         let status = resp.status();
@@ -394,8 +412,19 @@ async fn safe_get_ranged(
 /// A file another service passes on: fetched under the rules for remote add-ons
 /// (https, no private addresses, every redirect checked), with nothing of the
 /// user's sign-in. The error is dropped, as it would carry the address.
-pub(crate) async fn fetch_public(state: &AddonState, url: &str, range: Option<&str>) -> Option<reqwest::Response> {
-    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range).await.ok()
+pub(crate) async fn fetch_public(
+    state: &AddonState,
+    url: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Option<reqwest::Response> {
+    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range, if_range).await.ok()
+}
+
+/// A file under `base`, by the same rules. `base` itself may be on this computer, as an add-on's address may.
+pub(crate) async fn fetch_from(state: &AddonState, base: &str, file: &str) -> Option<reqwest::Response> {
+    let owner = Owner::new(base, false, None);
+    safe_get(&state.stream, owner.as_ref(), &format!("{base}{file}"), None, u64::MAX).await.ok()
 }
 
 // ── Circuit Breaker ───────────────────────────────────────────────────
@@ -430,6 +459,10 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
         ));
     }
 
+    if data["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "Manifest field id must be a text that is not empty".to_string()));
+    }
+
     let valid_types = ["track", "album", "artist", "playlist"];
     // Optional in the Eclipse format; a manifest without it offers tracks.
     let default_types = serde_json::json!(["track"]);
@@ -456,13 +489,55 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
 
 // ── Response Normalization ────────────────────────────────────────────
 
+const _SEARCH_FIELDS: &[&str] = &["tracks", "albums", "artists", "playlists"];
+const _STREAM_FIELDS: &[&str] = &["url"];
+const _LYRICS_FIELDS: &[&str] = &["lyrics"];
+
+/// An add-on answers with the fields themselves or with the same fields inside `data`.
+fn payload<'a>(raw: &'a Value, fields: &[&str]) -> &'a Value {
+    let bare = fields.iter().any(|f| raw.get(f).is_some_and(|v| !v.is_null()));
+    raw.get("data").filter(|d| !bare && d.is_object()).unwrap_or(raw)
+}
+
+/// A track as the window can show and add it, or `None` without an id, a title or an artist.
+/// Fields Aurora does not know pass through.
+fn clean_track(track: &Value) -> Option<Value> {
+    let mut track = track.as_object()?.clone();
+    // some number their tracks
+    if let Some(id) = track.get_mut("id").filter(|id| id.is_number()) {
+        *id = id.to_string().into();
+    }
+    let text = |key: &str| track.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    text("id")?;
+    if !["title", "artist"].iter().all(|key| track.get(*key).is_some_and(Value::is_string)) {
+        return None;
+    }
+    // the window reads a cover from `artworkURL` only
+    let cover = ["artworkURL", "image", "cover", "albumCover"].into_iter().find_map(text).map(str::to_string);
+    for key in ["album", "artworkURL", "streamURL"] {
+        if let Some(value) = track.get_mut(key).filter(|v| v.as_str().is_none_or(str::is_empty)) {
+            *value = Value::Null;
+        }
+    }
+    if let Some(cover) = cover {
+        track.insert("artworkURL".into(), cover.into());
+    }
+    if let Some(seconds) = track.get_mut("duration") {
+        *seconds = seconds.as_f64().filter(|s| (0.0..1e9).contains(s)).map(|s| s.round() as i64).into();
+    }
+    Some(track.into())
+}
+
 fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _SEARCH_FIELDS);
+    let tracks: Vec<Value> = raw.get("tracks").and_then(Value::as_array).into_iter().flatten().filter_map(clean_track).collect();
+    let list = |key: &str| raw.get(key).filter(|l| l.is_array()).cloned().unwrap_or_else(|| Value::Array(vec![]));
     serde_json::json!({
         "data": {
-            "tracks": raw.get("tracks").cloned().unwrap_or(Value::Array(vec![])),
-            "albums": raw.get("albums").cloned().unwrap_or(Value::Array(vec![])),
-            "artists": raw.get("artists").cloned().unwrap_or(Value::Array(vec![])),
-            "playlists": raw.get("playlists").cloned().unwrap_or(Value::Array(vec![])),
+            "tracks": tracks,
+            "albums": list("albums"),
+            "artists": list("artists"),
+            "playlists": list("playlists"),
         },
         "meta": {"addon_id": addon_id},
         "message": "ok",
@@ -470,6 +545,7 @@ fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _STREAM_FIELDS);
     serde_json::json!({
         "data": {
             "url": raw.get("url"),
@@ -483,6 +559,7 @@ fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _LYRICS_FIELDS);
     serde_json::json!({
         "data": {
             "lyrics": raw.get("lyrics").cloned().unwrap_or(Value::String(String::new())),
@@ -492,17 +569,99 @@ fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
     })
 }
 
-/// The loopback origin `addon_id` may reach: the one it was registered with,
-/// and only while it is enabled.
-fn enabled_loopback_owner(
+/// Whether `addon_id` is switched on; `None` when it is not there (any more).
+fn is_enabled(conn: &aurora_core::rusqlite::Connection, addon_id: &str) -> Option<bool> {
+    let addon = aurora_core::db::queries::get_addon(conn, addon_id).ok().flatten()?;
+    addon["enabled"].as_bool()
+}
+
+/// What `addon` may reach besides public addresses, and the header the user gave it.
+fn owner_of(state: &AppState, addon: &Value) -> Option<Owner> {
+    let (id, base_url) = (addon["id"].as_str()?, addon["base_url"].as_str()?);
+    let key = kept_key(state, id, base_url).and_then(|k| owner::header(&k.name, &k.value).ok());
+    Owner::new(base_url, addon["at_home"].as_bool().unwrap_or(false), key)
+}
+
+/// As above, and only while the addon is enabled.
+fn enabled_owner(
+    state: &AppState,
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
-) -> Option<LoopbackOrigin> {
+) -> Option<Owner> {
     let addon = aurora_core::db::queries::get_addon(conn, addon_id).ok().flatten()?;
     if !addon["enabled"].as_bool().unwrap_or(false) {
         return None;
     }
-    addon["base_url"].as_str().and_then(loopback_origin)
+    owner_of(state, &addon)
+}
+
+// ── The user's header for an add-on ───────────────────────────────────
+
+/// Never for another address than the one it was typed for.
+fn kept_key(state: &AppState, addon_id: &str, base_url: &str) -> Option<AddonKey> {
+    let file = secrets::path_for(state.db_path.as_deref()?);
+    secrets::load(&file).addons.remove(addon_id).filter(|k| k.base_url == base_url)
+}
+
+fn change_key(state: &AppState, addon_id: &str, key: Option<AddonKey>) -> std::io::Result<()> {
+    let db_path = state.db_path.as_deref().ok_or_else(|| std::io::Error::other("there is no data folder"))?;
+    let file = secrets::path_for(db_path);
+    if key.is_none() && !file.exists() {
+        return Ok(());
+    }
+    secrets::update(&file, |s| {
+        match key {
+            Some(key) => s.addons.insert(addon_id.to_string(), key),
+            None => s.addons.remove(addon_id),
+        };
+    })
+}
+
+/// A header's name and value, as typed. No `Debug`: the value must not be printable.
+#[derive(Deserialize)]
+pub struct TypedKey {
+    pub name: String,
+    pub value: String,
+}
+
+impl TypedKey {
+    fn checked(self, base_url: &str) -> Result<AddonKey, Box<Response>> {
+        let (name, value) = (self.name.trim().to_string(), self.value.trim_matches(' ').to_string());
+        match owner::header(&name, &value) {
+            Ok(_) => Ok(AddonKey { base_url: base_url.to_string(), name, value }),
+            Err(why) => Err(Box::new(envelope::unprocessable(why).into_response())),
+        }
+    }
+}
+
+const KEY_NOT_KEPT: &str = "The key could not be written to secrets.json";
+
+/// PUT /api/addons/{addon_id}/key — the answer does not repeat it.
+pub async fn keep_addon_key(
+    State(state): State<Arc<AppState>>,
+    Path(addon_id): Path<String>,
+    Json(typed): Json<TypedKey>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let Ok(Some(addon)) = aurora_core::db::queries::get_addon(&conn, &addon_id) else {
+        return envelope::not_found("Addon not found").into_response();
+    };
+    let key = match typed.checked(addon["base_url"].as_str().unwrap_or("")) {
+        Ok(key) => key,
+        Err(refused) => return *refused,
+    };
+    match change_key(&state, &addon_id, Some(key)) {
+        Ok(()) => Json(serde_json::json!({"message": "ok"})).into_response(),
+        Err(_) => detail(StatusCode::INTERNAL_SERVER_ERROR, KEY_NOT_KEPT),
+    }
+}
+
+/// DELETE /api/addons/{addon_id}/key
+pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>) -> Response {
+    match change_key(&state, &addon_id, None) {
+        Ok(()) => Json(serde_json::json!({"message": "ok"})).into_response(),
+        Err(_) => detail(StatusCode::INTERNAL_SERVER_ERROR, "The key could not be erased from secrets.json"),
+    }
 }
 
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
@@ -511,7 +670,7 @@ fn enabled_loopback_owner(
 fn get_addon_checked(
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
-) -> Result<(Value, String, Value), Response> {
+) -> Result<(Value, Value), Response> {
     let (addon, manifest_str) = aurora_core::db::queries::get_addon_full(conn, addon_id)
         .map_err(|e| envelope::bad_request(&e.to_string()).into_response())?
         .ok_or_else(|| envelope::not_found("Addon not found").into_response())?;
@@ -531,11 +690,10 @@ fn get_addon_checked(
         ).into_response());
     }
 
-    let base_url = addon["base_url"].as_str().unwrap_or("").to_string();
     let manifest: Value = serde_json::from_str(&manifest_str)
         .unwrap_or(Value::Object(serde_json::Map::new()));
 
-    Ok((addon, base_url, manifest))
+    Ok((addon, manifest))
 }
 
 fn get_addon_rpm(manifest: &Value) -> u32 {
@@ -543,8 +701,12 @@ fn get_addon_rpm(manifest: &Value) -> u32 {
         .get("aurora")
         .and_then(|a| a.get("rate_limit_rpm"))
         .and_then(|v| v.as_u64())
-        .unwrap_or(60) as u32
+        .unwrap_or(60)
+        .clamp(1, u32::MAX.into()) as u32
 }
+
+/// Thirty days.
+const _LONGEST_TTL: i64 = 30 * 24 * 3600;
 
 fn get_stream_ttl(manifest: &Value) -> i64 {
     manifest
@@ -552,6 +714,23 @@ fn get_stream_ttl(manifest: &Value) -> i64 {
         .and_then(|a| a.get("stream_ttl_seconds"))
         .and_then(|v| v.as_i64())
         .unwrap_or(3600)
+        .clamp(0, _LONGEST_TTL)
+}
+
+/// The last second a four-digit year can name.
+const _LAST_SECOND: i64 = 253_402_300_799;
+
+/// When the address in a `/stream` answer runs out: as the add-on says, else after the manifest's time.
+fn stream_expires_at(answer: &Value, manifest: &Value) -> String {
+    answer
+        .get("expiresAt")
+        .and_then(Value::as_f64)
+        .map(|at| at as i64)
+        .filter(|at| (1..=_LAST_SECOND).contains(at))
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(get_stream_ttl(manifest)))
+        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
+        .to_string()
 }
 
 // ── Upstream stream path ──────────────────────────────────────────────
@@ -584,15 +763,15 @@ fn stream_path_or_response(external_id: &str) -> Result<String, Response> {
 
 async fn proxy_request(
     state: &Arc<AppState>,
-    addon_id: &str,
-    base_url: &str,
+    addon: &Value,
     manifest: &Value,
     path: &str,
     params: Option<&[(&str, &str)]>,
 ) -> Result<Value, Box<Response>> {
-    let url = format!("{}{}", base_url, path);
+    let addon_id = addon["id"].as_str().unwrap_or("");
+    let url = format!("{}{}", addon["base_url"].as_str().unwrap_or(""), path);
 
-    let owner = loopback_origin(base_url);
+    let owner = owner_of(state, addon);
     validate_url_for_ssrf(&url, owner.as_ref()).await.map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
 
     // Rate limit
@@ -610,40 +789,30 @@ async fn proxy_request(
         }
     }
 
-    let result = safe_get(&state.addon_state.http, owner.as_ref(), &url, params, _MAX_BODY_PROXY).await;
-
-    match result {
-        Ok(resp) => {
-            let status = resp.status();
-            if status.is_success() {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_success(&conn, addon_id);
-
-                // F1: read body with running byte cap — chunked responses bypass Content-Length check.
-                let body_bytes = read_body_capped(resp, _MAX_BODY_PROXY).await.map_err(|(s, m)| {
-                    (s, Json(serde_json::json!({"detail": m}))).into_response()
-                })?;
-                let body = String::from_utf8(body_bytes).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid UTF-8: {}", e)}))).into_response()
-                })?;
-                Ok(serde_json::from_str(&body).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid JSON: {}", e)}))).into_response()
-                })?)
-            } else {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-                Err(Box::new((
-                    StatusCode::BAD_GATEWAY,
-                    Json(serde_json::json!({"detail": format!("Addon returned {}", status.as_u16())})),
-                ).into_response()))
-            }
-        }
-        Err((s, m)) => {
-            let conn = state.conn.lock().await;
-            let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-            Err(Box::new((s, Json(serde_json::json!({"detail": m}))).into_response()))
-        }
+    // The answer is read to its end before the library is touched: a slow add-on holds nobody up.
+    let result = fetch_json(&state.addon_state.http, owner.as_ref(), &url, params).await;
+    {
+        let conn = state.conn.lock().await;
+        let _ = match &result {
+            Ok(_) => aurora_core::db::queries::update_addon_success(&conn, addon_id),
+            Err(_) => aurora_core::db::queries::update_addon_failure(&conn, addon_id),
+        };
     }
+    result.map_err(|(s, m)| Box::new(detail(s, m)))
+}
+
+async fn fetch_json(
+    clients: &Clients,
+    owner: Option<&Owner>,
+    url: &str,
+    params: Option<&[(&str, &str)]>,
+) -> Result<Value, (StatusCode, String)> {
+    let resp = safe_get(clients, owner, url, params, _MAX_BODY_PROXY).await?;
+    if !resp.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("Addon returned {}", resp.status().as_u16())));
+    }
+    let body = read_body_capped(resp, _MAX_BODY_PROXY).await?;
+    serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_GATEWAY, format!("Invalid JSON: {e}")))
 }
 
 // ── Request Bodies ────────────────────────────────────────────────────
@@ -651,6 +820,10 @@ async fn proxy_request(
 #[derive(Deserialize)]
 pub struct AddonCreate {
     pub base_url: String,
+    /// The user's yes to an address on the home network.
+    #[serde(default)]
+    pub at_home: bool,
+    pub key: Option<TypedKey>,
 }
 
 #[derive(Deserialize)]
@@ -679,8 +852,25 @@ pub async fn add_addon(
     let base_url = body.base_url.trim_end_matches('/').to_string();
     let manifest_url = format!("{}/manifest.json", base_url);
 
+    let key = match body.key.map(|k| k.checked(&base_url)).transpose() {
+        Ok(key) => key,
+        Err(refused) => return *refused,
+    };
+
+    let found = owner::at_home(&base_url).await;
+    let at_home = found.is_some();
+    // the yes is for the address that was shown, so for a number and not for a name
+    if let Some(found) = found.filter(|f| !body.at_home || f.base_url != base_url) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
+            "detail": format!("This add-on is at {}, on your home network", found.address),
+            "code": "at_home",
+            "data": {"address": found.address, "base_url": found.base_url},
+        }))).into_response();
+    }
+
     // Registering a loopback addon is what grants it its own origin.
-    let owner = loopback_origin(&base_url);
+    let header = key.as_ref().and_then(|k| owner::header(&k.name, &k.value).ok());
+    let owner = Owner::new(&base_url, at_home, header);
     if let Err((s, m)) = validate_url_for_ssrf(&base_url, owner.as_ref()).await {
         return (s, Json(serde_json::json!({"detail": m}))).into_response();
     }
@@ -709,9 +899,13 @@ pub async fn add_addon(
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Addon manifest returned {}", resp.status().as_u16())}))).into_response();
     }
 
-    let manifest: Value = match resp.json().await {
+    let body = match read_body_capped(resp, _MAX_BODY_MANIFEST).await {
+        Ok(b) => b,
+        Err((s, m)) => return detail(s, m),
+    };
+    let manifest: Value = match serde_json::from_slice(&body) {
         Ok(m) => m,
-        Err(e) => return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid manifest JSON: {}", e)}))).into_response(),
+        Err(e) => return detail(StatusCode::BAD_GATEWAY, format!("Invalid manifest JSON: {e}")),
     };
 
     if let Err((s, m)) = validate_manifest(&manifest) {
@@ -726,6 +920,13 @@ pub async fn add_addon(
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::insert_addon(&conn, &addon_id, &base_url, addon_name.as_deref(), addon_version.as_deref(), &manifest_json) {
         Ok(_) => {
+            let has_key = key.is_some();
+            let kept = key.is_none_or(|k| change_key(&state, &addon_id, Some(k)).is_ok());
+            if !kept || (at_home && aurora_core::db::queries::set_addon_at_home(&conn, &addon_id).is_err()) {
+                let _ = change_key(&state, &addon_id, None);
+                let _ = aurora_core::db::queries::delete_addon(&conn, &addon_id);
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "The add-on could not be saved");
+            }
             let now = aurora_core::db::queries::chrono_now();
             envelope::ok(
                 serde_json::json!({
@@ -736,6 +937,8 @@ pub async fn add_addon(
                     "enabled": true,
                     "fail_count": 0,
                     "last_ok_at": now,
+                    "at_home": at_home,
+                    "has_key": has_key,
                 }),
                 "ok",
             ).into_response()
@@ -755,7 +958,14 @@ pub async fn add_addon(
 pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::list_addons(&conn) {
-        Ok(addons) => envelope::ok(Value::Array(addons), "ok").into_response(),
+        Ok(mut addons) => {
+            for addon in &mut addons {
+                let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
+                let has_key = kept_key(&state, id, base_url).is_some();
+                addon["has_key"] = has_key.into();
+            }
+            envelope::ok(Value::Array(addons), "ok").into_response()
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
@@ -781,7 +991,13 @@ pub async fn delete_addon(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::delete_addon(&conn, &addon_id) {
-        Ok(true) => Json(serde_json::json!({"message": "ok"})).into_response(),
+        Ok(true) => {
+            // in-memory test harness: no file, no key
+            if state.db_path.is_some() && change_key(&state, &addon_id, None).is_err() {
+                return detail(StatusCode::INTERNAL_SERVER_ERROR, "The add-on was removed, but its key could not be erased from secrets.json");
+            }
+            Json(serde_json::json!({"message": "ok"})).into_response()
+        }
         Ok(false) => envelope::not_found("Addon not found").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
@@ -802,7 +1018,7 @@ pub async fn addon_search(
     Query(params): Query<SearchParams>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    let (_addon, base_url, manifest) = match get_addon_checked(&conn, &addon_id) {
+    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -812,7 +1028,7 @@ pub async fn addon_search(
     let q = params.q.clone();
     let query_params = [("q", q.as_str()), ("limit", &limit.to_string())];
 
-    let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, "/search", Some(&query_params)).await {
+    let raw = match proxy_request(&state, &addon, &manifest, "/search", Some(&query_params)).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -826,7 +1042,7 @@ pub async fn addon_stream(
     Path((addon_id, external_id)): Path<(String, String)>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    let (_addon, base_url, manifest) = match get_addon_checked(&conn, &addon_id) {
+    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -836,7 +1052,7 @@ pub async fn addon_stream(
         Ok(p) => p,
         Err(resp) => return resp,
     };
-    let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
+    let raw = match proxy_request(&state, &addon, &manifest, &path, None).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -857,14 +1073,14 @@ pub async fn addon_lyrics(
     Query(params): Query<LyricsParams>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    let (_addon, base_url, manifest) = match get_addon_checked(&conn, &addon_id) {
+    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     drop(conn);
 
     let query_params = [("artist", params.artist.as_str()), ("title", params.title.as_str())];
-    let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, "/lyrics", Some(&query_params)).await {
+    let raw = match proxy_request(&state, &addon, &manifest, "/lyrics", Some(&query_params)).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -881,32 +1097,29 @@ pub async fn save_addon_track(
     Json(body): Json<AddonSaveTrack>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    let (_addon, base_url, manifest) = match get_addon_checked(&conn, &addon_id) {
+    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     drop(conn);
 
-    let ttl = get_stream_ttl(&manifest);
-
     let (stream_url, stream_url_expires_at) = if let Some(url) = body.stream_url {
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(&Value::Null, &manifest))
     } else {
         let path = match stream_path_or_response(&body.external_id) {
             Ok(p) => p,
             Err(resp) => return resp,
         };
-        let raw = match proxy_request(&state, &addon_id, &base_url, &manifest, &path, None).await {
+        let raw = match proxy_request(&state, &addon, &manifest, &path, None).await {
             Ok(v) => v,
             Err(resp) => return *resp,
         };
-        let url = raw["url"].as_str().unwrap_or("").to_string();
+        let answer = payload(&raw, _STREAM_FIELDS);
+        let url = answer["url"].as_str().unwrap_or("").to_string();
         if url.is_empty() {
             return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
         }
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(answer, &manifest))
     };
 
     let conn = state.conn.lock().await;
@@ -929,6 +1142,23 @@ pub async fn save_addon_track(
             }
         }
     }
+}
+
+/// A new link for a song from its addon, and when it ends.
+async fn fresh_link(
+    state: &Arc<AppState>,
+    addon_id: &str,
+    external_id: &str,
+) -> Result<(String, String), Box<Response>> {
+    let (addon, manifest) = get_addon_checked(&*state.conn.lock().await, addon_id).map_err(Box::new)?;
+    let path = stream_path_or_response(external_id).map_err(Box::new)?;
+    let raw = proxy_request(state, &addon, &manifest, &path, None).await?;
+    let answer = payload(&raw, _STREAM_FIELDS);
+    let url = answer["url"].as_str().unwrap_or("");
+    if url.is_empty() {
+        return Err(Box::new(detail(StatusCode::BAD_GATEWAY, "Addon did not return a stream URL")));
+    }
+    Ok((url.to_string(), stream_expires_at(answer, &manifest)))
 }
 
 /// GET /api/songs/{song_id}/resolve — resolve playback URL.
@@ -963,6 +1193,13 @@ pub async fn resolve_stream(
         })).into_response();
     }
 
+    // An address may be good for a while yet: switched off or removed, the add-on is left alone at once.
+    match source.strip_prefix("addon:").map(|id| is_enabled(&conn, id)) {
+        Some(None) => return envelope::not_found("Addon not found").into_response(),
+        Some(Some(false)) => return envelope::forbidden("Addon is disabled").into_response(),
+        _ => {}
+    }
+
     // 2. Fresh stream URL
     if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
         if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
@@ -986,33 +1223,17 @@ pub async fn resolve_stream(
         None => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Song has no external_id for re-resolution"}))).into_response(),
     };
 
-    let (_addon, base_url, manifest) = match get_addon_checked(&conn, addon_id) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
     drop(conn);
-
-    let path = match stream_path_or_response(&ext_id) {
-        Ok(p) => p,
-        Err(resp) => return resp,
-    };
-    let raw = match proxy_request(&state, addon_id, &base_url, &manifest, &path, None).await {
-        Ok(v) => v,
+    let (new_url, new_expires) = match fresh_link(&state, addon_id, &ext_id).await {
+        Ok(link) => link,
         Err(resp) => return *resp,
     };
 
-    let new_url = raw["url"].as_str().unwrap_or("");
-    if new_url.is_empty() {
-        return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
-    }
-
-    let ttl = get_stream_ttl(&manifest);
-    let new_expires = (chrono::Utc::now() + chrono::Duration::seconds(ttl))
-        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
-        .to_string();
-
     let conn = state.conn.lock().await;
-    let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires);
+    // the player is handed the kept address, not this one
+    if let Err(e) = aurora_core::db::queries::update_song_stream_url(&conn, song_id, &new_url, &new_expires) {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
 
     Json(serde_json::json!({
         "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": new_expires, "re-resolved": true},
@@ -1039,7 +1260,7 @@ fn sidecar_stream_url(state: &AppState, headers: &HeaderMap, song_id: i64) -> St
 }
 
 /// `127.0.0.1[:port]`, `localhost[:port]` or `[::1][:port]`, nothing else.
-fn is_loopback_host_header(host: &str) -> bool {
+pub(crate) fn is_loopback_host_header(host: &str) -> bool {
     let (name, port) = match host.rsplit_once(':') {
         Some((n, p)) if !n.ends_with(':') && (n.starts_with('[') == n.ends_with(']')) => (n, Some(p)),
         _ => (host, None),
@@ -1076,6 +1297,40 @@ fn is_media_content_type(ct: &str) -> bool {
         || ct.starts_with("binary/octet-stream")
 }
 
+/// Why a song's link gave no audio.
+struct Refused {
+    answer: Box<Response>,
+    /// The link does not work, as opposed to one that must not be opened.
+    ended: bool,
+}
+
+/// The audio behind a song's link, SSRF-checked on every hop.
+async fn open_link(
+    addons: &AddonState,
+    owner: Option<&Owner>,
+    url: &str,
+    range: Option<&str>,
+) -> Result<reqwest::Response, Refused> {
+    let ended = |message: String| Refused { answer: Box::new(detail(StatusCode::BAD_GATEWAY, message)), ended: true };
+    let resp = safe_get_ranged(&addons.stream, owner, url, None, u64::MAX, range, None)
+        .await
+        .map_err(|(s, m)| Refused { answer: Box::new(detail(s, m)), ended: s == StatusCode::BAD_GATEWAY })?;
+    let status = resp.status();
+    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
+        let mut refused = ended(format!("Upstream returned {}", status.as_u16()));
+        refused.ended = status != StatusCode::RANGE_NOT_SATISFIABLE;
+        return Err(refused);
+    }
+    if !is_media_content_type(content_type(&resp)) {
+        return Err(ended("Upstream is not an audio stream".to_string()));
+    }
+    Ok(resp)
+}
+
+fn content_type(resp: &reqwest::Response) -> &str {
+    resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream")
+}
+
 /// GET /api/songs/{song_id}/remote-stream — proxy the song's stored remote
 /// stream URL (SSRF-checked on every hop) with HTTP Range pass-through.
 pub async fn song_remote_stream(
@@ -1093,37 +1348,63 @@ pub async fn song_remote_stream(
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     if let (Some(server_id), Some(external_id)) = (aurora_core::db::servers::id_of(&source), &external_id) {
         drop(conn);
-        return super::servers::stream(&state, server_id, external_id, range).await;
+        if let Some((path, facts)) = crate::kept::copy_of(&state, song_id, false).await {
+            return super::songs::serve_audio(&path, facts, &req_headers).await;
+        }
+        let answer = super::servers::stream(&state, server_id, external_id, range).await;
+        // the server cannot be reached or does not let us in: what was kept of an earlier version is better than nothing
+        if (answer.status().is_server_error() || answer.status() == StatusCode::CONFLICT)
+            && let Some((path, facts)) = crate::kept::copy_of(&state, song_id, true).await
+        {
+            return super::songs::serve_audio(&path, facts, &req_headers).await;
+        }
+        return answer;
+    }
+    if source.strip_prefix("addon:").is_some_and(|id| is_enabled(&conn, id) != Some(true)) {
+        return detail(StatusCode::BAD_REQUEST, "Addon is switched off or removed");
     }
     // Only the song's own addon can vouch for a loopback stream.
-    let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));
+    let addon_id = source.strip_prefix("addon:");
+    let owner = addon_id.and_then(|id| enabled_owner(&state, &conn, id));
     drop(conn);
     let url = match (file_path, stream_url) {
         (None, Some(u)) if !u.is_empty() => u,
         _ => return envelope::not_found("No remote stream for this song").into_response(),
     };
 
-    let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range).await {
+    let mut renewal = addon_id.zip(external_id).map(|(addon_id, external_id)| Renewal {
+        state: state.clone(),
+        song_id,
+        addon_id: addon_id.to_string(),
+        external_id,
+    });
+    let resp = match open_link(&state.addon_state, owner.as_ref(), &url, range).await {
         Ok(r) => r,
-        Err((s, m)) => return detail(s, m),
+        Err(refused) => {
+            // the player asks for the rest of a song whose link has ended meanwhile
+            let known = state.addon_state.heard.of(song_id);
+            let rest = match (range.and_then(renew::asked_range), known, renewal.take()) {
+                (Some((from, last)), Some(file), Some(renewal)) if refused.ended && from > 0 => {
+                    let end = last.map_or(file.size, |l| l.saturating_add(1).min(file.size));
+                    renewal.go_on(&file, from, end).await
+                }
+                _ => None,
+            };
+            match rest {
+                Some(r) => r,
+                None => return *refused.answer,
+            }
+        }
     };
     let status = resp.status();
-    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
-        return detail(StatusCode::BAD_GATEWAY, format!("Upstream returned {}", status.as_u16()));
-    }
-    let ct = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    if !is_media_content_type(&ct) {
-        return detail(StatusCode::BAD_GATEWAY, "Upstream is not an audio stream");
+    let part = renew::part_of(status.as_u16(), resp.headers());
+    if let Some(part) = &part {
+        state.addon_state.heard.keep(song_id, part.file.clone());
     }
 
     let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, ct)
+        .header(header::CONTENT_TYPE, content_type(&resp))
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG, header::LAST_MODIFIED] {
         if let Some(v) = resp.headers().get(&name) {
@@ -1131,13 +1412,26 @@ pub async fn song_remote_stream(
         }
     }
     let mut resp = resp;
+    let mut at = part.as_ref().map_or(0, |p| p.start);
     let body = Body::from_stream(async_stream::stream! {
         loop {
-            match resp.chunk().await {
-                Ok(Some(chunk)) => yield Ok::<_, std::io::Error>(chunk),
+            let broke_off = match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    at += chunk.len() as u64;
+                    yield Ok::<_, std::io::Error>(chunk);
+                    continue;
+                }
                 Ok(None) => break,
-                Err(e) => {
-                    yield Err(std::io::Error::other(e.to_string()));
+                Err(e) => e.without_url().to_string(),
+            };
+            let rest = match (&part, renewal.take()) {
+                (Some(part), Some(renewal)) if at > 0 && at < part.end => renewal.go_on(&part.file, at, part.end).await,
+                _ => None,
+            };
+            match rest {
+                Some(r) => resp = r,
+                None => {
+                    yield Err(std::io::Error::other(broke_off));
                     break;
                 }
             }
@@ -1164,7 +1458,7 @@ pub async fn addon_artwork(
     // Loopback artwork must sit on the origin of the addon that supplied it;
     // redirects are held to that same origin.
     let owner = match &params.addon {
-        Some(id) => enabled_loopback_owner(&*state.conn.lock().await, id),
+        Some(id) => enabled_owner(&state, &*state.conn.lock().await, id),
         None => None,
     };
     let resp = match safe_get(&state.addon_state.http, owner.as_ref(), &params.url, None, _MAX_ARTWORK_BYTES).await {
@@ -1234,11 +1528,11 @@ mod tests {
     #[tokio::test]
     async fn loopback_is_allowed_only_for_the_owning_origin() {
         for u in ["http://[::1]:8000/manifest.json", "http://127.0.0.1:8000/", "http://localhost:8000/", "https://localhost/"] {
-            let owner = loopback_origin(u).unwrap();
-            assert_eq!(validate_url_for_ssrf(u, Some(&owner)).await, Ok(true), "{u}");
+            let owner = Owner::new(u, false, None).unwrap();
+            assert_eq!(validate_url_for_ssrf(u, Some(&owner)).await, Ok(Place::Loopback), "{u}");
             assert!(validate_url_for_ssrf(u, None).await.is_err(), "{u}");
         }
-        let owner = loopback_origin("http://127.0.0.1:8000").unwrap();
+        let owner = Owner::new("http://127.0.0.1:8000", false, None).unwrap();
         for u in ["http://127.0.0.1:8001/", "http://localhost:8000/", "http://[::1]:8000/", "http://[::2]/", "http://127.0.0.2:8000/"] {
             assert!(validate_url_for_ssrf(u, Some(&owner)).await.is_err(), "{u}");
         }
@@ -1246,11 +1540,11 @@ mod tests {
 
     #[tokio::test]
     async fn redirect_from_remote_to_loopback_is_refused() {
-        let owner = loopback_origin("http://127.0.0.1:8000").unwrap();
+        let owner = Owner::new("http://127.0.0.1:8000", false, None).unwrap();
         let target = "http://127.0.0.1:8000/x";
-        assert_eq!(check_hop(target, Some(&owner), None).await, Ok(true));
-        assert_eq!(check_hop(target, Some(&owner), Some(true)).await, Ok(true));
-        assert!(check_hop(target, Some(&owner), Some(false)).await.is_err());
+        assert_eq!(check_hop(target, Some(&owner), None).await, Ok(Place::Loopback));
+        assert_eq!(check_hop(target, Some(&owner), Some(Place::Loopback)).await, Ok(Place::Loopback));
+        assert!(check_hop(target, Some(&owner), Some(Place::Remote)).await.is_err());
     }
 
     #[tokio::test]

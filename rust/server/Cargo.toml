@@ -4,6 +4,7 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
+default-run = "aurora_server"
 
 [dependencies]
 aurora_core = { path = "../core" }
@@ -24,6 +25,8 @@ tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 base64 = "0.23"
 md-5 = "0.11"
+sha2 = "0.11"
+flate2 = "1"
 getrandom = "0.4"
 notify = "9"
 notify-debouncer-mini = "0.8"

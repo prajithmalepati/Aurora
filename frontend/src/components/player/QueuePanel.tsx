@@ -5,14 +5,13 @@ import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { X, GripVertical, ListMusic, ChevronDown, Trash2, Cloud, Moon } from "lucide-react"
+import { X, GripVertical, ListMusic, ChevronDown, Trash2, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
 import { useState, useCallback, useEffect, useRef } from "react"
-import { useAddonStore } from "@/stores/addonStore"
-import { sourceName, sourceOf } from "@/lib/songSource"
-import { useServerStore } from "@/stores/serverStore"
 import { useListWindow } from "@/lib/listWindow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
@@ -87,6 +86,8 @@ function SortableQueueItem({
       style={style}
       {...menu}
       onKeyDown={onKeyDown}
+      role="group"
+      aria-label={`Play ${song.title}`}
       tabIndex={0}
       data-queue-at={actualIndex}
       className="group has-more relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
@@ -109,19 +110,7 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          {sourceOf(song.source).kind !== "file" && (
-            <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-                border: "1px solid var(--hair)",
-              }}
-            >
-              <Cloud className="h-2.5 w-2.5" />
-              {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-            </span>
-          )}
+          <SourceMark source={song.source} />
         </div>
         <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
@@ -255,7 +244,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue)
   const reorderQueue = usePlayerStore((state) => state.reorderQueue)
   const clearQueue = usePlayerStore((state) => state.clearQueue)
-  const playSong = usePlayerStore((state) => state.playSong)
+  const playHeard = usePlayerStore((state) => state.playHeard)
   const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -336,19 +325,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            {sourceOf(currentSong.source).kind !== "file" && (
-                              <span
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                style={{
-                                  background: "var(--fill-soft)",
-                                  color: "var(--text-2)",
-                                  border: "1px solid var(--hair)",
-                                }}
-                              >
-                                <Cloud className="h-2.5 w-2.5" />
-                                {sourceName(currentSong.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-                              </span>
-                            )}
+                            <SourceMark source={currentSong.source} />
                           </div>
                           <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
@@ -430,12 +407,20 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             exit={{ height: 0, opacity: 0 }}
                             transition={{ duration: 0.2 }}
                           >
-                            {recentHistory.map((song, i) => (
+                            {recentHistory.map((song, i) => {
+                              const menu = menuProps(() => songsTarget([song], { play: () => playHeard(song) }))
+                              return (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
-                                onClick={() => playSong(song, queue)}
-                                {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
+                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => playHeard(song)}
+                                {...menu}
+                                onKeyDown={(e) => {
+                                  menu.onKeyDown(e)
+                                  onPressKeys(e, () => playHeard(song))
+                                }}
                               >
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
@@ -448,19 +433,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    {sourceOf(song.source).kind !== "file" && (
-                                      <span
-                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                        style={{
-                                          background: "var(--fill-soft)",
-                                          color: "var(--text-2)",
-                                          border: "1px solid var(--hair)",
-                                        }}
-                                      >
-                                        <Cloud className="h-2.5 w-2.5" />
-                                        {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-                                      </span>
-                                    )}
+                                    <SourceMark source={song.source} />
                                   </div>
                                   <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}
@@ -471,11 +444,12 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton
-                                  target={() => songsTarget([song], { play: () => playSong(song, queue) })}
+                                  target={() => songsTarget([song], { play: () => playHeard(song) })}
                                   label={`More for ${song.title}`}
                                 />
                               </div>
-                            ))}
+                              )
+                            })}
                           </motion.div>
                         )}
                       </AnimatePresence>

@@ -21,14 +21,8 @@ function paintPage() {
     const root = document.documentElement
     if (frame.key !== key) {
       key = frame.key
-      // with nothing on there is no light to take a colour from: the stylesheet's own stays
-      if (key === "rgb(0 0 0)") {
-        root.style.removeProperty("--night-key")
-        root.style.removeProperty("--night-lit")
-      } else {
-        root.style.setProperty("--night-key", key)
-        root.style.setProperty("--night-lit", litCss(key))
-      }
+      root.style.setProperty("--night-key", key)
+      root.style.setProperty("--night-lit", litCss(key))
     }
     if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
     if (frame.sky !== sky) {
@@ -36,6 +30,8 @@ function paintPage() {
       sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
     }
     root.toggleAttribute("data-night-flying", frame.flying)
+    // the song page takes the ground over and gives it back; without 3D graphics there is none
+    if (!frame.flying) root.toggleAttribute("data-ground", stage.gpu && frame.shore.a > 0.5)
     const next = frame.aside.toFixed(3)
     if (next !== aside) root.style.setProperty("--aside", (aside = next))
   }
@@ -131,7 +127,7 @@ export function NightStage() {
 
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
-    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame) })
+    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

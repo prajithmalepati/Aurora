@@ -44,7 +44,7 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 
 <table>
 <tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
-<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Aurora can watch a folder for new music</td></tr>
+<tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export, playlists from CSV files. Aurora can watch a folder for new music</td></tr>
 <tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
@@ -62,16 +62,18 @@ Get the file for your system from the [latest release](https://github.com/prajit
 
 ## What goes online
 
-Playing music never needs a connection. This is everything that uses one:
+Playing music from your computer never needs a connection. This is everything that uses one:
 
 | What | When | What is sent |
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
-| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
-| ListenBrainz | Only after you connect it | The songs you listened to, and when |
+| Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
+| ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
+| Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
-| Your music server | Only after you connect it, then also at start | Your sign-in and requests for its songs, covers and lyrics, to that server |
-| Your cloud storage | Only after you connect it, then also at start | Your sign-in and requests for its files, to that storage |
+| Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |
+| Your cloud storage | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its files, to that storage |
+| An assistant | Off until you let it control Aurora | Aurora itself sends nothing. What the assistant reads, song titles included, goes wherever your assistant sends it |
 
 ## More
 

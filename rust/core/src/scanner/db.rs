@@ -1,7 +1,7 @@
 //! Scanner DB operations — ported from Python `file_scanner.py`.
 //!
 //! `scan_folder`: recursive walk, filter by supported extensions, skip symlinks.
-//! `_replace_song`: SAVEPOINT-based atomic replacement (preserves tags/playlists).
+//! `replace_song`: gives a song a better file; its row stays.
 //! `import_scanned_songs`: main import logic with dedup, format-tier replace,
 //!   playlist handling, single commit.
 
@@ -10,7 +10,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
@@ -52,6 +52,28 @@ pub struct ScanResult {
     pub new_songs: usize,
     /// Songs found again at another path.
     pub moved: usize,
+    /// Rows waiting in playlists that got their song.
+    pub waiting_found: usize,
+    /// Songs whose cover from the folder is new, another or gone.
+    pub pictures: usize,
+    /// Songs whose file is gone since the last scan, or there again.
+    pub marked: usize,
+    /// Songs that left a folder's playlist with the copy that brought them in.
+    pub copies_gone: usize,
+}
+
+impl ScanResult {
+    /// Whether the library is another one than before the scan.
+    pub fn changed_library(&self) -> bool {
+        self.imported
+            + self.replaced
+            + self.marked
+            + self.copies_gone
+            + self.waiting_found
+            + self.pictures
+            + self.playlists_created
+            > 0
+    }
 }
 
 /// Scan error entry.
@@ -90,8 +112,8 @@ pub enum ScanProgress {
         new_songs: usize,
         #[serde(default)]
         moved: usize,
-        songs: Vec<serde_json::Value>,
-        replaced_songs: Vec<serde_json::Value>,
+        #[serde(default)]
+        pictures: usize,
     },
     #[serde(rename = "error")]
     Error { message: String },
@@ -126,146 +148,53 @@ fn walk_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             walk_recursive(&path, out);
         } else if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = format!(".{}", ext.to_lowercase());
-                if SUPPORTED_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    out.push(path);
-                }
+            if is_supported(&path) {
+                out.push(path);
             }
         }
     }
 }
 
-/// Atomically replace an existing song row with a higher-quality version.
-/// Migrates song_tags and playlist_songs to the new row, then deletes the old row.
-/// Uses a SQLite SAVEPOINT so a failure rolls back only this operation.
-/// Returns the new song_id.
-pub fn replace_song(
+/// Whether the file's name is that of an audio file Aurora reads.
+pub(super) fn is_supported(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| SUPPORTED_EXTENSIONS.contains(&format!(".{}", ext.to_lowercase()).as_str()))
+}
+
+/// Give the song `id` the better file, whole or not at all. The row stays, and
+/// with it all that a person did with the song.
+fn replace_song(
     conn: &Connection,
-    old_id: i64,
+    id: i64,
     metadata: &ScannedMetadata,
     album_art_path: Option<&str>,
     now: &str,
-) -> Result<i64> {
+) -> Result<()> {
     conn.execute("SAVEPOINT replace_song", [])?;
-
-    let result = (|| -> Result<i64> {
-        // Insert new song row
-        let artists_json = serde_json::to_string(&metadata.artists).ok();
-        let featured_json = metadata
-            .featured_artists
-            .as_ref()
-            .and_then(|fa| serde_json::to_string(fa).ok());
-        let peaks_json = metadata
-            .waveform_peaks
-            .as_ref()
-            .and_then(|p| serde_json::to_string(p).ok());
-
+    let result = update_song_in_place(conn, id, metadata, album_art_path, now).and_then(|()| {
+        // whatever the song came from before, it plays from a file of this computer now
         conn.execute(
-            "INSERT INTO songs
-               (title, artist, album, duration, file_path, file_format,
-                album_art_path, source, waveform_peaks, dominant_color,
-                dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y,
-                bleed_region_w, bleed_region_h, file_mtime,
-                bitrate, sample_rate, bit_depth, file_size,
-                replaygain_track_gain, replaygain_track_peak,
-                replaygain_album_gain, replaygain_album_peak,
-                artists, featured_artists,
-                created_at, updated_at,
-                year, genre, track_number, disc_number, album_artist,
-                metadata_version)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
-            rusqlite::params![
-                metadata.title,
-                metadata.artist,
-                metadata.album,
-                metadata.duration,
-                metadata.file_path,
-                metadata.file_format,
-                album_art_path,
-                peaks_json,
-                metadata.dominant_color,
-                metadata.dominant_color_2,
-                metadata.bleed_thumb,
-                metadata.bleed_region_x,
-                metadata.bleed_region_y,
-                metadata.bleed_region_w,
-                metadata.bleed_region_h,
-                metadata.file_mtime,
-                metadata.bitrate,
-                metadata.sample_rate,
-                metadata.bit_depth,
-                metadata.file_size,
-                metadata.replaygain_track_gain,
-                metadata.replaygain_track_peak,
-                metadata.replaygain_album_gain,
-                metadata.replaygain_album_peak,
-                artists_json,
-                featured_json,
-                now, now,
-                metadata.year,
-                metadata.genre,
-                metadata.track_number,
-                metadata.disc_number,
-                metadata.album_artist,
-            ],
+            "UPDATE songs SET source = 'local_scan', external_id = NULL, stream_url = NULL, \
+             stream_url_expires_at = NULL, artwork_url = NULL WHERE id = ?1",
+            [id],
         )?;
-        let new_id = conn.last_insert_rowid();
-
-        // Migrate tags
-        let mut tag_stmt = conn.prepare("SELECT tag_id FROM song_tags WHERE song_id = ?1")?;
-        let tag_ids: Vec<i64> = tag_stmt
-            .query_map([old_id], |r| r.get(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        for tid in tag_ids {
-            conn.execute(
-                "INSERT OR IGNORE INTO song_tags (song_id, tag_id) VALUES (?1, ?2)",
-                rusqlite::params![new_id, tid],
-            )?;
-        }
-
-        // Migrate playlist memberships
-        conn.execute(
-            "UPDATE playlist_songs SET song_id = ?1 WHERE song_id = ?2",
-            rusqlite::params![new_id, old_id],
-        )?;
-
-        // Migrate listening history: play stats, play events (their scrobble
-        // queue rows follow by play_event_id) and the lyrics cache. Without
-        // this the old row's ON DELETE CASCADE would drop them.
-        for sql in [
-            "UPDATE OR REPLACE aurora_ext SET song_id = ?1 WHERE song_id = ?2",
-            "UPDATE play_events SET song_id = ?1 WHERE song_id = ?2",
-            "UPDATE OR REPLACE lyrics_cache SET song_id = ?1 WHERE song_id = ?2",
-        ] {
-            conn.execute(sql, rusqlite::params![new_id, old_id])?;
-        }
-
-        crate::db::edits::carry_over(conn, old_id, new_id)?;
-
-        // Delete old song
-        conn.execute("DELETE FROM songs WHERE id = ?1", [old_id])?;
-
-        Ok(new_id)
-    })();
-
-    match result {
-        Ok(new_id) => {
-            conn.execute("RELEASE SAVEPOINT replace_song", [])?;
-            Ok(new_id)
-        }
-        Err(e) => {
-            // Best-effort rollback
-            let _ = conn.execute("ROLLBACK TO SAVEPOINT replace_song", []);
-            Err(e)
-        }
+        Ok(())
+    });
+    if result.is_err() {
+        // Best-effort rollback
+        let _ = conn.execute("ROLLBACK TO SAVEPOINT replace_song", []);
     }
+    conn.execute("RELEASE SAVEPOINT replace_song", [])?;
+    result
 }
 
 /// What became of one file of a scan before its turn to be written.
 enum Read {
     Unchanged,
-    Song(Box<ScannedMetadata>),
+    /// With the name of its cover among the album art. The picture itself is on
+    /// disk by then, not in memory.
+    Song(Box<ScannedMetadata>, Option<String>),
     Failed(&'static str),
 }
 
@@ -286,7 +215,10 @@ fn read_file(guard: &mut ReadGuard, file_path: &Path) -> Read {
         std::panic::catch_unwind(|| extract_metadata(&file_path.to_string_lossy())).ok().flatten()
     });
     match read {
-        Some(Some(m)) => Read::Song(Box::new(m)),
+        Some(Some(mut m)) => {
+            let cover = save_art(m.album_art_bytes.take().as_deref());
+            Read::Song(Box::new(m), cover)
+        }
         Some(None) => Read::Failed("Could not read metadata"),
         None => Read::Failed("Skipped: Aurora closed unexpectedly twice while reading this file. It will be tried again once the file changes."),
     }
@@ -298,31 +230,35 @@ struct SameFile {
     missing: bool,
 }
 
-/// The row at `path` if it was stored from a file with this mtime.
+/// The row at `path` if it was stored from a file with this mtime and size. Some
+/// tag editors keep the time; a size that was never stored says nothing.
 fn row_of_same_file(
     conn: &Connection,
     path: &str,
     mtime: Option<f64>,
+    size: Option<i64>,
 ) -> rusqlite::Result<Option<SameFile>> {
     let row = conn
-        .prepare_cached("SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1")?
+        .prepare_cached("SELECT id, file_mtime, missing_since, file_size FROM songs WHERE file_path = ?1")?
         .query_row([path], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, Option<f64>>(1)?,
                 r.get::<_, Option<String>>(2)?.is_some(),
+                r.get::<_, Option<i64>>(3)?,
             ))
         })
         .optional()?;
-    Ok(row.and_then(|(id, stored, missing)| {
-        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0);
+    Ok(row.and_then(|(id, stored, missing, stored_size)| {
+        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0) && agree(stored_size, size);
         same.then_some(SameFile { id, missing })
     }))
 }
 
 /// Asked before reading a file: nothing to read if the library already has it.
 fn unchanged(conn: &Connection, file_path: &Path) -> rusqlite::Result<Option<SameFile>> {
-    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path))
+    let size = std::fs::metadata(file_path).ok().map(|m| m.len() as i64);
+    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path), size)
 }
 
 fn keep_unchanged(
@@ -332,7 +268,7 @@ fn keep_unchanged(
     playlist_song_ids: &mut Vec<i64>,
 ) -> rusqlite::Result<()> {
     if row.missing {
-        conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
+        result.marked += conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
     }
     result.skipped_exact += 1;
     result.skipped += 1;
@@ -346,8 +282,8 @@ const SCAN_BATCH_SIZE: usize = 50;
 /// Scan folder, import new songs, optionally add to playlist.
 ///
 /// Format-aware dedup: if the same recording (title, artist, album, length,
-/// disc and track) already exists at lower quality, the existing song is
-/// replaced and its tags/playlists are migrated.
+/// disc and track) already exists at lower quality, the existing song gets the
+/// new file and stays the same song.
 ///
 /// `cancel_token`: if set, checked before each file — allows cancellation.
 /// `progress_cb`: if set, called with progress events for SSE streaming.
@@ -475,8 +411,8 @@ pub fn import_scanned_songs_opts(
                         },
                         read => read,
                     };
-                    let metadata = match read {
-                        Read::Song(m) => m,
+                    let (metadata, cover) = match read {
+                        Read::Song(m, cover) => (m, cover),
                         Read::Failed(error) => {
                             result.errors.push(ScanError {
                                 file: file_path.to_string_lossy().to_string(),
@@ -486,26 +422,21 @@ pub fn import_scanned_songs_opts(
                         }
                         Read::Unchanged => continue,
                     };
-                    let outcome = import_one(
+                    let new_here = import_one(
                         conn,
                         &metadata,
+                        cover.as_deref(),
                         &now,
                         &scan_prefix,
                         &mut result,
                         &mut playlist_song_ids,
                     )?;
-                    if let Outcome::Replaced(old) = outcome {
-                        // files read earlier in this scan spoke of the old row
-                        if let Some(&new) = playlist_song_ids.last() {
-                            folders.rename(old, new);
-                            playlist_song_ids.iter_mut().filter(|id| **id == old).for_each(|id| *id = new);
-                        }
-                    }
                     if let Some(&song_id) = playlist_song_ids.last() {
-                        folders.add(&metadata.file_path, song_id, !matches!(outcome, Outcome::Known));
+                        folders.add(&metadata.file_path, song_id, new_here);
                     }
                 }
                 tx.commit()?;
+                crate::db::leave_a_turn();
                 continue;
             }
             if in_flight == 0 {
@@ -525,7 +456,7 @@ pub fn import_scanned_songs_opts(
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
-        super::missing::mark_missing_under(conn, folder_path, &now)?;
+        result.marked += super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
 
     if !cancelled && Path::new(folder_path).is_dir() {
@@ -534,6 +465,9 @@ pub fn import_scanned_songs_opts(
     }
 
     result.playlists_created = folders.update_playlists(conn, options.folder_playlists)?;
+    if total_files > 0 && !cancelled {
+        result.copies_gone = folders.drop_deleted_copies(conn, &scan_prefix)?;
+    }
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
@@ -572,20 +506,26 @@ pub fn import_scanned_songs_opts(
                 conn.last_insert_rowid()
             };
 
-            let max_pos: i64 = conn.query_row(
-                "SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlist_id = ?1",
-                [playlist_id],
-                |row| row.get(0),
-            )?;
+            let end = crate::db::waiting::end_of(conn, playlist_id)?;
 
             for (i, song_id) in ordered_ids.iter().enumerate() {
                 conn.execute(
                     "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![playlist_id, song_id, max_pos + 1 + i as i64, now],
+                    rusqlite::params![playlist_id, song_id, end + i as i64, now],
                 )?;
             }
             tx.commit()?;
             }
+        }
+    }
+
+    result.waiting_found = crate::db::waiting::settle_after_change(conn);
+
+    // Last, and never a reason for a scan to fail: the songs are in the library.
+    if total_files > 0 && !cancelled {
+        match super::folder_art::settle(conn, folder_path, cancel_token) {
+            Ok(looked) => result.pictures = looked.songs,
+            Err(e) => eprintln!("Scan: the pictures beside the songs were not taken: {e}"),
         }
     }
 
@@ -609,8 +549,7 @@ pub fn import_scanned_songs_opts(
             playlists_created: result.playlists_created,
             new_songs: result.new_songs,
             moved: result.moved,
-            songs: result.songs.clone(),
-            replaced_songs: result.replaced_songs.clone(),
+            pictures: result.pictures,
         });
     }
 
@@ -703,7 +642,11 @@ impl Namesake {
             .is_some_and(|p| matches!(Path::new(p).try_exists(), Ok(true)))
     }
 
-    /// The row's file is definitely gone (same rule as missing.rs).
+    fn is_beside(&self, file_path: &str) -> bool {
+        self.path.as_deref().is_some_and(|p| Path::new(p).parent() == Path::new(file_path).parent())
+    }
+
+    /// The row's file is definitely gone, and its folder is still there.
     fn file_confirmed_gone(&self, scan_prefix: &str) -> bool {
         self.path.as_deref().is_some_and(|p| {
             let old = Path::new(p);
@@ -791,54 +734,47 @@ fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &
         .min_by_key(|r| std::cmp::Reverse(r.tier()))
 }
 
-/// What a scanned file meant for the library.
-enum Outcome {
-    /// A song it already had.
-    Known,
-    Added,
-    /// A better copy took the place of the song with this id.
-    Replaced(i64),
-}
-
 /// Apply one scanned file to the database: dedup, replace, move or insert.
-/// Runs inside the caller's batch transaction.
+/// Runs inside the caller's batch transaction. Returns whether the song is new
+/// to the file's folder: just added, or there by a better copy from now on.
+/// `art_path` is the name of the file's cover, saved already.
 #[allow(clippy::collapsible_if)]
 fn import_one(
     conn: &Connection,
     metadata: &ScannedMetadata,
+    art_path: Option<&str>,
     now: &str,
     scan_prefix: &str,
     result: &mut ScanResult,
     playlist_song_ids: &mut Vec<i64>,
-) -> Result<Outcome> {
+) -> Result<bool> {
     let incoming_path = &metadata.file_path;
     let incoming_fmt = &metadata.file_format;
     let incoming_mtime = metadata.file_mtime;
 
     // Rule 1: exact file_path match
-    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime)? {
+    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime, metadata.file_size)? {
         keep_unchanged(conn, row, result, playlist_song_ids)?;
-        return Ok(Outcome::Known);
+        return Ok(false);
     }
     let exact: Option<i64> = conn
         .query_row("SELECT id FROM songs WHERE file_path = ?1", [incoming_path], |r| r.get(0))
         .optional()?;
 
     if let Some(existing_id) = exact {
-        // F6: mtime changed → update in place + count as imported
-        let art_path = save_art(metadata.album_art_bytes.as_deref());
+        // F6: the file changed → update in place + count as imported
         if art_path.is_some() {
             result.art_extracted += 1;
         }
 
-        update_song_in_place(conn, existing_id, metadata, art_path.as_deref(), now)?;
+        update_song_in_place(conn, existing_id, metadata, art_path, now)?;
 
         // F6: count as imported, push full song JSON with existing id
         result.imported += 1;
         let song_json = song_json_from_metadata(metadata, existing_id);
         result.songs.push(song_json);
         playlist_song_ids.push(existing_id);
-        return Ok(Outcome::Known);
+        return Ok(false);
     }
 
     // Rules 2-5: rows with the same title and artist
@@ -847,34 +783,31 @@ fn import_one(
     // Moved file: the old location is definitely gone, so keep the row
     // (tags, playlists, history) and point it at the new file.
     if let Some(row) = moved_from(&rows, metadata, scan_prefix) {
-        let art_path = save_art(metadata.album_art_bytes.as_deref());
         if art_path.is_some() {
             result.art_extracted += 1;
         }
-        update_song_in_place(conn, row.id, metadata, art_path.as_deref(), now)?;
+        update_song_in_place(conn, row.id, metadata, art_path, now)?;
         result.imported += 1;
         result.moved += 1;
         result.songs.push(song_json_from_metadata(metadata, row.id));
         playlist_song_ids.push(row.id);
-        return Ok(Outcome::Known);
+        return Ok(false);
     }
 
     if let Some(row) = duplicate_of(&rows, metadata, scan_prefix) {
         let incoming_tier = format_tier(incoming_fmt);
         if incoming_tier > row.tier() {
-            // Incoming is HIGHER quality → replace
-            let art_path = save_art(metadata.album_art_bytes.as_deref());
+            // Incoming is HIGHER quality → the same song from the better file
             if art_path.is_some() {
                 result.art_extracted += 1;
             }
 
-            match replace_song(conn, row.id, metadata, art_path.as_deref(), now) {
-                Ok(new_id) => {
+            match replace_song(conn, row.id, metadata, art_path, now) {
+                Ok(()) => {
                     result.replaced += 1;
-                    let song_json = song_json_from_metadata(metadata, new_id);
-                    result.replaced_songs.push(song_json);
-                    playlist_song_ids.push(new_id);
-                    return Ok(Outcome::Replaced(row.id));
+                    result.replaced_songs.push(song_json_from_metadata(metadata, row.id));
+                    playlist_song_ids.push(row.id);
+                    return Ok(!row.is_beside(incoming_path));
                 }
                 Err(e) => {
                     result.errors.push(ScanError {
@@ -893,11 +826,10 @@ fn import_one(
             result.skipped += 1;
             playlist_song_ids.push(row.id);
         }
-        return Ok(Outcome::Known);
+        return Ok(false);
     }
 
     // No match → fresh import
-    let art_path = save_art(metadata.album_art_bytes.as_deref());
     if art_path.is_some() {
         result.art_extracted += 1;
     }
@@ -945,13 +877,14 @@ fn import_one(
         ],
     )?;
     let song_id = conn.last_insert_rowid();
+    set_recording(conn, song_id, metadata)?;
 
     result.imported += 1;
     result.new_songs += 1;
     let song_json = song_json_from_metadata(metadata, song_id);
     result.songs.push(song_json);
     playlist_song_ids.push(song_id);
-    Ok(Outcome::Added)
+    Ok(true)
 }
 
 /// Save album art bytes to the art directory.
@@ -980,16 +913,30 @@ pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let filename = format!("{}.{}", hash, ext);
     let art_path = art_dir.join(&filename);
 
-    if !art_path.exists() {
-        let mut file = std::fs::File::create(&art_path).ok()?;
-        std::io::Write::write_all(&mut file, art_bytes).ok()?;
+    // a write that was cut short left a file of another length
+    let whole = || std::fs::metadata(&art_path).is_ok_and(|m| m.len() == art_bytes.len() as u64);
+    // songs of one album are read at the same time: another may just have saved it
+    if !whole() && write_beside(&art_path, art_bytes).is_err() && !whole() {
+        return None;
     }
 
     Some(filename)
 }
 
+/// Write under a name of its own, then rename, so that nobody finds half a file.
+fn write_beside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = target.with_extension(format!("{}-{sequence}.tmp", std::process::id()));
+    let written = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
 /// Rewrite an existing row from freshly scanned metadata (same id), clearing
-/// `missing_since`. Used for mtime changes and for re-attaching moved files.
+/// `missing_since`. Used for mtime changes, moved files and better copies.
 fn update_song_in_place(
     conn: &Connection,
     id: i64,
@@ -1022,13 +969,24 @@ fn update_song_in_place(
     // what a person typed stays; the rest is taken from the file
     let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
     let says = edits::file_says(words);
+    // without a new cover the old one stays, and its colors with it
+    let of_cover: String = [
+        ("dominant_color", "?8"),
+        ("dominant_color_2", "?9"),
+        ("bleed_thumb", "?10"),
+        ("bleed_region_x", "?11"),
+        ("bleed_region_y", "?12"),
+        ("bleed_region_w", "?13"),
+        ("bleed_region_h", "?14"),
+    ]
+    .iter()
+    .map(|(c, v)| format!("{c}=CASE WHEN ?6 IS NULL THEN {c} ELSE {v} END, "))
+    .collect();
     conn.execute(
         &format!("UPDATE songs SET {sets}
            user_edits={says}, duration=?4, file_format=?5,
            album_art_path=COALESCE(?6, album_art_path),
-           waveform_peaks=?7, dominant_color=?8, dominant_color_2=?9,
-           bleed_thumb=?10, bleed_region_x=?11, bleed_region_y=?12,
-           bleed_region_w=?13, bleed_region_h=?14, file_mtime=?15,
+           waveform_peaks=?7, {of_cover}file_mtime=?15,
            bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
            replaygain_track_gain=?20, replaygain_track_peak=?21,
            replaygain_album_gain=?22, replaygain_album_peak=?23,
@@ -1070,6 +1028,14 @@ fn update_song_in_place(
         metadata.file_path,
         ],
     )?;
+    set_recording(conn, id, metadata)?;
+    Ok(())
+}
+
+/// What the recording is known by. With it, everything Aurora takes from the tags is read.
+fn set_recording(conn: &Connection, id: i64, metadata: &ScannedMetadata) -> rusqlite::Result<()> {
+    conn.prepare_cached("UPDATE songs SET isrc = ?2, mbid = ?3, metadata_version = ?4 WHERE id = ?1")?
+        .execute(rusqlite::params![id, metadata.isrc, metadata.mbid, super::backfill::ALL_READ])?;
     Ok(())
 }
 
@@ -1247,6 +1213,33 @@ mod tests {
     }
 
     #[test]
+    fn a_cover_that_was_cut_short_is_made_whole() {
+        let art = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7u8; 500]].concat();
+        let file = paths::ALBUM_ART_DIR.join(save_art(Some(&art)).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        std::fs::write(&file, &art[..100]).unwrap();
+
+        save_art(Some(&art)).unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        let stem = file.file_stem().unwrap().to_str().unwrap();
+        let of_it = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+        let left = of_it.filter(|e| e.file_name().to_string_lossy().starts_with(stem)).count();
+        assert_eq!(left, 1, "nothing is left beside it");
+    }
+
+    #[test]
+    fn songs_read_at_the_same_time_all_get_the_cover_they_share() {
+        let art = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[9u8; 300_000]].concat();
+        let names: Vec<_> = std::thread::scope(|scope| {
+            let saving: Vec<_> = (0..8).map(|_| scope.spawn(|| save_art(Some(&art)))).collect();
+            saving.into_iter().map(|s| s.join().unwrap()).collect()
+        });
+        assert!(names[0].is_some() && names.iter().all(|n| *n == names[0]), "{names:?}");
+        assert_eq!(std::fs::read(paths::ALBUM_ART_DIR.join(names[0].as_deref().unwrap())).unwrap(), art);
+    }
+
+    #[test]
     fn test_save_art_none_bytes() {
         let result = save_art(None);
         assert!(result.is_none());
@@ -1344,7 +1337,7 @@ mod tests {
         assert_eq!((r2.skipped_exact, r2.imported), (1, 0));
     }
 
-    /// F5: Done event has errors as list, songs/replaced_songs included.
+    /// F5: Done event has errors as list.
     #[test]
     fn test_done_event_shape() {
         use crate::db::open_memory;
@@ -1362,37 +1355,46 @@ mod tests {
             events.borrow_mut().push(parsed);
         };
 
-        let _ = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb));
+        let result = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
 
         let events = events.borrow();
         // Find the done event
         let done = events.iter().find(|e| matches!(e, ScanProgress::Done { .. }));
         assert!(done.is_some(), "Should have a done event");
 
-        if let Some(ScanProgress::Done {
-            errors,
-            songs,
-            replaced_songs,
-            ..
-        }) = done
-        {
+        if let Some(ScanProgress::Done { errors, .. }) = done {
             // errors must be a Vec (not an int)
             assert!(errors.is_empty(), "No errors expected for valid WAV");
-            // songs should contain the imported song
-            assert_eq!(songs.len(), 1, "Should have 1 song in done event");
-            // Song should have full metadata fields
-            let song = &songs[0];
+            // the answer of `POST /scan` has the imported song, with full metadata fields
+            assert_eq!(result.songs.len(), 1);
+            let song = &result.songs[0];
             assert!(song.get("file_mtime").is_some(), "Song must have file_mtime");
-            assert!(song.get("waveform_peaks").is_some(), "Song must have waveform_peaks");
+            assert_eq!(song.get("waveform_peaks"), Some(&serde_json::Value::Null));
             assert!(song.get("bitrate").is_some(), "Song must have bitrate");
             assert!(song.get("artists").is_some(), "Song must have artists");
             // Must NOT have bleed_thumb bytes
             assert!(song.get("bleed_thumb").is_none(), "Song must not have bleed_thumb");
-            // replaced_songs should be empty
-            assert!(replaced_songs.is_empty());
+            assert!(result.replaced_songs.is_empty());
         } else {
             panic!("Expected Done variant");
         }
+    }
+
+    #[test]
+    fn the_last_event_of_a_scan_does_not_grow_with_the_library() {
+        let conn = crate::db::open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            std::fs::write(tmp.path().join(format!("{i}.wav")), create_minimal_wav()).unwrap();
+        }
+        let last = std::cell::RefCell::new(String::new());
+        let cb = |event: ScanProgress| *last.borrow_mut() = serde_json::to_string(&event).unwrap();
+
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
+
+        let last = last.borrow();
+        assert!(last.contains(r#""new_songs":50"#), "{last}");
+        assert!(last.len() < 2000, "{} bytes", last.len());
     }
 
     /// F6: mtime-changed update counts as imported.
@@ -1500,84 +1502,6 @@ mod tests {
         assert!(!row.may_have_moved_to(&meta, &scan_prefix));
     }
 
-    /// D15: a format-tier replacement keeps the song's listening history.
-    #[test]
-    fn test_replace_song_keeps_play_stats_history_and_lyrics() {
-        let conn = crate::db::open_memory().unwrap();
-        conn.execute_batch(
-            "INSERT INTO songs (title, artist, created_at, updated_at, file_path, file_format)
-              VALUES ('Song', 'Artist', 'x', 'x', '/m/song.mp3', 'mp3');
-             INSERT INTO tags (name, created_at) VALUES ('rock', 'x');
-             INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
-             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
-             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');
-             INSERT INTO aurora_ext (song_id, play_count, last_played_at) VALUES (1, 4, 'y');
-             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 1000, 60000);
-             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 2000, 60000);
-             INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
-              VALUES (1, 'listenbrainz', 'Song', 'Artist', 'pending');
-             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'lrc', 'la', 5);",
-        )
-        .unwrap();
-
-        let meta = ScannedMetadata {
-            title: "Song".into(),
-            artist: "Artist".into(),
-            album: None,
-            artists: vec!["Artist".into()],
-            featured_artists: None,
-            duration: Some(200),
-            file_path: "/m/song.flac".into(),
-            file_format: "flac".into(),
-            file_mtime: None,
-            bitrate: None,
-            sample_rate: None,
-            bit_depth: None,
-            file_size: None,
-            replaygain_track_gain: None,
-            replaygain_track_peak: None,
-            replaygain_album_gain: None,
-            replaygain_album_peak: None,
-            album_art_bytes: None,
-            waveform_peaks: None,
-            dominant_color: None,
-            dominant_color_2: None,
-            bleed_thumb: None,
-            bleed_region_x: 0,
-            bleed_region_y: 0,
-            bleed_region_w: 0,
-            bleed_region_h: 0,
-            year: None,
-            genre: None,
-            track_number: None,
-            disc_number: None,
-            album_artist: None,
-        };
-        let new_id = replace_song(&conn, 1, &meta, None, "now").unwrap();
-        assert_ne!(new_id, 1);
-
-        let q = |sql: &str| -> i64 { conn.query_row(sql, [new_id], |r| r.get(0)).unwrap() };
-        assert_eq!(q("SELECT play_count FROM aurora_ext WHERE song_id = ?1"), 4);
-        assert_eq!(q("SELECT COUNT(*) FROM play_events WHERE song_id = ?1"), 2);
-        assert_eq!(
-            q("SELECT COUNT(*) FROM scrobble_queue sq JOIN play_events pe ON pe.id = sq.play_event_id WHERE pe.song_id = ?1"),
-            1
-        );
-        assert_eq!(q("SELECT COUNT(*) FROM lyrics_cache WHERE song_id = ?1"), 1);
-        assert_eq!(q("SELECT COUNT(*) FROM song_tags WHERE song_id = ?1"), 1);
-        assert_eq!(q("SELECT COUNT(*) FROM playlist_songs WHERE song_id = ?1"), 1);
-        let old_rows: i64 = conn
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM songs WHERE id = 1)
-                      + (SELECT COUNT(*) FROM aurora_ext WHERE song_id = 1)
-                      + (SELECT COUNT(*) FROM play_events WHERE song_id = 1)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(old_rows, 0);
-    }
-
     /// Writers fill year/genre/track/disc/album artist and metadata_version.
     #[test]
     fn test_scan_writes_tag_fields() {
@@ -1622,7 +1546,7 @@ mod tests {
             Some(3),
             Some(1),
             Some("AA".to_string()),
-            1,
+            3,
         );
 
         // new-song INSERT
@@ -1639,14 +1563,14 @@ mod tests {
         import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
         assert_eq!(q(&conn), expected);
 
-        // replace_song INSERT
+        // a better copy
         let mut meta = extract_metadata(&tmp.path().join("t.flac").to_string_lossy()).unwrap();
         meta.genre = Some("Jazz".into());
         meta.file_path = "/elsewhere/t.flac".into();
         let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
         replace_song(&conn, old_id, &meta, None, "now").unwrap();
         let (y, g, _, _, _, v) = q(&conn);
-        assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 1));
+        assert_eq!((y, g.as_deref(), v), (Some(2001), Some("Jazz"), 3));
     }
 
     /// The tags are the user's own: a scan stores the genre and adds none.
@@ -1730,6 +1654,8 @@ mod tests {
         let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
         conn.execute("UPDATE songs SET duration = 200", []).unwrap();
         std::fs::remove_file(&old).unwrap();
+        // an empty folder could be an unmounted drive
+        std::fs::write(d1.join("cover.txt"), b"x").unwrap();
         let new = d2.join("s.wav");
         std::fs::write(&new, create_minimal_wav()).unwrap();
         scan(&conn);
@@ -1786,11 +1712,36 @@ mod tests {
     }
 
     /// Put other bytes in a file without changing its mtime.
-    fn corrupt_keeping_mtime(path: &Path) {
+    fn write_keeping_mtime(path: &Path, bytes: &[u8]) {
         let mtime = std::fs::metadata(path).unwrap().modified().unwrap();
-        std::fs::write(path, b"not audio any more").unwrap();
+        std::fs::write(path, bytes).unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_modified(mtime).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_by_a_program_that_keeps_its_time_is_read_again() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("s.wav");
+        std::fs::write(&file, create_minimal_wav()).unwrap();
+        let scan = || import_scanned_songs(&conn, root.path().to_str().unwrap(), None, None, None).unwrap();
+        scan();
+        let mut longer = create_minimal_wav();
+        longer.resize(44 + 3 * 88_200, 0);
+        longer[4..8].copy_from_slice(&(36 + 3 * 88_200u32).to_le_bytes());
+        longer[40..44].copy_from_slice(&(3 * 88_200u32).to_le_bytes());
+        write_keeping_mtime(&file, &longer);
+
+        let again = scan();
+
+        assert_eq!((again.imported, again.new_songs), (1, 0));
+        let duration: i64 = conn.query_row("SELECT duration FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(duration, 3);
+        assert_eq!(scan().skipped_exact, 1);
+        // rows of an old library have no size
+        conn.execute("UPDATE songs SET file_size = NULL", []).unwrap();
+        assert_eq!(scan().skipped_exact, 1);
     }
 
     #[test]
@@ -1802,7 +1753,7 @@ mod tests {
         let folder = root.path().to_str().unwrap();
         import_scanned_songs(&conn, folder, None, None, None).unwrap();
         conn.execute("UPDATE songs SET missing_since = 'then'", []).unwrap();
-        corrupt_keeping_mtime(&file);
+        write_keeping_mtime(&file, &vec![b'x'; create_minimal_wav().len()]);
 
         let result = import_scanned_songs(&conn, folder, Some("P"), None, None).unwrap();
 

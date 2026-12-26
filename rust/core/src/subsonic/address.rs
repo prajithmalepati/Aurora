@@ -2,6 +2,8 @@
 //! port); private addresses are fine, since that is where such servers live.
 //! This is separate from the add-on rules, which refuse them.
 
+use std::net::IpAddr;
+
 use reqwest::Url;
 
 use super::Error;
@@ -37,12 +39,18 @@ impl Address {
         self.0.host_str().map(str::to_string)
     }
 
-    /// `<address>/rest/<name>`, without a query.
-    pub(super) fn endpoint(&self, name: &str) -> Url {
+    /// Whether a sign-in sent here cannot be read on the way: by https, or not
+    /// leaving home. The window has the same rule in `homeNetwork.ts`.
+    pub fn is_protected(&self) -> bool {
+        self.0.scheme() == "https" || self.host().is_some_and(|host| is_at_home(&host))
+    }
+
+    /// `<address>/<parts>`, without a query.
+    pub(crate) fn endpoint(&self, parts: &[&str]) -> Url {
         let mut url = self.0.clone();
         // http(s) addresses always have path segments.
         if let Ok(mut path) = url.path_segments_mut() {
-            path.pop_if_empty().extend(["rest", name]);
+            path.pop_if_empty().extend(parts);
         }
         url
     }
@@ -59,5 +67,25 @@ impl Address {
         let mut next = from.clone();
         next.set_path(target.path());
         Ok(next)
+    }
+}
+
+/// Whether a host is this computer or in the home network, by its name or number.
+fn is_at_home(host: &str) -> bool {
+    let name = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
+    match name.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            // 100.64.0.0/10 is what private networks such as Tailscale use
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        Ok(IpAddr::V6(ip)) => {
+            let first = ip.segments()[0];
+            ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+        Err(_) => {
+            !name.contains('.')
+                || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|end| name.ends_with(end))
+        }
     }
 }

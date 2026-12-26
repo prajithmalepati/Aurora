@@ -4,7 +4,9 @@ import { folderTops, folderTrail } from "@/lib/folderTops"
 import { useSorted, type Order } from "@/lib/useSorted"
 import type { FolderNode, Song, FolderTreeResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
+import { shuffled } from "@/lib/shuffled"
 import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -38,7 +40,7 @@ export function FoldersView() {
   const [songsAttempt, setSongsAttempt] = useState(0)
   const key = `${songsAttempt}\n${recursive}\n${currentPath}`
   // until the folder asked for has answered, what was shown stays
-  const songsLoading = !!currentPath && list?.key !== key
+  const pending = !!currentPath && list?.key !== key
   const songsError = currentPath && list?.key === key ? list.error : null
   const partial = !!currentPath && !!list && !list.whole
   const { songs: sorted, sort, sorting } = useSorted(currentPath && list ? list.songs : NONE, "folders", BY_TITLE)
@@ -143,23 +145,31 @@ export function FoldersView() {
     [list, sorted, sort],
   )
 
+  const play = useCallback(
+    (song: Song, list: Song[]) =>
+      playSong(song, list, null, undefined, currentPath ? { kind: "folder", path: currentPath } : undefined),
+    [playSong, currentPath],
+  )
+
   const handlePlaySong = useCallback(
-    (song: Song) => withAll((all) => playSong(all.find((s) => s.id === song.id) ?? song, all)),
-    [withAll, playSong]
+    (song: Song) => withAll((all) => play(all.find((s) => s.id === song.id) ?? song, all)),
+    [withAll, play],
   )
 
   const handlePlayAll = useCallback(() => {
-    withAll((all) => {
-      if (all.length) playSong(all[0], all)
-    })
-  }, [withAll, playSong])
+    if (!pending) withAll((all) => void (all.length && play(all[0], all)))
+  }, [pending, withAll, play])
 
   const handleShuffleAll = useCallback(() => {
+    if (pending) return
     withAll((all) => {
-      const shuffled = [...all].sort(() => Math.random() - 0.5)
-      if (shuffled.length) playSong(shuffled[0], shuffled)
+      const mixed = shuffled(all)
+      if (mixed.length) play(mixed[0], mixed)
     })
-  }, [withAll, playSong])
+  }, [pending, withAll, play])
+
+  // "Show in list" may ask for a song that is in a folder below
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setRecursive(true))), [])
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
@@ -189,7 +199,7 @@ export function FoldersView() {
             setCurrentPath(node.path)
           }}
           title={node.path.replace(/^\/(?=[a-z]:)/i, "")}
-          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
+          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-[10px] text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
               ? "text-[var(--text)] bg-white/[0.05]"
               : ""
@@ -197,7 +207,7 @@ export function FoldersView() {
           style={{ paddingLeft: `${4 + depth * 10}px` }}
         >
           <span
-            className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
+            className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
             style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />
@@ -256,14 +266,15 @@ export function FoldersView() {
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !songsLoading && !songsError ? `${total} ${total === 1 ? "song" : "songs"}` : undefined}
+        count={currentPath && !pending && !songsError ? `${total} ${total === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
-        pending={treeLoading || songsLoading || (partial && !asCame)}
+        pending={treeLoading || pending || (partial && !asCame)}
+        // the buttons stay while another folder's songs are on their way, and wait for them
         onPlay={total ? handlePlayAll : undefined}
         onShuffle={total ? handleShuffleAll : undefined}
         busy={waiting}
         playLabel="Play Folder"
-        menu={currentPath ? () => folderTarget(currentPath) : undefined}
+        menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />
 
     <div className="flex flex-col md:flex-row md:items-start">
@@ -307,7 +318,7 @@ export function FoldersView() {
             <SongTable
               columnContext="folder"
               songs={songs}
-              loading={songsLoading || partial}
+              loading={pending || partial}
               partial={partial}
               error={songsError}
               onPlay={handlePlaySong}

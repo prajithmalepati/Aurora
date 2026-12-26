@@ -21,6 +21,7 @@ const NOT_OPEN: &str = "Aurora is not open";
 
 struct App {
     router: Router,
+    state: Arc<AppState>,
     door: Arc<Door>,
     dir: tempfile::TempDir,
 }
@@ -44,7 +45,7 @@ fn app() -> App {
     });
     let door = Arc::new(Door::new(Some(&db), 4321).waiting(Duration::from_millis(400)));
     let router = aurora_server::build_router_with(state.clone(), door.clone());
-    App { router, door, dir }
+    App { router, state, door, dir }
 }
 
 impl App {
@@ -111,7 +112,8 @@ impl Stream {
 }
 
 fn request(method: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Request<Body> {
-    let mut request = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    let mut request =
+        Request::builder().method(method).uri(path).header("content-type", "application/json").header("host", "127.0.0.1:4321");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -176,6 +178,10 @@ async fn the_key_opens_the_tools_and_nothing_else() {
     // a web page, key or not
     let page = call(&[("x-aurora-assistant", &key), ("origin", "http://localhost:5173")]);
     assert_eq!(app.send(page).await.0, StatusCode::FORBIDDEN);
+    // a page whose own name was made to point here
+    let mut page = call(&[("x-aurora-assistant", &key)]);
+    page.headers_mut().insert("host", "evil.example:4321".parse().unwrap());
+    assert_eq!(app.send(page).await.0, StatusCode::FORBIDDEN);
     for tool in ["delete_songs", "settings", "scan"] {
         assert!(app.tool(tool, json!({})).await["error"].is_string(), "{tool}");
     }
@@ -192,13 +198,40 @@ async fn answers_hold_no_paths() {
     assert_eq!(found["data"]["songs"][0]["title"], "Alpha");
     let filtered = app.tool("search_songs", json!({"query": "artist:ben", "language": "filter"})).await;
     assert_eq!(filtered["data"]["songs"][0]["id"], 2);
+    app.tool("make_playlist", json!({"name": "Night", "song_ids": [2, 1]})).await;
+    let by_list = app.tool("search_songs", json!({"query": "Night", "language": "filter"})).await;
+    let ids: Vec<_> = by_list["data"]["songs"].as_array().unwrap().iter().map(|s| (&s["id"], &s["tags"])).collect();
+    assert_eq!(ids, [(&json!(1), &json!([])), (&json!(2), &json!([]))], "a playlist is no tag of its songs");
     let now = app.tool("now_playing", json!({})).await;
     assert_eq!(now["data"]["song"]["title"], "Alpha");
     assert_eq!(now["data"]["queue"]["total"], 2);
     assert_eq!(now["data"]["volume"], 50);
-    for answer in [found, filtered, now] {
+    let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    let untagged = app.tool("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    let smart = app.tool("make_smart_playlist", json!({"name": "Ben", "filter": "artist:ben"})).await;
+    for answer in [found, filtered, now, tagged, untagged, smart] {
         assert!(!answer.to_string().contains("secret"), "{answer}");
     }
+}
+
+#[tokio::test]
+async fn a_song_comes_with_its_year_genre_and_plays() {
+    let app = app();
+    app.state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "UPDATE songs SET year = 1999, genre = 'Jazz' WHERE id = 1; UPDATE songs SET genre = '' WHERE id = 2;
+             INSERT INTO aurora_ext (song_id, play_count) VALUES (1, 7);",
+        )
+        .unwrap();
+    let (_, _stream) = app.window().await;
+    let found = app.tool("search_songs", json!({"query": "first"})).await;
+    let songs = &found["data"]["songs"];
+    assert_eq!((&songs[0]["year"], &songs[0]["genre"], &songs[0]["plays"]), (&json!(1999), &json!("Jazz"), &json!(7)));
+    assert_eq!(songs[1]["plays"], 0);
+    assert!(songs[1].get("year").is_none() && songs[1].get("genre").is_none(), "{found}");
 }
 
 #[tokio::test]
@@ -240,6 +273,7 @@ async fn no_window_and_a_slow_window_are_said_plainly() {
         ("control", json!({"action": "pause"})),
         ("now_playing", json!({})),
         ("make_playlist", json!({"name": "x", "song_ids": [1]})),
+        ("make_smart_playlist", json!({"name": "x", "filter": "calm"})),
     ] {
         assert_eq!(app.tool(tool, args).await["error"], NOT_OPEN, "{tool}");
     }
@@ -260,11 +294,132 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
     assert_eq!((told["do"].as_str(), told["playlist"].as_str(), told["added"].as_i64()), (Some("changed"), Some("Night"), Some(0)));
     let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
     assert_eq!(tagged["data"]["tagged"], 1);
-    assert_eq!(window.next().await["tagged"], 1);
+    let told = window.next().await;
+    assert_eq!((&told["do"], &told["on"]), (&json!("tagged"), &json!(true)));
+    assert_eq!((&told["tags"][0]["name"], &told["tags"][0]["song_ids"]), (&json!("calm"), &json!([1])));
     let tags = app.tool("list_tags", json!({})).await;
     assert_eq!(tags["data"]["tags"][0]["name"], "calm");
     let unknown = app.tool("make_playlist", json!({"name": "Ghost", "song_ids": [99]})).await;
     assert!(unknown["error"].is_string());
     let lists = app.tool("list_playlists", json!({})).await;
     assert_eq!(lists["data"]["total"], 1);
+}
+
+#[tokio::test]
+async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
+    let app = app();
+    let (_, mut window) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    window.next().await;
+    let tags = || async { app.tool("list_tags", json!({})).await["data"]["tags"].clone() };
+    let before = tags().await;
+
+    app.tool("tag_songs", json!({"song_ids": [1, 2], "tags": ["Calm", "late"]})).await;
+    let put = window.next().await["tags"].clone();
+    let said: Vec<_> = put.as_array().unwrap().iter().map(|t| (&t["name"], &t["song_ids"], &t["made"])).collect();
+    assert_eq!(said, [(&json!("calm"), &json!([2]), &json!(false)), (&json!("late"), &json!([1, 2]), &json!(true))]);
+    let undone = app.ours("POST", "/api/tags/untag", json!({"tags": put})).await;
+    assert_eq!(undone.0, StatusCode::OK, "{}", undone.1);
+    assert_eq!(tags().await, before);
+
+    let taken = app.tool("untag_songs", json!({"song_ids": [1, 2], "tags": [" CALM "]})).await;
+    assert_eq!(taken, json!({"data": {"untagged": 1}}));
+    assert_eq!(tags().await, json!([{"name": "calm", "songs": 0}]));
+    let told = window.next().await;
+    assert_eq!((&told["on"], &told["tags"][0]["song_ids"]), (&json!(false), &json!([1])));
+    let undone = app.ours("POST", "/api/tags/restore", json!({"tags": told["tags"]})).await;
+    assert_eq!(undone.0, StatusCode::OK, "{}", undone.1);
+    assert_eq!(tags().await, before);
+}
+
+#[tokio::test]
+async fn a_smart_playlist_is_made_from_a_filter() {
+    let app = app();
+    let (_, mut window) = app.window().await;
+    let make = |name: &str, filter: &str| app.tool("make_smart_playlist", json!({"name": name, "filter": filter}));
+    let made = make(" Ben ", "artist:ben").await;
+    let id = made["data"]["smart_playlist_id"].as_i64().unwrap();
+    assert_eq!(window.next().await, json!({"do": "made", "smart": id, "name": "Ben"}));
+    let songs = app.ours("GET", &format!("/api/smart-playlists/{id}/songs"), json!({})).await.1;
+    let songs: Value = serde_json::from_str(&songs).unwrap();
+    assert_eq!((songs["data"].as_array().unwrap().len(), &songs["data"][0]["id"]), (1, &json!(2)));
+
+    assert_eq!(make("Ben", "artist:ann").await["error"], "A playlist with that name is already there");
+    let wrong = make("Other", "(calm").await;
+    assert_eq!(wrong["error"], app.tool("search_songs", json!({"query": "(calm", "language": "filter"})).await["error"]);
+    assert!(wrong["error"].as_str().unwrap().contains("parenthesis"), "{wrong}");
+    assert!(make(" ", "calm").await["error"].is_string());
+    assert!(make("Other", " ").await["error"].is_string());
+    let lists = app.tool("list_playlists", json!({})).await;
+    assert_eq!(lists["data"]["total"], 1);
+}
+
+#[tokio::test]
+async fn untagging_is_all_or_nothing() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
+    let missing = app.tool("untag_songs", json!({"song_ids": [1], "tags": ["calm", "loud"]})).await;
+    assert_eq!(missing["error"], "There is no tag \"loud\"");
+    let unknown = app.tool("untag_songs", json!({"song_ids": [1, 99], "tags": ["calm"]})).await;
+    assert_eq!(unknown["error"], "There is no song with the id 99");
+    for args in [
+        json!({"song_ids": [], "tags": ["calm"]}),
+        json!({"song_ids": vec![1; 501], "tags": ["calm"]}),
+        json!({"song_ids": [1], "tags": []}),
+        json!({"song_ids": [1], "tags": vec!["calm"; 11]}),
+    ] {
+        assert!(app.tool("untag_songs", args).await["error"].is_string());
+    }
+    let tags = app.tool("list_tags", json!({})).await;
+    assert_eq!(tags["data"]["tags"], json!([{"name": "calm", "songs": 1}]));
+}
+
+#[tokio::test]
+async fn a_door_without_a_window_answers_nothing() {
+    let app = app();
+    let (_, stream) = app.window().await;
+    assert_eq!(app.tool("search_songs", json!({"query": "alpha"})).await["data"]["total"], 1);
+    drop(stream);
+    for (tool, args) in [
+        ("search_songs", json!({"query": "alpha"})),
+        ("list_playlists", json!({})),
+        ("list_tags", json!({})),
+        ("lyrics", json!({"song_id": 1})),
+        ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+        ("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+    ] {
+        assert_eq!(app.tool(tool, args).await, json!({"error": NOT_OPEN}), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn a_door_that_closes_during_a_call_leaves_it_without_an_answer() {
+    for again in [false, true] {
+        for (tool, args) in [
+            ("search_songs", json!({"query": "alpha"})),
+            ("lyrics", json!({"song_id": 1})),
+            ("make_playlist", json!({"name": "Night", "song_ids": [1]})),
+            ("make_smart_playlist", json!({"name": "x", "filter": "calm"})),
+            ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+            ("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+        ] {
+            let app = app();
+            let (_, _stream) = app.window().await;
+            // the library is busy, so the call has to wait
+            let busy = app.state.conn.lock().await;
+            let mut call = std::pin::pin!(app.tool(tool, args));
+            assert!(tokio::time::timeout(Duration::from_millis(100), &mut call).await.is_err());
+            app.door.close();
+            // switched on again at once: that is another door
+            let _new = if again { Some(app.window().await) } else { None };
+            drop(busy);
+            assert_eq!(call.await, json!({"error": NOT_OPEN}), "{tool}");
+            let conn = app.state.conn.lock().await;
+            let made: i64 = conn
+                .query_row("SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM song_tags)", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(made, 0, "{tool}");
+        }
+    }
 }

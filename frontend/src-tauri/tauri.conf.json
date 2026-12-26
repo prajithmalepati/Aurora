@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Aurora",
-  "version": "2.2.0-test.1",
+  "version": "2.2.0-test.10",
   "identifier": "app.aurora.music",
   "build": {
     "frontendDist": "../dist",
@@ -18,7 +18,7 @@
         "img-src": "'self' http://127.0.0.1:* data: blob:",
         "media-src": "'self' http://127.0.0.1:*",
         "style-src": "'self' 'unsafe-inline'",
-        "script-src": "'self'"
+        "script-src": "'self' 'wasm-unsafe-eval'"
       }
     }
   },

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { paletteFor, readPalette, type Palette, landOf, litOf, type RGB } from "../palette"
-import { rgb } from "../ink"
+import { readFileSync } from "node:fs"
+import { paletteFor, paletteShown, readPalette, OWN_PALETTE, PLACEHOLDER_PALETTE, type Palette, landOf, litOf, type RGB } from "../palette"
+import { litCss, rgb } from "../ink"
 
 /** A 48×48 RGBA picture painted by a function of the pixel index. */
 function picture(paint: (i: number) => [number, number, number]): Uint8ClampedArray {
@@ -101,27 +102,43 @@ describe("the land under a list", () => {
   })
 })
 
+const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+const oklch = (c: RGB) => {
+  const [r, g, b] = c.map(linear)
+  const [l, m, s] = [
+    Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b),
+    Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b),
+    Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b),
+  ]
+  const A = 1.978 * l - 2.4286 * m + 0.4506 * s
+  const B = 0.0259 * l + 0.7828 * m - 0.8087 * s
+  return { L: 0.2105 * l + 0.7936 * m - 0.0041 * s, C: Math.hypot(A, B), h: (Math.atan2(B, A) * 180) / Math.PI }
+}
+
 describe("the buttons' colour", () => {
-  const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
   const lum = (c: RGB) => luminance(c.map(linear))
   const contrast = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-  const oklch = (c: RGB) => {
-    const [r, g, b] = c.map(linear)
-    const [l, m, s] = [
-      Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b),
-      Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b),
-      Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b),
-    ]
-    const A = 1.978 * l - 2.4286 * m + 0.4506 * s
-    const B = 0.0259 * l + 0.7828 * m - 0.8087 * s
-    return { L: 0.2105 * l + 0.7936 * m - 0.0041 * s, C: Math.hypot(A, B), h: (Math.atan2(B, A) * 180) / Math.PI }
-  }
   const onLit: RGB = [10, 11, 16]
   const panel: RGB = [20, 22, 29]
   const plain: [string, RGB][] = [
     ["red", [255, 0, 0]], ["orange", [255, 122, 0]], ["yellow", [255, 255, 0]], ["green", [0, 255, 0]],
     ["cyan", [0, 255, 255]], ["blue", [0, 0, 255]], ["magenta", [255, 0, 255]],
   ]
+
+  const covers: [string, RGB][] = [
+    ["dark green", [28, 132, 64]], ["mint", [90, 200, 150]], ["teal", [20, 110, 110]], ["olive", [110, 115, 50]],
+    ["brown", [110, 68, 38]], ["dusty rose", [190, 140, 140]], ["blue", [28, 80, 180]], ["pink", [240, 100, 150]],
+  ]
+  for (const [name, cover] of covers) {
+    it(`is as strong a colour as the ${name} of the cover, not neon`, () => {
+      const lit = litCss(rgb(readPalette(picture(() => cover)).lit)).match(/\d+/g)!.map(Number) as RGB
+      const [was, is] = [oklch(cover), oklch(lit)]
+      expect(Math.abs(((is.h - was.h + 540) % 360) - 180)).toBeLessThanOrEqual(6)
+      expect(is.C).toBeLessThanOrEqual(Math.max(was.C * 1.2, 0.095))
+      expect(is.C).toBeGreaterThanOrEqual(was.C * 0.85)
+      expect(contrast(lit, onLit)).toBeGreaterThanOrEqual(6.95)
+    })
+  }
 
   for (const [name, key] of plain) {
     it(`keeps ${name} ${name}, light enough to write on`, () => {
@@ -137,23 +154,67 @@ describe("the buttons' colour", () => {
       expect(contrast(lit, tinted)).toBeGreaterThanOrEqual(4.5)
     })
   }
-  it("leaves grey grey", () => {
-    const grey = litOf([128, 128, 128])
-    expect(Math.max(...grey) - Math.min(...grey)).toBeLessThanOrEqual(1)
-    expect(contrast(grey, onLit)).toBeGreaterThanOrEqual(7)
-  })
-  it("keeps the buttons of a black and white cover silver", () => {
-    const { c1 } = readPalette(picture((i) => [i % 256, i % 256, i % 256]))
-    const lit = litOf(rgb(c1).match(/\d+/g)!.map(Number) as RGB)
-    expect(oklch(lit).C).toBeLessThan(0.035)
-    expect(oklch(lit).L).toBeGreaterThan(0.93)
+  it.each([
+    ["silver", [230, 225, 255]],
+    ["grey", [128, 128, 128]],
+    ["black", [0, 0, 0]],
+    ["white", [255, 255, 255]],
+  ] as [string, RGB][])("gives Aurora's own blue-violet for %s: a control is never grey", (_, key) => {
+    expect(litOf(key)).toEqual(litOf([120, 150, 255]))
   })
   it("passes from one colour to the next without a leap", () => {
     let was = litOf([255, 122, 0])
     for (let i = 1; i <= 100; i++) {
-      const is = litOf([255 - (255 - 0) * (i / 100), 122 + 8 * (i / 100), 255 * (i / 100)].map(Math.round) as RGB)
+      const is = litOf([255, 122 - 122 * (i / 100), 200 * (i / 100)].map(Math.round) as RGB)
       expect(Math.max(...is.map((v, c) => Math.abs(v - was[c])))).toBeLessThan(32)
       was = is
     }
+  })
+})
+
+const keyOf = (c: RGB) => rgb(c).match(/\d+/g)!.map(Number) as RGB
+const grey = () => readPalette(picture((i) => [i % 256, i % 256, i % 256]))
+/** black and white with a red corner: too little of it to be a coloured cover */
+const accented = () => readPalette(picture((i) => (i < 90 ? [200, 30, 30] : [i % 256, i % 256, i % 256])))
+const red = () => readPalette(picture(() => [210, 30, 30]))
+
+describe("the colours of the controls", () => {
+  it("are Aurora's own over a grey cover, before a cover is read and with nothing playing", () => {
+    for (const p of [grey(), PLACEHOLDER_PALETTE, OWN_PALETTE]) {
+      expect(keyOf(p.lit)).toEqual([120, 150, 255])
+      for (const colour of p.string) expect(oklch(keyOf(colour)).C).toBeGreaterThan(0.1)
+    }
+  })
+
+  it("are the accent of a grey cover that has one", () => {
+    const p = accented()
+    expect(p.grey).toBe(true)
+    const [r, g, b] = litOf(keyOf(p.lit))
+    expect(r).toBeGreaterThan(Math.max(g, b))
+    for (const colour of p.string) expect(oklch(keyOf(colour)).C).toBeGreaterThan(0.08)
+  })
+
+  it("are the light of a coloured cover", () => {
+    const p = red()
+    const [light, lit] = [oklch(keyOf(p.c1)), oklch(keyOf(p.lit))]
+    expect(Math.abs(((lit.h - light.h + 540) % 360) - 180)).toBeLessThanOrEqual(6)
+    expect(p.string).toEqual(p.pal)
+  })
+
+  it("the seek bar follows from grey to coloured to no cover to stop", () => {
+    const [a, b] = [grey(), red()]
+    expect(paletteShown("grey", { url: "grey", palette: a })).toBe(a)
+    // while the next one is read, the one before stays
+    expect(paletteShown("red", { url: "grey", palette: a })).toBe(a)
+    expect(paletteShown("red", { url: "red", palette: b })).toBe(b)
+    // no cover, one that cannot be read, and nothing on
+    expect(paletteShown(null, { url: "red", palette: b })).toBe(PLACEHOLDER_PALETTE)
+    expect(paletteShown("broken", { url: "broken", palette: null })).toBe(PLACEHOLDER_PALETTE)
+    expect(paletteShown(null, null)).toBe(PLACEHOLDER_PALETTE)
+  })
+
+  it("is what the stylesheet has with nothing playing", () => {
+    const css = readFileSync(new URL("../night.css", import.meta.url), "utf8")
+    expect(css).toContain(`--night-lit: ${litCss("rgb(120 150 255)")};`)
   })
 })

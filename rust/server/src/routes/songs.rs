@@ -55,7 +55,7 @@ pub async fn list_songs(
     let limit = params.limit.unwrap_or(50);
     let offset = params.offset.unwrap_or(0);
 
-    let (songs, total) = aurora_core::db::queries::list_songs(
+    match aurora_core::db::queries::list_songs(
         &conn,
         params.search.as_deref(),
         params.source.as_deref(),
@@ -63,15 +63,15 @@ pub async fn list_songs(
         order,
         limit,
         offset,
-    )
-    .unwrap_or_default();
-
-    envelope::ok_meta(
-        Value::Array(songs),
-        "ok",
-        serde_json::json!({"total": total}),
-    )
-    .into_response()
+    ) {
+        Ok((songs, total)) => {
+            envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+        }
+        Err(e) => {
+            eprintln!("song list failed: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
+        }
+    }
 }
 
 fn song_ids(conn: &Connection, params: &ListParams, sort: &str, order: &str) -> Response {
@@ -175,6 +175,7 @@ pub async fn create_song(
         body.file_path.as_deref(),
     ) {
         Ok(song_id) => {
+            aurora_core::db::waiting::settle_after_change(&conn);
             // Fetch the full song to return
             match aurora_core::db::queries::get_song(&conn, song_id) {
                 Ok(Some(song)) => {
@@ -489,8 +490,15 @@ pub async fn stream_song(
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    let path = canon.as_path();
+    serve_audio(&canon, metadata, &headers).await
+}
 
+/// An audio file on this computer, answered as [`stream_song`] says.
+pub(super) async fn serve_audio(
+    path: &std::path::Path,
+    metadata: std::fs::Metadata,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -529,8 +537,13 @@ pub async fn stream_song(
         builder
     };
 
+    // a part of another version of this song is of no use to who has the beginning of that one
+    let same = headers
+        .get(header::IF_RANGE)
+        .is_none_or(|v| v.as_bytes() == etag.as_bytes() || v.as_bytes() == last_modified.as_bytes());
+
     // Check for Range header
-    if let Some(range_value) = headers.get(header::RANGE) {
+    if let Some(range_value) = headers.get(header::RANGE).filter(|_| same) {
         let range_str = range_value.to_str().unwrap_or("");
 
         // Multi-range (contains comma after "bytes=") → 416

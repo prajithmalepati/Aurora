@@ -9,7 +9,7 @@
 use crate::scanner::color_utils::{clamp_oklch_for_display, rgb_to_oklch};
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
-use image::{ColorType, ImageEncoder};
+use image::{ColorType, DynamicImage, ImageEncoder};
 
 // ---------------------------------------------------------------------------
 // Simple 2-color median-cut quantizer
@@ -124,11 +124,13 @@ fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
 /// garbage → `(None, None)`. Specific colors will differ from Python's
 /// MedianCut (different quantizer primitive).
 pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<String>) {
-    let img = match image::load_from_memory(art_data) {
-        Ok(img) => img,
-        Err(_) => return (None, None),
-    };
+    match image::load_from_memory(art_data) {
+        Ok(img) => dominant_colors_of(&img),
+        Err(_) => (None, None),
+    }
+}
 
+pub(super) fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
     let small = img.resize_exact(64, 64, FilterType::Lanczos3);
     let rgb = small.to_rgb8();
 
@@ -173,11 +175,13 @@ pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<Strin
 /// garbage → (None, 0, 0, 0, 0). Exact bytes and coords will drift
 /// (image crate resize ≠ Pillow BOX).
 pub fn extract_bright_region(art_data: &[u8]) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
-    let img = match image::load_from_memory(art_data) {
-        Ok(img) => img,
-        Err(_) => return (None, 0, 0, 0, 0),
-    };
+    match image::load_from_memory(art_data) {
+        Ok(img) => bright_region_of(&img),
+        Err(_) => (None, 0, 0, 0, 0),
+    }
+}
 
+pub(super) fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
     let orig_w = img.width() as i64;
     let orig_h = img.height() as i64;
 

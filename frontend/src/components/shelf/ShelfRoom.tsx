@@ -5,11 +5,16 @@ import { createPortal } from "react-dom"
 import { menuProps } from "@/components/menu/menuProps"
 import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
+import { echo } from "@/night/echo"
 import type { SceneFrame } from "@/night/scene"
 import { GROUND, STANDS } from "@/night/shelf"
+import { useStage } from "@/night/stage"
+import { under } from "./under"
 
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
 const REST = 80
+/** ms the page takes to go when the song page opens */
+const GOES = 320
 /** covers that can be pressed */
 const PRESSABLE = 7
 
@@ -32,6 +37,7 @@ interface RoomProps {
 export function ShelfRoom(props: RoomProps) {
   const { label, front, last, onStep, onCover, menu } = props
   const room = useRef<HTMLDivElement>(null)
+  const over = useRef<HTMLCanvasElement>(null)
   const live = useRef(props)
   useLayoutEffect(() => {
     live.current = props
@@ -41,20 +47,63 @@ export function ShelfRoom(props: RoomProps) {
     const element = room.current!
     const scroller = element.closest<HTMLElement>("[data-scroll-main]")!
     const root = document.documentElement
+    const canvas = over.current!
     let tall = 0
-    // rows are about to reach the room, or the head where there is none: from here the canvas lies over them
+    let pad = 0
+    // Rows pass under the room, the head and the column headings: there the scene lies over them, as a copy. The copy has
+    // one size for all of that and is cut to what is needed: a canvas that changes its size costs frames
+    let covered = 0
+    let whole = 0
     const roll = () => {
-      root.toggleAttribute("data-stage-stuck", tall > 0 && scroller.scrollTop > 0)
-      root.toggleAttribute("data-under", tall === 0 && scroller.scrollTop > 0)
+      let to = 0
+      if (scroller.scrollTop > 0) {
+        const head = scroller.querySelector(".shelf-head")
+        const headings = scroller.querySelector(".song-list .song-head")?.getBoundingClientRect()
+        const line = scroller.querySelector<HTMLElement>(".song-tools")
+        const now = under({
+          pad,
+          tall,
+          head: head?.clientHeight ?? 0,
+          line: line?.offsetHeight ?? 0,
+          headings: headings?.height ?? 0,
+          headTop: head?.getBoundingClientRect().top ?? null,
+          headingsTop: headings?.top ?? null,
+          viewTop: scroller.getBoundingClientRect().top,
+        })
+        to = now.to
+        whole = now.whole
+      }
+      if (to === covered) return
+      root.toggleAttribute("data-under", (covered = to) > 0)
+      if (to) canvas.style.clipPath = `inset(0 0 ${whole - to}px)`
+      stage.redraw()
     }
+    let gone = 0
+    let [wide, high] = [0, 0]
+    const offLifted = useStage.subscribe((s, was) => {
+      if (s.lifted !== was.lifted) gone = s.lifted ? performance.now() + GOES : 0
+    })
+    const offEcho = echo(canvas, () => {
+      if (!covered || (gone && performance.now() > gone)) return null
+      const view = scroller.getBoundingClientRect()
+      const w = scroller.clientWidth
+      if (w !== wide || whole !== high) {
+        canvas.style.width = `${(wide = w)}px`
+        canvas.style.height = `${(high = whole)}px`
+      }
+      return { x: view.x, y: view.top, w, h: whole }
+    })
     const measure = () => {
       tall = element.offsetHeight
       const box = element.getBoundingClientRect()
       const view = scroller.getBoundingClientRect()
       // the room is the first thing in its scroller and stays at its top: not from its own box, which a page that is
       // still rising would put elsewhere
-      const bottom = view.top + parseFloat(getComputedStyle(scroller).paddingTop || "0") + tall
-      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
+      pad = parseFloat(getComputedStyle(scroller).paddingTop || "0")
+      const bottom = view.top + pad + tall
+      // a long list has a scrollbar, a short one and a page that loads have none: the covers stand still between them
+      const scrollbar = scroller.offsetWidth - scroller.clientWidth
+      stage.setShelfPlace({ x: box.x + (box.width + scrollbar) / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
       roll()
     }
@@ -76,12 +125,14 @@ export function ShelfRoom(props: RoomProps) {
     scroller.addEventListener("pointerleave", leave)
     return () => {
       leave()
+      offEcho()
+      offLifted()
       observer.disconnect()
       scroller.removeEventListener("scroll", roll)
       scroller.removeEventListener("pointerover", point)
       scroller.removeEventListener("focusin", point)
       scroller.removeEventListener("pointerleave", leave)
-      for (const name of ["data-shelf", "data-stage", "data-stage-stuck", "data-under"]) root.removeAttribute(name)
+      for (const name of ["data-shelf", "data-stage", "data-under"]) root.removeAttribute(name)
     }
   }, [])
 
@@ -150,6 +201,10 @@ export function ShelfRoom(props: RoomProps) {
   }
 
   return (
+    <>
+    <div className="shelf-over" aria-hidden="true">
+      <canvas ref={over} />
+    </div>
     <div
       className="shelf-room"
       ref={room}
@@ -186,5 +241,6 @@ export function ShelfRoom(props: RoomProps) {
         document.body,
       )}
     </div>
+    </>
   )
 }

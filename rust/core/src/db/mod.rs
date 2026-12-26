@@ -5,24 +5,29 @@
 //! v2.0.0 or by the Python backend. Before upgrading a v1–v5 file,
 //! `open_and_migrate` writes a `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if
 //! that name is taken), which is the way back; a v6 file is copied to
-//! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, and a
-//! v9 file to `<db>.pre-v10.bak`.
+//! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
+//! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
 
 pub mod edits;
 pub mod history;
+pub mod kept;
 pub mod library_index;
 pub mod lyrics;
+mod matching;
 mod migrations;
+mod path_finder;
 pub mod queries;
 pub mod scrobble;
 pub mod servers;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod waiting;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 /// Where the one-time copy of a pre-v6 database is written. When that name is
 /// taken by a file that is not a usable backup, `.pre-v6.2.bak`,
@@ -47,8 +52,9 @@ const MAX_BACKUPS: u32 = 1000;
 
 /// An existing file counts as this database's backup only when it is a sound,
 /// non-empty database older than `before`, at least as new as the database and
-/// its WAL.
-fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
+/// its WAL, with the same songs and playlists as `library`, the open database: a
+/// newer copy may be of a library that lay here before.
+fn is_current_backup(bak: &Path, library: &Connection, db_path: &Path, before: i64) -> bool {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     // Empty files are skipped unopened: they include another process's
     // reservation, which Windows could not rename over while it is open.
@@ -67,6 +73,14 @@ fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
     if db_time > bak_time || wal_is_newer {
         return false;
     }
+    let holds = |db: &Connection| -> rusqlite::Result<[Option<i64>; 4]> {
+        db.query_row(
+            "SELECT (SELECT COUNT(*) FROM songs), (SELECT MAX(id) FROM songs), \
+             (SELECT COUNT(*) FROM playlists), (SELECT MAX(id) FROM playlists)",
+            [],
+            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+        )
+    };
     let check = || -> rusqlite::Result<bool> {
         let conn =
             Connection::open_with_flags(bak, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -74,12 +88,12 @@ fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
         let objects: i64 =
             conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
         let health: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
-        Ok(version < before && objects > 0 && health == "ok")
+        Ok(version < before && objects > 0 && health == "ok" && holds(&conn)? == holds(library)?)
     };
     check().unwrap_or(false)
 }
 
-/// Before an existing older database (v1–v9, or an unversioned file that
+/// Before an existing older database (v1–v10, or an unversioned file that
 /// already has tables) is upgraded, make sure a backup of it exists. A failed
 /// backup aborts the open: no backup, no migration.
 fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
@@ -89,6 +103,7 @@ fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
         6 => 7,
         7 | 8 => 9,
         9 => 10,
+        10 => 11,
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
@@ -124,13 +139,14 @@ fn write_backup(conn: &Connection, db_path: &Path, before: i64) -> Result<()> {
         if bak.symlink_metadata().is_err() {
             break;
         }
-        if is_current_backup(&bak, db_path, before) {
+        if is_current_backup(&bak, conn, db_path, before) {
             return Ok(());
         }
         n += 1;
         anyhow::ensure!(n <= MAX_BACKUPS, fail("no free backup name"));
     }
 
+    clear_leftovers(db_path);
     let mut tmp = first.clone().into_os_string();
     tmp.push(format!(
         ".{}-{}.tmp",
@@ -172,6 +188,21 @@ fn write_backup(conn: &Connection, db_path: &Path, before: i64) -> Result<()> {
     result
 }
 
+/// Copies that were cut off, as by a computer switched off meanwhile, are as
+/// large as the library. A young one may still be being written.
+fn clear_leftovers(db_path: &Path) {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let Some(folder) = db_path.parent() else { return };
+    let ours = format!("{}.pre-v", db_path.file_name().unwrap_or_default().to_string_lossy());
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if name.starts_with(&ours) && name.ends_with(".tmp") && age.is_some_and(|a| a > OLD) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
 /// apply the migration ladder, and return the connection.
 ///
@@ -190,12 +221,12 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     }
 
     let existed = db_path.is_file();
-    let conn = Connection::open(db_path)
+    let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open DB at {}", db_path.display()))?;
 
     // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    wait_for_others(&mut conn)?;
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
@@ -216,6 +247,31 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     migrations::run_migrations(&conn)?;
 
     Ok(conn)
+}
+
+/// A write waits for a job that holds the database.
+static SOMEONE_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// Up to 5 s for the database, as `busy_timeout` would, and [`leave_a_turn`] hears of it.
+fn wait_for_others(conn: &mut Connection) -> Result<()> {
+    let mut since = Instant::now();
+    conn.busy_handler(Some(move |tries: i32| {
+        if tries == 0 {
+            since = Instant::now();
+        }
+        SOMEONE_WAITS.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(10));
+        since.elapsed() < Duration::from_secs(5)
+    }))?;
+    Ok(())
+}
+
+/// For a job that writes one batch after the other: SQLite keeps no line, and a job that takes the database back at
+/// once may win until the write that waits gives up.
+pub(crate) fn leave_a_turn() {
+    if SOMEONE_WAITS.swap(false, Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(40));
+    }
 }
 
 /// Open an existing DB read-only (for health/read proofs).
@@ -245,4 +301,43 @@ pub fn open_memory() -> Result<Connection> {
     conn.execute_batch(migrations::INIT_SQL)?;
     migrations::run_migrations(&conn)?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use rusqlite::{Transaction, TransactionBehavior};
+
+    /// How many batches of a job, whose next one is always ready, each of ten writes had to wait for at most.
+    #[test]
+    fn a_write_does_not_wait_for_a_job_of_many_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("aurora.db");
+        let job = open_and_migrate(&path).unwrap();
+        let writer = open_and_migrate(&path).unwrap();
+        let (batches, done) = (AtomicU32::new(0), AtomicBool::new(false));
+        let waited: Vec<rusqlite::Result<u32>> = std::thread::scope(|scope| {
+            let (batches, done) = (&batches, &done);
+            scope.spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let tx = Transaction::new_unchecked(&job, TransactionBehavior::Immediate).unwrap();
+                    std::thread::sleep(Duration::from_millis(40));
+                    tx.commit().unwrap();
+                    batches.fetch_add(1, Ordering::Relaxed);
+                    leave_a_turn();
+                }
+            });
+            let waited = (0..10)
+                .map(|_| {
+                    std::thread::sleep(Duration::from_millis(15));
+                    let before = batches.load(Ordering::Relaxed);
+                    writer.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+                    Ok(batches.load(Ordering::Relaxed) - before)
+                })
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            waited
+        });
+        assert!(waited.iter().all(|w| matches!(w, Ok(0..=4))), "{waited:?}");
+    }
 }

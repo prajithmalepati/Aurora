@@ -60,26 +60,27 @@ pub(crate) fn said(column: &str) -> String {
     )
 }
 
-/// A better copy takes the place of a song: what was typed goes with it.
-pub(crate) fn carry_over(conn: &Connection, old_id: i64, new_id: i64) -> rusqlite::Result<()> {
-    let columns: Vec<&str> = FIELDS.into_iter().chain(ARTIST_LISTS).collect();
-    let sets: Vec<String> = columns
-        .iter()
-        .map(|c| {
-            let field = field_of(c).unwrap_or(c);
-            format!(
-                "{c} = CASE WHEN json_type(o.user_edits, '$.{field}') IS NULL THEN songs.{c} ELSE o.{c} END"
-            )
-        })
-        .collect();
-    let new_words: String = FIELDS.iter().map(|f| format!(", '$.{f}', songs.{f}")).collect();
-    let sql = format!(
-        "UPDATE songs SET {}, user_edits = json_replace(o.user_edits{new_words}) \
-         FROM (SELECT * FROM songs WHERE id = ?1) AS o \
-         WHERE songs.id = ?2 AND o.user_edits IS NOT NULL",
-        sets.join(", ")
-    );
-    conn.execute(&sql, [old_id, new_id])?;
+/// What was typed for a song goes to another row of the same song, where nothing was typed in that field.
+pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result<(), EditError> {
+    let old = Row::read(conn, old_id)?;
+    let was_typed = old.marks();
+    if was_typed.is_empty() {
+        return Ok(());
+    }
+    let new = Row::read(conn, new_id)?;
+    let mut marks = new.marks();
+    let mut columns: Vec<(&str, Value)> = Vec::new();
+    for field in FIELDS.into_iter().filter(|f| was_typed.contains_key(*f)) {
+        if marks.contains_key(field) {
+            continue;
+        }
+        marks.insert(field.to_string(), to_json(&new.words[field]));
+        let also = ARTIST_LISTS.into_iter().filter(|_| field == "artist");
+        columns.extend(std::iter::once(field).chain(also).map(|c| (c, old.words[c].clone())));
+    }
+    if !columns.is_empty() {
+        write(conn, new_id, &columns, Some(Json::Object(marks).to_string()), &chrono_now())?;
+    }
     Ok(())
 }
 

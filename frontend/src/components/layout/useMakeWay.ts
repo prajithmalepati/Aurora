@@ -1,4 +1,5 @@
-/* A side panel lies over the page. The one thing that makes way for it is the head's buttons: they slide left by what the
+/* What of a head gives way where the room is short: `data-tight` says how much of it (see shelf.css).
+   A side panel lies over the page. The one thing that makes way for it is the head's buttons: they slide left by what the
    panel would cover, with the panel, where there is room for that. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { prefersStill } from "@/lib/prefersStill"
@@ -21,28 +22,53 @@ function free(head: HTMLElement) {
   delete head.dataset.tight
 }
 
-/** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
-function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
-  free(head)
-  const end = panelEdge(document.documentElement.clientWidth) - GAP
-  const room = head.getBoundingClientRect().right - end
-  if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return
-  const height = head.offsetHeight
-  const whole = (e: Element) => e.scrollWidth <= e.clientWidth + 1
+const whole = (e: Element) => e.scrollWidth <= e.clientWidth + 1
+
+function tighten(head: HTMLElement, by: number) {
+  if (by) head.dataset.tight = String(by)
+  else delete head.dataset.tight
+}
+
+/** Let as little as possible give way for the rows to end at `end`. Whether that can be. */
+function fit(head: HTMLElement, rows: HTMLElement[], end: number, height: number) {
   // what sticks out into the head's own padding is no overflow to a browser
   const fits = () =>
     head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
   const title = head.querySelector("h1")
-  const titled = () => !title || whole(title)
+  // where the line under the name says more than a count, its lengths go before a word of it is cut
+  const line = head.querySelector(".count-more")?.closest("p")
+  const most = head.matches(".shelf-head") ? 5 : 1
+  for (const by of most === 1 ? [0, 1] : [0, 1, 2, 3]) {
+    tighten(head, by)
+    if (fits() && (!title || whole(title)) && (!line || whole(line))) return true
+  }
+  // a long title is cut, and nothing more goes for it
+  for (const all of line ? [true, false] : [false]) {
+    for (let by = most === 1 ? 0 : 3; by <= most; by++) {
+      tighten(head, by)
+      if (fits() && (!all || whole(line!))) return true
+    }
+  }
+  return false
+}
+
+/** The head without a panel. */
+function settle(head: HTMLElement, rows: HTMLElement[]) {
+  free(head)
+  if (!head.matches(".shelf-head")) return
+  fit(head, rows, head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight || "0"), head.offsetHeight)
+}
+
+/** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
+function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
+  settle(head, rows)
+  const end = panelEdge(document.documentElement.clientWidth) - GAP
+  const room = head.getBoundingClientRect().right - end
+  if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return
+  const height = head.offsetHeight
   head.style.paddingRight = `${room}px`
   head.dataset.aside = ""
-  const roomy = fits()
-  if (roomy && titled()) return
-  // Play and Shuffle as their signs, unless a long title is cut all the same
-  head.dataset.tight = ""
-  if (fits() && (titled() || !roomy)) return
-  if (roomy) delete head.dataset.tight
-  else free(head)
+  if (!fit(head, rows, end, height)) settle(head, rows)
 }
 
 /** The rows are drawn from where they are seen now: `room` is set once, the way there is by transform. */
@@ -66,19 +92,19 @@ function place(head: HTMLElement, parts: string | undefined, out: boolean, move:
   }
   // on the way back the title gets its room when the buttons have left it
   const beside = seen()
-  if (!moves || head.dataset.aside === undefined) return free(head)
+  if (!moves || head.dataset.aside === undefined) return settle(head, rows)
   const aside = head.style.paddingRight
-  const tight = head.dataset.tight !== undefined
-  free(head)
+  const tight = Number(head.dataset.tight ?? 0)
+  settle(head, rows)
   const back = seen()
   head.style.paddingRight = aside
   head.dataset.aside = ""
-  if (tight) head.dataset.tight = ""
+  tighten(head, tight)
   const ways = rows.map((row, i) =>
     row.animate([{ transform: `translateX(${from[i] - beside[i]}px)` }, { transform: `translateX(${back[i] - beside[i]}px)` }], GOES),
   )
   ways[0].onfinish = () => {
-    free(head)
+    settle(head, rows)
     ways.forEach((way) => way.cancel())
   }
 }
@@ -91,18 +117,24 @@ export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown
 
   useLayoutEffect(() => {
     const element = head.current
-    if (!element) return
+    if (!element || typeof ResizeObserver === "undefined") return
     place(element, parts, out, was.current !== out)
     was.current = out
-    if (!out || typeof ResizeObserver === "undefined") return
     let width = element.offsetWidth
     const observer = new ResizeObserver(() => {
       if (element.offsetWidth === width) return
       width = element.offsetWidth
-      place(element, parts, true, false)
+      place(element, parts, out, false)
     })
     observer.observe(element)
-    return () => observer.disconnect()
+    // the list puts its tools into the head by itself
+    const tools = element.querySelector("[data-head-tools]")
+    const news = tools && new MutationObserver(() => place(element, parts, out, false))
+    news?.observe(tools!, { childList: true, characterData: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      news?.disconnect()
+    }
     // the head is laid out again when what it holds changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out, ...changes])

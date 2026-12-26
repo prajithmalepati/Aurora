@@ -6,8 +6,13 @@ use tower_http::cors::CorsLayer;
 
 pub mod assistant;
 pub mod background_watcher;
+mod door_key;
+pub mod kept;
+mod own_folder;
 pub mod routes;
 pub mod server_sync;
+pub mod tool_door;
+pub mod translator;
 pub mod webdav;
 
 /// Shared application state — holds a single rusqlite Connection
@@ -20,7 +25,7 @@ pub struct AppState {
     pub conn: Mutex<aurora_core::rusqlite::Connection>,
     /// Path to the SQLite DB file. None for in-memory test harness.
     pub db_path: Option<PathBuf>,
-    /// Addon proxy state (HTTP client, rate limiters).
+    /// Addon proxy state (HTTP client, rate limiters), and the translator, which uses the same client.
     pub addon_state: Arc<routes::addons::AddonState>,
     /// Background file watcher handle — endpoints signal reconfiguration.
     pub watcher_handle: Option<background_watcher::WatcherHandle>,
@@ -158,6 +163,7 @@ pub fn build_router(state: Arc<AppState>) -> axum::Router {
 }
 
 pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> axum::Router {
+    let tools = Arc::new(tool_door::ToolDoor::beside(&door));
     let api_routes = axum::Router::new()
         .route("/api/health", axum::routing::get(routes::health))
         .route(
@@ -206,6 +212,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route("/api/tags/tidy", axum::routing::get(routes::tidy_tags))
         .route("/api/tags/remove", axum::routing::post(routes::remove_tags))
         .route("/api/tags/restore", axum::routing::post(routes::restore_tags))
+        .route("/api/tags/untag", axum::routing::post(routes::undo_tagging))
         .route(
             "/api/tags/{tag_id}",
             axum::routing::delete(routes::delete_tag),
@@ -226,13 +233,25 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         )
         .route(
             "/api/playlists/import",
-            axum::routing::post(routes::import_playlist),
+            axum::routing::post(routes::import_playlist)
+                // a whole library as one JSON list is several megabytes
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/api/playlists/{playlist_id}",
             axum::routing::get(routes::get_playlist)
                 .put(routes::update_playlist)
                 .delete(routes::delete_playlist),
+        )
+        .route(
+            "/api/playlists/{playlist_id}/waiting",
+            axum::routing::post(routes::restore_waiting)
+                // whatever line the import took can come back
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
+            "/api/playlists/{playlist_id}/waiting/{row}",
+            axum::routing::post(routes::answer_waiting).delete(routes::remove_waiting),
         )
         .route(
             "/api/playlists/{playlist_id}/songs",
@@ -318,6 +337,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
                 .post(routes::watcher::add_watched_folder),
         )
         .route(
+            "/api/watch/changes",
+            axum::routing::get(routes::watcher::library_changes),
+        )
+        .route(
             "/api/watch/{folder_id}",
             axum::routing::delete(routes::watcher::remove_watched_folder)
                 .put(routes::watcher::move_watched_folder),
@@ -342,6 +365,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route(
             "/api/addons/{addon_id}",
             axum::routing::patch(routes::addons::toggle_addon).delete(routes::addons::delete_addon),
+        )
+        .route(
+            "/api/addons/{addon_id}/key",
+            axum::routing::put(routes::addons::keep_addon_key).delete(routes::addons::forget_addon_key),
         )
         .route(
             "/api/addons/{addon_id}/search",
@@ -370,7 +397,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::facets::router())
         .merge(routes::library::router())
         .merge(routes::servers::router())
-        .merge(assistant::window_routes(door.clone()));
+        .merge(routes::kept::router())
+        .merge(routes::translator::router())
+        .merge(assistant::window_routes(door.clone()))
+        .merge(tool_door::window_routes(tools.clone()));
 
     // Apply token-auth middleware around all /api routes.
     // Health and OPTIONS are exempted inside the middleware function.
@@ -380,6 +410,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
     // With a token configured any origin is reflected (the token protects
     // the API). Without one (web-dev mode) only local origins are allowed.
     api_routes
+        .layer(axum::middleware::from_fn_with_state(state.clone(), kept::follow_changes))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             local_write_guard,
@@ -389,7 +420,8 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             state.clone(),
             token_auth_middleware,
         ))
-        // after the layers: this one request has its own key and no CORS
+        // after the layers: these requests have their own keys and no CORS
         .merge(assistant::tool_routes(door))
+        .merge(tool_door::routes(tools))
         .with_state(state)
 }

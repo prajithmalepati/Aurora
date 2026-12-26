@@ -2,16 +2,13 @@ import type { Song } from "@/types"
 import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { MoreButton } from "@/components/menu/MoreButton"
 import type { Target } from "@/components/menu/types"
 import { TagList } from "@/components/tags/TagList"
-import { Cloud } from "lucide-react"
 import type { SortField } from "./SongTable"
-import { useAddonStore } from "@/stores/addonStore"
-import { sourceName } from "@/lib/songSource"
-import { useServerStore } from "@/stores/serverStore"
 import { formatRelativeTime, formatFullDate } from "@/lib/relativeTime"
 
 // ── Column ID type ──
@@ -22,8 +19,6 @@ export interface CellCtx {
   isCurrentSong: boolean
   isCurrentlyPlaying: boolean
   index: number
-  /** streamed from an add-on or a server, which the row then names */
-  isRemote: boolean
   onPlay: (e?: React.MouseEvent) => void
   menuTarget?: () => Target
 }
@@ -96,19 +91,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
               >
                 {song.title || "Untitled"}
               </span>
-              {ctx.isRemote && (
-                <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                  style={{
-                    background: "var(--fill-soft)",
-                    color: "var(--text-2)",
-                    border: "1px solid var(--hair)",
-                  }}
-                >
-                  <Cloud className="h-2.5 w-2.5" />
-                  {sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)}
-                </span>
-              )}
+              <SourceMark source={song.source} />
             </div>
             <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
               {displayArtist(song)}
@@ -132,12 +115,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[12px] font-medium"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-                border: "1px solid var(--hair)",
-              }}
+              className="text-[var(--text-2)]"
             >
               {formatLabel(song.file_format)}
             </span>

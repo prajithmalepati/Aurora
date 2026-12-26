@@ -6,6 +6,7 @@ pub(crate) mod facets;
 mod filter;
 mod folders;
 pub(crate) mod history;
+pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
@@ -16,6 +17,7 @@ mod smart_playlists;
 mod songs;
 pub(crate) mod tag_io;
 mod tags;
+pub(crate) mod translator;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
@@ -23,10 +25,10 @@ pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{
-    add_song_to_playlist, create_playlist, delete_playlist, delete_playlist_image,
+    add_song_to_playlist, answer_waiting, create_playlist, delete_playlist, delete_playlist_image,
     export_playlist, get_playlist, import_playlist, list_playlists, remove_song_from_playlist,
-    reorder_playlist_songs, serve_playlist_image, update_playlist, update_song_timing,
-    upload_playlist_image,
+    remove_waiting, reorder_playlist_songs, restore_waiting, serve_playlist_image, update_playlist,
+    update_song_timing, upload_playlist_image,
 };
 pub use smart_playlists::{
     create_smart_playlist, delete_smart_playlist, get_smart_playlist, list_smart_playlists,
@@ -34,7 +36,7 @@ pub use smart_playlists::{
 };
 pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
 pub use tags::{
-    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags,
+    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags, undo_tagging,
 };
 
 use axum::Json;
@@ -67,7 +69,7 @@ pub async fn health(
     }
     let conn = state.conn.lock().await;
     let song_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM songs WHERE source <> 'server:0'", [], |r| r.get(0))
         .unwrap_or(0);
     let tag_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))

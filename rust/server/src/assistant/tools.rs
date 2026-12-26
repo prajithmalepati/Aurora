@@ -2,15 +2,17 @@
 //! together field by field, so no path, setting or sign-in can ride along.
 //! Titles and names come from files; they travel as data, cut to a length.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use aurora_core::db::queries::{self, FilterPage, PlaylistError};
+use aurora_core::db::tag_tidy;
 use aurora_core::rusqlite::Connection;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::Door;
+use super::Visit;
 use crate::AppState;
 
 /// Lists come this many at a time.
@@ -23,19 +25,22 @@ const LONGEST_WORDS: usize = 20_000;
 
 type Answer = Result<Value, String>;
 
-pub(super) async fn run(state: &AppState, door: &Door, tool: &str, args: Value) -> Answer {
+pub(super) async fn run(state: &AppState, door: &Visit<'_>, tool: &str, args: Value) -> Answer {
+    door.still()?;
     match tool {
         "now_playing" => now_playing(state, door, read(args)?).await,
-        "search_songs" => search(&*state.conn.lock().await, read(args)?),
+        "search_songs" => search(&*door.library(state).await?, read(args)?),
         "play" => play(state, door, read(args)?).await,
         "queue_songs" => queue(state, door, read(args)?).await,
         "control" => control(door, read(args)?).await,
-        "list_playlists" => playlists(&*state.conn.lock().await, read(args)?),
+        "list_playlists" => playlists(&*door.library(state).await?, read(args)?),
         "make_playlist" => make_playlist(state, door, read(args)?).await,
+        "make_smart_playlist" => make_smart_playlist(state, door, read(args)?).await,
         "add_to_playlist" => add_to_playlist(state, door, read(args)?).await,
-        "list_tags" => tags(&*state.conn.lock().await, read(args)?),
+        "list_tags" => tags(&*door.library(state).await?, read(args)?),
         "tag_songs" => tag_songs(state, door, read(args)?).await,
-        "lyrics" => lyrics(state, read(args)?).await,
+        "untag_songs" => untag_songs(state, door, read(args)?).await,
+        "lyrics" => lyrics(state, door, read(args)?).await,
         _ => Err("Aurora has no such tool".into()),
     }
 }
@@ -63,8 +68,14 @@ fn text(value: &Value) -> Value {
 
 fn song(of: &Value) -> Value {
     let tags: Vec<Value> = of["tags"].as_array().into_iter().flatten().take(30).map(text).collect();
-    json!({"id": of["id"], "title": text(&of["title"]), "artist": text(&of["artist"]),
-        "album": text(&of["album"]), "seconds": of["duration"], "tags": tags})
+    let mut song = json!({"id": of["id"], "title": text(&of["title"]), "artist": text(&of["artist"]),
+        "album": text(&of["album"]), "seconds": of["duration"], "tags": tags});
+    for (name, value) in [("year", of["year"].clone()), ("genre", text(&of["genre"])), ("plays", of["play_count"].clone())] {
+        if !value.is_null() && value != "" {
+            song[name] = value;
+        }
+    }
+    song
 }
 
 fn page(all: &[Value], offset: usize) -> Vec<Value> {
@@ -94,9 +105,9 @@ struct Offset {
     offset: usize,
 }
 
-async fn now_playing(state: &AppState, door: &Door, args: Offset) -> Answer {
+async fn now_playing(state: &AppState, door: &Visit<'_>, args: Offset) -> Answer {
     let now = door.playing()?;
-    let conn = state.conn.lock().await;
+    let conn = door.library(state).await?;
     let songs = |ids: &[i64]| -> Result<Vec<Value>, String> {
         Ok(queries::get_songs_by_ids(&conn, ids).map_err(broken)?.iter().map(song).collect())
     };
@@ -140,7 +151,9 @@ fn search(conn: &Connection, args: Search) -> Answer {
     let offset = i64::try_from(args.offset).unwrap_or(i64::MAX);
     let (songs, total) = if args.language == Language::Filter {
         let part = FilterPage { limit: PAGE as i64, offset, sort: "title", order: "asc" };
-        queries::filter_songs_page(conn, &args.query, &part).map_err(filter_failed)?
+        let (found, total) = queries::filter_songs_page(conn, &args.query, &part).map_err(filter_failed)?;
+        // a filter counts the names of playlists as tags: read as they are, the songs have their own only
+        (queries::get_songs_by_ids(conn, &ids_of(&found)).map_err(broken)?, total)
     } else {
         queries::list_songs(conn, Some(&args.query), None, "title", "asc", PAGE as i64, offset).map_err(broken)?
     };
@@ -196,10 +209,9 @@ fn chosen(conn: &Connection, args: Play) -> Answer {
     Ok(json!({"ids": ids}))
 }
 
-async fn play(state: &AppState, door: &Door, args: Play) -> Answer {
-    door.there()?;
+async fn play(state: &AppState, door: &Visit<'_>, args: Play) -> Answer {
     let shuffle = args.shuffle;
-    let mut command = chosen(&*state.conn.lock().await, args)?;
+    let mut command = chosen(&*door.library(state).await?, args)?;
     command["do"] = "play".into();
     command["shuffle"] = shuffle.into();
     door.command(command).await?;
@@ -221,9 +233,8 @@ struct Queue {
     place: Where,
 }
 
-async fn queue(state: &AppState, door: &Door, args: Queue) -> Answer {
-    door.there()?;
-    known(&*state.conn.lock().await, &args.song_ids)?;
+async fn queue(state: &AppState, door: &Visit<'_>, args: Queue) -> Answer {
+    known(&*door.library(state).await?, &args.song_ids)?;
     door.command(json!({"do": "queue", "ids": args.song_ids, "where": args.place})).await?;
     Ok(json!({"queued": args.song_ids.len()}))
 }
@@ -261,7 +272,7 @@ struct Control {
     shuffle: Option<bool>,
 }
 
-async fn control(door: &Door, args: Control) -> Answer {
+async fn control(door: &Visit<'_>, args: Control) -> Answer {
     if args.volume.is_some_and(|v| v > 100) || args.seek_seconds.is_some_and(|s| s < 0.0) {
         return Err("Volume is 0 to 100, and seek_seconds is not below 0".into());
     }
@@ -303,22 +314,47 @@ fn add(conn: &Connection, playlist: i64, ids: &[i64]) -> Result<usize, String> {
     Ok(added)
 }
 
-async fn make_playlist(state: &AppState, door: &Door, args: MakePlaylist) -> Answer {
-    door.there()?;
-    let name = args.name.trim();
+fn playlist_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
     if name.is_empty() || name.chars().count() > LONGEST_NAME {
         return Err(format!("A playlist's name has 1 to {LONGEST_NAME} characters"));
     }
-    let conn = state.conn.lock().await;
-    known(&conn, &args.song_ids)?;
-    let id = queries::create_playlist(&conn, name, None, None).map_err(|e| match e {
+    Ok(name)
+}
+
+fn not_made(e: PlaylistError) -> String {
+    match e {
         PlaylistError::DuplicateName => "A playlist with that name is already there".into(),
+        PlaylistError::InvalidQuery(wrong) => wrong,
         e => broken(e),
-    })?;
+    }
+}
+
+async fn make_playlist(state: &AppState, door: &Visit<'_>, args: MakePlaylist) -> Answer {
+    let name = playlist_name(&args.name)?;
+    let conn = door.library(state).await?;
+    known(&conn, &args.song_ids)?;
+    let id = queries::create_playlist(&conn, name, None, None).map_err(not_made)?;
     let added = add(&conn, id, &args.song_ids)?;
     drop(conn);
     door.tell(json!({"do": "made", "playlist": id, "name": name}));
     Ok(json!({"playlist_id": id, "added": added}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakeSmartPlaylist {
+    name: String,
+    filter: String,
+}
+
+async fn make_smart_playlist(state: &AppState, door: &Visit<'_>, args: MakeSmartPlaylist) -> Answer {
+    let name = playlist_name(&args.name)?;
+    let conn = door.library(state).await?;
+    let id = queries::create_smart_playlist(&conn, name, None, None, &args.filter).map_err(not_made)?;
+    drop(conn);
+    door.tell(json!({"do": "made", "smart": id, "name": name}));
+    Ok(json!({"smart_playlist_id": id}))
 }
 
 #[derive(Deserialize)]
@@ -328,9 +364,8 @@ struct AddToPlaylist {
     song_ids: Vec<i64>,
 }
 
-async fn add_to_playlist(state: &AppState, door: &Door, args: AddToPlaylist) -> Answer {
-    door.there()?;
-    let conn = state.conn.lock().await;
+async fn add_to_playlist(state: &AppState, door: &Visit<'_>, args: AddToPlaylist) -> Answer {
+    let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
     let added = add(&conn, args.playlist_id, &args.song_ids)?;
     let found = queries::get_playlist(&conn, args.playlist_id).map_err(broken)?;
@@ -356,20 +391,42 @@ struct TagSongs {
     tags: Vec<String>,
 }
 
-async fn tag_songs(state: &AppState, door: &Door, args: TagSongs) -> Answer {
-    door.there()?;
-    let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
-    if args.tags.is_empty() || args.tags.len() > MOST_TAGS || !args.tags.iter().all(fits) {
-        return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+impl TagSongs {
+    fn fit(&self) -> Result<(), String> {
+        let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
+        if self.tags.is_empty() || self.tags.len() > MOST_TAGS || !self.tags.iter().all(fits) {
+            return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+        }
+        Ok(())
     }
-    let conn = state.conn.lock().await;
+}
+
+async fn tag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer {
+    args.fit()?;
+    let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
-    for &id in &args.song_ids {
-        queries::assign_tags(&conn, id, &args.tags).map_err(broken)?;
-    }
+    let changes = tag_tidy::tag_songs(&conn, &args.song_ids, &args.tags).map_err(broken)?;
     drop(conn);
-    door.tell(json!({"do": "changed", "tagged": args.song_ids.len()}));
+    door.tell(json!({"do": "tagged", "on": true, "tags": changes}));
     Ok(json!({"tagged": args.song_ids.len()}))
+}
+
+async fn untag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer {
+    args.fit()?;
+    let conn = door.library(state).await?;
+    known(&conn, &args.song_ids)?;
+    let (all, _) = queries::list_tags(&conn).map_err(broken)?;
+    let mut ids = Vec::new();
+    for asked in &args.tags {
+        let name = asked.to_lowercase();
+        let tag = all.iter().find(|t| t["name"] == name.trim()).and_then(|t| t["id"].as_i64());
+        ids.push(tag.ok_or_else(|| format!("There is no tag \"{}\"", asked.trim()))?);
+    }
+    let changes = tag_tidy::untag_songs(&conn, &args.song_ids, &ids).map_err(broken)?;
+    drop(conn);
+    let songs: HashSet<i64> = changes.iter().flat_map(|c| c.song_ids.iter().copied()).collect();
+    door.tell(json!({"do": "tagged", "on": false, "tags": changes}));
+    Ok(json!({"untagged": songs.len()}))
 }
 
 #[derive(Deserialize)]
@@ -380,11 +437,11 @@ struct Lyrics {
 
 /// The words already on this computer: those kept from before, else the file's
 /// own. Nothing is asked of any server.
-async fn lyrics(state: &AppState, args: Lyrics) -> Answer {
+async fn lyrics(state: &AppState, door: &Visit<'_>, args: Lyrics) -> Answer {
     use aurora_core::db::lyrics::{get_cached, song_lookup};
     use aurora_core::lyrics::lrc::SyncedLine;
     let (file, kept) = {
-        let conn = state.conn.lock().await;
+        let conn = door.library(state).await?;
         let song = song_lookup(&conn, args.song_id).map_err(broken)?.ok_or("There is no such song")?;
         (song.file_path, get_cached(&conn, args.song_id).map_err(broken)?)
     };

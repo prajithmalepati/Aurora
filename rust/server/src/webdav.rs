@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use aurora_core::db::servers::{self, Cover, FileSong, Unread};
+use aurora_core::db::servers::{self, Cover, FileSong, Gone, Unread};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::remote::{Art, FileTags, keep_art};
 use aurora_core::subsonic::Error;
 use aurora_core::webdav::names::{cover_rank, from_path};
 use aurora_core::webdav::reader::{Pieces, large_picture, look};
 use aurora_core::webdav::walk::Walk;
-use aurora_core::webdav::{Client, Got, refusal};
+use aurora_core::webdav::{Client, Got, of_the_whole, refusal};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
@@ -26,6 +26,8 @@ const COVER_BYTES: u64 = 10 * 1024 * 1024;
 const TAGS_AT_ONCE: usize = 2;
 /// Files in a row the storage may fail on before the pass gives up.
 const MAX_FAILURES: usize = 10;
+/// In one folder: the rest of it is left for the next pass.
+const FOLDER_FAILURES: usize = 3;
 /// A song counts as loading this long after its last bytes.
 const QUIET: Duration = Duration::from_secs(1);
 
@@ -36,10 +38,21 @@ pub async fn file(
     path: &str,
     range: Option<&str>,
 ) -> Result<reqwest::Response, Error> {
+    file_if(addons, client, path, range, None).await
+}
+
+/// Like [`file`]; the range is only given out while the file still has the ETag `if_range`.
+pub async fn file_if(
+    addons: &AddonState,
+    client: &Client,
+    path: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Result<reqwest::Response, Error> {
     let asked = async {
-        match client.get(path, range).await? {
+        match client.get_if(path, range, if_range).await? {
             Got::Answer(resp) => Ok(resp),
-            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range)
+            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range, if_range)
                 .await
                 .ok_or(Error::Unreachable("the address it sends the file on to cannot be used")),
         }
@@ -127,10 +140,11 @@ pub enum Step {
 pub async fn run(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     progress: impl FnMut(Step) + Send,
     cancel: impl Future<Output = ()> + Send,
 ) -> Result<Outcome, Failure> {
-    recorded(db, from.key.1, pass(db, from, progress), cancel).await
+    recorded(db, from.key.1, pass(db, from, gone, progress), cancel).await
 }
 
 fn stored<T>(result: anyhow::Result<T>) -> Result<T, Failure> {
@@ -153,9 +167,11 @@ impl Drop for StopOnDrop {
 async fn pass(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     mut progress: impl FnMut(Step) + Send,
 ) -> Result<Outcome, Failure> {
     let server_id = from.key.1;
+    let newest = stored(servers::newest(&*db.lock().await))?;
     let mut out = Outcome::default();
     let mut seen = HashSet::new();
     // by folder, the picture whose name says most that it is the cover
@@ -190,7 +206,11 @@ async fn pass(
         && stored(servers::get(&*db.lock().await, server_id))?.is_some_and(|s| s.song_count > 0);
     out.complete = walk.complete() && !emptied;
     if out.complete {
-        out.missing = stored(servers::mark_missing(&*db.lock().await, server_id, &seen))?;
+        let conn = db.lock().await;
+        let marked = stored(servers::mark_missing(&conn, server_id, &seen, gone))?;
+        // without the rows of files that only moved
+        out.counts.added = stored(servers::added_since(&conn, server_id, newest))?;
+        (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     let found = seen.len();
     progress(Step::Listed { found });
@@ -210,13 +230,30 @@ async fn folder_covers(
     for song in &bare {
         by_folder.entry(folder_of(&song.path)).or_default().push(song.id);
     }
+    let mut failures = 0;
     for (folder, songs) in by_folder {
         let Some((_, path)) = covers.get(folder) else { continue };
-        let Some(art) = picture(from, path).await? else { continue };
+        let art = match picture(from, path).await {
+            Ok(art) => {
+                failures = 0;
+                art
+            }
+            Err(e) => {
+                failures += 1;
+                if of_the_whole(&e) || failures >= MAX_FAILURES {
+                    return Err(e.into());
+                }
+                None
+            }
+        };
+        let Some(art) = art else { continue };
         let conn = db.lock().await;
+        // each on its own would wait for the disk
+        let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
         for id in songs {
-            stored(servers::set_art(&conn, id, &art))?;
+            stored(servers::set_art(&tx, id, &art))?;
         }
+        stored(tx.commit().map_err(Into::into))?;
     }
     Ok(())
 }
@@ -239,7 +276,7 @@ async fn picture(from: &Storage, path: &str) -> Result<Option<Art>, Error> {
     Ok(tokio::task::spawn_blocking(move || keep_art(&bytes)).await.unwrap_or(None))
 }
 
-async fn wait_for_songs(key: &Key) {
+pub(crate) async fn wait_for_songs(key: &Key) {
     while Loading::busy(key) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -328,12 +365,14 @@ async fn share_covers(db: &Mutex<Connection>, server_id: i64) -> Result<(), Fail
     let all = stored(servers::covers(&conn, server_id))?;
     let key = |c: &Cover| (folder_of(&c.path).to_string(), c.album.clone());
     let with: HashMap<_, i64> = all.iter().filter(|c| c.has_art).map(|c| (key(c), c.id)).collect();
+    // thousands of songs, each on its own, would each wait for the disk, and Aurora with them
+    let tx = stored(servers::write_tx(&conn).map_err(Into::into))?;
     for bare in all.iter().filter(|c| !c.has_art) {
         if let Some(from) = with.get(&key(bare)) {
-            stored(servers::copy_art(&conn, *from, bare.id))?;
+            stored(servers::copy_art(&tx, *from, bare.id))?;
         }
     }
-    Ok(())
+    stored(tx.commit().map_err(Into::into))
 }
 
 /// Read the tags still to be read, two files at a time.
@@ -352,13 +391,17 @@ async fn tags(
     let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
     let mut todo = todo.into_iter();
     let mut running = JoinSet::new();
+    let mut failed: HashMap<String, usize> = HashMap::new();
     loop {
         while running.len() < TAGS_AT_ONCE {
-            let Some(song) = todo.next() else { break };
-            running.spawn(file_tags(from.clone(), song, claimed.clone(), stop.0.clone()));
+            let open = |song: &Unread| failed.get(folder_of(&song.path)).is_none_or(|n| *n < FOLDER_FAILURES);
+            let Some(song) = todo.find(open) else { break };
+            let folder = folder_of(&song.path).to_string();
+            let tags = file_tags(from.clone(), song, claimed.clone(), stop.0.clone());
+            running.spawn(async move { (folder, tags.await) });
         }
         let Some(done) = running.join_next().await else { break };
-        let (id, result) = done.map_err(|_| Failure::Storage)?;
+        let (folder, (id, result)) = done.map_err(|_| Failure::Storage)?;
         match result {
             Ok(got) => {
                 failures = 0;
@@ -372,9 +415,10 @@ async fn tags(
                 }
             }
             // the storage as a whole: go on from here next time
-            Err(e @ (Error::Unreachable(_) | Error::Auth(_))) => return Err(e.into()),
+            Err(e) if of_the_whole(&e) => return Err(e.into()),
             // this file, for now
             Err(e) => {
+                *failed.entry(folder).or_default() += 1;
                 failures += 1;
                 if failures >= MAX_FAILURES {
                     return Err(e.into());

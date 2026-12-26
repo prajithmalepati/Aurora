@@ -11,9 +11,7 @@
  */
 import { describe, it, expect } from "vitest"
 import { execFileSync } from "child_process"
-import { existsSync } from "fs"
-import { resolve, dirname } from "path"
-import { fileURLToPath } from "url"
+import { filterCheckBin } from "./filterCheck"
 import {
   canonicalizeQuery,
   toggleAtom,
@@ -25,18 +23,9 @@ import {
 } from "@/lib/chipState"
 import { FIELDS, operatorsFor, buildQueryTerm, parseTerm, type FieldSpec, type FieldId } from "@/lib/fieldChips"
 
-// Path to the filter_check binary — built by `cargo build -p aurora_core --bin filter_check`
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const RUST_WORKSPACE = resolve(__dirname, "../../../../rust")
-const FILTER_CHECK_BIN = resolve(RUST_WORKSPACE, "target/debug/filter_check")
+const FILTER_CHECK_BIN = filterCheckBin()
 
 function filterCheck(query: string): { ok: boolean; stderr: string } {
-  if (!existsSync(FILTER_CHECK_BIN)) {
-    throw new Error(
-      `filter_check binary not found at ${FILTER_CHECK_BIN}. ` +
-      `Build it with: cd ${RUST_WORKSPACE} && cargo build -p aurora_core --bin filter_check`
-    )
-  }
   try {
     execFileSync(FILTER_CHECK_BIN, [query], {
       encoding: "utf-8",

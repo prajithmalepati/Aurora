@@ -76,6 +76,18 @@ describe("itemsFor", () => {
     expect(labels({ ...queued, current: true }).flat()).not.toContain("Remove from the queue")
   })
 
+  it("offers to show the playing song in its list, and no other", () => {
+    expect(labels({ kind: "queue", music, index: 0, current: true, show: true })).toContainEqual(["Show in list"])
+    const song = { id: 1, source: "local" } as Song
+    usePlayerStore.setState({ currentSong: song, queue: [song, song], queueIndex: 0, queuePlaylistId: null, queueFrom: null })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: true })
+    expect(queueTarget(song, 1, false)).toMatchObject({ show: false })
+    // the playlist it plays from is gone
+    usePlayerStore.setState({ queuePlaylistId: 99 })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: false })
+    usePlayerStore.setState({ currentSong: null, queue: [], queuePlaylistId: null })
+  })
+
   it("moves a waiting song up and down, where it has somewhere to go", () => {
     const queued: Target = { kind: "queue", music, index: 2, current: false, up: true, down: true }
     expect(labels(queued)[1]).toEqual(["Move up", "Move down"])
@@ -90,6 +102,7 @@ describe("itemsFor", () => {
 
   it("offers collections their own entries", () => {
     expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0 })).toEqual([["Edit details"], ["Delete"]])
+    expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0, missing: 2 })).toEqual([["Edit details", "Save missing songs as a list"], ["Delete"]])
     expect(labels({ kind: "tag", music, name: "t" })).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist"], ["Delete"]])
     expect(labels({ kind: "folder", music, path: "/m" }).at(-1)).toEqual(["Show folder"])
     const sp = { id: 1, name: "s", query: "x" } as Extract<Target, { kind: "smart" }>["sp"]

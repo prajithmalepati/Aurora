@@ -39,6 +39,8 @@ export interface Song {
   album_artist?: string | null
   /** Something was typed for it in "Edit details". */
   edited?: boolean
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   /** Counted listens (listen threshold) and the last one (v2.1). */
   play_count?: number
   last_played_at?: string | null
@@ -54,6 +56,8 @@ export interface Playlist {
   /** its own shape of the fade; absent: the one in Settings */
   crossfade_curve?: "linear" | "equalpower" | "overlap" | "lagged" | null
   song_count: number
+  /** its lines that have no song yet; absent: none */
+  waiting_count?: number
   dominant_color?: string | null
   dominant_color_2?: string | null
   created_at: string
@@ -67,6 +71,23 @@ export interface PlaylistRef {
 
 export interface PlaylistDetail extends Playlist {
   songs: PlaylistSong[]
+  waiting?: WaitingSong[]
+}
+
+/** A waiting row that was removed, as the server handed it out: what puts it back. */
+export type RemovedWaiting = Pick<WaitingSong, "position" | "title"> & Record<string, unknown>
+
+/** A line of a playlist whose song is not in the library. `position` counts songs and these rows together. */
+export interface WaitingSong {
+  id: number
+  position: number
+  title: string
+  artist: string
+  album: string | null
+  duration: number | null
+  file_path?: null
+  /** a song that may be the one */
+  maybe: Pick<PlaylistSong, "id" | "title" | "artist" | "album" | "duration"> | null
 }
 
 export interface PlaylistSong {
@@ -85,6 +106,8 @@ export interface PlaylistSong {
   featured_artists?: string[] | null
   start_time_ms?: number
   end_time_ms?: number
+  /** Its file is gone, or its server no longer has it. */
+  missing?: boolean
   tags: string[]
   position: number
   bitrate?: number | null
@@ -145,15 +168,18 @@ export interface FilterResult {
 }
 export interface ScanResult {
   scanned: number
+  /** new, found again and read again */
   imported: number
+  /** songs the library did not have */
+  new_songs?: number
+  /** songs found again at another path */
+  moved?: number
   replaced: number
   skipped: number
   skipped_exact: number
   skipped_same_format: number
   skipped_lower_quality: number
   errors: { file: string; error: string }[]
-  songs: Song[]
-  replaced_songs: { id: number; replaced_path: string; title: string; artist: string }[]
   art_extracted: number
   playlists_created: number
 }
@@ -236,21 +262,33 @@ export interface Addon {
   fail_count: number
   last_ok_at: string | null
   last_fail_at?: string | null
+  /** on the home network, with the user's yes */
+  at_home?: boolean
+  /** a header is kept for it; which one is never told */
+  has_key?: boolean
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
 export interface Server {
   id: number
-  /** what it says it is: "navidrome", "gonic", "subsonic" */
+  /** what it says it is: "navidrome", "gonic", "subsonic", "jellyfin" */
   kind: string
   name: string
   base_url: string
+  /** asked when nobody answers at the first */
+  second_url: string | null
   /** empty when it was added with an API key */
   username: string
   added_at: string
   last_sync_at: string | null
   last_error: string | null
   song_count: number
+  /** those of them that were there at the last look */
+  present_count: number
+  /** minutes between two looks by itself; null is an hour, 0 only when asked */
+  look_every: number | null
+  /** songs the last look did not find and Aurora kept, until the user has decided */
+  held_back: number
   syncing: boolean
   /** the saved password or key no longer gets in */
   sign_in_again: boolean

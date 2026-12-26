@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Dropdown } from "@/components/ui/Dropdown"
 import { Input } from "@/components/ui/input"
 import type { Song } from "@/types"
 import { errorMessage } from "@/lib/errorMessage"
@@ -85,6 +86,12 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
     }
   }
 
+  /** A click beside the dialog must not cost what was typed. */
+  const changed = () => {
+    const fields = typed()
+    return typeof fields === "string" || Object.keys(fields).length > 0
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     const fields = typed()
@@ -94,7 +101,7 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open, { reason }) => !open && !(reason === "outside-press" && changed()) && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
@@ -178,19 +185,16 @@ function AddToPlaylist({ song }: { song: Song }) {
     <div className="border-t border-[var(--hair)] mt-4 pt-3 grid gap-2">
       <label htmlFor="edit-playlist" className="dlg-label">Add to playlist</label>
       <div className="flex gap-2">
-        <select
+        <Dropdown
           id="edit-playlist"
           value={chosen}
-          onChange={(e) => setChosen(e.target.value)}
+          onChange={setChosen}
           className="field flex-1 !w-auto min-w-0"
-        >
-          <option value="">Select a playlist…</option>
-          {playlists.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.emoji ? `${p.emoji} ` : ""}{p.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "Select a playlist…" },
+            ...playlists.map((p) => ({ value: String(p.id), label: `${p.emoji ? `${p.emoji} ` : ""}${p.name}`, typed: p.name })),
+          ]}
+        />
         <Button type="button" variant="ghost" disabled={!chosen || adding} onClick={add} className="shrink-0">
           Add
         </Button>

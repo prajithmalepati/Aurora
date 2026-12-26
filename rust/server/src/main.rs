@@ -11,7 +11,7 @@ const EXIT_FATAL_STARTUP: i32 = 78;
 /// When `AURORA_PARENT_PID` is set (by the desktop shell), exit once that
 /// parent is gone: the parent pid changes (re-parented) or becomes 1.
 #[cfg(unix)]
-fn spawn_parent_watch(door_file: std::path::PathBuf) {
+fn spawn_parent_watch(door_files: [std::path::PathBuf; 2]) {
     let Some(original) = std::env::var("AURORA_PARENT_PID")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
@@ -23,14 +23,14 @@ fn spawn_parent_watch(door_file: std::path::PathBuf) {
         let now = std::os::unix::process::parent_id();
         if now != original || now == 1 {
             eprintln!("parent process gone, exiting");
-            let _ = std::fs::remove_file(&door_file);
+            door_files.iter().for_each(|f| drop(std::fs::remove_file(f)));
             std::process::exit(0);
         }
     });
 }
 
 #[cfg(not(unix))]
-fn spawn_parent_watch(_door_file: std::path::PathBuf) {}
+fn spawn_parent_watch(_door_files: [std::path::PathBuf; 2]) {}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -47,8 +47,8 @@ async fn main() -> anyhow::Result<()> {
         .and_then(|p| p.parse().ok())
         .unwrap_or(8001);
 
-    let door_file = aurora_server::assistant::file_for(&db_path);
-    spawn_parent_watch(door_file.clone());
+    let door_files = [aurora_server::assistant::file_for(&db_path), aurora_server::tool_door::file_for(&db_path)];
+    spawn_parent_watch(door_files.clone());
 
     println!("Aurora Rust server starting...");
     println!("  DB path: {}", db_path.display());
@@ -94,13 +94,14 @@ async fn main() -> anyhow::Result<()> {
     println!("Listening on {addr}");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    // the file of an earlier run that did not end well; its port may be anybody's now
-    let _ = std::fs::remove_file(&door_file);
+    // the files of an earlier run that did not end well; its port may be anybody's now
+    door_files.iter().for_each(|f| drop(std::fs::remove_file(f)));
     let door = Arc::new(aurora_server::assistant::Door::new(Some(&db_path), listener.local_addr()?.port()));
-    let app = aurora_server::build_router_with(state, door);
+    let app = aurora_server::build_router_with(state.clone(), door);
     // Only a process that owns the port sends scrobbles.
     let _scrobble_sender =
         aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
+    aurora_server::kept::start(state);
     axum::serve(listener, app).await?;
 
     Ok(())

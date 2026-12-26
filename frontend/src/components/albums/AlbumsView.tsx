@@ -6,28 +6,28 @@ import { albumTarget } from "@/components/menu/targets"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"
 import { api } from "@/lib/api"
+import { useSlow } from "@/lib/useSlow"
 import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
 import { Nothing } from "@/components/ui/Nothing"
+import { keptList, useKept } from "@/stores/keptStore"
 import { useImportStore } from "@/stores/importStore"
-import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { AlbumInfo, ApiResponse } from "@/types"
 import { AlbumPage } from "./AlbumPage"
 import { albumSong } from "./albumSong"
-import { askAlbum, fetchAlbum } from "./fetchAlbum"
+import { askAlbum } from "./fetchAlbum"
+import { playAlbum } from "./playAlbum"
 
 /** How far the wall was scrolled: it is there again when coming back. */
 let scrolled = 0
 const memory = { read: () => scrolled, keep: (scroll: number) => void (scrolled = scroll) }
 
-const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
+/** How many albums there were when last seen: as many gray covers stand where the real ones will. */
+let counted = 60
 
-async function playAlbum({ album_name: name, album_artist: artist }: AlbumInfo) {
-  const playable = (await fetchAlbum(name, artist)).filter(isPlayable)
-  if (playable.length) usePlayerStore.getState().playSong(playable[0], playable)
-}
+const songsOf = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 export function AlbumsView() {
   const [albums, setAlbums] = useState<AlbumInfo[] | null>(null)
@@ -44,10 +44,14 @@ export function AlbumsView() {
       (res) => {
         setError(null)
         setAlbums(res.data)
+        if (res.data.length) counted = res.data.length
       },
       (reason: Error) => setError(reason.message),
     )
   }, [revision, attempt])
+
+  const waits = !albums && !error
+  const slow = useSlow(waits, 400)
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -79,12 +83,18 @@ export function AlbumsView() {
       expected: albums.length,
     }
   }, [albums])
+  const { status, offer } = useKept()
   const label = useCallback(
     (at: number) => {
       const { album_name: name, album_artist: artist, song_count: count } = albums![at]
-      return { action: `Open ${name} by ${artist}, ${songsOf(count)}`, name, detail: artist }
+      const kept = !!keptList(status, offer, { album: name, artist })
+      return {
+        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? ", kept on this computer" : ""}`,
+        name,
+        detail: kept ? `${artist} · Kept` : artist,
+      }
     },
-    [albums],
+    [albums, status, offer],
   )
   const song = useCallback((at: number) => albumSong(albums![at]), [albums])
   const menu = useCallback((at: number) => albumTarget({ name: albums![at].album_name, artist: albums![at].album_artist }), [albums])
@@ -95,10 +105,11 @@ export function AlbumsView() {
   if (albums && openAt >= 0) return <AlbumPage albums={albums} at={openAt} onAlbum={show} onBack={() => setOpen(null)} />
 
   return (
-    <div className="mix" data-flat={flat || undefined}>
+    <div className="mix" data-flat={flat || undefined} data-waiting={waits || undefined}>
       <CoverWall
         named
         wall={wall}
+        gray={slow ? counted : 0}
         layOut={albumLayout}
         memory={memory}
         header={
@@ -111,7 +122,7 @@ export function AlbumsView() {
         song={song}
         menu={menu}
         onPress={show}
-        onPlay={(at) => void playAlbum(albums![at]).catch(() => {})}
+        onPlay={(at) => void playAlbum(albums![at])}
       />
       {(error || albums?.length === 0) && (
         <Nothing

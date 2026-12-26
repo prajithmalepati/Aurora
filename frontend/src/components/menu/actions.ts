@@ -1,12 +1,16 @@
 /* What the menu's entries do. */
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
+import { savePlaylist } from "@/lib/savePlaylist"
 import { toast } from "@/lib/toast"
 import { emptyState, setPick } from "@/mix/model"
+import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
+import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
@@ -55,8 +59,9 @@ async function playable(t: MusicTarget): Promise<Song[] | null> {
 async function play(t: MusicTarget) {
   if (t.kind === "queue") return usePlayerStore.getState().jumpTo(t.index)
   if ((t.kind === "songs" || t.kind === "album") && t.play) return t.play()
+  const load = newLoad()
   const list = await playable(t)
-  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId)
+  if (list && !load.stale()) load.play(list[0], list, t.music.playlistId, t.music.from)
 }
 
 async function playNext(t: MusicTarget) {
@@ -175,6 +180,12 @@ async function remove(t: MusicTarget) {
   }
 }
 
+function keep(t: MusicTarget, on: boolean) {
+  if (t.kind !== "playlist" && t.kind !== "album") return
+  const which = t.kind === "playlist" ? { playlist: t.id } : { album: t.name, artist: t.albumBy }
+  return useKept.getState()[on ? "keep" : "stop"](which, t.name)
+}
+
 async function perform(id: ItemId, t: MusicTarget): Promise<void> {
   switch (id) {
     case "play":
@@ -207,6 +218,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     }
     case "edit":
       return edit(t)
+    case "saveMissing":
+      if (t.kind === "playlist") await savePlaylist(t, "missing")
+      return
     case "editInMix":
       if (t.kind === "smart") editInMix(t)
       return
@@ -229,9 +243,14 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "moveDown":
       if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
       return
+    case "show":
+      return showInList()
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
+    case "keep":
+    case "unkeep":
+      return keep(t, id === "keep")
     case "delete":
     case "deleteSongs":
       return remove(t)

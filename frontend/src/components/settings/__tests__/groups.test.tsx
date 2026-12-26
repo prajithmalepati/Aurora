@@ -29,10 +29,12 @@ describe("the groups of Settings", () => {
     const lyrics = await rows(async () => (await import("../groups/useLyrics")).useLyrics)
     expect(lyrics).toMatchObject([
       { group: "connections", section: "Lyrics", name: "Look up lyrics online" },
+      { group: "connections", section: "Lyrics", name: "Look up lyrics at" },
       { group: "connections", section: "Lyrics", name: "Show pronunciation" },
+      { group: "connections", section: "Lyrics", name: "Show translation" },
     ])
     const { findSettings } = await import("../setting")
-    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(2)
+    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(4)
   })
 
   it("keep assistants off until asked, under Connections, found by “mcp”", async () => {
@@ -47,6 +49,15 @@ describe("the groups of Settings", () => {
     })
   })
 
+  it("keep other programs out until asked, beside the assistants", async () => {
+    const tools = await rows(async () => (await import("../groups/useTools")).useTools)
+    expect(tools).toMatchObject([
+      { group: "connections", section: "Other programs", name: "Let other programs on this computer ask Aurora to look for new songs" },
+    ])
+    expect(tools[0].below).toBeUndefined()
+    expect(tools[0].reset).toBeUndefined()
+  })
+
   it("offer a music server of one's own, found by “navidrome”", async () => {
     const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
     expect(server).toMatchObject([
@@ -55,6 +66,7 @@ describe("the groups of Settings", () => {
     ])
     const { findSettings } = await import("../setting")
     expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
+    expect(findSettings(server, "jellyfin", () => "Connections")).toHaveLength(1)
   })
 
   it("find the sleep timer, which is in the queue panel", async () => {

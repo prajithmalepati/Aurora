@@ -2,8 +2,11 @@ import { sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
+import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
+import { store, stored } from "@/lib/storage"
 import { toast } from "@/lib/toast"
+import { useSettingsStore } from "@/stores/settingsStore"
 
 const MAX_HISTORY = 100
 
@@ -22,6 +25,22 @@ interface QueuePersistShape {
   shuffle: boolean
   queuePlaylistId: number | null
   queueByHand?: number[]
+  queueFrom?: PlayPlace
+  /** Start and end, in milliseconds, of the songs a playlist plays only a part of, by song id. */
+  cuts?: Record<string, [number, number]>
+}
+
+function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
+  const cut = songs.filter((s) => s.start_time_ms || s.end_time_ms)
+  return cut.length ? Object.fromEntries(cut.map((s) => [s.id, [s.start_time_ms ?? 0, s.end_time_ms ?? 0]])) : undefined
+}
+
+/** `song` with its saved cut, unless that makes no sense: the saved data is untrusted. */
+function withCut(song: Song, cuts: QueuePersistShape["cuts"]): Song {
+  const cut: unknown = cuts?.[song.id]
+  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms) => Number.isFinite(ms) && ms >= 0)) return song
+  const [start_time_ms, end_time_ms] = cut
+  return end_time_ms && end_time_ms <= start_time_ms ? song : { ...song, start_time_ms, end_time_ms }
 }
 
 /** Throttle: only save seek to localStorage every 5 seconds. */
@@ -38,7 +57,7 @@ let toldFull = false
 const isKept = (s: PlayerState) =>
   kept !== null &&
   s.currentSong?.id === kept.currentSong?.id &&
-  (["queue", "originalQueue", "queueIndex", "repeatMode", "isShuffled", "queuePlaylistId", "queueByHand"] as const)
+  (["queue", "originalQueue", "queueIndex", "repeatMode", "isShuffled", "queuePlaylistId", "queueByHand", "queueFrom"] as const)
     .every((field) => s[field] === kept?.[field])
 
 function savePlace(s: PlayerState, seek: number): void {
@@ -62,7 +81,7 @@ function savedPlace(songId: number): number | undefined {
 /** Write current queue state to localStorage. */
 function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void {
   const s = get()
-  if (!s.currentSong || s.queue.length === 0) return
+  if (!s.currentSong || s.queue.length === 0 || isPreviewing(s)) return
   const shape: QueuePersistShape = {
     queueIds: s.queue.map((song) => song.id),
     originalQueueIds: s.originalQueue.map((song) => song.id),
@@ -73,6 +92,8 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     shuffle: s.isShuffled,
     queuePlaylistId: s.queuePlaylistId,
     queueByHand: s.queueByHand.length ? s.queueByHand : undefined,
+    queueFrom: s.queueFrom ?? undefined,
+    cuts: cutsOf(s.queue.concat(s.originalQueue)),
   }
   try {
     localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
@@ -88,9 +109,20 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
   }
 }
 
-/** A song is playable if it has a local file or is streamed from an add-on or a server. */
-export function isPlayable(song: { file_path?: string | null; source?: string }): boolean {
-  return !!song.file_path || sourceOf(song.source).kind !== "file"
+/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. */
+export function isPlayable(song: { file_path?: string | null; source?: string; missing?: boolean }): boolean {
+  return !song.missing && (!!song.file_path || sourceOf(song.source).kind !== "file")
+}
+
+/** A trim is being tried: the queue is that song alone, until another one comes. */
+export const isPreviewing = (s: Pick<PlayerState, "queueSeq" | "previewSeq">) => s.previewSeq === s.queueSeq
+
+/** Songs play between their cuts: always while a trim is tried. */
+export const cutsAreUsed = () => useSettingsStore.getState().respectTrims || isPreviewing(usePlayerStore.getState())
+
+/** Where a song starts, in seconds: at its cut, where cuts are used. */
+export function songStart(song: Song | null): number {
+  return cutsAreUsed() ? (song?.start_time_ms ?? 0) / 1000 : 0
 }
 
 /** Repeat-one, or repeat-all over a single entry: the song follows itself, so
@@ -105,13 +137,18 @@ function nearestCopy(queue: Song[], id: number, from: number): number {
   return queue.findIndex((s, i) => i >= from && s.id === id)
 }
 
-/** The current song's place in the restored `queue`. The saved data is untrusted: its
- *  `currentIndex` counts only when it is a place that holds that song. */
-function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>, id: number): number {
+/** The current song's place in the restored `queue`, or that of the song after it when it is not among the `known` ones.
+ *  The saved data is untrusted: its `currentIndex` counts only when it is a place that holds that song, or when no place
+ *  does. */
+function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>): number {
+  const id = data.currentSongId
   const saved = Number.isInteger(data.currentIndex) && data.currentIndex >= 0 ? data.currentIndex : 0
-  // its place once the songs that no longer exist are left out
+  // its place once the songs that cannot play are left out
   const at = data.queueIds.slice(0, saved).filter((i) => known.has(i)).length
-  return data.queueIds[saved] === id ? at : Math.max(nearestCopy(queue, id, at), 0)
+  if (!known.has(id)) return Math.min(at, queue.length - 1)
+  if (data.queueIds[saved] === id) return at
+  const copy = nearestCopy(queue, id, at)
+  return copy >= 0 ? copy : at
 }
 
 const removeOneById = (list: Song[], id: number) => {
@@ -120,12 +157,25 @@ const removeOneById = (list: Song[], id: number) => {
 }
 
 /** What Undo needs of a queue that is about to go. */
-type KeptQueue = Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "isShuffled" | "queuePlaylistId" | "queueByHand" | "currentSong">
+type KeptQueue = Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "isShuffled" | "queuePlaylistId" | "queueByHand" | "queueFrom" | "currentSong">
 
-const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, currentSong }: PlayerState): KeptQueue =>
-  ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, currentSong })
+export const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong }: PlayerState): KeptQueue =>
+  ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong })
 
 const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at), song, ...list.slice(at)]
+
+/** Where a song heard before plays from: its nearest copy or, where the queue has none, a new place in front of the song
+ *  that plays now, which is then the next one again. */
+function placeOfHeard({ queue, originalQueue, queueIndex, isShuffled }: Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "isShuffled">, song: Song) {
+  const at = nearestCopy(queue, song.id, queueIndex)
+  if (at >= 0) return { queue, originalQueue, queueIndex: at }
+  const before = originalQueue.findIndex((s) => s.id === queue[queueIndex]?.id)
+  return {
+    queue: insertAt(queue, queueIndex, song),
+    originalQueue: isShuffled ? insertAt(originalQueue, Math.max(before, 0), song) : originalQueue,
+    queueIndex,
+  }
+}
 
 /** The kept queue again, with the song that plays now left playing: where it is not the one that stood at the kept
  *  place, it goes in right after that one. */
@@ -153,6 +203,17 @@ function bringBack(kept: KeptQueue): void {
   saveQueueToStorage(usePlayerStore.getState)
 }
 
+/** Songs added while nothing is chosen: the first one waits, paused, and the player can be used. */
+function chooseFirst(): void {
+  const { currentSong, queue } = usePlayerStore.getState()
+  if (currentSong) return
+  usePlayerStore.setState({ currentSong: queue[0], queueIndex: 0, isPlaying: false, seek: 0, duration: queue[0].duration ?? 0 })
+}
+
+/** The queue of the last time, while it is on its way. Songs added meanwhile wait for it, or they would take its place. */
+let comingBack: Promise<void> | null = null
+const waitForQueue = () => (usePlayerStore.getState().currentSong ? null : comingBack)
+
 /** The audio hook starts a song when `currentSong.id` changes. A queue can hold
  *  one song in neighbouring places, so those starts are counted separately. A
  *  one-song queue is left to `loopsCurrentSong`. */
@@ -173,8 +234,12 @@ interface PlayerState {
   currentSong: Song | null
   /** Raised when the queue moves from a song to the same song. */
   songStarts: number
+  /** The song of the last time, until its engine has been told where it was. */
+  broughtBack: number | null
   /** Raised when the queue is replaced or emptied: songs still on their way belong to the old one. */
   queueSeq: number
+  /** The `queueSeq` of the queue a trim is tried in. */
+  previewSeq: number | null
   /** Add songs around the queue without disturbing what plays. */
   extendQueue: (before: Song[], after: Song[]) => void
   queue: Song[]
@@ -191,6 +256,8 @@ interface PlayerState {
   queuePlaylistId: number | null
   /** Ids of the songs put into the queue, or moved in it, by hand. */
   queueByHand: number[]
+  /** The list the queue was started from, where the playlist id does not say it. */
+  queueFrom: PlayPlace | null
   isBuffering: boolean
   isCrossfading: boolean
   crossfadeFromTitle: string | null
@@ -198,7 +265,7 @@ interface PlayerState {
   setCrossfading: (crossfading: boolean, fromTitle?: string) => void
 
   /** `at` says which copy of `song` was pressed, as a place in `queue`. */
-  playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number) => void
+  playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number, from?: PlayPlace) => void
   togglePlay: () => void
   next: () => void
   /** Manual Next: advances even while the end-of-track sleep timer is armed. */
@@ -208,6 +275,8 @@ interface PlayerState {
   previous: () => void
   /** Play another song of the queue, leaving the queue and shuffle as they are. */
   jumpTo: (index: number) => void
+  /** Play a song of the queue's history again, leaving the queue and shuffle as they are. */
+  playHeard: (song: Song) => void
   setVolume: (v: number) => void
   toggleMute: () => void
   setSeek: (s: number) => void
@@ -221,14 +290,18 @@ interface PlayerState {
   reorderQueue: (fromIndex: number, toIndex: number) => void
   /** `quiet` where the app takes the song out, so there is nothing to undo. */
   removeFromQueue: (index: number, options?: { quiet?: boolean }) => void
+  /** Take songs that are no longer in the library out of the queue and its history. */
+  forget: (gone: (song: Song) => boolean) => void
+  /** The new cut of a song of a playlist, where the queue is that playlist. */
+  setCut: (playlistId: number, songId: number, startMs: number, endMs: number) => void
   clearQueue: () => void
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => void
   restoreQueueFromServer: () => Promise<void>
 }
 
 function loadStoredVolume(): number {
-  const stored = parseFloat(localStorage.getItem("aurora-volume") ?? "")
-  return !isNaN(stored) && stored >= 0 && stored <= 1 ? stored : 0.7
+  const saved = parseFloat(stored("aurora-volume") ?? "")
+  return !isNaN(saved) && saved >= 0 && saved <= 1 ? saved : 0.7
 }
 
 const _initVol = loadStoredVolume()
@@ -245,7 +318,9 @@ export function shuffleArray<T>(arr: T[]): T[] {
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
   songStarts: 0,
+  broughtBack: null,
   queueSeq: 0,
+  previewSeq: null,
   sleepTimer: null,
   queue: [],
   queueIndex: 0,
@@ -260,11 +335,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   originalQueue: [],
   queuePlaylistId: null,
   queueByHand: [],
+  queueFrom: null,
   isBuffering: false,
   isCrossfading: false,
   crossfadeFromTitle: null,
 
-  playSong: (song, queue, playlistId = null, at) => {
+  playSong: (song, queue, playlistId = null, at, from) => {
     if (!isPlayable(song)) return
     const newQueue = queue?.filter(isPlayable) ?? [song]
     const pressed = at !== undefined && queue?.[at]?.id === song.id ? at : undefined
@@ -283,6 +359,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queueSeq: get().queueSeq + 1,
       queueByHand: sameQueue ? old.queueByHand : [],
+      // the queue panel plays the same queue again and does not know where it came from
+      queueFrom: from ?? (sameQueue && playlistId === null ? old.queueFrom : null),
       currentSong: song,
       songStarts: pressed === undefined ? get().songStarts : songStartsAfter({ ...get(), queue: newQueue }, song),
       queue: newQueue,
@@ -338,11 +416,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   next: () => {
     const { queue, queueIndex, repeatMode, currentSong, queueHistory, sleepTimer } = get()
     // The audio hook calls next() at natural end of track: stop there instead
-    if (sleepTimer?.mode === "end-of-track") {
+    if (sleepTimer?.mode === "end-of-track" && !isPreviewing(get())) {
       set({ isPlaying: false, sleepTimer: null })
       saveQueueToStorage(get)
       return
     }
+    if (queue.length === 0) return
     // repeat-one is handled by useAudioPlayer onend — pressing Next still advances
     if (queueIndex < queue.length - 1) {
       const nextSong = queue[queueIndex + 1]
@@ -399,21 +478,27 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     saveQueueToStorage(get)
   },
 
+  playHeard: (song) => {
+    const { queueIndex, ...lists } = placeOfHeard(get(), song)
+    set(lists)
+    get().jumpTo(queueIndex)
+  },
+
   previous: () => {
-    const { queue, queueIndex, seek, queueHistory } = get()
-    if (seek > 3) {
-      set({ seek: 0 })
+    const { queue, queueIndex, seek, queueHistory, currentSong } = get()
+    const start = songStart(currentSong)
+    if (seek - start > 3) {
+      set({ seek: start })
       saveQueueToStorage(get)
       return
     }
     // Try history first — pop the last played song
     if (queueHistory.length > 0) {
       const historySong = queueHistory[queueHistory.length - 1]
-      const idx = nearestCopy(queue, historySong.id, queueIndex)
       set({
         currentSong: historySong,
         songStarts: songStartsAfter(get(), historySong),
-        queueIndex: idx >= 0 ? idx : queueIndex,
+        ...placeOfHeard(get(), historySong),
         queueHistory: queueHistory.slice(0, -1),
         isPlaying: true,
         seek: 0,
@@ -435,29 +520,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       saveQueueToStorage(get)
     } else {
       // at queue start with seek <= 3s — restart current song
-      set({ seek: 0 })
+      set({ seek: start })
     }
   },
 
   setVolume: (v) => {
     const clamped = Math.max(0, Math.min(1, v))
-    localStorage.setItem("aurora-volume", String(clamped))
     if (clamped > 0) {
       set({ volume: clamped, preMuteVolume: clamped })
     } else {
       set({ volume: clamped })
     }
+    store("aurora-volume", String(clamped))
   },
 
   toggleMute: () => {
     const { volume, preMuteVolume } = get()
     if (volume > 0) {
-      localStorage.setItem("aurora-volume", "0")
       set({ volume: 0, preMuteVolume: volume })
+      store("aurora-volume", "0")
     } else {
       const restored = preMuteVolume > 0 ? preMuteVolume : 0.7
-      localStorage.setItem("aurora-volume", String(restored))
       set({ volume: restored })
+      store("aurora-volume", String(restored))
     }
   },
   setSeek: (s) => set({ seek: s }),
@@ -501,6 +586,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       originalQueue: [],
       queuePlaylistId: null,
       queueByHand: [],
+      queueFrom: null,
     })
     // Clear persisted queue on stop
     kept = null
@@ -553,7 +639,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playNext: (songs) => {
     const added = [songs].flat().filter(isPlayable)
     if (added.length === 0) return
-    const { queue, queueIndex, isShuffled, originalQueue } = get()
+    const wait = waitForQueue()
+    if (wait) return void wait.then(() => get().playNext(added))
+    const { queue, queueIndex, isShuffled, originalQueue, currentSong } = get()
     set({ queueByHand: get().queueByHand.concat(added.map((s) => s.id)) })
     // Insert after current song
     const newQueue = [...queue]
@@ -561,22 +649,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // If shuffled, also update originalQueue so toggling off preserves the insert
     if (isShuffled && originalQueue.length > 0) {
       const newOrig = [...originalQueue]
-      newOrig.splice(queueIndex + 1, 0, ...added)
+      newOrig.splice(originalQueue.findIndex((s) => s.id === currentSong?.id) + 1, 0, ...added)
       set({ queue: newQueue, originalQueue: newOrig })
     } else {
       set({ queue: newQueue })
     }
+    chooseFirst()
     saveQueueToStorage(get)
   },
 
   addToQueue: (songs) => {
     const added = [songs].flat().filter(isPlayable)
     if (added.length === 0) return
+    const wait = waitForQueue()
+    if (wait) return void wait.then(() => get().addToQueue(added))
     const { isShuffled, originalQueue } = get()
     set({ queue: get().queue.concat(added), queueByHand: get().queueByHand.concat(added.map((s) => s.id)) })
     if (isShuffled && originalQueue.length > 0) {
       set({ originalQueue: originalQueue.concat(added) })
     }
+    chooseFirst()
     saveQueueToStorage(get)
   },
 
@@ -619,7 +711,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         queueIndex: newIndex,
         currentSong: nextSong,
         songStarts: songStartsAfter(get(), nextSong),
-        isPlaying: true,
         seek: 0,
         duration: nextSong.duration ?? 0,
         originalQueue: newOrig,
@@ -638,16 +729,51 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         const now = get()
         // another queue has come since: the song was not taken from that one
         if (now.queueSeq !== queueSeq) return
-        const place = placeBack(now.queue, queue, index)
-        const at = originalQueue.findIndex((s) => s.id === removed.id)
+        const at = isShuffled ? originalQueue.findIndex((s) => s.id === removed.id) : -1
+        // shuffle may have been switched since: the list's own order is then in the other of the two
+        const listed: [Song[], number] = at >= 0 ? [originalQueue, at] : [queue, index]
+        const seen: [Song[], number] = now.isShuffled ? [queue, index] : listed
+        const place = placeBack(now.queue, ...seen)
         set({
-          queue: putBack(now.queue, queue, index),
+          queue: putBack(now.queue, ...seen),
           queueIndex: place <= now.queueIndex ? now.queueIndex + 1 : now.queueIndex,
-          originalQueue: isShuffled && at >= 0 ? putBack(now.originalQueue, originalQueue, at) : now.originalQueue,
+          originalQueue: now.isShuffled ? putBack(now.originalQueue, ...listed) : now.originalQueue,
         })
         saveQueueToStorage(get)
       })
     }
+  },
+
+  forget: (gone) => {
+    const { queue, queueIndex, queueHistory, currentSong, isShuffled, originalQueue } = get()
+    const stays = (song: Song) => !gone(song)
+    const kept = queue.filter(stays)
+    const history = queueHistory.filter(stays)
+    if (kept.length === queue.length && history.length === queueHistory.length) return
+    if (kept.length === 0) return get().stop()
+    const old = originalQueue.filter(stays)
+    const before = queue.slice(0, queueIndex).filter(stays).length
+    const at = Math.min(before, kept.length - 1)
+    set({
+      queue: kept,
+      queueIndex: at,
+      queueHistory: history,
+      originalQueue: old,
+      isShuffled: isShuffled && old.length > 0,
+      ...(currentSong && gone(currentSong) ? { currentSong: kept[at], seek: 0, duration: kept[at].duration ?? 0 } : {}),
+    })
+    saveQueueToStorage(get)
+  },
+
+  setCut: (playlistId, songId, startMs, endMs) => {
+    if (get().queuePlaylistId !== playlistId) return
+    const cut = (song: Song) => (song.id === songId ? { ...song, start_time_ms: startMs, end_time_ms: endMs } : song)
+    set((s) => ({
+      currentSong: s.currentSong && cut(s.currentSong),
+      queue: s.queue.map(cut),
+      originalQueue: s.originalQueue.map(cut),
+    }))
+    saveQueueToStorage(get)
   },
 
   clearQueue: () => {
@@ -655,7 +781,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ queueSeq: get().queueSeq + 1 })
     const current = get().currentSong
     if (current) {
-      set({ queue: [current], queueIndex: 0, queueByHand: [] })
+      set({ queue: [current], queueIndex: 0, queueByHand: [], isShuffled: false, originalQueue: [] })
       saveQueueToStorage(get)
       if (old.queue.length > 1) toast.undo("Queue cleared", () => bringBack(old))
     } else {
@@ -663,32 +789,36 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  restoreQueueFromServer: async () => {
-    const raw = localStorage.getItem(QUEUE_SAVE_KEY)
-    if (!raw) return
-    let data: Partial<QueuePersistShape>
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      return
-    }
-    if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
-    const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
-      .filter((id): id is number => typeof id === "number")
-    if (ids.length === 0) return
-    try {
-      const songs: Song[] = []
-      for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
-        const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
-        // Something started (or the saved data changed) while the request was in flight.
-        if (get().currentSong !== null) return
-        if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
-        for (const song of res.data) songs.push(song)
+  restoreQueueFromServer: () => {
+    const bring = async () => {
+      const raw = stored(QUEUE_SAVE_KEY)
+      if (!raw) return
+      let data: Partial<QueuePersistShape> | null
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        return
       }
-      get().restoreQueue(songs, data as QueuePersistShape)
-    } catch (e: unknown) {
-      console.error("Queue restore failed:", e)
+      if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
+      const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
+        .filter((id): id is number => typeof id === "number")
+      if (ids.length === 0) return
+      try {
+        const songs: Song[] = []
+        for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
+          const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
+          // Something started (or the saved data changed) while the request was in flight.
+          if (get().currentSong !== null) return
+          if (stored(QUEUE_SAVE_KEY) !== raw) return
+          for (const song of res.data) songs.push(song)
+        }
+        get().restoreQueue(songs, data as QueuePersistShape)
+      } catch (e: unknown) {
+        console.error("Queue restore failed:", e)
+      }
     }
+    comingBack ??= bring().finally(() => { comingBack = null })
+    return comingBack
   },
 
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => {
@@ -696,7 +826,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (saved) {
       data = saved
     } else {
-      const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+      const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
       try {
         data = JSON.parse(raw)
@@ -705,13 +835,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
     // Guard against malformed shape (valid JSON, wrong keys)
-    if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) {
+    if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) {
       return
     }
     // Build ID → Song lookup
-    const songMap = new Map(allSongs.map((s) => [s.id, s]))
+    const songMap = new Map(allSongs.filter(isPlayable).map((s) => [s.id, withCut(s, data.cuts)]))
 
-    // Map queue IDs, silently drop missing
+    // Map queue IDs, silently drop those that are gone
     const queue = data.queueIds
       .map((id) => songMap.get(id))
       .filter((s): s is Song => s !== undefined)
@@ -723,9 +853,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       .map((id) => songMap.get(id))
       .filter((s): s is Song => s !== undefined)
 
-    // Find current song — may have been deleted
-    const currentSong = songMap.get(data.currentSongId) ?? queue[0]
-    const queueIndex = restoredIndex(data, queue, songMap, currentSong.id)
+    const queueIndex = restoredIndex(data, queue, songMap)
+    // Find current song — may be gone
+    const currentSong = songMap.get(data.currentSongId) ?? queue[queueIndex]
+    const at = { queue, originalQueue, queueIndex, isShuffled: data.shuffle === true }
+    // 2.1 could save a song that plays outside its queue
+    const placed = queue.some((s) => s.id === currentSong.id) ? at : placeOfHeard(at, currentSong)
 
     // Validate scalars: repeatMode, seek, currentSongId
     const validRepeatModes = new Set(["none", "all", "one"])
@@ -742,16 +875,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     set({
       queueSeq: get().queueSeq + 1,
-      queue,
-      queueIndex,
+      queue: placed.queue,
+      queueIndex: placed.queueIndex,
       currentSong,
       isPlaying: false,
       seek: seekRestored,
+      broughtBack: currentSong?.id ?? null,
       duration: currentSong?.duration ?? 0,
       repeatMode,
-      isShuffled: data.shuffle,
-      originalQueue,
-      queuePlaylistId: data.queuePlaylistId,
+      // without its old order a queue would be empty once shuffle is switched off
+      isShuffled: data.shuffle === true && originalQueue.length > 0,
+      originalQueue: placed.originalQueue,
+      queuePlaylistId: typeof data.queuePlaylistId === "number" ? data.queuePlaylistId : null,
+      queueFrom: readPlace(data.queueFrom),
       queueByHand: Array.isArray(data.queueByHand) ? data.queueByHand.filter((id) => typeof id === "number") : [],
     })
   },

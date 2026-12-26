@@ -1,7 +1,6 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
-import { sourceOf } from "@/lib/songSource"
 import { isPlayable } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
@@ -9,6 +8,7 @@ import type { Target } from "@/components/menu/types"
 import type { ColumnDef, CellCtx } from "./columns"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
+import { pressSongs } from "./songDrag"
 
 /** What a row asks of its list. */
 export interface RowActions {
@@ -64,24 +64,22 @@ export const SongRow = memo(function SongRow({
     : {}
 
   const handlePlay = (e?: React.MouseEvent) => {
-    if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
       onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (!actions.play(song, index)) playSong(song)
+    if (isPlayable(song) && !actions.play(song, index)) playSong(song)
   }
 
-  const isRemote = sourceOf(song.source).kind !== "file"
   const canPlay = isPlayable(song)
+  const menu = menuProps(menuTarget)
 
   // Build cell context for registry render functions
   const cellCtx: CellCtx = {
     isCurrentSong,
     isCurrentlyPlaying,
     index,
-    isRemote,
     onPlay: handlePlay,
     menuTarget,
   }
@@ -93,13 +91,18 @@ export const SongRow = memo(function SongRow({
       <tr
         ref={mergedRef}
         onClick={(e) => handlePlay(e)}
-        {...menuProps(menuTarget)}
+        {...menu}
+        onPointerDown={(e) => {
+          menu.onPointerDown(e)
+          pressSongs(e, menuTarget)
+        }}
         data-at={index}
+        data-song-id={song.id}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}
         className={`song-row group has-more relative transition-opacity duration-100 ${
-          canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        }`}
+          canPlay || selectMode ? "cursor-pointer" : "cursor-not-allowed"
+        } ${canPlay ? "" : "opacity-40"}`}
         style={{
           ...sortableStyle,
         }}

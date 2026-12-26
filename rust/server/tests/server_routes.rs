@@ -188,6 +188,68 @@ async fn sync_reports_progress_and_the_outcome() {
     assert_eq!((&last["type"], &last["code"]), (&json!("error"), &json!("not_subsonic")));
 }
 
+/// The server has these many songs, all in one answer.
+async fn having(server: &MockServer, songs: usize) {
+    let list: Vec<Value> =
+        (0..songs).map(|n| json!({"id": format!("n{n}"), "title": format!("Song {n}"), "artist": "A"})).collect();
+    server.reset().await;
+    search(server, "0", ok(json!({"searchResult3": {"song": list}}))).await;
+    search(server, &songs.to_string(), ok(json!({"searchResult3": {}}))).await;
+}
+
+#[tokio::test]
+async fn a_large_part_that_is_gone_waits_for_the_user_s_yes() {
+    let f = fixture().await;
+    let look = async |uri: &str| events(&send(&f.app, request("POST", uri, "")).await).pop().unwrap();
+    let record = async || {
+        let s = get(&f.app, "/api/servers").await.json()["data"][0].clone();
+        (s["present_count"].as_i64().unwrap(), s["held_back"].as_i64().unwrap())
+    };
+    having(&f.server, 100).await;
+    // the fixture's own song is not among them
+    assert_eq!(look("/api/servers/1/sync").await["missing"], 1);
+
+    having(&f.server, 60).await;
+    let held = look("/api/servers/1/sync").await;
+    assert_eq!((&held["missing"], &held["held_back"], &held["complete"]), (&json!(0), &json!(40), &json!(true)));
+    assert_eq!(record().await, (100, 40));
+
+    f.server.reset().await;
+    search(&f.server, "0", ResponseTemplate::new(500)).await;
+    assert_eq!(look("/api/servers/1/sync?mark_gone=true").await["type"], "error");
+    assert_eq!(record().await, (100, 40), "a failed look settles nothing, even with a yes");
+
+    having(&f.server, 100).await;
+    look("/api/servers/1/sync").await;
+    assert_eq!(record().await, (100, 0), "they are back");
+
+    having(&f.server, 60).await;
+    look("/api/servers/1/sync").await;
+    having(&f.server, 70).await;
+    let marked = look("/api/servers/1/sync?mark_gone=true").await;
+    assert_eq!((&marked["missing"], &marked["held_back"]), (&json!(30), &json!(0)), "what is gone now");
+    assert_eq!(record().await, (70, 0));
+}
+
+#[tokio::test]
+async fn how_often_a_server_is_looked_at_is_kept() {
+    let f = fixture().await;
+    let every = async || get(&f.app, "/api/servers").await.json()["data"][0]["look_every"].clone();
+    assert_eq!(every().await, Value::Null);
+    for minutes in [15, 60, 0] {
+        let a = send(&f.app, request("PUT", "/api/servers/1/look-every", json!({"minutes": minutes}).to_string())).await;
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+        assert_eq!(every().await, minutes);
+    }
+    for body in [r#"{"minutes": 1}"#, r#"{"minutes": -5}"#, r#"{"minutes": "x"}"#, "{}"] {
+        let a = send(&f.app, request("PUT", "/api/servers/1/look-every", body)).await;
+        assert_eq!(a.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(every().await, 0);
+    let none = send(&f.app, request("PUT", "/api/servers/9/look-every", r#"{"minutes": 15}"#)).await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn one_sync_at_a_time_no_removal_meanwhile_and_disconnecting_cancels() {
     let f = fixture().await;
@@ -223,7 +285,8 @@ async fn removing_says_what_goes_and_needs_confirmation() {
             "INSERT INTO tags (name, created_at) VALUES ('t', 'x');
              INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
              INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
-             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');",
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 100, 60000);",
         )
         .unwrap();
     let cache = f.dir.path().join("cache/server-covers/1");
@@ -232,7 +295,7 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     for uri in ["/api/servers/1", "/api/servers/1?confirm=false"] {
         let a = send(&f.app, request("DELETE", uri, "")).await;
         assert_eq!(a.status, StatusCode::CONFLICT);
-        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1}));
+        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1, "plays": 1}));
     }
     assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
     assert!(cache.exists());
@@ -240,7 +303,11 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
     assert_eq!(a.status, StatusCode::OK, "{}", a.text());
     assert_eq!(a.json()["data"]["songs"], 1);
-    assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::NOT_FOUND);
+    // its tag waits for the server to come back, and is counted nowhere
+    assert_eq!(get(&f.app, "/api/songs/1").await.json()["data"]["tags"], json!(["t"]));
+    assert_eq!(get(&f.app, "/api/songs").await.json()["data"], json!([]));
+    assert_eq!(get(&f.app, "/api/tags").await.json()["data"][0]["song_count"], 0);
+    assert_eq!(get(&f.app, "/api/health").await.json()["song_count"], 0);
     assert_eq!(get(&f.app, "/api/servers").await.json()["data"], json!([]));
     assert!(!cache.exists());
     let stored = std::fs::read_to_string(f.dir.path().join("secrets.json")).unwrap();
@@ -250,12 +317,34 @@ async fn removing_says_what_goes_and_needs_confirmation() {
 }
 
 #[tokio::test]
+async fn a_server_whose_sign_in_cannot_be_erased_stays_as_it_was() {
+    let f = fixture().await;
+    let cache = f.dir.path().join("cache/server-covers/1");
+    std::fs::create_dir_all(&cache).unwrap();
+    // nothing can be written to the sign-ins, which can still be read
+    let in_the_way = f.dir.path().join("secrets.json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", a.text());
+    assert!(a.text().contains("was not removed") && !a.text().contains(PASSWORD), "{}", a.text());
+    assert_eq!(get(&f.app, "/api/servers").await.json()["data"][0]["sign_in_again"], false);
+    assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
+    assert!(cache.exists());
+
+    std::fs::remove_dir(in_the_way).unwrap();
+    let a = send(&f.app, request("DELETE", "/api/servers/1?confirm=true", "")).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text());
+}
+
+#[tokio::test]
 async fn the_write_routes_have_the_usual_guards() {
     let writes = [
         ("POST", "/api/servers"),
         ("POST", "/api/servers/test"),
         ("PUT", "/api/servers/1"),
         ("POST", "/api/servers/1/sync"),
+        ("PUT", "/api/servers/1/look-every"),
         ("DELETE", "/api/servers/1?confirm=true"),
     ];
     let (with_token, _s, _d) = app_with(Some("sidecar-token"));

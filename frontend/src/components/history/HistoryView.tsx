@@ -8,8 +8,11 @@ import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { groupByDay, heardLittle, playTime, withNewest } from "@/lib/historyGroups"
 import { onPlaysChanged } from "@/lib/playsChanged"
+import { useSlow } from "@/lib/useSlow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -96,6 +99,9 @@ export function HistoryView() {
     if (grown > 0) box.scrollTop = place.top + grown
   }, [entries])
 
+  const waits = loading && entries.length === 0
+  const slow = useSlow(waits, 400)
+
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
   const lines: Line[] = groupByDay(entries).flatMap((group) => [
     { day: group.label },
@@ -135,11 +141,12 @@ export function HistoryView() {
     <div className="pb-4">
       <ViewHeader
         title="History"
-        count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : undefined}
+        count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : waits ? "\u00a0" : undefined}
         onPlay={entries.length > 0 ? () => play({}) : undefined}
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
         shelf={{ songs, onPlay: (_, at) => play({ at }) }}
-        pending={loading && entries.length === 0}
+        pending={waits}
+        roomy
       />
 
       <div className="px-4 md:px-6">
@@ -148,7 +155,7 @@ export function HistoryView() {
       ) : entries.length === 0 && !loading ? (
         <Nothing place={{ kind: "history" }} />
       ) : (
-        <div ref={listRef} style={{ overflowAnchor: "none" }} data-waiting={(loading && entries.length === 0) || undefined}>
+        <div ref={listRef} style={{ overflowAnchor: "none" }} data-waiting={waits || undefined}>
           <div ref={start}>
             <div style={{ height: before }} aria-hidden="true" />
             {items.map(({ index, key }) => {
@@ -163,6 +170,7 @@ export function HistoryView() {
             })}
             <div style={{ height: after }} aria-hidden="true" />
           </div>
+          {slow && <GrayPlays />}
           {error && <p className="text-[13px] text-[var(--danger)] px-2">{error}</p>}
           <div ref={setSentinel} className="h-px" />
           {nextBefore !== null && (
@@ -178,6 +186,27 @@ export function HistoryView() {
         </div>
       )}
       </div>
+    </div>
+  )
+}
+
+/** A day and its plays that are still on their way, as high as the real ones. */
+function GrayPlays() {
+  return (
+    <div aria-hidden="true">
+      <div className="shelf-line flex items-end px-2 pb-2.5" style={{ height: DAY_HEIGHT }}>
+        <Skeleton className="h-3.5 w-20" />
+      </div>
+      {Array.from({ length: 12 }, (_, i) => (
+        <div key={i} data-gray className="shelf-line flex items-center gap-3 px-2" style={{ height: ROW_HEIGHT }}>
+          <Skeleton className="h-10 w-10 flex-none rounded-sm" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 w-48 max-w-full" />
+            <Skeleton className="h-3 w-32 max-w-full" />
+          </div>
+          <Skeleton className="h-3 w-11 flex-none" />
+        </div>
+      ))}
     </div>
   )
 }
@@ -198,7 +227,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
       {...menu}
       onKeyDown={(e) => {
         menu.onKeyDown(e)
-        if (e.target === e.currentTarget && e.key === "Enter") onPlay(entry)
+        onPressKeys(e, () => onPlay(entry))
       }}
     >
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />

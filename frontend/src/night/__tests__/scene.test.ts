@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { rgb } from "../ink"
 import { PLACEHOLDER_PALETTE } from "../palette"
 import type { Room, RoomFrame } from "../room"
 import { DEFAULT_LOOK, Scene, type SceneCover, type SceneFrame, type SceneHost } from "../scene"
@@ -30,6 +31,7 @@ function world(gpu = true) {
   const floorRows: number[][] = []
   const capacities: number[] = []
   const scales: number[] = []
+  let restore = () => {}
   const room: Room = {
     layers: 30,
     size: (_w, _h, d) => void scales.push(d),
@@ -51,7 +53,8 @@ function world(gpu = true) {
     cancelFrame: () => (frames = []),
     later: (run, ms) => timers.push({ at: clock + ms, run }),
     cancelLater: () => (timers = []),
-    createRoom: (_canvas, count) => {
+    createRoom: (_canvas, count, _layers, options) => {
+      restore = () => options?.onRestore?.()
       capacities.push(count)
       return gpu ? room : null
     },
@@ -62,7 +65,7 @@ function world(gpu = true) {
     picture: () => ({}) as HTMLCanvasElement,
     palette: () => PLACEHOLDER_PALETTE,
   }
-  const flush = () => new Promise((resolve) => setTimeout(resolve))
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
   /** run the browser for `seconds` at 60 Hz */
   const run = async (seconds: number, gap = 1000 / 60) => {
     for (let i = 0; i < (seconds * 1000) / gap; i++) {
@@ -98,11 +101,81 @@ function world(gpu = true) {
     pending: () => frames.length + timers.length,
     disposals: () => disposed,
     capacities,
+    /** the graphics context went and came back: nothing made before is left */
+    restoreContext: () => restore(),
     last: () => drawn[drawn.length - 1],
   }
 }
 
 describe("Scene", () => {
+  it("has the current song's colour for the controls after 200 things done in any order", async () => {
+    const w = world()
+    const lit = (url: string) => [1, (Number(url.slice(1)) % 10) / 10, (Number(url.slice(1)) % 7) / 7] as [number, number, number]
+    const broken = new Set(["t3", "t11", "t19"])
+    w.host.loadCover = async (url) => {
+      if (broken.has(url)) throw new Error("no picture")
+      return { url } as unknown as CanvasImageSource
+    }
+    w.host.picture = (_size, image) => ({ ...(image as object | null) }) as HTMLCanvasElement
+    w.host.palette = (picture) => {
+      const url = (picture as unknown as { url?: string }).url
+      return url ? { ...PLACEHOLDER_PALETTE, lit: lit(url) } : PLACEHOLDER_PALETTE
+    }
+    let seed = 7
+    const any = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    let held = covers
+    let list = queue
+    let at = 0
+    const boxes = wallLayout(covers.length, 1440, 900, 190).boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+    // from nothing, so that every cover is read by the stand-ins above
+    w.scene.setCovers([])
+    w.scene.setCovers(held)
+    for (let i = 0; i < 200; i++) {
+      const what = any(8)
+      if (what === 0) at = (at + 1) % list.length
+      else if (what === 1) at = (at + list.length - 1) % list.length
+      else if (what === 2) {
+        const from = any(queue.length)
+        list = [...queue.slice(from), ...queue.slice(0, from)].slice(0, 1 + any(12))
+        at = any(list.length)
+      } else if (what === 3) w.scene.setBoxes(boxes)
+      else if (what === 4) w.scene.setBoxes([])
+      else if (what === 5) w.scene.lift(any(2) === 0)
+      else if (what === 6) w.restoreContext()
+      else {
+        // covers leave and come back; those of the queue are always held
+        const needed = new Set(list.map((s) => s.coverId))
+        held = covers.filter((c) => needed.has(c.id) || any(2) === 0)
+        w.scene.setCovers(held)
+      }
+      if (!list.every((s) => held.some((c) => c.id === s.coverId))) w.scene.setCovers((held = covers))
+      w.scene.setSong(list, at)
+      // often before the pictures are back
+      await w.run(any(3) / 20)
+    }
+    await w.run(2)
+    const url = `t${list[at].coverId.slice(1)}`
+    expect(w.seen[w.seen.length - 1].key).toBe(rgb(broken.has(url) ? PLACEHOLDER_PALETTE.lit : lit(url)))
+  })
+
+  it("gives the controls a cover's colour, and Aurora's own without a cover and after stop", async () => {
+    const w = world()
+    const coloured = { ...PLACEHOLDER_PALETTE, lit: [1, 0.2, 0.1] as [number, number, number] }
+    const own = rgb(PLACEHOLDER_PALETTE.lit)
+    w.host.palette = () => coloured
+    const key = () => w.seen[w.seen.length - 1].key
+    w.scene.setCovers([{ ...covers[0], id: "read" }, { ...covers[1], id: "bare", thumbUrl: null }])
+    w.scene.setSong([{ id: 101, coverId: "read", duration: 200 }, { id: 102, coverId: "bare", duration: 200 }], 0)
+    await w.run(0.5)
+    expect(key()).toBe(rgb(coloured.lit))
+    w.scene.setSong([{ id: 101, coverId: "read", duration: 200 }, { id: 102, coverId: "bare", duration: 200 }], 1)
+    await w.run(0.5)
+    expect(key()).toBe(own)
+    w.scene.setSong([], -1)
+    await w.run(0.5)
+    expect(key()).toBe(own)
+  })
+
   it("gives the renderer room for the next 64, so that one more cover does not rebuild it", () => {
     const w = world()
     w.scene.setCovers([...covers, { ...covers[0], id: "one more" }])
@@ -529,6 +602,160 @@ describe("Scene", () => {
     }
   })
 
+  describe("a cover of the queue in the hand", () => {
+    const AT = 10
+    const moved = (from: number, to: number) => {
+      const q = [...queue]
+      q.splice(to, 0, ...q.splice(from, 1))
+      return q
+    }
+    const songPage = async (gpu = true) => {
+      const w = world(gpu)
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      return w
+    }
+    type World = ReturnType<typeof world>
+    const spot = (f: SceneFrame, index: number) => f.queue.find((q) => q.index === index)!
+    const now = (w: World, index: number) => spot(w.seen[w.seen.length - 1], index)
+    /** the longest way the cover at `index` goes from one of these frames to the next */
+    const stride = (frames: SceneFrame[], index: number) =>
+      Math.max(...frames.slice(1).map((f, i) => Math.hypot(spot(f, index).x - spot(frames[i], index).x, spot(f, index).y - spot(frames[i], index).y)))
+
+    for (const gpu of [true, false]) {
+      it(`is where the hand is, a little larger, while the others make way${gpu ? "" : ", without 3D too"}`, async () => {
+        const w = await songPage(gpu)
+        const [first, second] = [now(w, AT + 1), now(w, AT + 2)]
+        w.scene.setHeld({ index: AT + 1, place: 1, x: first.x, y: first.y, size: first.size })
+        await w.run(1 / 60)
+        // taken where it stood: nothing jumps
+        expect(Math.hypot(now(w, AT + 1).x - first.x, now(w, AT + 1).y - first.y)).toBeLessThan(1)
+        await w.run(0.5)
+        expect(now(w, AT + 1).size).toBeCloseTo(first.size * 1.08, 0)
+        // carried past the next one: that takes its place, on its way there after a tenth of a second
+        w.scene.setSong(moved(AT + 1, AT + 2), AT)
+        w.scene.setHeld({ index: AT + 2, place: 2, x: second.x + 10, y: 300, size: first.size })
+        await w.run(0.1)
+        expect(now(w, AT + 1).x).toBeLessThan(second.x - 5)
+        expect(now(w, AT + 1).x).toBeGreaterThan(first.x + 5)
+        expect(now(w, AT + 2)).toMatchObject({ x: second.x + 10, y: 300 })
+        await w.run(0.6)
+        expect(now(w, AT + 1).x).toBeCloseTo(first.x, 0)
+        expect(now(w, AT + 2)).toMatchObject({ x: second.x + 10, y: 300 })
+        if (!gpu) return
+        // drawn last, over the current cover too
+        const { sprites } = w.last()
+        expect(sprites[sprites.length - 1]).toMatchObject({ x: second.x + 10, y: 300, refl: 0 })
+      })
+    }
+
+    it("goes to its place from the hand when it is let go", async () => {
+      const w = await songPage()
+      const third = now(w, AT + 3)
+      const { size } = now(w, AT + 1)
+      w.scene.setSong(moved(AT + 1, AT + 3), AT)
+      w.scene.setHeld({ index: AT + 3, place: 3, x: 700, y: 200, size })
+      await w.run(0.5)
+      const from = w.seen.length - 1
+      w.scene.setHeld(null)
+      // the player says the same a moment later
+      w.scene.setSong(moved(AT + 1, AT + 3), AT)
+      await w.run(1.5)
+      expect(stride(w.seen.slice(from), AT + 3)).toBeLessThan(120)
+      expect(now(w, AT + 3).x).toBeCloseTo(third.x, 0)
+      expect(now(w, AT + 3).y).toBeCloseTo(third.y, 0)
+      expect(now(w, AT + 3).size).toBeCloseTo(third.size, 0)
+      expect(now(w, AT + 3).up).toBe(0)
+    })
+
+    it("returns with the others when it is put back, and can be taken again on the way", async () => {
+      const w = await songPage()
+      const stood = [1, 2, 3].map((d) => now(w, AT + d))
+      w.scene.setSong(moved(AT + 1, AT + 3), AT)
+      w.scene.setHeld({ index: AT + 3, place: 3, x: 1300, y: 200, size: stood[0].size })
+      await w.run(0.5)
+      w.scene.setSong([...queue], AT)
+      w.scene.setHeld(null)
+      await w.run(0.1)
+      const way = now(w, AT + 1)
+      expect(way.x).toBeGreaterThan(stood[0].x + 5)
+      expect(way.x).toBeLessThan(1300)
+      w.scene.setHeld({ index: AT + 1, place: 1, x: way.x, y: way.y, size: way.size })
+      await w.run(1 / 60)
+      // still as far up as it was, and coming up again
+      expect(now(w, AT + 1).up).toBeGreaterThan(way.up!)
+      expect(Math.abs(now(w, AT + 1).size - way.size)).toBeLessThan(10)
+      expect(now(w, AT + 1).x).toBeCloseTo(way.x, 5)
+      w.scene.setHeld(null)
+      await w.run(1.5)
+      stood.forEach((was, i) => expect(now(w, AT + 1 + i).x).toBeCloseTo(was.x, 0))
+    })
+
+    it("stays in the hand when the next song starts, and the others slide on without a jump", async () => {
+      const w = await songPage()
+      const { size } = now(w, AT + 3)
+      const places = [1, 2].map((d) => now(w, AT + d).x)
+      w.scene.setSong(moved(AT + 3, AT + 1), AT)
+      w.scene.setHeld({ index: AT + 1, place: 1, x: 1100, y: 250, size })
+      await w.run(0.05)
+      const from = w.seen.length - 1
+      // the song after the current one starts; the one in the hand would now stand right after that
+      w.scene.setSong(moved(AT + 3, AT + 2), AT + 1)
+      w.scene.setHeld({ index: AT + 2, place: 1, x: 1100, y: 250, size })
+      await w.run(1.5)
+      const after = w.seen.slice(from + 1)
+      expect(after.every((f) => spot(f, AT + 2).x === 1100 && spot(f, AT + 2).y === 250)).toBe(true)
+      // the queue behind it: what stood at AT + 2 is at AT + 3 again
+      expect(stride(after, AT + 3)).toBeLessThan(60)
+      expect(stride(after, AT + 1)).toBeLessThan(60)
+      expect(Math.abs(spot(after[0], AT + 1).x - spot(w.seen[from], AT + 2).x)).toBeLessThan(60)
+      expect(now(w, AT + 1).x).toBeCloseTo(720, 0)
+      expect(now(w, AT + 3).x).toBeCloseTo(places[1], 0)
+    })
+
+    it("goes to the middle when its own song starts", async () => {
+      const w = await songPage()
+      const { size } = now(w, AT + 1)
+      w.scene.setSong(moved(AT + 1, AT + 3), AT)
+      w.scene.setHeld({ index: AT + 3, place: 3, x: 1300, y: 200, size })
+      await w.run(0.3)
+      const from = w.seen.length
+      w.scene.setSong([...queue], AT + 1)
+      w.scene.setHeld(null)
+      await w.run(1.5)
+      expect(spot(w.seen[from], AT + 1).x).toBeGreaterThan(1200)
+      expect(stride(w.seen.slice(from), AT + 1)).toBeLessThan(120)
+      expect(now(w, AT + 1)).toMatchObject({ away: 0, up: 0 })
+      expect(now(w, AT + 1).x).toBeCloseTo(720, 0)
+    })
+
+    it("is simply there, held and let go, with reduced motion", async () => {
+      const w = await songPage()
+      w.scene.setReducedMotion(true)
+      await w.run(0.2)
+      const [first, second] = [now(w, AT + 1), now(w, AT + 2)]
+      w.scene.setSong(moved(AT + 1, AT + 2), AT)
+      w.scene.setHeld({ index: AT + 2, place: 2, x: 900, y: 300, size: first.size })
+      await w.run(1 / 60)
+      expect(now(w, AT + 2)).toMatchObject({ x: 900, y: 300, up: 1 })
+      expect(now(w, AT + 1).x).toBeCloseTo(first.x, 0)
+      w.scene.setHeld(null)
+      await w.run(1 / 60)
+      expect(now(w, AT + 2).x).toBeCloseTo(second.x, 0)
+      expect(now(w, AT + 2).up).toBe(0)
+    })
+
+    it("finds the place that is nearest, never the current song's", async () => {
+      const w = await songPage()
+      for (const d of [-2, -1, 1, 2, 3]) expect(w.scene.placeAt(now(w, AT + d).x + 4)).toBe(d)
+      expect(w.scene.placeAt(719)).toBe(-1)
+      expect(w.scene.placeAt(721)).toBe(1)
+      expect(w.scene.placeAt(-400)).toBe(-2)
+      expect(w.scene.placeAt(4000)).toBe(3)
+    })
+  })
+
   describe("the covers above a list", () => {
     const PLACE = { x: 900, foot: 260, size: 180 }
     /** the page's list is the queue, unless another is given */
@@ -721,6 +948,65 @@ describe("Scene", () => {
         expect(w.last().u.uNP).toBe(ground === "none" ? 0 : 1)
         expect(w.seen.at(-1)!.shore.a).toBeCloseTo(ground === "none" ? 0 : 1, 1)
       }
+    })
+
+    it("never leave their ground bare on the way to a page without them, or back", async () => {
+      const w = await shelved()
+      for (const ground of ["none", "covers"] as const) {
+        w.drawn.length = 0
+        w.scene.setGround(ground)
+        w.scene.setShelf(ground === "covers" ? { length: queue.length, id: (i) => queue[i].id, cover: (i) => covers.find((c) => c.id === queue[i].coverId)! } : null)
+        await w.run(3)
+        // how much of the ground's covers shines past the land that lies over them under a list
+        const bare = w.drawn.map((f) => f.fieldFade * (1 - f.shore[3]))
+        expect(Math.max(...bare)).toBeLessThan(0.05)
+        expect(w.last().fieldFade).toBe(ground === "none" ? 0 : 1)
+      }
+    })
+
+    it("stand on a ground that goes on to the bottom of the window, and comes up again behind the player", async () => {
+      const w = await shelved()
+      w.scene.setChrome({ head: 0, mini: { x: 0, y: 0, width: 48, height: 48 }, glass: [{ key: "bar", x: 20, y: 800, w: 1400, h: 80, r: 40, frost: 3 }] })
+      await w.run(1)
+      const [begins, whole, player, much] = w.last().shore
+      expect(begins).toBeLessThan(whole)
+      expect(whole).toBeLessThan(400)
+      expect([player, much]).toEqual([800, 1])
+      // no cover on the ground is left out for the list
+      expect(w.last().u.uEnd).toBeGreaterThan(900)
+    })
+
+    it("stand on a ground that rolls on while a song plays, and stands still with it", async () => {
+      const w = await shelved()
+      const rolled = async () => {
+        const before = w.last().floor.roll
+        await w.run(1)
+        return w.last().floor.roll - before
+      }
+      expect(await rolled()).toBe(0)
+      w.scene.setPlaying(true)
+      expect(await rolled()).toBeGreaterThan(20)
+      w.scene.setMode("calm")
+      await w.run(0.1)
+      expect(await rolled()).toBe(0)
+    })
+
+    it("are drawn in the next frame when somebody waits for their picture, also while the page scrolls", async () => {
+      const w = await shelved()
+      await w.run(2)
+      const frames = async (ask: boolean) => {
+        let n = 0
+        for (let i = 0; i < 6; i++) {
+          w.scene.rolled()
+          if (ask) w.scene.redraw()
+          const before = w.drawn.length
+          await w.run(1 / 60)
+          n += w.drawn.length - before
+        }
+        return n
+      }
+      expect(await frames(false)).toBeLessThan(4)
+      expect(await frames(true)).toBe(6)
     })
 
     it("have no land under them on a page without them", async () => {

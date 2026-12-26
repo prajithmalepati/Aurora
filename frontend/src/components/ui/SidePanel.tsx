@@ -4,6 +4,7 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { X } from "lucide-react"
+import { echo } from "@/night/echo"
 import { usePanelStore } from "@/stores/panelStore"
 
 interface SidePanelProps {
@@ -70,6 +71,18 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
     return () => cancelAnimationFrame(frame)
   }, [open, mounted, faded])
 
+  // it is a frosted pane in front of the scene, whose colours go on in it. Its place is the one it has when it is out, also
+  // while it is on its way
+  const picture = useRef<HTMLCanvasElement | null>(null)
+  useEffect(() => {
+    const element = panel.current
+    if (!mounted || !element || !picture.current) return
+    return echo(picture.current, () => {
+      const well = element.parentElement!.getBoundingClientRect()
+      return { x: well.x + element.offsetLeft, y: well.y + element.offsetTop, w: element.offsetWidth, h: element.offsetHeight }
+    }, { soft: 12, most: "rgb(116 114 122)", over: "rgb(19 21 29 / 0.62)" })
+  }, [mounted])
+
   // focus moves into the panel, and back to where it was
   useEffect(() => {
     if (!open) return
@@ -105,6 +118,7 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
           if (!open && e.target === e.currentTarget) setMounted(false)
         }}
       >
+        <canvas ref={picture} aria-hidden="true" />
         <div className="flex flex-shrink-0 items-center justify-between gap-3 pt-3 pb-1 pl-5 pr-3">
           <div className="flex min-w-0 items-center gap-2">{head}</div>
           <button ref={closeRef} onClick={onClose} className="btn-quiet btn-icon flex-none" aria-label={closeLabel}>

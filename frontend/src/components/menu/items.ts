@@ -1,4 +1,4 @@
-import type { About, Item, ItemId, Target } from "./types"
+import type { About, Item, ItemId, Keeping, Target } from "./types"
 
 const LABELS: Record<ItemId, string> = {
   play: "Play",
@@ -10,6 +10,7 @@ const LABELS: Record<ItemId, string> = {
   artist: "Go to artist",
   folder: "Show folder",
   edit: "Edit details",
+  saveMissing: "Save missing songs as a list",
   editInMix: "Edit in Mix",
   rename: "Rename",
   trim: "Trim",
@@ -17,8 +18,11 @@ const LABELS: Record<ItemId, string> = {
   removeFromQueue: "Remove from the queue",
   moveUp: "Move up",
   moveDown: "Move down",
+  show: "Show in list",
   delete: "Delete",
   deleteSongs: "Delete from library",
+  keep: "Keep on this computer",
+  unkeep: "Stop keeping",
   reset: "Reset",
 }
 
@@ -28,6 +32,8 @@ const item = (id: ItemId): Item => ({
   submenu: id === "playlists" || id === "tags" || undefined,
   danger: id === "delete" || id === "deleteSongs" || undefined,
 })
+
+const keeping = ({ keep }: Keeping): Wanted[] => [keep === "offer" && "keep", keep === "kept" && "unkeep"]
 
 type Wanted = ItemId | false | null | undefined | ""
 
@@ -58,17 +64,20 @@ function groups(t: Target): Wanted[][] {
         ["play", !t.current && "next"],
         [t.up && "moveUp", t.down && "moveDown"],
         COLLECT,
-        places(t),
+        [t.show && "show", ...places(t)],
         ["edit"],
         [!t.current && "removeFromQueue"],
         [!t.server && "deleteSongs"],
       ]
     case "album":
-      return [PLAY, COLLECT, places(t, t.onAlbumPage)]
+      return [PLAY, COLLECT, places(t, t.onAlbumPage), keeping(t)]
     case "folder":
       return [PLAY, COLLECT, ["folder"]]
     case "playlist":
-      return [t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [], ["edit"], ["delete"]]
+      return [
+        t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],
+        ["edit", !!t.missing && "saveMissing"], keeping(t), ["delete"],
+      ]
     case "smart":
       return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
     case "tag":
