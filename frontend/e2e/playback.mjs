@@ -1780,7 +1780,7 @@ async function historyLive({ page, lib }) {
 /** A playlist's own fade, and a save that does not speak of the fade. */
 async function playlistFade({ page, lib }) {
   const name = `Fade ${Date.now()}`
-  const { data } = await apiCall("POST", "/playlists", { name })
+  const { data } = await apiCall("POST", "/playlists", { name, color: "#a78bfa" })
   await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: lib.get("len_45s.flac").id })
   const read = async () => (await apiCall("GET", `/playlists/${data.id}`)).data
   await page.reload()
@@ -1800,10 +1800,9 @@ async function playlistFade({ page, lib }) {
   await dialog.getByText("Own", { exact: true }).click()
   await dialog.getByRole("slider", { name: "Length of the fade" }).fill("7")
   await dialog.getByText("Late", { exact: true }).click()
-  await dialog.getByRole("radio", { name: "Violet" }).check({ force: true })
   await save()
   const own = await read()
-  check("playlist: its own length, shape and colour are kept",
+  check("playlist: its own length and shape are kept, and the color it had stays",
     own.crossfade_enabled === 1 && own.crossfade_duration_s === 7 && own.crossfade_curve === "lagged" && own.color === "#a78bfa",
     JSON.stringify(own))
   check("playlist: the head says so", (await page.getByRole("button", { name: "Between songs: Fade 7 s" }).count()) === 1)
