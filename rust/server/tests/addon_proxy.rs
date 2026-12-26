@@ -223,3 +223,21 @@ async fn answers_are_read_with_and_without_the_data_around_them() {
         assert_eq!(stored(&state, 7).await.0, "https://cdn.example/a.mp3");
     }
 }
+
+#[tokio::test]
+async fn a_manifest_of_unsaid_length_is_read_up_to_its_limit() {
+    for (padding, status) in [(1000, StatusCode::OK), (1024 * 1024, StatusCode::BAD_GATEWAY)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut line, _) = listener.accept().await.unwrap();
+            let _ = line.read(&mut [0u8; 4096]).await;
+            let manifest = json!({"id": "x", "name": "X", "version": "1", "resources": ["search"]});
+            let answer = format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{manifest}{}", " ".repeat(padding));
+            let _ = line.write_all(answer.as_bytes()).await;
+        });
+        let (app, _state, _dir) = app_with(None);
+        let added = post(&app, "/api/addons", json!({"base_url": base})).await;
+        assert_eq!(added.status, status, "{}", added.text());
+    }
+}

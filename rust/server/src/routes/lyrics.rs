@@ -25,6 +25,8 @@ use crate::AppState;
 const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
 const LRCLIB: &str = "lrclib";
 const SERVER: &str = "server";
+/// Twenty hits of a search with all their words stay far below this.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
 /// A search hit is this song only if their lengths differ by no more.
 const SAME_LENGTH_SECS: f64 = 2.0;
 
@@ -181,7 +183,8 @@ async fn ask(client: &reqwest::Client, path: &str, query: &[(&str, String)]) -> 
     if !status.is_success() {
         return Err(());
     }
-    resp.json().await.map(Some).map_err(drop)
+    let body = super::addons::read_body_capped(resp, MOST_BYTES).await.map_err(drop)?;
+    serde_json::from_slice(&body).map(Some).map_err(drop)
 }
 
 /// The words of one LRCLIB track, if it has any.

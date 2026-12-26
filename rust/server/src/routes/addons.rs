@@ -297,7 +297,7 @@ async fn check_hop(
 
 /// Read the response body with a running byte count, aborting past max_bytes.
 /// Mirrors Python's chunked read + abort (addons.py:140-147).
-async fn read_body_capped(
+pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
@@ -741,9 +741,13 @@ pub async fn add_addon(
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Addon manifest returned {}", resp.status().as_u16())}))).into_response();
     }
 
-    let manifest: Value = match resp.json().await {
+    let body = match read_body_capped(resp, _MAX_BODY_MANIFEST).await {
+        Ok(b) => b,
+        Err((s, m)) => return detail(s, m),
+    };
+    let manifest: Value = match serde_json::from_slice(&body) {
         Ok(m) => m,
-        Err(e) => return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid manifest JSON: {}", e.without_url())}))).into_response(),
+        Err(e) => return detail(StatusCode::BAD_GATEWAY, format!("Invalid manifest JSON: {e}")),
     };
 
     if let Err((s, m)) = validate_manifest(&manifest) {

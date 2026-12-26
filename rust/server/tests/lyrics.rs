@@ -446,3 +446,15 @@ async fn words_in_latin_letters_come_with_nothing_more() {
     assert_eq!(body["data"]["latin"], Value::Null);
     assert_eq!(body["data"]["latin_plain"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_answer_from_lrclib_without_end_is_not_read_to_the_end() {
+    let _g = ENV_LOCK.lock().await;
+    let server = lrclib().await;
+    let long = format!("{}{}", serde_json::json!({ "syncedLyrics": TIMED }), " ".repeat(5 * 1024 * 1024));
+    Mock::given(path("/api/get")).respond_with(ResponseTemplate::new(200).set_body_string(long)).mount(&server).await;
+    let f = fixture();
+    let (_, v) = get(&f.app, ONLINE).await;
+    assert_eq!(v["data"]["failed"], true);
+    assert_eq!(v["data"]["synced"], Value::Null);
+}
