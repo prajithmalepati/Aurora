@@ -137,6 +137,17 @@ function bringBack(kept: KeptQueue): void {
   saveQueueToStorage(usePlayerStore.getState)
 }
 
+/** Songs added while nothing is chosen: the first one waits, paused, and the player can be used. */
+function chooseFirst(): void {
+  const { currentSong, queue } = usePlayerStore.getState()
+  if (currentSong) return
+  usePlayerStore.setState({ currentSong: queue[0], queueIndex: 0, isPlaying: false, seek: 0, duration: queue[0].duration ?? 0 })
+}
+
+/** The queue of the last time, while it is on its way. Songs added meanwhile wait for it, or they would take its place. */
+let comingBack: Promise<void> | null = null
+const waitForQueue = () => (usePlayerStore.getState().currentSong ? null : comingBack)
+
 /** The audio hook starts a song when `currentSong.id` changes. A queue can hold
  *  one song in neighbouring places, so those starts are counted separately. A
  *  one-song queue is left to `loopsCurrentSong`. */
@@ -553,6 +564,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playNext: (songs) => {
     const added = [songs].flat().filter(isPlayable)
     if (added.length === 0) return
+    const wait = waitForQueue()
+    if (wait) return void wait.then(() => get().playNext(added))
     const { queue, queueIndex, isShuffled, originalQueue, currentSong } = get()
     set({ queueByHand: get().queueByHand.concat(added.map((s) => s.id)) })
     // Insert after current song
@@ -566,17 +579,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     } else {
       set({ queue: newQueue })
     }
+    chooseFirst()
     saveQueueToStorage(get)
   },
 
   addToQueue: (songs) => {
     const added = [songs].flat().filter(isPlayable)
     if (added.length === 0) return
+    const wait = waitForQueue()
+    if (wait) return void wait.then(() => get().addToQueue(added))
     const { isShuffled, originalQueue } = get()
     set({ queue: get().queue.concat(added), queueByHand: get().queueByHand.concat(added.map((s) => s.id)) })
     if (isShuffled && originalQueue.length > 0) {
       set({ originalQueue: originalQueue.concat(added) })
     }
+    chooseFirst()
     saveQueueToStorage(get)
   },
 
@@ -662,32 +679,36 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  restoreQueueFromServer: async () => {
-    const raw = localStorage.getItem(QUEUE_SAVE_KEY)
-    if (!raw) return
-    let data: Partial<QueuePersistShape>
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      return
-    }
-    if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
-    const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
-      .filter((id): id is number => typeof id === "number")
-    if (ids.length === 0) return
-    try {
-      const songs: Song[] = []
-      for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
-        const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
-        // Something started (or the saved data changed) while the request was in flight.
-        if (get().currentSong !== null) return
-        if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
-        for (const song of res.data) songs.push(song)
+  restoreQueueFromServer: () => {
+    const bring = async () => {
+      const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+      if (!raw) return
+      let data: Partial<QueuePersistShape>
+      try {
+        data = JSON.parse(raw)
+      } catch {
+        return
       }
-      get().restoreQueue(songs, data as QueuePersistShape)
-    } catch (e: unknown) {
-      console.error("Queue restore failed:", e)
+      if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
+      const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
+        .filter((id): id is number => typeof id === "number")
+      if (ids.length === 0) return
+      try {
+        const songs: Song[] = []
+        for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
+          const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
+          // Something started (or the saved data changed) while the request was in flight.
+          if (get().currentSong !== null) return
+          if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
+          for (const song of res.data) songs.push(song)
+        }
+        get().restoreQueue(songs, data as QueuePersistShape)
+      } catch (e: unknown) {
+        console.error("Queue restore failed:", e)
+      }
     }
+    comingBack ??= bring().finally(() => { comingBack = null })
+    return comingBack
   },
 
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => {

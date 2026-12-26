@@ -101,6 +101,25 @@ describe("restoreQueueFromServer", () => {
     expect(s.isPlaying).toBe(true)
   })
 
+  it.each([
+    ["addToQueue", [1, 2, 3, 99]],
+    ["playNext", [1, 2, 99, 3]],
+  ] as const)("%s while the queue is on its way joins it", async (add, expected) => {
+    save(range(3), { currentSongId: 2, currentIndex: 1, seek: 42 })
+    let resolve!: (v: unknown) => void
+    post.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const pending = usePlayerStore.getState().restoreQueueFromServer()
+    usePlayerStore.getState()[add](makeSong(99) as never)
+    resolve({ data: range(3).map(makeSong), message: "ok" })
+    await pending
+    await Promise.resolve()
+    const s = usePlayerStore.getState()
+    expect(s.queue.map((x) => x.id)).toEqual(expected)
+    expect(s).toMatchObject({ currentSong: { id: 2 }, queueIndex: 1, seek: 42 })
+    expect(JSON.parse(store["aurora-queue-v1"]).queueIds).toEqual(expected)
+  })
+
   it("does nothing without saved data", async () => {
     const { usePlayerStore } = await import("@/stores/playerStore")
     await usePlayerStore.getState().restoreQueueFromServer()

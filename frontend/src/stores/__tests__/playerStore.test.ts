@@ -588,6 +588,18 @@ describe("playerStore", () => {
     })
   })
 
+  describe.each(["addToQueue", "playNext"] as const)("%s while nothing is chosen", (add) => {
+    it("waits at the first song, paused and saved", () => {
+      const songs = [song({ id: 1, duration: 100 }), song({ id: 2 })]
+      usePlayerStore.getState()[add](songs)
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 1 }, queueIndex: 0, isPlaying: false, seek: 0, duration: 100 })
+      expect(usePlayerStore.getState().queue).toEqual(songs)
+      expect(JSON.parse(storage["aurora-queue-v1"])).toMatchObject({ queueIds: [1, 2], currentSongId: 1 })
+      usePlayerStore.getState().togglePlay()
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 1 }, isPlaying: true })
+    })
+  })
+
   // ── reorderQueue ─────────────────────────────────────────────────────────
 
   describe("reorderQueue", () => {
