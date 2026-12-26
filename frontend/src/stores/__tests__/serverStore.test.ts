@@ -50,13 +50,27 @@ describe("footprint and remove", () => {
   it("asks without confirm, then removes with it", async () => {
     const { useServerStore } = await import("@/stores/serverStore")
     useServerStore.setState({ servers: [server] })
-    const data = { songs: 2, tags: 1, playlist_entries: 0 }
+    const data = { songs: 2, tags: 1, playlist_entries: 0, plays: 0 }
     fetching((url) => (url.endsWith("/servers/1") ? answer(409, { detail: "needs confirm", data }) : answer(200, { data })))
     expect(await useServerStore.getState().footprint(1)).toEqual(data)
     expect(useServerStore.getState().servers).toHaveLength(1)
     await useServerStore.getState().remove(1)
     expect(useServerStore.getState().servers).toHaveLength(0)
     expect(calls).toContainEqual({ url: "/servers/1?confirm=true", method: "DELETE" })
+  })
+})
+
+describe("a removal that is refused", () => {
+  it("leaves the server and the queue, and gives the reason", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const queue = [{ id: 1, title: "1", artist: "A", duration: 60, file_path: null, source: "server:1" }] as never[]
+    useServerStore.setState({ servers: [server] })
+    usePlayerStore.setState({ queue, queueIndex: 0, currentSong: queue[0], isPlaying: false })
+    fetching(() => answer(500, { detail: "The sign-in could not be erased" }))
+    await expect(useServerStore.getState().remove(1)).rejects.toThrow("The sign-in could not be erased")
+    expect(useServerStore.getState().servers).toHaveLength(1)
+    expect(usePlayerStore.getState().queue).toHaveLength(1)
   })
 })
 
@@ -78,10 +92,10 @@ describe("what is said", () => {
 
   it("about removing", async () => {
     const { removalText } = await import("@/stores/serverStore")
-    expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3 })).toBe(
-      "This takes 1,200 songs, 1 tag on them and 3 places in playlists out of your library. This cannot be undone. Nothing changes on the server.",
+    expect(removalText({ songs: 1200, tags: 1, playlist_entries: 3, plays: 40 })).toBe(
+      "This takes 1,200 songs, 1 tag on them, 3 places in playlists and 40 plays in your history out of your library. This cannot be undone. Nothing changes on the server.",
     )
-    expect(removalText({ songs: 0, tags: 0, playlist_entries: 0 })).toBe(
+    expect(removalText({ songs: 0, tags: 0, playlist_entries: 0, plays: 0 })).toBe(
       "It has no songs in your library. This cannot be undone. Nothing changes on the server.",
     )
   })

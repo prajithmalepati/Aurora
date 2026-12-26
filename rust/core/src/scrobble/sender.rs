@@ -179,12 +179,13 @@ pub fn run_pass(conn: &Connection, rt: &Runtime, now: i64, st: &mut PassState) -
             }
         }
         while !st.stop.load(Ordering::SeqCst) {
+            // before the plays: when another account signs in between the two, its sign-in never meets the old plays
+            let Some(cred) = credential(rt, provider) else { break };
             let Ok(mut batch) = q::due_batch(conn, provider, now, batch_limit(provider)) else { break };
             batch.retain(|l| !st.acked.contains(&l.queue_id));
             if batch.is_empty() {
                 break;
             }
-            let Some(cred) = credential(rt, provider) else { break };
             let reply = send_batch(rt, provider, &cred, &batch);
             match apply_reply(conn, rt, st, provider, &cred, &batch, &reply, now) {
                 Ok(true) => {}

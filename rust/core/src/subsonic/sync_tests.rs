@@ -76,6 +76,26 @@ async fn search_is_paged_until_an_empty_page() {
 }
 
 #[tokio::test]
+async fn pages_with_videos_do_not_end_the_walk() {
+    let video = |id: &str| json!({"id": id, "title": id, "isVideo": true});
+    let listing = |list: Value| ok(json!({"searchResult3": {"song": list}}));
+    let server = MockServer::start().await;
+    search(&server, 0, listing(json!([{"id": "1", "title": "1"}, video("v1")]))).await;
+    search(&server, 2, listing(json!([video("v2"), video("v3")]))).await;
+    search(&server, 4, page(&["2"])).await;
+    search(&server, 5, page(&[])).await;
+    assert_eq!(walk(&server).await.unwrap(), (strings(&["1", "2"]), true));
+}
+
+#[tokio::test]
+async fn a_song_list_that_is_none_is_an_error() {
+    let server = MockServer::start().await;
+    search(&server, 0, page(&["1"])).await;
+    search(&server, 1, ok(json!({"searchResult3": {"song": {"id": "2", "title": "2"}}}))).await;
+    assert!(matches!(walk(&server).await, Err(Error::NotSubsonic(_))));
+}
+
+#[tokio::test]
 async fn an_empty_or_rejected_search_falls_back_to_albums() {
     for first in [page(&[]), failed(10)] {
         let server = MockServer::start().await;
