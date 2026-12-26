@@ -10,7 +10,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
@@ -989,12 +989,25 @@ pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let filename = format!("{}.{}", hash, ext);
     let art_path = art_dir.join(&filename);
 
-    if !art_path.exists() {
-        let mut file = std::fs::File::create(&art_path).ok()?;
-        std::io::Write::write_all(&mut file, art_bytes).ok()?;
+    // a write that was cut short left a file of another length
+    let whole = std::fs::metadata(&art_path).is_ok_and(|m| m.len() == art_bytes.len() as u64);
+    if !whole {
+        write_beside(&art_path, art_bytes).ok()?;
     }
 
     Some(filename)
+}
+
+/// Write under a name of its own, then rename, so that nobody finds half a file.
+fn write_beside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = target.with_extension(format!("{}-{sequence}.tmp", std::process::id()));
+    let written = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 /// Rewrite an existing row from freshly scanned metadata (same id), clearing
@@ -1253,6 +1266,22 @@ mod tests {
         let result = save_art(Some(&jpg_data));
         assert!(result.is_some());
         assert!(result.unwrap().ends_with(".jpg"));
+    }
+
+    #[test]
+    fn a_cover_that_was_cut_short_is_made_whole() {
+        let art = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7u8; 500]].concat();
+        let file = paths::ALBUM_ART_DIR.join(save_art(Some(&art)).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        std::fs::write(&file, &art[..100]).unwrap();
+
+        save_art(Some(&art)).unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        let stem = file.file_stem().unwrap().to_str().unwrap();
+        let of_it = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+        let left = of_it.filter(|e| e.file_name().to_string_lossy().starts_with(stem)).count();
+        assert_eq!(left, 1, "nothing is left beside it");
     }
 
     #[test]
