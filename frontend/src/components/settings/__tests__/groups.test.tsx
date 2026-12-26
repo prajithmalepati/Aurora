@@ -94,6 +94,26 @@ describe("the groups of Settings", () => {
     expect(about.every((s) => s.end && !s.more)).toBe(true)
   })
 
+  it("say in plain words how the check for updates went", async () => {
+    const { useUpdateStore } = await import("@/stores/updateStore")
+    const { useApp } = await import("../groups/useApp")
+    const row = () => {
+      let update!: Setting
+      function Probe() {
+        update = useApp().settings.find((s) => s.id === "update")!
+        return null
+      }
+      renderToStaticMarkup(<Probe />)
+      return renderToStaticMarkup(<>{update.line}|{update.control}</>).replaceAll("&#x27;", "'")
+    }
+    expect(row()).toMatch(/^Aurora also checks when it starts\.\|.*Check now/)
+    // a render on the server reads what a store began with
+    const began = useUpdateStore.getInitialState()
+    began.lookFailed = true
+    expect(row()).toMatch(/^Couldn't check for updates\.\|.*Check again/)
+    began.lookFailed = false
+  })
+
   it("open a Help link in the system's browser, and in a tab where there is no shell", async () => {
     const app = await rows(async () => {
       const { useApp } = await import("../groups/useApp")
