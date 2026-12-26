@@ -6,7 +6,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { keySeek } from "@/night/seek"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { nowPlayingKey } from "./nowPlayingKey"
 import { shortcutFor, type Shortcut } from "./shortcutFor"
 
@@ -52,7 +52,6 @@ export function useKeyboardShortcuts() {
   // Player actions
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const next = usePlayerStore((s) => s.skip)
-  const previous = usePlayerStore((s) => s.previous)
   const toggleMute = usePlayerStore((s) => s.toggleMute)
   const setVolume = usePlayerStore((s) => s.setVolume)
   const volume = usePlayerStore((s) => s.volume)
@@ -172,7 +171,7 @@ export function useKeyboardShortcuts() {
       "now-playing": moveNowPlaying,
       mute: () => toggleMute(),
       next: () => next(),
-      previous: () => previous(),
+      previous: goBack,
       shuffle: () => toggleShuffle(),
       repeat: () => cycleRepeat(),
       settings: () => setView(viewRef.current.kind === "settings" ? { kind: "all-songs" } : { kind: "settings" }),
@@ -191,7 +190,6 @@ export function useKeyboardShortcuts() {
   }, [
     togglePlay,
     next,
-    previous,
     toggleMute,
     setVolume,
     cycleRepeat,

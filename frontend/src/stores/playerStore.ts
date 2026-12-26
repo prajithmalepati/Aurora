@@ -5,6 +5,7 @@ import { api } from "@/lib/api"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
 import { toast } from "@/lib/toast"
+import { useSettingsStore } from "@/stores/settingsStore"
 
 const MAX_HISTORY = 100
 
@@ -56,6 +57,11 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
 /** A song is playable if it has a local file or is streamed from an add-on or a server. */
 export function isPlayable(song: { file_path?: string | null; source?: string }): boolean {
   return !!song.file_path || sourceOf(song.source).kind !== "file"
+}
+
+/** Where a song starts, in seconds: at its cut, where cuts are used. */
+export function songStart(song: Song | null): number {
+  return useSettingsStore.getState().respectTrims ? (song?.start_time_ms ?? 0) / 1000 : 0
 }
 
 /** Repeat-one, or repeat-all over a single entry: the song follows itself, so
@@ -374,9 +380,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   previous: () => {
-    const { queue, queueIndex, seek, queueHistory } = get()
-    if (seek > 3) {
-      set({ seek: 0 })
+    const { queue, queueIndex, seek, queueHistory, currentSong } = get()
+    const start = songStart(currentSong)
+    if (seek - start > 3) {
+      set({ seek: start })
       saveQueueToStorage(get)
       return
     }
@@ -409,7 +416,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       saveQueueToStorage(get)
     } else {
       // at queue start with seek <= 3s — restart current song
-      set({ seek: 0 })
+      set({ seek: start })
     }
   },
 
