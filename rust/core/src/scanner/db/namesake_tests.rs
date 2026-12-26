@@ -624,3 +624,95 @@ fn two_singles_of_one_film_are_one_album() {
     lib.conn.execute("UPDATE songs SET artist = 'Mira Vale' WHERE id = 2", []).unwrap();
     assert_eq!(wall(&lib), [(FILM.to_string(), "Various Artists".to_string(), 2)]);
 }
+
+/// Songs given as (id, file, artist, album artist, album shown, album of the file).
+fn films(rows: &[(i64, &str, &str, Option<&str>, &str, Option<&str>)]) -> Library {
+    let lib = Library::new();
+    for (id, path, artist, album_artist, album, album_tag) in rows {
+        lib.conn
+            .execute(
+                "INSERT INTO songs (id, title, artist, album_artist, album, album_tag, file_path, source, created_at, updated_at) \
+                 VALUES (?1, 'Song ' || ?1, ?2, ?3, ?4, ?5, ?6, 'local_scan', 'x', 'x')",
+                rusqlite::params![id, artist, album_artist, album, album_tag, path],
+            )
+            .unwrap();
+    }
+    lib
+}
+
+fn tile(artist: &str, songs: i64) -> (String, String, i64) {
+    (FILM.to_string(), artist.to_string(), songs)
+}
+
+/// The artist and the songs of the page that opens for the film and `artist`.
+fn page(lib: &Library, artist: &str) -> (Option<String>, Vec<i64>) {
+    let (named, songs) = crate::db::queries::get_album_songs(&lib.conn, FILM, Some(artist)).unwrap();
+    (named, songs.iter().map(|s| s["id"].as_i64().unwrap()).collect())
+}
+
+const LOW: Option<&str> = Some(r#"Low (From "Harbor Lights") - Single"#);
+const HIGH: Option<&str> = Some(r#"High (From "Harbor Lights") - Single"#);
+
+#[test]
+fn singles_of_one_film_by_two_singers_are_one_album_in_one_folder_and_in_two() {
+    for second in ["/m/one/b.mp3", "/m/two/b.mp3"] {
+        let lib = films(&[
+            (1, "/m/one/a.mp3", "Mira Vale feat. Guest", Some("Mira Vale"), FILM, LOW),
+            (2, second, "Ode Finch & Guest", Some("Ode Finch"), FILM, HIGH),
+        ]);
+        assert_eq!(wall(&lib), [tile("Various Artists", 2)], "{second}");
+        for asked in ["Various Artists", "Mira Vale", "Ode Finch", "Ode Finch & Guest"] {
+            assert_eq!(page(&lib, asked), (Some("Various Artists".to_string()), vec![1, 2]), "{asked}");
+        }
+    }
+}
+
+#[test]
+fn singles_of_one_film_by_one_singer_have_that_singers_name() {
+    let lib = films(&[
+        (1, "/m/one/a.mp3", "Mira Vale", Some("Mira Vale"), FILM, LOW),
+        (2, "/m/two/b.mp3", "Mira Vale feat. Guest", Some("Label"), FILM, HIGH),
+    ]);
+    assert_eq!(wall(&lib), [tile("Mira Vale", 2)]);
+}
+
+#[test]
+fn an_album_with_the_films_name_in_another_folder_stays_its_own() {
+    let lib = films(&[
+        (1, "/m/one/a.mp3", "Mira Vale", Some("Mira Vale"), FILM, LOW),
+        (2, "/m/two/b.mp3", "Ode Finch", Some("Ode Finch"), FILM, HIGH),
+        (3, "/m/pop/c.mp3", "The Quays", Some("The Quays"), FILM, None),
+        (4, "/m/loose/d.mp3", "The Piers", None, FILM, None),
+    ]);
+    assert_eq!(wall(&lib), [tile("The Piers", 1), tile("The Quays", 1), tile("Various Artists", 2)]);
+    assert_eq!(page(&lib, "The Quays"), (Some("The Quays".to_string()), vec![3]));
+    assert_eq!(page(&lib, "Mira Vale"), (Some("Various Artists".to_string()), vec![1, 2]));
+}
+
+#[test]
+fn a_single_in_the_folder_of_the_soundtrack_joins_it() {
+    for (album_artist, shown) in [(Some("Composer"), "Composer"), (None, "Various Artists")] {
+        let lib = films(&[
+            (1, "/m/film/1.mp3", "Composer", album_artist, FILM, None),
+            (2, "/m/film/2.mp3", "Mira Vale", Some("Mira Vale"), FILM, LOW),
+            (3, "/m/two/b.mp3", "Ode Finch", Some("Ode Finch"), FILM, HIGH),
+        ]);
+        let mut tiles = [tile("Ode Finch", 1), tile(shown, 2)];
+        tiles.sort();
+        assert_eq!(wall(&lib), tiles, "{shown}");
+        assert_eq!(page(&lib, "Mira Vale"), (Some(shown.to_string()), vec![1, 2]));
+    }
+}
+
+#[test]
+fn a_typed_album_artist_keeps_a_single_apart() {
+    let lib = films(&[
+        (1, "/m/one/a.mp3", "Mira Vale", Some("Mira Vale"), FILM, LOW),
+        (2, "/m/one/b.mp3", "Ode Finch", Some("Ode Finch"), FILM, HIGH),
+        (3, "/m/one/c.mp3", "Ode Finch", Some("Ode Finch"), FILM, HIGH),
+    ]);
+    let typed = serde_json::json!({"album_artist": "Typed Artist"});
+    crate::db::edits::edit(&lib.conn, &[3], typed.as_object().unwrap()).unwrap();
+    assert_eq!(wall(&lib), [tile("Typed Artist", 1), tile("Various Artists", 2)]);
+    assert_eq!(page(&lib, "Typed Artist"), (Some("Typed Artist".to_string()), vec![3]));
+}

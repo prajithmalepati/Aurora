@@ -65,7 +65,7 @@ Right-click a song, or several selected ones, and choose **Edit details**. What 
 
 ## Songs released from a film
 
-A single is often its own album, named like `Paper Lanterns (From "Harbor Lights") - Single`. Aurora shows such a song under the album in the quotes, here Harbor Lights. Your files are not changed. Lyrics lookups and scrobbles still send the name from the file, and `album:` finds the song by either name. If you want another album, type it in **Edit details**.
+A single is often its own album, named like `Paper Lanterns (From "Harbor Lights") - Single`. Aurora shows such a song under the album in the quotes, here Harbor Lights. All singles of one film are one album, also by different singers and from different folders. Your files are not changed. Lyrics lookups and scrobbles still send the name from the file, and `album:` finds the song by either name. If you want another album, type it in **Edit details**.
 
 ## Finding the song that plays
 
