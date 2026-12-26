@@ -171,6 +171,20 @@ describe("restoreQueueFromServer", () => {
     expect((await restore()).queueIndex).toBe(expected)
   })
 
+  it.each([
+    ["in order", {}, [1, 9, 2, 3]],
+    ["shuffled", { shuffle: true, originalQueueIds: [3, 2, 1] }, [3, 9, 2, 1]],
+  ])("gives a song that was saved outside its queue a place in front of the one that comes next (%s)", async (_name, extra, listed) => {
+    save([1, 2, 3], { currentSongId: 9, currentIndex: 1, seek: 42, ...extra })
+    serverKnows(() => true)
+    const s = await restore()
+    expect(s.queue.map((x) => x.id)).toEqual([1, 9, 2, 3])
+    expect([s.queueIndex, s.currentSong?.id, s.seek]).toEqual([1, 9, 42])
+    if (s.isShuffled) s.toggleShuffle()
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    expect(usePlayerStore.getState().queue.map((x) => x.id)).toEqual(listed)
+  })
+
   it("starts at the top when the current song is gone", async () => {
     save(range(5), { currentSongId: 4, currentIndex: 3 })
     serverKnows((id) => id !== 4)

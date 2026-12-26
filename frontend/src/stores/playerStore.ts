@@ -93,12 +93,14 @@ function nearestCopy(queue: Song[], id: number, from: number): number {
 }
 
 /** The current song's place in the restored `queue`. The saved data is untrusted: its
- *  `currentIndex` counts only when it is a place that holds that song. */
+ *  `currentIndex` counts only when it is a place that holds that song, or when no place does. */
 function restoredIndex(data: QueuePersistShape, queue: Song[], known: Map<number, Song>, id: number): number {
   const saved = Number.isInteger(data.currentIndex) && data.currentIndex >= 0 ? data.currentIndex : 0
   // its place once the songs that no longer exist are left out
   const at = data.queueIds.slice(0, saved).filter((i) => known.has(i)).length
-  return data.queueIds[saved] === id ? at : Math.max(nearestCopy(queue, id, at), 0)
+  if (data.queueIds[saved] === id) return at
+  const copy = nearestCopy(queue, id, at)
+  return copy >= 0 ? copy : at
 }
 
 const removeOneById = (list: Song[], id: number) => {
@@ -116,7 +118,7 @@ const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at)
 
 /** Where a song heard before plays from: its nearest copy or, where the queue has none, a new place in front of the song
  *  that plays now, which is then the next one again. */
-function placeOfHeard({ queue, originalQueue, queueIndex, isShuffled }: PlayerState, song: Song) {
+function placeOfHeard({ queue, originalQueue, queueIndex, isShuffled }: Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "isShuffled">, song: Song) {
   const at = nearestCopy(queue, song.id, queueIndex)
   if (at >= 0) return { queue, originalQueue, queueIndex: at }
   const before = originalQueue.findIndex((s) => s.id === queue[queueIndex]?.id)
@@ -787,7 +789,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // Find current song — may have been deleted
     const currentSong = songMap.get(data.currentSongId) ?? queue[0]
-    const queueIndex = restoredIndex(data, queue, songMap, currentSong.id)
+    const at = { queue, originalQueue, queueIndex: restoredIndex(data, queue, songMap, currentSong.id), isShuffled: data.shuffle }
+    // 2.1 could save a song that plays outside its queue
+    const placed = queue.some((s) => s.id === currentSong.id) ? at : placeOfHeard(at, currentSong)
 
     // Validate scalars: repeatMode, seek, currentSongId
     const validRepeatModes = new Set(["none", "all", "one"])
@@ -804,8 +808,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     set({
       queueSeq: get().queueSeq + 1,
-      queue,
-      queueIndex,
+      queue: placed.queue,
+      queueIndex: placed.queueIndex,
       currentSong,
       isPlaying: false,
       seek: seekRestored,
@@ -813,7 +817,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: currentSong?.duration ?? 0,
       repeatMode,
       isShuffled: data.shuffle,
-      originalQueue,
+      originalQueue: placed.originalQueue,
       queuePlaylistId: data.queuePlaylistId,
       queueFrom: readPlace(data.queueFrom),
       queueByHand: Array.isArray(data.queueByHand) ? data.queueByHand.filter((id) => typeof id === "number") : [],
