@@ -10,7 +10,7 @@ const playSong = vi.hoisted(() => vi.fn())
 const shuffled = vi.hoisted(() => vi.fn((list: unknown[]) => [...list].reverse()))
 vi.mock("@/lib/shuffled", () => ({ shuffled }))
 vi.mock("@/stores/playerStore", () => ({
-  usePlayerStore: (pick: (s: unknown) => unknown) => pick({ playSong }),
+  usePlayerStore: Object.assign((pick: (s: unknown) => unknown) => pick({ playSong }), { getState: () => ({ queueSeq: 1 }) }),
 }))
 vi.mock("@/stores/revealStore", () => ({ useReveal: { subscribe: () => () => {} } }))
 vi.mock("@/stores/importStore", () => ({ useImportStore: { getState: () => ({}) } }))
@@ -37,10 +37,13 @@ vi.mock("@/components/songs/SongTable", () => ({
 }))
 
 const folder = (name: string) => ({ name, path: `/m/${name}`, song_count: 1, subfolders: [] })
-const songs = (name: string) => ({ data: [{ id: name.charCodeAt(0), title: name, artist: "x" }] })
+const songs = (names: string[], total: number) => ({
+  data: names.map((title) => ({ id: title.charCodeAt(0), title, artist: "x" })),
+  meta: { total },
+})
 
 /** what the song lists asked for are waiting for */
-let waiting: { url: string; answer: (name: string) => Promise<void> }[] = []
+let waiting: { url: string; answer: (name: string | string[], total?: number) => Promise<void> }[] = []
 
 afterEach(takeDown)
 
@@ -52,7 +55,7 @@ beforeEach(() => {
     if (url === "/folders") return Promise.resolve({ data: { folders: [folder("A"), folder("B")] } }) as never
     if (url === "/watch") return Promise.resolve({ data: [] }) as never
     return new Promise((resolve) => {
-      waiting.push({ url, answer: (name) => act(async () => resolve(songs(name))) })
+      waiting.push({ url, answer: (name, total) => act(async () => resolve(songs([name].flat(), total ?? [name].flat().length))) })
     }) as never
   })
 })
@@ -82,6 +85,18 @@ describe("folders, when an answer is late", () => {
     await waiting[1].answer("Bee")
     await view.press("Play")
     expect(playSong.mock.calls.map(([song]) => song.title)).toEqual(["Bee"])
+  })
+
+  it("plays the whole folder, also when Play was pressed while only its first songs were here", async () => {
+    const view = await draw(<FoldersView />)
+    await waiting[0].answer("Ay", 2)
+    await view.press("Play")
+    expect(playSong).not.toHaveBeenCalled()
+    await waiting[1].answer(["Ay", "Bee"])
+    const [song, list, , , from] = playSong.mock.calls[0]
+    expect(song.title).toBe("Ay")
+    expect(list.map((s: { title: string }) => s.title)).toEqual(["Ay", "Bee"])
+    expect(from).toEqual({ kind: "folder", path: "/m/A" })
   })
 
   it("shows what the Subfolders switch says now", async () => {

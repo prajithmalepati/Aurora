@@ -40,6 +40,12 @@ LEFT JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN playlists p ON ps.playlist_id = p.id
 "#;
 
+/// `SONG_SELECT` for lists, which do not send the peaks: without them a row is small, and a long list does not carry
+/// ten kilobytes a song through SQLite and into memory to throw it away.
+fn list_select() -> String {
+    SONG_SELECT.replacen("s.waveform_peaks,", "NULL,", 1)
+}
+
 const COUNT_SONGS: &str = "SELECT COUNT(*) AS total FROM songs s";
 
 /// Allowed sort fields → SQL expressions.
@@ -219,16 +225,34 @@ pub fn list_song_ids(
     sort: &str,
     order: &str,
 ) -> Result<Vec<i64>> {
-    let (where_clause, params) = list_filter(search, source);
+    ids_in_order(conn, list_filter(search, source), sort, order, -1, 0)
+}
+
+/// The ids of the songs that pass `filter`, sorted, from `offset` on; a negative `limit` is all of them.
+/// Only what is sorted by is read, so that a page does not cost the whole library's rows.
+fn ids_in_order(
+    conn: &Connection,
+    (where_clause, mut params): (String, SqlParams),
+    sort: &str,
+    order: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<i64>> {
     let order_str = if order == "desc" { "DESC" } else { "ASC" };
+    // no LIMIT at all for the whole list: SQLite sorts that faster than "LIMIT -1", by a third in a large library
+    let window = if limit >= 0 { " LIMIT ? OFFSET ?" } else { "" };
     // the two play stats are columns of their own only so that they can be sorted by
     let sql = format!(
         "SELECT s.id, \
          COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count, \
          (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at \
-         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC",
+         FROM songs s{where_clause} ORDER BY {} {order_str}, s.id ASC{window}",
         sort_column(sort),
     );
+    if limit >= 0 {
+        params.push(Box::new(limit));
+        params.push(Box::new(offset));
+    }
     let mut stmt = conn.prepare(&sql)?;
     let ids = stmt.query_map(
         rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
@@ -253,9 +277,6 @@ pub fn list_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    let sort_col = sort_column(sort);
-    let order_str = if order == "desc" { "DESC" } else { "ASC" };
-
     let (where_clause, params) = list_filter(search, source);
 
     // Count query
@@ -266,25 +287,10 @@ pub fn list_songs(
         |row| row.get(0),
     )?;
 
-    // Data query
-    let data_sql = format!(
-        "{SONG_SELECT}{where_clause} GROUP BY s.id ORDER BY {sort_col} {order_str}, s.id ASC LIMIT ? OFFSET ?",
-    );
-    let mut all_params = params;
-    all_params.push(Box::new(limit));
-    all_params.push(Box::new(offset));
+    // the page's ids first: joining tags and playlists before the window would do it for every song of the library
+    let ids = ids_in_order(conn, (where_clause, params), sort, order, limit, offset)?;
 
-    let mut stmt = conn.prepare(&data_sql)?;
-    let rows = stmt.query_map(
-        rusqlite::params_from_iter(all_params.iter().map(|p| p.as_ref())),
-        |row| row_to_song(row, false),
-    )?;
-    let mut songs = Vec::new();
-    for r in rows {
-        songs.push(r?);
-    }
-
-    Ok((songs, total))
+    Ok((get_songs_by_ids(conn, &ids)?, total))
 }
 
 /// Get a single song by ID (with waveform_peaks).
@@ -305,8 +311,7 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
     let mut by_id: std::collections::HashMap<i64, serde_json::Value> =
         std::collections::HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(900) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!("{SONG_SELECT} WHERE s.id IN ({placeholders}) GROUP BY s.id");
+        let sql = by_ids_sql(chunk.len());
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
             Ok((row.get::<_, i64>(col::ID)?, row_to_song(row, false)?))
@@ -317,6 +322,11 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
         }
     }
     Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
+}
+
+fn by_ids_sql(count: usize) -> String {
+    let placeholders = vec!["?"; count].join(",");
+    format!("{} WHERE s.id IN ({placeholders}) GROUP BY s.id", list_select())
 }
 
 /// Get just the file_path for a song (for stream/bleed-thumb).
@@ -591,19 +601,7 @@ pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Va
 
     // Order is part of the contract when no paging is requested: lowercased
     // title with Unicode rules, stable over id order.
-    results.sort_by(|a, b| {
-        let ta = a
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_lowercase();
-        let tb = b
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_lowercase();
-        ta.cmp(&tb)
-    });
+    results.sort_by_cached_key(|song| song.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase());
 
     Ok(results)
 }
@@ -674,7 +672,7 @@ const FILTER_JOINS: &str = " LEFT JOIN aurora_ext ae ON ae.song_id = s.id";
 /// terms reading `ae` are resolved before the song x tag x playlist fan-out
 /// rather than inside it. The row set is identical (aurora_ext is 1:1 per song).
 fn filter_select() -> String {
-    SONG_SELECT.replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
+    list_select().replacen("FROM songs s\n", &format!("FROM songs s{FILTER_JOINS}\n"), 1)
 }
 
 /// Replace a song's `tags` with the sorted union of its tag names and
@@ -858,7 +856,7 @@ SELECT
     s.id, s.title, s.artist, s.album, s.duration,
     s.file_path, s.file_format, s.album_art_path, s.source,
     s.bitrate, s.sample_rate, s.bit_depth, s.file_size,
-    s.waveform_peaks, s.dominant_color, s.dominant_color_2,
+    NULL, s.dominant_color, s.dominant_color_2,
     s.replaygain_track_gain, s.replaygain_track_peak,
     s.replaygain_album_gain, s.replaygain_album_peak,
     s.artists, s.featured_artists,
@@ -1850,8 +1848,7 @@ fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
 
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
-/// LIKE hygiene: escapes `%`/`_` in path, uses `ESCAPE`, normalizes column
-/// so backslash-stored and leading-slash-less paths match (Python parity).
+/// The column is normalized so that backslash-stored and leading-slash-less paths match (Python parity).
 pub fn list_folder_songs(
     conn: &Connection,
     path: &str,
@@ -1859,59 +1856,29 @@ pub fn list_folder_songs(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<serde_json::Value>, i64)> {
-    let normalized_path = tree_path(path);
+    let prefix = format!("{}/", tree_path(path));
+    // not LIKE, which ignores case: only Windows takes `Rock` and `rock` for one folder
+    let mut where_clause = format!(
+        "s.missing_since IS NULL AND {OWN_FILE} AND substr({TREE_PATH_COLUMN}, 1, length(?1)) = ?1 {PATH_CASE}"
+    );
+    if !recursive {
+        where_clause += &format!(" AND instr(substr({TREE_PATH_COLUMN}, length(?1) + 1), '/') = 0");
+    }
 
-    // Escape % and _ in the path for LIKE patterns (backslash escape)
-    let escaped_path = normalized_path.replace('%', "\\%").replace('_', "\\_");
-    let like_pattern = format!("{}/%", escaped_path);
+    let total: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM songs s WHERE {where_clause}"),
+        [&prefix],
+        |row| row.get(0),
+    )?;
 
-    let norm_col = TREE_PATH_COLUMN;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT s.id FROM songs s WHERE {where_clause} ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3"
+    ))?;
+    let ids = stmt
+        .query_map(rusqlite::params![prefix, limit, offset], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
 
-    // Count
-    let total: i64 = if recursive {
-        conn.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\'",
-                norm_col
-            ),
-            rusqlite::params![like_pattern],
-            |row| row.get(0),
-        )?
-    } else {
-        let deeper_pattern = format!("{}/%/%", escaped_path);
-        conn.query_row(
-            &format!("SELECT COUNT(*) FROM songs s WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\'", norm_col, norm_col),
-            rusqlite::params![like_pattern, deeper_pattern],
-            |row| row.get(0),
-        )?
-    };
-
-    // Data query
-    let songs = if recursive {
-        let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?2 OFFSET ?3",
-            SONG_SELECT, norm_col
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params![like_pattern, limit, offset], |row| {
-            row_to_song(row, false)
-        })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()?
-    } else {
-        let deeper_pattern = format!("{}/%/%", escaped_path);
-        let sql = format!(
-            "{} WHERE s.missing_since IS NULL AND {OWN_FILE} AND {} LIKE ?1 ESCAPE '\\' AND {} NOT LIKE ?2 ESCAPE '\\' GROUP BY s.id ORDER BY s.title COLLATE NOCASE ASC, s.id ASC LIMIT ?3 OFFSET ?4",
-            SONG_SELECT, norm_col, norm_col
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params![like_pattern, deeper_pattern, limit, offset],
-            |row| row_to_song(row, false),
-        )?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()?
-    };
-
-    Ok((songs, total))
+    Ok((get_songs_by_ids(conn, &ids)?, total))
 }
 
 // ── Album queries ──────────────────────────────────────────────────────
@@ -2877,6 +2844,9 @@ fn is_smart_playlist(conn: &Connection, playlist_id: i64) -> rusqlite::Result<bo
     )?;
     Ok(count > 0)
 }
+
+#[cfg(test)]
+mod same_answers;
 
 #[cfg(test)]
 mod tests {

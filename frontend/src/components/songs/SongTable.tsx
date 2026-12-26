@@ -45,6 +45,8 @@ import { useListWidth } from "./useListWidth"
 import { useShownRow } from "./useShownRow"
 
 interface SongTableProps {
+  /** `songs` are the first of a longer list whose rest is on its way. */
+  partial?: boolean
   songs: Song[]
   loading?: boolean
   error?: string | null
@@ -250,7 +252,7 @@ const ROW_HEIGHT = 56
 const OVERSCAN = 10
 
 export function SongTable({
-  songs, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
+  songs, partial = false, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
   onRemoveFromPlaylist, onTrim, waiting, waitingActions,
   nothing = { kind: "library" }, onNothing, onRetry,
   isDraggable, onReorder,
@@ -373,17 +375,24 @@ export function SongTable({
   // Only clear selection when songs are replaced (first ID changes), not when appended
   const firstId = songs[0]?.id ?? null
   const [seenFirstId, setSeenFirstId] = useState(firstId)
+  // "select all" pressed while only the first songs were here: it is all of them that are meant
+  const [allWanted, setAllWanted] = useState(false)
   const [seenSongs, setSeenSongs] = useState(songs)
   if (firstId !== seenFirstId) {
     setSeenFirstId(firstId)
     setSelectedIds(new Set())
     setSelectMode(false)
+    setAllWanted(false)
   }
   if (songs !== seenSongs) setSeenSongs(songs)
   // a song that left the list is not ticked any more
   if (songs !== seenSongs && selectedIds.size) {
     const here = new Set(songs.map((s) => s.id))
     if ([...selectedIds].some((id) => !here.has(id))) setSelectedIds(new Set([...selectedIds].filter((id) => here.has(id))))
+  }
+  if (allWanted && !partial) {
+    setAllWanted(false)
+    setSelectedIds(new Set(songs.map((s) => s.id)))
   }
   useEffect(() => {
     anchorRef.current = null
@@ -396,6 +405,7 @@ export function SongTable({
       if (e.key === "Escape") {
         setSelectMode(false)
         setSelectedIds(new Set())
+        setAllWanted(false)
         anchorRef.current = null
       }
     }
@@ -406,7 +416,9 @@ export function SongTable({
   const isAllSelected = songs.length > 0 && songs.every((s) => selectedIds.has(s.id))
 
   const toggleSelectAll = () => {
-    if (isAllSelected) {
+    if (partial) {
+      setAllWanted((wanted) => !wanted)
+    } else if (isAllSelected) {
       setSelectedIds(new Set())
     } else {
       setSelectedIds(new Set(songs.map((s) => s.id)))
@@ -538,6 +550,7 @@ export function SongTable({
           if (selectMode) {
             setSelectMode(false)
             setSelectedIds(new Set())
+            setAllWanted(false)
             anchorRef.current = null
           } else {
             setSelectMode(true)
@@ -773,8 +786,8 @@ export function SongTable({
             sortOrder={sortOrder}
             onSort={handleColumnSort}
             showCheckbox={selectMode}
-            isAllSelected={isAllSelected}
-            isIndeterminate={!isAllSelected && selectedIds.size > 0}
+            isAllSelected={!partial && isAllSelected}
+            isIndeterminate={allWanted || (!isAllSelected && selectedIds.size > 0)}
             onSelectAll={toggleSelectAll}
             loadedOnly={hasMore ? songs.length : undefined}
             isDraggable={isDraggable}

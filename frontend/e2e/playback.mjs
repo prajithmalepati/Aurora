@@ -1974,6 +1974,49 @@ async function sortHere({ page }) {
   check("sort: All Songs keeps its own order", (await titles()).join() === library, `${await titles()}`)
 }
 
+/** A long folder shows its first songs before the rest has come, and Play means all of them. */
+async function folderFirst({ page }) {
+  const main = page.locator("[data-scroll-main]")
+  const queue = () => page.evaluate(() => window.__auroraTest.player.getState().queue.length)
+  const play = page.getByRole("button", { name: "Play Folder" })
+  let free, fail = false
+  let held = new Promise((done) => (free = done))
+  const url = /\/api\/folders\/songs\?/
+  await page.route(url, async (route) => {
+    const asked = new URL(route.request().url())
+    // the first answer holds three songs, as if the folder had thousands
+    if (asked.searchParams.get("limit") === "200") {
+      asked.searchParams.set("limit", "3")
+      return route.continue({ url: asked.href })
+    }
+    await held
+    await (fail ? route.fulfill({ status: 500, json: { detail: "disk gone" }, headers: { "Access-Control-Allow-Origin": "*" } }) : route.continue())
+  })
+  const open = async () => {
+    await page.reload()
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await page.locator(".night-sidebar").getByRole("button", { name: "Folders", exact: true }).click()
+    await main.locator("tbody tr.song-row").first().waitFor()
+  }
+  await open()
+  const head = page.locator(".night-main")
+  const all = Number((await head.getByText(/^\d+ songs$/).first().innerText()).split(" ")[0])
+  check("long folder: the first songs are here, the count is of all", (await main.locator("tbody tr.song-row").count()) === 3 && all > 3, `${all}`)
+  await play.click()
+  await sleep(300)
+  check("long folder: Play waits for the rest", (await queue()) === 0 && (await play.getAttribute("aria-busy")) === "true")
+  free()
+  await sleep(900)
+  check("long folder: and then plays all of them", (await queue()) === all && (await play.getAttribute("aria-busy")) === null, `${await queue()} of ${all}`)
+  held = new Promise((done) => (free = done))
+  fail = true
+  await open()
+  free()
+  await main.getByRole("button", { name: /try again/i }).waitFor()
+  check("long folder: when the rest fails, no count and no songs stay", (await head.getByText(/^\d+ songs?$/).count()) === 0 && (await main.locator("tbody tr.song-row").count()) === 0)
+  await page.unroute(url)
+}
+
 /** History takes a new listen while it is open, keeps the place, and says how little was heard. */
 async function historyLive({ page, lib }) {
   const long = lib.get("len_300s.flac")
@@ -4037,6 +4080,7 @@ const SCENARIOS = {
   "cloud-storage": cloudStorage,
   "assistants": assistants,
   "dialogs": dialogs,
+  "folder-first": folderFirst,
   "start-window": startWindow,
   "playlist-to-playlist": playlistToPlaylist,
   "keep-offline": keepOffline,

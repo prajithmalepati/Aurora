@@ -938,7 +938,7 @@ fn write_beside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Rewrite an existing row from freshly scanned metadata (same id), clearing
 /// `missing_since`. Used for mtime changes, moved files and better copies.
-fn update_song_in_place(
+pub(crate) fn update_song_in_place(
     conn: &Connection,
     id: i64,
     metadata: &ScannedMetadata,

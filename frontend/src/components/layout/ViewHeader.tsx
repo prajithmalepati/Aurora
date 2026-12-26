@@ -26,6 +26,8 @@ interface ViewHeaderProps {
   playLabel?: string
   shuffleLabel?: string
   disabled?: boolean
+  /** Play or Shuffle was pressed and the songs are still on their way. */
+  busy?: boolean
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
@@ -88,11 +90,11 @@ export function ViewHeader({ shelf, pending, roomy, title, count, above, lead, .
 
 type Parts = Omit<ViewHeaderProps, "title">
 
-function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, pending, search }: Parts) {
+function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, busy, pending, search }: Parts) {
   // songs on their way, or a search that finds none: the title stays where it is
   if (!onPlay && !onShuffle && !pending && !search?.value) return null
   const button = (name: string, look: string, sign: ReactNode, press?: () => void) => (
-    <button onClick={press} disabled={disabled || !press} aria-label={name} title={name} className={`${look} btn-round`}>
+    <button onClick={press} disabled={disabled || busy || !press} aria-busy={busy || undefined} aria-label={name} title={name} className={`${look} btn-round`}>
       {sign}
     </button>
   )
