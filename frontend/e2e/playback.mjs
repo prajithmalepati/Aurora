@@ -1080,7 +1080,7 @@ async function smallHelps({ page, lib }) {
     await side.getByRole("button", { name: "New smart playlist" }).click()
     const line = page.getByText("Choose what belongs in it, then press Save mix")
     await line.waitFor()
-    await page.getByRole("searchbox", { name: "Search" }).fill("Tone")
+    await main.locator(".view-search input").fill("Tone")
     await page.getByRole("button", { name: "Save mix", exact: true }).click()
     const dialog = page.getByRole("dialog")
     await dialog.getByLabel("Name").fill(`e2e helps ${run}`)
