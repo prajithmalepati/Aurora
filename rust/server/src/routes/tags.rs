@@ -109,6 +109,36 @@ pub async fn restore_tags(State(state): State<Arc<AppState>>, Json(body): Json<R
 }
 
 #[derive(Deserialize)]
+pub struct TagSongs {
+    pub song_ids: Vec<i64>,
+    pub tag_names: Vec<String>,
+}
+
+/// POST /api/tags/songs — give many songs these tags; answers with what `untag` undoes.
+pub async fn tag_songs(State(state): State<Arc<AppState>>, Json(body): Json<TagSongs>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::tag_songs(&conn, &body.song_ids, &body.tag_names) {
+        Ok(changes) => envelope::ok(serde_json::json!(changes), "ok").into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UntagSongs {
+    pub song_ids: Vec<i64>,
+    pub tag_ids: Vec<i64>,
+}
+
+/// POST /api/tags/songs/remove — take these tags off many songs; answers with what `restore` undoes.
+pub async fn untag_songs(State(state): State<Arc<AppState>>, Json(body): Json<UntagSongs>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::untag_songs(&conn, &body.song_ids, &body.tag_ids) {
+        Ok(changes) => envelope::ok(serde_json::json!(changes), "ok").into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct UndoTagging {
     pub tags: Vec<TagChange>,
 }

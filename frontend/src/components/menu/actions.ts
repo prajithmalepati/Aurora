@@ -83,18 +83,6 @@ async function addToQueue(t: MusicTarget) {
   toast.success(`${songs(list.length)} added to queue`)
 }
 
-const ADDING = 20
-
-/** Run `send` for every item, a few at a time; the number that failed. */
-async function each<T>(list: T[], send: (item: T) => Promise<unknown>): Promise<number> {
-  let failed = 0
-  for (let i = 0; i < list.length; i += ADDING) {
-    const results = await Promise.allSettled(list.slice(i, i + ADDING).map(send))
-    failed += results.filter((r) => r.status === "rejected").length
-  }
-  return failed
-}
-
 /** What became of songs that were to go into a playlist. */
 type AddedSongs = { added: number; already_there: number[]; not_found: number[] }
 
@@ -125,6 +113,9 @@ export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
   await addToPlaylist(t, { id, name })
 }
 
+/** Which songs got a tag they did not have, or lost it. */
+type TagChange = { song_ids: number[] }
+
 /** Give `list` the tag, or take it from them. Says which songs it now is on. */
 export async function setTag(list: Song[], name: string, on: boolean): Promise<Song[]> {
   const change = list.filter((s) => s.tags.includes(name) !== on)
@@ -134,11 +125,16 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
     tagId = useTagStore.getState().tags.find((t) => t.name === name)?.id
     if (tagId === undefined) return list
   }
-  const failed = await each(change, (s) =>
-    on ? api.post(`/songs/${s.id}/tags`, { tag_names: [name] }) : api.delete(`/songs/${s.id}/tags/${tagId}`),
-  )
-  if (failed) toast.error(on ? "Failed to add tag" : "Failed to remove tag")
-  else toast.success(`Tag "${name}" ${on ? "added to" : "removed from"} ${songs(change.length)}`)
+  const song_ids = change.map((s) => s.id)
+  try {
+    const { data } = await (on
+      ? api.post<ApiResponse<TagChange[]>>("/tags/songs", { song_ids, tag_names: [name] })
+      : api.post<ApiResponse<TagChange[]>>("/tags/songs/remove", { song_ids, tag_ids: [tagId] }))
+    const changed = new Set(data.flatMap((tag) => tag.song_ids)).size
+    if (changed) toast.success(`Tag "${name}" ${on ? "added to" : "removed from"} ${songs(changed)}`)
+  } catch {
+    toast.error(on ? "Failed to add tag" : "Failed to remove tag")
+  }
   const now = await byIds(list.map((s) => s.id))
   await refresh()
   return now

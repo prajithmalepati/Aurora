@@ -36,7 +36,8 @@ pub use smart_playlists::{
 };
 pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
 pub use tags::{
-    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags, undo_tagging,
+    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tag_songs, tidy_tags,
+    undo_tagging, untag_songs,
 };
 
 use axum::Json;

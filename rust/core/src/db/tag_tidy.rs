@@ -138,8 +138,11 @@ pub fn tag_songs(conn: &Connection, song_ids: &[i64], names: &[String]) -> Resul
                 changed.push(song);
             }
         }
-        if made || !changed.is_empty() {
+        if !changed.is_empty() {
             changes.push(TagChange { id, name, created_at, song_ids: changed, made });
+        } else if made {
+            // none of the songs is there any more
+            tx.execute("DELETE FROM tags WHERE id = ?1", [id])?;
         }
     }
     tx.commit()?;
@@ -274,6 +277,14 @@ mod tests {
         assert!(tag_songs(&conn, &[1, 2], &names).unwrap().is_empty());
         undo_tagging(&conn, &changes).unwrap();
         assert_eq!((ticked(&conn), links(&conn)), (before_tags, before_links));
+    }
+
+    #[test]
+    fn songs_that_left_the_library_leave_no_empty_tag() {
+        let conn = db();
+        let before = ticked(&conn);
+        assert!(tag_songs(&conn, &[99], &["calm".to_string()]).unwrap().is_empty());
+        assert_eq!(ticked(&conn), before);
     }
 
     #[test]

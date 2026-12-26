@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { libraryVersion } from "@/mix/stale"
+import { useTagStore } from "@/stores/tagStore"
 import type { Song } from "@/types"
-import { addToPlaylist } from "../actions"
+import { addToPlaylist, setTag } from "../actions"
 import { songsTarget } from "../targets"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
@@ -66,5 +67,35 @@ describe("many songs into a playlist", () => {
     sent = []
     await addToPlaylist(some([]), walk)
     expect(sent).toEqual([])
+  })
+})
+
+describe("a tag on many songs", () => {
+  const change = (song_ids: number[]) => ({ id: 4, name: "calm", created_at: "then", song_ids, made: false })
+
+  it("is one request, for those that do not have it", async () => {
+    const list = many(500).map((s) => (s.id % 2 ? s : song(s.id, ["calm"])))
+    const without = list.filter((s) => s.id % 2).map((s) => s.id)
+    answer = () => [change(without)]
+    const before = libraryVersion()
+    await setTag(list, "calm", true)
+    expect(sent).toEqual([["/tags/songs", { song_ids: without, tag_names: ["calm"] }]])
+    expect(libraryVersion()).toBe(before + 1)
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Tag "calm" added to 250 songs')
+  })
+
+  it("is taken off in one request", async () => {
+    useTagStore.setState({ tags: [{ id: 4, name: "calm", song_count: 2, created_at: "then" }] })
+    answer = () => [change([1, 2])]
+    await setTag([song(1, ["calm"]), song(2, ["calm"]), song(3)], "calm", false)
+    expect(sent).toEqual([["/tags/songs/remove", { song_ids: [1, 2], tag_ids: [4] }]])
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Tag "calm" removed from 2 songs')
+  })
+
+  it("says when it did not work, and shows the songs as they are", async () => {
+    answer = () => new ApiError("disk", 500)
+    expect(await setTag(many(2), "calm", true)).toHaveLength(2)
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Failed to add tag")
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })
