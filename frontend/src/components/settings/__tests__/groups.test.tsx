@@ -31,9 +31,10 @@ describe("the groups of Settings", () => {
       { group: "connections", section: "Lyrics", name: "Look up lyrics online" },
       { group: "connections", section: "Lyrics", name: "Look up lyrics at" },
       { group: "connections", section: "Lyrics", name: "Show pronunciation" },
+      { group: "connections", section: "Lyrics", name: "Show translation" },
     ])
     const { findSettings } = await import("../setting")
-    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(3)
+    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(4)
   })
 
   it("keep assistants off until asked, under Connections, found by “mcp”", async () => {

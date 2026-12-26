@@ -2,8 +2,10 @@ import { useEffect, useState } from "react"
 import { toast } from "@/lib/toast"
 import { useLyricsAddressStore, useLyricsHost } from "@/stores/lyricsAddressStore"
 import { useSettingsStore } from "@/stores/settingsStore"
+import { useTranslatorStore } from "@/stores/translatorStore"
 import { Action, Switch } from "../controls"
 import { LyricsAddressForm } from "../LyricsAddressForm"
+import { TranslatorLanguages } from "../TranslatorLanguages"
 import { differs, type Setting } from "../setting"
 
 const keep = (address: string | null) =>
@@ -14,10 +16,17 @@ export function useLyrics(): Setting[] {
   const set = useSettingsStore((s) => s.setLyricsOnlineLookup)
   const sound = useSettingsStore((s) => s.showPronunciation)
   const setSound = useSettingsStore((s) => s.setShowPronunciation)
+  const english = useSettingsStore((s) => s.showTranslation)
+  const setEnglish = useSettingsStore((s) => s.setShowTranslation)
+  const languages = useTranslatorStore((s) => s.languages)
+  const here = languages.filter((l) => l.state === "ready" || (l.state !== "loading" && l.here > 0))
   const address = useLyricsAddressStore((s) => s.address)
   const host = useLyricsHost()
   const [changing, setChanging] = useState(false)
-  useEffect(() => void useLyricsAddressStore.getState().load(), [])
+  useEffect(() => {
+    void useLyricsAddressStore.getState().load()
+    void useTranslatorStore.getState().load()
+  }, [])
   return [
     {
       id: "lyrics-online", group: "connections", section: "Lyrics", name: "Look up lyrics online",
@@ -42,6 +51,15 @@ export function useLyrics(): Setting[] {
       control: <Switch label="Show pronunciation" on={sound} onChange={setSound} />,
       press: () => setSound(!sound),
       ...differs(sound, false, setSound),
+    },
+    {
+      id: "lyrics-translation", group: "connections", section: "Lyrics", name: "Show translation",
+      line: "Under each line, what it says in English, for songs in Japanese, Korean, Chinese, Russian, Spanish, Telugu, Hindi and Tamil. Made on this computer; it can be wrong.",
+      words: "lyrics words translate english japanese korean chinese russian spanish telugu hindi tamil language",
+      control: <Switch label="Show translation" on={english} onChange={setEnglish} />,
+      press: () => setEnglish(!english),
+      below: here.length > 0 && <TranslatorLanguages languages={here} />,
+      ...differs(english, false, setEnglish),
     },
   ]
 }

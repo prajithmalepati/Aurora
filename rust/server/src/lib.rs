@@ -8,9 +8,11 @@ pub mod assistant;
 pub mod background_watcher;
 mod door_key;
 pub mod kept;
+mod own_folder;
 pub mod routes;
 pub mod server_sync;
 pub mod tool_door;
+pub mod translator;
 pub mod webdav;
 
 /// Shared application state — holds a single rusqlite Connection
@@ -23,7 +25,7 @@ pub struct AppState {
     pub conn: Mutex<aurora_core::rusqlite::Connection>,
     /// Path to the SQLite DB file. None for in-memory test harness.
     pub db_path: Option<PathBuf>,
-    /// Addon proxy state (HTTP client, rate limiters).
+    /// Addon proxy state (HTTP client, rate limiters), and the translator, which uses the same client.
     pub addon_state: Arc<routes::addons::AddonState>,
     /// Background file watcher handle — endpoints signal reconfiguration.
     pub watcher_handle: Option<background_watcher::WatcherHandle>,
@@ -391,6 +393,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::library::router())
         .merge(routes::servers::router())
         .merge(routes::kept::router())
+        .merge(routes::translator::router())
         .merge(assistant::window_routes(door.clone()))
         .merge(tool_door::window_routes(tools.clone()));
 

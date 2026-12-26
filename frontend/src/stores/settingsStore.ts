@@ -25,6 +25,8 @@ interface SettingsState {
   lyricsOnlineLookup: boolean
   /** Under each line of the words, how it sounds in Latin letters. */
   showPronunciation: boolean
+  /** Under each line of the words, what it says in English. */
+  showTranslation: boolean
   /** an assistant on this computer may control the player */
   assistant: boolean
   /** other programs on this computer may ask for a look at new songs */
@@ -49,6 +51,7 @@ interface SettingsState {
   setEqualizer: (equalizer: Equalizer) => void
   setLyricsOnlineLookup: (on: boolean) => void
   setShowPronunciation: (on: boolean) => void
+  setShowTranslation: (on: boolean) => void
   setAssistant: (on: boolean) => void
   setTools: (on: boolean) => void
   setLightShow: (lightShow: LightShow) => void
@@ -104,6 +107,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   equalizer: toEqualizer(load<unknown>("aurora-equalizer", { on: false, gains: FLAT })),
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
   showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
+  showTranslation: load<boolean>("aurora-translation", false) === true,
   assistant: load<boolean>("aurora-assistant", false) === true,
   tools: load<boolean>("aurora-tools", false) === true,
 
@@ -198,6 +202,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setShowPronunciation: (on) => {
     localStorage.setItem("aurora-pronunciation", JSON.stringify(on))
     set({ showPronunciation: on })
+  },
+
+  setShowTranslation: (on) => {
+    localStorage.setItem("aurora-translation", JSON.stringify(on))
+    set({ showTranslation: on })
   },
 
   setLyricsOnlineLookup: (on) => {

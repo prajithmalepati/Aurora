@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use aurora_core::addons::is_private_ip;
 use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
+use crate::translator::Translator;
 use super::envelope;
 
 mod owner;
@@ -193,15 +194,21 @@ pub struct AddonState {
     stream: Clients,
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
     heard: Heard,
+    pub translator: Translator,
 }
 
 impl AddonState {
     pub fn new() -> Self {
+        Self::with_translator(Translator::default())
+    }
+
+    pub fn with_translator(translator: Translator) -> Self {
         Self {
             http: Clients::new(|b| b.timeout(Duration::from_secs(30))),
             stream: Clients::new(|b| b.read_timeout(Duration::from_secs(30))),
             rate_limiters: Mutex::new(HashMap::new()),
             heard: Heard::default(),
+            translator,
         }
     }
 }
@@ -411,6 +418,12 @@ pub(crate) async fn fetch_public(
     if_range: Option<&str>,
 ) -> Option<reqwest::Response> {
     safe_get_ranged(&state.stream, None, url, None, u64::MAX, range, if_range).await.ok()
+}
+
+/// A file under `base`, by the same rules. `base` itself may be on this computer, as an add-on's address may.
+pub(crate) async fn fetch_from(state: &AddonState, base: &str, file: &str) -> Option<reqwest::Response> {
+    let owner = Owner::new(base, false, None);
+    safe_get(&state.stream, owner.as_ref(), &format!("{base}{file}"), None, u64::MAX).await.ok()
 }
 
 // ── Circuit Breaker ───────────────────────────────────────────────────

@@ -1586,6 +1586,225 @@ async function pronunciation({ page, lib }) {
   }
 }
 
+/** Stands in for Mozilla's engine: takes the files as the real one does and answers line by line, taking its time. */
+const PRETENDED_ENGINE = `function loadBergamot(module) {
+  class List { constructor() { this.items = [] } push_back(item) { this.items.push(item) } delete() {} }
+  class AlignedMemory { constructor(size) { this.bytes = new Uint8Array(size) } getByteArrayView() { return this.bytes } }
+  const says = (memory) => new TextDecoder().decode(memory.bytes)
+  setTimeout(() => module.onRuntimeInitialized())
+  return {
+    AlignedMemory, AlignedMemoryList: List, VectorString: List, VectorResponseOptions: List,
+    TranslationModel: class {
+      constructor(from, to, config, model, lex, vocabs) {
+        this.is = [new TextDecoder().decode(module.wasmBinary), from, to, says(model), says(lex), ...vocabs.items.map(says)].join(" ")
+      }
+    },
+    BlockingService: class {
+      translate(model, texts) {
+        const until = Date.now() + 400
+        while (Date.now() < until);
+        const text = model.is === "engine ja en model lex vocab"
+          ? texts.items[0].split("\\n").map((line) => "In English this line has " + line.length + " signs and goes on for a while").join("\\n")
+          : "wrong files: " + model.is
+        return { get: () => ({ getTranslatedText: () => text }), delete() {} }
+      }
+    },
+  }
+}`
+
+/** The words in English: nothing is downloaded before it is asked for, the sung line stays where it is while the English
+ *  comes in, and the files can be removed. Engine, files and download are pretended. */
+async function translation({ page, lib }) {
+  const beside = join(AUDIO_DIR, "len_300s.lrc")
+  const english = join(AUDIO_DIR, "len_45s.lrc")
+  const untimed = join(AUDIO_DIR, "len_20s.lrc")
+  const verse = ["紙の舟を川に流した", "窓の外で猫が寝ている", "青い傘をさして歩く", "ラジオの音が小さくなる"]
+  const lines = [...verse, "", ...verse, "", ...verse, "", "la la la", ...verse.slice(0, 3)]
+  const words = page.locator(".sky-lyrics")
+  const panel = page.locator("[data-side-panel]")
+  const button = (root, name) => root.getByRole("button", { name, exact: true })
+  const calls = []
+  let state = { state: "absent", done: 0 }
+  let full = false
+  const answer = (route) => route.fulfill({
+    json: { data: { engine_ready: state.state === "ready", languages: [{ id: "ja", download: 51_594_117, size: 75_255_499, ...state }] }, message: "ok" },
+  })
+  const api = /\/api\/translator/
+  const engine = "**/translator/bergamot-translator.js"
+  await page.route(api, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/translator", "")
+    const method = route.request().method()
+    if (path === "/engine" || path.startsWith("/ja/files/")) {
+      calls.push(path)
+      return route.fulfill({ body: path.split("/").at(-1), contentType: "application/octet-stream" })
+    }
+    if (method !== "GET") calls.push(`${method} ${path}`)
+    if (method === "POST") state = full ? { state: "failed", reason: "disk_full", done: 0, here: 40_000_000 } : { state: "loading", done: 0 }
+    else if (method === "DELETE") state = { state: "absent", done: 0 }
+    else if (state.state === "loading") state = state.done >= 0.8 ? { state: "ready", done: 1 } : { state: "loading", done: state.done + 0.4 }
+    return answer(route)
+  })
+  await page.route(engine, (route) => route.fulfill({ body: PRETENDED_ENGINE, contentType: "text/javascript" }))
+  writeFileSync(beside, lines.map((l, i) => `[00:${String(i * 3).padStart(2, "0")}.00]${l}`).join("\n"), { flag: "wx" })
+  writeFileSync(english, "[00:00.00]The paper boat goes down the river\n[00:04.00]And the cat is asleep", { flag: "wx" })
+  writeFileSync(untimed, Array(10).fill(verse.join("\n")).join("\n\n"), { flag: "wx" })
+  try {
+    await playQueue(page, [lib.get("len_300s.flac")])
+    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(words, "Show translation").waitFor()
+    // the last verse: all the others grow above it
+    await words.locator(".sky-lines button").nth(13).click()
+    await page.evaluate(() => window.__auroraTest.player.setState({ isPlaying: false }))
+    await sleep(1200)
+    const middle = (root) => page.locator(`${root} button[aria-current="true"]`).evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return Math.round(box.top + box.height / 2)
+    })
+    const stood = await middle(".sky-lyrics")
+    const place = await button(words, "Show translation").boundingBox()
+
+    await button(words, "Show translation").click()
+    await words.getByText("To translate Japanese, Aurora downloads 52 MB once. Nothing is sent.").waitFor()
+    check("translation: asking does not move the words", (await middle(".sky-lyrics")) === stood, `${stood} → ${await middle(".sky-lyrics")}`)
+    await button(words, "Not now").focus()
+    await page.keyboard.press("Enter")
+    check("translation: Not now downloads nothing, and the keyboard is back on the button",
+      calls.length === 0 && (await page.evaluate(() => document.activeElement.textContent)) === "Show translation", calls.join())
+
+    await page.keyboard.press("Enter")
+    await button(words, "Download").focus()
+    await page.keyboard.press("Enter")
+    await words.getByRole("progressbar").waitFor()
+    check("translation: the keyboard stays with the download", await page.evaluate(() => document.activeElement.closest(".translator-ask") !== null))
+    await button(words, "Cancel").click()
+    await words.getByRole("progressbar").waitFor({ state: "detached" })
+    check("translation: Cancel stops it", calls.join() === "POST /ja,DELETE /ja", calls.join())
+
+    await button(words, "Show translation").click()
+    await button(words, "Download").click()
+    await page.evaluate(() => {
+      window.__middles = []
+      const look = () => {
+        const el = document.querySelector('.sky-lines button[aria-current="true"]')
+        const box = el?.getBoundingClientRect()
+        if (box) window.__middles.push(Math.round(box.top + box.height / 2))
+        window.__looking = requestAnimationFrame(look)
+      }
+      look()
+    })
+    await words.locator(".english-line").first().waitFor()
+    const first = await words.locator(".english-line").count()
+    await page.waitForFunction(() => document.querySelectorAll(".sky-lyrics .english-line").length === 15)
+    await sleep(500)
+    const middles = await page.evaluate(() => (cancelAnimationFrame(window.__looking), window.__middles))
+    check("translation: comes verse by verse, under every line that needs it", first < 15 && (await words.getByRole("button", { name: "la la la" }).locator(".english-line").count()) === 0, `${first} first`)
+    check("translation: the engine got the files, once each", calls.slice(3).sort().join() === "/engine,/ja/files/lex,/ja/files/model,/ja/files/vocab"
+      && (await words.locator(".english-line").first().textContent()) === "In English this line has 9 signs and goes on for a while",
+      `${calls.join()} ${await words.locator(".english-line").first().textContent()}`)
+    check("translation: the sung line stays at its place while it comes in", middles.every((m) => Math.abs(m - stood) <= 2), `${stood}: ${Math.min(...middles)} to ${Math.max(...middles)}`)
+    check("translation: says once that it can be wrong", (await words.getByText("Translated on this computer. It can be wrong.").count()) === 1)
+    check("translation: is read as English", (await words.locator(`.sky-lines [lang="en"]`).count()) === 15)
+    const now = await button(words, "Hide translation").boundingBox()
+    check("translation: and the button has not moved", now.x === place.x && now.y === place.y, `${place.x},${place.y} → ${now.x},${now.y}`)
+
+    await button(words, "Show pronunciation").click()
+    const under = await words.locator(".sky-lines button").first().locator("span").evaluateAll((all) => all.map((el) => el.className))
+    check("translation: stands below how it sounds", under.join() === ",latin-line,english-line", under.join())
+    await button(words, "Hide pronunciation").click()
+
+    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(panel, "Hide translation").waitFor()
+    await panel.locator("button[aria-current]").waitFor()
+    await sleep(600)
+    check("translation: the choice holds in the panel", (await panel.locator(".english-line").count()) === 15)
+    check("translation: nothing is cut off in the panel",
+      await panel.locator(".english-line, button").evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth + 1)))
+    // scrolled by hand: the line at the top stays there
+    const list = panel.locator(".overflow-y-auto")
+    await list.hover()
+    await page.mouse.wheel(0, -120)
+    await sleep(300)
+    const topOf = (at) => list.evaluate((view, at) => {
+      const top = view.getBoundingClientRect().top
+      const all = [...view.querySelectorAll("button")]
+      const line = all[at] ?? all.findLast((el) => el.getBoundingClientRect().top <= top)
+      return [all.indexOf(line), Math.round(line.getBoundingClientRect().top - top)]
+    }, at)
+    const [at, was] = await topOf()
+    await button(panel, "Hide translation").press("Enter")
+    const [, is] = await topOf(at)
+    check("translation: a list scrolled by hand keeps the line at its top", at > 0 && Math.abs(is - was) <= 1, `line ${at}: ${was} → ${is}`)
+    await button(panel, "Show translation").click()
+    check("translation: is there at once the second time", (await panel.locator(".english-line").count()) === 15 && calls.length === 7, calls.join())
+
+    await playQueue(page, [lib.get("len_20s.flac")])
+    await page.evaluate(() => window.__auroraTest.player.setState({ isPlaying: false }))
+    await page.waitForFunction(() => document.querySelectorAll("[data-side-panel] [data-line] .english-line").length === 40)
+    check("translation: words without times have no sign in the gap between two verses", (await panel.locator("[data-line] svg").count()) === 0)
+    await button(panel, "Hide translation").click()
+    const read = (at) => list.evaluate((view, at) => {
+      const top = view.getBoundingClientRect().top
+      const all = [...view.querySelectorAll("[data-line]")]
+      const line = all[at] ?? all.findLast((el) => el.getBoundingClientRect().top <= top + 0.5)
+      return [all.indexOf(line), line.getBoundingClientRect().top - top]
+    }, at)
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight / 3))
+    const moved = []
+    for (const name of ["Show pronunciation", "Show translation", "Hide pronunciation", "Hide translation"]) {
+      await sleep(100)
+      const [at, was] = await read()
+      await button(panel, name).click()
+      moved.push([at, Math.round((await read(at))[1] - was)])
+    }
+    check("translation: words without times stay where they are read", moved.every(([at, by]) => at > 5 && Math.abs(by) <= 1), JSON.stringify(moved))
+    await button(panel, "Show translation").click()
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight))
+    await sleep(100)
+    await button(panel, "Hide translation").click()
+    const left = await list.evaluate((view) => view.scrollHeight - view.clientHeight - view.scrollTop)
+    check("translation: and at their end they stay at their end", left <= 1, `${left} from it`)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    const row = page.locator('[data-setting="lyrics-translation"]')
+    await row.getByText("75 MB").waitFor()
+    await row.getByRole("button", { name: "Remove Japanese" }).click()
+    await row.getByText("75 MB").waitFor({ state: "detached" })
+    check("translation: Settings removes the files", calls.at(-1) === "DELETE /ja", calls.at(-1))
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(panel, "Show translation").waitFor()
+    check("translation: and the words stand alone again", (await panel.locator(".english-line").count()) === 0)
+
+    full = true
+    await button(panel, "Show translation").click()
+    await button(panel, "Download").click()
+    await panel.getByText("There is not enough room on the disk.").waitFor()
+    await row.getByText("Download not finished, 40 MB").waitFor()
+    const before = calls.length
+    await button(panel, "Not now").click()
+    await row.getByText("Download not finished, 40 MB").waitFor({ state: "detached" })
+    check("translation: a full disk gets its room back", calls.slice(before).join() === "DELETE /ja", calls.slice(before).join())
+
+    await playQueue(page, [lib.get("len_45s.flac")])
+    await panel.getByText("The paper boat goes down the river").waitFor()
+    check("translation: no button for English words", (await panel.getByRole("button", { name: "translation" }).count()) === 0)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+  } finally {
+    for (const path of [beside, english, untimed]) rmSync(path, { force: true })
+    await page.unroute(api)
+    await page.unroute(engine)
+    await page.evaluate(() => {
+      window.__auroraTest.settings.getState().setShowTranslation(false)
+      window.__auroraTest.settings.getState().setShowPronunciation(false)
+    })
+  }
+}
+
 /** The chosen playlist, smart playlist and tag each carry the one mark, and no other entry does. */
 async function sideBarMark({ page }) {
   const made = (await apiCall("POST", "/playlists", { name: `e2e mark ${Date.now()}` })).data
@@ -3635,6 +3854,7 @@ const SCENARIOS = {
   "settings": settings,
   "words-in-time": wordsInTime,
   "pronunciation": pronunciation,
+  "translation": translation,
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
