@@ -129,11 +129,10 @@
   inset: -10px 0;
   z-index: 2;
 }
-.night-bar .night-ib,
-.night-bar .night-pp,
-.night-bar .night-seek-bar,
-.night-sleep,
-.night-vol {
+/* nor is one between two buttons that stand close together */
+.night-tp,
+.night-side,
+.night-bar .night-seek-bar {
   position: relative;
   z-index: 3;
 }

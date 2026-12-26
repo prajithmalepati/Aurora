@@ -1331,10 +1331,14 @@ async function songPage({ page, lib }) {
         return {
           open: opens(text.x + 5, text.y + text.height / 2) && opens(keys.right + 6, keys.y + keys.height / 2),
           wave: [-8, wave.height / 2].some((y) => opens(wave.x + wave.width / 2, wave.y + y)),
+          between: [...bar.querySelectorAll(".night-tp, .night-side")].some((group) => {
+            const all = [...group.children].map((one) => one.getBoundingClientRect()).filter((b) => b.width)
+            return all.slice(1).some((b, i) => opens((all[i].right + b.left) / 2, b.y + b.height / 2))
+          }),
           covered: covered.map((button) => button.getAttribute("aria-label")),
         }
       })
-      check(`song page: at ${width}, the empty places of the bar open it, the wave and what is near it do not`, hit.open && !hit.wave, JSON.stringify(hit))
+      check(`song page: at ${width}, the empty places of the bar open it, not the wave, what is near it or the gap between two buttons`, hit.open && !hit.wave && !hit.between, JSON.stringify(hit))
       check(`song page: at ${width}, every button of the bar can be pressed`, hit.covered.length === 0, hit.covered.join())
     }
     await page.setViewportSize({ width: 1280, height: 800 })

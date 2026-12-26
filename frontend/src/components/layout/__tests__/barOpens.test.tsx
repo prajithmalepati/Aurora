@@ -74,7 +74,7 @@ describe("the layers of the player bar", () => {
   it("the ground of the wave lies over it, and all that is pressed over both", () => {
     const open = layer(".night-open")
     const ground = layer(".night-sk::before")
-    const pressed = layer(".night-bar .night-ib,\n.night-bar .night-pp,\n.night-bar .night-seek-bar,\n.night-sleep,\n.night-vol")
+    const pressed = layer(".night-tp,\n.night-side,\n.night-bar .night-seek-bar")
     expect(ground).toBeGreaterThan(open)
     expect(pressed).toBeGreaterThan(ground)
     expect(rule(".night-sk::before")).toContain("inset: -10px 0")
