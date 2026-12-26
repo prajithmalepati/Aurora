@@ -69,3 +69,24 @@ describe("P", () => {
     expect(store.getState().currentSong?.id).toBe(1)
   })
 })
+
+describe("with a dialog open", () => {
+  it.each([["dialog"], ["alertdialog"]])("nothing happens behind it (%s)", async (role) => {
+    const store = await listen()
+    store.getState().playSong(song(1), [song(1), song(2)])
+    inside = role
+    press("n")
+    press("?")
+    expect(store.getState().currentSong?.id).toBe(1)
+    expect(setOverlay).not.toHaveBeenCalled()
+  })
+
+  it("the same keys work without one", async () => {
+    const store = await listen()
+    store.getState().playSong(song(1), [song(1), song(2)])
+    press("n")
+    press("?")
+    expect(store.getState().currentSong?.id).toBe(2)
+    expect(setOverlay).toHaveBeenCalledWith(true)
+  })
+})

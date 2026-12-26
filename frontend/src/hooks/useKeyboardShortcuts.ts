@@ -10,12 +10,14 @@ import { goBack, requestSeek } from "@/lib/seekBridge"
 import { nowPlayingKey } from "./nowPlayingKey"
 import { shortcutFor, type Shortcut } from "./shortcutFor"
 
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
+
 /** Open, close or leave Now Playing as the key press asks. */
 function moveNowPlaying(e: KeyboardEvent): void {
   const open = nowPlayingKey(e, {
     open: useStage.getState().lifted,
     hasSong: usePlayerStore.getState().currentSong !== null,
-    covered: document.querySelector('[role="dialog"], [data-side-panel]') !== null,
+    covered: document.querySelector(`${DIALOG}, [data-side-panel]`) !== null,
   })
   if (open !== null) stage.lift(open)
 }
@@ -100,6 +102,9 @@ export function useKeyboardShortcuts() {
       const shortcut = shortcutFor(e)
       if (!shortcut) return
 
+      // nothing happens behind a dialog, nor behind a question
+      if (active?.closest(DIALOG)) return
+
       // the overview (only when not typing)
       if (shortcut === "help") {
         if (!isTyping) {
@@ -109,11 +114,8 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      const isInDialog = active?.closest('[role="dialog"]') !== null || 
-                         active?.closest('[data-slot="dialog-content"]') !== null
-
-      // All remaining shortcuts only fire when NOT typing and NOT in a dialog
-      if (isTyping || isInDialog) return
+      // All remaining shortcuts only fire when NOT typing
+      if (isTyping) return
 
       // reached with the keyboard, a button takes Space for itself; after a click Space still plays or pauses
       if (e.code === "Space" && active?.matches('button:focus-visible, [role="button"]:focus-visible')) return
