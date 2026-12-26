@@ -183,7 +183,8 @@ struct Entry {
 fn same_words(conn: &Connection, a: i64, b: i64) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM songs a JOIN songs b ON b.id = ?2
-         WHERE a.id = ?1 AND a.title = b.title AND a.artist = b.artist AND a.album IS b.album)",
+         WHERE a.id = ?1 AND a.title = b.title AND a.artist = b.artist
+         AND COALESCE(a.album_tag, a.album) IS COALESCE(b.album_tag, b.album))",
     )?
     .query_row([a, b], |r| r.get(0))
 }

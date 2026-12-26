@@ -869,7 +869,8 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing
+    s.missing_since IS NOT NULL AS missing,
+    s.album_tag AS album_tag
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id
@@ -1439,7 +1440,8 @@ pub fn get_playlist_for_export(
         Ok(serde_json::json!({
             "title": row.get::<_, String>(pl_col::TITLE)?,
             "artist": row.get::<_, String>(pl_col::ARTIST)?,
-            "album": row.get::<_, Option<String>>(pl_col::ALBUM)?,
+            // as the file says it, which is how another library knows the song
+            "album": row.get::<_, Option<String>>("album_tag")?.or(row.get(pl_col::ALBUM)?),
             "duration": row.get::<_, Option<i64>>(pl_col::DURATION)?,
             "file_path": row.get::<_, Option<String>>(pl_col::FILE_PATH)?,
             "file_format": row.get::<_, Option<String>>(pl_col::FILE_FORMAT)?,

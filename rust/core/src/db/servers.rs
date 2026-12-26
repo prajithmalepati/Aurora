@@ -176,7 +176,7 @@ pub fn exists(conn: &Connection, base_url: &str, username: &str) -> Result<bool>
 /// The song columns a sync owns, in the order `values` gives them.
 const COLUMNS: &str = "title, artist, artists, album, album_artist, duration, year, genre, track_number, \
      disc_number, file_format, bitrate, sample_rate, bit_depth, file_size, artwork_url, \
-     replaygain_track_gain, replaygain_track_peak, replaygain_album_gain, replaygain_album_peak";
+     replaygain_track_gain, replaygain_track_peak, replaygain_album_gain, replaygain_album_peak, album_tag";
 
 fn values(server_id: i64, s: &RemoteSong) -> Vec<Value> {
     let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
@@ -205,6 +205,7 @@ fn values(server_id: i64, s: &RemoteSong) -> Vec<Value> {
         real(s.replaygain_track_peak),
         real(s.replaygain_album_gain),
         real(s.replaygain_album_peak),
+        text(&s.album),
     ]
 }
 
@@ -241,8 +242,8 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
     let columns: Vec<(&str, &str)> = COLUMNS.split(',').map(str::trim).zip(marks.iter().map(String::as_str)).collect();
     // what a person typed stays; the rest is taken from the server
     let owned: Vec<String> = columns.iter().map(|(c, v)| edits::kept(c, v)).collect();
-    let (owned, says) = (owned.join(", "), edits::file_says(columns));
-    let marks = marks.join(", ");
+    let new: Vec<String> = columns.iter().map(|(c, v)| edits::taken(c, v)).collect();
+    let (owned, new, says) = (owned.join(", "), new.join(", "), edits::file_says(columns));
     // ?n+1 is the time, ?n+2 the source, ?n+3 the server's song id.
     let (time, src, ext) = (n + 1, n + 2, n + 3);
     let mut counts = Counts::default();
@@ -260,7 +261,7 @@ pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> 
             tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
         let mut insert = tx.prepare(&format!(
             "INSERT INTO songs ({COLUMNS}, created_at, updated_at, source, external_id, metadata_version) \
-             VALUES ({marks}, ?{time}, ?{time}, ?{src}, ?{ext}, 1)"
+             VALUES ({new}, ?{time}, ?{time}, ?{src}, ?{ext}, 1)"
         ))?;
         // apart from the rest: a server that begins to name them has not changed its songs
         let mut known_by = tx.prepare(
@@ -330,11 +331,13 @@ pub fn upsert_files(conn: &Connection, server_id: i64, files: &[FileSong]) -> Re
              WHERE source = ?1 AND external_id = ?2 AND (file_size IS NOT ?3 OR file_mtime IS NOT ?4)"
         ))?;
         let mut known = tx.prepare("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
-        let mut insert = tx.prepare(
-            "INSERT INTO songs (title, artist, album, track_number, file_format, file_size, file_mtime, \
+        let mut insert = tx.prepare(&format!(
+            "INSERT INTO songs (title, artist, album, album_tag, track_number, file_format, file_size, file_mtime, \
              created_at, updated_at, source, external_id, metadata_version) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, 0)",
-        )?;
+             VALUES (?1, ?2, {}, {}, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, 0)",
+            edits::taken("album", "?3"),
+            edits::taken("album_tag", "?3")
+        ))?;
         for f in files {
             counts.restored += restore.execute(params![source, f.path])?;
             if update.execute(params![source, f.path, f.size, f.stamp, now])? > 0 {
@@ -406,7 +409,7 @@ pub struct Cover {
 
 pub fn covers(conn: &Connection, server_id: i64) -> Result<Vec<Cover>> {
     let mut stmt = conn.prepare(
-        "SELECT id, external_id, album, album_art_path IS NOT NULL, metadata_version = 2 FROM songs \
+        "SELECT id, external_id, COALESCE(album_tag, album), album_art_path IS NOT NULL, metadata_version = 2 FROM songs \
          WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL ORDER BY id",
     )?;
     let rows = stmt.query_map([source_of(server_id)], |r| {
@@ -449,6 +452,7 @@ pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Res
             ("artists", "?4".into()),
             ("featured_artists", "?5".into()),
             ("album", or_path("?6", "album")),
+            ("album_tag", or_path("?6", "album")),
             ("album_artist", "?7".into()),
             ("year", "?9".into()),
             ("genre", "?10".into()),
@@ -785,7 +789,7 @@ pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
 
 fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
-        "SELECT p.playlist_id, p.position, s.title, s.artist, s.album, s.duration, s.isrc, s.mbid, \
+        "SELECT p.playlist_id, p.position, s.title, s.artist, COALESCE(s.album_tag, s.album), s.duration, s.isrc, s.mbid, \
          p.start_time_ms, p.end_time_ms FROM playlist_songs p JOIN songs s ON s.id = p.song_id WHERE s.source = ?1",
     )?;
     let mut rows = stmt.query([source_of(id)])?;

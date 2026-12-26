@@ -559,3 +559,68 @@ fn of_a_song_in_two_formats_the_cover_of_the_better_one_is_shown() {
     assert_eq!((songs, format.as_str()), (1, "flac"));
     assert_eq!(std::fs::read(paths::ALBUM_ART_DIR.join(cover)).unwrap(), png);
 }
+
+/// Artist and number of songs of every album on the wall, with its name.
+fn wall(lib: &Library) -> Vec<(String, String, i64)> {
+    let word = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+    let (albums, _) = crate::db::queries::list_albums(&lib.conn).unwrap();
+    let row = |a: &serde_json::Value| (word(&a["album_name"]), word(&a["album_artist"]), a["song_count"].as_i64().unwrap());
+    albums.iter().map(row).collect()
+}
+
+/// Album shown and album of the file, by id.
+fn album_words(lib: &Library) -> Vec<(String, Option<String>)> {
+    let mut stmt = lib.conn.prepare("SELECT album, album_tag FROM songs ORDER BY id").unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+}
+
+const FILM: &str = "Harbor Lights";
+const SINGLE: &str = r#"Allegro (From "Harbor Lights") - Single"#;
+
+#[test]
+fn a_single_and_the_same_song_on_the_films_album_stay_two_songs() {
+    let single = Tags { album: Some(SINGLE), ..SONG };
+    let on_album = Tags { album: Some(FILM), ..SONG };
+    let both = vec![(FILM.to_string(), Some(SINGLE.to_string())), (FILM.to_string(), None)];
+
+    let mut lib = Library::new();
+    lib.add("single.mp3", single);
+    lib.add("album.flac", on_album);
+    assert_eq!(lib.files(), ["album.flac", "single.mp3"]);
+    assert_eq!(lib.summary(), (2, 0, 0, 0));
+    assert_eq!(album_words(&lib), both);
+    assert_eq!(lib.result.songs[0]["album"], FILM);
+
+    // a copy of the single is one, a better one is the same song, and so is a moved one
+    lib.tag("single.mp3", "mine");
+    lib.add("copy.mp3", single);
+    assert_eq!(lib.summary(), (2, 0, 1, 0));
+    lib.add("single.flac", single);
+    assert_eq!(lib.summary(), (2, 1, 1, 0));
+    lib.remove("single.flac");
+    lib.remove("album.flac");
+    lib.add("new/album.flac", on_album);
+    lib.add("new/single.flac", single);
+    assert_eq!(lib.files(), ["new/album.flac", "new/single.flac"]);
+    assert_eq!(lib.tags_of("new/single.flac"), ["mine"]);
+    assert_eq!(album_words(&lib), both);
+}
+
+#[test]
+fn a_file_that_gets_another_album_loses_the_old_word() {
+    let mut lib = Library::new();
+    lib.add("a.mp3", Tags { album: Some(SINGLE), ..SONG });
+    lib.conn.execute("UPDATE songs SET file_mtime = 5", []).unwrap();
+    lib.add("a.mp3", Tags { album: Some("Low Tide"), ..SONG });
+    assert_eq!(album_words(&lib), [("Low Tide".to_string(), None)]);
+}
+
+#[test]
+fn two_singles_of_one_film_are_one_album() {
+    let mut lib = Library::new();
+    lib.add("a.mp3", Tags { album: Some(SINGLE), ..SONG });
+    lib.add("b.mp3", Tags { album: Some(r#"Low Tide [From "Harbor Lights"]"#), secs: Some(300), ..SONG });
+    assert_eq!(wall(&lib), [(FILM.to_string(), "Artist".to_string(), 2)]);
+    lib.conn.execute("UPDATE songs SET artist = 'Mira Vale' WHERE id = 2", []).unwrap();
+    assert_eq!(wall(&lib), [(FILM.to_string(), "Various Artists".to_string(), 2)]);
+}

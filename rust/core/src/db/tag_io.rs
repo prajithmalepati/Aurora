@@ -74,7 +74,7 @@ fn norm(name: &str) -> String {
 /// Build the export document (songs sorted by path, tags sorted).
 pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
     let mut stmt = conn.prepare(
-        "SELECT s.file_path, s.title, s.artist, s.duration, t.name, s.id, s.album \
+        "SELECT s.file_path, s.title, s.artist, s.duration, t.name, s.id, COALESCE(s.album_tag, s.album) \
          FROM song_tags st \
          JOIN songs s ON s.id = st.song_id \
          JOIN tags t ON t.id = st.tag_id \
@@ -162,7 +162,7 @@ impl Library {
     pub(super) fn read(conn: &Connection) -> Result<Self> {
         let mut library = Library { by_path: HashMap::new(), by_name: HashMap::new() };
         let mut stmt = conn.prepare(
-            "SELECT id, file_path, title, artist, duration, album FROM songs WHERE source <> 'server:0' ORDER BY id",
+            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs WHERE source <> 'server:0' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((

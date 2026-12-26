@@ -401,6 +401,12 @@ const MIGRATIONS: &[Migration] = &[
             "ALTER TABLE addons ADD COLUMN at_home INTEGER NOT NULL DEFAULT 0",
             // in a folder's playlist: the file there that brought the song in, if the song's own file is elsewhere
             "ALTER TABLE playlist_songs ADD COLUMN copy_path TEXT",
+            // what the file or the server says for the album, where that is not what is shown (db/edits.rs)
+            "ALTER TABLE songs ADD COLUMN album_tag TEXT",
+            // every scan and sync from now on writes both; an album a person typed stays
+            "UPDATE songs SET album_tag = album, album = aurora_album(album) \
+             WHERE (file_path IS NOT NULL OR source LIKE 'server:%') AND aurora_album(album) <> album \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album') END IS NULL",
         ],
     },
 ];
@@ -424,6 +430,9 @@ fn run_migrations_to(conn: &Connection, target: i64) -> Result<()> {
              (library version {current}, this Aurora reads up to {CURRENT_VERSION})"
         );
     }
+
+    // version 11 asks for the shown name of an album
+    crate::filter::sql::register_functions(conn)?;
 
     // A fresh database (or one created before versioning existed) has every
     // column from INIT_SQL already, so it runs every step and ignores
@@ -1304,6 +1313,7 @@ mod tests {
             for (table, column) in [
                 ("songs", "isrc"), ("songs", "mbid"), ("servers", "look_every"), ("servers", "held_back"),
                 ("servers", "second_url"), ("addons", "at_home"), ("playlist_songs", "copy_path"),
+                ("songs", "album_tag"),
             ] {
                 assert!(column_exists(&conn, table, column), "{table}.{column}");
             }
@@ -1316,6 +1326,57 @@ mod tests {
         assert_eq!(dump(&backup, &old), dump(&old, &old));
         let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
         assert_eq!(copies, ["aurora.db.pre-v11.bak"]);
+    }
+
+    #[test]
+    fn songs_of_a_v10_library_go_under_their_film_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let old = Connection::open(&db_path).unwrap();
+        old.execute_batch(
+            r#"DELETE FROM songs;
+             INSERT INTO songs (id, title, artist, album, file_path, source, external_id, user_edits, created_at, updated_at) VALUES
+               (1, 'a', 'A', 'a (From "Harbor Lights") - Single', '/m/a.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (2, 'b', 'A', 'b [Music from “Harbor Lights”]', NULL, 'server:1', 's2', '{"title":"B"}', 'x', 'x'),
+               (3, 'c', 'A', 'c (From "My Name")', '/m/c.mp3', 'local_scan', NULL, '{"album":"c (From \"Harbor Lights\")"}', 'x', 'x'),
+               (4, 'd', 'A', 'd (From Harbor Lights)', '/m/d.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (5, 'e', 'A', NULL, '/m/e.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (6, 'f', 'A', 'f (From "Harbor Lights")', NULL, 'addon:x', 's6', NULL, 'x', 'x');"#,
+        )
+        .unwrap();
+        drop(old);
+
+        for start in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            let rows: Vec<(Option<String>, Option<String>, String)> = conn
+                .prepare("SELECT album, album_tag, updated_at FROM songs WHERE id < 7 ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let row = |album: &str, tag: Option<&str>| (Some(album.to_string()), tag.map(str::to_string), "x".to_string());
+            assert_eq!(
+                rows,
+                [
+                    row("Harbor Lights", Some(r#"a (From "Harbor Lights") - Single"#)),
+                    row("Harbor Lights", Some("b [Music from “Harbor Lights”]")),
+                    row(r#"c (From "My Name")"#, None),
+                    row("d (From Harbor Lights)", None),
+                    (None, None, "x".to_string()),
+                    row(r#"f (From "Harbor Lights")"#, None),
+                ]
+            );
+            // the next start does not look again
+            if start == 0 {
+                let by_hand = r#"INSERT INTO songs (id, title, artist, album, file_path, source, created_at, updated_at)
+                    VALUES (7, 'g', 'A', 'g (From "Harbor Lights")', '/m/g.mp3', 'local_scan', 'x', 'x')"#;
+                conn.execute_batch(by_hand).unwrap();
+            } else {
+                let album: String = conn.query_row("SELECT album FROM songs WHERE id = 7", [], |r| r.get(0)).unwrap();
+                assert_eq!(album, r#"g (From "Harbor Lights")"#);
+            }
+        }
     }
 
     #[test]
