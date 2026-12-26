@@ -207,7 +207,9 @@ export const useSongStore = create<SongState>((set, get) => ({
       })
     } catch (e: unknown) {
       if (myId !== fetchId) return
-      set({ error: errorMessage(e), loading: false })
+      // the list is still true: only this page is missing
+      set({ loading: false })
+      toast.error(errorMessage(e))
     } finally {
       if (myId === fetchId) askAgain()
     }
@@ -225,7 +227,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       await get().refetchSongs()
       toast.success("Song added")
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to add song")
       throw e  // re-throw so the dialog can show the error
     }
@@ -247,7 +248,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       await get().refetchSongs()
       toast.success("Song deleted")
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       if (!quiet) toast.error(errorMessage(e) ?? "Failed to delete song")
       throw e
     }
@@ -263,7 +263,6 @@ export const useSongStore = create<SongState>((set, get) => ({
         if (filterState.query.trim()) await filterState.executeFilter()
       }
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to update tags")
       throw e
     }
@@ -276,7 +275,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       const filterState = useFilterStore.getState()
       if (filterState.query.trim()) await filterState.executeFilter()
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to remove tag")
       throw e
     }

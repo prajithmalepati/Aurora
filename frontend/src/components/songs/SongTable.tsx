@@ -612,12 +612,16 @@ export function SongTable({
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
   // observed again after each page, so that a view still at the end asks for the next one
+  const askedFor = useRef<Song[] | null>(null)
   useEffect(() => {
     if (!sentinel || !scroller) return
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && useSongStore.getState().hasMore && !useSongStore.getState().loading) {
+        const { hasMore, loading, songs: list } = useSongStore.getState()
+        // once for a list: a page that failed is not asked for again by itself, Load more does that
+        if (entry.isIntersecting && hasMore && !loading && askedFor.current !== list) {
+          askedFor.current = list
           fetchMore()
         }
       },

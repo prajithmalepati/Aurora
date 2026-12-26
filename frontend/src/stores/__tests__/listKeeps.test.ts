@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useSongStore } from "../songStore"
 import { api } from "@/lib/api"
+import { toast } from "@/lib/toast"
 import type { Song } from "@/types"
 
-vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), delete: vi.fn() } }))
 vi.mock("@/stores/tagStore", () => ({ useTagStore: { getState: () => ({ tags: [], fetchTags: vi.fn() }) } }))
 vi.mock("@/stores/filterStore", () => ({ useFilterStore: { getState: () => ({ query: "" }) } }))
 vi.mock("@/stores/playerStore", () => ({ usePlayerStore: { getState: () => ({}) } }))
@@ -52,6 +53,7 @@ describe("songs added while the list loads", () => {
     await waiting[1].answer([3], 4)
     expect(offsets()).toEqual(["0", "2", "0"])
     expect(waiting[2].url.searchParams.get("limit")).toBe("250")
+    await waiting[2].answer([1, 2, 3, 4], 4)
   })
 
   it("are asked for when the load under way fails", async () => {
@@ -59,11 +61,30 @@ describe("songs added while the list loads", () => {
     void store().takeInNewSongs()
     await waiting[0].fail()
     expect(waiting).toHaveLength(2)
+    await waiting[1].answer([1, 2], 4)
   })
 
   it("do not put a song into the list twice", async () => {
     void store().fetchMore()
     await waiting[0].answer([2, 3], 5)
     expect(ids()).toEqual([1, 2, 3])
+  })
+})
+
+describe("a next page that cannot be read", () => {
+  it("leaves the list as it is, says so, and can be asked for again", async () => {
+    void store().fetchMore()
+    await waiting[0].fail()
+    expect(ids()).toEqual([1, 2])
+    expect(store().error).toBeNull()
+    expect(toast.error).toHaveBeenCalledWith("no")
+    void store().fetchMore()
+    expect(offsets()).toEqual(["2", "2"])
+  })
+
+  it("is not what a failed delete looks like either", async () => {
+    vi.mocked(api.delete).mockRejectedValueOnce(new Error("no"))
+    await expect(store().deleteSong(1)).rejects.toThrow()
+    expect(store().error).toBeNull()
   })
 })
