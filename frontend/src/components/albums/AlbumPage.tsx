@@ -86,6 +86,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
         count={`${album.album_artist}, ${album.song_count} ${album.song_count === 1 ? "song" : "songs"}, ${duration(album.total_duration)}`}
         onPlay={playable.length ? () => playAll(playable) : undefined}
         onShuffle={playable.length ? () => playAll(shuffled(playable)) : undefined}
+        pending={!here}
         shelf={{
           albums,
           at,

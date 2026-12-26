@@ -57,7 +57,8 @@ export function ShelfRoom(props: RoomProps) {
       if (scroller.scrollTop > 0) {
         const head = scroller.querySelector(".shelf-head")
         const headings = scroller.querySelector(".song-list .song-head")?.getBoundingClientRect()
-        to = tall + (head?.clientHeight ?? 0)
+        const line = scroller.querySelector<HTMLElement>(".song-tools")
+        to = tall + (head?.clientHeight ?? 0) + (line?.offsetHeight ?? 0)
         whole = to + (headings?.height ?? 0)
         if (headings && headings.top - scroller.getBoundingClientRect().top < to + 1) to = whole
       }

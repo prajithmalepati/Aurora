@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
+import { createPortal } from "react-dom"
 import { bringIn, useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -14,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/lib/utils"
 import { ColumnPicker } from "./ColumnPicker"
 import { AlbumArt } from "./AlbumArt"
-import { ChevronUp, ChevronDown } from "lucide-react"
+import { ArrowUpDown, Check, ChevronUp, ChevronDown, ListChecks } from "lucide-react"
 import { Nothing } from "@/components/ui/Nothing"
 import type { Place } from "@/lib/emptyPlace"
 import {
@@ -45,7 +46,7 @@ interface SongTableProps {
   error?: string | null
   onPlay?: (song: Song, index: number) => void
   animKey?: number
-  /** The page's own controls, on the line with Select and Sort. */
+  /** The page's own controls. With them Sort, Columns and Select stand on a line above the list, not in the page's head. */
   tools?: React.ReactNode
   showSort?: boolean
   columnContext?: ColumnContext
@@ -250,14 +251,14 @@ function SortDropdown({ value, onChange, context }: { value: string; onChange: (
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
-          open
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
-        }`}
+        aria-label={`Sort: ${currentLabel}`}
+        aria-expanded={open}
+        title={`Sort: ${currentLabel}`}
+        className="tool"
+        data-on={open || undefined}
       >
-        {currentLabel}
-        <ChevronDown className="h-3.5 w-3.5" />
+        <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+        <span className="head-word">{currentLabel}</span>
       </button>
 
       {open && (
@@ -532,10 +533,28 @@ export function SongTable({
   // with several ticked, the menu of any of them is the menu of all
   const ticked = selectMode ? songs.findIndex((s) => selectedIds.has(s.id)) : -1
 
-  const toolbar = (
-    (showSort || selectMode) ? (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pb-2 shrink-0">
-      {/* Select mode toggle */}
+  // the place for the tools in the page's head
+  const [head, setHead] = useState<Element | null>(null)
+  useLayoutEffect(() => {
+    // known only once the page stands, and before it is painted
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHead(document.querySelector("[data-scroll-main] [data-head-tools]"))
+  }, [])
+
+  const order = showSort && (
+    <>
+      <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
+      <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
+    </>
+  )
+  const picking = (showSort || selectMode) && (
+    <>
+      {ticked >= 0 && (
+        <div className="flex items-center gap-1 pl-2">
+          <span className="whitespace-nowrap text-[13px] tabular-nums text-[var(--text-2)]" aria-live="polite">{selectedIds.size} selected</span>
+          <MoreButton target={() => menuTarget(songs[ticked], ticked)} label="More for the selection" className="!h-9 !w-9 !opacity-100" />
+        </div>
+      )}
       <button
         onClick={() => {
           if (selectMode) {
@@ -546,30 +565,23 @@ export function SongTable({
             setSelectMode(true)
           }
         }}
-        className={`-ml-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[13px] font-medium transition-colors duration-150 ${
-          selectMode
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)]"
-        }`}
+        title={selectMode ? "Done" : "Select"}
+        className="tool"
+        data-on={selectMode || undefined}
+        data-ticking={selectMode || undefined}
       >
-        {selectMode ? "Done" : "Select"}
+        {selectMode ? <Check className="h-4 w-4" aria-hidden="true" /> : <ListChecks className="h-4 w-4" aria-hidden="true" />}
+        <span className="head-word">{selectMode ? "Done" : "Select"}</span>
       </button>
-      {ticked >= 0 && (
-        <div className="-ml-2 flex items-center gap-1">
-          <span className="text-[13px] tabular-nums text-[var(--text-2)]" aria-live="polite">{selectedIds.size} selected</span>
-          <MoreButton target={() => menuTarget(songs[ticked], ticked)} label="More for the selection" className="!opacity-100" />
-        </div>
-      )}
-      {tools && <div className="mr-auto flex items-center gap-4">{tools}</div>}
-      {showSort && (
-      <div className="ml-auto flex items-center gap-2">
-        <span className="text-[13px] text-[var(--text-3)]">Sort</span>
-        <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
-        <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
-      </div>
-      )}
+    </>
+  )
+  // while songs are ticked the head holds what is about them, and the headings still sort
+  const toolbar = head && !tools ? createPortal(<>{!selectMode && order}{picking}</>, head) : (order || picking || tools) && (
+    <div className="song-line">
+      {tools && <div className="mr-auto flex flex-none items-center gap-4 pl-[11px]">{tools}</div>}
+      {order}
+      {picking}
     </div>
-    ) : null
   )
 
   // ── Only the rows near the view are drawn ──
@@ -646,7 +658,7 @@ export function SongTable({
     const observer = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < e.rootBounds!.top + 1), {
       root,
       // under a head that stays
-      rootMargin: root.querySelector(".shelf-head") ? "-68px 0px 0px" : "0px",
+      rootMargin: `-${parseFloat(getComputedStyle(headEdge!.parentElement!.querySelector("thead th")!).top) || 0}px 0px 0px`,
     })
     observer.observe(headEdge!)
     return () => observer.disconnect()
@@ -715,6 +727,8 @@ export function SongTable({
     return (
       <div ref={listRef}>
         {tools && <div className="flex flex-wrap items-center gap-4 px-4 pb-2">{tools}</div>}
+        {/* typing on, the search field stays where it is */}
+        {!error && nothing.kind === "search" && head && !tools && createPortal(<div className="invisible contents">{order}{picking}</div>, head)}
         {error ? (
           <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={onRetry ?? (() => void useSongStore.getState().refetchSongs())} />
         ) : (

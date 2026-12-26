@@ -1607,7 +1607,7 @@ async function nothingFound({ page }) {
     await sleep(900)
     return page.evaluate(() => {
       const main = document.querySelector("[data-scroll-main]")
-      const buttons = [...main.querySelectorAll("button")].map((b) => b.textContent.trim())
+      const buttons = [...main.querySelectorAll("button")].filter((b) => !b.disabled).map((b) => b.getAttribute("aria-label") ?? b.textContent.trim())
       return {
         focused: document.activeElement.type === "search" ? document.activeElement.value : null,
         head: main.querySelectorAll("thead").length,
@@ -1622,7 +1622,7 @@ async function nothingFound({ page }) {
   const none = await state()
   check("nothing found: the field keeps focus and text", none.focused === "Toneqqqq", `${none.focused}`)
   check("nothing found: it says so", none.text.includes("Nothing matches “Toneqqqq”."))
-  check("nothing found: no table head and no Play", none.head === 0 && !none.play, JSON.stringify([none.head, none.play]))
+  check("nothing found: no table head and no Play to press", none.head === 0 && !none.play, JSON.stringify([none.head, none.play]))
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("Backspace")
     await sleep(400)

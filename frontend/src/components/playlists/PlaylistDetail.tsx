@@ -358,7 +358,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       <ViewHeader
         lead={
           <div
-            className="relative h-[96px] w-[96px] flex-shrink-0 overflow-hidden rounded-[16px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-3xl"
+            className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-2xl"
             style={{ background: heroImage || showArtGrid ? undefined : heroTileColor }}
           >
             <CoverImage
@@ -575,7 +575,7 @@ function FadeChip({ playlist, onPress }: { playlist: PlaylistDetailType; onPress
   const curve = useSettingsStore((s) => s.crossfadeCurve)
   const words = fadeWords(playlist, { enabled, duration, curve })
   return (
-    <button type="button" className="btn-quiet btn-sm" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
+    <button type="button" className="btn-quiet btn-sm head-spare" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
       {words}
     </button>
   )
