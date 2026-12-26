@@ -303,7 +303,7 @@ async fn read_body_capped(
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
-        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e))
+        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e.without_url()))
     })? {
         if (body.len() as u64) + (chunk.len() as u64) > max_bytes {
             return Err((
@@ -317,6 +317,7 @@ async fn read_body_capped(
 }
 
 /// Fetch a URL with manual redirect following + SSRF validation on every hop.
+/// An address may hold a key: no error, here or later, names it.
 async fn safe_get(
     clients: &Clients,
     owner: Option<&LoopbackOrigin>,
@@ -355,7 +356,7 @@ async fn safe_get_ranged(
         current_params = None;
 
         let resp = req.send().await.map_err(|e| {
-            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e))
+            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e.without_url()))
         })?;
 
         let status = resp.status();
@@ -701,7 +702,7 @@ pub async fn add_addon(
 
     let manifest: Value = match resp.json().await {
         Ok(m) => m,
-        Err(e) => return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid manifest JSON: {}", e)}))).into_response(),
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid manifest JSON: {}", e.without_url())}))).into_response(),
     };
 
     if let Err((s, m)) = validate_manifest(&manifest) {
@@ -1127,7 +1128,7 @@ pub async fn song_remote_stream(
                 Ok(Some(chunk)) => yield Ok::<_, std::io::Error>(chunk),
                 Ok(None) => break,
                 Err(e) => {
-                    yield Err(std::io::Error::other(e.to_string()));
+                    yield Err(std::io::Error::other(e.without_url().to_string()));
                     break;
                 }
             }

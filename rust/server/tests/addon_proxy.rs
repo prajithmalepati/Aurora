@@ -90,3 +90,32 @@ async fn a_broken_answer_counts_as_a_failure_and_a_whole_one_clears_it() {
     assert_eq!(get(&app, "/api/addons/x/search?q=a").await.status, StatusCode::OK);
     assert_eq!(fail_count(&app).await, 0);
 }
+
+#[tokio::test]
+async fn an_error_never_holds_the_address_that_was_asked() {
+    let (app, state, _dir) = app_with(None);
+    // nobody is at home there any more
+    let gone = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/key-SECRET-9", listener.local_addr().unwrap())
+    };
+    register(&state, &gone, json!({})).await;
+    let failed = get(&app, "/api/addons/x/search?q=boats").await;
+    assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
+    assert!(!failed.text().contains("SECRET"), "{}", failed.text());
+    let failed = post(&app, "/api/addons", json!({"base_url": format!("{gone}/other")})).await;
+    assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
+    assert!(!failed.text().contains("SECRET"), "{}", failed.text());
+
+    // the line breaks in the middle of an answer
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/key-SECRET-9", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut line, _) = listener.accept().await.unwrap();
+        let _ = line.read(&mut [0u8; 4096]).await;
+        line.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\n{").await.unwrap();
+    });
+    let failed = post(&app, "/api/addons", json!({"base_url": base})).await;
+    assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
+    assert!(!failed.text().contains("SECRET"), "{}", failed.text());
+}
