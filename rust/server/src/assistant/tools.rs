@@ -301,17 +301,12 @@ struct MakePlaylist {
 
 /// Add each song, in order; how many were not already there.
 fn add(conn: &Connection, playlist: i64, ids: &[i64]) -> Result<usize, String> {
-    let mut added = 0;
-    for &id in ids {
-        match queries::add_song_to_playlist(conn, playlist, id) {
-            Ok(_) => added += 1,
-            Err(PlaylistError::DuplicateSong) => {}
-            Err(PlaylistError::NotFound) => return Err("There is no such playlist".into()),
-            Err(PlaylistError::IsSmart) => return Err("A smart playlist fills itself".into()),
-            Err(e) => return Err(broken(e)),
-        }
+    match queries::add_songs_to_playlist(conn, playlist, ids) {
+        Ok(done) => Ok(done.added),
+        Err(PlaylistError::NotFound) => Err("There is no such playlist".into()),
+        Err(PlaylistError::IsSmart) => Err("A smart playlist fills itself".into()),
+        Err(e) => Err(broken(e)),
     }
-    Ok(added)
 }
 
 fn playlist_name(name: &str) -> Result<&str, String> {
@@ -334,11 +329,10 @@ async fn make_playlist(state: &AppState, door: &Visit<'_>, args: MakePlaylist) -
     let name = playlist_name(&args.name)?;
     let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
-    let id = queries::create_playlist(&conn, name, None, None).map_err(not_made)?;
-    let added = add(&conn, id, &args.song_ids)?;
+    let (id, done) = queries::create_playlist_with(&conn, name, &args.song_ids).map_err(not_made)?;
     drop(conn);
     door.tell(json!({"do": "made", "playlist": id, "name": name}));
-    Ok(json!({"playlist_id": id, "added": added}))
+    Ok(json!({"playlist_id": id, "added": done.added}))
 }
 
 #[derive(Deserialize)]

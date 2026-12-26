@@ -95,15 +95,20 @@ async function each<T>(list: T[], send: (item: T) => Promise<unknown>): Promise<
   return failed
 }
 
+/** What became of songs that were to go into a playlist. */
+type AddedSongs = { added: number; already_there: number[]; not_found: number[] }
+
 export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name: string }): Promise<void> {
   const list = await t.music.load()
   let added = 0
   let reason = ""
-  // one after another: they stand in the playlist in this order
-  for (const song of list) {
+  if (list.length) {
     try {
-      await api.post(`/playlists/${playlist.id}/songs`, { song_id: song.id })
-      added++
+      const { data } = await api.post<ApiResponse<AddedSongs>>(`/playlists/${playlist.id}/songs/batch`, {
+        song_ids: list.map((song) => song.id),
+      })
+      added = data.added
+      reason = data.not_found.length ? "Song not found" : "Song already in playlist"
     } catch (e) {
       reason = errorMessage(e) ?? ""
     }

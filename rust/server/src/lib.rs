@@ -258,6 +258,12 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::post(routes::add_song_to_playlist),
         )
         .route(
+            "/api/playlists/{playlist_id}/songs/batch",
+            axum::routing::post(routes::add_songs_to_playlist)
+                // the ids of a whole library
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
             "/api/playlists/{playlist_id}/songs/reorder",
             axum::routing::put(routes::reorder_playlist_songs),
         )

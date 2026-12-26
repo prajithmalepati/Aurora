@@ -306,6 +306,20 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
 }
 
 #[tokio::test]
+async fn a_playlist_that_fails_halfway_leaves_nothing() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    let full = "CREATE TRIGGER no_room BEFORE INSERT ON playlist_songs WHEN NEW.song_id = 2 BEGIN SELECT RAISE(ABORT, 'full'); END";
+    app.state.conn.lock().await.execute_batch(full).unwrap();
+    let failed = app.tool("make_playlist", json!({"name": "Night", "song_ids": [1, 2]})).await;
+    assert!(failed["error"].is_string(), "{failed}");
+    assert_eq!(app.tool("list_playlists", json!({})).await["data"]["total"], 0);
+    // and the name is free
+    let made = app.tool("make_playlist", json!({"name": "Night", "song_ids": [1]})).await;
+    assert_eq!(made["data"]["added"], 1);
+}
+
+#[tokio::test]
 async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
     let app = app();
     let (_, mut window) = app.window().await;

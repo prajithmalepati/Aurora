@@ -308,6 +308,28 @@ pub async fn add_song_to_playlist(
     }
 }
 
+#[derive(Deserialize)]
+pub struct AddSongs {
+    pub song_ids: Vec<i64>,
+}
+
+/// POST /api/playlists/{id}/songs/batch — add many songs in one go; answers with what became of them.
+pub async fn add_songs_to_playlist(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(body): Json<AddSongs>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::queries::add_songs_to_playlist(&conn, playlist_id, &body.song_ids) {
+        Ok(done) => envelope::ok(serde_json::json!(done), "ok").into_response(),
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
+        }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
 /// DELETE /api/playlists/{id}/songs/{song_id} — remove a song from a playlist.
 pub async fn remove_song_from_playlist(
     State(state): State<Arc<AppState>>,
