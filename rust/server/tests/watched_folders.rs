@@ -199,6 +199,37 @@ async fn songs_flagged_as_missing_are_not_counted() {
     assert_eq!(folder(&app, id).await["song_count"], 1);
 }
 
+async fn status(app: &axum::Router, method: &str, uri: &str, body: Value) -> StatusCode {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_folder_that_could_not_be_removed_added_or_taken_back_is_not_said_to_be() {
+    let (app, state) = app();
+    let root = library(&["Rock/a.wav", "Pop/b.wav"]);
+    let id = watch(&app, &root.path().join("Rock")).await;
+    let sql = async |sql: &str| state.conn.lock().await.execute_batch(sql).unwrap();
+    let folders = "SELECT is_active, folder_playlists FROM watched_folders";
+    let failed = StatusCode::INTERNAL_SERVER_ERROR;
+
+    sql("CREATE TRIGGER no_delete BEFORE DELETE ON watched_folders BEGIN SELECT RAISE(ABORT, 'no'); END;").await;
+    assert_eq!(status(&app, "DELETE", &format!("/api/watch/{id}"), Value::Null).await, failed);
+
+    sql("UPDATE watched_folders SET is_active = 0;
+         CREATE TRIGGER no_update BEFORE UPDATE ON watched_folders BEGIN SELECT RAISE(ABORT, 'no'); END;").await;
+    let add = |name: &str| json!({ "path": root.path().join(name).to_str().unwrap(), "folder_playlists": true });
+    assert_eq!(status(&app, "POST", "/api/watch", add("Rock")).await, failed);
+    // the setting fails after the folder went in: neither stays
+    assert_eq!(status(&app, "POST", "/api/watch", add("Pop")).await, failed);
+    assert_eq!(rows_of(&state, folders).await, ["[Integer(0), Integer(0)]"]);
+}
+
 // ── PUT /api/watch/{id}: the folder is now somewhere else ──
 
 async fn ask(app: &axum::Router, id: i64, path: &Path) -> (StatusCode, Value) {
