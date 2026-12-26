@@ -8,7 +8,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { ColourSwatches } from "@/components/playlists/ColourSwatches"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { toast } from "@/lib/toast"
 
@@ -22,17 +21,15 @@ export function resolveEditQuery(supplied: string, stored: string): string {
   return supplied.trim() ? supplied : stored
 }
 
-/** Build the PATCH payload for updating an existing smart playlist. */
+/** Build the PATCH payload for updating an existing smart playlist. A color from before is not in it, and stays. */
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function buildUpdatePatch(fields: {
   name: string
-  color: string
   emoji: string
   query: string
-}): { name: string; color: string | null; emoji: string | null; query: string } {
+}): { name: string; emoji: string | null; query: string } {
   return {
     name: fields.name.trim(),
-    color: fields.color.trim() || null,
     emoji: fields.emoji.trim() || null,
     query: fields.query,
   }
@@ -58,7 +55,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
   const effectiveQuery = isEditing ? resolveEditQuery(query, editingSmartPlaylist.query) : query
 
   const [name, setName] = useState("")
-  const [color, setColor] = useState("")
   const [emoji, setEmoji] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -69,7 +65,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
     setFilledFor({ open, editing: editingSmartPlaylist })
     if (open) {
       setName(editingSmartPlaylist?.name ?? "")
-      setColor(editingSmartPlaylist?.color ?? "")
       setEmoji(editingSmartPlaylist?.emoji ?? "")
       setError(null)
     }
@@ -87,13 +82,12 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
     setSubmitting(true)
     try {
       if (isEditing) {
-        await updateSmartPlaylist(editingSmartPlaylist.id, buildUpdatePatch({ name, color, emoji, query: effectiveQuery }))
+        await updateSmartPlaylist(editingSmartPlaylist.id, buildUpdatePatch({ name, emoji, query: effectiveQuery }))
         toast.success("Smart playlist updated")
         onOpenChange(false)
       } else {
         const created = await createSmartPlaylist({
           name: name.trim(),
-          color: color.trim() || undefined,
           emoji: emoji.trim() || undefined,
           query,
         })
@@ -114,7 +108,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
     onOpenChange(nextOpen)
     if (!nextOpen) {
       setName("")
-      setColor("")
       setEmoji("")
       setError(null)
     }
@@ -142,12 +135,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
             </div>
 
             {isEditing && (
-              <>
-              <div className="space-y-1">
-                <span className="dlg-label">Color</span>
-                <ColourSwatches value={color} onChange={setColor} />
-              </div>
-
               <div className="space-y-2">
                 <label className="dlg-label">Emoji</label>
                 <Input
@@ -157,7 +144,6 @@ export function SaveSmartPlaylistDialog({ open, onOpenChange, query, onCreated, 
                   onChange={(e) => setEmoji(e.target.value)}
                 />
               </div>
-              </>
             )}
 
             {/* Read-only query display */}
