@@ -60,29 +60,6 @@ pub(crate) fn said(column: &str) -> String {
     )
 }
 
-/// A better copy takes the place of a song: what was typed goes with it.
-pub(crate) fn carry_over(conn: &Connection, old_id: i64, new_id: i64) -> rusqlite::Result<()> {
-    let columns: Vec<&str> = FIELDS.into_iter().chain(ARTIST_LISTS).collect();
-    let sets: Vec<String> = columns
-        .iter()
-        .map(|c| {
-            let field = field_of(c).unwrap_or(c);
-            format!(
-                "{c} = CASE WHEN json_type(o.user_edits, '$.{field}') IS NULL THEN songs.{c} ELSE o.{c} END"
-            )
-        })
-        .collect();
-    let new_words: String = FIELDS.iter().map(|f| format!(", '$.{f}', songs.{f}")).collect();
-    let sql = format!(
-        "UPDATE songs SET {}, user_edits = json_replace(o.user_edits{new_words}) \
-         FROM (SELECT * FROM songs WHERE id = ?1) AS o \
-         WHERE songs.id = ?2 AND o.user_edits IS NOT NULL",
-        sets.join(", ")
-    );
-    conn.execute(&sql, [old_id, new_id])?;
-    Ok(())
-}
-
 /// What was typed for a song goes to another row of the same song, where nothing was typed in that field.
 pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result<(), EditError> {
     let old = Row::read(conn, old_id)?;

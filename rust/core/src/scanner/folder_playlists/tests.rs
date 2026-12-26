@@ -332,6 +332,25 @@ fn a_better_copy_new_to_a_folder_joins_that_folders_playlist() {
     assert_eq!(sorted_members(&lib), ["Anime: x", "FLAC: other, x"]);
 }
 
+#[test]
+fn a_song_taken_out_of_its_folders_playlist_stays_out_when_a_better_copy_comes() {
+    if !crate::scanner::tests::ffmpeg_available() {
+        return;
+    }
+    let lib = Library::new(&[]);
+    tagged(&lib, "A/x.mp3", "x");
+    tagged(&lib, "A/y.mp3", "y");
+    lib.scan_as(None, true);
+    lib.remove_from_playlists("x");
+
+    tagged(&lib, "A/x.flac", "x");
+    tagged(&lib, "A/y.flac", "y");
+    lib.rescan();
+
+    assert_eq!(lib.playlists(), ["A: y"]);
+    assert_eq!(lib.count("SELECT COUNT(*) FROM songs WHERE file_format = 'flac'"), 2);
+}
+
 /// A file whose only twin in the library is a server's song stands for no song
 /// here, so it puts nothing into its folder's playlist.
 #[test]

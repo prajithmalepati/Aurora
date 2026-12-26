@@ -31,7 +31,7 @@ pub fn count_song_folders(folder_path: &str) -> Result<usize> {
 struct Found {
     id: i64,
     path: String,
-    /// The scan added the song to the library.
+    /// The scan brought the song to this folder.
     new: bool,
 }
 
@@ -55,12 +55,6 @@ impl ScanFolders {
 
     pub(crate) fn add(&mut self, file_path: &str, song_id: i64, new: bool) {
         self.found.entry(folder_of(file_path)).or_default().push(Found { id: song_id, path: file_path.to_string(), new });
-    }
-
-    /// The song `old` now goes by `new`.
-    pub(crate) fn rename(&mut self, old: i64, new: i64) {
-        let songs = self.found.values_mut().flatten();
-        songs.filter(|s| s.id == old).for_each(|s| s.id = new);
     }
 
     /// Append new songs to the playlists of their folders, and make the missing

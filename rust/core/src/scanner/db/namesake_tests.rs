@@ -386,3 +386,116 @@ fn two_copies_do_not_fight_over_the_row_of_a_file_that_is_gone() {
         assert_eq!(row(), first);
     }
 }
+
+/// Every row of a query, as text.
+fn rows_of(conn: &Connection, sql: &str) -> Vec<String> {
+    use rusqlite::types::Value;
+    let mut stmt = conn.prepare(sql).unwrap();
+    let columns = stmt.column_count();
+    stmt.query_map([], |r| {
+        let row = (0..columns).map(|i| r.get::<_, Value>(i)).collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(format!("{row:?}"))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+#[test]
+fn a_better_copy_leaves_all_that_a_person_did_with_the_song() {
+    let mut lib = Library::new();
+    let track = Tags { track: Some(3), ..SONG };
+    lib.add("s.mp3", track);
+    let id = lib.id_of("s.mp3");
+    lib.tag("s.mp3", "calm");
+    let typed = serde_json::json!({ "title": "My Title", "genre": "Mine", "track_number": 9 });
+    crate::db::edits::edit(&lib.conn, &[id], typed.as_object().unwrap()).unwrap();
+    lib.conn
+        .execute_batch(&format!(
+            "UPDATE songs SET created_at = 'long ago' WHERE id = {id};
+             INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'Liked', 'x', 'x'), (2, 'P', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms, copy_path) VALUES
+               (1, {id}, 4, 'then', 0, 0, NULL), (2, {id}, 7, 'later', 1500, 90000, '/other/s.mp3');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, refused, added_at) VALUES
+               (2, 8, 'a', 'Artist', '911 {id} 921', 'x'), (2, 9, 'b', 'Artist', NULL, 'x');
+             INSERT INTO aurora_ext (song_id, play_count, last_played_at) VALUES ({id}, 4, 'y');
+             INSERT INTO play_events (id, song_id, started_at, listened_ms) VALUES (1, {id}, 1000, 60000), (2, {id}, 2000, 60000);
+             INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
+               VALUES (1, 'listenbrainz', 'My Title', 'Artist', 'pending');
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES ({id}, 'lrc', 'la', 5);
+             INSERT INTO kept_lists (id, playlist_id, added_at) VALUES (1, 2, 'x');
+             INSERT INTO kept_songs (list_id, song_id) VALUES (1, {id});"
+        ))
+        .unwrap();
+    let all = [
+        ("id, when it came, typed words", "SELECT id, created_at, title, genre, track_number, user_edits FROM songs"),
+        ("tags", "SELECT * FROM song_tags"),
+        ("likes, places in playlists, cuts, copy_path", "SELECT * FROM playlist_songs ORDER BY id"),
+        ("waiting and refused rows", "SELECT * FROM playlist_missing ORDER BY id"),
+        ("play count", "SELECT * FROM aurora_ext"),
+        ("plays", "SELECT * FROM play_events ORDER BY id"),
+        ("scrobbles", "SELECT * FROM scrobble_queue"),
+        ("lyrics", "SELECT * FROM lyrics_cache"),
+        ("kept songs", "SELECT * FROM kept_songs"),
+    ];
+    let before = all.map(|(_, sql)| rows_of(&lib.conn, sql));
+    assert!(before.iter().all(|rows| !rows.is_empty()));
+
+    lib.add("s.flac", track);
+
+    assert_eq!(lib.summary(), (1, 1, 0, 0));
+    assert_eq!(lib.files(), ["s.flac"]);
+    assert_eq!(rows_of(&lib.conn, "SELECT file_format FROM songs"), [r#"[Text("flac")]"#]);
+    for ((what, sql), before) in all.iter().zip(before) {
+        assert_eq!(rows_of(&lib.conn, sql), before, "{what}");
+    }
+    assert_eq!(lib.result.replaced_songs[0]["id"], id);
+}
+
+#[test]
+fn a_better_copy_without_a_cover_leaves_the_old_one_and_its_colors() {
+    let mut lib = Library::new();
+    lib.add("s.mp3", SONG);
+    lib.conn
+        .execute_batch(
+            "UPDATE songs SET album_art_path = 'a.jpg', dominant_color = 'c1', dominant_color_2 = 'c2',
+             bleed_thumb = x'01', bleed_region_x = 1, bleed_region_y = 2, bleed_region_w = 3, bleed_region_h = 4",
+        )
+        .unwrap();
+    let cover = "SELECT album_art_path, dominant_color, dominant_color_2, bleed_thumb, \
+                 bleed_region_x, bleed_region_y, bleed_region_w, bleed_region_h FROM songs";
+    let before = rows_of(&lib.conn, cover);
+    lib.add("s.flac", SONG);
+    assert_eq!(lib.files(), ["s.flac"]);
+    assert_eq!(rows_of(&lib.conn, cover), before);
+}
+
+#[test]
+fn a_song_that_was_streamed_plays_from_its_file_once_there_is_one() {
+    let mut lib = Library::new();
+    lib.conn
+        .execute_batch(
+            "INSERT INTO songs (id, title, artist, album, duration, source, external_id, stream_url, artwork_url, created_at, updated_at)
+             VALUES (5, 'Allegro', 'Artist', 'A', 200, 'addon:x', 'e', 'http://s', 'http://a', 'x', 'x')",
+        )
+        .unwrap();
+    lib.add("s.flac", SONG);
+    assert_eq!(lib.id_of("s.flac"), 5);
+    let from = "SELECT source, external_id, stream_url, stream_url_expires_at, artwork_url FROM songs";
+    assert_eq!(rows_of(&lib.conn, from), [r#"[Text("local_scan"), Null, Null, Null, Null]"#]);
+}
+
+#[test]
+fn a_better_copy_that_cannot_be_written_changes_nothing() {
+    let mut lib = Library::new();
+    lib.add("s.mp3", SONG);
+    lib.conn
+        .execute_batch(
+            "CREATE TRIGGER no BEFORE UPDATE OF source ON songs BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+    let before = rows_of(&lib.conn, "SELECT * FROM songs");
+    lib.add("s.flac", SONG);
+    assert_eq!(rows_of(&lib.conn, "SELECT * FROM songs"), before);
+    assert_eq!((lib.result.replaced, lib.result.errors.len()), (0, 1));
+}
