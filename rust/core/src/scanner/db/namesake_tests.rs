@@ -90,7 +90,7 @@ impl Library {
             "" => prefix,
             below => format!("{prefix}{below}{}", std::path::MAIN_SEPARATOR),
         };
-        import_one(&self.conn, &metadata, "now", &scanned, &mut self.result, &mut Vec::new()).unwrap();
+        import_one(&self.conn, &metadata, None, "now", &scanned, &mut self.result, &mut Vec::new()).unwrap();
     }
 
     fn remove(&self, name: &str) {
@@ -498,4 +498,64 @@ fn a_better_copy_that_cannot_be_written_changes_nothing() {
     lib.add("s.flac", SONG);
     assert_eq!(rows_of(&lib.conn, "SELECT * FROM songs"), before);
     assert_eq!((lib.result.replaced, lib.result.errors.len()), (0, 1));
+}
+
+/// A song as `write_wav` makes it, in the format of the name, with a cover of one color.
+fn with_cover(path: &Path, rgb: [u8; 3]) -> Vec<u8> {
+    use lofty::config::WriteOptions;
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::picture::{MimeType, Picture, PictureType};
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1"])
+        .args(["-metadata", "title=Allegro", "-metadata", "artist=Artist", "-metadata", "album=A"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(100, 100, image::Rgb(rgb)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let mut file = lofty::read_from_path(path).unwrap();
+    let cover = Picture::unchecked(png.clone()).pic_type(PictureType::CoverFront).mime_type(MimeType::Png).build();
+    file.primary_tag_mut().unwrap().push_picture(cover);
+    file.save_to_path(path, WriteOptions::default()).unwrap();
+    png
+}
+
+#[test]
+fn a_cover_is_on_disk_and_out_of_memory_before_its_song_is_written() {
+    if !crate::scanner::tests::ffmpeg_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.flac");
+    let png = with_cover(&path, [200, 30, 30]);
+
+    let read = read_file(&mut ReadGuard::begin(scanning_dir()), &path);
+
+    let Read::Song(metadata, cover) = read else { panic!("not read") };
+    assert!(metadata.album_art_bytes.is_none());
+    assert!(metadata.dominant_color.is_some());
+    assert_eq!(std::fs::read(paths::ALBUM_ART_DIR.join(cover.unwrap())).unwrap(), png);
+}
+
+#[test]
+fn of_a_song_in_two_formats_the_cover_of_the_better_one_is_shown() {
+    if !crate::scanner::tests::ffmpeg_available() {
+        return;
+    }
+    let conn = open_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    with_cover(&dir.path().join("s.mp3"), [30, 30, 200]);
+    let png = with_cover(&dir.path().join("s.flac"), [30, 200, 30]);
+
+    import_scanned_songs(&conn, dir.path().to_str().unwrap(), None, None, None).unwrap();
+
+    let (songs, format, cover): (i64, String, String) = conn
+        .query_row("SELECT COUNT(*), file_format, album_art_path FROM songs", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!((songs, format.as_str()), (1, "flac"));
+    assert_eq!(std::fs::read(paths::ALBUM_ART_DIR.join(cover)).unwrap(), png);
 }

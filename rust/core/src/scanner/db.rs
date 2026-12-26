@@ -192,7 +192,9 @@ fn replace_song(
 /// What became of one file of a scan before its turn to be written.
 enum Read {
     Unchanged,
-    Song(Box<ScannedMetadata>),
+    /// With the name of its cover among the album art. The picture itself is on
+    /// disk by then, not in memory.
+    Song(Box<ScannedMetadata>, Option<String>),
     Failed(&'static str),
 }
 
@@ -213,7 +215,10 @@ fn read_file(guard: &mut ReadGuard, file_path: &Path) -> Read {
         std::panic::catch_unwind(|| extract_metadata(&file_path.to_string_lossy())).ok().flatten()
     });
     match read {
-        Some(Some(m)) => Read::Song(Box::new(m)),
+        Some(Some(mut m)) => {
+            let cover = save_art(m.album_art_bytes.take().as_deref());
+            Read::Song(Box::new(m), cover)
+        }
         Some(None) => Read::Failed("Could not read metadata"),
         None => Read::Failed("Skipped: Aurora closed unexpectedly twice while reading this file. It will be tried again once the file changes."),
     }
@@ -406,8 +411,8 @@ pub fn import_scanned_songs_opts(
                         },
                         read => read,
                     };
-                    let metadata = match read {
-                        Read::Song(m) => m,
+                    let (metadata, cover) = match read {
+                        Read::Song(m, cover) => (m, cover),
                         Read::Failed(error) => {
                             result.errors.push(ScanError {
                                 file: file_path.to_string_lossy().to_string(),
@@ -420,6 +425,7 @@ pub fn import_scanned_songs_opts(
                     let new_here = import_one(
                         conn,
                         &metadata,
+                        cover.as_deref(),
                         &now,
                         &scan_prefix,
                         &mut result,
@@ -731,10 +737,12 @@ fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &
 /// Apply one scanned file to the database: dedup, replace, move or insert.
 /// Runs inside the caller's batch transaction. Returns whether the song is new
 /// to the file's folder: just added, or there by a better copy from now on.
+/// `art_path` is the name of the file's cover, saved already.
 #[allow(clippy::collapsible_if)]
 fn import_one(
     conn: &Connection,
     metadata: &ScannedMetadata,
+    art_path: Option<&str>,
     now: &str,
     scan_prefix: &str,
     result: &mut ScanResult,
@@ -755,12 +763,11 @@ fn import_one(
 
     if let Some(existing_id) = exact {
         // F6: the file changed → update in place + count as imported
-        let art_path = save_art(metadata.album_art_bytes.as_deref());
         if art_path.is_some() {
             result.art_extracted += 1;
         }
 
-        update_song_in_place(conn, existing_id, metadata, art_path.as_deref(), now)?;
+        update_song_in_place(conn, existing_id, metadata, art_path, now)?;
 
         // F6: count as imported, push full song JSON with existing id
         result.imported += 1;
@@ -776,11 +783,10 @@ fn import_one(
     // Moved file: the old location is definitely gone, so keep the row
     // (tags, playlists, history) and point it at the new file.
     if let Some(row) = moved_from(&rows, metadata, scan_prefix) {
-        let art_path = save_art(metadata.album_art_bytes.as_deref());
         if art_path.is_some() {
             result.art_extracted += 1;
         }
-        update_song_in_place(conn, row.id, metadata, art_path.as_deref(), now)?;
+        update_song_in_place(conn, row.id, metadata, art_path, now)?;
         result.imported += 1;
         result.moved += 1;
         result.songs.push(song_json_from_metadata(metadata, row.id));
@@ -792,12 +798,11 @@ fn import_one(
         let incoming_tier = format_tier(incoming_fmt);
         if incoming_tier > row.tier() {
             // Incoming is HIGHER quality → the same song from the better file
-            let art_path = save_art(metadata.album_art_bytes.as_deref());
             if art_path.is_some() {
                 result.art_extracted += 1;
             }
 
-            match replace_song(conn, row.id, metadata, art_path.as_deref(), now) {
+            match replace_song(conn, row.id, metadata, art_path, now) {
                 Ok(()) => {
                     result.replaced += 1;
                     result.replaced_songs.push(song_json_from_metadata(metadata, row.id));
@@ -825,7 +830,6 @@ fn import_one(
     }
 
     // No match → fresh import
-    let art_path = save_art(metadata.album_art_bytes.as_deref());
     if art_path.is_some() {
         result.art_extracted += 1;
     }
@@ -910,9 +914,10 @@ pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let art_path = art_dir.join(&filename);
 
     // a write that was cut short left a file of another length
-    let whole = std::fs::metadata(&art_path).is_ok_and(|m| m.len() == art_bytes.len() as u64);
-    if !whole {
-        write_beside(&art_path, art_bytes).ok()?;
+    let whole = || std::fs::metadata(&art_path).is_ok_and(|m| m.len() == art_bytes.len() as u64);
+    // songs of one album are read at the same time: another may just have saved it
+    if !whole() && write_beside(&art_path, art_bytes).is_err() && !whole() {
+        return None;
     }
 
     Some(filename)
@@ -1221,6 +1226,17 @@ mod tests {
         let of_it = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
         let left = of_it.filter(|e| e.file_name().to_string_lossy().starts_with(stem)).count();
         assert_eq!(left, 1, "nothing is left beside it");
+    }
+
+    #[test]
+    fn songs_read_at_the_same_time_all_get_the_cover_they_share() {
+        let art = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[9u8; 300_000]].concat();
+        let names: Vec<_> = std::thread::scope(|scope| {
+            let saving: Vec<_> = (0..8).map(|_| scope.spawn(|| save_art(Some(&art)))).collect();
+            saving.into_iter().map(|s| s.join().unwrap()).collect()
+        });
+        assert!(names[0].is_some() && names.iter().all(|n| *n == names[0]), "{names:?}");
+        assert_eq!(std::fs::read(paths::ALBUM_ART_DIR.join(names[0].as_deref().unwrap())).unwrap(), art);
     }
 
     #[test]
