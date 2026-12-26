@@ -1563,6 +1563,21 @@ async function wordsInTime({ page, lib }) {
     await words.getByRole("button", { name: "Music", exact: true }).first().waitFor()
     check("words on the song page: the same note signs", (await words.getByRole("button", { name: "Music", exact: true }).count()) === 2)
     await pressBar(page, "Close")
+
+    // a song without any
+    await lookup(false)
+    await playQueue(page, [lib.get("tone.mp3")])
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await panel.getByRole("button", { name: "Find lyrics online" }).waitFor()
+    await sleep(400)
+    const middles = await panel.locator(".lyrics-none").evaluate((el) =>
+      [...el.querySelectorAll("svg, p, button")].map((e) => {
+        const box = e.getBoundingClientRect()
+        return Math.round(box.x + box.width / 2)
+      }))
+    check("no words in the panel: all of it is centered", middles.length === 5 && Math.max(...middles) - Math.min(...middles) <= 1, middles.join())
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
   } finally {
     for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)
@@ -1866,7 +1881,7 @@ async function sideBarMark({ page }) {
   }
 }
 
-/** Typing until nothing is found, and back, keeps the field's focus and every letter. */
+/** Typing until nothing is found, and back, keeps the field's focus, its place and every letter. */
 async function nothingFound({ page }) {
   const main = page.locator("[data-scroll-main]")
   await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
@@ -1886,9 +1901,21 @@ async function nothingFound({ page }) {
       }
     })
   }
+  // where the field stands in every frame; on a page that can show covers it has to stay under them
+  const covers = await page.locator(".shelf-room").count()
+  await page.evaluate(() => {
+    const seen = (window.__fieldTops = new Set())
+    const look = () => {
+      if (window.__fieldTops !== seen) return
+      seen.add(Math.round(document.querySelector(".view-search").getBoundingClientRect().top))
+      requestAnimationFrame(look)
+    }
+    look()
+  })
   await page.keyboard.type("Tone", { delay: 80 })
   await page.keyboard.type("qqqq", { delay: 400 })
   const none = await state()
+  if (covers) check("nothing found: the covers stay", (await page.locator(".shelf-room").count()) === 1)
   check("nothing found: the field keeps focus and text", none.focused === "Toneqqqq", `${none.focused}`)
   check("nothing found: it says so", none.text.includes("Nothing matches “Toneqqqq”."))
   check("nothing found: no table head and no Play to press", none.head === 0 && !none.play, JSON.stringify([none.head, none.play]))
@@ -1899,7 +1926,17 @@ async function nothingFound({ page }) {
   const back = await state()
   check("nothing found: back again with focus and text", back.focused === "Tone", `${back.focused}`)
   check("nothing found: and the songs are there", back.rows > 0 && back.play, JSON.stringify([back.rows, back.play]))
+  // emptied at once from nothing found
+  await page.keyboard.type("qqqq", { delay: 80 })
+  await state()
   await page.getByPlaceholder(/^Search titles/).fill("")
+  await state()
+  const tops = await page.evaluate(() => {
+    const seen = [...window.__fieldTops]
+    delete window.__fieldTops
+    return seen
+  })
+  if (covers) check("nothing found: the field never moves", tops.length === 1, tops.join(" → "))
 }
 
 /** A busy machine can say "ready to play" and never "ready to play to the end": the next song has to start all the same. */
@@ -2056,6 +2093,9 @@ async function historyLive({ page, lib }) {
   await sleep(500)
   const first = await rows.first().textContent()
   check("history: it stands on top, with how much was heard", /0:0[3-7] of 5:00/.test(first), first)
+  const times = await rows.locator(".w-\\[72px\\]").evaluateAll((els) => els.map((el) => ({ text: el.textContent, fits: el.scrollWidth <= el.clientWidth, high: el.offsetHeight })))
+  check("history: the times are written as the language does, each on one line",
+    times.length > 3 && times.every((t) => /^\d{1,2}:\d\d [AP]M$/.test(t.text) && t.fits && t.high < 24), JSON.stringify(times.slice(0, 3)))
 }
 
 /** A playlist's own fade, and a save that does not speak of the fade. */
@@ -3197,7 +3237,12 @@ async function usabilityLooks({ page, lib }) {
   await page.getByRole("button", { name: "Open queue" }).click()
   const rows = page.locator(".side-panel [data-queue-at]")
   await rows.first().waitFor()
+  await sleep(400)
+  const ends = () => page.locator(".side-panel .tabular-nums.w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
+  const lengths = await ends()
+  check("looks: the lengths in the queue end on one line", lengths.length === songs.length && new Set(lengths).size === 1, lengths.join())
   await rows.first().hover()
+  check("looks: also when a row is pointed at", JSON.stringify(await ends()) === JSON.stringify(lengths), (await ends()).join())
   const boxes = await rows.first().getByRole("button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
   check("looks: a queue row's buttons are 28 px or more, 4 px apart",
     // the grip, Remove and More

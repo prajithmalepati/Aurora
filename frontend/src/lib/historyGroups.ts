@@ -1,3 +1,4 @@
+import { clockTime } from "@/lib/utils"
 import type { HistoryEntry } from "@/types/history"
 
 export interface HistoryGroup {
@@ -24,10 +25,8 @@ export function dayLabel(startedAtSec: number, now: Date = new Date()): string {
   return day.getFullYear() === today.getFullYear() ? base : `${base} ${day.getFullYear()}`
 }
 
-/** Local HH:MM */
-export function playTime(startedAtSec: number): string {
-  const d = new Date(startedAtSec * 1000)
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+export function playTime(startedAtSec: number, language?: string): string {
+  return clockTime(new Date(startedAtSec * 1000), language)
 }
 
 /** Group newest-first entries into consecutive day groups. */

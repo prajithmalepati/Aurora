@@ -317,7 +317,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                       <div
                         {...menuProps(() => queueTarget(currentSong, queueIndex, true))}
                         tabIndex={0}
-                        className="has-more flex items-center gap-3 p-2 rounded-[12px]"
+                        className="group has-more relative flex items-center gap-3 p-2 rounded-[12px]"
                       >
                         <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
@@ -334,10 +334,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                           {formatDuration(currentSong.duration)}
                         </span>
                         <MoreButton
+                          className="absolute right-1"
                           target={() => queueTarget(currentSong, queueIndex, true)}
                           label={`More for ${currentSong.title}`}
                         />

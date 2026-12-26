@@ -877,4 +877,5 @@ html:not([data-shelf]) .song-list { container-type: inline-size; }
 .translator-bar i { display: block; height: 100%; background: var(--night-lit); transform-origin: left; transition: transform 0.4s linear; }
 .translator-bar > span { min-width: 4ch; text-align: right; }
 .lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
+.lyrics-none .lyrics-offer { align-items: center; text-align: center; }
 .sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

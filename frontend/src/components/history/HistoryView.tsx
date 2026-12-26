@@ -204,7 +204,7 @@ function GrayPlays() {
             <Skeleton className="h-3 w-48 max-w-full" />
             <Skeleton className="h-3 w-32 max-w-full" />
           </div>
-          <Skeleton className="h-3 w-11 flex-none" />
+          <Skeleton className="h-3 w-[72px] flex-none" />
         </div>
       ))}
     </div>
@@ -240,7 +240,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
         {heardLittle(entry) && `${formatDuration(entry.listened_ms / 1000)} of `}
         {formatDuration(song.duration)}
       </span>
-      <span className="text-[13px] text-[var(--text-2)] tabular-nums flex-shrink-0 w-11 text-right">
+      <span className="text-[13px] text-[var(--text-2)] tabular-nums whitespace-nowrap flex-shrink-0 w-[72px] text-right">
         {playTime(entry.started_at)}
       </span>
       <MoreButton target={target} label={`More for ${song.title}`} />

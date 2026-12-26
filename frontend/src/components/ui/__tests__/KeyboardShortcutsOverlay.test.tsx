@@ -51,6 +51,14 @@ describe("changing a key in the overview", () => {
     expect(heard.has("keydown")).toBe(false)
   })
 
+  it("changes the key for search and still shows Ctrl+F beside it", async () => {
+    const page = await overview()
+    await page.change("Search in Mix")
+    await type("x")
+    expect(keys()).toEqual({ find: "x" })
+    expect(page.text()).toMatch(/Search in MixXor(Ctrl|⌘)\+F/)
+  })
+
   it("Escape leaves it as it was, and stays in the overview", async () => {
     const page = await overview()
     await page.change("Next song")

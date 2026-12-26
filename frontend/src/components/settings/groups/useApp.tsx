@@ -69,9 +69,9 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
 
   // a time kept from before an update says nothing about this version
   const when = newest && newest.version === version ? lookedWhen(newest.at) : null
-  const looked = lookFailed ? <>The last look did not work.{when && ` This was the newest version ${when}.`}</>
-    : when ? <><Check className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />This is the newest version. Looked {when}.</>
-    : "Aurora also looks when it starts."
+  const looked = lookFailed ? <>Couldn't check for updates.{when && ` This was the newest version ${when}.`}</>
+    : when ? <><Check className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />This is the newest version. Checked {when}.</>
+    : "Aurora also checks when it starts."
   const current: [string, React.ReactNode] = [version ? `Aurora ${version}` : "Aurora", looked]
   const update: [string, React.ReactNode] = {
     idle: current,
@@ -92,7 +92,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
         control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
           : status === "downloading" || status === "installed" ? <span className="set-value">{status === "installed" ? "Done" : "Loading…"}</span>
-          : <Action busy={asking} onClick={() => void check()}>{asking ? "Looking…" : when || lookFailed ? "Look again" : "Look now"}</Action>,
+          : <Action busy={asking} onClick={() => void check()}>{asking ? "Checking…" : when || lookFailed ? "Check again" : "Check now"}</Action>,
       },
       {
         id: "zoom", group: "app", section: "This app", name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",

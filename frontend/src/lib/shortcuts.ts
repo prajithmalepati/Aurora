@@ -42,6 +42,8 @@ export interface ShortcutEntry {
   id?: Changeable
   /** parts of a combination are joined with " + " */
   keys: string
+  /** a second way that stays as it is */
+  also?: string
   action: string
 }
 
@@ -80,8 +82,7 @@ export function shortcutCategories(mod: string = MOD, changed: ChangedKeys = {})
     {
       name: "Navigation",
       shortcuts: [
-        row("find", "Search in Mix"),
-        { keys: `${mod} + F`, action: "Search in Mix" },
+        { ...row("find", "Search in Mix"), also: `${mod} + F` },
         { keys: "1 — 9", action: "Quick switch to playlist" },
         row("settings", "Toggle settings"),
         { keys: `${mod} + ,`, action: "Search in settings" },

@@ -78,3 +78,8 @@ export function qualityLabel(song: {
   if (song.bitrate) return `${song.bitrate} kbps`
   return ""
 }
+
+/** The time of day as the computer's language writes it: 11:17 PM, 23:17. */
+export function clockTime(at: Date, language?: string): string {
+  return at.toLocaleTimeString(language, { timeStyle: "short" })
+}

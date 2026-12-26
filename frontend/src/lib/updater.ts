@@ -1,5 +1,6 @@
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
+import { clockTime } from "@/lib/utils"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore } from "@/stores/updateStore"
 
@@ -121,9 +122,9 @@ async function githubFallbackCheck(): Promise<void> {
 }
 
 /** When a look was, as the update row says it: "today at 7:02 AM". */
-export function lookedWhen(at: number, now = new Date()): string {
+export function lookedWhen(at: number, now = new Date(), language?: string): string {
   const then = new Date(at)
-  const time = then.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+  const time = clockTime(then, language)
   const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   const days = Math.round((midnight(now) - midnight(then)) / 86_400_000)
   const day = days === 0 ? "today" : days === 1 ? "yesterday" : `on ${then.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
