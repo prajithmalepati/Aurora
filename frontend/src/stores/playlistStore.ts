@@ -59,6 +59,13 @@ async function putSongsBack(playlistId: number, was: PlaylistSong[], ids: number
   await usePlaylistStore.getState().fetchPlaylists()
 }
 
+/** the newest reading of a playlist, and which playlist it is for */
+let detailId = 0
+let wanted: number | null = null
+
+/** The playlist is shown, and no other one is on its way: only then is it read again after a change. */
+const stillOpen = (id: number) => usePlaylistStore.getState().activePlaylist?.id === id && (wanted === null || wanted === id)
+
 export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   playlists: [],
   activePlaylist: null,
@@ -78,12 +85,19 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   },
 
   fetchPlaylistDetail: async (id) => {
-    set({ detailLoading: true, error: null })
+    const mine = ++detailId
+    wanted = id
+    // placeholders are for another playlist, not for the one that is here
+    set({ detailLoading: get().activePlaylist?.id !== id, error: null })
     try {
       const res = await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)
+      if (mine !== detailId) return
       set({ activePlaylist: res.data, detailLoading: false })
     } catch (e: unknown) {
-      set({ error: errorMessage(e), detailLoading: false })
+      if (mine !== detailId) return
+      // the one seen before would stand in this one's place
+      const other = get().activePlaylist?.id !== id && { activePlaylist: null }
+      set({ error: errorMessage(e), detailLoading: false, ...other })
     }
   },
 
@@ -106,7 +120,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       await api.put(`/playlists/${id}`, data)
       await get().fetchPlaylists()
       // If this is the active playlist, refetch its detail too
-      if (get().activePlaylist?.id === id) {
+      if (stillOpen(id)) {
         await get().fetchPlaylistDetail(id)
       }
       toast.success("Playlist updated")
@@ -141,7 +155,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     try {
       await api.post(`/playlists/${playlistId}/songs`, { song_id: songId })
       await get().fetchPlaylists()  // update song_count
-      if (get().activePlaylist?.id === playlistId) {
+      if (stillOpen(playlistId)) {
         await get().fetchPlaylistDetail(playlistId)
       }
       toast.success("Song added to playlist")
@@ -169,7 +183,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       // what did go is shown, and can be brought back
       if (gone.length) {
         await get().fetchPlaylists()
-        if (get().activePlaylist?.id === playlistId) await get().fetchPlaylistDetail(playlistId)
+        if (stillOpen(playlistId)) await get().fetchPlaylistDetail(playlistId)
         const said = gone.length === 1 ? "Song removed from playlist" : `${gone.length} songs removed from playlist`
         toast.undo(said, () => putSongsBack(playlistId, was, gone))
       }
@@ -179,7 +193,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   reorderSongs: async (playlistId, songIds) => {
     try {
       await api.put(`/playlists/${playlistId}/songs/reorder`, { song_ids: songIds })
-      if (get().activePlaylist?.id === playlistId) {
+      if (stillOpen(playlistId)) {
         await get().fetchPlaylistDetail(playlistId)
       }
     } catch (e: unknown) {
