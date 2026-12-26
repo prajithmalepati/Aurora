@@ -42,10 +42,15 @@ interface ImportState {
 
 let abort: AbortController | null = null
 
-function showNewSongs() {
+export function showNewSongs() {
   libraryChanged()
   void useSongStore.getState().takeInNewSongs()
   void usePlaylistStore.getState().fetchPlaylists()
+}
+
+/** After a stop: what had been read by then is written a moment later. */
+export function showNewSongsLater() {
+  setTimeout(showNewSongs, SETTLE_MS)
 }
 
 /** The number of changes the lists on screen have; the first answer is only where it stands. */
@@ -176,7 +181,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
     } catch (err: unknown) {
       if (controller.signal.aborted) {
         set({ running: false, progress: null, error: "Scan cancelled." })
-        setTimeout(showNewSongs, SETTLE_MS)
+        showNewSongsLater()
       } else {
         const message = errorMessage(err) ?? "Failed to scan folder"
         set({ running: false, progress: null, error: message })
