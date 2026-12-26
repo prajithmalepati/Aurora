@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { BRIGHTNESS, useSettingsStore, type Pulse } from "@/stores/settingsStore"
+import { BRIGHTNESS, useSettingsStore, type Aurora, type Pulse } from "@/stores/settingsStore"
 import { Choice, Slider, Switch } from "../controls"
 import { differs, type Setting } from "../setting"
 import { SkyChoice } from "../SkyChoice"
@@ -7,6 +7,12 @@ import { SkyChoice } from "../SkyChoice"
 const still = window.matchMedia?.("(prefers-reduced-motion: reduce)")
 const useStill = () =>
   useSyncExternalStore((f) => (still?.addEventListener("change", f), () => still?.removeEventListener("change", f)), () => still?.matches ?? false, () => false)
+
+const AURORAS: Record<Aurora, [name: string, line: string]> = {
+  ribbons: ["Ribbons", "Long, clear ribbons of light."],
+  silk: ["Silk", "Deep folds that rise higher."],
+  curtains: ["Curtains", "Like a real aurora from the ground."],
+}
 
 export function useLook(): Setting[] {
   const s = useSettingsStore()
@@ -32,11 +38,18 @@ export function useLook(): Setting[] {
       below: <SkyChoice />,
     },
     {
-      id: "sky", group: "look", section: "The sky", name: "Aurora",
-      line: s.skyAround ? "Curtains of light behind everything, mirrored in still water." : "It stands above your lists. All around, it goes on behind them.",
-      words: "aurora sky horizon background behind lists whole window curtains water look theme",
+      id: "aurora", group: "look", section: "The sky", name: "Aurora", line: AURORAS[s.aurora][1],
+      words: "aurora sky northern lights ribbons silk curtains folds background look theme",
+      idle: dark,
+      control: <Choice<Aurora> name="aurora" label="Aurora" value={s.aurora} onChange={s.setAurora} options={(Object.keys(AURORAS) as Aurora[]).map((a) => [a, AURORAS[a][0]])} />,
+      ...differs(s.aurora, "ribbons", s.setAurora),
+    },
+    {
+      id: "sky", group: "look", section: "The sky", name: "Aurora behind lists", line: "It goes on behind your lists, over still water.",
+      words: "aurora sky horizon background whole window all around water look theme",
       idle: false,
-      control: <Choice<"above" | "around"> name="sky" label="Aurora" value={s.skyAround ? "around" : "above"} onChange={(v) => s.setSkyAround(v === "around")} options={[["above", "Above lists"], ["around", "All around"]]} />,
+      control: <Switch label="Aurora behind lists" on={s.skyAround} onChange={s.setSkyAround} />,
+      press: () => s.setSkyAround(!s.skyAround),
       ...differs(s.skyAround, false, s.setSkyAround),
     },
     {

@@ -77,6 +77,7 @@ const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
   floor: s.floorCovers,
   brightness: s.auroraBrightness / 100,
   dim: s.dimWhenIdle,
+  aurora: s.aurora,
   around: s.skyAround,
 })
 

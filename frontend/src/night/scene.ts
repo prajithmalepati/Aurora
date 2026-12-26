@@ -15,6 +15,7 @@ import {
   type RGB,
 } from "./palette"
 import { rgb } from "./ink"
+import type { Aurora } from "./shaders"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
@@ -37,11 +38,12 @@ export interface Look {
   brightness: number
   /** the room dims when nobody has moved for a while */
   dim: boolean
-  /** the song page's sky and ground stay behind the lists, with curtains of light over still water */
+  aurora: Aurora
+  /** the clear sky over still water stands behind lists with covers too */
   around: boolean
 }
 
-export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true, around: false }
+export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true, aurora: "ribbons", around: false }
 
 export interface SceneCover {
   /** stable: the same album keeps the same id */
@@ -1655,13 +1657,17 @@ export class Scene {
     const open = smooth(0.08, 0.72, np)
     // how much of the window is a page: below its covers lies the land its list stands on
     const { around } = this.look
-    const page = around ? 0 : view.w
+    const page = around ? 0 : view.w * (1 - gone)
     const { far } = view
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
     const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w * landLeft }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * far.k + far.to[1])
+    // a page without covers has the clear sky: in place of a ground that fades the sky opens down to its own horizon, and
+    // on the way to a wall the horizon travels with the ground
+    const clear = around ? 1 : Math.max(gone, 1 - open)
+    const horizon = lerp(hor, H - level, around ? 0 : gone)
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
@@ -1708,9 +1714,8 @@ export class Scene {
         uPal: this.pal.flat(),
         uHor: hz,
         uKeyI: [k0.i * amp * lerp(0.95, 0.72, lit), k1.i * amp * lerp(0.95, 0.72, lit)],
-        // for the sky of a page without covers, which the one that fades away goes over into
-        uPlain: gone,
-        uFlatKey: [...k0.p, ...k1.p],
+        uClear: clear,
+        uHeld: around ? Math.max(gone, 1 - smooth(0, 0.6, np)) : 1,
         uC: C,
         uTh: th,
         uF: F,
@@ -1721,7 +1726,6 @@ export class Scene {
         // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
         uHaze: smooth(0.02, 0.3, np),
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
-        uOpen: open,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
         uView: [far.k, far.to[0] - W / 2 - (view.from[0] - W / 2) * far.k, H / 2 - far.to[1] - (H / 2 - view.from[1]) * far.k],
@@ -1729,6 +1733,8 @@ export class Scene {
       },
       shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, around ? 0 : shore.a],
       around,
+      aurora: this.look.aurora,
+      plain: gone,
       skyLight: 0.62 * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v,
       list: [at.foot, shore.y, around ? view.w * (1 - gone) : 0, this.place.left ?? 0],
       land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
@@ -1742,7 +1748,7 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: around ? [hor, 0.62] : [lerp(0, hor, open), lerp(1, lerp(0.62, 0.62 * Math.sqrt(view.k), page), open)],
+      rim: [horizon, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
       glass: this.glass(np),
       hor,

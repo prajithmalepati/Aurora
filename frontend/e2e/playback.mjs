@@ -2928,11 +2928,12 @@ async function playlistToPlaylist() {
 
 /** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
  *  only the last page is drawn. */
-// The aurora all around (Settings): it is drawn, no lighter than words can stand on, and stays where it is when the page changes.
+// The clear sky: behind a page without covers with each aurora, and behind lists too when the switch is on. It is no lighter
+// than words can stand on, and stays where it is when the page changes.
 async function skyAround({ lib }) {
   const { browser, page } = await openApp({ gpu: true })
   const missing = []
-  page.on("console", (m) => /curtains of light/.test(m.text()) && missing.push(m.text()))
+  page.on("console", (m) => /cannot draw the aurora/.test(m.text()) && missing.push(m.text()))
   try {
     await setCrossfade(page, 0)
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -2941,9 +2942,6 @@ async function skyAround({ lib }) {
     await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
     await go("Settings")
     if (!(await page.locator(".skies canvas").count())) await page.getByText("Look and motion", { exact: true }).first().click()
-    const choice = page.getByRole("radiogroup", { name: "Aurora", exact: true })
-    await choice.getByText("All around", { exact: true }).click()
-    await sleep(1500)
     const words = "[data-scroll-main] *, .night-sidebar * { visibility: hidden !important }"
     /** the light behind the page, as shares of white: the lightest spot where words stand, and a row of spots in the sky */
     const seen = async () => {
@@ -2966,20 +2964,31 @@ async function skyAround({ lib }) {
           return all.sort((a, b) => a - b)
         }
         const list = light(280, 400, 1100, 360)
-        const row = Array.from({ length: 24 }, (_, i) => { const l = light(290 + i * 46, 400, 30, 60); return l.reduce((a, b) => a + b, 0) / l.length })
-        return { top: list.at(-1), row }
+        const across = (y) => Array.from({ length: 24 }, (_, i) => { const l = light(290 + i * 46, y, 30, 60); return l.reduce((a, b) => a + b, 0) / l.length })
+        return { top: list.at(-1), row: across(400), high: across(100) }
       }, shot)
     }
+    const ribbons = await seen()
+    const choose = async (name) => {
+      await page.getByRole("radiogroup", { name: "Aurora", exact: true }).getByText(name, { exact: true }).click()
+      await sleep(1500)
+      return seen()
+    }
+    const curtains = await choose("Curtains")
+    const silk = await choose("Silk")
+    await page.getByRole("switch", { name: "Aurora behind lists", exact: true }).click()
     if (!(await page.evaluate(() => document.documentElement.hasAttribute("data-sky-around")))) return check("sky around: the choice reaches the scene", false)
     await go("All Songs")
     if (!(await page.locator(".shelf-room").count())) return console.log("SKIP sky around: no 3D graphics here")
     const list = await seen()
     await go("Settings")
     const settings = await seen()
-    check("sky around: this chip draws the curtains", missing.length === 0, missing.join(" "))
+    check("sky around: this chip draws every aurora", missing.length === 0, missing.join(" "))
+    const lit = Math.max(...ribbons.high), other = [silk, curtains].map((s) => Math.max(...s.high.map((v, i) => Math.abs(v - ribbons.high[i]))))
+    check("sky around: Silk and Curtains are other auroras than Ribbons, at once", other.every((v) => v > lit * 0.15), `${other.map((v) => v.toFixed(4)).join(" and ")} of ${lit.toFixed(4)}`)
     // the quiet text's own colour, on the lightest spot
     const contrast = (top) => (0.4566 + 0.05) / (top + 0.05)
-    check("sky around: words can be read on its lightest spot", contrast(list.top) >= 4.5 && contrast(settings.top) >= 4.5, `list ${contrast(list.top).toFixed(1)}:1, Settings ${contrast(settings.top).toFixed(1)}:1`)
+    check("sky around: words can be read on its lightest spot", [list, settings, ribbons, silk, curtains].every((s) => contrast(s.top) >= 4.5), Object.entries({ list, settings, ribbons, silk, curtains }).map(([name, s]) => `${name} ${contrast(s.top).toFixed(1)}:1`).join(", "))
     const most = Math.max(...list.row), least = Math.min(...list.row)
     check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
     const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))

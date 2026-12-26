@@ -78,6 +78,15 @@ describe("the groups of Settings", () => {
     expect(findSettings(playback, "sleep timer", () => "Playback").map((s) => s.id)).toEqual(["sleep"])
   })
 
+  it("let the aurora and where it is be chosen apart, Ribbons above lists to begin with", async () => {
+    const look = await rows(async () => (await import("../groups/useLook")).useLook)
+    expect(look.slice(1, 3)).toMatchObject([
+      { id: "aurora", name: "Aurora", line: "Long, clear ribbons of light." },
+      { id: "sky", name: "Aurora behind lists", line: "It goes on behind your lists, over still water." },
+    ])
+    expect(look.slice(1, 3).map((s) => s.reset)).toEqual([undefined, undefined])
+  })
+
   it("show each heading of Look and motion once: the sky, the song page, lists", async () => {
     const look = await rows(async () => (await import("../groups/useLook")).useLook)
     const headings = look.map((s) => s.section).filter((section, i) => section !== look[i - 1]?.section)
