@@ -1320,6 +1320,9 @@ pub fn update_song_timing(
     end_time_ms: i64,
 ) -> Result<(i64, i64), PlaylistError> {
     // Validate timing
+    if start_time_ms < 0 || end_time_ms < 0 {
+        return Err(PlaylistError::InvalidTiming);
+    }
     if start_time_ms > 0 && end_time_ms > 0 && start_time_ms >= end_time_ms {
         return Err(PlaylistError::InvalidTiming);
     }
@@ -1471,6 +1474,16 @@ pub struct ImportSong {
     pub trim: (i64, i64),
 }
 
+/// The trim as this song can be played with it, or none: a playlist file may
+/// have been written for a longer recording. `duration` is in seconds.
+fn fitting_trim((start, end): (i64, i64), duration: Option<i64>) -> (i64, i64) {
+    let length = duration.filter(|d| *d > 0).map(|d| d * 1000);
+    let end = length.map_or(end, |length| end.min(length));
+    // 0 stands for the end of the song
+    let last = if end > 0 { Some(end) } else { length };
+    if start < 0 || end < 0 || last.is_some_and(|last| start >= last) { (0, 0) } else { (start, end) }
+}
+
 /// Import: create a playlist with songs matched by file_path, and those without one by what they are.
 #[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
@@ -1512,10 +1525,14 @@ pub fn import_playlist(
 
     // Deduplicate preserving order
     let mut seen = std::collections::HashSet::new();
-    let unique_ids: Vec<(i64, (i64, i64))> = matched_ids
+    let mut unique_ids: Vec<(i64, (i64, i64))> = matched_ids
         .into_iter()
         .filter(|(id, _)| seen.insert(*id))
         .collect();
+    for (id, trim) in unique_ids.iter_mut().filter(|(_, trim)| *trim != (0, 0)) {
+        let duration = conn.query_row("SELECT duration FROM songs WHERE id = ?1", [*id], |r| r.get(0))?;
+        *trim = fitting_trim(*trim, duration);
+    }
 
     // Handle name collision
     let mut final_name = name.trim().to_string();
@@ -3134,5 +3151,15 @@ mod tests {
         assert!(matches!(reorder_playlist_songs(&conn, 1, &[3, 1, 2]), Err(PlaylistError::Db(_))));
         assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)]);
         assert!(conn.is_autocommit());
+    }
+
+    #[test]
+    fn a_trim_before_the_start_is_refused() {
+        let conn = playlist_of_three();
+        for (start, end) in [(-5, 10), (0, -10), (-5, 0)] {
+            let refused = update_song_timing(&conn, 1, 1, start, end);
+            assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
+        }
+        assert_eq!(update_song_timing(&conn, 1, 1, 10_000, 90_000).unwrap(), (10_000, 60_000));
     }
 }
