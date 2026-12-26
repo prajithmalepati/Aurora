@@ -173,6 +173,24 @@ fn route() -> (u64, Option<Route>) {
     (now.0, Some((proxy, Arc::new(HomeOnly { proxy: host }))))
 }
 
+/// Windows, when it judges a certificate, asks the issuer about it over the
+/// internet, and knows nothing of this proxy. So it is judged here: by the roots
+/// Mozilla trusts and those this computer does.
+#[cfg(windows)]
+fn roots() -> Vec<reqwest::Certificate> {
+    static ROOTS: std::sync::OnceLock<Vec<reqwest::Certificate>> = std::sync::OnceLock::new();
+    let roots = ROOTS.get_or_init(|| {
+        let own = rustls_native_certs::load_native_certs().certs;
+        let mut readable = rustls::RootCertStore::empty();
+        let all = webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().chain(&own);
+        // one that cannot be read would keep the client from being built
+        all.filter(|root| readable.add((*root).clone()).is_ok())
+            .filter_map(|root| reqwest::Certificate::from_der(root).ok())
+            .collect()
+    });
+    roots.clone()
+}
+
 /// The builder with the listener's proxy, if there is one. The last thing to do
 /// before a client is built: it replaces a resolver and every other proxy.
 pub fn on(builder: ClientBuilder) -> ClientBuilder {
@@ -180,18 +198,18 @@ pub fn on(builder: ClientBuilder) -> ClientBuilder {
 }
 
 fn with(builder: ClientBuilder, route: Option<Route>) -> ClientBuilder {
-    match route {
-        Some((proxy, names)) => builder.no_proxy().proxy(proxy).dns_resolver(names),
-        None => builder,
-    }
+    let Some((proxy, names)) = route else { return builder };
+    #[cfg(windows)]
+    let builder = builder.tls_certs_only(roots());
+    builder.no_proxy().proxy(proxy).dns_resolver(names)
 }
 
 /// As [`on`].
 pub fn on_blocking(builder: blocking::ClientBuilder) -> blocking::ClientBuilder {
-    match route().1 {
-        Some((proxy, names)) => builder.no_proxy().proxy(proxy).dns_resolver(names),
-        None => builder,
-    }
+    let Some((proxy, names)) = route().1 else { return builder };
+    #[cfg(windows)]
+    let builder = builder.tls_certs_only(roots());
+    builder.no_proxy().proxy(proxy).dns_resolver(names)
 }
 
 /// A client that is kept. It is made anew after the setting has changed, so that
@@ -226,6 +244,14 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::Proxy;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_is_not_asked_to_judge_a_certificate() {
+        let roots = super::roots();
+        assert!(roots.len() > 100, "{}", roots.len());
+        assert!(reqwest::Client::builder().tls_certs_only(roots).build().is_ok());
+    }
 
     fn address(typed: &str) -> Result<String, &'static str> {
         Proxy::parse(typed, "", "").map(|p| p.address)

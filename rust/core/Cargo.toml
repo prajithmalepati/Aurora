@@ -29,6 +29,12 @@ lindera = { version = "7.4.2", default-features = false, features = ["embed-ipad
 pinyin = "0.11"
 any_ascii = "0.3"
 
+[target.'cfg(windows)'.dependencies]
+# with a proxy: Windows would ask a certificate's issuer about it directly
+rustls = { version = "0.23", default-features = false }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
+
 [features]
 test-utils = []
 

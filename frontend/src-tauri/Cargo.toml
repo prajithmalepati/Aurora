@@ -38,6 +38,10 @@ libc = "0.2"
 zbus = "5.9"
 
 [target.'cfg(windows)'.dependencies]
+# with a proxy: Windows would ask a certificate's issuer about it directly
+rustls = { version = "0.23", default-features = false }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 windows = { version = "0.62", features = ["Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
 

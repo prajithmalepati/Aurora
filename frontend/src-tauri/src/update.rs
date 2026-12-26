@@ -64,15 +64,36 @@ fn is_understood(address: &str) -> bool {
     })
 }
 
+/// Windows, when it judges a certificate, asks the issuer about it over the
+/// internet, and knows nothing of this proxy. So it is judged here: by the roots
+/// Mozilla trusts and those this computer does.
+#[cfg(windows)]
+fn roots() -> Vec<reqwest::Certificate> {
+    static ROOTS: std::sync::OnceLock<Vec<reqwest::Certificate>> = std::sync::OnceLock::new();
+    let roots = ROOTS.get_or_init(|| {
+        let own = rustls_native_certs::load_native_certs().certs;
+        let mut readable = rustls::RootCertStore::empty();
+        let all = webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().chain(&own);
+        // one that cannot be read would keep the client from being built
+        all.filter(|root| readable.add((*root).clone()).is_ok())
+            .filter_map(|root| reqwest::Certificate::from_der(root).ok())
+            .collect()
+    });
+    roots.clone()
+}
+
 /// Read anew for each request, so that a change of the setting holds at once.
 fn through(builder: reqwest::ClientBuilder, file: &Path) -> reqwest::ClientBuilder {
     // nobody can listen on port 0: the request fails
     let nowhere = || reqwest::Proxy::all("http://127.0.0.1:0").expect("a fixed address");
-    match proxy_in(file) {
-        Ok(None) => builder,
-        Ok(Some(address)) => builder.proxy(reqwest::Proxy::all(address).unwrap_or_else(|_| nowhere())),
-        Err(()) => builder.proxy(nowhere()),
-    }
+    let proxy = match proxy_in(file) {
+        Ok(None) => return builder,
+        Ok(Some(address)) => reqwest::Proxy::all(address).unwrap_or_else(|_| nowhere()),
+        Err(()) => nowhere(),
+    };
+    #[cfg(windows)]
+    let builder = builder.tls_certs_only(roots());
+    builder.proxy(proxy)
 }
 
 #[tauri::command]
