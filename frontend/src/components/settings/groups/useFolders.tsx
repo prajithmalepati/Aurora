@@ -33,6 +33,8 @@ interface Looked {
   known: number
   /** songs that gave way to a better copy */
   replaced: number
+  /** playlists it made for new folders */
+  playlists: number
 }
 
 /** Reads a folder and tells how far it is. The same call the scan dialog makes. */
@@ -61,6 +63,7 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
       const step = JSON.parse(line.slice(6)) as {
         type: string; done?: number; total?: number; message?: string
         imported?: number; new_songs?: number; moved?: number; replaced?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
+        playlists_created?: number
       }
       if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
       if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
@@ -71,6 +74,7 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
         copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
         known: step.skipped_exact ?? 0,
         replaced: step.replaced ?? 0,
+        playlists: step.playlists_created ?? 0,
       }
       if (step.type === "error") throw new Error(step.message)
     }
@@ -81,13 +85,14 @@ const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? pa
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 /** What a look found; `before` songs had come along with the folder already. */
-export function lookedMessage({ imported, newSongs, moved, copies, known, replaced }: Looked, name: string, before = 0): string {
+export function lookedMessage({ imported, newSongs, moved, copies, known, replaced, playlists }: Looked, name: string, before = 0): string {
   const found = before + moved
+  const made = playlists ? `, ${playlists.toLocaleString()} new ${playlists === 1 ? "playlist" : "playlists"}` : ""
   const upgraded = replaced ? `, ${replaced.toLocaleString()} upgraded` : ""
-  if (found) return `${songs(found)} found again in ${name}${newSongs ? `, ${newSongs.toLocaleString()} added` : ""}${upgraded}`
-  if (newSongs) return `${songs(newSongs)} added from ${name}${upgraded}`
-  if (replaced) return `${songs(replaced)} upgraded from ${name}`
-  if (imported) return `${songs(imported)} read again in ${name}`
+  if (found) return `${songs(found)} found again in ${name}${newSongs ? `, ${newSongs.toLocaleString()} added` : ""}${upgraded}${made}`
+  if (newSongs) return `${songs(newSongs)} added from ${name}${upgraded}${made}`
+  if (replaced) return `${songs(replaced)} upgraded from ${name}${made}`
+  if (imported) return `${songs(imported)} read again in ${name}${made}`
   if (!copies || known) return `Nothing new in ${name}`
   return copies === 1 ? `The song in ${name} is already in your library` : `The ${songs(copies)} in ${name} are already in your library`
 }
@@ -108,8 +113,14 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const refresh = useCallback(() => {
     void api.get<FolderTreeResponse>("/folders").then((r) => setTree(r.data.folders), () => {})
     return api.get<ApiResponse<Watched[]>>("/watch").then(
-      ({ data }) => setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path)))),
-      () => setFolders([]),
+      ({ data }) => {
+        setFolders(data.sort((a, b) => nameOf(a.folder_path).localeCompare(nameOf(b.folder_path))))
+        return data
+      },
+      () => {
+        setFolders([])
+        return []
+      },
     )
   }, [])
   useEffect(() => {
@@ -120,15 +131,18 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
 
   const forget = (id: number) => setLooks((all) => Object.fromEntries(Object.entries(all).filter(([k]) => Number(k) !== id)))
 
-  const lookNow = async (id: number, path: string, before = 0) => {
+  /** `shown` is how many songs the row said the folder has. */
+  const lookNow = async (id: number, path: string, before = 0, shown?: number) => {
     stops.current.get(id)?.abort()
     const stop = new AbortController()
     stops.current.set(id, stop)
     setLooks((l) => ({ ...l, [id]: { done: 0, total: 0 } }))
     try {
       const result = await look(path, stop.signal, (step) => setLooks((l) => ({ ...l, [id]: step })))
-      void refresh()
-      toast.success(lookedMessage(result, nameOf(path), before))
+      const count = (await refresh()).find((f) => f.id === id)?.song_count
+      // the watcher may have taken songs in since the row was drawn
+      const sooner = shown === undefined || count === undefined ? 0 : count - shown - result.newSongs - result.moved - result.replaced
+      toast.success(lookedMessage({ ...result, newSongs: result.newSongs + Math.max(0, sooner) }, nameOf(path), before))
     } catch (e) {
       if (!stop.signal.aborted) toast.error(e instanceof Error ? e.message : "The folder could not be read")
     } finally {
@@ -244,7 +258,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
         <>
           {gone ? <Action go onClick={() => void chooseAgain(folder)}>Choose again</Action>
             : step ? <Action onClick={() => stops.current.get(id)?.abort()}>Stop</Action>
-            : <Action onClick={() => void lookNow(id, path)}>Look now</Action>}
+            : <Action onClick={() => void lookNow(id, path, 0, count)}>Look now</Action>}
           <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${nameOf(path)}`} title="Remove" onClick={() => void remove(folder)}>
             <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
