@@ -173,6 +173,8 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 | `Esc` | Close what is open |
 | `?` | All shortcuts |
 
+To change a key, press `?` and then the key shown beside the action: next and previous song, volume, mute, shuffle, repeat, search (`/`), settings and Now Playing. Press the new key, which can be a letter, another character or `F1` to `F12`. Space, the arrows, Escape, Enter, Tab, the digits, `?` and anything with Ctrl, Cmd or Alt stay as they are. **Reset keys** brings the usual ones back.
+
 ## Where your data lives
 
 | System | Folder |

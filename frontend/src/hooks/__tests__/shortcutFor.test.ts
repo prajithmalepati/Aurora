@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { shortcutCategories, toKeys } from "@/lib/shortcuts"
 import { shortcutFor } from "../shortcutFor"
 
 /** A key press as the browser reports it: `key` is what the layout types, `code` is where the key sits. */
@@ -75,5 +76,40 @@ describe("shortcutFor", () => {
     expect(shortcutFor(press("0", "Digit0", { ctrlKey: true }))).toBe("zoom-reset")
     expect(shortcutFor(press("3", "Digit3"))).toEqual({ playlist: 2 })
     expect(shortcutFor(press("x", "KeyX"))).toBeNull()
+  })
+})
+
+describe("with changed keys", () => {
+  const changed = { next: "x", mute: "F4", "volume-down": "n", find: "," } as const
+
+  it("the new key acts and the old one is free", () => {
+    expect(shortcutFor(press("x", "KeyX"), changed)).toBe("next")
+    expect(shortcutFor(press("X", "KeyX", { shiftKey: true }), changed)).toBe("next")
+    expect(shortcutFor(press("ч", "KeyX"), changed)).toBe("next")
+    expect(shortcutFor(press("n", "KeyN"), changed)).toBe("volume-down")
+    expect(shortcutFor(press("m", "KeyM"), changed)).toBeNull()
+    expect(shortcutFor(press(",", "Comma"), changed)).toBe("find")
+    expect(shortcutFor(press("/", "Slash"), changed)).toBeNull()
+  })
+  it("F keys act without a modifier only", () => {
+    expect(shortcutFor(press("F4", "F4"), changed)).toBe("mute")
+    expect(shortcutFor(press("F4", "F4", { altKey: true }), changed)).toBeNull()
+    expect(shortcutFor(press("F4", "F4", { shiftKey: true }), changed)).toBeNull()
+  })
+  it("[ and ] are read by place only while the action has its own key", () => {
+    expect(shortcutFor(press("х", "BracketLeft"), {})).toBe("volume-down")
+    expect(shortcutFor(press("х", "BracketLeft"), changed)).toBeNull()
+    expect(shortcutFor(press("ъ", "BracketRight"), changed)).toBe("volume-up")
+  })
+  it("the list shows the same keys", () => {
+    const rows = shortcutCategories("Ctrl", changed).flatMap((c) => c.shortcuts)
+    const keyOf = (id: string) => rows.find((r) => r.id === id)?.keys
+    expect([keyOf("next"), keyOf("mute"), keyOf("volume-down"), keyOf("find"), keyOf("previous")]).toEqual(["X", "F4", "N", ",", "P"])
+  })
+  it("a broken stored value means the usual keys", () => {
+    for (const broken of [null, 3, "n", [], { next: 5 }, { next: "ab" }, { next: "7" }, { next: "?" }, { next: "p" }, { next: "x", mute: "x" }])
+      expect(toKeys(broken)).toEqual({})
+    expect(toKeys({ next: "x", nothing: "y" })).toEqual({ next: "x" })
+    expect(toKeys({ next: "p", previous: "n" })).toEqual({ next: "p", previous: "n" })
   })
 })

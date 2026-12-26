@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
+import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
 import { store, stored } from "@/lib/storage"
 
 export type AudioEngine = "web" | "native"
@@ -41,7 +42,10 @@ interface SettingsState {
   coversAbove: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
+  /** the shortcuts that have another key than usual */
+  shortcutKeys: ChangedKeys
 
+  setShortcutKeys: (keys: ChangedKeys) => void
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
   setCrossfadeCurve: (curve: CrossfadeCurve) => void
@@ -127,6 +131,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
+  shortcutKeys: toKeys(load<unknown>("aurora-shortcut-keys", {})),
+  setShortcutKeys: (keys) => {
+    const shortcutKeys = toKeys(keys)
+    set({ shortcutKeys })
+    store("aurora-shortcut-keys", JSON.stringify(shortcutKeys))
+  },
   setPulse: (pulse) => {
     set({ pulse })
     store("aurora-pulse", JSON.stringify(pulse))
