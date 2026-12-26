@@ -40,6 +40,7 @@ function world() {
     setHeld: (held) => void calls.held.push(held),
     // a place every 100 px, the current song at 0
     placeAt: (x) => Math.round(x / 100),
+    layers: 600,
     setMode: () => {},
     setReducedMotion: () => {},
     setViewport: () => {},

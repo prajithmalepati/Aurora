@@ -20,6 +20,8 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use aurora_core::addons::is_private_ip;
+use aurora_core::home_address::is_at_home;
+use aurora_core::proxy;
 use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
 use crate::translator::Translator;
@@ -150,9 +152,10 @@ impl TokenBucket {
 
 /// A client for remote hosts, one for an addon's own loopback origin and one for
 /// its origin at home, so a strict connection can never resolve or reuse a path
-/// to this machine or network. The last two never go through a proxy.
+/// to this machine or network. The last two never go through a proxy; with one,
+/// the first leaves names to it, and [`SsrfResolver`] has no say.
 struct Clients {
-    remote: reqwest::Client,
+    remote: proxy::Client,
     loopback: reqwest::Client,
     home: reqwest::Client,
 }
@@ -163,7 +166,7 @@ type Configure = fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder;
 impl Clients {
     fn new(configure: Configure) -> Self {
         Self {
-            remote: configure(Self::builder(false)).build().expect(NO_CLIENT),
+            remote: proxy::Client::new(move || configure(Self::builder(false))).expect(NO_CLIENT),
             loopback: configure(Self::builder(true).no_proxy()).build().expect(NO_CLIENT),
             home: configure(Self::builder(false).no_proxy()).build().expect(NO_CLIENT),
         }
@@ -177,11 +180,11 @@ impl Clients {
             .pool_max_idle_per_host(5)
     }
 
-    fn at(&self, place: Place) -> &reqwest::Client {
+    fn at(&self, place: Place) -> Result<reqwest::Client, (StatusCode, String)> {
         match place {
-            Place::Remote => &self.remote,
-            Place::Loopback => &self.loopback,
-            Place::Home => &self.home,
+            Place::Remote => self.remote.now().map_err(|_| (StatusCode::BAD_GATEWAY, NO_CLIENT.to_string())),
+            Place::Loopback => Ok(self.loopback.clone()),
+            Place::Home => Ok(self.home.clone()),
         }
     }
 }
@@ -250,11 +253,16 @@ async fn validate_url_for_ssrf(
         return Ok(Place::Home);
     }
 
+    // With a proxy this is also what keeps a name from leading into the home: the
+    // proxy looks it up, but no device there has a certificate for it.
     if scheme == "http" && !loopback {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "HTTP is only allowed for localhost; use HTTPS for remote addons".to_string(),
-        ));
+        let outside = parsed.host_str().is_some_and(|h| !is_at_home(h));
+        let why = if outside && proxy::is_set() {
+            "With a proxy set, an add-on's address has to start with https://"
+        } else {
+            "HTTP is only allowed for localhost; use HTTPS for remote addons"
+        };
+        return Err((StatusCode::BAD_REQUEST, why.to_string()));
     }
 
     if loopback {
@@ -276,6 +284,12 @@ async fn validate_url_for_ssrf(
         url::Host::Ipv6(ip) => {
             if is_blocked_ip(IpAddr::V6(ip)) {
                 return Err((StatusCode::BAD_REQUEST, format!("URL resolves to private/reserved IP: {}", ip)));
+            }
+        }
+        // the proxy looks the name up: only how it is written can be judged here
+        url::Host::Domain(d) if proxy::is_set() => {
+            if is_at_home(d) {
+                return Err((StatusCode::BAD_REQUEST, "This address is on your home network".to_string()));
             }
         }
         url::Host::Domain(d) => {
@@ -357,7 +371,7 @@ async fn safe_get_ranged(
         let place = check_hop(&current_url, owner, from).await?;
         from = Some(place);
 
-        let mut req = clients.at(place).get(&current_url);
+        let mut req = clients.at(place)?.get(&current_url);
         if let Some((name, value)) = owner.and_then(|o| o.key_for(&current_url, &mut own)) {
             req = req.header(name.clone(), value.clone());
         }
@@ -1548,12 +1562,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redirect_from_https_to_http_or_into_the_home_is_refused() {
+        for target in ["http://shelf.example/x", "http://8.8.8.8/x", "https://192.168.1.1/x", "http://192.168.1.1/x"] {
+            assert!(check_hop(target, None, Some(Place::Remote)).await.is_err(), "{target}");
+        }
+    }
+
+    #[tokio::test]
     async fn only_the_loopback_client_resolves_localhost() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://localhost:{}/", listener.local_addr().unwrap().port());
         drop(listener);
         let clients = AddonState::new().http;
-        let strict = format!("{:?}", clients.remote.get(&url).send().await.unwrap_err());
+        let strict = format!("{:?}", clients.remote.now().unwrap().get(&url).send().await.unwrap_err());
         assert!(strict.contains("SSRF blocked"), "{strict}");
         // Nothing listens any more, so this fails at connect, not at resolve.
         let local = format!("{:?}", clients.loopback.get(&url).send().await.unwrap_err());

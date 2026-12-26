@@ -566,6 +566,33 @@ fn an_output_is_not_closed_while_a_song_loads() {
     assert!(h.engine.is_loaded("b"));
 }
 
+#[test]
+fn a_stop_before_an_unload_does_not_open_the_song_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.wav");
+    write_song(&file);
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    let real = crate::ahead::real_files();
+    let files: Files = Arc::new(move |path: &Path| {
+        count.fetch_add(1, Ordering::SeqCst);
+        real(path)
+    });
+    let out = Box::new(NullOutput::new(1.0));
+    let (engine, _events) = Engine::with_files(out, Duration::MAX, Duration::MAX, files).unwrap();
+    engine.load("a", &file).unwrap();
+    engine.play("a");
+    until("not ready", || engine.state("a").ready);
+    let before = opened.load(Ordering::SeqCst);
+    engine.stop("a");
+    assert_eq!(engine.position("a"), 0.0);
+    engine.unload("a");
+    assert!(!engine.is_loaded("a"));
+    // long enough for a thread that was started after all
+    sleep(Duration::from_millis(300));
+    assert_eq!(opened.load(Ordering::SeqCst), before);
+}
+
 /// An engine on pretended devices whose output is closed after a moment of quiet.
 fn at_rest(dir: &Path) -> (Engine, Receiver<Event>, Arc<Devices>, Arc<crate::Meter>, PathBuf) {
     let file = dir.join("t.wav");

@@ -265,7 +265,7 @@ export function ServerRow({ server }: { server: Server }) {
             </span>
           ) : (
             <>
-              {KINDS[server.kind] ?? server.kind} · {counted(server.song_count, "song")}, {last_sync_at ? `read ${ago(last_sync_at)}` : "not read to the end yet"}.{" "}
+              {KINDS[server.kind] ?? server.kind} · {counted(server.present_count, "song")}, {server.song_count > server.present_count && `${(server.song_count - server.present_count).toLocaleString()} no longer there, `}{last_sync_at ? `read ${ago(last_sync_at)}` : "not read to the end yet"}.{" "}
               {server.kind === "webdav" && server.song_count === 0 && last_sync_at && !last_error && `${NO_MUSIC} `}
               {sign_in_again ? <span className="set-warn">The sign-in no longer works.</span>
                 : last_error === STOPPED ? "Reading was stopped."

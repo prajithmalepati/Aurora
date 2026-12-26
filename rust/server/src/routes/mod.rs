@@ -10,6 +10,7 @@ pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
+pub(crate) mod proxy;
 pub mod scanner;
 pub(crate) mod scrobble;
 pub(crate) mod servers;
@@ -18,6 +19,7 @@ mod songs;
 pub(crate) mod tag_io;
 mod tags;
 pub(crate) mod translator;
+pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
@@ -36,7 +38,7 @@ pub use smart_playlists::{
 };
 pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
 pub use tags::{
-    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags,
+    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags, undo_tagging,
 };
 
 use axum::Json;

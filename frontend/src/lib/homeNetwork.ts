@@ -6,7 +6,7 @@ export function atHome(host: string): boolean {
   const name = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
   if (name.includes(":")) return name === "::1" || /^f[cd][0-9a-f]{2}:|^fe[89ab][0-9a-f]:/.test(name)
   if (/^\d+\.\d+\.\d+\.\d+$/.test(name)) return HOME_V4.some((range) => range.test(name))
-  return !name.includes(".") || /\.(local|lan|home|internal|home\.arpa)$/.test(name)
+  return !name.includes(".") || /\.(local|lan|home|internal|home\.arpa|localhost|localdomain)$/.test(name)
 }
 
 /** A sign-in sent to this address can be read on the way. */

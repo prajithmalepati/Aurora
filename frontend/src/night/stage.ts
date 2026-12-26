@@ -13,7 +13,7 @@ export type StageScene = Pick<
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
   | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
-  | "setHeld" | "placeAt"
+  | "setHeld" | "placeAt" | "layers"
 >
 
 export type GlassKey = GlassBox["key"]
@@ -68,6 +68,8 @@ export class Stage {
   private picked: SceneCover[] = []
   /** which pictures the scene holds */
   private held = ""
+  /** fewer than MAX_COVERS where the graphics cannot hold so many */
+  private most = MAX_COVERS
   private asked = new Set<number>()
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
@@ -96,6 +98,7 @@ export class Stage {
   attach(scene: StageScene): void {
     this.scene = scene
     this.held = this.chrome = ""
+    this.most = MAX_COVERS
     this.asked.clear()
     useStage.setState({ flat: !scene.gpu })
     scene.setPosition(this.options.position)
@@ -380,13 +383,13 @@ export class Stage {
     else this.scene?.setSong(this.songs, this.index, this.loop)
   }
 
-  /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than 600. */
+  /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than `most`. */
   private coversToHold(): SceneCover[] {
-    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop))
+    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop, this.most))
     const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, MAX_COVERS)
     const wall = this.wall.covers
     const onWall = new Set(wall.map((c) => c.id))
-    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, MAX_COVERS)
+    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, this.most)
   }
 
   private pushCovers(): void {
@@ -397,6 +400,13 @@ export class Stage {
     if (held === this.held) return
     this.held = held
     this.scene.setCovers(covers, this.wall?.expected)
+    if (this.scene.gpu && this.scene.layers < covers.length) {
+      // the limit shows only with a renderer. Emptied first, so that those held again get its layers
+      this.most = this.scene.layers
+      this.held = ""
+      this.scene.setCovers([])
+      return this.pushCovers()
+    }
     if (this.wall) this.scene.setBoxes(this.wall.boxes)
     // a bigger renderer is a new one, and it may not be granted
     useStage.setState({ flat: !this.scene.gpu })

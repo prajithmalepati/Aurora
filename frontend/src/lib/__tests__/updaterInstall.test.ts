@@ -2,7 +2,13 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 const h = vi.hoisted(() => ({ downloadAndInstall: vi.fn(), error: vi.fn() }))
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: async () => ({ version: "9.0.0", downloadAndInstall: h.downloadAndInstall }) }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => ({ version: "9.0.0" }) }))
+vi.mock("@tauri-apps/plugin-updater", () => ({
+  Update: class {
+    version = "9.0.0"
+    downloadAndInstall = h.downloadAndInstall
+  },
+}))
 vi.mock("@/lib/toast", () => ({ toast: Object.assign(vi.fn(), { error: h.error }) }))
 
 const { checkForUpdates } = await import("../updater")
@@ -11,6 +17,7 @@ const state = () => useUpdateStore.getState()
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  useUpdateStore.setState({ status: "idle" })
   await checkForUpdates(true)
 })
 

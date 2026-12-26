@@ -80,7 +80,7 @@ In **Settings > Look and motion**, **Aurora** decides where the northern lights 
 - **Aurora's own sound engine (beta):** plays the songs the usual engine cannot open, such as some FLAC files. In Settings you can use it for every song.
 - **Headphones:** when they are pulled out or Bluetooth goes, the song is paused at its place. On Windows, headphones that share one device with the speakers cannot be told apart from them.
 - **Covers:** from the song's file. A song without a picture of its own takes `cover`, `folder` or `front` (`.jpg`, `.jpeg` or `.png`) from its folder. In a folder named like `CD1` or `Disc 2`, the one above counts too. Songs already in your library get theirs the next time their folder is scanned.
-- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. Then Aurora sends the song's title, artist, album and length to lrclib.net, with its own name and version, and nothing else. Like every website, lrclib.net also sees the internet address the question comes from. Another address can be set under **Settings, Connections, Look up lyrics at**.
+- **Lyrics:** from an `.lrc` file beside the song or from its tags. Looking them up online is off until you turn it on. Then Aurora sends the song's title, artist, album and length to lrclib.net, with its own name and version, and nothing else. Like every website, lrclib.net also sees the internet address the question comes from. Another address can be set under **Settings, Connections, Look up lyrics at**. To hide yours, see [Going online through a proxy](#going-online-through-a-proxy).
 - **Pronunciation:** where the words are not in Latin letters, "Show pronunciation" puts under each line how it sounds: romaji for Japanese, pinyin for Chinese, and the same for Korean, the scripts of India, Russian, Greek and others. It is not a translation, and it is made on your computer. Expect mistakes, most of all in names and in Japanese or Chinese characters with more than one reading. Arabic, Hebrew, Persian, Urdu and Thai get none.
 - **Scrobbling:** connect ListenBrainz with your token in Settings. If you run a server of your own that speaks its protocol, give its address too; the token is sent to that address only. Listens wait while you are offline, and go only to the server they were made for. Disconnecting deletes the token and everything still waiting. Last.fm works in builds made with Last.fm keys.
 
@@ -93,7 +93,7 @@ Both are in **Settings, Connections**. Their songs join your library, and search
 
 While Aurora is open it looks for changes every hour. In the server's row you can choose **Every 15 minutes** or **Only when I ask**, and **Look now** looks at once. When the server cannot be reached, Aurora waits longer each time, up to six hours.
 
-When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way.
+When a look finds many songs gone at once, more than 20 and more than a fifth of what was there, Aurora keeps them all and says so in the server's row. A drive that was not connected often looks like this. **Look again** checks once more. **Mark as unavailable** also looks once more and then marks the songs that are gone. Their tags and places in playlists stay either way. The row counts the songs that are there, and says how many are no longer there.
 
 If you reach your music server at one address at home and at another when you are away, press **Add a second address** in the server's row, type the other one and enter your password or API key again. Aurora first checks that it is the same server and that the sign-in works there. An address outside your home network has to start with `https://`. It uses the second address only when nobody answers at the first, and tries the first again after five minutes. Cloud storage has one address.
 
@@ -123,8 +123,9 @@ This follows [TorBox's own page about WebDAV](https://support.torbox.app/en/arti
 
 An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
 
-- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists, add songs to them, add tags, and read lyrics already on your computer.
-- **It cannot:** delete anything, remove tags, change settings, scan folders, or see file paths or sign-ins.
+- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists and smart playlists, add songs to playlists, add tags to songs or take them off, and read lyrics already on your computer.
+- **It cannot:** delete anything, change settings, scan folders, or see file paths or sign-ins.
+- When it has tagged songs or taken tags off, a message says how many. **Undo** there takes back the whole round and nothing else: calls less than 10 seconds apart are one round.
 - Aurora sends nothing anywhere for this. What the assistant reads, song titles included, goes wherever your assistant sends it.
 - While the setting is on, a file named `assistant.json` in the data folder holds a key that only your user account can read. Any program running as you could use it.
 
@@ -156,6 +157,20 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 - **With a key:** if the add-on asks for one, press **It needs a key**, or **Key for this add-on** in its row, and type the header's name and value. The key is kept in `secrets.json` in the data folder, sent to that add-on's own address only, and never shown again. Over `http://` it travels unprotected on your network. Removing the add-on erases it.
 - **When a link ends in the middle of a song:** Aurora asks the add-on once for a new one and goes on where it was, if it is the same file.
 
+## Going online through a proxy
+
+Every service you reach on the internet sees the address the question comes from. If you have a proxy, such as one of your VPN, one of your own, or Tor on this computer, the services see its address instead. Aurora brings none. Type it under **Settings, Connections, Proxy**: `socks5://127.0.0.1:9050` for Tor, or an address that starts with `http://` or `https://`, and a user name and password if it needs them. Aurora tries it once and says whether it works.
+
+- **What goes through it:** looking up lyrics, listens, add-ons, music servers and cloud storage outside your home, loading languages for the translation, and Aurora's updates. The proxy also looks up their names.
+- **When it does not answer:** the request fails. Aurora never tries again without it. Remove the proxy to go online directly.
+- **What does not:** this computer and your home network. An address counts as home when it is a number of a home network, a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`, `.localhost` or `.localdomain`. Any other name goes through the proxy, also when it leads to a device at home.
+- **Links** open in your browser, which has settings of its own. So have the parts of your system that Aurora stands on, such as WebView2, which draws its window on Windows.
+- A change counts from the next request on. A song or a download that is already running ends the way it began.
+- **Add-ons outside your home** need an address that starts with `https://`, and so does everything they lead to: songs, pictures and lyrics.
+- An add-on's address on your home network has to be typed as a number, or as a name that counts as home.
+
+The address, user name and password are kept in `secrets.json` in the data folder. The user name and password are never shown again.
+
 ## Keyboard
 
 | Key | What it does |
@@ -173,6 +188,8 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 | `Ctrl Shift F` | Fullscreen |
 | `Esc` | Close what is open |
 | `?` | All shortcuts |
+
+To change a key, press `?` and click its outlined key: next and previous song, volume, mute, shuffle, repeat, search (`/`), settings and Now Playing. Press the new key, which can be a letter, another character or `F1` to `F12`. Space, the arrows, Escape, Enter, Tab, the digits, `?` and anything with Ctrl, Cmd or Alt stay as they are. **Reset keys** brings the usual ones back.
 
 ## Where your data lives
 

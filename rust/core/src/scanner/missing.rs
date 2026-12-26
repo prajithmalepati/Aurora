@@ -43,13 +43,40 @@ fn is_gone(file: &Path, root: &Path, added: Option<i64>) -> bool {
     false
 }
 
-/// Whether the library has songs below `folder`, which need not exist any more.
+/// Tells which files below a scanned folder are gone.
+pub(super) struct Below {
+    scanned: String,
+    watched: Vec<String>,
+}
+
+impl Below {
+    /// `prefix` as [`folder_prefix`] gives it.
+    pub(super) fn new(conn: &Connection, prefix: &str) -> rusqlite::Result<Self> {
+        let watched = conn
+            .prepare("SELECT folder_path FROM watched_folders WHERE is_active = 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { scanned: prefix.to_string(), watched })
+    }
+
+    /// See [`is_gone`]. A watched folder below may be a drive of its own: if it
+    /// is not there, its files stay, whatever folder above it was scanned.
+    pub(super) fn is_gone(&self, file: &Path, added: Option<i64>) -> bool {
+        let scanned = Path::new(&self.scanned);
+        let below = self.watched.iter().map(Path::new).filter(|w| w.starts_with(scanned) && file.starts_with(w));
+        is_gone(file, below.max_by_key(|w| w.components().count()).unwrap_or(scanned), added)
+    }
+}
+
+/// Whether the library has songs below `folder`, or copies of songs that brought
+/// them into its playlist. The folder need not exist any more.
 pub fn has_songs_below(conn: &Connection, folder: &Path) -> rusqlite::Result<bool> {
     let folder = folder.to_string_lossy();
     // all paths that begin with the folder and a separator, by the index
     let after = char::from(std::path::MAIN_SEPARATOR as u8 + 1);
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM songs WHERE file_path > ?1 AND file_path < ?2 AND missing_since IS NULL)",
+        "SELECT EXISTS (SELECT 1 FROM songs WHERE file_path > ?1 AND file_path < ?2 AND missing_since IS NULL)
+             OR EXISTS (SELECT 1 FROM playlist_songs WHERE copy_path > ?1 AND copy_path < ?2)",
         [format!("{folder}{}", std::path::MAIN_SEPARATOR), format!("{folder}{after}")],
         |r| r.get(0),
     )
@@ -75,17 +102,7 @@ pub fn mark_missing_under(
         .query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
 
-    // A watched folder below may be a drive of its own: if it is not there, its
-    // songs stay, whatever folder above it was scanned.
-    let scanned = Path::new(&prefix);
-    let watched: Vec<String> = conn
-        .prepare("SELECT folder_path FROM watched_folders WHERE is_active = 1")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let root_of = |file: &Path| {
-        let below = watched.iter().map(Path::new).filter(|w| w.starts_with(scanned) && file.starts_with(w));
-        below.max_by_key(|w| w.components().count()).unwrap_or(scanned)
-    };
+    let below = Below::new(conn, &prefix)?;
 
     // Filesystem checks first, with no write lock held; the short write
     // transaction below only applies the outcome.
@@ -100,7 +117,7 @@ pub fn mark_missing_under(
                 }
             }
             // A dead mount or unreadable directory must not hide songs.
-            Ok(false) if missing_since.is_none() && is_gone(p, root_of(p), added) => to_flag.push(id),
+            Ok(false) if missing_since.is_none() && below.is_gone(p, added) => to_flag.push(id),
             _ => {}
         }
     }
@@ -347,6 +364,17 @@ mod tests {
         assert!(below("Vol. 2"));
         assert!(!below("Rock"));
         assert!(!below("download.part"));
+        // a folder of second copies has no song of its own
+        assert!(!below("Copies"));
+        rows.conn
+            .execute_batch(
+                "INSERT INTO playlists (name, created_at, updated_at) VALUES ('p', '', '');
+                 INSERT INTO playlist_songs (playlist_id, song_id, added_at) VALUES (1, 1, '');",
+            )
+            .unwrap();
+        let copy = format!("{}Copies{}a.mp3", rows.prefix, std::path::MAIN_SEPARATOR);
+        rows.conn.execute("UPDATE playlist_songs SET copy_path = ?1", [copy]).unwrap();
+        assert!(below("Copies"));
     }
 
     #[test]

@@ -1,3 +1,6 @@
+import type { Song } from "@/types"
+import { coverId } from "../covers"
+import { Stage } from "../stage"
 import { describe, expect, it } from "vitest"
 import { rgb } from "../ink"
 import { PLACEHOLDER_PALETTE } from "../palette"
@@ -183,6 +186,20 @@ describe("Scene", () => {
     const many = Array.from({ length: 65 }, (_, i) => ({ ...covers[0], id: `m${i}` }))
     w.scene.setCovers(many)
     expect(w.capacities).toEqual([64, 128])
+  })
+
+  it("is given no more covers than the graphics can hold, the nearest first", () => {
+    const w = world() // 30 layers
+    const stage = new Stage({ position: () => 0, loadLevels: async () => null })
+    stage.attach(w.scene)
+    const songs = Array.from({ length: 400 }, (_, i) => ({ id: i + 1, title: "T", artist: "A", album: `al${i}`, album_art_path: `al${i}.jpg`, source: "local", duration: 100 }) as Song)
+    const held = () => (w.scene as unknown as { sleeves: { i: number; cover: SceneCover }[] }).sleeves
+    for (const at of [0, 200]) {
+      stage.setQueue(songs, at)
+      expect(held()).toHaveLength(30)
+      expect(held().every((e) => e.i < 30)).toBe(true)
+      expect(held().map((e) => e.cover.id)).toContain(coverId(songs[at]))
+    }
   })
 
   it("keeps the layer and the picture of a cover that stays, and reuses the layers of those that left", async () => {

@@ -198,9 +198,7 @@ pub(crate) fn staying_client() -> Result<reqwest::blocking::Client, String> {
 }
 
 fn build_client(builder: reqwest::blocking::ClientBuilder) -> Result<reqwest::blocking::Client, String> {
-    builder
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent("Aurora")
+    crate::proxy::on_blocking(builder.timeout(std::time::Duration::from_secs(15)).user_agent("Aurora"))
         .build()
         .map_err(|e| e.to_string())
 }

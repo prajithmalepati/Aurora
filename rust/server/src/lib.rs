@@ -212,6 +212,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route("/api/tags/tidy", axum::routing::get(routes::tidy_tags))
         .route("/api/tags/remove", axum::routing::post(routes::remove_tags))
         .route("/api/tags/restore", axum::routing::post(routes::restore_tags))
+        .route("/api/tags/untag", axum::routing::post(routes::undo_tagging))
         .route(
             "/api/tags/{tag_id}",
             axum::routing::delete(routes::delete_tag),
@@ -392,6 +393,8 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::history::router())
         .merge(routes::scrobble::router())
         .merge(routes::lyrics::router())
+        .merge(routes::proxy::router())
+        .merge(routes::update::router())
         .merge(routes::tag_io::router())
         .merge(routes::facets::router())
         .merge(routes::library::router())

@@ -9,6 +9,7 @@ pub mod m3u;
 pub mod models;
 pub mod music;
 pub mod paths;
+pub mod proxy;
 pub mod recording;
 pub mod scanner;
 pub mod scrobble;

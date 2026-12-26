@@ -1096,7 +1096,13 @@ impl Control {
             Command::Stop(id) => {
                 if let Some(v) = self.voices.get_mut(&id) {
                     v.silence();
-                    self.seek(&id, 0.0);
+                    // Play makes it ready from the start: an Unload often comes first.
+                    if let Some(l) = &mut v.loaded {
+                        l.drop_source();
+                        l.next = None;
+                        l.ended = false;
+                        l.at = 0.0;
+                    }
                 }
             }
             Command::Unload(id) => {

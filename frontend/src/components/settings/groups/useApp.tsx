@@ -103,7 +103,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         ...differs(zoomLevel, 100, setZoomLevel),
       },
       {
-        id: "keys", group: "app", section: "Help", name: "Keyboard shortcuts", line: "Press ? anywhere to see them.", words: "keys hotkeys shortcut keyboard help",
+        id: "keys", group: "app", section: "Help", name: "Keyboard shortcuts", line: "See them all and change the keys. Pressing ? opens the list anywhere.", words: "keys hotkeys shortcut keyboard help",
         press: () => setKeysOpen(true),
       },
       {

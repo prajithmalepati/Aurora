@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 const check = vi.fn()
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string) => check(command) }))
+vi.mock("@tauri-apps/plugin-updater", () => ({
+  Update: class {
+    constructor(found: object) { Object.assign(this, found) }
+  },
+}))
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "2.2.0" }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
 vi.mock("@/lib/toast", () => ({ toast: vi.fn() }))
@@ -62,6 +67,17 @@ describe("a look for a newer version", () => {
     expect(toast).toHaveBeenCalledTimes(1)
   })
 
+  it("is left to the shell, and then to the server: the window itself asks nobody", async () => {
+    check.mockRejectedValue(new Error("no updater here"))
+    const fetched = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { version: "v2.3.0", page: "https://example.com" } }) })
+    vi.stubGlobal("fetch", fetched)
+    const { checkForUpdates, store } = await started()
+    await checkForUpdates(true)
+    expect(check).toHaveBeenCalledWith("look_for_update")
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual(["http://localhost:8001/api/update/newest"])
+    expect(store.getState()).toMatchObject({ status: "available", availableVersion: "2.3.0" })
+  })
+
   it("is timed in words", async () => {
     const { lookedWhen } = await started()
     const now = new Date(2026, 11, 24, 15, 0)
@@ -69,5 +85,36 @@ describe("a look for a newer version", () => {
     expect(lookedWhen(at(24, 7), now)).toBe("today at 7:02 AM")
     expect(lookedWhen(at(23, 19), now)).toBe("yesterday at 7:02 PM")
     expect(lookedWhen(at(21, 7), now)).toBe("on Dec 21 at 7:02 AM")
+  })
+
+  it("asked for while one is under way is that one, and the start's toast still comes", async () => {
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall: vi.fn() })
+    const { checkForUpdates } = await started()
+    await Promise.all([checkForUpdates(true), checkForUpdates(false)])
+    expect(check).toHaveBeenCalledOnce()
+    expect(toast).toHaveBeenCalledOnce()
+    await checkForUpdates(true)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(toast).toHaveBeenCalledOnce()
+  })
+
+  it("that answers late leaves a download alone", async () => {
+    const { checkForUpdates, store } = await started()
+    store.getState().setDownloading()
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall: vi.fn() })
+    await checkForUpdates(true)
+    expect(store.getState().status).toBe("downloading")
+    store.getState().setInstalled()
+    await checkForUpdates(true)
+    expect(store.getState()).toMatchObject({ status: "installed", install: null })
+  })
+
+  it("gives the download more time than the look has", async () => {
+    const downloadAndInstall = vi.fn()
+    check.mockResolvedValue({ version: "2.3.0", downloadAndInstall })
+    const { checkForUpdates, store } = await started()
+    await checkForUpdates(true)
+    await store.getState().install!()
+    expect(downloadAndInstall).toHaveBeenCalledWith(undefined, { timeout: 3_600_000 })
   })
 })
