@@ -31,6 +31,7 @@ const writes = () => setItem.mock.calls.filter(([key]) => key === "aurora-cols-a
 
 beforeEach(() => {
   useColumnStore.getState().reset("all-songs")
+  useColumnStore.getState().toggleVisible("all-songs", "artist")
   setItem.mockClear()
 })
 afterEach(takeDown)

@@ -81,6 +81,7 @@ export const SongRow = memo(function SongRow({
     isCurrentlyPlaying,
     index,
     onPlay: handlePlay,
+    artistShown: visibleColumns.some((col) => col.id === "artist"),
     menuTarget,
   }
 

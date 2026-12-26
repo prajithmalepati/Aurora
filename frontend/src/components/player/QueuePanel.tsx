@@ -413,7 +413,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                               return (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                className="group has-more relative flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
                                 role="button"
                                 tabIndex={0}
                                 onClick={() => playHeard(song)}
@@ -441,10 +441,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   </p>
                                 </div>
 
-                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton
+                                  className="absolute right-1"
                                   target={() => songsTarget([song], { play: () => playHeard(song) })}
                                   label={`More for ${song.title}`}
                                 />

@@ -8,13 +8,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Dropdown } from "@/components/ui/Dropdown"
 import { Input } from "@/components/ui/input"
 import type { Song } from "@/types"
 import { errorMessage } from "@/lib/errorMessage"
 import { sourceOf } from "@/lib/songSource"
 import { formatLabel } from "@/lib/utils"
-import { usePlaylistStore } from "@/stores/playlistStore"
 import { saveDetails, forgetTyped, type Field, type Fields } from "./editDetails"
 
 interface EditSongDialogProps {
@@ -128,7 +126,6 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
             ))}
           </div>
 
-          {one && <AddToPlaylist song={one} />}
           {one && <FileInfo song={one} />}
 
           {error && (
@@ -159,47 +156,6 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function AddToPlaylist({ song }: { song: Song }) {
-  const [chosen, setChosen] = useState("")
-  const [adding, setAdding] = useState(false)
-  const playlists = usePlaylistStore((state) => state.playlists)
-  const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
-
-  const add = async () => {
-    if (!chosen) return
-    setAdding(true)
-    try {
-      await addSongToPlaylist(parseInt(chosen, 10), song.id)
-      setChosen("")
-    } catch {
-      // toast already fired by store
-    } finally {
-      setAdding(false)
-    }
-  }
-
-  return (
-    <div className="border-t border-[var(--hair)] mt-4 pt-3 grid gap-2">
-      <label htmlFor="edit-playlist" className="dlg-label">Add to playlist</label>
-      <div className="flex gap-2">
-        <Dropdown
-          id="edit-playlist"
-          value={chosen}
-          onChange={setChosen}
-          className="field flex-1 !w-auto min-w-0"
-          options={[
-            { value: "", label: "Select a playlist…" },
-            ...playlists.map((p) => ({ value: String(p.id), label: `${p.emoji ? `${p.emoji} ` : ""}${p.name}`, typed: p.name })),
-          ]}
-        />
-        <Button type="button" variant="ghost" disabled={!chosen || adding} onClick={add} className="shrink-0">
-          Add
-        </Button>
-      </div>
-    </div>
   )
 }
 

@@ -347,6 +347,7 @@ export function SongTable({
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
   const beforeTitle = tableColspan - visibleColumns.length + visibleColumns.findIndex((col) => col.id === "title")
+  const artistShown = visibleColumns.some((col) => col.id === "artist")
 
   // what the title has above its smallest; a line is pulled no further than there is room
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
@@ -686,7 +687,7 @@ export function SongTable({
             isDraggable={isDraggable}
           />
           <tbody>
-            {/* in the shape of the rows to come: the cover and two lines under the title, a short line elsewhere */}
+            {/* in the shape of the rows to come: the cover and the lines beside it, a short line elsewhere */}
             {[...Array(6)].map((_, i) => (
               <tr key={i} className="h-14">
                 {isDraggable && <td />}
@@ -697,7 +698,7 @@ export function SongTable({
                         <Skeleton className="h-10 w-10 flex-none rounded-md" />
                         <div className="space-y-2">
                           <Skeleton className="h-3.5 w-48 max-w-full" />
-                          <Skeleton className="h-3 w-32 max-w-full" />
+                          {!artistShown && <Skeleton className="h-3 w-32 max-w-full" />}
                         </div>
                       </div>
                     ) : (

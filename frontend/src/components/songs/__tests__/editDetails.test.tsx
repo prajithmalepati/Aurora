@@ -32,10 +32,14 @@ const draw = (songs: Song[]) => {
 describe("Edit details", () => {
   it("has the eight fields of one song, each with its label", () => {
     const { box, labels } = draw([song(1, { edited: true })])
-    expect(labels).toEqual(["title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number", "playlist"])
+    expect(labels).toEqual(["title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number"])
     for (const id of labels) expect(box).toContain(`id="edit-${id}"`)
     expect(box).toContain("Changed in Aurora only. Your files stay as they are.")
     expect(box).toContain("Use the file&#x27;s details")
+  })
+
+  it("is about the song's details only: playlists are in its menu", () => {
+    expect(draw([song(1)]).box).not.toMatch(/playlist/i)
   })
 
   it("offers several songs what they can share, and says where they differ", () => {
