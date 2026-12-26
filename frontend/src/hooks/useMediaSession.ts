@@ -2,14 +2,9 @@ import { useEffect } from "react"
 import { usePlayerStore } from "@/stores/playerStore"
 import { getAuroraToken } from "@/lib/api"
 import { songToMediaMetadata } from "@/lib/mediaSession"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { connectShellMedia, coverOf, useShellMedia, type Button } from "@/lib/shellMedia"
 import { watchSoundDevice } from "@/lib/soundDevice"
-
-/** Same rule as the PlayerBar previous button: past 3 s restart, otherwise go back. */
-export function previousTrackAction(seek: number): "restart" | "previous" {
-  return seek > 3 ? "restart" : "previous"
-}
 
 /** What the system's buttons do, whether the page or the shell got them. */
 export function press(button: Button): void {
@@ -23,12 +18,8 @@ export function press(button: Button): void {
       return player.togglePlay()
     case "next":
       return player.skip()
-    case "previous": {
-      const action = previousTrackAction(player.seek)
-      requestSeek(0)
-      if (action === "previous") player.previous()
-      return
-    }
+    case "previous":
+      return goBack()
     case "seek":
       return requestSeek(button.to)
   }

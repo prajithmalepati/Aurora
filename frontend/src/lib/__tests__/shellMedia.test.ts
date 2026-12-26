@@ -160,4 +160,15 @@ describe("the shell is told", () => {
     pushed({ payload: { action: "seek", to: 42 } })
     expect(seek.mock.calls).toEqual([[0], [42]])
   })
+
+  it("and Previous starts a cut song at its cut", () => {
+    const seek = vi.fn()
+    registerSeek(seek)
+    const cut = { ...song(2), start_time_ms: 60_000 }
+    player().playSong(cut, [song(1), cut])
+    player().setSeek(80)
+    pushed({ payload: { action: "previous" } })
+    expect(seek.mock.calls).toEqual([[60]])
+    expect(player().currentSong?.id).toBe(2)
+  })
 })

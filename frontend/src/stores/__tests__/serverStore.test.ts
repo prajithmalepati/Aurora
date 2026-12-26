@@ -188,10 +188,11 @@ describe("removing the server a queue comes from", () => {
     const song = (id: number, source: string) => ({ id, title: `${id}`, artist: "A", duration: 60, file_path: source === "local" ? "/a.mp3" : null, source }) as never
     const queue = [song(1, "server:1"), song(2, "local"), song(3, "server:1"), song(4, "server:1")]
     useServerStore.setState({ servers: [server] })
-    usePlayerStore.setState({ queue, queueIndex: 2, currentSong: queue[2], isPlaying: false, isShuffled: false, originalQueue: [] })
+    usePlayerStore.setState({ queue, queueIndex: 2, queueHistory: [queue[0]], currentSong: queue[2], isPlaying: false, isShuffled: false, originalQueue: [] })
     fetching(() => answer(200, { data: [] }))
     await useServerStore.getState().remove(1)
     expect(usePlayerStore.getState()).toMatchObject({ queue: [{ id: 2 }], currentSong: { id: 2 }, isPlaying: false })
+    expect(usePlayerStore.getState().queueHistory).toEqual([])
     expect(undo).not.toHaveBeenCalled()
   })
 })

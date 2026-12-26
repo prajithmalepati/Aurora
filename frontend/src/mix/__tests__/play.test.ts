@@ -239,6 +239,20 @@ describe("playHistory", () => {
     expect(get.mock.calls.map((c) => c[0])).toEqual(["/history?limit=200&before=100", "/history?limit=200&before=50"])
   })
 
+  it("stands at the pressed play when the song was heard more than once", async () => {
+    const { playHistory, store, queue } = await load()
+    await playHistory([song(1), song(2), song(1), song(3)], null, { at: 2 })
+    expect(queue()).toEqual([1, 2, 1, 3])
+    expect(store.getState().queueIndex).toBe(2)
+  })
+
+  it("leaves the song that sounds alone when the page's Play is pressed", async () => {
+    const { playHistory, store } = await load()
+    store.getState().playSong(song(1))
+    await playHistory([song(1), song(2)], null)
+    expect(store.getState()).toMatchObject({ queueIndex: 0, songStarts: 0 })
+  })
+
   it("shuffles every song ever played, each once", async () => {
     const { playHistory, queue } = await load()
     servePages()

@@ -13,6 +13,7 @@ import { useAddonStore } from "@/stores/addonStore"
 import { sourceName, sourceOf } from "@/lib/songSource"
 import { useServerStore } from "@/stores/serverStore"
 import { useListWindow } from "@/lib/listWindow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
@@ -87,6 +88,8 @@ function SortableQueueItem({
       style={style}
       {...menu}
       onKeyDown={onKeyDown}
+      role="group"
+      aria-label={`Play ${song.title}`}
       tabIndex={0}
       data-queue-at={actualIndex}
       className="group has-more relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
@@ -254,7 +257,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue)
   const reorderQueue = usePlayerStore((state) => state.reorderQueue)
   const clearQueue = usePlayerStore((state) => state.clearQueue)
-  const playSong = usePlayerStore((state) => state.playSong)
+  const playHeard = usePlayerStore((state) => state.playHeard)
   const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -428,12 +431,20 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             exit={{ height: 0, opacity: 0 }}
                             transition={{ duration: 0.2 }}
                           >
-                            {recentHistory.map((song, i) => (
+                            {recentHistory.map((song, i) => {
+                              const menu = menuProps(() => songsTarget([song], { play: () => playHeard(song) }))
+                              return (
                               <div
                                 key={`history-${song.id}-${i}`}
                                 className="has-more flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
-                                onClick={() => playSong(song, queue)}
-                                {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => playHeard(song)}
+                                {...menu}
+                                onKeyDown={(e) => {
+                                  menu.onKeyDown(e)
+                                  onPressKeys(e, () => playHeard(song))
+                                }}
                               >
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
@@ -468,11 +479,12 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton
-                                  target={() => songsTarget([song], { play: () => playSong(song, queue) })}
+                                  target={() => songsTarget([song], { play: () => playHeard(song) })}
                                   label={`More for ${song.title}`}
                                 />
                               </div>
-                            ))}
+                              )
+                            })}
                           </motion.div>
                         )}
                       </AnimatePresence>

@@ -204,15 +204,7 @@ export const useSongStore = create<SongState>((set, get) => ({
   deleteSong: async (id, { quiet = false } = {}) => {
     try {
       await api.delete(`/songs/${id}`)
-      const playerState = usePlayerStore.getState()
-      if (playerState.currentSong?.id === id) {
-        const queueIdx = playerState.queue.findIndex(s => s.id === id)
-        if (queueIdx !== -1) {
-          playerState.removeFromQueue(queueIdx, { quiet: true })
-        } else {
-          playerState.stop()
-        }
-      }
+      usePlayerStore.getState().forget((song) => song.id === id)
       if (quiet) return
       await get().refetchSongs()
       toast.success("Song deleted")

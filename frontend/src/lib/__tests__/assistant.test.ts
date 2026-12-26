@@ -75,6 +75,11 @@ describe("an assistant's commands", () => {
     expect(player().currentSong?.id).toBe(2)
     await run({ do: "control", action: "previous" })
     expect(player().currentSong?.id).toBe(1)
+    player().playSong({ ...songs[1], start_time_ms: 60_000 }, songs)
+    player().setSeek(80)
+    await run({ do: "control", action: "previous" })
+    expect(seek).toHaveBeenLastCalledWith(60)
+    expect(player().currentSong?.id).toBe(2)
   })
 
   it("says so when there is nothing to play", async () => {
