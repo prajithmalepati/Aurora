@@ -3158,11 +3158,11 @@ mod tests {
     fn an_order_that_does_not_name_every_song_once_changes_nothing() {
         let conn = playlist_of_three();
         for ids in [&[1, 1, 2, 3][..], &[3, 2], &[3, 2, 1, 4], &[1, 1, 2], &[]] {
-            let refused = reorder_playlist_songs(&conn, 1, ids);
+            let refused = reorder_playlist_songs(&conn, 1, ids, &[]);
             assert!(matches!(refused, Err(PlaylistError::IdMismatch)), "{ids:?}: {refused:?}");
             assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)], "{ids:?}");
         }
-        reorder_playlist_songs(&conn, 1, &[3, 1, 2]).unwrap();
+        reorder_playlist_songs(&conn, 1, &[3, 1, 2], &[]).unwrap();
         assert_eq!(places(&conn), [(3, 0), (1, 1), (2, 2)]);
     }
 
@@ -3174,7 +3174,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'full'); END",
         )
         .unwrap();
-        assert!(matches!(reorder_playlist_songs(&conn, 1, &[3, 1, 2]), Err(PlaylistError::Db(_))));
+        assert!(matches!(reorder_playlist_songs(&conn, 1, &[3, 1, 2], &[]), Err(PlaylistError::Db(_))));
         assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)]);
         assert!(conn.is_autocommit());
     }

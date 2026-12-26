@@ -79,6 +79,11 @@ impl Music {
         Self { first: Box::new(first), second: second.map(Box::new) }
     }
 
+    /// The address the server was added with.
+    pub fn base_url(&self) -> &str {
+        self.first.base_url()
+    }
+
     /// `ask` at the address that goes first, and at the other only when nobody
     /// answers there. A refusal or an error is an answer.
     async fn at_either<'a, T, F>(&'a self, ask: impl Fn(&'a One) -> F) -> Result<T, Error>
