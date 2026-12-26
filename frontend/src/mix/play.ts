@@ -24,7 +24,7 @@ async function songsOf(ids: number[]): Promise<Song[]> {
 }
 
 /** The first playable songs at or after `from`, or failing that before it. */
-async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[]; start: number; end: number } | null> {
+export async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[]; start: number; end: number } | null> {
   for (const [first, last] of [[from, ids.length], [0, from]]) {
     for (let start = first; start < last; start += FIRST_BATCH) {
       const end = Math.min(last, start + FIRST_BATCH)
