@@ -36,7 +36,7 @@ pub struct SongLookup {
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
     Ok(conn
         .query_row(
-            "SELECT title, artist, album, duration, file_path, source, external_id FROM songs WHERE id = ?1",
+            "SELECT title, artist, COALESCE(album_tag, album), duration, file_path, source, external_id FROM songs WHERE id = ?1",
             params![song_id],
             |r| {
                 Ok(SongLookup {

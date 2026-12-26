@@ -1,4 +1,5 @@
 pub mod addons;
+pub mod album_name;
 pub mod csv_list;
 pub mod db;
 pub mod filter;

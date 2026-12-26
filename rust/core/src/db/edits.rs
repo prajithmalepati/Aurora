@@ -5,6 +5,10 @@
 //! for them. A later write from a file or a server leaves those columns alone
 //! and only notes what it would have said, which is also how a moved file is
 //! still known by its own tags. Nothing here writes into a music file.
+//!
+//! The album is shown as [`album_name::shown`] gives it. `songs.album_tag` is what the
+//! file says where that differs, and NULL while the album is one a person typed:
+//! then the note in `user_edits` has the file's word, as for any field.
 
 use std::collections::BTreeMap;
 
@@ -15,29 +19,50 @@ use serde_json::{Map, Value as Json};
 
 use super::lyrics::forget_looked_up;
 use super::queries::chrono_now;
+use crate::album_name;
 use crate::scanner::ScannedMetadata;
 
 /// The fields a person can change. Each is a column of `songs`.
 pub const FIELDS: [&str; 8] =
     ["title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number"];
 
-/// Columns that only say the artist again: they go where the artist goes.
-const ARTIST_LISTS: [&str; 2] = ["artists", "featured_artists"];
+/// Columns that only add to what a field says, after that field: they go where it goes.
+const BESIDE: [(&str, &str); 3] = [("artist", "artists"), ("artist", "featured_artists"), ("album", "album_tag")];
+
+fn beside(field: &str) -> impl Iterator<Item = &'static str> {
+    BESIDE.into_iter().filter(move |(of, _)| *of == field).map(|(_, column)| column)
+}
+
+/// Every column this module writes.
+fn all_columns() -> impl Iterator<Item = &'static str> {
+    FIELDS.into_iter().chain(BESIDE.into_iter().map(|(_, column)| column))
+}
 
 /// The field that decides about `column`, if a person can change it.
 fn field_of(column: &str) -> Option<&'static str> {
-    let column = if ARTIST_LISTS.contains(&column) { "artist" } else { column };
+    let column = BESIDE.into_iter().find(|(_, c)| *c == column).map_or(column, |(field, _)| field);
     FIELDS.into_iter().find(|f| *f == column)
+}
+
+/// The SQL for what goes into `column` when a file or a server says `value`. `album` and `album_tag` are both given its
+/// album.
+pub(crate) fn taken(column: &str, value: &str) -> String {
+    match column {
+        "album" => format!("aurora_album({value})"),
+        "album_tag" => format!("NULLIF({value}, aurora_album({value}))"),
+        _ => value.to_string(),
+    }
 }
 
 /// The SQL for what `column` becomes when a file or a server says `value`:
 /// what a person typed stays.
 pub(crate) fn kept(column: &str, value: &str) -> String {
+    let value = taken(column, value);
     match field_of(column) {
         Some(field) => format!(
             "CASE WHEN json_type(user_edits, '$.{field}') IS NULL THEN {value} ELSE {column} END"
         ),
-        None => value.to_string(),
+        None => value,
     }
 }
 
@@ -54,8 +79,9 @@ pub(crate) fn file_says<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>)
 
 /// The SQL for what the file says in `column`, whatever the person typed.
 pub(crate) fn said(column: &str) -> String {
+    let unedited = if column == "album" { "COALESCE(album_tag, album)" } else { column };
     format!(
-        "CASE WHEN json_type(user_edits, '$.{column}') IS NULL THEN {column} \
+        "CASE WHEN json_type(user_edits, '$.{column}') IS NULL THEN {unedited} \
          ELSE json_extract(user_edits, '$.{column}') END"
     )
 }
@@ -74,9 +100,8 @@ pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result
         if marks.contains_key(field) {
             continue;
         }
-        marks.insert(field.to_string(), to_json(&new.words[field]));
-        let also = ARTIST_LISTS.into_iter().filter(|_| field == "artist");
-        columns.extend(std::iter::once(field).chain(also).map(|c| (c, old.words[c].clone())));
+        marks.insert(field.to_string(), new.unedited(field));
+        columns.extend(std::iter::once(field).chain(beside(field)).map(|c| (c, old.words[c].clone())));
     }
     if !columns.is_empty() {
         write(conn, new_id, &columns, Some(Json::Object(marks).to_string()), &chrono_now())?;
@@ -121,7 +146,7 @@ pub struct Before {
 const LIMIT: i64 = 9999;
 
 /// The words lyrics are asked for by.
-const ASKED_BY: [&str; 4] = ["title", "artist", "album", "album_artist"];
+const ASKED_BY: [&str; 5] = ["title", "artist", "album", "album_tag", "album_artist"];
 
 /// One field as typed. Empty clears it, except title and artist.
 fn typed(field: &str, value: &Json) -> Result<Value, EditError> {
@@ -175,7 +200,7 @@ struct Row {
 
 impl Row {
     fn read(conn: &Connection, id: i64) -> Result<Row, EditError> {
-        let columns: Vec<&'static str> = FIELDS.into_iter().chain(ARTIST_LISTS).collect();
+        let columns: Vec<&'static str> = all_columns().collect();
         let sql = format!("SELECT {}, user_edits FROM songs WHERE id = ?1", columns.join(", "));
         conn.query_row(&sql, [id], |r| {
             let mut words = BTreeMap::new();
@@ -191,6 +216,12 @@ impl Row {
     /// The typed fields, each with what the file or the server says.
     fn marks(&self) -> Map<String, Json> {
         self.edits.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default()
+    }
+
+    /// What the file or the server says in a field nobody typed in.
+    fn unedited(&self, field: &str) -> Json {
+        let tag = self.words.get("album_tag").filter(|tag| field == "album" && **tag != Value::Null);
+        tag.or(self.words.get(field)).map_or(Json::Null, to_json)
     }
 
     fn before(&self, id: i64, columns: impl IntoIterator<Item = &'static str>) -> Before {
@@ -266,12 +297,10 @@ pub fn edit(conn: &Connection, ids: &[i64], fields: &Map<String, Json>) -> Resul
         }
         let mut marks = row.marks();
         for (field, _) in &changes {
-            let file = row.words.get(field).map_or(Json::Null, to_json);
-            marks.entry(*field).or_insert(file);
+            marks.entry(*field).or_insert_with(|| row.unedited(field));
         }
-        if changes.iter().any(|(field, _)| *field == "artist") {
-            changes.extend(ARTIST_LISTS.map(|list| (list, Value::Null)));
-        }
+        let emptied: Vec<&'static str> = changes.iter().flat_map(|(field, _)| beside(field)).collect();
+        changes.extend(emptied.into_iter().map(|column| (column, Value::Null)));
         before.push(row.before(id, changes.iter().map(|(c, _)| *c)));
         write(&tx, id, &changes, Some(Json::Object(marks).to_string()), &now)?;
     }
@@ -288,11 +317,7 @@ pub fn restore(conn: &Connection, before: &[Before]) -> Result<Vec<i64>, EditErr
     for song in before {
         let mut columns = Vec::new();
         for (name, value) in &song.values {
-            let column = FIELDS
-                .into_iter()
-                .chain(ARTIST_LISTS)
-                .find(|c| c == name)
-                .ok_or(EditError::Invalid("Unknown field"))?;
+            let column = all_columns().find(|c| c == name).ok_or(EditError::Invalid("Unknown field"))?;
             let value = from_json(value)?;
             if matches!(column, "title" | "artist") && !matches!(&value, Value::Text(s) if !s.is_empty()) {
                 return Err(EditError::Invalid("Title and artist cannot be empty"));
@@ -333,7 +358,7 @@ pub fn take_file(conn: &Connection, id: i64, file: Option<&ScannedMetadata>) -> 
         let marks = row.marks();
         FIELDS.into_iter().filter_map(|f| Some((f, from_json(marks.get(f)?).ok()?))).collect()
     };
-    let columns: Vec<(&'static str, Value)> = file.map_or_else(noted, |m| {
+    let mut columns: Vec<(&'static str, Value)> = file.map_or_else(noted, |m| {
         let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
         let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
         let list = |v: Option<&Vec<String>>| {
@@ -352,6 +377,16 @@ pub fn take_file(conn: &Connection, id: i64, file: Option<&ScannedMetadata>) -> 
             ("disc_number", int(m.disc_number)),
         ]
     });
+    if let Some((_, album)) = columns.iter_mut().find(|(column, _)| *column == "album") {
+        let mut tag = Value::Null;
+        if let Value::Text(said) = album {
+            let shown = album_name::shown(said).to_string();
+            if shown != *said {
+                tag = Value::Text(std::mem::replace(said, shown));
+            }
+        }
+        columns.push(("album_tag", tag));
+    }
     let before = row.before(id, columns.iter().map(|(c, _)| *c));
     write(&tx, id, &columns, None, &chrono_now())?;
     if file.is_none() {

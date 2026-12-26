@@ -65,6 +65,10 @@ A song of at least 30 seconds counts once you have listened to half of it, or to
 
 Right-click a song, or several selected ones, and choose **Edit details**. What you type stays, also when Aurora reads the file again. It is kept in Aurora's library: your music files are not changed, so other programs do not see it. To go back, open the song's details and press **Use the file's details**.
 
+## Songs released from a film
+
+A single is often its own album, named like `Paper Lanterns (From "Harbor Lights") - Single`. Aurora shows such a song under the album in the quotes, here Harbor Lights. All singles of one film are one album, also by different singers and from different folders. Your files are not changed. Lyrics lookups and scrobbles still send the name from the file, and `album:` finds the song by either name. If you want another album, type it in **Edit details**.
+
 ## Finding the song that plays
 
 Open the menu of the playing song, in the player bar or on its page, and choose **Show in list**. Aurora goes to the list it plays from and marks its row.

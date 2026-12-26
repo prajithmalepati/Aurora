@@ -844,8 +844,9 @@ fn import_one(
         .as_ref()
         .and_then(|p| serde_json::to_string(p).ok());
 
+    let (album, album_tag) = (edits::taken("album", "?3"), edits::taken("album_tag", "?3"));
     conn.execute(
-        "INSERT INTO songs
+        &format!("INSERT INTO songs
            (title, artist, album, duration, file_path, file_format,
             album_art_path, source, waveform_peaks, dominant_color,
             dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y,
@@ -856,8 +857,8 @@ fn import_one(
             artists, featured_artists,
             created_at, updated_at,
             year, genre, track_number, disc_number, album_artist,
-            metadata_version)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,1)",
+            album_tag, metadata_version)
+         VALUES (?1,?2,{album},?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,{album_tag},1)"),
         rusqlite::params![
             metadata.title, metadata.artist, metadata.album,
             metadata.duration, incoming_path, incoming_fmt,
@@ -958,6 +959,7 @@ fn update_song_in_place(
         ("title", "?1"),
         ("artist", "?2"),
         ("album", "?3"),
+        ("album_tag", "?3"),
         ("artists", "?24"),
         ("featured_artists", "?25"),
         ("year", "?28"),
@@ -1046,7 +1048,7 @@ fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_js
         "id": song_id,
         "title": metadata.title,
         "artist": metadata.artist,
-        "album": metadata.album,
+        "album": metadata.album.as_deref().map(crate::album_name::shown),
         "duration": metadata.duration,
         "file_path": metadata.file_path,
         "file_format": metadata.file_format,

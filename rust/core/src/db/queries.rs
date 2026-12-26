@@ -869,7 +869,8 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    s.missing_since IS NOT NULL AS missing
+    s.missing_since IS NOT NULL AS missing,
+    s.album_tag AS album_tag
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
 LEFT JOIN song_tags st ON s.id = st.song_id
@@ -1493,7 +1494,8 @@ pub fn get_playlist_for_export(
         Ok(serde_json::json!({
             "title": row.get::<_, String>(pl_col::TITLE)?,
             "artist": row.get::<_, String>(pl_col::ARTIST)?,
-            "album": row.get::<_, Option<String>>(pl_col::ALBUM)?,
+            // as the file says it, which is how another library knows the song
+            "album": row.get::<_, Option<String>>("album_tag")?.or(row.get(pl_col::ALBUM)?),
             "duration": row.get::<_, Option<i64>>(pl_col::DURATION)?,
             "file_path": row.get::<_, Option<String>>(pl_col::FILE_PATH)?,
             "file_format": row.get::<_, Option<String>>(pl_col::FILE_FORMAT)?,
@@ -1924,6 +1926,8 @@ struct Album {
 struct AlbumMember {
     id: i64,
     artist: String,
+    /// as the song has it, which the wall may not go by
+    album_artist: Option<String>,
     duration: i64,
     cover: Option<String>,
     color: Option<String>,
@@ -1960,14 +1964,19 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 /// - songs without one: those of one album name in one folder. Their artist is the one they all have (featured artists
 ///   aside), else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
 ///   same one, they join it;
+/// - songs released from a film (`album_tag`): their album artist is that of the single, so it counts only if a person
+///   typed it. The others join the songs of that very album in their folder, else they are one album wherever they lie;
 /// - songs without an album: by their artist.
 ///
 /// With `gone`, songs marked missing count too.
 fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album>> {
     let mut stmt = conn.prepare(
-        "SELECT id, COALESCE(album, 'Unknown Album'), artist, NULLIF(album_artist, ''), file_path, source, \
+        "SELECT id, COALESCE(album, 'Unknown Album'), artist, \
+         CASE WHEN album_tag IS NULL OR json_type(user_edits, '$.album_artist') IS NOT NULL \
+              THEN NULLIF(album_artist, '') END, file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
-         external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END \
+         external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END, NULLIF(album_artist, ''), \
+         album_tag IS NOT NULL \
          FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![only, gone])?;
@@ -1975,6 +1984,7 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
     // by album name and place: the album artists named there, and the songs there that name none
     let mut named: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
     let mut unnamed: HashMap<(String, String), Vec<AlbumMember>> = HashMap::new();
+    let mut singles: HashMap<(String, String), Vec<AlbumMember>> = HashMap::new();
     while let Some(row) = rows.next()? {
         let name: String = row.get(1)?;
         let album_artist: Option<String> = row.get(3)?;
@@ -1982,35 +1992,51 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
         let member = AlbumMember {
             id: row.get(0)?,
             artist: row.get(2)?,
+            album_artist: row.get(12)?,
             duration: row.get(6)?,
             cover: row.get(7)?,
             color: row.get(8)?,
             served: row.get::<_, Option<String>>(11)?.map(|url| (source.clone(), url)),
         };
         let has_album: bool = row.get(9)?;
+        let from_film: bool = row.get(13)?;
         let place = || -> rusqlite::Result<String> {
             let (path, id): (Option<String>, Option<String>) = (row.get(4)?, row.get(10)?);
             Ok(album_place(path.as_deref(), &source, id.as_deref()))
         };
         match album_artist {
             Some(artist) => {
-                if has_album {
+                if has_album && !from_film {
                     named.entry((name.clone(), place()?)).or_default().insert(artist.clone());
                 }
                 found.entry((name, artist)).or_default().push(member);
             }
+            None if from_film => singles.entry((name, place()?)).or_default().push(member),
             None if has_album => unnamed.entry((name, place()?)).or_default().push(member),
             None => found.entry((name, member.artist.clone())).or_default().push(member),
         }
     }
+    let mut films: HashMap<String, Vec<AlbumMember>> = HashMap::new();
+    for (key, songs) in singles {
+        if unnamed.contains_key(&key) || named.get(&key).is_some_and(|artists| artists.len() == 1) {
+            unnamed.entry(key).or_default().extend(songs);
+        } else {
+            films.entry(key.0).or_default().extend(songs);
+        }
+    }
+    let common_artist = |songs: &[AlbumMember]| {
+        let one = songs.first().map(|first| main_artist(&first.artist));
+        one.filter(|one| songs.iter().all(|s| main_artist(&s.artist) == *one)).unwrap_or("Various Artists").to_string()
+    };
+    for (name, songs) in films {
+        found.entry((name, common_artist(&songs))).or_default().extend(songs);
+    }
     for (key, songs) in unnamed {
         let artist = match named.get(&key) {
             Some(artists) if artists.len() == 1 => artists.iter().next().cloned(),
-            _ => songs.first().map(|first| main_artist(&first.artist))
-                .filter(|one| songs.iter().all(|s| main_artist(&s.artist) == *one))
-                .map(str::to_string),
+            _ => None,
         };
-        let artist = artist.unwrap_or_else(|| "Various Artists".to_string());
+        let artist = artist.unwrap_or_else(|| common_artist(&songs));
         // two folders that come to the same name and artist are one tile: nothing could tell them apart
         found.entry((key.0, artist)).or_default().extend(songs);
     }
@@ -2060,8 +2086,8 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
 }
 
 /// Get the songs of an album, by its name and an artist: the album of that name the wall names with that artist, else
-/// the one that holds a song by them. Returns the artist the wall names it with, and the songs. Without an artist, every
-/// song of that name, and no artist.
+/// the one that holds a song with that artist or album artist. Returns the artist the wall names it with, and the songs.
+/// Without an artist, every song of that name, and no artist.
 /// Uses COALESCE for NULL album -> "Unknown Album".
 /// Returns songs in the order disc, track, title; those without a number after those with one.
 pub fn get_album_songs(
@@ -2083,7 +2109,10 @@ pub fn get_album_songs(
     let album = all
         .iter()
         .find(|a| a.artist == artist)
-        .or_else(|| all.iter().find(|a| a.songs.iter().any(|s| s.artist == artist)));
+        .or_else(|| {
+            let by = |s: &AlbumMember| s.artist == artist || s.album_artist.as_deref() == Some(artist);
+            all.iter().find(|a| a.songs.iter().any(by))
+        });
     let ids: HashSet<i64> = album.iter().flat_map(|a| a.songs.iter().map(|s| s.id)).collect();
     songs.retain(|song| song["id"].as_i64().is_some_and(|id| ids.contains(&id)));
     Ok((album.map(|a| a.artist.clone()), songs))
