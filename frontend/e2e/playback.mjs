@@ -1779,7 +1779,7 @@ async function historyLive({ page, lib }) {
 
 /** A playlist's own fade, and a save that does not speak of the fade. */
 async function playlistFade({ page, lib }) {
-  const name = `Fade ${Date.now()}`
+  const name = `Fade ${Date.now() % 10000}`
   const { data } = await apiCall("POST", "/playlists", { name, color: "#a78bfa" })
   await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: lib.get("len_45s.flac").id })
   const read = async () => (await apiCall("GET", `/playlists/${data.id}`)).data
@@ -1792,6 +1792,9 @@ async function playlistFade({ page, lib }) {
     await dialog.waitFor({ state: "hidden" })
     await sleep(500)
   }
+  const seen = (label) => page.getByRole("button", { name: label }).first().isVisible()
+  check("playlist: the fade and Delete stand in the head of a small window", (await seen(/^Between songs/)) && (await seen("Delete playlist")),
+    `${page.viewportSize()?.width}`)
   await open()
   await dialog.getByLabel("Name").fill(`${name} b`)
   await save()

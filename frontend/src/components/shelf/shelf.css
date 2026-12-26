@@ -255,7 +255,8 @@
 }
 
 /* What gives way (useMakeWay measures it): first the count, which goes under the title;
-   then the words beside the signs; then the search field and the title; beside a panel also a playlist's own buttons, and
+   then the words beside the signs, and room of the search field; then the fade and Delete, which are under Edit and More
+   too; then the title; beside a panel also a playlist's own buttons, and
    the list's tools where nothing else is left to go */
 .shelf-head[data-tight]:not([data-tight="1"]) .shelf-name {
   flex: 0 1 auto;
@@ -287,16 +288,16 @@
   height: 36px;
   padding: 0;
 }
-.shelf-head[data-tight]:not([data-tight="1"]) .head-spare,
-.shelf-head:is([data-tight="3"], [data-tight="4"]) .shelf-name > :not(.shelf-title),
-.shelf-head:is([data-tight="3"], [data-tight="4"]) .head-crowd,
-.shelf-head[data-tight="4"] .head-tools:not(:has([data-ticking])) {
+.shelf-head[data-tight]:not([data-tight="1"], [data-tight="2"]) .head-spare,
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-name > :not(.shelf-title),
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .head-crowd,
+.shelf-head[data-tight="5"] .head-tools:not(:has([data-ticking])) {
   display: none;
 }
-.shelf-head:is([data-tight="3"], [data-tight="4"]) {
+.shelf-head:is([data-tight="4"], [data-tight="5"]) {
   gap: 14px;
 }
-.shelf-head:is([data-tight="3"], [data-tight="4"]) .shelf-name:has(> .shelf-title:not(:first-child)) {
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-name:has(> .shelf-title:not(:first-child)) {
   min-width: 110px;
 }
 /* where the line has no room beside the name it stands under it, inside the head's height. It takes its width from the
@@ -339,7 +340,7 @@
 .shelf-head[data-tight] .shelf-title h1 {
   font-size: clamp(26px, 4.4vh, 36px);
 }
-.shelf-head:is([data-tight="3"], [data-tight="4"]) .shelf-title h1 {
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-title h1 {
   font-size: 26px;
 }
 .shelf-head[data-tight] .shelf-title p {

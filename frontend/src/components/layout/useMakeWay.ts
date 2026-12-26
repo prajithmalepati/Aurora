@@ -35,13 +35,13 @@ function fit(head: HTMLElement, rows: HTMLElement[], end: number, height: number
   const fits = () =>
     head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
   const title = head.querySelector("h1")
-  const most = head.matches(".shelf-head") ? 4 : 1
-  for (const by of most === 1 ? [0, 1] : [0, 1, 2]) {
+  const most = head.matches(".shelf-head") ? 5 : 1
+  for (const by of most === 1 ? [0, 1] : [0, 1, 2, 3]) {
     tighten(head, by)
     if (fits() && (!title || whole(title))) return true
   }
   // a long title is cut, and nothing more goes for it
-  for (let by = most === 1 ? 0 : 2; by <= most; by++) {
+  for (let by = most === 1 ? 0 : 3; by <= most; by++) {
     tighten(head, by)
     if (fits()) return true
   }
