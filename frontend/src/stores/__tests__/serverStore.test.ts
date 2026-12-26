@@ -189,6 +189,14 @@ describe("looking by itself", () => {
     }
   })
 
+  it("waits its time before it asks a server again that could be read only in part", async () => {
+    const { useServerStore } = await import("@/stores/serverStore")
+    useServerStore.setState({ tried: {} })
+    const inPart = () => events({ ...done, complete: false })
+    expect((await look([server], inPart)).store.tried[1].failures).toBe(0)
+    expect((await look([server], inPart, "lookAtDue")).looked).toHaveLength(1)
+  })
+
   it("forgets the failures once it has worked", async () => {
     const { useServerStore } = await import("@/stores/serverStore")
     useServerStore.setState({ servers: [server], tried: { 1: { at: 0, failures: 4 } } })

@@ -60,7 +60,7 @@ const LONGEST_PAUSE = 6 * HOUR
 
 export const lookEvery = (server: Server) => server.look_every ?? HOUR
 
-/** The last look that did not come to its end, and how many in a row failed. */
+/** The last look that failed or could not read everything, and how many in a row failed. */
 export interface Tried {
   at: number
   failures: number
@@ -293,6 +293,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const emptyStorage = before?.kind === "webdav" && before.song_count === 0
     let shown = !quiet
     let failed = false
+    let partly = false
     try {
       const pass = await sync(id, stop.signal, markGone, {
         count,
@@ -305,6 +306,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
           shown = true
         },
       })
+      partly = !pass.complete
       if (pass.added || pass.updated || pass.restored || pass.missing || get().tags[id]) reloadLibrary(quiet)
       if (pass.held_back && !(quiet && before?.held_back)) toast.warning(heldMessage(pass.held_back, name()), { duration: 8000 })
       else if (quiet) {
@@ -325,6 +327,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
         const failures = (s.tried[id]?.failures ?? 0) + (stop.signal.aborted ? 0 : 1)
         const tried = others(s.tried)
         if (failed) tried[id] = { at: Date.now(), failures }
+        // the server does not count such a look, so without this the next one would follow at once
+        else if (partly) tried[id] = { at: Date.now(), failures: 0 }
         return { reading: others(s.reading), tags: others(s.tags), tried }
       })
     }
