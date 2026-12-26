@@ -150,15 +150,15 @@ export function FoldersView() {
   const handlePlaySong = useCallback((song: Song) => play(song, songs), [play, songs])
 
   const handlePlayAll = useCallback(() => {
-    if (songs.length === 0) return
+    if (pending || songs.length === 0) return
     play(songs[0], songs)
-  }, [songs, play])
+  }, [pending, songs, play])
 
   const handleShuffleAll = useCallback(() => {
-    if (songs.length === 0) return
+    if (pending || songs.length === 0) return
     const mixed = shuffled(songs)
     play(mixed[0], mixed)
-  }, [songs, play])
+  }, [pending, songs, play])
 
   // "Show in list" may ask for a song that is in a folder below
   useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setRecursive(true))), [])
@@ -261,8 +261,9 @@ export function FoldersView() {
         count={currentPath && !pending ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
         pending={treeLoading || pending}
-        onPlay={!pending && songs.length ? handlePlayAll : undefined}
-        onShuffle={!pending && songs.length ? handleShuffleAll : undefined}
+        // the buttons stay while another folder's songs are on their way, and wait for them
+        onPlay={songs.length ? handlePlayAll : undefined}
+        onShuffle={songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"
         menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />

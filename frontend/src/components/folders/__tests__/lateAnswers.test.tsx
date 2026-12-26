@@ -71,14 +71,17 @@ describe("folders, when an answer is late", () => {
     expect(view.text()).toMatch(/^\[B\].*\(Bee\)/)
   })
 
-  it("offers no Play while the songs of the folder are on their way", async () => {
+  it("keeps Play in its place while the songs of the folder are on their way, and it plays only those", async () => {
     const view = await draw(<FoldersView />)
     await waiting[0].answer("Ay")
     await open(view, "B")
     expect(view.text()).toContain("[B pending]")
-    expect(view.button("Play")).toBeUndefined()
+    await view.press("Play")
+    await view.press("Shuffle")
+    expect(playSong).not.toHaveBeenCalled()
     await waiting[1].answer("Bee")
-    expect(view.button("Play")).toBeDefined()
+    await view.press("Play")
+    expect(playSong.mock.calls.map(([song]) => song.title)).toEqual(["Bee"])
   })
 
   it("shows what the Subfolders switch says now", async () => {
