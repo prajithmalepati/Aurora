@@ -958,8 +958,8 @@ describe("Scene", () => {
         w.scene.setShelf(songs && { length: songs.length, id: (i) => songs[i].id, cover: (i) => covers.find((c) => c.id === songs[i].coverId)! })
         await w.run(3)
         // tilted as above a list for as long as anything of it is seen
-        expect(w.drawn.filter((f) => (f.u.uPlain as number) < 0.99 && f.u.uNP > 0).every((f) => f.u.uNP === 1)).toBe(true)
-        expect(w.drawn.some((f) => (f.u.uPlain as number) > 0.2 && (f.u.uPlain as number) < 0.8)).toBe(true)
+        expect(w.drawn.filter((f) => f.plain < 0.99 && f.u.uNP > 0).every((f) => f.u.uNP === 1)).toBe(true)
+        expect(w.drawn.some((f) => f.plain > 0.2 && f.plain < 0.8)).toBe(true)
         const fronts = w.drawn.flatMap((f) => (f.sprites.length ? [f.sprites.reduce((a, b) => (b.z < a.z ? b : a))] : []))
         expect(fronts.every((s) => Math.hypot(s.x - stood.x, s.y - stood.y) < 2)).toBe(true)
         expect(w.last().u.uNP).toBe(ground === "none" ? 0 : 1)
@@ -979,6 +979,41 @@ describe("Scene", () => {
         expect(Math.max(...bare)).toBeLessThan(0.05)
         expect(w.last().fieldFade).toBe(ground === "none" ? 0 : 1)
       }
+    })
+
+    it("give way to the clear sky, which every page without them has, in one movement", async () => {
+      const w = await shelved()
+      const clear = (f: RoomFrame) => f.u.uClear as number
+      expect([clear(w.last()), w.last().plain]).toEqual([0, 0])
+      const list = w.last().rim
+      const shelf = { length: queue.length, id: (i: number) => queue[i].id, cover: (i: number) => covers.find((c) => c.id === queue[i].coverId)! }
+      const plain: number[][] = []
+      for (const ground of ["none", "covers", "wall", "covers"] as const) {
+        w.drawn.length = 0
+        w.scene.setGround(ground)
+        w.scene.setShelf(ground === "covers" ? shelf : null)
+        await w.run(3)
+        expect(clear(w.last())).toBe(ground === "covers" ? 0 : 1)
+        if (ground === "covers") expect(w.last().rim[0]).toBeCloseTo(list[0], 0)
+        else plain.push(w.last().rim)
+        // the horizon glides: no frame moves it or changes the sky by much
+        for (const part of [clear, (f: RoomFrame) => f.rim[0] / 900, (f: RoomFrame) => f.rim[1]]) {
+          const seen = w.drawn.map(part)
+          expect(Math.max(...seen.slice(1).map((v, i) => Math.abs(v - seen[i])))).toBeLessThan(0.2)
+        }
+      }
+      // one sky for Settings and for a wall of covers
+      expect(plain[0][0]).toBeCloseTo(plain[1][0], 3)
+      expect(plain[0][1]).toBe(plain[1][1])
+      expect(plain[0][0]).toBeLessThan(list[0] - 100)
+    })
+
+    it("keep that sky behind them when the aurora goes on behind lists", async () => {
+      const w = await shelved()
+      w.scene.setLook({ ...DEFAULT_LOOK, aurora: "silk", around: true })
+      await w.run(1)
+      expect(w.last()).toMatchObject({ around: true, aurora: "silk" })
+      expect(w.last().u.uClear).toBe(1)
     })
 
     it("stand on a ground that goes on to the bottom of the window, and comes up again behind the player", async () => {

@@ -6,6 +6,8 @@ import { store, stored } from "@/lib/storage"
 export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
 export type LightShow = "full" | "calm" | "off"
+/** what the northern lights look like */
+export type Aurora = "ribbons" | "silk"
 export type Pulse = "off" | "soft" | "strong"
 
 /** percent of the aurora's own brightness */
@@ -40,7 +42,8 @@ interface SettingsState {
   floorCovers: boolean
   /** the covers of a list stand above it */
   coversAbove: boolean
-  /** the aurora stands behind the lists too, over the ground of the song page */
+  aurora: Aurora
+  /** the aurora goes on behind lists that have covers above them */
   skyAround: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
@@ -65,6 +68,7 @@ interface SettingsState {
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
   setCoversAbove: (on: boolean) => void
+  setAurora: (aurora: Aurora) => void
   setSkyAround: (on: boolean) => void
   setFloorCovers: (on: boolean) => void
   setAuroraBrightness: (percent: number) => void
@@ -131,6 +135,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   coverBass: load<boolean>("aurora-cover-bass", true) !== false,
   floorCovers: load<boolean>("aurora-floor-covers", true) !== false,
   coversAbove: load<boolean>("aurora-covers-above", true) !== false,
+  aurora: (() => {
+    const raw = load<string>("aurora-sky-kind", "ribbons")
+    return raw === "silk" ? raw : "ribbons"
+  })(),
   skyAround: load<boolean>("aurora-sky-around", false) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
@@ -152,6 +160,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCoversAbove: (coversAbove) => {
     set({ coversAbove })
     store("aurora-covers-above", JSON.stringify(coversAbove))
+  },
+  setAurora: (aurora) => {
+    set({ aurora })
+    store("aurora-sky-kind", JSON.stringify(aurora))
   },
   setSkyAround: (skyAround) => {
     set({ skyAround })

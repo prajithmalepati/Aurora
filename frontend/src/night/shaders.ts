@@ -24,8 +24,8 @@ vec4 project(vec3 P){ vec3 q=P-uC; float s=sin(uTh),c=cos(uTh);
   float yc=q.y*c+q.z*s, zc=q.y*s-q.z*c; const float n=30.,f=16000.;
   return vec4((q.x*uF*uView.x+uView.y*zc)*2./uRes.x, (yc*uF*uView.x+uView.z*zc)*2./uRes.y, (zc*(f+n)-2.*f*n)/(f-n), zc); }
 `
-/* Curtains of light seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
-export const FS_AUR = `#version 300 es
+/* The aurora seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
+const AURORA = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uAsp,uTick,uKeep; uniform sampler2D uEnv,uPrev;
 ${NOISE}${LIGHT}
 // ns() blended in full precision: a texture unit blends in 1/256 steps, which cut teeth into the edge of a ribbon
@@ -35,7 +35,10 @@ float nf(vec2 p){vec2 b=floor(p),f=p-b;ivec2 i=ivec2(b);f=f*f*f*(f*(f*6.-15.)+10
 void main(){
   vec2 uv=gl_FragCoord.xy/uSize; float row=uv.y; uv.y*=row; vec3 r=vec3((uv.x*2.-1.)*uAsp*.62,uv.y*.56+.035,1.);
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uTick*.61803399);
-  vec3 sum=vec3(0); const float N=16.;
+  vec3 sum=vec3(0);`
+const BLEND = `
+  o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
+export const FS_AUR = `${AURORA} const float N=16.;
   vec2 mid=r.xz/r.y*1.15*.34; vec2 wp=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85; float patchy=smoothstep(.20,.60,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
   float e=texture(uEnv,vec2(uv.x,.5)).r, k=.34/r.y; // k: how far the ground plane moves per unit of view
@@ -45,8 +48,30 @@ void main(){
     float rib=exp(-a*a*2100./(w2*w2))*w/w2+.045*exp(-a*a*95.); float ray=mix(1.,.66+.68*ns(q*6.+vec2(uT*.04,0.)),exp(-foot*foot*260.));
     float prof=smoothstep(0.,.07,s)*(.25+.75*exp(-s*5.))*(1.-s);
     sum+=mix(pal(hue),pal(hue+.30),smoothstep(.05,.7,s))*(rib*ray*prof*exp(-t*.060)); }
-  sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
-  o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
+  sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);${BLEND}`
+/* The same ribbons with a richer cloth: the field they lie in is bent a second time and more closely, the light climbs
+   twice as high from a bright hem, and lies in pleats where a sheet is broad. */
+export const FS_SILK = `${AURORA} const float N=18.;
+  vec2 over=r.xz/r.y*.37, mid=over*1.15; // where this pixel looks through the sky, at its hem and a little above
+  vec2 bend=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
+  vec2 fold=vec2(nf(mid*1.55+vec2(7.-uT*.020,uT*.011)),nf(mid*1.55+vec2(uT*.017,23.)))-.5;
+  vec2 moved=bend*2.4+fold*.8+vec2(uT*.009,uT*.012);
+  float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85, here=smoothstep(.12,.55,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
+  float e=texture(uEnv,vec2(uv.x,.5)).r;
+  // how much of the sky one pixel sees: toward the horizon the ribbons melt into a glow, and their fine cloth is left out
+  float foot=length(vec2(length(over)/r.y*1.12*row/uSize.y,uAsp*.4588/r.y/uSize.x))+length(over)/N*.42, near=exp(-foot*foot*260.);
+  for(float i=0.;i<N;i++){ float s=(i+jit)/N,t=(1.+s)/r.y; vec2 q=over*(1.+s)+moved; // s: from the hem up
+    float a=nf(q)*.5+nf(mat2(.80,.60,-.60,.80)*q*1.17+vec2(5.2,1.3+uT*.016))*.5-.5+(nf(q*2.2+vec2(uT*.021,9.))-.5)*.10*near;
+    float w=1.+t*.16,w2=sqrt(w*w+foot*foot*3500.), ribbon=exp(-a*a*3000./(w2*w2))*w/w2+.045*exp(-a*a*95.);
+    float rays=mix(1.,.42+1.16*ns(q*12.+vec2(uT*.05,0.)),near*smoothstep(.02,.24,s));
+    float pleats=mix(1.,.15+1.7*smoothstep(.15,.85,ns(q*5.+vec2(9.+uT*.018,4.))),near*mix(.9,1.,smoothstep(0.,.2,s)));
+    float climb=smoothstep(0.,.05,s)*(1.05*exp(-s*11.)+.74*exp(-s*2.))*(1.-s);
+    vec3 c=mix(mix(pal(hue),pal(hue+.22),smoothstep(.04,.34,s)),pal(hue+.46),smoothstep(.30,.92,s));
+    sum+=c*(ribbon*rays*pleats*climb*exp(-t*.095)); }
+  sum*=(.34+.72*here)*(.60+.75*e)*24./N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
+  sum/=1.+dot(sum,vec3(.2126,.7152,.0722))*.5; // a sheet right overhead stays a color, not white${BLEND}`
+export const AURORAS = { ribbons: FS_AUR, silk: FS_SILK }
+export type Aurora = keyof typeof AURORAS
 /* The aurora of the sky that is all around: a few curtains that begin at one height above the ground. Each is a line
    that winds over the ground, seen edge on where it folds; a column of pixels looks for the places where it crosses it. */
 export const FS_CURTAIN = `#version 300 es
@@ -82,7 +107,7 @@ vec3 water(vec2 p){ float far=1./(p.y+.035); p.x+=(ns(vec2(p.x*far*2.6,far*9.-uT
 const HELD = `
 vec3 held(vec3 c){ float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,1.3),0.); l/=.05; return c/sqrt(sqrt(1.+l*l*l*l)); }`
 export const FS_BACK = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uOpen,uCap,uHaze,uPageGround,uSkyLod,uPlain,uD,uSheer; uniform vec2 uHor2,uFlatKey[2];
+precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uNP,uStars,uPage,uCap,uHaze,uPageGround,uSkyLod,uClear,uHeld; uniform vec2 uHor2;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}
 /* bicubic (four bilinear taps): the sky is a third of the window and is enlarged here */
 vec3 cubic(vec2 uv){ vec2 n=vec2(textureSize(uSky,0)),p=uv*n-.5,i=floor(p),f=p-i,g=1.-f;
@@ -94,26 +119,25 @@ vec3 skyAbove(vec2 p,float l){vec2 uv=vec2(p.x,sqrt(clamp(p.y,0.,1.)));float m=l
   vec3 c=m<1.?cubic(uv):vec3(0); return m<=0.?c:mix(textureLod(uSky,uv,m).rgb,c,max(1.-m,0.));}
 ${NOISE}${LIGHT}${CAM}${WATER}${HELD}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-/* The sky all around: night, curtains and still water keep their place in the window whatever page is open. Where no
-   covers stand it is held down here; behind a list with covers on its ground the last step does that, for both. */
+/* The clear sky: night, aurora, and still water that holds it. Every page without covers above it has it, and every page
+   when the aurora goes on behind lists. uHeld: how far it is held down here for words to stand on; behind a list with
+   covers on its ground the last step does that, for both. */
 vec3 around(){ float x=gl_FragCoord.x/uRes.x,v=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y; vec3 c;
   if(v<0.) c=vec3(.0034,.0044,.0086)+rim(vec2(x,-v))+water(vec2(x,-v))*uAur;
-  else { c=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+rim(vec2(x,v))+skyAbove(vec2(x,v),.8*(1.-smoothstep(0.,.08,v)))*uAur;
+  else { c=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+rim(vec2(x,v))+skyAbove(vec2(x,v),3.2*(1.-smoothstep(0.,.13,v)))*uAur;
     vec2 g=vec2(x*2.-1.,v)*vec2(150.,66.),id=floor(g); float k=h2(id+3.1);
     if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; c+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars;} }
-  return mix(c,held(c*.72),max(uPlain,1.-smoothstep(0.,.6,uNP))); }
-void main(){ if(uSheer>.5){ o=vec4(around(),1); return; }
+  return mix(c,held(c*.72),uHeld); }
+void main(){ vec3 clear=uClear>0.?around():vec3(0.); if(uClear>=1.){ o=vec4(clear,1); return; }
   vec2 px=(gl_FragCoord.xy-uRes*.5-uView.yz)/uView.x; float s=sin(uTh),c=cos(uTh);
   vec3 d=vec3(px.x, px.y*c+uF*s, px.y*s-uF*c); float up=(px.y-uF*c/s)/uRes.y; vec3 col;
-  // over a page the sky fills the window; opening the song page lifts the horizon to where the ground of covers ends.
   // uHor2 is the horizon's height in px and the height of the sky above it in windows.
-  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, ty=1.-gl_FragCoord.y/uRes.y, h0=smoothstep(0.,.08,vf);
-  vec3 S=vf>0.?skyAbove(vec2(x,vf+.02*(1.-h0)),mix(1.2,3.*(1.-h0),uOpen))*mix(uPage,uAur*mix(.62,1.,h0),uOpen):vec3(0.);
-  float lum=dot(S,vec3(.2126,.7152,.0722)), dusk=pow(1.-smoothstep(.02,.70,ty),1.4)+exp(-max(vf,0.)*7.)*.62; float cap=uCap*mix(1.75,1.,smoothstep(.03,.09,ty)); S*=mix(cap/(cap+lum)*dusk,1.,uOpen);
+  float x=gl_FragCoord.x/uRes.x, vf=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y, h0=smoothstep(0.,.08,vf);
+  vec3 S=vf>0.?skyAbove(vec2(x,vf+.02*(1.-h0)),3.*(1.-h0))*(uAur*mix(.62,1.,h0)):vec3(0.);
   if(uNP>.001&&d.z>0.){ float v=up/.62;
     col=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+uHor*exp(-v*6.5)+S;
     vec2 g=vec2(px.x/uRes.x*2.,v)*vec2(150.,66.); vec2 id=floor(g); float k=h2(id+3.1);
-    if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; col+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars*uOpen;}
+    if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; col+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars;}
   } else { float t=-uC.z/min(d.z,-1e-3); vec2 w=uC.xy+d.xy*t; w=vec2(w.x+uO.x,uO.y-w.y);
     vec3 L=uNP>.6?vec3(0):keyLight(w)*.075+uAmb*.004*vec3(.55,.80,1.7)+(uRing<0.?0.:ringAt(w)*.10)*uKeyC[1];
     float fog=exp(-max(t*uF-1000.,0.)/1700.); col=vec3(.0024,.0028,.0042)+L; if(uHaze>0.) col=mix(col,vec3(.0060,.0075,.0135)+uHor+(vf<0.?sky(vec2(x,-up/.62+.02),3.)*uAur*.62:vec3(0.)),(1.-fog)*uHaze);
@@ -122,14 +146,7 @@ void main(){ if(uSheer>.5){ o=vec4(around(),1); return; }
     if(side>.001&&vf<0.){ vec3 M=skyAbove(vec2(x,-vf*uHor2.y/1.15),2.2)*uPage; float ml=dot(M,vec3(.2126,.7152,.0722)); M*=uCap/(uCap+ml)*(.62+.9*exp(vf*uHor2.y*4.)); col=mix(col,vec3(.0050,.0062,.0110)+M,side*smoothstep(0.,.10,-vf*uHor2.y)); }
     col+=S;
   }
-  // toward a page without covers: its own sky comes up where the ground stands, as a flat page has it
-  if(uPlain>0.){ float py=gl_FragCoord.y/uRes.y, ph=smoothstep(0.,.08,py), pt=1.-py;
-    vec3 P=skyAbove(vec2(x,py+.02*(1.-ph)),1.2)*uPage; float pl=dot(P,vec3(.2126,.7152,.0722)), pc=uCap*mix(1.75,1.,smoothstep(.03,.09,pt));
-    P*=pc/(pc+pl)*(pow(1.-smoothstep(.02,.70,pt),1.4)+exp(-py*7.)*.62);
-    vec2 q=(gl_FragCoord.xy-uRes*.5)/uD, w=vec2(uO.x+q.x,uO.y-q.y); vec3 L=uAmb*.004*vec3(.55,.80,1.7);
-    for(int k=0;k<2;k++){ vec2 e=w-uFlatKey[k]; float m=dot(e,e)/(uR*uR); L+=uKeyC[k]*uKeyI[k]*(.075/(1.+m*2.2)*exp(-m*.10)); }
-    col=mix(col,vec3(.0024,.0028,.0042)+L+P,uPlain); }
-  o=vec4(col,1); }`
+  o=vec4(mix(col,clear,uClear),1); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
 export const VS_TILE = `#version 300 es

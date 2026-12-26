@@ -1,7 +1,7 @@
 /* The same aurora as behind the pages, small, once per way of the light show. One GL picture is drawn for each and
    copied to its canvas, so three skies need one context. */
 import type { RGB } from "./palette"
-import { FS_AUR, FS_CURTAIN, LIGHT, NOISE, VS_FULL } from "./shaders"
+import { AURORAS, LIGHT, NOISE, VS_FULL, type Aurora } from "./shaders"
 import type { Mode } from "./scene"
 
 const W = 224
@@ -27,8 +27,7 @@ export interface SmallSkies {
   dispose(): void
 }
 
-/** `around`: with the curtains of the sky that is all around */
-export function createSmallSkies(around: boolean): SmallSkies | null {
+export function createSmallSkies(kind: Aurora): SmallSkies | null {
   const canvas = document.createElement("canvas")
   canvas.width = W * 2
   canvas.height = H * 2
@@ -47,9 +46,12 @@ export function createSmallSkies(around: boolean): SmallSkies | null {
     gl.linkProgram(p)
     return p
   }
-  const aurora = program(around ? FS_CURTAIN : FS_AUR)
+  const drawn = (p: WebGLProgram) => gl.getProgramParameter(p, gl.LINK_STATUS) as boolean
+  let aurora = program(AURORAS[kind])
+  // as behind the page: a chip that cannot draw it keeps the ribbons
+  if (kind !== "ribbons" && !drawn(aurora)) aurora = program(AURORAS.ribbons)
   const page = program(FS_SMALL)
-  if (!gl.getProgramParameter(aurora, gl.LINK_STATUS) || !gl.getProgramParameter(page, gl.LINK_STATUS)) return null
+  if (!drawn(aurora) || !drawn(page)) return null
 
   const texture = (w: number, h: number, inner: number, format: number, type: number, data: ArrayBufferView | null, wrap: number) => {
     const t = gl.createTexture()

@@ -14,11 +14,11 @@ const store = async () => (await import("../settingsStore")).useSettingsStore
 beforeEach(() => vi.resetModules())
 afterEach(() => vi.unstubAllGlobals())
 
-const DEFAULTS = { pulse: "soft", coverBass: true, floorCovers: true, coversAbove: true, skyAround: false, auroraBrightness: 100, dimWhenIdle: true }
+const DEFAULTS = { pulse: "soft", coverBass: true, floorCovers: true, coversAbove: true, aurora: "ribbons", skyAround: false, auroraBrightness: 100, dimWhenIdle: true }
 
 describe("look and motion settings", () => {
   it("have the designed look by default, also on garbage", async () => {
-    stubStorage({ "aurora-pulse": '"loud"', "aurora-brightness": '"x"', "aurora-dim-idle": "{", "aurora-sky-around": "1" })
+    stubStorage({ "aurora-pulse": '"loud"', "aurora-brightness": '"x"', "aurora-dim-idle": "{", "aurora-sky-around": "1", "aurora-sky-kind": '"velvet"' })
     expect((await store()).getState()).toMatchObject(DEFAULTS)
   })
 
@@ -29,6 +29,7 @@ describe("look and motion settings", () => {
     s.setCoverBass(false)
     s.setFloorCovers(false)
     s.setCoversAbove(false)
+    s.setAurora("silk")
     s.setSkyAround(true)
     s.setAuroraBrightness(500)
     s.setDimWhenIdle(false)
@@ -38,6 +39,7 @@ describe("look and motion settings", () => {
       coverBass: false,
       floorCovers: false,
       coversAbove: false,
+      aurora: "silk",
       skyAround: true,
       auroraBrightness: 150,
       dimWhenIdle: false,

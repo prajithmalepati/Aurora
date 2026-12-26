@@ -77,7 +77,7 @@ Open the menu of the playing song, in the player bar or on its page, and choose 
 
 The covers beside the song are the queue. Press one to play it, or drag it to another place. With the keyboard, move to a cover with Tab, then press Alt+Left or Alt+Right. The light show can be changed at the top right.
 
-In **Settings > Look and motion**, **Aurora** decides where the northern lights are. **Above lists** keeps them over the covers, with calm ground behind your songs. **All around** puts curtains of light behind every page, mirrored in still water.
+In **Settings > Look and motion**, **Aurora** decides what the northern lights look like: **Ribbons** are long and clear, **Silk** has deep folds that rise higher. Pages without covers above them, such as Albums, Mix and Settings, show them over still water. **Aurora behind lists** does the same behind your lists. When it is off, the lights stay above the covers, with calm ground behind your songs.
 
 ## Playback
 

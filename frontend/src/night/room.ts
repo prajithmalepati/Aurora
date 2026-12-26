@@ -54,10 +54,13 @@ export interface RoomFrame {
   rim: [number, number]
   /** the land under a list, in CSS px: where the floor begins to become it, where it is whole, the player's top, and how much */
   shore: [number, number, number, number]
-  /** the sky is all around: curtains of light, and still water under them */
+  /** the sky goes on behind lists too, over still water */
   around: boolean
+  aurora: S.Aurora
   /** how strong its light is, on every page alike */
   skyLight: number
+  /** how much of the page is without covers and their ground, 0..1 */
+  plain: number
   /** where that sky is held down behind a list: from, fully from, how much, and the side bar's edge */
   list: number[]
   /** its colour as shown, 0..1 */
@@ -170,7 +173,6 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   }
   const programs = {
     back: prog(S.VS_FULL, S.FS_BACK),
-    aur: prog(S.VS_FULL, S.FS_AUR),
     tile: prog(S.VS_TILE, S.FS_TILE),
     spr: prog(S.VS_SPR, S.FS_SPR),
     quarter: prog(S.VS_FULL, S.FS_QUARTER),
@@ -276,20 +278,23 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   const free = () => {
     for (const d of made) d()
   }
-  // made when somebody first wants that sky; a chip that cannot draw it keeps the other one
-  let curtain: Program | null | undefined
-  const curtains = () => {
-    if (curtain === undefined) {
+  const ribbons = prog(S.VS_FULL, S.AURORAS.ribbons)
+  const auroras: Partial<Record<S.Aurora, Program>> = { ribbons }
+  // the others are made when somebody first wants them; a chip that cannot draw one keeps the ribbons
+  const aurora = (name: S.Aurora): Program => {
+    let made = auroras[name]
+    if (!made) {
       try {
-        curtain = prog(S.VS_FULL, S.FS_CURTAIN)
+        made = prog(S.VS_FULL, S.AURORAS[name])
       } catch (e) {
-        console.warn("no curtains of light on this graphics chip", e)
-        curtain = null
+        console.warn(`this graphics chip cannot draw the aurora "${name}"`, e)
+        made = ribbons
       }
+      auroras[name] = made
     }
-    return curtain
+    return made
   }
-  return { HDR, programs, curtains, thumbs, hi, sharp, floor, reader, noise, env, wall, ground, empty, target, drop, free }
+  return { HDR, programs, aurora, thumbs, hi, sharp, floor, reader, noise, env, wall, ground, empty, target, drop, free }
 }
 
 export function createRoom(
@@ -417,7 +422,7 @@ export function createRoom(
       ;[T.a, T.a2] = [T.a2, T.a]
       bind(1, T.a2.t)
       into(T.a)
-      const aur = (f.around && res.curtains()) || p.aur
+      const aur = res.aurora(f.aurora)
       gl.useProgram(aur.p)
       set(aur, { ...base, uSize: [T.a.w, T.a.h], uAsp: W / H, uPrev: 1, uTick: tick++ % 512, uKeep: keep })
       full()
@@ -428,7 +433,7 @@ export function createRoom(
     into(T.s)
     gl.useProgram(p.back.p)
     const [k, ox, oy] = f.u.uView as number[]
-    set(p.back, { ...base, uD: D, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]], ...(f.around && { uAur: f.skyLight }) })
+    set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]], uAur: f.skyLight })
     full()
 
     gl.enable(gl.BLEND)
@@ -450,7 +455,7 @@ export function createRoom(
     if (f.fieldFade > 0.003) {
       gl.bindVertexArray(ground.vao)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.rim[0], uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.hor, uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
     }
     if (f.sprites.length) {
@@ -494,7 +499,7 @@ export function createRoom(
     }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np * (1 - ((f.u.uPlain as number | undefined) ?? 0)), uBloom: glow ? f.bloom : 0, uK: D, uStart: 1, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2] * D, f.shore[3]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
+    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np * (1 - f.plain), uBloom: glow ? f.bloom : 0, uK: D, uStart: 1, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2] * D, f.shore[3]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
     full()
     if (!glass) return
     gl.enable(gl.BLEND)
