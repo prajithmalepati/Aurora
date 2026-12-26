@@ -4,13 +4,16 @@
 //! Behavior-parity with Python's `FileWatcher` (auto-import on change),
 //! but uses native FS events instead of 30s polling.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use notify::EventKindMask;
 use notify_debouncer_mini::{DebouncedEventBatch, Debouncer};
 use tokio::sync::{mpsc, watch};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
 
 use aurora_core::db::queries;
 use aurora_core::scanner::db::SUPPORTED_EXTENSIONS;
@@ -20,19 +23,39 @@ use aurora_core::scanner::db::SUPPORTED_EXTENSIONS;
 pub struct WatcherHandle {
     /// Send a reconfiguration signal (re-read active folders from DB).
     pub reconfigure_tx: mpsc::Sender<()>,
+    /// Rises whenever a background scan changed the library. It begins at the
+    /// time of the start, so that it rises over a restart too.
+    pub changes: Arc<AtomicU64>,
 }
+
+/// When the watcher looks by itself.
+#[derive(Clone, Copy)]
+struct Looks {
+    /// After the start, for what came while Aurora was closed.
+    first: Duration,
+    /// Between two looks for drives that come and go.
+    drives: Duration,
+}
+
+const LOOKS: Looks = Looks { first: Duration::from_secs(20), drives: Duration::from_secs(60) };
 
 /// Start the background file watcher.
 ///
 /// Returns a `WatcherHandle` for signaling reconfiguration from endpoints,
 /// and a `watch::Sender` for shutdown (dropping it signals stop).
 pub fn start_background_watcher(db_path: PathBuf) -> (WatcherHandle, watch::Sender<bool>) {
+    start_with(db_path, LOOKS)
+}
+
+fn start_with(db_path: PathBuf, looks: Looks) -> (WatcherHandle, watch::Sender<bool>) {
     let (reconfigure_tx, reconfigure_rx) = mpsc::channel::<()>(8);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let changes = Arc::new(AtomicU64::new(started.as_millis() as u64));
 
-    tokio::spawn(watcher_task(db_path, reconfigure_rx, shutdown_rx));
+    tokio::spawn(watcher_task(db_path, looks, changes.clone(), reconfigure_rx, shutdown_rx));
 
-    (WatcherHandle { reconfigure_tx }, shutdown_tx)
+    (WatcherHandle { reconfigure_tx, changes }, shutdown_tx)
 }
 
 /// The main watcher task loop.
@@ -41,8 +64,12 @@ pub fn start_background_watcher(db_path: PathBuf) -> (WatcherHandle, watch::Send
 /// 1. Read active watched folders from DB
 /// 2. Register notify watches for each folder (recursive)
 /// 3. On file events, run import_scanned_songs for the affected folder
+///
+/// It scans all of them once after the start, and one whose drive comes back.
 async fn watcher_task(
     db_path: PathBuf,
+    looks: Looks,
+    changes: Arc<AtomicU64>,
     mut reconfigure_rx: mpsc::Receiver<()>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -50,18 +77,31 @@ async fn watcher_task(
     let mut current_debouncer: Option<Debouncer<notify::RecommendedWatcher>> = None;
     let mut watched_paths: HashMap<PathBuf, i64> = HashMap::new(); // path → folder_id
     let (event_tx, mut event_rx) = mpsc::channel::<DebouncedEventBatch>(64);
+    // Folders with nothing in them when last looked at, by id
+    let mut away: HashMap<PathBuf, i64> = HashMap::new();
+    // A dead network drive hangs: every folder is asked on a thread of its own,
+    // and not again before it has answered
+    let mut asked: HashSet<PathBuf> = HashSet::new();
+    let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<(PathBuf, bool)>();
+    let mut drives = interval_at(Instant::now() + looks.drives, looks.drives);
+    drives.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     // Initial setup
-    match reconfigure_watches(&db_path, &mut current_debouncer, &mut watched_paths, event_tx.clone()) {
+    match reconfigure_watches(&db_path, &mut current_debouncer, &mut watched_paths, &mut away, event_tx.clone()) {
         Ok(()) => println!("Background watcher initialized with {} folders", watched_paths.len()),
         Err(e) => println!("Background watcher init failed: {}", e),
     }
+    let catch_up = event_tx.clone();
+    tokio::spawn(async move {
+        sleep(looks.first).await;
+        let _ = catch_up.send(DebouncedEventBatch::Rescan).await;
+    });
 
     loop {
         tokio::select! {
             // Reconfiguration signal from endpoint
             _ = reconfigure_rx.recv() => {
-                if let Err(e) = reconfigure_watches(&db_path, &mut current_debouncer, &mut watched_paths, event_tx.clone()) {
+                if let Err(e) = reconfigure_watches(&db_path, &mut current_debouncer, &mut watched_paths, &mut away, event_tx.clone()) {
                     println!("Watcher reconfiguration failed: {}", e);
                 }
             }
@@ -69,9 +109,37 @@ async fn watcher_task(
             events = event_rx.recv() => {
                 match events {
                     Some(batch) => {
-                        scan_folders(&db_path, folders_waiting(&batch, &mut event_rx, &watched_paths)).await;
+                        scan_folders(&db_path, folders_waiting(&batch, &mut event_rx, &watched_paths), &changes).await;
                     }
                     None => break, // Channel closed
+                }
+            }
+            _ = drives.tick() => {
+                for path in watched_paths.keys().chain(away.keys()) {
+                    if asked.insert(path.clone()) {
+                        let (path, answer_tx) = (path.clone(), answer_tx.clone());
+                        std::thread::spawn(move || {
+                            let there = holds_something(&path);
+                            let _ = answer_tx.send((path, there));
+                        });
+                    }
+                }
+            }
+            Some((path, there)) = answer_rx.recv() => {
+                asked.remove(&path);
+                if !there {
+                    if let Some(&id) = watched_paths.get(&path) {
+                        away.insert(path, id);
+                    }
+                } else if let (Some(id), Some(debouncer)) = (away.remove(&path), &mut current_debouncer) {
+                    // the watch of before went with the drive
+                    let _ = debouncer.watcher().unwatch(&path);
+                    watched_paths.remove(&path);
+                    let folder = path.to_string_lossy().to_string();
+                    if watch_folder(debouncer, &path, id) {
+                        watched_paths.insert(path, id);
+                    }
+                    scan_folders(&db_path, HashMap::from([(id, folder)]), &changes).await;
                 }
             }
             // Shutdown signal
@@ -90,6 +158,7 @@ fn reconfigure_watches(
     db_path: &Path,
     debouncer: &mut Option<Debouncer<notify::RecommendedWatcher>>,
     watched_paths: &mut HashMap<PathBuf, i64>,
+    away: &mut HashMap<PathBuf, i64>,
     event_tx: mpsc::Sender<DebouncedEventBatch>,
 ) -> anyhow::Result<()> {
     // Read active folders from DB
@@ -100,6 +169,7 @@ fn reconfigure_watches(
     // Drop old debouncer (stops all watches)
     *debouncer = None;
     watched_paths.clear();
+    away.clear();
 
     // Create new debouncer with 2s quiet window. A file or folder that is only
     // opened is no news: a scan opens every folder and would call for the next.
@@ -118,20 +188,36 @@ fn reconfigure_watches(
     // Register watches for each active folder
     for (folder_id, folder_path) in &active_folders {
         let path = PathBuf::from(folder_path);
+        if !holds_something(&path) {
+            away.insert(path.clone(), *folder_id);
+        }
         if path.is_dir() {
-            if let Err(e) = deb.watcher().watch(&path, notify::RecursiveMode::Recursive) {
-                println!("Failed to watch folder {}: {}", folder_path, e);
-                continue;
+            if watch_folder(&mut deb, &path, *folder_id) {
+                watched_paths.insert(path, *folder_id);
             }
-            watched_paths.insert(path, *folder_id);
-            println!("Watching folder {} (id={})", folder_path, folder_id);
         } else {
-            println!("Watched folder no longer exists: {}", folder_path);
+            println!("Watched folder is not there: {}", folder_path);
         }
     }
 
     *debouncer = Some(deb);
     Ok(())
+}
+
+fn watch_folder(debouncer: &mut Debouncer<notify::RecommendedWatcher>, path: &Path, id: i64) -> bool {
+    match debouncer.watcher().watch(path, notify::RecursiveMode::Recursive) {
+        Ok(()) => println!("Watching folder {} (id={})", path.display(), id),
+        Err(e) => {
+            println!("Failed to watch folder {}: {}", path.display(), e);
+            return false;
+        }
+    }
+    true
+}
+
+/// A drive that is not connected leaves no folder, or an empty one to mount it on.
+fn holds_something(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|mut entries| matches!(entries.next(), Some(Ok(_))))
 }
 
 /// The watched folders a batch of events calls for scanning, by folder id: those
@@ -172,8 +258,8 @@ fn folders_waiting(
     folders
 }
 
-/// Import what is new in these folders.
-async fn scan_folders(db_path: &Path, folders: HashMap<i64, String>) {
+/// Import what is new in these folders, and raise `changes` if that was anything.
+async fn scan_folders(db_path: &Path, folders: HashMap<i64, String>, changes: &AtomicU64) {
     // Import each affected folder on a blocking thread
     for (_, folder_path) in folders {
         let db_path = db_path.to_path_buf();
@@ -185,6 +271,10 @@ async fn scan_folders(db_path: &Path, folders: HashMap<i64, String>) {
         })
         .await;
 
+        // a scan that failed may have brought some in before
+        if !matches!(&result, Ok(Ok(scan)) if !scan.changed_library()) {
+            changes.fetch_add(1, Ordering::Relaxed);
+        }
         match result {
             Ok(Ok(scan_result)) => {
                 if scan_result.imported > 0 || scan_result.replaced > 0 {
@@ -313,5 +403,83 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
 
         assert_eq!(ask::<String>(&db_path, LAST_LOOK), last);
+    }
+
+    const NEVER: Duration = Duration::from_secs(3600);
+    const SOON: Duration = Duration::from_millis(200);
+
+    #[tokio::test]
+    async fn what_came_while_aurora_was_closed_is_there_soon_after_the_start() {
+        let music = tempfile::tempdir().unwrap();
+        put_song(&music.path().join("album/a.wav"));
+        let (_data, db_path) = watching(music.path());
+
+        let (_handle, _stop) = start_with(db_path.clone(), Looks { first: SOON, drives: NEVER });
+
+        comes_to(&db_path, SONGS, 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_drive_that_comes_later_is_read_and_watched() {
+        let place = tempfile::tempdir().unwrap();
+        let drive = place.path().join("drive");
+        std::fs::create_dir(&drive).unwrap();
+        let (_data, db_path) = watching(&drive);
+        std::fs::remove_dir(&drive).unwrap();
+        let (_handle, _stop) = start_with(db_path.clone(), Looks { first: NEVER, drives: SOON });
+        sleep(SOON * 3).await;
+
+        // it comes with all that is on it
+        put_song(&place.path().join("elsewhere/album/a.wav"));
+        std::fs::rename(place.path().join("elsewhere"), &drive).unwrap();
+        comes_to(&db_path, SONGS, 1).await;
+
+        put_song(&drive.join("album/b.wav"));
+        comes_to(&db_path, SONGS, 2).await;
+    }
+
+    #[tokio::test]
+    async fn a_drive_that_goes_hides_nothing_and_is_read_when_it_is_back() {
+        let place = tempfile::tempdir().unwrap();
+        let (drive, unplugged) = (place.path().join("drive"), place.path().join("unplugged"));
+        put_song(&drive.join("album/a.wav"));
+        let (_data, db_path) = watching(&drive);
+        let (_handle, _stop) = start_with(db_path.clone(), Looks { first: SOON, drives: SOON });
+        comes_to(&db_path, SONGS, 1).await;
+
+        // an open handle of the watch keeps the folder itself where it is on Windows
+        std::fs::create_dir(&unplugged).unwrap();
+        std::fs::rename(drive.join("album"), unplugged.join("album")).unwrap();
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(ask::<i64>(&db_path, SONGS), 1);
+
+        put_song(&unplugged.join("album/b.wav"));
+        std::fs::rename(unplugged.join("album"), drive.join("album")).unwrap();
+        comes_to(&db_path, SONGS, 2).await;
+    }
+
+    #[tokio::test]
+    async fn the_number_rises_with_a_change_and_not_with_a_scan_that_found_nothing() {
+        let music = tempfile::tempdir().unwrap();
+        put_song(&music.path().join("a.wav"));
+        let (_data, db_path) = watching(music.path());
+        let folder = || HashMap::from([(1, music.path().to_string_lossy().to_string())]);
+        let changes = AtomicU64::new(7);
+        let number = || changes.load(Ordering::Relaxed);
+
+        scan_folders(&db_path, folder(), &changes).await;
+        assert_eq!(number(), 8, "a new song");
+        scan_folders(&db_path, folder(), &changes).await;
+        assert_eq!(number(), 8, "nothing new");
+        put_song(&music.path().join("b.wav"));
+        std::fs::remove_file(music.path().join("a.wav")).unwrap();
+        scan_folders(&db_path, folder(), &changes).await;
+        assert_eq!(number(), 9);
+        std::fs::remove_file(music.path().join("b.wav")).unwrap();
+        put_song(&music.path().join("c.wav"));
+        scan_folders(&db_path, folder(), &changes).await;
+        assert_eq!(number(), 10);
+        scan_folders(&db_path, folder(), &changes).await;
+        assert_eq!(number(), 10, "a song that is gone is news once");
     }
 }

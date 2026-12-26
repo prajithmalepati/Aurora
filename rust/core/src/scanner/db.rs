@@ -52,6 +52,15 @@ pub struct ScanResult {
     pub new_songs: usize,
     /// Songs found again at another path.
     pub moved: usize,
+    /// Songs whose file is gone since the last scan, or there again.
+    pub marked: usize,
+}
+
+impl ScanResult {
+    /// Whether the library is another one than before the scan.
+    pub fn changed_library(&self) -> bool {
+        self.imported + self.replaced + self.marked + self.playlists_created > 0
+    }
 }
 
 /// Scan error entry.
@@ -332,7 +341,7 @@ fn keep_unchanged(
     playlist_song_ids: &mut Vec<i64>,
 ) -> rusqlite::Result<()> {
     if row.missing {
-        conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
+        result.marked += conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
     }
     result.skipped_exact += 1;
     result.skipped += 1;
@@ -525,7 +534,7 @@ pub fn import_scanned_songs_opts(
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
-        super::missing::mark_missing_under(conn, folder_path, &now)?;
+        result.marked += super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
 
     if !cancelled && Path::new(folder_path).is_dir() {

@@ -19,7 +19,7 @@ pub fn folder_prefix(folder_path: &str) -> String {
 
 /// Flag rows under `folder_path` whose file is definitely gone (the file
 /// reports absent while its parent directory is listable), and clear the flag
-/// on rows whose file exists again. Returns how many rows were newly flagged.
+/// on rows whose file exists again. Returns how many rows that changed.
 /// Songs of the user's server are marked by its sync only.
 /// Opens its own short IMMEDIATE transaction; call it outside one.
 pub fn mark_missing_under(
@@ -63,21 +63,21 @@ pub fn mark_missing_under(
         }
     }
 
-    let mut flagged = 0;
+    let mut marked = 0;
     if !to_flag.is_empty() || !to_clear.is_empty() {
         let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         for id in to_clear {
-            tx.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [id])?;
+            marked += tx.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [id])?;
         }
         for id in to_flag {
-            flagged += tx.execute(
+            marked += tx.execute(
                 "UPDATE songs SET missing_since = ?1 WHERE id = ?2",
                 rusqlite::params![now, id],
             )?;
         }
         tx.commit()?;
     }
-    Ok(flagged)
+    Ok(marked)
 }
 
 #[cfg(test)]
@@ -128,7 +128,9 @@ mod tests {
         assert_eq!(missing(&conn), 0);
 
         let saved = std::fs::read(&b).unwrap();
-        import_scanned_songs(&conn, folder, None, None, None).unwrap();
+        let changed = || import_scanned_songs(&conn, folder, None, None, None).unwrap().changed_library();
+        assert!(changed());
+        assert!(!changed(), "nothing new since");
         assert_eq!(missing(&conn), 1);
         let (rows, total) = crate::db::queries::list_songs(&conn, None, None, "title", "asc", 50, 0).unwrap();
         assert_eq!(total, 2); // b.wav and o.wav
@@ -136,7 +138,8 @@ mod tests {
 
         // reappears: flag cleared
         std::fs::write(&a, saved).unwrap();
-        import_scanned_songs(&conn, folder, None, None, None).unwrap();
+        assert!(changed());
+        assert!(!changed());
         assert_eq!(missing(&conn), 0);
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 3, "rows are never deleted");

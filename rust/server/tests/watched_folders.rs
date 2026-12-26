@@ -124,6 +124,28 @@ async fn a_folder_without_songs_counts_none() {
 }
 
 #[tokio::test]
+async fn the_number_of_changes_is_the_watchers_own() {
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let changes = Arc::new(std::sync::atomic::AtomicU64::new(7));
+    let state = Arc::new(AppState {
+        conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
+        db_path: None,
+        addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
+        watcher_handle: Some(aurora_server::background_watcher::WatcherHandle {
+            reconfigure_tx: tx,
+            changes: changes.clone(),
+        }),
+        aurora_token: None,
+    });
+    let app = aurora_server::build_router(state);
+    let number = async || send(&app, "GET", "/api/watch/changes", Value::Null).await["data"]["changes"].clone();
+
+    assert_eq!(number().await, 7);
+    changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(number().await, 8);
+}
+
+#[tokio::test]
 async fn a_missing_folder_does_not_exist_but_keeps_its_songs() {
     let (app, _) = app();
     let root = library(&["gone/a.wav"]);

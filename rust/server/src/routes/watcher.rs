@@ -5,6 +5,7 @@
 //! PUT /watch/{id} — a watched folder is now somewhere else.
 //! DELETE /watch/{id} — remove watched folder.
 //! POST /watch/{id}/scan — trigger scan of watched folder.
+//! GET /watch/changes — a number that rises when the watcher changed the library.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -239,6 +240,13 @@ pub async fn move_watched_folder(
         Err(MoveError::StillThere) => envelope::conflict("The old folder is still there").into_response(),
         Err(MoveError::Db(e)) => failed(e),
     }
+}
+
+/// GET /api/watch/changes — asked for every few seconds, so it touches no database.
+pub async fn library_changes(State(state): State<Arc<AppState>>) -> Response {
+    let handle = state.watcher_handle.as_ref();
+    let changes = handle.map_or(0, |h| h.changes.load(std::sync::atomic::Ordering::Relaxed));
+    envelope::ok(serde_json::json!({ "changes": changes }), "ok").into_response()
 }
 
 /// DELETE /api/watch/{id} — remove a watched folder.

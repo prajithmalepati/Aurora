@@ -7,12 +7,14 @@ import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { ScanRequest } from "@/components/scanner/playlistMode"
-import type { ScanResult } from "@/types"
+import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */
 const REFRESH_MS = 2000
 /** After a stop the backend still writes the files it was reading. */
 const SETTLE_MS = 1500
+/** How often the window asks whether a watched folder brought something. */
+const ASK_MS = 10_000
 
 interface ImportState {
   running: boolean
@@ -45,6 +47,34 @@ function showNewSongs() {
   void useSongStore.getState().takeInNewSongs()
   void usePlaylistStore.getState().fetchPlaylists()
 }
+
+/** The number of changes the lists on screen have; the first answer is only where it stands. */
+let taken: number | undefined
+
+async function askForChanges() {
+  if (document.visibilityState !== "visible") return
+  try {
+    const { changes } = (await api.get<ApiResponse<{ changes: number }>>("/watch/changes")).data
+    if (changes === taken) return
+    if (taken !== undefined) {
+      // songs coming in would end a selection (its rows have boxes to tick), and do not come in beside
+      // another load: they wait for the next round
+      if (useSongStore.getState().loading || document.querySelector("[data-song-id] [role=checkbox]")) return
+      showNewSongs()
+    }
+    taken = changes
+  } catch {
+    // the next round asks again
+  }
+}
+
+/** Songs that came into a watched folder by themselves show up without a click. */
+export function followWatchedFolders(): void {
+  void askForChanges()
+  setInterval(() => void askForChanges(), ASK_MS)
+  document.addEventListener("visibilitychange", () => void askForChanges())
+}
+if (typeof document !== "undefined") followWatchedFolders()
 
 /** The `data:` events of a server-sent stream. */
 async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {
