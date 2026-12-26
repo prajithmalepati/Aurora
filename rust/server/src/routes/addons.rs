@@ -610,40 +610,30 @@ async fn proxy_request(
         }
     }
 
-    let result = safe_get(&state.addon_state.http, owner.as_ref(), &url, params, _MAX_BODY_PROXY).await;
-
-    match result {
-        Ok(resp) => {
-            let status = resp.status();
-            if status.is_success() {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_success(&conn, addon_id);
-
-                // F1: read body with running byte cap — chunked responses bypass Content-Length check.
-                let body_bytes = read_body_capped(resp, _MAX_BODY_PROXY).await.map_err(|(s, m)| {
-                    (s, Json(serde_json::json!({"detail": m}))).into_response()
-                })?;
-                let body = String::from_utf8(body_bytes).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid UTF-8: {}", e)}))).into_response()
-                })?;
-                Ok(serde_json::from_str(&body).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid JSON: {}", e)}))).into_response()
-                })?)
-            } else {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-                Err(Box::new((
-                    StatusCode::BAD_GATEWAY,
-                    Json(serde_json::json!({"detail": format!("Addon returned {}", status.as_u16())})),
-                ).into_response()))
-            }
-        }
-        Err((s, m)) => {
-            let conn = state.conn.lock().await;
-            let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-            Err(Box::new((s, Json(serde_json::json!({"detail": m}))).into_response()))
-        }
+    // The answer is read to its end before the library is touched: a slow add-on holds nobody up.
+    let result = fetch_json(&state.addon_state.http, owner.as_ref(), &url, params).await;
+    {
+        let conn = state.conn.lock().await;
+        let _ = match &result {
+            Ok(_) => aurora_core::db::queries::update_addon_success(&conn, addon_id),
+            Err(_) => aurora_core::db::queries::update_addon_failure(&conn, addon_id),
+        };
     }
+    result.map_err(|(s, m)| Box::new(detail(s, m)))
+}
+
+async fn fetch_json(
+    clients: &Clients,
+    owner: Option<&LoopbackOrigin>,
+    url: &str,
+    params: Option<&[(&str, &str)]>,
+) -> Result<Value, (StatusCode, String)> {
+    let resp = safe_get(clients, owner, url, params, _MAX_BODY_PROXY).await?;
+    if !resp.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("Addon returned {}", resp.status().as_u16())));
+    }
+    let body = read_body_capped(resp, _MAX_BODY_PROXY).await?;
+    serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_GATEWAY, format!("Invalid JSON: {e}")))
 }
 
 // ── Request Bodies ────────────────────────────────────────────────────
