@@ -429,7 +429,7 @@ async fn delete_manual_playlist_returns_404() {
     assert_eq!(v["data"].as_array().unwrap().len(), 1, "manual playlist must survive");
 }
 
-// ── Koji repair: Finding A — atomic update ─────────────────────────────
+// ── An update is whole or not at all ─────────────────────────────
 
 #[tokio::test]
 async fn update_smart_playlist_atomic_rollback_on_definition_failure() {
@@ -484,7 +484,7 @@ async fn update_smart_playlist_atomic_rollback_on_definition_failure() {
     assert_eq!(row.1, orig_query, "query must be unchanged after failed update");
 }
 
-// ── Koji repair: Finding B — list error propagation ────────────────────
+// ── A list says when it could not be read ────────────────────
 
 #[tokio::test]
 async fn list_smart_playlists_db_error_returns_500() {
