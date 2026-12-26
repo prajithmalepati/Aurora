@@ -121,8 +121,9 @@ This follows [TorBox's own page about WebDAV](https://support.torbox.app/en/arti
 
 An assistant that speaks MCP (the Model Context Protocol), running on the same computer, can control Aurora. It is off until you turn on **Settings, Connections, Let an assistant control Aurora**. Copy the lines shown there into your assistant's configuration and keep Aurora open.
 
-- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists, add songs to them, add tags, and read lyrics already on your computer.
-- **It cannot:** delete anything, remove tags, change settings, scan folders, or see file paths or sign-ins.
+- **It can:** say what is playing, search your library (also with the queries above), play, queue, pause, skip, seek, change volume, repeat and shuffle, make playlists and smart playlists, add songs to playlists, add tags to songs or take them off, and read lyrics already on your computer.
+- **It cannot:** delete anything, change settings, scan folders, or see file paths or sign-ins.
+- When it has tagged songs or taken tags off, a message says how many. **Undo** there takes back the whole round and nothing else: calls less than 10 seconds apart are one round.
 - Aurora sends nothing anywhere for this. What the assistant reads, song titles included, goes wherever your assistant sends it.
 - While the setting is on, a file named `assistant.json` in the data folder holds a key that only your user account can read. Any program running as you could use it.
 

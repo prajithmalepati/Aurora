@@ -12,6 +12,7 @@ import { playMix } from "@/mix/play"
 import { libraryChanged } from "@/mix/stale"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
+import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import type { ApiResponse, PlaylistDetail, Song } from "@/types"
 
 export type Command = { id?: number } & (
@@ -25,9 +26,13 @@ export type Command = { id?: number } & (
       repeat?: "none" | "all" | "one"
       shuffle?: boolean
     }
-  | { do: "made"; playlist: number; name: string }
-  | { do: "changed"; added?: number; playlist?: string; tagged?: number }
+  | { do: "made"; playlist?: number; smart?: number; name: string }
+  | { do: "changed"; added?: number; playlist?: string }
+  | { do: "tagged"; on: boolean; tags: TagChange[] }
 )
+
+/** The songs that got a tag they did not have, or lost it. */
+type TagChange = { id: number; name: string; created_at: string; song_ids: number[]; made: boolean }
 
 const player = () => usePlayerStore.getState()
 const NOTHING = "No playable files"
@@ -97,18 +102,89 @@ function control(command: Extract<Command, { do: "control" }>): void {
   if (command.seek_seconds !== undefined) requestSeek(command.seek_seconds)
 }
 
-function sayMade(id: number, name: string): void {
-  toast.success(`Your assistant made the playlist "${name}"`, {
+function sayMade({ playlist, smart, name }: Extract<Command, { do: "made" }>): void {
+  const remove = async () => {
+    if (smart !== undefined) await useSmartPlaylistStore.getState().deleteSmartPlaylist(smart)
+    else if (playlist !== undefined) await usePlaylistStore.getState().deletePlaylist(playlist)
+  }
+  toast.success(`Your assistant made the ${smart === undefined ? "playlist" : "smart playlist"} "${name}"`, {
     duration: 10000,
-    action: { label: "Undo", onClick: () => void usePlaylistStore.getState().deletePlaylist(id).catch(() => {}) },
+    action: { label: "Undo", onClick: () => void remove().catch(() => {}) },
   })
 }
 
+const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+
 /** What it changed in the library, said quietly. */
-function sayChanged({ added, playlist, tagged }: Extract<Command, { do: "changed" }>): void {
-  const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+function sayChanged({ added, playlist }: Extract<Command, { do: "changed" }>): void {
   if (added) toast.message(`Your assistant added ${songs(added)} to ${playlist}`)
-  if (tagged) toast.message(`Your assistant tagged ${songs(tagged)}`)
+}
+
+/** Calls that follow this soon are one round, with one message and one Undo. */
+const ROUND = 10000
+
+type Round = {
+  toast: string
+  at: number
+  calls: number
+  ways: Set<boolean>
+  songs: Set<number>
+  /** By tag: which songs now have it that did not (true), or the other way round. */
+  tags: Map<number, { tag: TagChange; songs: Map<number, boolean> }>
+}
+
+let round: Round | undefined
+let rounds = 0
+
+async function undoTags({ tags }: Round): Promise<void> {
+  const those = (on: boolean) =>
+    [...tags.values()]
+      .map(({ tag, songs }) => ({ ...tag, song_ids: [...songs].filter(([, now]) => now === on).map(([id]) => id) }))
+      .filter((tag) => tag.song_ids.length || (on && tag.made))
+  const [put, taken] = [those(true), those(false)]
+  try {
+    if (put.length) await api.post("/tags/untag", { tags: put })
+    if (taken.length) await api.post("/tags/restore", { tags: taken })
+  } catch {
+    toast.error("The tags could not be put back")
+  }
+  await refresh()
+}
+
+function sayTagged({ on, tags }: Extract<Command, { do: "tagged" }>): void {
+  if (!tags.length) return
+  const now = Date.now()
+  if (!round || now - round.at > ROUND) {
+    round = { toast: `assistant-tags-${++rounds}`, at: now, calls: 0, ways: new Set(), songs: new Set(), tags: new Map() }
+  }
+  const mine = round
+  mine.at = now
+  mine.calls++
+  mine.ways.add(on)
+  for (const tag of tags) {
+    const known = mine.tags.get(tag.id) ?? { tag, songs: new Map<number, boolean>() }
+    mine.tags.set(tag.id, known)
+    for (const id of tag.song_ids) {
+      mine.songs.add(id)
+      // put on and taken off again in one round: as it was
+      if (known.songs.get(id) === !on) known.songs.delete(id)
+      else known.songs.set(id, on)
+    }
+  }
+  const count = songs(mine.songs.size)
+  const what = mine.ways.size > 1 ? `changed the tags of ${count}` : on ? `tagged ${count}` : `took tags off ${count}`
+  toast.message(`Your assistant ${what}`, {
+    id: mine.toast,
+    // sonner starts the time again only when it is another one
+    duration: ROUND + (mine.calls % 2),
+    action: {
+      label: "Undo",
+      onClick: () => {
+        if (round === mine) round = undefined
+        void undoTags(mine)
+      },
+    },
+  })
 }
 
 export async function obey(command: Command, still: Still = () => true): Promise<void> {
@@ -120,11 +196,16 @@ export async function obey(command: Command, still: Still = () => true): Promise
     case "control":
       return control(command)
     case "made":
-      sayMade(command.playlist, command.name)
+      sayMade(command)
       libraryChanged()
+      if (command.smart !== undefined) await useSmartPlaylistStore.getState().fetchSmartPlaylists()
       return refresh()
     case "changed":
       sayChanged(command)
+      libraryChanged()
+      return refresh()
+    case "tagged":
+      sayTagged(command)
       libraryChanged()
       return refresh()
   }

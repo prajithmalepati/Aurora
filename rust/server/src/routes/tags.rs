@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-use aurora_core::db::tag_tidy::{self, RemovedTag};
+use aurora_core::db::tag_tidy::{self, RemovedTag, TagChange};
 
 use crate::AppState;
 use super::envelope;
@@ -103,6 +103,20 @@ pub struct RestoreTags {
 pub async fn restore_tags(State(state): State<Arc<AppState>>, Json(body): Json<RestoreTags>) -> Response {
     let conn = state.conn.lock().await;
     match tag_tidy::restore_tags(&conn, &body.tags) {
+        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UndoTagging {
+    pub tags: Vec<TagChange>,
+}
+
+/// POST /api/tags/untag — the undo of tagging many songs at once.
+pub async fn undo_tagging(State(state): State<Arc<AppState>>, Json(body): Json<UndoTagging>) -> Response {
+    let conn = state.conn.lock().await;
+    match tag_tidy::undo_tagging(&conn, &body.tags) {
         Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
         Err(e) => failed(e),
     }
