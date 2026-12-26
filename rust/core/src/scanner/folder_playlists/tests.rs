@@ -350,3 +350,26 @@ fn a_server_song_joins_no_folder_playlist() {
     assert_eq!(lib.make("Album"), 0);
     assert!(lib.playlists().is_empty());
 }
+
+#[test]
+fn songs_are_added_after_the_last_place_without_a_hole() {
+    let conn = crate::db::open_memory().unwrap();
+    conn.execute_batch(
+        "INSERT INTO songs (id, title, artist, file_path, created_at, updated_at) VALUES
+           (1, 'a', 'x', '/m/1.mp3', '', ''), (2, 'b', 'x', '/m/2.mp3', '', ''),
+           (3, 'c', 'x', '/m/3.mp3', '', ''), (4, 'd', 'x', '/m/4.mp3', '', '');
+         INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'P', '', ''), (2, 'Q', '', '');
+         INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, ''), (1, 3, 5, '');",
+    )
+    .unwrap();
+    super::append(&conn, 1, vec![1, 2, 3, 4], "n").unwrap();
+    super::append(&conn, 2, vec![2, 1], "n").unwrap();
+    let places: Vec<(i64, i64, i64)> = conn
+        .prepare("SELECT playlist_id, song_id, position FROM playlist_songs ORDER BY 1, 3")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(places, [(1, 1, 0), (1, 3, 5), (1, 2, 6), (1, 4, 7), (2, 1, 0), (2, 2, 1)]);
+}
