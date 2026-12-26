@@ -73,7 +73,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Build filter_check
-        run: cargo build -p aurora_core --bin filter_check
+        run: cargo build --locked -p aurora_core --bin filter_check
         working-directory: rust
 
       - name: Unit tests
@@ -117,11 +117,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
         working-directory: rust
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
         working-directory: rust
 
   browser:
@@ -163,7 +163,7 @@ jobs:
           workspaces: rust
 
       - name: Build the server
-        run: cargo build -p aurora_server
+        run: cargo build --locked -p aurora_server
         working-directory: rust
 
       - name: Scenarios
@@ -191,7 +191,7 @@ jobs:
         run: choco install ffmpeg -y --no-progress
 
       - name: Run tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
         working-directory: rust
 
   desktop:
