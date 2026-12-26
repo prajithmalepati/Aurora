@@ -50,7 +50,7 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
         </div>
       </div>
       <div className="set-side">
-        {connected ? <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => onDisconnect(status.provider)}>Disconnect</button>
+        {status.connected ? <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => onDisconnect(status.provider)}>Disconnect</button>
           : !open && <button type="button" className="btn-sec btn-sm" onClick={() => setAsked(true)}>Connect</button>}
       </div>
       {open && (

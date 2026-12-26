@@ -546,3 +546,50 @@ async fn lastfm_ignored_items_are_handled_per_item() {
     let retry = q.iter().find(|r| r.1 == "pending").unwrap().3.unwrap();
     assert_eq!(retry, n + 6 * 3600, "daily limit waits like a rate limit");
 }
+
+/// The stand-in accepts any token as this person's.
+async fn connect_as(env: &Env, name: &str, token: &str) -> StatusCode {
+    env.mock.reset().await;
+    let who = json!({"code": 200, "message": "Token valid.", "valid": true, "user_name": name});
+    Mock::given(method("GET")).and(path("/1/validate-token")).respond_with(ResponseTemplate::new(200).set_body_json(who)).mount(&env.mock).await;
+    let (status, body) = call(&env.app, "POST", "/api/scrobble/listenbrainz/connect", Some(json!({"token": token}))).await;
+    assert!(!body.contains(token), "token leaked in connect response");
+    status
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_plays_go_to_the_same_person_and_never_to_another() {
+    let env = setup().await;
+    assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
+    play(&env, 1, now() - 300).await;
+    mock_submit(&env, ResponseTemplate::new(401)).await;
+    pass(&env, now()).await;
+
+    // refused, then the same person with a new token
+    assert_eq!(connect_as(&env, "Alice", "tok-2").await, StatusCode::OK);
+    assert_eq!(queue(&env).len(), 1);
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    pass(&env, now()).await;
+    assert_eq!(submits(&env).await.len(), 1);
+
+    // refused again, then somebody else
+    play(&env, 1, now() - 200).await;
+    assert_eq!(connect_as(&env, "bob", "tok-3").await, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+    mock_submit(&env, ResponseTemplate::new(200)).await;
+    pass(&env, now()).await;
+    assert!(submits(&env).await.is_empty());
+    play(&env, 1, now() - 100).await;
+    pass(&env, now()).await;
+    assert_eq!(submits(&env).await.len(), 1, "the new person's own plays are sent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plays_left_without_a_sign_in_are_not_given_to_the_next_one() {
+    let env = setup().await;
+    connect(&env).await;
+    play(&env, 1, now() - 100).await;
+    scrobble::secrets::update(&env.rt.secrets_path, |s| s.connections.clear()).unwrap();
+    assert_eq!(connect_as(&env, "alice", TOKEN).await, StatusCode::OK);
+    assert!(queue(&env).is_empty());
+}

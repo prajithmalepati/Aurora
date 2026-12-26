@@ -38,4 +38,9 @@ describe("ScrobbleRow", () => {
     expect(h).toContain("Reconnect")
     expect(h).toContain("rejected the saved login")
   })
+  it("invalid: Disconnect stands there too, also when it has failed", () => {
+    expect(html({ connected: true, valid: false })).toContain(">Disconnect<")
+    expect(html({ connected: true, valid: false }, "no")).toContain(">Disconnect<")
+    expect(html({})).not.toContain("Disconnect")
+  })
 })

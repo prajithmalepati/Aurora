@@ -65,7 +65,27 @@ struct TokenBody {
     token: String,
 }
 
-fn save(rt: &Runtime, provider: &str, credential: String, user: String) -> Response {
+/// Keep a sign-in. Waiting plays belong to the person they were waiting for:
+/// for anybody else they go before the new sign-in is there to send them with.
+async fn save(state: &AppState, rt: &Runtime, provider: &str, credential: String, user: String) -> Response {
+    // held throughout, so that no play is queued in between
+    let conn = state.conn.lock().await;
+    let same = secrets::update(&rt.secrets_path, |s| {
+        let before = s.connections.get(provider).and_then(|c| c.user_name.as_deref());
+        let same = before.is_some_and(|name| name.to_lowercase() == user.to_lowercase());
+        if !same {
+            s.connections.remove(provider);
+        }
+        same
+    });
+    let ready = match same {
+        Ok(true) => true,
+        Ok(false) => aurora_core::db::scrobble::delete_provider(&conn, provider).is_ok(),
+        Err(_) => false,
+    };
+    if !ready {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
+    }
     let r = secrets::update(&rt.secrets_path, |s| {
         s.connections.insert(
             provider.to_string(),
@@ -91,7 +111,7 @@ async fn connect_listenbrainz(State(state): State<Arc<AppState>>, Json(body): Js
     let checked = tokio::task::spawn_blocking(move || listenbrainz::validate_token(&url, &t)).await;
     match checked {
         Ok(Ok(Some(user))) => {
-            if save(&rt, LISTENBRAINZ, token, user).status() != StatusCode::OK {
+            if save(&state, &rt, LISTENBRAINZ, token, user).await.status() != StatusCode::OK {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
             }
             envelope::ok(status_of(&state, &rt, LISTENBRAINZ).await, "connected").into_response()
@@ -117,7 +137,7 @@ async fn connect_lastfm(State(state): State<Arc<AppState>>, Json(body): Json<Log
     let r = tokio::task::spawn_blocking(move || lastfm::mobile_session(&url, &key, &secret, &u, &p)).await;
     match r {
         Ok(Ok((sk, name))) => {
-            if save(&rt, LASTFM, sk, name).status() != StatusCode::OK {
+            if save(&state, &rt, LASTFM, sk, name).await.status() != StatusCode::OK {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Could not save the credential"}))).into_response();
             }
             envelope::ok(status_of(&state, &rt, LASTFM).await, "connected").into_response()
