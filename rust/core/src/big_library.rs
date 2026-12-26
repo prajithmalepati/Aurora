@@ -1,7 +1,7 @@
 //! A generated library of any size, the same for the same size and seed.
 //!
-//! Songs are filled in by the scanner's own update, tags and playlists through the queries the app uses. Rows carry what
-//! a scanned row carries (1000 peaks, a bleed thumb, a cover), since the size of a row decides what reading it costs.
+//! Songs are filled in by the scanner's own update. Rows carry what a scanned row carries (1000 peaks, a bleed thumb, a
+//! cover), since the size of a row decides what reading it costs.
 
 use std::path::Path;
 
@@ -215,7 +215,13 @@ fn tag_songs(conn: &Connection, rng: &mut Rng, ids: &[i64]) -> Result<()> {
             // the low numbers are the common ones
             .map(|_| format!("tag{:02}", rng.below(TAG_COUNT).min(rng.below(TAG_COUNT))))
             .collect();
-        queries::assign_tags(conn, id, &names)?;
+        // not `assign_tags`: it takes a transaction of its own for each song
+        for name in &names {
+            conn.prepare_cached("INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, '2026-01-01T00:00:00+00:00')")?
+                .execute([name])?;
+            conn.prepare_cached("INSERT OR IGNORE INTO song_tags (song_id, tag_id) SELECT ?1, id FROM tags WHERE name = ?2")?
+                .execute(params![id, name])?;
+        }
     }
     Ok(())
 }
