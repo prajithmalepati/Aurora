@@ -25,6 +25,16 @@ async function api(method, path, body) {
   return res.json()
 }
 
+/** Notes the servers that are there, and gives back what removes only those added since. */
+export async function keepServers() {
+  const before = new Set((await api("GET", "/servers")).data.map((s) => s.id))
+  return async () => {
+    for (const s of (await api("GET", "/servers")).data) {
+      if (!before.has(s.id)) await api("DELETE", `/servers/${s.id}?confirm=true`)
+    }
+  }
+}
+
 /** Scan AUDIO_DIR into the sidecar's library (idempotent). */
 export async function scanAudio() {
   if (!AUDIO_DIR) throw new Error("AURORA_E2E_AUDIO is not set")

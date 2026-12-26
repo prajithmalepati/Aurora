@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
-  sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR,
+  sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR, keepServers,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
 import { fakeWebdav } from "./fakeWebdav.mjs"
@@ -2093,6 +2093,7 @@ async function ownServer({ page }) {
     await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
     await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
   }
+  const removeMade = await keepServers()
   try {
     await openConnections()
     check("own-server: it is the first part of Connections", (await page.locator(".set-section").first().innerText()).trim() === "Your music server")
@@ -2177,7 +2178,7 @@ async function ownServer({ page }) {
     check("own-server: and takes them out of the queue", (await readState(page)).songId === null)
   } finally {
     // the other scenarios count the library's songs
-    for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    await removeMade()
     await fake.gone()
   }
 }
@@ -2190,6 +2191,7 @@ async function cloudStorage({ page }) {
     await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
     await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
   }
+  const removeMade = await keepServers()
   try {
     await openConnections()
     const add = page.locator('[data-setting="storage-add"]')
@@ -2290,7 +2292,7 @@ async function cloudStorage({ page }) {
     check("cloud-storage: a storage with no music is not an error", (await row.getByRole("button", { name: "Look now" }).count()) === 1)
   } finally {
     // the other scenarios count the library's songs
-    for (const s of await servers()) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    await removeMade()
     await fake.close()
   }
 }
