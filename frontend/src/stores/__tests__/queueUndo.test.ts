@@ -141,6 +141,29 @@ describe("taking one song out of the queue", () => {
     expect(s.getState().queueIndex).toBe(1)
   })
 
+  it("keeps it for good when shuffle was switched on before Undo", async () => {
+    const s = await store()
+    s.getState().playSong(a, [a, b, c, d])
+    s.getState().removeFromQueue(2)
+    s.getState().toggleShuffle()
+    const playing = s.getState().currentSong
+    undos[0].undo()
+    expect(ids(s.getState().queue).sort()).toEqual([1, 2, 3, 4])
+    expect(s.getState().queue[s.getState().queueIndex]).toBe(playing)
+    s.getState().toggleShuffle()
+    expect(ids(s.getState().queue)).toEqual([1, 2, 3, 4])
+  })
+
+  it("puts it back in the list's order when shuffle was switched off before Undo", async () => {
+    const s = await store()
+    s.setState({ currentSong: d, queue: [d, b, c, a], queueIndex: 0, isShuffled: true, originalQueue: [a, b, c, d] })
+    s.getState().removeFromQueue(1)
+    s.getState().toggleShuffle()
+    undos[0].undo()
+    expect(ids(s.getState().queue)).toEqual([1, 2, 3, 4])
+    expect(s.getState()).toMatchObject({ queueIndex: 3, originalQueue: [] })
+  })
+
   it("leaves a queue that came after alone", async () => {
     const s = await store()
     s.getState().playSong(a, [a, b, c])

@@ -672,12 +672,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         const now = get()
         // another queue has come since: the song was not taken from that one
         if (now.queueSeq !== queueSeq) return
-        const place = placeBack(now.queue, queue, index)
-        const at = originalQueue.findIndex((s) => s.id === removed.id)
+        const at = isShuffled ? originalQueue.findIndex((s) => s.id === removed.id) : -1
+        // shuffle may have been switched since: the list's own order is then in the other of the two
+        const listed: [Song[], number] = at >= 0 ? [originalQueue, at] : [queue, index]
+        const seen: [Song[], number] = now.isShuffled ? [queue, index] : listed
+        const place = placeBack(now.queue, ...seen)
         set({
-          queue: putBack(now.queue, queue, index),
+          queue: putBack(now.queue, ...seen),
           queueIndex: place <= now.queueIndex ? now.queueIndex + 1 : now.queueIndex,
-          originalQueue: isShuffled && at >= 0 ? putBack(now.originalQueue, originalQueue, at) : now.originalQueue,
+          originalQueue: now.isShuffled ? putBack(now.originalQueue, ...listed) : now.originalQueue,
         })
         saveQueueToStorage(get)
       })
