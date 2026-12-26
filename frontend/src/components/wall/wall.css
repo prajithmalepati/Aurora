@@ -66,23 +66,6 @@
     transform: scale(0.8);
   }
 }
-.wall-head {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  min-height: 60px;
-  padding-top: 8px;
-}
-.wall-head h1 {
-  font-size: clamp(30px, 5vh, 52px);
-  line-height: 1.15;
-  font-weight: 680;
-  letter-spacing: -0.035em;
-}
-.wall-head p {
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
 /* the words wait until the cover has flown past them */
 .album-page .shelf-head,
 .album-page .shelf-room + * + * {

@@ -191,6 +191,10 @@ export interface AlbumInfo {
   total_duration: number
   cover_art_path: string | null
   dominant_color: string | null
+  /** the latest of its songs' years */
+  year: number | null
+  /** when the newest of its songs came into the library */
+  added: string | null
   /** set for an album of a server that has no file's cover */
   source?: string
   artwork_url?: string

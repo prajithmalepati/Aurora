@@ -1898,6 +1898,9 @@ struct AlbumMember {
     duration: i64,
     cover: Option<String>,
     color: Option<String>,
+    year: Option<i64>,
+    /// when it came into the library
+    added: Option<String>,
     /// source and cover address of a song of the user's server
     served: Option<(String, String)>,
 }
@@ -1943,7 +1946,7 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
               THEN NULLIF(album_artist, '') END, file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
          external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END, NULLIF(album_artist, ''), \
-         album_tag IS NOT NULL \
+         album_tag IS NOT NULL, NULLIF(CAST(year AS INTEGER), 0), created_at \
          FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
     let mut rows = stmt.query(rusqlite::params![only, gone])?;
@@ -1963,6 +1966,8 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
             duration: row.get(6)?,
             cover: row.get(7)?,
             color: row.get(8)?,
+            year: row.get(14)?,
+            added: row.get(15)?,
             served: row.get::<_, Option<String>>(11)?.map(|url| (source.clone(), url)),
         };
         let has_album: bool = row.get(9)?;
@@ -2025,7 +2030,29 @@ pub fn album_members(conn: &Connection, gone: bool) -> Result<HashMap<(String, S
     Ok(members.map(|a| ((a.name, a.artist), a.songs.iter().map(|s| s.id).collect())).collect())
 }
 
-/// List all albums with aggregated metadata, sorted by album_name ASC.
+/// The songs of an album in its own order: disc, track, title; those without a number after those with one.
+const ALBUM_ORDER: &str = "NULLIF(CAST(s.disc_number AS INTEGER), 0) NULLS LAST, \
+     NULLIF(CAST(s.track_number AS INTEGER), 0) NULLS LAST, s.title COLLATE NOCASE, s.id";
+
+/// The ids of the songs of every album, each album's in its own order, in the order of `list_albums`.
+pub fn list_album_song_ids(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
+    let mut stmt = conn.prepare(&format!("SELECT s.id FROM songs s WHERE s.missing_since IS NULL ORDER BY {ALBUM_ORDER}"))?;
+    let ids = stmt.query_map([], |row| row.get(0))?.collect::<std::result::Result<Vec<i64>, _>>()?;
+    let place: HashMap<i64, usize> = ids.into_iter().enumerate().map(|(at, id)| (id, at)).collect();
+    let data: Vec<serde_json::Value> = albums(conn, None, false)?
+        .into_iter()
+        .map(|album| {
+            let mut ids: Vec<i64> = album.songs.iter().map(|s| s.id).collect();
+            ids.sort_by_key(|id| place.get(id));
+            serde_json::json!({ "album_name": album.name, "album_artist": album.artist, "song_ids": ids })
+        })
+        .collect();
+    let total = data.len() as i64;
+    Ok((data, total))
+}
+
+/// List all albums with aggregated metadata, sorted by album_name ASC. The year is the latest among an album's songs,
+/// and it was added when the newest of them was.
 pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
     let data: Vec<serde_json::Value> = albums(conn, None, false)?
         .into_iter()
@@ -2038,6 +2065,8 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
                 "total_duration": album.songs.iter().map(|s| s.duration).sum::<i64>(),
                 "cover_art_path": pictured.and_then(|s| s.cover.as_ref()),
                 "dominant_color": pictured.and_then(|s| s.color.as_ref()),
+                "year": album.songs.iter().filter_map(|s| s.year).max(),
+                "added": album.songs.iter().filter_map(|s| s.added.as_ref()).max(),
             });
             // an album of the user's server without a file's cover has the server's
             let served = album.songs.iter().find_map(|s| s.served.as_ref());
@@ -2064,8 +2093,7 @@ pub fn get_album_songs(
 ) -> Result<(Option<String>, Vec<serde_json::Value>)> {
     let sql = format!(
         "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id \
-         ORDER BY NULLIF(CAST(s.disc_number AS INTEGER), 0) NULLS LAST, \
-         NULLIF(CAST(s.track_number AS INTEGER), 0) NULLS LAST, s.title COLLATE NOCASE",
+         ORDER BY {ALBUM_ORDER}",
         SONG_SELECT
     );
     let mut stmt = conn.prepare(&sql)?;
