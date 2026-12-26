@@ -10,12 +10,25 @@ use std::sync::Arc;
 use crate::AppState;
 use super::envelope;
 
-/// GET /api/albums — list all albums with aggregated metadata.
+#[derive(serde::Deserialize)]
+pub struct AlbumsQuery {
+    /// Only the ids of each album's songs: what playing many albums needs.
+    #[serde(default)]
+    song_ids: bool,
+}
+
+/// GET /api/albums — list all albums with aggregated metadata, or with `?song_ids=true` the songs of each.
 pub async fn list_albums(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<AlbumsQuery>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    match aurora_core::db::queries::list_albums(&conn) {
+    let albums = if query.song_ids {
+        aurora_core::db::queries::list_album_song_ids(&conn)
+    } else {
+        aurora_core::db::queries::list_albums(&conn)
+    };
+    match albums {
         Ok((data, total)) => envelope::ok_meta(
             Value::Array(data),
             "ok",

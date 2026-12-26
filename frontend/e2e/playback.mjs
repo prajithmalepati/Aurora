@@ -508,7 +508,7 @@ async function mix(ctx) {
   check("mix: the saved mix opens from the sidebar with its songs", rows === 3, `${rows} rows`)
 
   await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
-  await page.locator(".mix-write").click()
+  await page.getByRole("button", { name: "Spell it out" }).click()
   const query = await page.locator('.mix-query-bar input[type="text"]').inputValue()
   check("mix: the typed query holds the picks", query === 'genre:"E2eRock"', query)
   await page.getByRole("button", { name: "Back to covers" }).click()
@@ -521,7 +521,7 @@ async function mix(ctx) {
   await page.locator(".mix-hit").first().hover()
   const tip = page.locator(".mix-tip")
   await tip.waitFor()
-  await page.locator(".mix-search input").focus()
+  await page.locator(".mix .view-search input").focus()
   await page.keyboard.type("nothing has this name")
   await sleep(600)
   check("mix: a filter that takes a cover away takes its name too", (await tip.count()) === 0, `${await tip.count()}`)
@@ -624,7 +624,7 @@ async function mixHeaderStill({ page }) {
     await apiCall("POST", "/songs", { title: `e2e row ${i}`, artist: `E2e Row Artist With A Long Name ${i}` })
   }
   const measure = () => page.evaluate(() => {
-    const h1 = document.querySelector(".mix-mid h1")
+    const h1 = document.querySelector(".mix-head h1")
     const box = h1.getBoundingClientRect()
     const seen = [...h1.querySelectorAll(".mix-token")].filter((t) => t.getBoundingClientRect().bottom <= box.bottom + 1)
     return {
@@ -703,7 +703,7 @@ async function mixHeaderStill({ page }) {
   }
   await page.keyboard.press("Escape")
   await sleep(500)
-  const [height, all] = await page.locator(".mix-mid h1").evaluate((h1) => [h1.clientHeight, h1.scrollHeight])
+  const [height, all] = await page.locator(".mix-head h1").evaluate((h1) => [h1.clientHeight, h1.scrollHeight])
   check("mix header at 1280: \"Claude Debussy or Maurice Ravel\" is whole in two lines", all <= height + 1, `${all} in ${height}`)
   await page.locator(".mix-clear").click()
   await page.setViewportSize(before)
@@ -790,7 +790,7 @@ const pressBar = (page, what) =>
 
 const underPanel = (page) => page.evaluate(() => {
   const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
-  const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
+  const all = [...document.querySelectorAll("[data-scroll-main] :is(header, .mix-filters) :is(button, input)")]
   return all.filter((e) => e.offsetWidth && e.getBoundingClientRect().right > edge).map((e) => e.innerText || e.getAttribute("aria-label") || e.placeholder)
 })
 
@@ -804,7 +804,7 @@ async function panelRoom({ page, lib }) {
   }
   const main = page.locator("[data-scroll-main]")
   /** The buttons and the field that can be seen in the page's head, and where they stand. */
-  const inHead = () => page.evaluate(() => [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
+  const inHead = () => page.evaluate(() => [...document.querySelectorAll("[data-scroll-main] :is(header, .mix-filters) :is(button, input)")]
     .filter((e) => e.offsetWidth)
     .map((e) => `${e.getAttribute("aria-label") || e.innerText || e.placeholder} ${Math.round(e.getBoundingClientRect().x)}`).join(", "))
   const boxes = () => page.evaluate(() => {
@@ -820,9 +820,9 @@ async function panelRoom({ page, lib }) {
     await page.reload()
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
     await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
-    for (const view of ["All Songs", "Mix", "Albums"]) {
+    for (const view of ["All Songs", "Folders", "Mix", "Albums"]) {
       await page.locator(".night-sidebar").getByRole("button", { name: view, exact: true }).click()
-      await main.locator(view === "All Songs" ? "tbody tr" : ".mix-hit").first().waitFor()
+      await main.locator(view === "All Songs" || view === "Folders" ? "tbody tr" : ".mix-hit").first().waitFor()
       if (view === "All Songs") await main.evaluate((el) => (el.scrollTop = 300))
       await sleep(800)
       const stood = await boxes()
@@ -830,7 +830,7 @@ async function panelRoom({ page, lib }) {
       for (const name of ["Open queue", "Open lyrics"]) {
         await page.getByRole("button", { name }).click()
         await sleep(500)
-        if (view !== "Albums" && width >= 1100) {
+        if (width >= 1100) {
           const under = await underPanel(page)
           check(`panel at ${width}, ${view}, ${name}: no button of the head lies under it`, under.length === 0, under.join(", "))
         }
@@ -1080,7 +1080,7 @@ async function smallHelps({ page, lib }) {
     await side.getByRole("button", { name: "New smart playlist" }).click()
     const line = page.getByText("Choose what belongs in it, then press Save mix")
     await line.waitFor()
-    await page.getByRole("searchbox", { name: "Search" }).fill("Tone")
+    await main.locator(".view-search input").fill("Tone")
     await page.getByRole("button", { name: "Save mix", exact: true }).click()
     const dialog = page.getByRole("dialog")
     await dialog.getByLabel("Name").fill(`e2e helps ${run}`)
@@ -3841,7 +3841,7 @@ async function dropdowns({ page }) {
     await choose(page, main.getByRole("combobox", { name: /^Sort: / }), "Title A–Z")
 
     await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
-    await page.locator(".mix-write").click()
+    await page.getByRole("button", { name: "Spell it out" }).click()
     await page.getByRole("button", { name: "Add filter", exact: true }).click()
     await dialog.getByRole("option", { name: "Last played", exact: true }).click()
     await dialog.getByRole("option", { name: "in the last", exact: true }).click()
@@ -4144,6 +4144,67 @@ async function ownKeys({ page, lib }) {
   await page.keyboard.press("Escape")
 }
 
+/** The heads of Albums and Folders: what the search finds is what plays, and an album leaves the wall as it was. */
+async function pageHeads({ page }) {
+  await genreLibrary()
+  await page.reload()
+  const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar")
+  const field = main.locator(".view-search input")
+  const queued = () => page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.title).join())
+  const names = () => page.locator(".wall-names p b").allInnerTexts()
+  const cover = (name) => main.locator(`.mix-hit[aria-label^="Open ${name} by"]`)
+  await side.getByRole("button", { name: "Albums", exact: true }).click()
+  await cover("E2e One").waitFor()
+  await field.fill("e2e mix")
+  await main.getByText("3 albums", { exact: true }).waitFor()
+  await main.getByRole("button", { name: "Play", exact: true }).click()
+  await sleep(900)
+  check("page heads: Play takes the albums found one after another", (await queued()) === "e2e mix 1,e2e mix 2,e2e mix 3,e2e mix 6,e2e mix 4,e2e mix 5", await queued())
+  await main.getByRole("button", { name: "Shuffle albums" }).click()
+  await sleep(900)
+  const mixed = await queued()
+  check("page heads: Shuffle leaves each album whole", mixed.split(",").length === 6 && mixed.includes("e2e mix 1,e2e mix 2,e2e mix 3") && mixed.includes("e2e mix 4,e2e mix 5"), mixed)
+
+  await choose(page, main.getByRole("combobox", { name: /^Sort: / }), "Artist A–Z")
+  await sleep(600)
+  const stood = await names()
+  await cover("E2e Two").click()
+  await main.locator("h1").filter({ hasText: "E2e Two" }).waitFor()
+  await main.getByRole("button", { name: "Back to Albums" }).click()
+  await cover("E2e Two").waitFor()
+  await sleep(500)
+  check("page heads: back on the wall the search and the order are as they were",
+    (await field.inputValue()) === "e2e mix" && (await main.getByRole("combobox", { name: "Sort: Artist A–Z" }).count()) === 1 && (await names()).join() === stood.join(), (await names()).join())
+  await field.fill("no album is called this")
+  await main.getByRole("button", { name: "Clear search" }).click()
+  await cover("E2e One").waitFor()
+  await choose(page, main.getByRole("combobox", { name: /^Sort: / }), "Album A–Z")
+
+  await side.getByRole("button", { name: "All Songs", exact: true }).click()
+  await main.locator(".view-search input").fill("e2e mix 4")
+  await main.locator("tbody tr.song-row").filter({ hasText: "e2e mix 4" }).first().click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Show folder", exact: true }).click()
+  const here = main.locator("[aria-current]")
+  await here.waitFor()
+  await sleep(900)
+  const seen = await here.evaluate((row) => {
+    const [at, view] = [row.getBoundingClientRect(), row.closest(".overflow-y-auto").getBoundingClientRect()]
+    return at.top >= view.top - 1 && at.bottom <= view.bottom + 1
+  })
+  check("page heads: the tree has the folder shown in sight", seen)
+  await field.fill("e2e two")
+  await sleep(500)
+  await main.getByRole("button", { name: "Play Folder" }).click()
+  await sleep(900)
+  check("page heads: Play in a folder takes what its search finds", (await queued()) === "e2e mix 4,e2e mix 5", await queued())
+  await main.locator(".folder-tree button[title]").first().click()
+  await sleep(500)
+  check("page heads: another folder begins without the search", (await field.inputValue()) === "")
+  await side.getByRole("button", { name: "All Songs", exact: true }).click()
+  await main.locator(".view-search input").fill("")
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4210,6 +4271,7 @@ const SCENARIOS = {
   "slow-pages": slowPages,
   "drag-to-playlist": dragToPlaylist,
   "watched-folder": watchedFolder,
+  "page-heads": pageHeads,
 }
 
 const wanted = process.argv.slice(2)

@@ -140,6 +140,27 @@ export function playListed(how: Parameters<typeof playAllSongs>[1] = {}): Promis
   return playAllSongs({ search: lastSearch, source: lastSourceFilter, sort: sortField, order: sortOrder }, how)
 }
 
+interface AlbumName {
+  album_name: string
+  album_artist: string
+}
+
+/** Play albums one after another, each in its own order; shuffled, it is the albums that are mixed. */
+export async function playAlbums(albums: AlbumName[], { shuffle = false } = {}): Promise<void> {
+  const load = newLoad()
+  try {
+    // all at once: there can be thousands
+    const { data } = await api.get<{ data: (AlbumName & { song_ids: number[] })[] }>("/albums?song_ids=true")
+    if (load.stale()) return
+    const key = ({ album_name, album_artist }: AlbumName) => JSON.stringify([album_name, album_artist])
+    const songs = new Map(data.map((album) => [key(album), album.song_ids]))
+    const ids = (shuffle ? shuffleArray(albums) : albums).flatMap((album) => songs.get(key(album)) ?? [])
+    await playFrom(ids, 0, load, "No playable songs here")
+  } catch (error) {
+    if (!load.stale()) report(error)
+  }
+}
+
 /** the server's limit for one page of GET /history */
 const HISTORY_PAGE = 200
 

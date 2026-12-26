@@ -101,7 +101,7 @@ async function visit(page, side) {
   await timed(page, side, "Open All Songs", () => nav(page, "All Songs").click(), () => row(page).waitFor({ timeout: LIMIT }))
   await sleep(1000)
   await timed(page, side, "Open Albums", () => nav(page, "Albums").click(), () =>
-    page.locator(".wall-head p").waitFor({ timeout: LIMIT }))
+    page.locator(".mix-head .shelf-title p").waitFor({ timeout: LIMIT }))
   // the first rows, and then the whole list: the new window asks for a few songs before all of them
   const whole = page.waitForResponse((r) => r.url().includes("/folders/songs") && !r.url().includes("limit=200"), { timeout: LIMIT })
     .then((r) => r.finished())

@@ -24,10 +24,10 @@ const serve = (make: (id: number) => Song = song) =>
   post.mockImplementation(async (_path: string, { ids }: { ids: number[] }) => ({ data: [...ids].reverse().map(make) }))
 
 async function load() {
-  const { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH } = await import("../play")
+  const { playMix, playAlbums, playAllSongs, playHistory, BATCH, FIRST_BATCH } = await import("../play")
   const { usePlayerStore } = await import("@/stores/playerStore")
   const queue = () => usePlayerStore.getState().queue.map((s) => s.id)
-  return { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
+  return { playMix, playAlbums, playAllSongs, playHistory, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
 }
 
 describe("playMix", () => {
@@ -292,5 +292,44 @@ describe("playHistory", () => {
     await playHistory([song(4), song(5)], null)
     expect(queue()).toEqual([4, 5])
     expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe("playAlbums", () => {
+  const album = (album_name: string, album_artist = "A") => ({ album_name, album_artist })
+  const answer = { data: [{ ...album("One"), song_ids: [3, 1] }, { ...album("Two"), song_ids: [2, 9, 4] }, { ...album("Two", "B"), song_ids: [7] }] }
+
+  it("plays them one after another, each in its own order", async () => {
+    const { playAlbums, queue } = await load()
+    serve()
+    get.mockResolvedValue(answer)
+    await playAlbums([album("Two"), album("One")])
+    expect(queue()).toEqual([2, 9, 4, 3, 1])
+  })
+
+  it("mixes the albums, and leaves each whole", async () => {
+    const { playAlbums, queue } = await load()
+    serve()
+    const many = Array.from({ length: 5000 }, (_, i) => ({ ...album(`Album ${i}`), song_ids: [2 * i + 2, 2 * i + 1] }))
+    get.mockResolvedValue({ data: many })
+    await playAlbums(many, { shuffle: true })
+    const played = queue()
+    expect(played).toHaveLength(10_000)
+    expect(played.every((id, i) => i % 2 === 1 || (id % 2 === 0 && played[i + 1] === id - 1))).toBe(true)
+    expect(played[0] === 2 && played[2] === 4 && played[4] === 6).toBe(false)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls.length).toBeLessThan(5)
+  })
+
+  it("leaves alone what was started since", async () => {
+    const { playAlbums, store } = await load()
+    serve()
+    let come: (all: unknown) => void = () => {}
+    get.mockReturnValue(new Promise((resolve) => (come = resolve)))
+    const asked = playAlbums([album("One")])
+    store.getState().playSong(song(5), [song(5)])
+    come(answer)
+    await asked
+    expect(store.getState().currentSong?.id).toBe(5)
   })
 })

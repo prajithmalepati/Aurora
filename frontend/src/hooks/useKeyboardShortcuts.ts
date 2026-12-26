@@ -40,7 +40,7 @@ function ownSearch(): HTMLInputElement | null {
 }
 
 /** The Mix search box, or the typed query's. The view may still be on its way. */
-function focusSearch(selector = '.mix-search input, .mix-query-bar input[type="text"]', triesLeft = 10): void {
+function focusSearch(selector = '.mix .view-search input, .mix-query-bar input[type="text"]', triesLeft = 10): void {
   setTimeout(() => {
     const input = document.querySelector<HTMLInputElement>(selector)
     if (input) input.focus()

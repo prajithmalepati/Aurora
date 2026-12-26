@@ -316,6 +316,13 @@
 .shelf-head:is([data-tight="4"], [data-tight="5"]) {
   gap: 14px;
 }
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-controls {
+  gap: 4px;
+}
+.shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-controls .view-search {
+  min-width: 86px;
+  margin-right: 0;
+}
 .shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-name:has(> .shelf-title:not(:first-child)) {
   min-width: 110px;
 }
@@ -380,7 +387,8 @@
   align-items: stretch;
   gap: 0;
 }
-.flat-head .shelf-title h1 {
+.flat-head .shelf-title h1,
+.flat-head[data-tight]:not([data-tight="4"], [data-tight="5"]) .shelf-title h1 {
   font-size: 32px;
 }
 .flat-head .shelf-title p {

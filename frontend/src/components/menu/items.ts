@@ -9,6 +9,7 @@ const LABELS: Record<ItemId, string> = {
   album: "Go to album",
   artist: "Go to artist",
   folder: "Show folder",
+  makePlaylists: "Make playlists",
   edit: "Edit details",
   saveMissing: "Save missing songs as a list",
   editInMix: "Edit in Mix",
@@ -72,7 +73,7 @@ function groups(t: Target): Wanted[][] {
     case "album":
       return [PLAY, COLLECT, places(t, t.onAlbumPage), keeping(t)]
     case "folder":
-      return [PLAY, COLLECT, ["folder"]]
+      return [PLAY, COLLECT, ["folder", "makePlaylists"]]
     case "playlist":
       return [
         t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],

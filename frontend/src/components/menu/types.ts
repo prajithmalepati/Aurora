@@ -58,6 +58,7 @@ export type ItemId =
   | "album"
   | "artist"
   | "folder"
+  | "makePlaylists"
   | "edit"
   | "saveMissing"
   | "editInMix"

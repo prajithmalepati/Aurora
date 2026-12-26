@@ -51,19 +51,6 @@ describe("the head of a page", () => {
     expect(names(page).slice(0, 4)).toEqual(["Play", "Shuffle", "Done", "More"])
   })
 
-  it("leaves the tools to a list that has a line of its own", async () => {
-    const place = withPlace()
-    const page = await draw(
-      <>
-        <div ref={place}>
-          <ViewHeader title="A folder" onPlay={() => {}} menu={() => ({}) as never} />
-        </div>
-        <SongTable songs={songs} disableInfiniteScroll tools={<button title="Own">own</button>} />
-      </>,
-    )
-    expect(names(page).slice(0, 5)).toEqual(["Play", "More", "Own", expect.stringMatching(/^Sort: /), "Columns"])
-  })
-
   it("keeps the place of Play while the songs are on their way", async () => {
     const page = await draw(<ViewHeader title="A list" pending />)
     expect(page.all((props) => props["aria-label"] === "Play")[0]).toMatchObject({ disabled: true })

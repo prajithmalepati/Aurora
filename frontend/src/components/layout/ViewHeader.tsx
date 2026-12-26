@@ -28,6 +28,10 @@ interface ViewHeaderProps {
   disabled?: boolean
   /** Play or Shuffle was pressed and the songs are still on their way. */
   busy?: boolean
+  /** Stands right after the title. */
+  after?: ReactNode
+  /** The page's own tools, where no list below puts its own there. */
+  tools?: ReactNode
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
@@ -62,7 +66,7 @@ function useKeptShelf(shelf: Shelf, search: ViewHeaderProps["search"]): Shelf {
 }
 
 // one tree with and without the covers: the search field keeps its focus and its text when they go and come
-export function ViewHeader({ shelf: given, pending, roomy, title, count, above, lead, ...controls }: ViewHeaderProps) {
+export function ViewHeader({ shelf: given, pending, roomy, title, count, above, lead, after, ...controls }: ViewHeaderProps) {
   const shelf = useKeptShelf(given, controls.search)
   const covers = useShelfShown(listOf(shelf))
   const empty = useShelfShown(pending && roomy ? SOME : undefined) && !covers
@@ -102,6 +106,7 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
             {count != null && <p>{count}</p>}
           </div>
         </div>
+        {after}
         <Controls {...controls} />
       </header>
     </>
@@ -126,7 +131,7 @@ function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Sh
   )
 }
 
-function Controls({ actions, menu, search }: Parts) {
+function Controls({ tools, actions, menu, search }: Parts) {
   return (
     <div className="shelf-controls">
       {search && (
@@ -140,7 +145,7 @@ function Controls({ actions, menu, search }: Parts) {
           />
         </label>
       )}
-      <div data-head-tools className="head-tools" />
+      <div data-head-tools className="head-tools">{tools}</div>
       {actions}
       {menu && <MoreButton target={menu} label="More" className="!h-9 !w-9 !opacity-100" />}
     </div>
