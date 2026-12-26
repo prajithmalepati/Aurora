@@ -461,6 +461,12 @@ pub fn finish_sync(conn: &Connection, id: i64, error: Option<&str>) -> Result<()
     Ok(())
 }
 
+/// Record a sync that could not read everything: it does not count as one.
+pub fn finish_incomplete(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE servers SET last_error = NULL WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
     let count = |sql: &str| conn.query_row(sql, [source_of(id)], |r| r.get(0));
     Ok(Footprint {

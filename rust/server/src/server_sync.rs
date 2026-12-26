@@ -90,8 +90,13 @@ pub(crate) async fn recorded(
         r = pass => r,
         () = cancel => Err(Failure::Cancelled),
     };
-    let why = result.as_ref().err().map(Failure::to_string);
-    let recorded = servers::finish_sync(&*db.lock().await, server_id, why.as_deref());
+    let conn = db.lock().await;
+    let recorded = match &result {
+        Ok(out) if !out.complete => servers::finish_incomplete(&conn, server_id),
+        Ok(_) => servers::finish_sync(&conn, server_id, None),
+        Err(why) => servers::finish_sync(&conn, server_id, Some(&why.to_string())),
+    };
+    drop(conn);
     match recorded {
         Ok(()) => result,
         Err(_) => result.and(Err(Failure::Storage)),
