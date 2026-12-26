@@ -1348,20 +1348,15 @@ pub fn update_song_timing(
     if !link_exists {
         return Err(PlaylistError::NotInPlaylist);
     }
-    // Clamp end_time_ms to duration
-    let mut final_end = end_time_ms;
-    if final_end > 0 {
-        let duration: Option<i64> =
-            conn.query_row("SELECT duration FROM songs WHERE id = ?1", [song_id], |r| {
-                r.get(0)
-            })?;
-        if let Some(dur) = duration {
-            let max_ms = dur * 1000;
-            if final_end > max_ms {
-                final_end = max_ms;
-            }
-        }
+    let duration: Option<i64> =
+        conn.query_row("SELECT duration FROM songs WHERE id = ?1", [song_id], |r| r.get(0))?;
+    // 0 is a length nobody could read
+    let length = duration.filter(|d| *d > 0).map(|d| d * 1000);
+    if length.is_some_and(|length| start_time_ms >= length) {
+        return Err(PlaylistError::InvalidTiming);
     }
+    // 0 stands for the end of the song
+    let final_end = length.map_or(end_time_ms, |length| end_time_ms.min(length));
     conn.execute(
         "UPDATE playlist_songs SET start_time_ms = ?1, end_time_ms = ?2 WHERE playlist_id = ?3 AND song_id = ?4",
         rusqlite::params![start_time_ms, final_end, playlist_id, song_id],
@@ -3161,5 +3156,19 @@ mod tests {
             assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
         }
         assert_eq!(update_song_timing(&conn, 1, 1, 10_000, 90_000).unwrap(), (10_000, 60_000));
+    }
+
+    #[test]
+    fn a_trim_past_the_end_is_refused() {
+        let conn = playlist_of_three();
+        for (start, end) in [(60_000, 0), (70_000, 0), (70_000, 80_000)] {
+            let refused = update_song_timing(&conn, 1, 1, start, end);
+            assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
+        }
+        assert_eq!(update_song_timing(&conn, 1, 1, 59_000, 0).unwrap(), (59_000, 0));
+        for unknown in ["NULL", "0"] {
+            conn.execute(&format!("UPDATE songs SET duration = {unknown} WHERE id = 1"), []).unwrap();
+            assert_eq!(update_song_timing(&conn, 1, 1, 70_000, 80_000).unwrap(), (70_000, 80_000));
+        }
     }
 }

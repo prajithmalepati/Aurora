@@ -40,11 +40,14 @@ interface PlaylistState {
 /** The songs `ids` of a playlist back into it: at their places of `was`, with their trim. */
 async function putSongsBack(playlistId: number, was: PlaylistSong[], ids: number[]): Promise<void> {
   const songs = `/playlists/${playlistId}/songs`
+  let untrimmed: unknown
   try {
     for (const id of ids) {
       await api.post(songs, { song_id: id })
       const { start_time_ms = 0, end_time_ms = 0 } = was.find((s) => s.id === id) ?? {}
-      if (start_time_ms || end_time_ms) await api.patch(`${songs}/${id}/timing`, { start_time_ms, end_time_ms })
+      if (!start_time_ms && !end_time_ms) continue
+      // the song comes back all the same, and those after it too
+      await api.patch(`${songs}/${id}/timing`, { start_time_ms, end_time_ms }).catch((e: unknown) => (untrimmed = e))
     }
     const now = (await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${playlistId}`)).data.songs
     // from the last to the first, so that what followed a song is there before it
@@ -53,6 +56,7 @@ async function putSongsBack(playlistId: number, was: PlaylistSong[], ids: number
       now.filter((s) => !ids.includes(s.id)),
     )
     await usePlaylistStore.getState().reorderSongs(playlistId, order.map((s) => s.id))
+    if (untrimmed) toast.error("A trim could not be put back")
   } catch (e: unknown) {
     toast.error(errorMessage(e) ?? "Failed to put the song back")
   }
