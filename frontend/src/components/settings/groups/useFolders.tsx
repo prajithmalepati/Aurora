@@ -160,9 +160,9 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
-  const watch = async (path: string) => {
+  const watch = async (path: string, playlists?: boolean) => {
     try {
-      await api.post("/watch", { path })
+      await api.post("/watch", { path, folder_playlists: playlists })
       await refresh()
       return true
     } catch {
@@ -171,14 +171,14 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     }
   }
 
-  const remove = async ({ id, folder_path }: Watched) => {
+  const remove = async ({ id, folder_path, folder_playlists }: Watched) => {
     stops.current.get(id)?.abort()
     setFolders((all) => all && all.filter((f) => f.id !== id))
     try {
       await api.delete(`/watch/${id}`)
       toast(`${nameOf(folder_path)} removed. Its songs stay in your library.`, {
         duration: 8000,
-        action: { label: "Undo", onClick: () => void watch(folder_path) },
+        action: { label: "Undo", onClick: () => void watch(folder_path, folder_playlists) },
       })
       void refresh()
     } catch {
@@ -292,7 +292,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       group: "folders",
       section: "Your folders",
       name,
-      line: "Every folder in it is a playlist, new ones too.",
+      line: "Makes a playlist of every folder in it, new ones too.",
       words: `watch automatic ${path}`,
       control: <Switch label={name} on={folder.folder_playlists === true} busy={turning.includes(id)} onChange={(on) => void wantPlaylists(id, path, on)} />,
     }]

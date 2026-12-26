@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }))
 vi.mock("@/lib/api", () => ({
-  api: { get: h.get, post: h.post },
+  api: { get: h.get, post: h.post, delete: async () => ({}) },
   ApiError: class extends Error {},
   getAuroraToken: () => undefined,
   getBaseUrl: () => "http://sidecar",
@@ -116,6 +116,16 @@ describe("Playlists from a watched folder", () => {
     await view.press(NAME)
     expect(h.post).toHaveBeenCalledExactlyOnceWith("/watch", { path: "/m/Music", folder_playlists: false })
     expect(at(view)).toEqual({ on: false, waits: false })
+  })
+
+  it("is still on when a folder is removed and brought back", async () => {
+    watched = [{ ...music, folder_playlists: true }]
+    h.post.mockResolvedValue({ data: {} })
+    const view = await draw(<Rows />)
+    await view.press("Remove Music")
+    const [, { action }] = h.toast.mock.calls[0]
+    await act(async () => action.onClick())
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("/watch", { path: "/m/Music", folder_playlists: true })
   })
 
   it.each([true, false])("shows what the server holds after a failure (it was %s)", async (was) => {
