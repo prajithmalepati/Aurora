@@ -11,6 +11,7 @@ const useStill = () =>
 const AURORAS: Record<Aurora, [name: string, line: string]> = {
   ribbons: ["Ribbons", "Long, clear ribbons of light."],
   silk: ["Silk", "Deep folds that rise higher."],
+  curtains: ["Curtains", "Like a real aurora from the ground."],
 }
 
 export function useLook(): Setting[] {
@@ -38,7 +39,7 @@ export function useLook(): Setting[] {
     },
     {
       id: "aurora", group: "look", section: "The sky", name: "Aurora", line: AURORAS[s.aurora][1],
-      words: "aurora sky northern lights ribbons silk folds background look theme",
+      words: "aurora sky northern lights ribbons silk curtains folds background look theme",
       idle: dark,
       control: <Choice<Aurora> name="aurora" label="Aurora" value={s.aurora} onChange={s.setAurora} options={(Object.keys(AURORAS) as Aurora[]).map((a) => [a, AURORAS[a][0]])} />,
       ...differs(s.aurora, "ribbons", s.setAurora),

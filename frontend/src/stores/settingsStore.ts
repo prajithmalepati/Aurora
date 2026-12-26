@@ -7,7 +7,7 @@ export type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
 export type LightShow = "full" | "calm" | "off"
 /** what the northern lights look like */
-export type Aurora = "ribbons" | "silk"
+export type Aurora = "ribbons" | "silk" | "curtains"
 export type Pulse = "off" | "soft" | "strong"
 
 /** percent of the aurora's own brightness */
@@ -137,7 +137,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   coversAbove: load<boolean>("aurora-covers-above", true) !== false,
   aurora: (() => {
     const raw = load<string>("aurora-sky-kind", "ribbons")
-    return raw === "silk" ? raw : "ribbons"
+    return raw === "silk" || raw === "curtains" ? raw : "ribbons"
   })(),
   skyAround: load<boolean>("aurora-sky-around", false) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),

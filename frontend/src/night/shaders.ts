@@ -24,21 +24,23 @@ vec4 project(vec3 P){ vec3 q=P-uC; float s=sin(uTh),c=cos(uTh);
   float yc=q.y*c+q.z*s, zc=q.y*s-q.z*c; const float n=30.,f=16000.;
   return vec4((q.x*uF*uView.x+uView.y*zc)*2./uRes.x, (yc*uF*uView.x+uView.z*zc)*2./uRes.y, (zc*(f+n)-2.*f*n)/(f-n), zc); }
 `
-/* The aurora seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
-const AURORA = `#version 300 es
+/* What the auroras share: each is a picture of the sky alone, mixed with the one before it. */
+const SKY = `#version 300 es
 precision highp float; out vec4 o; uniform vec2 uSize; uniform float uAsp,uTick,uKeep; uniform sampler2D uEnv,uPrev;
 ${NOISE}${LIGHT}
 // ns() blended in full precision: a texture unit blends in 1/256 steps, which cut teeth into the edge of a ribbon
 float nt(ivec2 i){return texelFetch(uNoise,i&255,0).r;}
 float nf(vec2 p){vec2 b=floor(p),f=p-b;ivec2 i=ivec2(b);f=f*f*f*(f*(f*6.-15.)+10.);
-  return mix(mix(nt(i),nt(i+ivec2(1,0)),f.x),mix(nt(i+ivec2(0,1)),nt(i+1),f.x),f.y);}
+  return mix(mix(nt(i),nt(i+ivec2(1,0)),f.x),mix(nt(i+ivec2(0,1)),nt(i+1),f.x),f.y);}`
+const VIEW = `
 void main(){
   vec2 uv=gl_FragCoord.xy/uSize; float row=uv.y; uv.y*=row; vec3 r=vec3((uv.x*2.-1.)*uAsp*.62,uv.y*.56+.035,1.);
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uTick*.61803399);
   vec3 sum=vec3(0);`
 const BLEND = `
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
-export const FS_AUR = `${AURORA} const float N=16.;
+/* The aurora seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
+export const FS_AUR = `${SKY}${VIEW} const float N=16.;
   vec2 mid=r.xz/r.y*1.15*.34; vec2 wp=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85; float patchy=smoothstep(.20,.60,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
   float e=texture(uEnv,vec2(uv.x,.5)).r, k=.34/r.y; // k: how far the ground plane moves per unit of view
@@ -51,7 +53,7 @@ export const FS_AUR = `${AURORA} const float N=16.;
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);${BLEND}`
 /* The same ribbons with a richer cloth: the field they lie in is bent a second time and more closely, the light climbs
    twice as high from a bright hem, and lies in pleats where a sheet is broad. */
-export const FS_SILK = `${AURORA} const float N=18.;
+export const FS_SILK = `${SKY}${VIEW} const float N=18.;
   vec2 over=r.xz/r.y*.37, mid=over*1.15; // where this pixel looks through the sky, at its hem and a little above
   vec2 bend=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   vec2 fold=vec2(nf(mid*1.55+vec2(7.-uT*.020,uT*.011)),nf(mid*1.55+vec2(uT*.017,23.)))-.5;
@@ -70,33 +72,34 @@ export const FS_SILK = `${AURORA} const float N=18.;
     sum+=c*(ribbon*rays*pleats*climb*exp(-t*.095)); }
   sum*=(.34+.72*here)*(.60+.75*e)*24./N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   sum/=1.+dot(sum,vec3(.2126,.7152,.0722))*.5; // a sheet right overhead stays a color, not white${BLEND}`
-export const AURORAS = { ribbons: FS_AUR, silk: FS_SILK }
+/* As it is seen from the ground in the north: two sheets that hang upright, run off at an angle and fold back on
+   themselves. Each is a line over the ground, walked in steps; a step lights the columns of pixels it stands in, the more
+   the closer to edge on it is seen. */
+export const FS_CURTAIN = `${SKY}
+// where a sheet hangs over the ground: x to the side, y away. k: where it begins, which way it runs, its own place in time
+vec2 hangs(float s,vec4 k){ float fold=s*1.65-uT*.045+k.w; vec2 along=vec2(k.z*.80,.60);
+  float side=1.3*(.75+.45*sin(s*.41+uT*.017+k.w*2.))*sin(fold)+.7*sin(s*.33-uT*.011+k.w);
+  return k.xy+along*(s-.42*sin(2.*fold))+vec2(-along.y,along.x)*side*k.z; }
+float soft(float q){ q=clamp(q*.5+.5,0.,1.); return q*q*(3.-2.*q); }
+vec3 curtain(vec2 d,float jit,float e,vec4 k,float hue){ vec3 sum=vec3(0); const float N=48.,L=15.;
+  float s0=0.,y0=max(hangs(0.,k).y,.3),x0=hangs(0.,k).x/y0;
+  for(float i=0.;i<N;i++){ float s1=L*pow((i+.2+jit)/N,1.6); vec2 p=hangs(s1,k); float y1=max(p.y,.3),x1=p.x/y1,edge=.014*(1.+1.6/y1);
+    if(d.x>min(x0,x1)-edge&&d.x<max(x0,x1)+edge){
+      float run=x1-x0; run=abs(run)>1e-4?run:1e-4; float part=abs(soft((x1-d.x)/edge)-soft((x0-d.x)/edge))/abs(run);
+      float s=mix(s0,s1,clamp((d.x-x0)/run,0.,1.)),y=max(hangs(s,k).y,.3),deep=part*(s1-s0)/y; deep/=1.+deep*.5; // how much light stands behind this pixel
+      float broad=ns(vec2(s*1.7+k.w,uT*.03)),fine=mix(.5,ns(vec2(s*9.+k.w,uT*.09)),smoothstep(2.6,.5,deep));
+      float up=d.y*y/.92-1.+.16*(ns(vec2(s*.9+k.w*3.,uT*.02))-.5),tall=mix(.16,.80,broad*broad)*(.7+.6*e)*mix(.75,1.25,fine);
+      float steep=abs(y1-y0)/y*.75*(1.-smoothstep(.5,2.5,abs(run)/edge)); // edge on, one step reaches over many heights
+      float light=smoothstep(-.05-steep,.10+steep,up)*(.6*exp(-max(up,0.)/(tall*.40))+.4*exp(-max(up,0.)/(tall*1.15)));
+      float here=smoothstep(.18,.60,ns(vec2(s*.36+k.w*3.,uT*.014+k.w)))*smoothstep(L,L*.75,s);
+      sum+=mix(pal(hue+s*.05),pal(hue+s*.05+.26),smoothstep(.05,1.2,up/(tall*2.)))*(light*here*deep*mix(.45,1.15,broad)*mix(.65,1.2,fine)*exp(-y*.03)); }
+    s0=s1; x0=x1; y0=y1; }
+  return sum; }${VIEW} vec2 d=r.xy; d.x*=1.+d.y*.45; float e=texture(uEnv,vec2(uv.x,.5)).r,hue=uT*.004; // the rays lean together overhead
+  sum+=curtain(d,jit,e,vec4(-3.2,1.5,1.,0.),hue+.1)+curtain(d,jit,e,vec4(5.6,3.2,-1.,23.),hue+.55)*.8;
+  sum+=mix(pal(hue+uv.x*.5+.2),pal(hue+uv.x*.5+.5),smoothstep(0.,.3,d.y))*.07*exp(-d.y*9.)*(.6+.8*ns(vec2(d.x*1.6+uT*.02,uT*.03))); // what is beyond the horizon
+  sum*=(.60+.75*e)*4.; sum/=1.+dot(sum,vec3(.2126,.7152,.0722))*.5;${BLEND}`
+export const AURORAS = { ribbons: FS_AUR, silk: FS_SILK, curtains: FS_CURTAIN }
 export type Aurora = keyof typeof AURORAS
-/* The aurora of the sky that is all around: a few curtains that begin at one height above the ground. Each is a line
-   that winds over the ground, seen edge on where it folds; a column of pixels looks for the places where it crosses it. */
-export const FS_CURTAIN = `#version 300 es
-precision highp float; out vec4 o; uniform vec2 uSize; uniform float uAsp,uTick,uKeep; uniform sampler2D uEnv,uPrev;
-${NOISE}${LIGHT}
-const vec4 K[4]=vec4[4](vec4(3.5,.80,1.1,0.),vec4(6.2,1.6,1.7,11.),vec4(11.5,2.9,2.8,23.),vec4(20.,4.,4.6,37.)); // how far, how much nearer and farther, how wide its folds, its own place in time
-// where the line is at s (x to the side, y away), and which way it goes there
-vec4 way(float s,vec4 k){ float a=uT*.021+k.w; vec4 f=vec4(.47,1.13,1.71,3.3),p=vec4(a,1.7-a*1.6,a*1.3+k.w,2.1-a*2.2)+s*f; vec4 S=sin(p),C=cos(p)*f;
-  float b=k.x<7.?1.:.42; return vec4(k.z*(s+b*(.52*S.z+.13*S.w)), k.x+k.y*(.68*S.x+.32*S.y), k.z*(1.+b*(.52*C.z+.13*C.w)), k.y*(.68*C.x+.32*C.y)); }
-vec3 curtain(vec2 d,float e,vec4 k,float hue,float power){
-  const float N=22.,D=.21; float mid=floor(d.x*k.x/k.z/D)-N*.5; vec4 w=way(mid*D,k); float g=w.x-d.x*w.y; vec3 sum=vec3(0);
-  for(float i=1.;i<=N;i++){ float s=(mid+i)*D; vec4 n=way(s,k); float h=n.x-d.x*n.y;
-    if((g<=0.)!=(h<=0.)){ float at=s-D*h/(h-g); vec4 m=way(at,k); float q=m.x-d.x*m.y,b=m.z-d.x*m.w; if(abs(b)>.02*k.z) at=clamp(at-q/b,s-D,s); m=way(at,k);
-      float turn=abs(m.z-d.x*m.w)/k.z, thick=smoothstep(0.,.32,turn)*turn/(turn*turn+.16);
-      float r=ns(vec2(at*3.1+k.w,uT*.05+k.w)),fine=ns(vec2(at*13.+k.w,uT*.13)); fine=mix(.5,fine,smoothstep(.10,.75,turn)); float ray=mix(.34,1.,r)*mix(.62,1.18,fine);
-      float here=smoothstep(.22,.62,ns(vec2(at*.42+k.w*3.,uT*.018+k.w)));
-      float up=d.y*m.y-1.-.05*sin(at*1.9+k.w), tall=mix(.20,.62,r*r)*(.70+.7*e)*mix(.7,1.25,fine);
-      float foot=smoothstep(-.02,.06,up),body=foot*(.62*exp(-max(up,0.)/(tall*.34))+.38*exp(-max(up,0.)/tall));
-      vec3 c=mix(pal(hue+at*.035),pal(hue+at*.035+.24),smoothstep(.05,1.3,up/tall));
-      sum+=c*body*ray*here*thick*power; }
-    w=n; g=h; }
-  return sum; }
-void main(){ vec2 uv=gl_FragCoord.xy/uSize; uv.y*=uv.y; vec2 d=vec2((uv.x*2.-1.)*uAsp*.62,uv.y*.56+.035); d.x*=1.+d.y*.45; float e=texture(uEnv,vec2(uv.x,.5)).r; float t=uT*.004;
-  vec3 sum=curtain(d,e,K[0],t+.08,.80)+curtain(d,e,K[1],t+.42,.95)+curtain(d,e,K[2],t+.70,.80)+curtain(d,e,K[3],t+.22,.55);
-  sum*=(.60+.75*e)*1.45; o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 /* The light at the horizon (p.y: how far from it, in the sky's own measure), and what still water below it holds of the
    sky: drawn out toward the viewer, and weaker the steeper one looks at it. */
 const WATER = `

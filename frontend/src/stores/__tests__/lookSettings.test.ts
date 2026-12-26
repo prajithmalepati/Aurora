@@ -29,7 +29,7 @@ describe("look and motion settings", () => {
     s.setCoverBass(false)
     s.setFloorCovers(false)
     s.setCoversAbove(false)
-    s.setAurora("silk")
+    s.setAurora("curtains")
     s.setSkyAround(true)
     s.setAuroraBrightness(500)
     s.setDimWhenIdle(false)
@@ -39,7 +39,7 @@ describe("look and motion settings", () => {
       coverBass: false,
       floorCovers: false,
       coversAbove: false,
-      aurora: "silk",
+      aurora: "curtains",
       skyAround: true,
       auroraBrightness: 150,
       dimWhenIdle: false,

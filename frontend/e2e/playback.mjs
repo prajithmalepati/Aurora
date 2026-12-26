@@ -2969,9 +2969,13 @@ async function skyAround({ lib }) {
       }, shot)
     }
     const ribbons = await seen()
-    await page.getByRole("radiogroup", { name: "Aurora", exact: true }).getByText("Silk", { exact: true }).click()
-    await sleep(1500)
-    const silk = await seen()
+    const choose = async (name) => {
+      await page.getByRole("radiogroup", { name: "Aurora", exact: true }).getByText(name, { exact: true }).click()
+      await sleep(1500)
+      return seen()
+    }
+    const curtains = await choose("Curtains")
+    const silk = await choose("Silk")
     await page.getByRole("switch", { name: "Aurora behind lists", exact: true }).click()
     if (!(await page.evaluate(() => document.documentElement.hasAttribute("data-sky-around")))) return check("sky around: the choice reaches the scene", false)
     await go("All Songs")
@@ -2979,12 +2983,12 @@ async function skyAround({ lib }) {
     const list = await seen()
     await go("Settings")
     const settings = await seen()
-    check("sky around: this chip draws both auroras", missing.length === 0, missing.join(" "))
-    const other = Math.max(...silk.high.map((v, i) => Math.abs(v - ribbons.high[i]))), lit = Math.max(...ribbons.high)
-    check("sky around: Silk is another aurora than Ribbons, at once", other > lit * 0.15, `${other.toFixed(4)} of ${lit.toFixed(4)}`)
+    check("sky around: this chip draws every aurora", missing.length === 0, missing.join(" "))
+    const lit = Math.max(...ribbons.high), other = [silk, curtains].map((s) => Math.max(...s.high.map((v, i) => Math.abs(v - ribbons.high[i]))))
+    check("sky around: Silk and Curtains are other auroras than Ribbons, at once", other.every((v) => v > lit * 0.15), `${other.map((v) => v.toFixed(4)).join(" and ")} of ${lit.toFixed(4)}`)
     // the quiet text's own colour, on the lightest spot
     const contrast = (top) => (0.4566 + 0.05) / (top + 0.05)
-    check("sky around: words can be read on its lightest spot", [list, settings, ribbons, silk].every((s) => contrast(s.top) >= 4.5), Object.entries({ list, settings, ribbons, silk }).map(([name, s]) => `${name} ${contrast(s.top).toFixed(1)}:1`).join(", "))
+    check("sky around: words can be read on its lightest spot", [list, settings, ribbons, silk, curtains].every((s) => contrast(s.top) >= 4.5), Object.entries({ list, settings, ribbons, silk, curtains }).map(([name, s]) => `${name} ${contrast(s.top).toFixed(1)}:1`).join(", "))
     const most = Math.max(...list.row), least = Math.min(...list.row)
     check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
     const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
