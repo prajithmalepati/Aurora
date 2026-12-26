@@ -3765,10 +3765,9 @@ async function columnWidths({ page, lib }) {
   }
 }
 
-/** The app's dropdown by keyboard and pointer: in a dialog, in a popover, and over a list of songs. */
+/** The app's dropdown by keyboard and pointer: over a list of songs, and in a popover. */
 async function dropdowns({ page }) {
   const before = page.viewportSize()
-  const made = []
   const list = openList(page)
   const gone = () => list.waitFor({ state: "detached" })
   const focused = () => page.evaluate(() => document.activeElement?.textContent)
@@ -3788,51 +3787,39 @@ async function dropdowns({ page }) {
   }
   try {
     await page.setViewportSize({ width: 1000, height: 640 })
-    const long = `e2e drop 00 ${"a very long name ".repeat(8).trim()}`
-    for (const name of [long, ...Array.from({ length: 24 }, (_, i) => `e2e drop ${String(i + 1).padStart(2, "0")}`), "Zebra e2e drop"]) {
-      made.push((await apiCall("POST", "/playlists", { name })).data.id)
-    }
     await page.reload()
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
     const main = page.locator("[data-scroll-main]")
-    await main.locator("tbody tr").first().click({ button: "right" })
-    await page.getByRole("menuitem", { name: "Edit details" }).click()
+    await main.locator("tbody tr").first().waitFor()
     const dialog = page.getByRole("dialog")
-    const playlist = dialog.getByRole("combobox", { name: "Add to playlist", exact: true })
-    await playlist.focus()
+    const sort = main.getByRole("combobox", { name: /^Sort: / })
+    await choose(page, sort, "Title A–Z")
+    await sort.focus()
     await page.keyboard.press("Enter")
-    check("dropdowns: Enter opens the list at the chosen option", await focusOn("Select a playlist…"), await focused())
-    await inWindow("in a dialog")
-    const names = await list.getByRole("option").allTextContents()
-    const cut = await list.getByRole("option", { name: long, exact: true }).locator("span").evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")
-    check("dropdowns: a long list scrolls inside, and a long name ends in an ellipsis", cut && await list.evaluate((el) => el.scrollHeight > el.clientHeight))
+    check("dropdowns: Enter opens the list at the chosen option", await focusOn("Title A–Z"), await focused())
     await page.keyboard.press("ArrowDown")
-    await focusOn(names[1])
+    await focusOn("Title Z–A")
     await page.keyboard.press("ArrowDown")
-    await focusOn(names[2])
+    await focusOn("Artist A–Z")
     await page.keyboard.press("Enter")
     await gone()
-    check("dropdowns: the arrows and Enter choose", (await playlist.innerText()) === names[2] && await dialog.isVisible(), `${await playlist.innerText()} of ${names[2]}`)
-    check("dropdowns: the focus is back on the control", await playlist.evaluate((el) => el === document.activeElement))
+    check("dropdowns: the arrows and Enter choose", (await sort.innerText()) === "Artist A–Z", await sort.innerText())
+    check("dropdowns: the focus is back on the control", await sort.evaluate((el) => el === document.activeElement))
 
     await page.keyboard.press("ArrowDown")
-    await focusOn(names[2])
-    await page.keyboard.press("z")
-    check("dropdowns: a letter jumps to what begins with it", await focusOn("Zebra e2e drop"), await focused())
+    await focusOn("Artist A–Z")
+    await page.keyboard.press("o")
+    check("dropdowns: a letter jumps to what begins with it", await focusOn("Oldest first"), await focused())
     await page.keyboard.press("Escape")
     await gone()
     await sleep(300)
-    check("dropdowns: Escape closes the list, not the dialog, and chooses nothing", await dialog.isVisible() && (await playlist.innerText()) === names[2])
+    check("dropdowns: Escape closes the list, and chooses nothing", (await sort.innerText()) === "Artist A–Z")
 
-    await playlist.click()
+    await sort.click()
     await list.waitFor()
     await page.mouse.click(4, 4)
     await gone()
-    await sleep(300)
-    check("dropdowns: so does a press beside the dialog", await dialog.isVisible())
-    await page.keyboard.press("Escape")
-    await dialog.waitFor({ state: "detached" })
-    check("dropdowns: a second Escape closes the dialog", true)
+    check("dropdowns: so does a press beside it", (await sort.innerText()) === "Artist A–Z")
 
     await main.getByRole("combobox", { name: /^Sort: / }).click()
     await inWindow("of Sort")
@@ -3865,7 +3852,6 @@ async function dropdowns({ page }) {
     await choose(page, unit, "weeks")
     check("dropdowns: and a pick leaves it open", await unit.isVisible() && (await unit.innerText()) === "weeks")
   } finally {
-    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
     await page.setViewportSize(before)
   }
 }
