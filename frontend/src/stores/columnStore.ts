@@ -19,7 +19,7 @@ interface ColumnState {
   // Mutations
   setOrder: (ctx: ColumnContext, order: ColumnId[]) => void
   toggleVisible: (ctx: ColumnContext, id: ColumnId) => void
-  setWidth: (ctx: ColumnContext, id: ColumnId, width: number) => void
+  setWidths: (ctx: ColumnContext, widths: Partial<Record<ColumnId, number>>) => void
   reset: (ctx: ColumnContext) => void
 }
 
@@ -158,10 +158,10 @@ export const useColumnStore = create<ColumnState>((set, get) => ({
     })
   },
 
-  setWidth: (ctx, id, width) => {
+  setWidths: (ctx, changed) => {
     set((state) => {
       const current = state.configs[ctx]
-      const widths = { ...current.widths, [id]: width }
+      const widths = { ...current.widths, ...changed }
       const config = { ...current, widths }
       saveConfig(ctx, config)
       return { configs: { ...state.configs, [ctx]: config } }

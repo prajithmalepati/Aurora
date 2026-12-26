@@ -14,6 +14,10 @@ describe("columnsWithoutRoom", () => {
     expect(columnsWithoutRoom(usual, 968)).toEqual([])
     expect(columnsWithoutRoom(usual, 967)).toEqual(["tags"])
   })
+  it("keeps them when pulled widths add up to a hair more than the room", () => {
+    const pulled = usual.map((c) => (c.id === "artist" ? { ...c, width: c.width + 1e-10 } : c))
+    expect(columnsWithoutRoom(pulled, 968)).toEqual([])
+  })
   it("lets Tags, Type, Album and Artist step back in that order", () => {
     expect(columnsWithoutRoom(usual, 768)).toEqual(["tags"])
     expect(columnsWithoutRoom(usual, 767)).toEqual(["tags", "type"])

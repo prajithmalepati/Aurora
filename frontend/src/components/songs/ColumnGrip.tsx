@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react"
-import { pulledWidth } from "./columnPull"
 
 /** How far one arrow key moves the line. */
 const STEP = 16
@@ -12,22 +11,21 @@ interface ColumnGripProps {
   usual: number
   held: boolean
   onStart: () => void
-  /** The width to show while pulling; not kept yet. */
-  onPull: (width: number) => void
-  /** Ends a change: the width to keep, or null to leave the old one. */
-  onEnd: (width: number | null) => void
+  /** How far the line is pulled, to the right positive; not kept yet. */
+  onPull: (moved: number) => void
+  /** Ends a change: how far the line was moved, or null to leave it where it was. */
+  onEnd: (moved: number | null) => void
 }
 
 interface Pull {
   pointer: number
   from: number
   x: number
-  width: number
   frame: number
   end: (keep: boolean) => void
 }
 
-/** The line at a column's left edge. The title, to its left, takes or gives the room. */
+/** The line at a column's left edge, between it and the one before. */
 export function ColumnGrip({ label, width, min, max, usual, held, onStart, onPull, onEnd }: ColumnGripProps) {
   const pull = useRef<Pull | null>(null)
 
@@ -52,11 +50,10 @@ export function ColumnGrip({ label, width, min, max, usual, held, onStart, onPul
       pull.current = null
       cancelAnimationFrame(now.frame)
       window.removeEventListener("keydown", escape, true)
-      const to = pulledWidth(width, now.x - now.from, min, max)
-      onEnd(keep && to !== width ? to : null)
+      onEnd(keep ? now.x - now.from : null)
     }
     window.addEventListener("keydown", escape, true)
-    pull.current = { pointer: e.pointerId, from: e.clientX, x: e.clientX, width, frame: 0, end }
+    pull.current = { pointer: e.pointerId, from: e.clientX, x: e.clientX, frame: 0, end }
     onStart()
   }
 
@@ -66,7 +63,7 @@ export function ColumnGrip({ label, width, min, max, usual, held, onStart, onPul
     now.x = e.clientX
     now.frame ||= requestAnimationFrame(() => {
       now.frame = 0
-      onPull(pulledWidth(now.width, now.x - now.from, min, max))
+      onPull(now.x - now.from)
     })
   }
 
@@ -75,7 +72,7 @@ export function ColumnGrip({ label, width, min, max, usual, held, onStart, onPul
     // the arrows seek everywhere else
     e.preventDefault()
     e.stopPropagation()
-    onEnd(pulledWidth(width, e.key === "ArrowLeft" ? -STEP : STEP, min, max))
+    onEnd(e.key === "ArrowLeft" ? -STEP : STEP)
   }
 
   return (
@@ -99,7 +96,7 @@ export function ColumnGrip({ label, width, min, max, usual, held, onStart, onPul
       }}
       onPointerCancel={() => pull.current?.end(true)}
       onLostPointerCapture={() => pull.current?.end(true)}
-      onDoubleClick={() => onEnd(pulledWidth(usual, 0, min, max))}
+      onDoubleClick={() => onEnd(width - usual)}
       onKeyDown={handleKeyDown}
     >
       <span className="h-3.5 w-px self-center bg-[var(--hair-2)] group-hover/grip:h-5 group-hover/grip:bg-[var(--text-2)] group-focus-visible/grip:h-5 group-focus-visible/grip:bg-[var(--night-lit)] group-data-[pulled]/grip:h-5 group-data-[pulled]/grip:bg-[var(--night-lit)]" />

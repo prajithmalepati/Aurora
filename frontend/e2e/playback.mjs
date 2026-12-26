@@ -2998,13 +2998,15 @@ async function columnWidths({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
   const side = page.locator(".night-sidebar")
   const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-  /** every heading but the title's: its width, its left edge, and whether it is sorted by */
+  /** every heading: its width, its left edge, and whether it is sorted by */
   const heads = () => main.locator("thead").evaluate((head) => Object.fromEntries([...head.querySelectorAll("th")].map((th) => {
     const box = th.getBoundingClientRect()
     return [th.textContent.trim(), { width: box.width, left: box.left, sort: th.getAttribute("aria-sort") }]
   })))
-  const others = (all, label) => JSON.stringify(Object.entries(all).filter(([k]) => k !== "Title" && k !== label)
-    .map(([k, v]) => [k, Math.round(v.width), v.sort]))
+  /** the columns right of a line: they stay where they are */
+  const after = (all, label) => JSON.stringify(Object.entries(all).filter(([, v]) => v.left > all[label].left + 1)
+    .map(([k, v]) => [k, Math.round(v.left), Math.round(v.width)]))
+  const sorts = (all) => JSON.stringify(Object.entries(all).map(([k, v]) => [k, v.sort]))
   const grip = (label) => main.getByRole("separator", { name: `Width of ${label}`, exact: true })
   const hold = async (label) => {
     await main.locator("thead th").filter({ hasText: label }).hover()
@@ -3044,7 +3046,10 @@ async function columnWidths({ page, lib }) {
     const tag = `column widths, ${where}, ${label} by ${by}`
     check(`${tag}: the line stays under the pointer`, worst <= 1, `at worst ${worst.toFixed(2)} px`)
     check(`${tag}: its width follows`, Math.abs(now[label].width - (was[label].width - by)) <= 1, `${was[label].width} → ${now[label].width}`)
-    check(`${tag}: no other column changes, and nothing is sorted`, others(now, label) === others(was, label), others(now, label))
+    // Duration stands left of the line in both lists; at its smallest, the next ones give
+    const left = Math.max(96, was.Duration.width + by)
+    check(`${tag}: the column left of it gives or takes the room`, Math.abs(now.Duration.width - left) <= 1, `${was.Duration.width} → ${now.Duration.width}`)
+    check(`${tag}: nothing right of it moves, and nothing is sorted`, after(now, label) === after(was, label) && sorts(now) === sorts(was), after(now, label))
     check(`${tag}: written once`, writes === 1, `${writes} writes`)
   }
   const open = {
@@ -3073,6 +3078,7 @@ async function columnWidths({ page, lib }) {
     await open["All Songs"]()
     await grip("Artist").waitFor({ state: "attached" })
     const start = (await heads()).Artist.width
+    const startLeft = (await heads()).Duration.width
     let at = await hold("Artist")
     await move("Artist", at, 0, 500)
     const least = (await heads()).Artist.width
@@ -3084,6 +3090,7 @@ async function columnWidths({ page, lib }) {
     await frames()
     await page.mouse.up()
     check("column widths: Escape puts the old width back", Math.abs((await heads()).Artist.width - start) <= 1, `${(await heads()).Artist.width} px, was ${start}`)
+    check("column widths: also that of the column left of the line", Math.abs((await heads()).Duration.width - startLeft) <= 1, `${(await heads()).Duration.width} px, was ${startLeft}`)
 
     await grip("Artist").dblclick()
     await frames()

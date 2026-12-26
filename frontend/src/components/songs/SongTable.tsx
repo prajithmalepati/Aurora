@@ -36,6 +36,7 @@ import {
 } from "@dnd-kit/sortable"
 import { columnsWithoutRoom } from "./columnFit"
 import { ColumnGrip } from "./ColumnGrip"
+import { pulledWidths, type PullColumn } from "./columnPull"
 import { useListWidth } from "./useListWidth"
 import { useShownRow } from "./useShownRow"
 
@@ -338,7 +339,7 @@ export function SongTable({
   // Column state from persistent store (or defaults if no context)
   const columnContext = _columnContext ?? "all-songs"
   const columnConfig = useColumnStore((s) => s.getConfig(columnContext))
-  const setColumnWidth = useColumnStore((s) => s.setWidth)
+  const setColumnWidths = useColumnStore((s) => s.setWidths)
 
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     setActiveDragId(null)
@@ -356,11 +357,12 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
-  // the column whose line is held, and what stepped back when it was taken
-  const [pull, setPull] = useState<{ id: ColumnId; width: number; noRoom: string } | null>(null)
+  // the column whose line is held, how far it is pulled, and the columns and what stepped back when it was taken
+  const [pull, setPull] = useState<{ id: ColumnId; moved: number; from: PullColumn[]; noRoom: string } | null>(null)
+  const pulled = pull && pulledWidths(pull.from, pull.id, pull.moved)
   const widthOf = (col: ColumnDef) => {
     if (col.id === "title") return col.minWidth ?? 200
-    return pull?.id === col.id ? pull.width : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+    return pulled?.[col.id] ?? columnConfig.widths[col.id] ?? col.defaultWidth ?? 100
   }
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
@@ -381,21 +383,25 @@ export function SongTable({
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
 
-  // a column is made no wider than the list has room for, or it would step back under the pointer
+  // what the title has above its smallest; a line is pulled no further than there is room
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
+  const drawnNow = (): PullColumn[] =>
+    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth ?? 48 }))
   // none on a phone, where the list scrolls sideways
   const grip = listWidth === null ? undefined : (col: ColumnDef) => (
     <ColumnGrip
       label={col.label}
       width={widthOf(col)}
       min={col.minWidth ?? 48}
-      max={widthOf(col) + free}
+      max={pulledWidths(drawnNow(), col.id, -listWidth)[col.id] ?? widthOf(col)}
       usual={col.defaultWidth ?? 100}
       held={pull?.id === col.id}
-      onStart={() => setPull({ id: col.id, width: widthOf(col), noRoom })}
-      onPull={(width) => setPull((held) => held && { ...held, width })}
-      onEnd={(width) => {
-        if (width !== null) setColumnWidth(columnContext, col.id, width)
+      onStart={() => setPull({ id: col.id, moved: 0, from: drawnNow(), noRoom })}
+      onPull={(moved) => setPull((held) => held && { ...held, moved })}
+      onEnd={(moved) => {
+        // the grip calls the one it was given when the line was taken: these are the widths from before
+        const widths = moved === null ? {} : pulledWidths(drawnNow(), col.id, moved)
+        if (Object.keys(widths).length) setColumnWidths(columnContext, widths)
         setPull(null)
       }}
     />
