@@ -1792,6 +1792,7 @@ async function playlistFade({ page, lib }) {
     await dialog.waitFor({ state: "hidden" })
     await sleep(500)
   }
+  await page.getByRole("button", { name: /^Between songs/ }).waitFor()
   const seen = (label) => page.getByRole("button", { name: label }).first().isVisible()
   check("playlist: the fade and Delete stand in the head of a small window", (await seen(/^Between songs/)) && (await seen("Delete playlist")),
     `${page.viewportSize()?.width}`)
