@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react"
+import { useEffect, useState } from "react"
 import { remoteArtworkSrc } from "@/lib/remoteArtwork"
 import { useAddonStore } from "@/stores/addonStore"
 import type { AddonSearchTrack } from "@/types"
@@ -9,17 +9,22 @@ import { CoverImage } from "@/components/ui/CoverImage"
 
 interface OnlineResultsProps {
   searchQuery: string
+  /** `null` is all sources, `addon:<id>` that add-on; under any other no add-on is asked */
+  source: string | null
 }
 
-export function OnlineResults({ searchQuery }: OnlineResultsProps) {
+export function OnlineResults({ searchQuery, source }: OnlineResultsProps) {
   const addons = useAddonStore((s) => s.addons)
   const searchResults = useAddonStore((s) => s.searchResults)
   const searchAll = useAddonStore((s) => s.searchAll)
+  const leaveSearch = useAddonStore((s) => s.leaveSearch)
   const clearSearch = useAddonStore((s) => s.clearSearch)
   const saveTrack = useAddonStore((s) => s.saveTrack)
-  const savedRef = useRef<Set<string>>(new Set())
+  /** By `addon:track`: on its way into the library, or there. */
+  const [adding, setAdding] = useState<Record<string, "pending" | "saved" | undefined>>({})
 
-  const enabledAddons = addons.filter((a) => a.enabled)
+  const enabledAddons = addons.filter((a) => a.enabled && (source === null || source === `addon:${a.id}`))
+  const asked = JSON.stringify(enabledAddons.map((a) => a.id))
   const hasResults = Object.keys(searchResults).length > 0
 
   // Debounced search
@@ -29,20 +34,21 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
       return
     }
     const timer = setTimeout(() => {
-      searchAll(searchQuery)
+      void searchAll(searchQuery, JSON.parse(asked) as string[])
     }, 400)
-    return () => clearTimeout(timer)
-  }, [searchQuery, enabledAddons.length]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      clearTimeout(timer)
+      leaveSearch()
+    }
+  }, [searchQuery, asked]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleSave = useCallback(
-    async (addonId: string, track: AddonSearchTrack) => {
-      const key = `${addonId}:${track.id}`
-      if (savedRef.current.has(key)) return
-      await saveTrack(addonId, track)
-      savedRef.current.add(key)
-    },
-    [saveTrack]
-  )
+  const handleSave = async (addonId: string, track: AddonSearchTrack) => {
+    const key = `${addonId}:${track.id}`
+    if (adding[key]) return
+    setAdding((was) => ({ ...was, [key]: "pending" }))
+    const saved = await saveTrack(addonId, track)
+    setAdding((was) => ({ ...was, [key]: saved ? "saved" : undefined }))
+  }
 
   if (!searchQuery.trim() || searchQuery.trim().length < 2 || enabledAddons.length === 0) {
     return null
@@ -62,7 +68,6 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
       </div>
 
       <div className="space-y-4">
-        {/* eslint-disable-next-line react-hooks/refs -- saved-track set is a ref by design and is read at render */}
         {enabledAddons.map((addon) => {
           const state = searchResults[addon.id]
           if (!state) return null
@@ -119,7 +124,8 @@ export function OnlineResults({ searchQuery }: OnlineResultsProps) {
                       addonId={addon.id}
                       addonName={addon.name ?? addon.id}
                       track={track}
-                      isSaved={savedRef.current.has(`${addon.id}:${track.id}`)}
+                      isSaved={adding[`${addon.id}:${track.id}`] === "saved"}
+                      isPending={adding[`${addon.id}:${track.id}`] === "pending"}
                       onSave={handleSave}
                     />
                   ))}
@@ -140,12 +146,14 @@ function OnlineTrackRow({
   addonName,
   track,
   isSaved,
+  isPending,
   onSave,
 }: {
   addonId: string
   addonName: string
   track: AddonSearchTrack
   isSaved: boolean
+  isPending: boolean
   onSave: (addonId: string, track: AddonSearchTrack) => void
 }) {
   return (
@@ -202,7 +210,7 @@ function OnlineTrackRow({
       {/* Add to library */}
       <button
         onClick={() => onSave(addonId, track)}
-        disabled={isSaved}
+        disabled={isSaved || isPending}
         className="flex items-center gap-1 px-2 py-1 rounded-md text-[13px] font-medium transition-colors flex-shrink-0 disabled:opacity-50"
         style={{
           background: isSaved ? "var(--fill-soft)" : "var(--night-lit)",
