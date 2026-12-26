@@ -77,6 +77,7 @@ const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
   floor: s.floorCovers,
   brightness: s.auroraBrightness / 100,
   dim: s.dimWhenIdle,
+  around: s.skyAround,
 })
 
 /** What a page has below it, as far as that can be told before it is drawn. */
@@ -98,11 +99,15 @@ function followStores(scene: Scene): () => void {
     if (!s.currentSong && was.currentSong) stage.lift(false)
   })
   scene.setMode(useSettingsStore.getState().lightShow)
-  scene.setLook(lookOf(useSettingsStore.getState()))
+  const setLook = (look: Look) => {
+    scene.setLook(look)
+    document.documentElement.toggleAttribute("data-sky-around", look.around)
+  }
+  setLook(lookOf(useSettingsStore.getState()))
   const offSettings = useSettingsStore.subscribe((s, was) => {
     if (s.lightShow !== was.lightShow) scene.setMode(s.lightShow)
     const [look, before] = [lookOf(s), lookOf(was)]
-    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) scene.setLook(look)
+    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) setLook(look)
   })
   // with the press itself, not once the new page is drawn
   const offView = useSongStore.subscribe((s, was) => {

@@ -516,3 +516,7 @@ html:not([data-shelf]) .folder-tree {
     z-index: 32;
   }
 }
+/* the sky is all around: the copy of the scene, not a color, covers the rows under the headings */
+[data-sky-around][data-stage] :is(.song-head:first-child, .night-sidebar)::before {
+  display: none;
+}

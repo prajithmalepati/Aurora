@@ -39,6 +39,8 @@ interface SettingsState {
   floorCovers: boolean
   /** the covers of a list stand above it */
   coversAbove: boolean
+  /** the aurora stands behind the lists too, over the ground of the song page */
+  skyAround: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
 
@@ -59,6 +61,7 @@ interface SettingsState {
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
   setCoversAbove: (on: boolean) => void
+  setSkyAround: (on: boolean) => void
   setFloorCovers: (on: boolean) => void
   setAuroraBrightness: (percent: number) => void
   setDimWhenIdle: (on: boolean) => void
@@ -124,6 +127,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   coverBass: load<boolean>("aurora-cover-bass", true) !== false,
   floorCovers: load<boolean>("aurora-floor-covers", true) !== false,
   coversAbove: load<boolean>("aurora-covers-above", true) !== false,
+  skyAround: load<boolean>("aurora-sky-around", false) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
@@ -138,6 +142,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCoversAbove: (coversAbove) => {
     set({ coversAbove })
     store("aurora-covers-above", JSON.stringify(coversAbove))
+  },
+  setSkyAround: (skyAround) => {
+    set({ skyAround })
+    store("aurora-sky-around", JSON.stringify(skyAround))
   },
   setFloorCovers: (floorCovers) => {
     set({ floorCovers })
