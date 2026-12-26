@@ -625,8 +625,10 @@ fn two_singles_of_one_film_are_one_album() {
     assert_eq!(wall(&lib), [(FILM.to_string(), "Various Artists".to_string(), 2)]);
 }
 
-/// Songs given as (id, file, artist, album artist, album shown, album of the file).
-fn films(rows: &[(i64, &str, &str, Option<&str>, &str, Option<&str>)]) -> Library {
+/// id, file, artist, album artist, album shown, album of the file
+type FilmRow<'a> = (i64, &'a str, &'a str, Option<&'a str>, &'a str, Option<&'a str>);
+
+fn films(rows: &[FilmRow]) -> Library {
     let lib = Library::new();
     for (id, path, artist, album_artist, album, album_tag) in rows {
         lib.conn
