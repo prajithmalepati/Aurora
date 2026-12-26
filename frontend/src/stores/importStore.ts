@@ -82,7 +82,6 @@ export function followWatchedFolders(): void {
   setInterval(() => void askForChanges(), ASK_MS)
   document.addEventListener("visibilitychange", () => void askForChanges())
 }
-if (typeof document !== "undefined") followWatchedFolders()
 
 /** The `data:` events of a server-sent stream. */
 async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from '@/App.tsx'
+import { followWatchedFolders } from '@/stores/importStore'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useSongStore } from '@/stores/songStore'
@@ -20,6 +21,7 @@ export function start(): void {
   }
 
   installAssistant()
+  followWatchedFolders()
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
