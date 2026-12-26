@@ -152,8 +152,6 @@ export interface ScanResult {
   skipped_same_format: number
   skipped_lower_quality: number
   errors: { file: string; error: string }[]
-  songs: Song[]
-  replaced_songs: { id: number; replaced_path: string; title: string; artist: string }[]
   art_extracted: number
   playlists_created: number
 }

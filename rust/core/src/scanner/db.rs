@@ -99,8 +99,6 @@ pub enum ScanProgress {
         new_songs: usize,
         #[serde(default)]
         moved: usize,
-        songs: Vec<serde_json::Value>,
-        replaced_songs: Vec<serde_json::Value>,
     },
     #[serde(rename = "error")]
     Error { message: String },
@@ -618,8 +616,6 @@ pub fn import_scanned_songs_opts(
             playlists_created: result.playlists_created,
             new_songs: result.new_songs,
             moved: result.moved,
-            songs: result.songs.clone(),
-            replaced_songs: result.replaced_songs.clone(),
         });
     }
 
@@ -1106,7 +1102,9 @@ fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_js
         "sample_rate": metadata.sample_rate,
         "bit_depth": metadata.bit_depth,
         "file_size": metadata.file_size,
-        "waveform_peaks": metadata.waveform_peaks,
+        // in the library, and `GET /songs/{id}` gives them: in the answer of a first scan they were ten kilobytes a
+        // song, and a large folder's answer took gigabytes
+        "waveform_peaks": null,
         "dominant_color": metadata.dominant_color,
         "dominant_color_2": metadata.dominant_color_2,
         "replaygain_track_gain": metadata.replaygain_track_gain,
@@ -1351,7 +1349,7 @@ mod tests {
         assert_eq!((r2.skipped_exact, r2.imported), (1, 0));
     }
 
-    /// F5: Done event has errors as list, songs/replaced_songs included.
+    /// F5: Done event has errors as list.
     #[test]
     fn test_done_event_shape() {
         use crate::db::open_memory;
@@ -1369,37 +1367,46 @@ mod tests {
             events.borrow_mut().push(parsed);
         };
 
-        let _ = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb));
+        let result = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
 
         let events = events.borrow();
         // Find the done event
         let done = events.iter().find(|e| matches!(e, ScanProgress::Done { .. }));
         assert!(done.is_some(), "Should have a done event");
 
-        if let Some(ScanProgress::Done {
-            errors,
-            songs,
-            replaced_songs,
-            ..
-        }) = done
-        {
+        if let Some(ScanProgress::Done { errors, .. }) = done {
             // errors must be a Vec (not an int)
             assert!(errors.is_empty(), "No errors expected for valid WAV");
-            // songs should contain the imported song
-            assert_eq!(songs.len(), 1, "Should have 1 song in done event");
-            // Song should have full metadata fields
-            let song = &songs[0];
+            // the answer of `POST /scan` has the imported song, with full metadata fields
+            assert_eq!(result.songs.len(), 1);
+            let song = &result.songs[0];
             assert!(song.get("file_mtime").is_some(), "Song must have file_mtime");
-            assert!(song.get("waveform_peaks").is_some(), "Song must have waveform_peaks");
+            assert_eq!(song.get("waveform_peaks"), Some(&serde_json::Value::Null));
             assert!(song.get("bitrate").is_some(), "Song must have bitrate");
             assert!(song.get("artists").is_some(), "Song must have artists");
             // Must NOT have bleed_thumb bytes
             assert!(song.get("bleed_thumb").is_none(), "Song must not have bleed_thumb");
-            // replaced_songs should be empty
-            assert!(replaced_songs.is_empty());
+            assert!(result.replaced_songs.is_empty());
         } else {
             panic!("Expected Done variant");
         }
+    }
+
+    #[test]
+    fn the_last_event_of_a_scan_does_not_grow_with_the_library() {
+        let conn = crate::db::open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            std::fs::write(tmp.path().join(format!("{i}.wav")), create_minimal_wav()).unwrap();
+        }
+        let last = std::cell::RefCell::new(String::new());
+        let cb = |event: ScanProgress| *last.borrow_mut() = serde_json::to_string(&event).unwrap();
+
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
+
+        let last = last.borrow();
+        assert!(last.contains(r#""new_songs":50"#), "{last}");
+        assert!(last.len() < 2000, "{} bytes", last.len());
     }
 
     /// F6: mtime-changed update counts as imported.
