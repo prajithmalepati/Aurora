@@ -25,15 +25,23 @@ use super::envelope;
 /// reads the stored file, extracts colors, persists, and returns filled values.
 pub async fn list_playlists(
     State(state): State<Arc<AppState>>,
-) -> Json<Value> {
+) -> Response {
     let conn = state.conn.lock().await;
-    let mut playlists = aurora_core::db::queries::list_playlists(&conn).unwrap_or_default();
+    let mut playlists = match aurora_core::db::queries::list_playlists(&conn) {
+        Ok(playlists) => playlists,
+        Err(e) => return list_failed(e),
+    };
     // T4b — lazy backfill per playlist
     for pl in playlists.iter_mut() {
         backfill_dominant_color_from_json(&conn, pl);
     }
     let total = playlists.len() as i64;
-    envelope::ok_meta(Value::Array(playlists), "ok", serde_json::json!({ "total": total }))
+    envelope::ok_meta(Value::Array(playlists), "ok", serde_json::json!({ "total": total })).into_response()
+}
+
+fn list_failed(e: anyhow::Error) -> Response {
+    eprintln!("playlist list failed: {e}");
+    refused(StatusCode::INTERNAL_SERVER_ERROR, "Playlist list failed")
 }
 
 /// GET /api/playlists/{id} — single playlist with songs.
@@ -213,7 +221,10 @@ pub async fn update_playlist(
             match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
                 Ok(Some(_)) => {
                     // Use the list query to get song_count correctly
-                    let playlists = aurora_core::db::queries::list_playlists(&conn).unwrap_or_default();
+                    let playlists = match aurora_core::db::queries::list_playlists(&conn) {
+                        Ok(playlists) => playlists,
+                        Err(e) => return list_failed(e),
+                    };
                     if let Some(pl) = playlists.into_iter().find(|p| p.get("id").and_then(|v| v.as_i64()) == Some(playlist_id)) {
                         envelope::ok(pl, "ok").into_response()
                     } else {
