@@ -15,13 +15,15 @@ vi.mock("@/stores/importStore", () => ({ useImportStore: { getState: () => ({}) 
 vi.mock("../makePlaylists", () => ({ makeFolderPlaylists: vi.fn() }))
 vi.mock("@/components/menu/MoreButton", () => ({ MoreButton: () => null }))
 vi.mock("@/components/menu/menuProps", () => ({ menuProps: () => ({}) }))
-vi.mock("@/components/menu/targets", () => ({ ALL_SONGS: "100000", folderTarget: vi.fn() }))
+const folderTarget = vi.hoisted(() => vi.fn())
+vi.mock("@/components/menu/targets", () => ({ ALL_SONGS: "100000", folderTarget }))
 // the head is its words and Play, the list its titles
 vi.mock("@/components/layout/ViewHeader", () => ({
-  ViewHeader: ({ title, pending, onPlay }: { title: string; pending?: boolean; onPlay?: () => void }) => (
+  ViewHeader: ({ title, pending, onPlay, menu }: { title: string; pending?: boolean; onPlay?: () => void; menu?: () => void }) => (
     <header>
       {`[${title}${pending ? " pending" : ""}]`}
       {onPlay && <button onClick={onPlay}>Play</button>}
+      {menu && <button onClick={menu}>More</button>}
     </header>
   ),
 }))
@@ -97,5 +99,14 @@ describe("folders, when an answer is late", () => {
     await waiting[2].answer("without")
     await waiting[1].answer("with")
     expect(view.text()).toContain("(without)")
+  })
+})
+
+describe("the page's own menu", () => {
+  it("is about the songs the switch shows", async () => {
+    const view = await draw(<FoldersView />)
+    await view.press("Subfolders")
+    await view.press("More")
+    expect(folderTarget).toHaveBeenLastCalledWith("/m/A", false)
   })
 })

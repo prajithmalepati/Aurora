@@ -263,7 +263,7 @@ export function FoldersView() {
         onPlay={!pending && songs.length ? handlePlayAll : undefined}
         onShuffle={!pending && songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"
-        menu={currentPath ? () => folderTarget(currentPath) : undefined}
+        menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />
 
     <div className="flex flex-col md:flex-row md:items-start">
