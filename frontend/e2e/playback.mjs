@@ -3255,6 +3255,15 @@ async function usabilityLooks({ page, lib }) {
   await sleep(300)
   check("looks: and the focus goes with it", JSON.stringify(await queue()) === JSON.stringify(songs.map((s) => s.id)), JSON.stringify(await queue()))
 
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => window.__auroraTest.player.setState((s) => ({ queueHistory: s.queue.slice(0, 2) })))
+  await page.locator(".side-panel").getByRole("button", { name: /^History/ }).click()
+  await sleep(400)
+  const all = await ends()
+  check("looks: the lengths in History end on the same line", all.length === songs.length + 2 && new Set(all).size === 1, all.join())
+  await page.locator(".side-panel").getByRole("button", { name: /^History/ }).click()
+  await page.evaluate(() => window.__auroraTest.player.setState({ queueHistory: [] }))
+
   const timer = page.getByRole("button", { name: /^Sleep timer/ })
   check("looks: the sleep timer is one line", (await timer.innerText()).includes("Off") && await page.getByRole("button", { name: "15 min" }).count() === 0)
   await timer.click()
