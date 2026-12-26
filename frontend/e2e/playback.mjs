@@ -2166,7 +2166,8 @@ async function ownServer({ page }) {
     await openConnections()
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
-    check("own-server: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 4 songs and 1 tag on them out of your library"))
+    const asks = await dialog.innerText()
+    check("own-server: Remove asks first and names what goes", /This takes 4 songs, 1 tag on them and \d+ plays? in your history out of your library/.test(asks), asks)
     await dialog.getByRole("button", { name: "Cancel" }).click()
     check("own-server: Cancel keeps it", (await servers()).length === 1)
     await row.getByRole("button", { name: `Remove ${name}` }).click()
@@ -2272,7 +2273,8 @@ async function cloudStorage({ page }) {
 
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
-    check("cloud-storage: Remove asks first and names what goes", (await dialog.innerText()).includes("This takes 2 songs out of your library"))
+    const asks = await dialog.innerText()
+    check("cloud-storage: Remove asks first and names what goes", /This takes 2 songs and \d+ plays? in your history out of your library/.test(asks), asks)
     await dialog.getByRole("button", { name: "Remove" }).click()
     await row.waitFor({ state: "detached" })
     check("cloud-storage: Remove removes it and its songs",
