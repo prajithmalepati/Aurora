@@ -13,12 +13,12 @@ import { SongRow, type RowActions } from "./SongRow"
 import { WaitingRow, type WaitingActions } from "./WaitingRow"
 import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
 
-import { Dropdown } from "@/components/ui/Dropdown"
+import { SortTool } from "@/components/ui/SortTool"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/lib/utils"
 import { ColumnPicker } from "./ColumnPicker"
 import { AlbumArt } from "./AlbumArt"
-import { ArrowUpDown, Check, ChevronUp, ChevronDown, ListChecks } from "lucide-react"
+import { Check, ChevronUp, ChevronDown, ListChecks } from "lucide-react"
 import { Nothing } from "@/components/ui/Nothing"
 import type { Place } from "@/lib/emptyPlace"
 import {
@@ -52,8 +52,6 @@ interface SongTableProps {
   error?: string | null
   onPlay?: (song: Song, index: number) => void
   animKey?: number
-  /** The page's own controls. With them Sort, Columns and Select stand on a line above the list, not in the page's head. */
-  tools?: React.ReactNode
   showSort?: boolean
   columnContext?: ColumnContext
   /** When true, songs are the complete set (no pagination). Disables "Load more" and shows songs.length as total. */
@@ -229,20 +227,7 @@ const sortsHere = (value: string, context: ColumnContext) =>
 function SortDropdown({ value, onChange, context }: { value: string; onChange: (v: string) => void; context: ColumnContext }) {
   const chosen = SORT_OPTIONS.find((o) => o.value === value)?.label ?? value
   return (
-    <Dropdown
-      label={`Sort: ${chosen}`}
-      value={value}
-      onChange={onChange}
-      options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context))}
-      face={
-        <>
-          <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
-          <span className="head-word">{chosen}</span>
-        </>
-      }
-      align="end"
-      className="tool"
-    />
+    <SortTool value={value} chosen={chosen} onChange={onChange} options={SORT_OPTIONS.filter((o) => sortsHere(o.value, context))} />
   )
 }
 
@@ -252,7 +237,7 @@ const ROW_HEIGHT = 56
 const OVERSCAN = 10
 
 export function SongTable({
-  songs, partial = false, loading = false, error = null, onPlay, animKey, tools, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
+  songs, partial = false, loading = false, error = null, onPlay, animKey, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
   onRemoveFromPlaylist, onTrim, waiting, waitingActions,
   nothing = { kind: "library" }, onNothing, onRetry,
   isDraggable, onReorder,
@@ -567,9 +552,8 @@ export function SongTable({
     </>
   )
   // while songs are ticked the head holds what is about them, and the headings still sort
-  const toolbar = head && !tools ? createPortal(<>{!selectMode && order}{picking}</>, head) : (order || picking || tools) && (
+  const toolbar = head ? createPortal(<>{!selectMode && order}{picking}</>, head) : (order || picking) && (
     <div className="song-line">
-      {tools && <div className="mr-auto flex flex-none items-center gap-4 pl-[11px]">{tools}</div>}
       {order}
       {picking}
     </div>
@@ -717,9 +701,8 @@ export function SongTable({
   if (error || (songs.length === 0 && !rows)) {
     return (
       <div ref={listRef}>
-        {tools && <div className="flex flex-wrap items-center gap-4 px-4 pb-2">{tools}</div>}
         {/* typing on, the search field stays where it is */}
-        {!error && nothing.kind === "search" && head && !tools && createPortal(<div className="invisible contents">{order}{picking}</div>, head)}
+        {!error && nothing.kind === "search" && head && createPortal(<div className="invisible contents">{order}{picking}</div>, head)}
         {error ? (
           <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={onRetry ?? (() => void useSongStore.getState().refetchSongs())} />
         ) : (

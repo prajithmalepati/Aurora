@@ -104,7 +104,9 @@ describe("itemsFor", () => {
     expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0 })).toEqual([["Edit details"], ["Delete"]])
     expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0, missing: 2 })).toEqual([["Edit details", "Save missing songs as a list"], ["Delete"]])
     expect(labels({ kind: "tag", music, name: "t" })).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist"], ["Delete"]])
-    expect(labels({ kind: "folder", music, path: "/m" }).at(-1)).toEqual(["Show folder"])
+    expect(labels({ kind: "folder", music, path: "/m" })).toEqual([
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Show folder", "Make playlists"],
+    ])
     const sp = { id: 1, name: "s", query: "x" } as Extract<Target, { kind: "smart" }>["sp"]
     expect(labels({ kind: "smart", music, sp }).slice(2)).toEqual([["Edit in Mix", "Rename"], ["Delete"]])
     expect(labels({ kind: "album", music, name: "A", album: "A", artist: "B" }).flat()).not.toContain("Delete")

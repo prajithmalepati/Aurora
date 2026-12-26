@@ -1,4 +1,5 @@
 /* What the menu's entries do. */
+import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { savePlaylist } from "@/lib/savePlaylist"
@@ -221,6 +222,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       }
       return
     }
+    case "makePlaylists":
+      if (t.kind === "folder") await makeFolderPlaylists(t.path)
+      return
     case "edit":
       return edit(t)
     case "saveMissing":
