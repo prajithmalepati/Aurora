@@ -25,6 +25,21 @@ interface QueuePersistShape {
   queuePlaylistId: number | null
   queueByHand?: number[]
   queueFrom?: PlayPlace
+  /** Start and end, in milliseconds, of the songs a playlist plays only a part of, by song id. */
+  cuts?: Record<string, [number, number]>
+}
+
+function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
+  const cut = songs.filter((s) => s.start_time_ms || s.end_time_ms)
+  return cut.length ? Object.fromEntries(cut.map((s) => [s.id, [s.start_time_ms ?? 0, s.end_time_ms ?? 0]])) : undefined
+}
+
+/** `song` with its saved cut, unless that makes no sense: the saved data is untrusted. */
+function withCut(song: Song, cuts: QueuePersistShape["cuts"]): Song {
+  const cut: unknown = cuts?.[song.id]
+  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms) => Number.isFinite(ms) && ms >= 0)) return song
+  const [start_time_ms, end_time_ms] = cut
+  return end_time_ms && end_time_ms <= start_time_ms ? song : { ...song, start_time_ms, end_time_ms }
 }
 
 /** Throttle: only save seek to localStorage every 5 seconds. */
@@ -46,6 +61,7 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     queuePlaylistId: s.queuePlaylistId,
     queueByHand: s.queueByHand.length ? s.queueByHand : undefined,
     queueFrom: s.queueFrom ?? undefined,
+    cuts: cutsOf(s.queue.concat(s.originalQueue)),
   }
   try {
     localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
@@ -752,7 +768,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return
     }
     // Build ID → Song lookup
-    const songMap = new Map(allSongs.map((s) => [s.id, s]))
+    const songMap = new Map(allSongs.map((s) => [s.id, withCut(s, data.cuts)]))
 
     // Map queue IDs, silently drop missing
     const queue = data.queueIds
