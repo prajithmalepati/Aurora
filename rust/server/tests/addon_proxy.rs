@@ -271,3 +271,55 @@ async fn songs_of_an_add_on_that_is_off_or_gone_do_not_play() {
     // the song itself stays
     assert_eq!(get(&app, "/api/songs/7").await.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_manifest_needs_an_id() {
+    for id in [json!(""), json!("  "), json!(5), json!(null), json!(["x"])] {
+        let addon = MockServer::start().await;
+        answers(&addon, "/manifest.json", json!({"id": id, "name": "X", "version": "1", "resources": ["search"]})).await;
+        let (app, _state, _dir) = app_with(None);
+        let added = post(&app, "/api/addons", json!({"base_url": addon.uri()})).await;
+        assert_eq!(added.status, StatusCode::UNPROCESSABLE_ENTITY, "{id}");
+        assert!(added.text().contains("id"), "{}", added.text());
+        assert_eq!(get(&app, "/api/addons").await.json()["data"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn numbers_no_clock_can_hold_do_no_harm() {
+    for (ttl, rpm) in [(json!(i64::MAX), json!(1u64 << 32)), (json!(-5), json!(0)), (json!("x"), json!("x"))] {
+        let addon = MockServer::start().await;
+        answers(&addon, "/stream/t1", json!({"url": "https://cdn.example/a.mp3"})).await;
+        let (app, state, _dir) = app_with(None);
+        register(&state, &addon.uri(), json!({"aurora": {"stream_ttl_seconds": ttl, "rate_limit_rpm": rpm}})).await;
+        let saved = save(&app).await;
+        assert_eq!(saved.status, StatusCode::OK, "{ttl} {rpm}: {}", saved.text());
+    }
+}
+
+#[tokio::test]
+async fn only_tracks_that_can_be_shown_and_added_reach_the_window() {
+    let addon = MockServer::start().await;
+    let whole = json!({"id": "t1", "title": "Paper boats", "artist": "A", "album": "B", "duration": 200, "artworkURL": "https://a.example/c.jpg",
+        "streamURL": "https://a.example/s.mp3", "isrc": "X"});
+    let odd = json!({"id": 5, "title": "Go by", "artist": "A", "album": {"name": "B"}, "duration": 200.4, "artworkURL": 1, "streamURL": ""});
+    let tracks = json!([whole, odd, null, "t", {"title": "no id", "artist": "A"}, {"id": "", "title": "T", "artist": "A"},
+        {"id": "t3", "title": {"en": "T"}, "artist": "A"}, {"id": "t4", "title": "no artist"}]);
+    answers(&addon, "/search", json!({"tracks": tracks, "albums": {"a": 1}, "artists": null, "playlists": "none"})).await;
+    let (app, state, _dir) = app_with(None);
+    register(&state, &addon.uri(), json!({})).await;
+    let data = &get(&app, "/api/addons/x/search?q=a").await.json()["data"];
+    assert_eq!(data["tracks"], json!([whole, {"id": "5", "title": "Go by", "artist": "A", "album": null, "duration": 200, "artworkURL": null, "streamURL": null}]));
+    for list in ["albums", "artists", "playlists"] {
+        assert_eq!(data[list], json!([]), "{list}");
+    }
+}
+
+#[tokio::test]
+async fn tracks_that_are_no_list_are_none() {
+    let addon = MockServer::start().await;
+    answers(&addon, "/search", json!({"tracks": {"t1": {}}})).await;
+    let (app, state, _dir) = app_with(None);
+    register(&state, &addon.uri(), json!({})).await;
+    assert_eq!(get(&app, "/api/addons/x/search?q=a").await.json()["data"]["tracks"], json!([]));
+}

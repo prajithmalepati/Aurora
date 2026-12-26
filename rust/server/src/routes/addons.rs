@@ -431,6 +431,10 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
         ));
     }
 
+    if data["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "Manifest field id must be a text that is not empty".to_string()));
+    }
+
     let valid_types = ["track", "album", "artist", "playlist"];
     // Optional in the Eclipse format; a manifest without it offers tracks.
     let default_types = serde_json::json!(["track"]);
@@ -467,26 +471,45 @@ fn payload<'a>(raw: &'a Value, fields: &[&str]) -> &'a Value {
     raw.get("data").filter(|d| !bare && d.is_object()).unwrap_or(raw)
 }
 
-/// The window reads a cover from `artworkURL` only.
-fn with_artwork(track: &Value) -> Value {
-    let mut track = track.clone();
-    let text = |key: &str| track.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
-    let cover = ["artworkURL", "image", "cover", "albumCover"].into_iter().find_map(text).map(str::to_string);
-    if let (Some(cover), Some(fields)) = (cover, track.as_object_mut()) {
-        fields.insert("artworkURL".into(), cover.into());
+/// A track as the window can show and add it, or `None` without an id, a title or an artist.
+/// Fields Aurora does not know pass through.
+fn clean_track(track: &Value) -> Option<Value> {
+    let mut track = track.as_object()?.clone();
+    // some number their tracks
+    if let Some(id) = track.get_mut("id").filter(|id| id.is_number()) {
+        *id = id.to_string().into();
     }
-    track
+    let text = |key: &str| track.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    text("id")?;
+    if !["title", "artist"].iter().all(|key| track.get(*key).is_some_and(Value::is_string)) {
+        return None;
+    }
+    // the window reads a cover from `artworkURL` only
+    let cover = ["artworkURL", "image", "cover", "albumCover"].into_iter().find_map(text).map(str::to_string);
+    for key in ["album", "artworkURL", "streamURL"] {
+        if let Some(value) = track.get_mut(key).filter(|v| v.as_str().is_none_or(str::is_empty)) {
+            *value = Value::Null;
+        }
+    }
+    if let Some(cover) = cover {
+        track.insert("artworkURL".into(), cover.into());
+    }
+    if let Some(seconds) = track.get_mut("duration") {
+        *seconds = seconds.as_f64().filter(|s| (0.0..1e9).contains(s)).map(|s| s.round() as i64).into();
+    }
+    Some(track.into())
 }
 
 fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
     let raw = payload(raw, _SEARCH_FIELDS);
-    let tracks: Vec<Value> = raw.get("tracks").and_then(Value::as_array).into_iter().flatten().map(with_artwork).collect();
+    let tracks: Vec<Value> = raw.get("tracks").and_then(Value::as_array).into_iter().flatten().filter_map(clean_track).collect();
+    let list = |key: &str| raw.get(key).filter(|l| l.is_array()).cloned().unwrap_or_else(|| Value::Array(vec![]));
     serde_json::json!({
         "data": {
             "tracks": tracks,
-            "albums": raw.get("albums").cloned().unwrap_or(Value::Array(vec![])),
-            "artists": raw.get("artists").cloned().unwrap_or(Value::Array(vec![])),
-            "playlists": raw.get("playlists").cloned().unwrap_or(Value::Array(vec![])),
+            "albums": list("albums"),
+            "artists": list("artists"),
+            "playlists": list("playlists"),
         },
         "meta": {"addon_id": addon_id},
         "message": "ok",
@@ -575,8 +598,12 @@ fn get_addon_rpm(manifest: &Value) -> u32 {
         .get("aurora")
         .and_then(|a| a.get("rate_limit_rpm"))
         .and_then(|v| v.as_u64())
-        .unwrap_or(60) as u32
+        .unwrap_or(60)
+        .clamp(1, u32::MAX.into()) as u32
 }
+
+/// Thirty days.
+const _LONGEST_TTL: i64 = 30 * 24 * 3600;
 
 fn get_stream_ttl(manifest: &Value) -> i64 {
     manifest
@@ -584,6 +611,7 @@ fn get_stream_ttl(manifest: &Value) -> i64 {
         .and_then(|a| a.get("stream_ttl_seconds"))
         .and_then(|v| v.as_i64())
         .unwrap_or(3600)
+        .clamp(0, _LONGEST_TTL)
 }
 
 /// The last second a four-digit year can name.
