@@ -45,6 +45,8 @@ pub struct Footprint {
     /// Tag assignments on those songs.
     pub tags: i64,
     pub playlist_entries: i64,
+    /// Lines in the history.
+    pub plays: i64,
 }
 
 /// The `songs.source` of a server's songs.
@@ -467,6 +469,7 @@ pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
         playlist_entries: count(
             "SELECT COUNT(*) FROM playlist_songs WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)",
         )?,
+        plays: count("SELECT COUNT(*) FROM play_events WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)")?,
     })
 }
 
@@ -559,6 +562,7 @@ mod tests {
              INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
              INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
                SELECT 1, id, 0, 'x' FROM songs WHERE external_id = '2';
+             INSERT INTO play_events (song_id, started_at, listened_ms) SELECT id, 100, 60000 FROM songs;
              INSERT INTO songs (title, artist, source, created_at, updated_at) VALUES ('local', 'A', 'manual', 'x', 'x');",
         )
         .unwrap();
@@ -566,7 +570,7 @@ mod tests {
         assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 1);
         assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 0, "marked once");
         assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs WHERE missing_since IS NOT NULL"), "Two");
-        assert_eq!(footprint(&conn, id).unwrap(), Footprint { songs: 2, tags: 1, playlist_entries: 1 });
+        assert_eq!(footprint(&conn, id).unwrap(), Footprint { songs: 2, tags: 1, playlist_entries: 1, plays: 2 });
 
         let back = upsert_songs(&conn, id, &[song("2", "Two")]).unwrap();
         assert_eq!(back, Counts { unchanged: 1, restored: 1, ..Counts::default() });

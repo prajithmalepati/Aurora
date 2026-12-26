@@ -38,6 +38,7 @@ export interface Footprint {
   songs: number
   tags: number
   playlist_entries: number
+  plays: number
 }
 
 /** What one pass over a server did. */
@@ -64,11 +65,12 @@ export const counted = (n: number, one: string, many = `${one}s`) => `${n.toLoca
 
 const songs = (n: number) => counted(n, "song")
 
-export function removalText({ songs: n, tags, playlist_entries }: Footprint): string {
+export function removalText({ songs: n, tags, playlist_entries, plays }: Footprint): string {
   const goes = [
     n && songs(n),
     tags && `${counted(tags, "tag")} on them`,
     playlist_entries && `${counted(playlist_entries, "place")} in playlists`,
+    plays && `${counted(plays, "play")} in your history`,
   ].filter((part): part is string => !!part)
   const last = goes.pop()
   const what = last ? `This takes ${goes.length ? `${goes.join(", ")} and ${last}` : last} out of your library.` : "It has no songs in your library."

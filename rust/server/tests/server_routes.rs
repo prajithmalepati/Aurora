@@ -223,7 +223,8 @@ async fn removing_says_what_goes_and_needs_confirmation() {
             "INSERT INTO tags (name, created_at) VALUES ('t', 'x');
              INSERT INTO song_tags (song_id, tag_id) VALUES (1, 1);
              INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
-             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');",
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');
+             INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (1, 100, 60000);",
         )
         .unwrap();
     let cache = f.dir.path().join("cache/server-covers/1");
@@ -232,7 +233,7 @@ async fn removing_says_what_goes_and_needs_confirmation() {
     for uri in ["/api/servers/1", "/api/servers/1?confirm=false"] {
         let a = send(&f.app, request("DELETE", uri, "")).await;
         assert_eq!(a.status, StatusCode::CONFLICT);
-        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1}));
+        assert_eq!(a.json()["data"], json!({"songs": 1, "tags": 1, "playlist_entries": 1, "plays": 1}));
     }
     assert_eq!(get(&f.app, "/api/songs/1").await.status, StatusCode::OK);
     assert!(cache.exists());
