@@ -1,6 +1,7 @@
 /* Playing a long list: a mix, All Songs or the history. It can hold 20 000 songs, so it starts with a few and the rest
    join the queue behind its back. */
 import { api } from "@/lib/api"
+import type { PlayPlace } from "@/lib/playPlace"
 import { toast } from "@/lib/toast"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
@@ -43,8 +44,8 @@ export function newLoad() {
   return {
     stale: () => mine !== latest || player().queueSeq !== queue,
     /** play, and take the queue this makes as the load's own */
-    play: (song: Song, songs: Song[]) => {
-      player().playSong(song, songs)
+    play: (song: Song, songs: Song[], playlistId?: number | null, from?: PlayPlace) => {
+      player().playSong(song, songs, playlistId, undefined, from)
       queue = player().queueSeq
     },
   }
