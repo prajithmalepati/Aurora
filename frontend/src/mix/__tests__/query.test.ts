@@ -1,15 +1,14 @@
 /// <reference types="node" />
 import { describe, it, expect } from "vitest"
 import { execFileSync } from "child_process"
-import { resolve, dirname } from "path"
-import { fileURLToPath } from "url"
 import { buildIndex } from "../index"
 import { emptyState, setJoin, type MixState, type PickMode } from "../model"
 import { toQuery } from "../query"
 import { library } from "./library"
+import { filterCheckBin } from "../../lib/__tests__/filterCheck"
 
 // Built by `cargo build -p aurora_core --bin filter_check`, as for the chip round trips.
-const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../rust/target/debug/filter_check")
+const BIN = filterCheckBin()
 const parses = (query: string) => {
   execFileSync(BIN, [query], { stdio: "pipe", timeout: 5000 })
   return true
