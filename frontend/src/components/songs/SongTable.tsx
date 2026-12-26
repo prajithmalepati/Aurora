@@ -307,7 +307,8 @@ export function SongTable({
 
   // Multi-select state
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
-  const lastSelectedIndexRef = useRef<number | null>(null)
+  /** the row ticked last, where a Shift-tick starts from */
+  const anchorRef = useRef<number | null>(null)
   const [selectMode, setSelectMode] = useState(false)
 
   // dnd-kit sensors (for playlist drag reorder)
@@ -397,13 +398,20 @@ export function SongTable({
   // Only clear selection when songs are replaced (first ID changes), not when appended
   const firstId = songs[0]?.id ?? null
   const [seenFirstId, setSeenFirstId] = useState(firstId)
+  const [seenSongs, setSeenSongs] = useState(songs)
   if (firstId !== seenFirstId) {
     setSeenFirstId(firstId)
     setSelectedIds(new Set())
     setSelectMode(false)
   }
+  if (songs !== seenSongs) setSeenSongs(songs)
+  // a song that left the list is not ticked any more
+  if (songs !== seenSongs && selectedIds.size) {
+    const here = new Set(songs.map((s) => s.id))
+    if ([...selectedIds].some((id) => !here.has(id))) setSelectedIds(new Set([...selectedIds].filter((id) => here.has(id))))
+  }
   useEffect(() => {
-    lastSelectedIndexRef.current = null
+    anchorRef.current = null
   }, [seenFirstId])
 
   // Esc exits select mode
@@ -413,7 +421,7 @@ export function SongTable({
       if (e.key === "Escape") {
         setSelectMode(false)
         setSelectedIds(new Set())
-        lastSelectedIndexRef.current = null
+        anchorRef.current = null
       }
     }
     window.addEventListener("keydown", handler)
@@ -428,7 +436,7 @@ export function SongTable({
     } else {
       setSelectedIds(new Set(songs.map((s) => s.id)))
     }
-    lastSelectedIndexRef.current = null
+    anchorRef.current = null
   }
 
   const toggleSelectOne = useCallback((songId: number, shiftKey: boolean, metaKey?: boolean) => {
@@ -436,35 +444,27 @@ export function SongTable({
     if (!selectMode && metaKey) {
       setSelectMode(true)
     }
+    // read now: React may run the change below only when it next draws
+    const anchor = anchorRef.current
+    anchorRef.current = songId
     setSelectedIds((prev) => {
       const next = new Set(prev)
-      if (shiftKey && lastSelectedIndexRef.current !== null) {
-        const currIndex = songs.findIndex((s) => s.id === songId)
-        const lastIndex = lastSelectedIndexRef.current
-        if (currIndex !== -1 && lastIndex !== -1) {
-          const [from, to] = lastIndex < currIndex ? [lastIndex, currIndex] : [currIndex, lastIndex]
-          for (let i = from; i <= to; i++) {
-            next.add(songs[i].id)
-          }
-        } else {
-          if (next.has(songId)) next.delete(songId)
-          else next.add(songId)
-        }
-      } else {
-        if (next.has(songId)) next.delete(songId)
-        else next.add(songId)
+      const to = songs.findIndex((s) => s.id === songId)
+      const from = shiftKey ? songs.findIndex((s) => s.id === anchor) : -1
+      if (from >= 0 && to >= 0) {
+        for (const song of songs.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(song.id)
+      } else if (!next.delete(songId)) {
+        next.add(songId)
       }
       return next
     })
-    const index = songs.findIndex((s) => s.id === songId)
-    lastSelectedIndexRef.current = index
   }, [songs, selectMode])
 
   /** After an action on `ids`: a selection it was about is done with, any other stays. */
   const releaseSelection = (ids: number[]) => {
     setSelectedIds((prev) => {
       if (!ids.some((id) => prev.has(id))) return prev
-      lastSelectedIndexRef.current = null
+      anchorRef.current = null
       return new Set()
     })
   }
@@ -535,7 +535,7 @@ export function SongTable({
           if (selectMode) {
             setSelectMode(false)
             setSelectedIds(new Set())
-            lastSelectedIndexRef.current = null
+            anchorRef.current = null
           } else {
             setSelectMode(true)
           }
