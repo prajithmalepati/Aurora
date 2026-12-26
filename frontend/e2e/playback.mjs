@@ -2838,6 +2838,67 @@ async function playlistToPlaylist() {
 
 /** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
  *  only the last page is drawn. */
+// The aurora all around (Settings): it is drawn, no lighter than words can stand on, and stays where it is when the page changes.
+async function skyAround({ lib }) {
+  const { browser, page } = await openApp({ gpu: true })
+  const missing = []
+  page.on("console", (m) => /curtains of light/.test(m.text()) && missing.push(m.text()))
+  try {
+    await setCrossfade(page, 0)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const side = page.locator(".night-sidebar")
+    const go = async (name) => { await side.getByRole("button", { name, exact: true }).click(); await sleep(1500) }
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await go("Settings")
+    if (!(await page.locator(".skies canvas").count())) await page.getByText("Look and motion", { exact: true }).first().click()
+    const choice = page.getByRole("radiogroup", { name: "Aurora", exact: true })
+    await choice.getByText("All around", { exact: true }).click()
+    await sleep(1500)
+    const words = "[data-scroll-main] *, .night-sidebar * { visibility: hidden !important }"
+    /** the light behind the page, as shares of white: the lightest spot where words stand, and a row of spots in the sky */
+    const seen = async () => {
+      const style = await page.addStyleTag({ content: words })
+      await sleep(200)
+      const shot = (await page.screenshot()).toString("base64")
+      await style.evaluate((e) => e.remove())
+      return page.evaluate(async (png) => {
+        const picture = new Image()
+        picture.src = `data:image/png;base64,${png}`
+        await picture.decode()
+        const canvas = new OffscreenCanvas(picture.width, picture.height), draw = canvas.getContext("2d")
+        draw.drawImage(picture, 0, 0)
+        const light = (x, y, w, h) => {
+          const { data } = draw.getImageData(x, y, w, h), all = []
+          for (let i = 0; i < data.length; i += 4) {
+            const [r, g, b] = [0, 1, 2].map((k) => { const v = data[i + k] / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 })
+            all.push(r * 0.2126 + g * 0.7152 + b * 0.0722)
+          }
+          return all.sort((a, b) => a - b)
+        }
+        const list = light(280, 400, 1100, 360)
+        const row = Array.from({ length: 24 }, (_, i) => { const l = light(290 + i * 46, 400, 30, 60); return l.reduce((a, b) => a + b, 0) / l.length })
+        return { top: list.at(-1), row }
+      }, shot)
+    }
+    if (!(await page.evaluate(() => document.documentElement.hasAttribute("data-sky-around")))) return check("sky around: the choice reaches the scene", false)
+    await go("All Songs")
+    if (!(await page.locator(".shelf-room").count())) return console.log("SKIP sky around: no 3D graphics here")
+    const list = await seen()
+    await go("Settings")
+    const settings = await seen()
+    check("sky around: this chip draws the curtains", missing.length === 0, missing.join(" "))
+    // the quiet text's own colour, on the lightest spot
+    const contrast = (top) => (0.4566 + 0.05) / (top + 0.05)
+    check("sky around: words can be read on its lightest spot", contrast(list.top) >= 4.5 && contrast(settings.top) >= 4.5, `list ${contrast(list.top).toFixed(1)}:1, Settings ${contrast(settings.top).toFixed(1)}:1`)
+    const most = Math.max(...list.row), least = Math.min(...list.row)
+    check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
+    const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
+    check("sky around: it stays where it is from page to page", moved < most * 0.6, `at most ${moved.toFixed(4)} of ${most.toFixed(4)}`)
+  } finally {
+    await browser.close()
+  }
+}
+
 async function calmPages({ lib }) {
   const { browser, page } = await openApp({ gpu: true })
   try {
@@ -3949,6 +4010,7 @@ const SCENARIOS = {
   "sort-rows": sortRows,
   "control-colours": controlColours,
   "calm-pages": calmPages,
+  "sky-around": skyAround,
   "early-play": earlyPlay,
   "late-ready": lateReady,
   "stage": stageStays,

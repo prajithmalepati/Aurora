@@ -71,6 +71,8 @@ Open the menu of the playing song, in the player bar or on its page, and choose 
 
 The covers beside the song are the queue. Press one to play it, or drag it to another place. With the keyboard, move to a cover with Tab, then press Alt+Left or Alt+Right. The light show can be changed at the top right.
 
+In **Settings > Look and motion**, **Aurora** decides where the northern lights are. **Above lists** keeps them over the covers, with calm ground behind your songs. **All around** puts curtains of light behind every page, mirrored in still water.
+
 ## Playback
 
 - **Crossfade:** 1 to 12 seconds, with four curves. Equal power is the default and keeps the loudness steady.
