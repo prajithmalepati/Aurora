@@ -320,6 +320,42 @@ describe("playerStore", () => {
     })
   })
 
+  describe("a heard song the queue does not hold", () => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((id) => song({ id }))
+    const ids = () => usePlayerStore.getState().queue.map((s) => s.id)
+
+    it("previous() puts it before the song it left, which is next again", () => {
+      usePlayerStore.getState().playSong(a)
+      usePlayerStore.getState().playSong(c, [b, c, d])
+      usePlayerStore.getState().previous()
+      expect(usePlayerStore.getState().currentSong?.id).toBe(1)
+      expect(ids()).toEqual([2, 1, 3, 4])
+      usePlayerStore.getState().next()
+      expect(usePlayerStore.getState().currentSong?.id).toBe(3)
+    })
+
+    it("stays there when shuffle is switched off", () => {
+      usePlayerStore.setState({ queueHistory: [a], currentSong: c, queue: [d, c, b], queueIndex: 1, isShuffled: true, originalQueue: [b, c, d] })
+      usePlayerStore.getState().previous()
+      expect(ids()).toEqual([4, 1, 3, 2])
+      usePlayerStore.getState().toggleShuffle()
+      expect(ids()).toEqual([2, 1, 3, 4])
+      expect(usePlayerStore.getState().queueIndex).toBe(1)
+    })
+
+    it("playHeard does the same, keeps shuffle, and remembers what it left", () => {
+      usePlayerStore.setState({ queueHistory: [a, b], currentSong: c, queue: [d, c, b], queueIndex: 1, isShuffled: true, originalQueue: [b, c, d] })
+      usePlayerStore.getState().playHeard(a)
+      expect(ids()).toEqual([4, 1, 3, 2])
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 1 }, queueIndex: 1, isShuffled: true, isPlaying: true })
+      expect(usePlayerStore.getState().queueHistory).toEqual([a, b, c])
+      // one the queue holds is played where it stands
+      usePlayerStore.getState().playHeard(b)
+      expect(ids()).toEqual([4, 1, 3, 2])
+      expect(usePlayerStore.getState().queueIndex).toBe(3)
+    })
+  })
+
   // ── volume ───────────────────────────────────────────────────────────────
 
   describe("setVolume", () => {

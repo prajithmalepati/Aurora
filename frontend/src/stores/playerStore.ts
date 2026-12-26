@@ -98,6 +98,19 @@ const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylist
 
 const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at), song, ...list.slice(at)]
 
+/** Where a song heard before plays from: its nearest copy or, where the queue has none, a new place in front of the song
+ *  that plays now, which is then the next one again. */
+function placeOfHeard({ queue, originalQueue, queueIndex, isShuffled }: PlayerState, song: Song) {
+  const at = nearestCopy(queue, song.id, queueIndex)
+  if (at >= 0) return { queue, originalQueue, queueIndex: at }
+  const before = originalQueue.findIndex((s) => s.id === queue[queueIndex]?.id)
+  return {
+    queue: insertAt(queue, queueIndex, song),
+    originalQueue: isShuffled ? insertAt(originalQueue, Math.max(before, 0), song) : originalQueue,
+    queueIndex,
+  }
+}
+
 /** The kept queue again, with the song that plays now left playing: where it is not the one that stood at the kept
  *  place, it goes in right after that one. */
 function queueAsKept(kept: KeptQueue, playing: Song | null) {
@@ -183,6 +196,8 @@ interface PlayerState {
   previous: () => void
   /** Play another song of the queue, leaving the queue and shuffle as they are. */
   jumpTo: (index: number) => void
+  /** Play a song of the queue's history again, leaving the queue and shuffle as they are. */
+  playHeard: (song: Song) => void
   setVolume: (v: number) => void
   toggleMute: () => void
   setSeek: (s: number) => void
@@ -379,6 +394,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     saveQueueToStorage(get)
   },
 
+  playHeard: (song) => {
+    const { queueIndex, ...lists } = placeOfHeard(get(), song)
+    set(lists)
+    get().jumpTo(queueIndex)
+  },
+
   previous: () => {
     const { queue, queueIndex, seek, queueHistory, currentSong } = get()
     const start = songStart(currentSong)
@@ -390,11 +411,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Try history first — pop the last played song
     if (queueHistory.length > 0) {
       const historySong = queueHistory[queueHistory.length - 1]
-      const idx = nearestCopy(queue, historySong.id, queueIndex)
       set({
         currentSong: historySong,
         songStarts: songStartsAfter(get(), historySong),
-        queueIndex: idx >= 0 ? idx : queueIndex,
+        ...placeOfHeard(get(), historySong),
         queueHistory: queueHistory.slice(0, -1),
         isPlaying: true,
         seek: 0,

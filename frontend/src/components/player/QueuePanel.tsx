@@ -254,7 +254,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue)
   const reorderQueue = usePlayerStore((state) => state.reorderQueue)
   const clearQueue = usePlayerStore((state) => state.clearQueue)
-  const playSong = usePlayerStore((state) => state.playSong)
+  const playHeard = usePlayerStore((state) => state.playHeard)
   const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -432,8 +432,8 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                               <div
                                 key={`history-${song.id}-${i}`}
                                 className="has-more flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
-                                onClick={() => playSong(song, queue)}
-                                {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
+                                onClick={() => playHeard(song)}
+                                {...menuProps(() => songsTarget([song], { play: () => playHeard(song) }))}
                               >
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
@@ -468,7 +468,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton
-                                  target={() => songsTarget([song], { play: () => playSong(song, queue) })}
+                                  target={() => songsTarget([song], { play: () => playHeard(song) })}
                                   label={`More for ${song.title}`}
                                 />
                               </div>
