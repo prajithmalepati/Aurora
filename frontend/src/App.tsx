@@ -115,6 +115,7 @@ function App() {
   // Debounced search handler
   const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
+    if ((useSongStore.getState().lastSearch ?? "") === activeSearch) return
     const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
