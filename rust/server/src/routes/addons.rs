@@ -555,6 +555,22 @@ fn get_stream_ttl(manifest: &Value) -> i64 {
         .unwrap_or(3600)
 }
 
+/// The last second a four-digit year can name.
+const _LAST_SECOND: i64 = 253_402_300_799;
+
+/// When the address in a `/stream` answer runs out: as the add-on says, else after the manifest's time.
+fn stream_expires_at(answer: &Value, manifest: &Value) -> String {
+    answer
+        .get("expiresAt")
+        .and_then(Value::as_f64)
+        .map(|at| at as i64)
+        .filter(|at| (1..=_LAST_SECOND).contains(at))
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(get_stream_ttl(manifest)))
+        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
+        .to_string()
+}
+
 // ── Upstream stream path ──────────────────────────────────────────────
 
 /// Build `/stream/<id>` with `id` percent-encoded as ONE path segment, so
@@ -878,11 +894,8 @@ pub async fn save_addon_track(
     };
     drop(conn);
 
-    let ttl = get_stream_ttl(&manifest);
-
     let (stream_url, stream_url_expires_at) = if let Some(url) = body.stream_url {
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(&Value::Null, &manifest))
     } else {
         let path = match stream_path_or_response(&body.external_id) {
             Ok(p) => p,
@@ -896,8 +909,7 @@ pub async fn save_addon_track(
         if url.is_empty() {
             return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
         }
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(&raw, &manifest))
     };
 
     let conn = state.conn.lock().await;
@@ -997,13 +1009,13 @@ pub async fn resolve_stream(
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
     }
 
-    let ttl = get_stream_ttl(&manifest);
-    let new_expires = (chrono::Utc::now() + chrono::Duration::seconds(ttl))
-        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
-        .to_string();
+    let new_expires = stream_expires_at(&raw, &manifest);
 
     let conn = state.conn.lock().await;
-    let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires);
+    // the player is handed the kept address, not this one
+    if let Err(e) = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires) {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
 
     Json(serde_json::json!({
         "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": new_expires, "re-resolved": true},

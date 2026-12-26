@@ -119,3 +119,73 @@ async fn an_error_never_holds_the_address_that_was_asked() {
     assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
     assert!(!failed.text().contains("SECRET"), "{}", failed.text());
 }
+
+async fn stored(state: &AppState, song: i64) -> (String, i64) {
+    let conn = state.conn.lock().await;
+    let (url, at): (String, String) = conn
+        .query_row("SELECT stream_url, stream_url_expires_at FROM songs WHERE id = ?1", [song], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    (url, chrono::DateTime::parse_from_rfc3339(&at).unwrap().timestamp() - chrono::Utc::now().timestamp())
+}
+
+async fn save(app: &axum::Router) -> Answer {
+    post(app, "/api/addons/x/save", json!({"title": "Paper boats", "artist": "A", "external_id": "t1"})).await
+}
+
+/// Song 7 of add-on `x`, whose address ran out long ago.
+async fn old_song(state: &AppState) {
+    let conn = state.conn.lock().await;
+    conn.execute(
+        "INSERT INTO songs (id, title, artist, source, external_id, stream_url, stream_url_expires_at, created_at, updated_at)
+         VALUES (7, 't', 'a', 'addon:x', 't1', 'https://cdn.example/old', '2020-01-01T00:00:00.000+00:00', 'x', 'x')",
+        [],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_address_is_kept_as_long_as_the_add_on_says() {
+    let now = chrono::Utc::now().timestamp();
+    // the manifest's 1800 seconds stand where the add-on names no time that can be one
+    for (says, lasts) in [
+        (json!(now + 60), 60),
+        (json!(now - 60), -60),
+        (json!(null), 1800),
+        (json!("soon"), 1800),
+        (json!(0), 1800),
+        (json!(now * 1000), 1800),
+        (json!(1e300), 1800),
+    ] {
+        let addon = MockServer::start().await;
+        answers(&addon, "/stream/t1", json!({"url": "https://cdn.example/new", "expiresAt": says})).await;
+        let (app, state, _dir) = app_with(None);
+        register(&state, &addon.uri(), json!({"aurora": {"stream_ttl_seconds": 1800}})).await;
+        let saved = save(&app).await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+        old_song(&state).await;
+        assert_eq!(get(&app, "/api/songs/7/resolve").await.status, StatusCode::OK);
+        for song in [saved.json()["data"]["id"].as_i64().unwrap(), 7] {
+            let (url, left) = stored(&state, song).await;
+            assert_eq!(url, "https://cdn.example/new");
+            assert!((left - lasts).abs() <= 10, "{says}: {left}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_new_address_that_could_not_be_kept_is_an_error() {
+    let addon = MockServer::start().await;
+    answers(&addon, "/stream/t1", json!({"url": "https://cdn.example/key-SECRET-9"})).await;
+    let (app, state, _dir) = app_with(None);
+    register(&state, &addon.uri(), json!({})).await;
+    old_song(&state).await;
+    state
+        .conn
+        .lock()
+        .await
+        .execute_batch("CREATE TRIGGER full BEFORE UPDATE ON songs BEGIN SELECT RAISE(FAIL, 'disk full'); END;")
+        .unwrap();
+    let answer = get(&app, "/api/songs/7/resolve").await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!answer.text().contains("SECRET"), "{}", answer.text());
+}
