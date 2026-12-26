@@ -72,6 +72,9 @@ interface SongState {
 
 let fetchId = 0
 
+/** how All Songs was sorted and filtered when Recently Added was opened */
+let allSongs: Pick<SongState, "sortField" | "sortOrder" | "sourceFilter"> | null = null
+
 /** a reading for new songs that a load stood in the way of: how long a list it wanted */
 let again: number | null = null
 /** the reading for new songs that is on its way */
@@ -320,12 +323,23 @@ export const useSongStore = create<SongState>((set, get) => ({
       return
     }
     set({ view })
-    // Recently Added is the whole list, newest first: the search box is on All Songs only
+    const readAnew = (how: Partial<SongState>) => {
+      set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
+      get().fetchSongs()
+    }
+    // Recently Added is the whole list, newest first: the search box and the sources are on All Songs only
     if (view.kind === "recently-added") {
-      const { sortField, sortOrder, lastSearch } = get()
-      if (sortField !== "created_at" || sortOrder !== "desc" || lastSearch) {
-        set({ sortField: "created_at", sortOrder: "desc", asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
-        get().fetchSongs()
+      const { sortField, sortOrder, asked, sourceFilter, lastSearch } = get()
+      allSongs ??= { sortField: asked?.field ?? sortField, sortOrder: asked?.order ?? sortOrder, sourceFilter }
+      if (sortField !== "created_at" || sortOrder !== "desc" || asked || sourceFilter || lastSearch) {
+        readAnew({ sortField: "created_at", sortOrder: "desc", sourceFilter: null })
+      }
+    } else if (view.kind === "all-songs" && allSongs) {
+      const left = allSongs
+      allSongs = null
+      const now = get()
+      if (left.sortField !== now.sortField || left.sortOrder !== now.sortOrder || left.sourceFilter !== now.sourceFilter) {
+        readAnew(left)
       }
     }
   },

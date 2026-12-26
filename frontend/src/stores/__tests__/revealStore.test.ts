@@ -36,6 +36,15 @@ describe("Show in list", () => {
     expect(useMenu.getState().visit).toEqual({ album: "Harbor", by: "A" })
   })
 
+  it("shows every source in All Songs, also when coming from Recently Added", () => {
+    useSongStore.setState({ view: { kind: "all-songs" }, sourceFilter: "offline" })
+    // a queue of its own, so that no list is remembered for it
+    usePlayerStore.getState().playSong(song, [song, { ...song, id: 9 }])
+    useSongStore.getState().setView({ kind: "recently-added" })
+    showInList()
+    expect(useSongStore.getState()).toMatchObject({ view: { kind: "all-songs" }, sourceFilter: null })
+  })
+
   it("leaves the page that is there where it is", () => {
     useSongStore.setState({ view: { kind: "all-songs" } })
     play()
