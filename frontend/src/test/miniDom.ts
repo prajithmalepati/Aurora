@@ -66,6 +66,7 @@ const doc = Object.assign(new Node(9, "#document"), {
   createTextNode: textNode,
   createComment: () => new Node(8, "#comment"),
   activeElement: null,
+  querySelector: () => null,
 })
 
 Object.assign(globalThis, {

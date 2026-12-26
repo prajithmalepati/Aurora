@@ -208,9 +208,9 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
         onShuffle={!loading && !error && playable.length > 0 ? handleShuffle : undefined}
         actions={
           definition && !loading && !error && songs.length > 0 ? (
-            <button onClick={handleEditInMix} className="btn-sec">
+            <button onClick={handleEditInMix} title="Edit in Mix" className="btn-sec btn-sm">
               <Pencil className="h-4 w-4" strokeWidth={1.5} />
-              Edit in Mix
+              <span className="head-word">Edit in Mix</span>
             </button>
           ) : undefined
         }

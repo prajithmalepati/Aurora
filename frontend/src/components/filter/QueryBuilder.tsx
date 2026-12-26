@@ -24,9 +24,8 @@ const OPERATORS = ["AND", "OR", "NOT", "(", ")"] as const
 
 function BackToCovers() {
   return (
-    <button onClick={showCovers} className="btn-quiet btn-sm mb-2 -ml-3">
-      <ChevronLeft className="h-4 w-4" strokeWidth={2} />
-      Back to covers
+    <button onClick={showCovers} aria-label="Back to covers" title="Back to covers" className="shelf-back">
+      <ChevronLeft className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
     </button>
   )
 }
@@ -123,10 +122,11 @@ export function QueryBuilder() {
           onPlay={results.length > 0 ? jamFilter : undefined}
           onShuffle={results.length > 0 ? shuffleAndJamFilter : undefined}
           disabled={loading}
+          pending={loading}
           actions={
-            <button onClick={() => setQuickTagEditorOpen(true)} className="btn-sec">
+            <button onClick={() => setQuickTagEditorOpen(true)} title="Edit query" className="btn-sec btn-sm">
               <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
-              Edit query
+              <span className="head-word">Edit query</span>
             </button>
           }
         />
@@ -165,15 +165,15 @@ export function QueryBuilder() {
         actions={
           <>
             {(editingSmartPlaylist || here.length > 0) && (
-              <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !typed} className="btn-sec">
+              <button onClick={() => setSaveDialogOpen(true)} disabled={loading || !typed} title={editingSmartPlaylist ? "Save changes" : "Save mix"} className="btn-sec btn-sm">
                 <Bookmark className="h-4 w-4" strokeWidth={2} />
-                {editingSmartPlaylist ? "Save changes" : "Save mix"}
+                <span className="head-word">{editingSmartPlaylist ? "Save changes" : "Save mix"}</span>
               </button>
             )}
             {typed && (
-              <button onClick={clearResults} className="btn-quiet">
+              <button onClick={clearResults} title="Clear" className="btn-quiet btn-sm">
                 <X className="h-4 w-4" />
-                Clear
+                <span className="head-word">Clear</span>
               </button>
             )}
           </>
