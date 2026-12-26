@@ -38,7 +38,11 @@ export function PlaylistImagePicker({ name, imageDataUrl, onImageChange }: Playl
           src={imageDataUrl}
           alt=""
           className="w-full h-full object-cover"
-          fallback={<span className="block w-full h-full" style={{ background: tile, boxShadow: "inherit" }} />}
+          fallback={
+            <span className="flex w-full h-full items-center justify-center" style={{ background: tile, boxShadow: "inherit" }}>
+              {!name.trim() && <ImagePlus className="h-5 w-5 text-[var(--text-3)]" />}
+            </span>
+          }
         />
         <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
           <ImagePlus className="h-5 w-5 text-white/80" />

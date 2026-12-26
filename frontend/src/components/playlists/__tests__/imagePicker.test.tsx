@@ -21,4 +21,15 @@ describe("the picture of a new playlist", () => {
     expect(await grounds(" Road ")).toEqual([playlistThumbnail("Road")])
     expect(await grounds("")).toEqual(["var(--panel)"])
   })
+  it("shows the sign of a picture until there is a name or a picture", async () => {
+    // one sign is the hover's
+    const signs = async (name: string, imageDataUrl: string | null = null) => {
+      const page = await draw(<PlaylistImagePicker name={name} imageDataUrl={imageDataUrl} onImageChange={() => {}} />)
+      return page.all((props) => String(props.className).includes("lucide-image-plus")).length
+    }
+    expect(await signs("")).toBe(2)
+    expect(await signs("  ")).toBe(2)
+    expect(await signs("Road")).toBe(1)
+    expect(await signs("", "data:image/png;base64,AA==")).toBe(1)
+  })
 })
