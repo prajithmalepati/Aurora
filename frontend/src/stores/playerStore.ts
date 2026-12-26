@@ -222,6 +222,8 @@ interface PlayerState {
   reorderQueue: (fromIndex: number, toIndex: number) => void
   /** `quiet` where the app takes the song out, so there is nothing to undo. */
   removeFromQueue: (index: number, options?: { quiet?: boolean }) => void
+  /** Take songs that are no longer in the library out of the queue and its history. */
+  forget: (gone: (song: Song) => boolean) => void
   clearQueue: () => void
   restoreQueue: (allSongs: Song[], saved?: QueuePersistShape) => void
   restoreQueueFromServer: () => Promise<void>
@@ -664,6 +666,27 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         saveQueueToStorage(get)
       })
     }
+  },
+
+  forget: (gone) => {
+    const { queue, queueIndex, queueHistory, currentSong, isShuffled, originalQueue } = get()
+    const stays = (song: Song) => !gone(song)
+    const kept = queue.filter(stays)
+    const history = queueHistory.filter(stays)
+    if (kept.length === queue.length && history.length === queueHistory.length) return
+    if (kept.length === 0) return get().stop()
+    const old = originalQueue.filter(stays)
+    const before = queue.slice(0, queueIndex).filter(stays).length
+    const at = Math.min(before, kept.length - 1)
+    set({
+      queue: kept,
+      queueIndex: at,
+      queueHistory: history,
+      originalQueue: old,
+      isShuffled: isShuffled && old.length > 0,
+      ...(currentSong && gone(currentSong) ? { currentSong: kept[at], seek: 0, duration: kept[at].duration ?? 0 } : {}),
+    })
+    saveQueueToStorage(get)
   },
 
   clearQueue: () => {

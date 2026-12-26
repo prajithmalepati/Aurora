@@ -716,6 +716,48 @@ describe("playerStore", () => {
     })
   })
 
+  // ── forget ───────────────────────────────────────────────────────────────
+
+  describe("forget", () => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((id) => song({ id, duration: id * 10 }))
+    const gone = (...ids: number[]) => (s: Song) => ids.includes(s.id)
+
+    it("takes the songs out everywhere, keeps the place, and saves once", () => {
+      usePlayerStore.setState({ currentSong: c, queue: [a, b, c, a, d], queueIndex: 2, queueHistory: [a, b, a], seek: 7, isPlaying: true })
+      localStorageMock.setItem.mockClear()
+      usePlayerStore.getState().forget(gone(1))
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 3 }, queueIndex: 1, seek: 7, isPlaying: true })
+      expect(usePlayerStore.getState().queue).toEqual([b, c, d])
+      expect(usePlayerStore.getState().queueHistory).toEqual([b])
+      expect(localStorageMock.setItem).toHaveBeenCalledTimes(1)
+    })
+
+    it("goes on to the next song that stays, or back to the last one", () => {
+      usePlayerStore.setState({ currentSong: b, queue: [a, b, c, d], queueIndex: 1, isPlaying: false, seek: 7 })
+      usePlayerStore.getState().forget(gone(2, 3))
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 4 }, queueIndex: 1, isPlaying: false, seek: 0, duration: 40 })
+      usePlayerStore.getState().forget(gone(4))
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 1 }, queueIndex: 0 })
+      usePlayerStore.getState().forget(gone(1))
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: null, queue: [] })
+    })
+
+    it("never leaves a shuffled queue without the one to go back to", () => {
+      // songs that carry on after the end of a list stand in the queue alone
+      usePlayerStore.setState({ currentSong: d, queue: [b, a, d], queueIndex: 2, isShuffled: true, originalQueue: [a, b] })
+      usePlayerStore.getState().forget(gone(1, 2))
+      usePlayerStore.getState().toggleShuffle()
+      expect(usePlayerStore.getState()).toMatchObject({ currentSong: { id: 4 }, queue: [{ id: 4 }] })
+    })
+
+    it("does nothing where no such song is", () => {
+      usePlayerStore.setState({ currentSong: a, queue: [a, b], queueIndex: 0 })
+      localStorageMock.setItem.mockClear()
+      usePlayerStore.getState().forget(gone(9))
+      expect(localStorageMock.setItem).not.toHaveBeenCalled()
+    })
+  })
+
   // ── clearQueue ───────────────────────────────────────────────────────────
 
   describe("clearQueue", () => {
