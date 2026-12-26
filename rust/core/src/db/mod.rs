@@ -48,8 +48,9 @@ const MAX_BACKUPS: u32 = 1000;
 
 /// An existing file counts as this database's backup only when it is a sound,
 /// non-empty database older than `before`, at least as new as the database and
-/// its WAL.
-fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
+/// its WAL, with the same songs and playlists as `library`, the open database: a
+/// newer copy may be of a library that lay here before.
+fn is_current_backup(bak: &Path, library: &Connection, db_path: &Path, before: i64) -> bool {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     // Empty files are skipped unopened: they include another process's
     // reservation, which Windows could not rename over while it is open.
@@ -68,6 +69,14 @@ fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
     if db_time > bak_time || wal_is_newer {
         return false;
     }
+    let holds = |db: &Connection| -> rusqlite::Result<[Option<i64>; 4]> {
+        db.query_row(
+            "SELECT (SELECT COUNT(*) FROM songs), (SELECT MAX(id) FROM songs), \
+             (SELECT COUNT(*) FROM playlists), (SELECT MAX(id) FROM playlists)",
+            [],
+            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+        )
+    };
     let check = || -> rusqlite::Result<bool> {
         let conn =
             Connection::open_with_flags(bak, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -75,7 +84,7 @@ fn is_current_backup(bak: &Path, db_path: &Path, before: i64) -> bool {
         let objects: i64 =
             conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;
         let health: String = conn.pragma_query_value(None, "quick_check", |r| r.get(0))?;
-        Ok(version < before && objects > 0 && health == "ok")
+        Ok(version < before && objects > 0 && health == "ok" && holds(&conn)? == holds(library)?)
     };
     check().unwrap_or(false)
 }
@@ -125,7 +134,7 @@ fn write_backup(conn: &Connection, db_path: &Path, before: i64) -> Result<()> {
         if bak.symlink_metadata().is_err() {
             break;
         }
-        if is_current_backup(&bak, db_path, before) {
+        if is_current_backup(&bak, conn, db_path, before) {
             return Ok(());
         }
         n += 1;
