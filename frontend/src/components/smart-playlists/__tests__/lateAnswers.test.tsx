@@ -8,7 +8,11 @@ vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: (
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock("@/components/menu/targets", () => ({ smartTarget: vi.fn() }))
-vi.mock("@/components/layout/ViewHeader", () => ({ ViewHeader: () => null }))
+const shuffled = vi.hoisted(() => vi.fn((list: unknown[]) => [...list].reverse()))
+vi.mock("@/lib/shuffled", () => ({ shuffled }))
+vi.mock("@/components/layout/ViewHeader", () => ({
+  ViewHeader: ({ onShuffle }: { onShuffle?: () => void }) => (onShuffle ? <button onClick={onShuffle}>Shuffle</button> : null),
+}))
 vi.mock("@/components/songs/SongTable", () => ({
   SongTable: ({ songs }: { songs: { title: string }[] }) => <div>{`(${songs.map((s) => s.title).join(",")})`}</div>,
 }))
@@ -22,7 +26,7 @@ beforeEach(() => {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (!url.endsWith("/songs")) return Promise.resolve({ data: { id: 1, name: "S", query: "a" } }) as never
     return new Promise((resolve) => {
-      waiting.push((title) => act(async () => resolve({ data: [{ id: 1, title, artist: "x" }] })))
+      waiting.push((title) => act(async () => resolve({ data: [{ id: 1, title, artist: "x", file_path: "/m/1.flac", source: "local_scan" }] })))
     }) as never
   })
 })
@@ -44,5 +48,14 @@ describe("a smart playlist after changes", () => {
     await waiting.at(-1)!("newest")
     await older("older")
     expect(view.text()).toContain("(newest)")
+  })
+})
+
+describe("Shuffle in a smart playlist", () => {
+  it("is an even one", async () => {
+    const view = await draw(<SmartPlaylistView playlistId={1} />)
+    await waiting[0]("first")
+    await view.press("Shuffle")
+    expect(shuffled).toHaveBeenCalledWith([expect.objectContaining({ title: "first" })])
   })
 })

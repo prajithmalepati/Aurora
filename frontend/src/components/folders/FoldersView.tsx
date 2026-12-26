@@ -6,6 +6,7 @@ import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "
 import { usePlayerStore } from "@/stores/playerStore"
 import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
+import { shuffled } from "@/lib/shuffled"
 import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -155,8 +156,8 @@ export function FoldersView() {
 
   const handleShuffleAll = useCallback(() => {
     if (songs.length === 0) return
-    const shuffled = [...songs].sort(() => Math.random() - 0.5)
-    play(shuffled[0], shuffled)
+    const mixed = shuffled(songs)
+    play(mixed[0], mixed)
   }, [songs, play])
 
   // "Show in list" may ask for a song that is in a folder below

@@ -3,6 +3,7 @@ import { api } from "@/lib/api"
 import type { FilterResult, ApiResponse, Song } from "@/types"
 import { isPlayable } from "@/stores/playerStore"
 import { newLoad } from "@/mix/play"
+import { shuffled } from "@/lib/shuffled"
 import { useTagStore } from "@/stores/tagStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
@@ -44,15 +45,6 @@ interface FilterState {
   clearResults: () => void
   setIsQuickTagView: (v: boolean) => void
   setQuickTagEditorOpen: (v: boolean) => void
-}
-
-function shuffleArray<T>(arr: T[]): T[] {
-  const shuffled = [...arr]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-  }
-  return shuffled
 }
 
 function filterResultToSong(r: FilterResult): Song {
@@ -187,7 +179,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
 
   shuffleFilter: async () => {
     const query = get().query.trim()
-    if (query) await ask(query, shuffleArray)
+    if (query) await ask(query, shuffled)
   },
 
   jamFilter: async (sort = (songs) => songs) => {
@@ -197,7 +189,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
 
   shuffleAndJamFilter: async () => {
     const query = get().query.trim()
-    if (query) await jam(query, "Shuffled", shuffleArray)
+    if (query) await jam(query, "Shuffled", shuffled)
   },
 
   clearResults: () => {
