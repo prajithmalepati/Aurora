@@ -1,5 +1,7 @@
 //! Play history: `play_events` reads and writes.
 
+use std::collections::{BTreeSet, HashMap};
+
 use rusqlite::{Connection, OptionalExtension};
 
 const MIN_TRACK_SEC: f64 = 30.0;
@@ -204,9 +206,14 @@ pub fn list_history(
             rows.push(e?);
         }
     }
+    let ids: Vec<i64> = rows.iter().map(|r| r.1).collect::<BTreeSet<_>>().into_iter().collect();
+    let songs: HashMap<i64, serde_json::Value> = super::queries::get_songs_by_ids(conn, &ids)?
+        .into_iter()
+        .filter_map(|song| Some((song["id"].as_i64()?, song)))
+        .collect();
     let mut out = Vec::with_capacity(rows.len());
     for (id, song_id, started_at, listened_ms) in rows {
-        if let Some(song) = super::queries::get_song(conn, song_id)? {
+        if let Some(song) = songs.get(&song_id).cloned() {
             out.push(HistoryEntry { play_event_id: id, started_at, listened_ms, song });
         }
     }
@@ -339,5 +346,23 @@ mod tests {
         assert_eq!(p2.len(), 1);
         assert!(list_history(&conn, Some(t), 5).unwrap().is_empty());
         assert!(list_history(&db(), None, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_song_heard_twice_stands_there_twice_without_its_waveform() {
+        let conn = db();
+        conn.execute("UPDATE songs SET waveform_peaks = '[0.1,0.2]'", []).unwrap();
+        let t = now_unix() - 1000;
+        for (song, at) in [(1, t), (2, t + 10), (1, t + 20), (3, t + 20)] {
+            conn.execute(
+                "INSERT INTO play_events (song_id, started_at, listened_ms) VALUES (?1,?2,30000)",
+                rusqlite::params![song, at],
+            )
+            .unwrap();
+        }
+        let page = list_history(&conn, None, 50).unwrap();
+        let heard: Vec<_> = page.iter().map(|e| (e.song["id"].as_i64().unwrap(), e.started_at)).collect();
+        assert_eq!(heard, [(3, t + 20), (1, t + 20), (2, t + 10), (1, t)]);
+        assert!(page.iter().all(|e| e.song.get("waveform_peaks").is_none()));
     }
 }
