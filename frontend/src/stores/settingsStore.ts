@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
+import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
 import { store, stored } from "@/lib/storage"
 
 export type AudioEngine = "web" | "native"
@@ -26,8 +27,12 @@ interface SettingsState {
   lyricsOnlineLookup: boolean
   /** Under each line of the words, how it sounds in Latin letters. */
   showPronunciation: boolean
+  /** Under each line of the words, what it says in English. */
+  showTranslation: boolean
   /** an assistant on this computer may control the player */
   assistant: boolean
+  /** other programs on this computer may ask for a look at new songs */
+  tools: boolean
   lightShow: LightShow
   /** the ring of light a new song sends out */
   pulse: Pulse
@@ -35,9 +40,14 @@ interface SettingsState {
   floorCovers: boolean
   /** the covers of a list stand above it */
   coversAbove: boolean
+  /** the aurora stands behind the lists too, over the ground of the song page */
+  skyAround: boolean
   auroraBrightness: number
   dimWhenIdle: boolean
+  /** the shortcuts that have another key than usual */
+  shortcutKeys: ChangedKeys
 
+  setShortcutKeys: (keys: ChangedKeys) => void
   setCrossfadeEnabled: (enabled: boolean) => void
   setCrossfadeDuration: (seconds: number) => void
   setCrossfadeCurve: (curve: CrossfadeCurve) => void
@@ -48,11 +58,14 @@ interface SettingsState {
   setEqualizer: (equalizer: Equalizer) => void
   setLyricsOnlineLookup: (on: boolean) => void
   setShowPronunciation: (on: boolean) => void
+  setShowTranslation: (on: boolean) => void
   setAssistant: (on: boolean) => void
+  setTools: (on: boolean) => void
   setLightShow: (lightShow: LightShow) => void
   setPulse: (pulse: Pulse) => void
   setCoverBass: (on: boolean) => void
   setCoversAbove: (on: boolean) => void
+  setSkyAround: (on: boolean) => void
   setFloorCovers: (on: boolean) => void
   setAuroraBrightness: (percent: number) => void
   setDimWhenIdle: (on: boolean) => void
@@ -102,7 +115,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   equalizer: toEqualizer(load<unknown>("aurora-equalizer", { on: false, gains: FLAT })),
   lyricsOnlineLookup: load<boolean>("aurora-lyrics-online", false) === true,
   showPronunciation: load<boolean>("aurora-pronunciation", false) === true,
+  showTranslation: load<boolean>("aurora-translation", false) === true,
   assistant: load<boolean>("aurora-assistant", false) === true,
+  tools: load<boolean>("aurora-tools", false) === true,
 
   lightShow: (() => {
     const raw = load<string>("aurora-light-show", "full")
@@ -116,9 +131,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   coverBass: load<boolean>("aurora-cover-bass", true) !== false,
   floorCovers: load<boolean>("aurora-floor-covers", true) !== false,
   coversAbove: load<boolean>("aurora-covers-above", true) !== false,
+  skyAround: load<boolean>("aurora-sky-around", false) === true,
   auroraBrightness: clampBrightness(load("aurora-brightness", 100)),
   dimWhenIdle: load<boolean>("aurora-dim-idle", true) !== false,
 
+  shortcutKeys: toKeys(load<unknown>("aurora-shortcut-keys", {})),
+  setShortcutKeys: (keys) => {
+    const shortcutKeys = toKeys(keys)
+    set({ shortcutKeys })
+    store("aurora-shortcut-keys", JSON.stringify(shortcutKeys))
+  },
   setPulse: (pulse) => {
     set({ pulse })
     store("aurora-pulse", JSON.stringify(pulse))
@@ -130,6 +152,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCoversAbove: (coversAbove) => {
     set({ coversAbove })
     store("aurora-covers-above", JSON.stringify(coversAbove))
+  },
+  setSkyAround: (skyAround) => {
+    set({ skyAround })
+    store("aurora-sky-around", JSON.stringify(skyAround))
   },
   setFloorCovers: (floorCovers) => {
     set({ floorCovers })
@@ -197,6 +223,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     store("aurora-pronunciation", JSON.stringify(on))
   },
 
+  setShowTranslation: (on) => {
+    localStorage.setItem("aurora-translation", JSON.stringify(on))
+    set({ showTranslation: on })
+  },
+
   setLyricsOnlineLookup: (on) => {
     set({ lyricsOnlineLookup: on })
     store("aurora-lyrics-online", JSON.stringify(on))
@@ -206,6 +237,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     // stored first: the assistant's door opens with the state, and looks here whether it is wanted
     store("aurora-assistant", JSON.stringify(assistant))
     set({ assistant })
+  },
+
+  setTools: (tools) => {
+    localStorage.setItem("aurora-tools", JSON.stringify(tools))
+    set({ tools })
   },
 
   zoomLevel: snapZoom(load("aurora-zoom", 100)),

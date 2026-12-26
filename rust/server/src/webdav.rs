@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use aurora_core::db::servers::{self, Cover, FileSong, Unread};
+use aurora_core::db::servers::{self, Cover, FileSong, Gone, Unread};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::remote::{Art, FileTags, keep_art};
 use aurora_core::subsonic::Error;
@@ -38,10 +38,21 @@ pub async fn file(
     path: &str,
     range: Option<&str>,
 ) -> Result<reqwest::Response, Error> {
+    file_if(addons, client, path, range, None).await
+}
+
+/// Like [`file`]; the range is only given out while the file still has the ETag `if_range`.
+pub async fn file_if(
+    addons: &AddonState,
+    client: &Client,
+    path: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Result<reqwest::Response, Error> {
     let asked = async {
-        match client.get(path, range).await? {
+        match client.get_if(path, range, if_range).await? {
             Got::Answer(resp) => Ok(resp),
-            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range)
+            Got::Elsewhere(url) => fetch_public(addons, url.as_str(), range, if_range)
                 .await
                 .ok_or(Error::Unreachable("the address it sends the file on to cannot be used")),
         }
@@ -129,10 +140,11 @@ pub enum Step {
 pub async fn run(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     progress: impl FnMut(Step) + Send,
     cancel: impl Future<Output = ()> + Send,
 ) -> Result<Outcome, Failure> {
-    recorded(db, from.key.1, pass(db, from, progress), cancel).await
+    recorded(db, from.key.1, pass(db, from, gone, progress), cancel).await
 }
 
 fn stored<T>(result: anyhow::Result<T>) -> Result<T, Failure> {
@@ -155,9 +167,11 @@ impl Drop for StopOnDrop {
 async fn pass(
     db: &Mutex<Connection>,
     from: &Storage,
+    gone: Gone,
     mut progress: impl FnMut(Step) + Send,
 ) -> Result<Outcome, Failure> {
     let server_id = from.key.1;
+    let newest = stored(servers::newest(&*db.lock().await))?;
     let mut out = Outcome::default();
     let mut seen = HashSet::new();
     // by folder, the picture whose name says most that it is the cover
@@ -192,7 +206,11 @@ async fn pass(
         && stored(servers::get(&*db.lock().await, server_id))?.is_some_and(|s| s.song_count > 0);
     out.complete = walk.complete() && !emptied;
     if out.complete {
-        out.missing = stored(servers::mark_missing(&*db.lock().await, server_id, &seen))?;
+        let conn = db.lock().await;
+        let marked = stored(servers::mark_missing(&conn, server_id, &seen, gone))?;
+        // without the rows of files that only moved
+        out.counts.added = stored(servers::added_since(&conn, server_id, newest))?;
+        (out.missing, out.held_back) = (marked.missing, marked.held_back);
     }
     let found = seen.len();
     progress(Step::Listed { found });
@@ -258,7 +276,7 @@ async fn picture(from: &Storage, path: &str) -> Result<Option<Art>, Error> {
     Ok(tokio::task::spawn_blocking(move || keep_art(&bytes)).await.unwrap_or(None))
 }
 
-async fn wait_for_songs(key: &Key) {
+pub(crate) async fn wait_for_songs(key: &Key) {
     while Loading::busy(key) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }

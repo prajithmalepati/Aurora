@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useSongStore } from '@/stores/songStore'
 import { stage } from '@/night/appStage'
 import { installAssistant } from '@/lib/assistant'
+import { installToolDoor } from '@/lib/toolDoor'
 import { leaveBoot } from '@/lib/leaveBoot'
 
 /** Shows the app. Called by main.tsx once the server answers. */
@@ -21,6 +22,7 @@ export function start(): void {
   }
 
   installAssistant()
+  installToolDoor()
   followWatchedFolders()
 
   createRoot(document.getElementById('root')!).render(

@@ -2,6 +2,7 @@ mod audio;
 mod media;
 mod parent_death;
 mod supervisor;
+mod update;
 #[cfg(test)]
 mod sidecar_tests;
 
@@ -20,6 +21,8 @@ struct SidecarState {
     /// 0 until a server has passed its health check. The page waits for that.
     port: Mutex<u16>,
     token: Mutex<String>,
+    /// Where the server keeps the sign-ins and the proxy, once it has said so.
+    secrets: Mutex<Option<std::path::PathBuf>>,
     shutting_down: AtomicBool,
 }
 
@@ -45,7 +48,7 @@ impl SidecarState {
         self.shutting_down.store(true, Ordering::Release);
         let port = *lock(&self.port);
         if port != 0 {
-            close_door(port, &lock(&self.token));
+            close_doors(port, &lock(&self.token));
         }
         self.kill_child();
     }
@@ -150,16 +153,18 @@ fn first_place(room: &PhysicalRect<i32, u32>, scale: f64) -> Option<(LogicalPosi
     Some((at.to_logical(scale), LogicalSize::new(size.width - FRAME.width, size.height - FRAME.height)))
 }
 
-/// Switch the assistant's door off, so that its key's file does not outlive the
-/// app: the server is killed, not asked to end.
-fn close_door(port: u16, token: &str) {
+/// Switch the doors for an assistant and for tools off, so that their keys' files
+/// do not outlive the app: the server is killed, not asked to end.
+fn close_doors(port: u16, token: &str) {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(1))
         .no_proxy()
         .build();
     if let Ok(client) = client {
-        let url = format!("http://127.0.0.1:{port}/api/assistant/off");
-        let _ = client.post(url).header("X-Aurora-Token", token).send();
+        for door in ["assistant", "tools"] {
+            let url = format!("http://127.0.0.1:{port}/api/{door}/off");
+            let _ = client.post(url).header("X-Aurora-Token", token).send();
+        }
     }
 }
 
@@ -169,6 +174,13 @@ fn backend_log_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     let dir = app.path().app_log_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join("backend.log"))
+}
+
+/// Before the first server opens it: a log grown past 2 MB becomes `backend.old.log`.
+fn set_aside_a_large_log(path: &std::path::Path) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) {
+        let _ = std::fs::rename(path, path.with_file_name("backend.old.log"));
+    }
 }
 
 /// How the last backend ended, passed on to the next one: a scan that was cut
@@ -716,6 +728,7 @@ pub fn run() {
             audio::audio_watch_device,
             media::media_show,
             sidecar_endpoint,
+            update::look_for_update,
         ])
         .manage(SidecarState::default())
         .setup(|app| {
@@ -739,6 +752,9 @@ pub fn run() {
             let bin = resolve_backend_bin(app.handle());
             let token = gen_token();
             let log_path = backend_log_path(app.handle());
+            if let Some(path) = &log_path {
+                set_aside_a_large_log(path);
+            }
             *lock(&app.state::<SidecarState>().token) = token.clone();
 
             media::start(app.handle());
@@ -809,6 +825,21 @@ mod tests {
         assert_eq!(first_place(&room(1366, 720), 1.0), Some((at(35.0, 0.0), size(1280.0, 681.0))));
         // 1920x1080 at 150 %
         assert_eq!(first_place(&room(1920, 1008), 1.5), Some((at(0.0, 0.0), size(1264.0, 633.0))));
+    }
+
+    #[test]
+    fn a_large_log_is_set_aside_and_a_small_one_stays() {
+        let dir = std::env::temp_dir().join(format!("aurora-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (log, old) = (dir.join("backend.log"), dir.join("backend.old.log"));
+        std::fs::write(&log, "short").unwrap();
+        set_aside_a_large_log(&log);
+        assert!(log.exists() && !old.exists());
+        std::fs::write(&log, vec![b'x'; 3 * 1024 * 1024]).unwrap();
+        set_aside_a_large_log(&log);
+        assert!(!log.exists());
+        assert_eq!(std::fs::metadata(&old).unwrap().len(), 3 * 1024 * 1024);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

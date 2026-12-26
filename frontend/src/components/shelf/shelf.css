@@ -176,6 +176,24 @@
 .shelf-controls > :not(.view-search) {
   flex: none;
 }
+/* a line that says more than songs and length stands under the name */
+.shelf-head:has(.count-more) .shelf-title {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.shelf-head:has(.count-more) .shelf-title h1 {
+  font-size: clamp(26px, 4.4vh, 36px);
+}
+.shelf-head:has(.count-more) .shelf-title p {
+  max-width: none;
+  contain: none;
+  line-height: 1.3;
+}
+/* where room is short, how many are missing or kept says more than the length */
+.shelf-head:is([data-tight="3"], [data-tight="4"], [data-tight="5"]):has(.count-more) .count-length {
+  display: none;
+}
 
 /* the tools of the list: in the head, or on a line above a list that keeps its own */
 .head-tools {
@@ -206,7 +224,8 @@
   background: var(--fill);
   color: var(--text);
 }
-.tool[data-on] {
+.tool[data-on],
+.tool[aria-expanded="true"] {
   background: color-mix(in oklab, var(--night-lit) 12%, transparent);
   color: var(--night-lit);
 }
@@ -496,4 +515,8 @@ html:not([data-shelf]) .folder-tree {
   [data-shelf] .folder-tree {
     z-index: 32;
   }
+}
+/* the sky is all around: the copy of the scene, not a color, covers the rows under the headings */
+[data-sky-around][data-stage] :is(.song-head:first-child, .night-sidebar)::before {
+  display: none;
 }

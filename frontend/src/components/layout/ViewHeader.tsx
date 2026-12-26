@@ -26,6 +26,8 @@ interface ViewHeaderProps {
   playLabel?: string
   shuffleLabel?: string
   disabled?: boolean
+  /** Play or Shuffle was pressed and the songs are still on their way. */
+  busy?: boolean
   actions?: ReactNode
   /** What the page is about, for its menu. */
   menu?: () => Target
@@ -34,11 +36,17 @@ interface ViewHeaderProps {
   shelf?: ShelfOf | AlbumsOf
   /** The page's songs are not here yet: the ground it is going to have stays, and Play has its place. */
   pending?: boolean
+  /** While they are pending, the covers' room stands empty above the list, so that nothing below it moves when they come. */
+  roomy?: boolean
 }
 
+const SOME = [0]
+
 // one tree with and without the covers: the search field keeps its focus and its text when they go and come
-export function ViewHeader({ shelf, pending, title, count, above, lead, ...controls }: ViewHeaderProps) {
-  const shown = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+export function ViewHeader({ shelf, pending, roomy, title, count, above, lead, ...controls }: ViewHeaderProps) {
+  const covers = useShelfShown(shelf && ("songs" in shelf ? shelf.songs : shelf.albums))
+  const empty = useShelfShown(pending && roomy ? SOME : undefined) && !covers
+  const shown = covers || empty
   // a page that turns out to have no covers says so: what a page before it left on the ground goes
   const bare = !!shelf && !shown && !pending
   useEffect(() => {
@@ -62,7 +70,8 @@ export function ViewHeader({ shelf, pending, title, count, above, lead, ...contr
   }, [shown])
   return (
     <>
-      {shown && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
+      {empty && <div className="shelf-room" />}
+      {covers && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
       <header ref={head} className={shown ? "shelf-head" : "shelf-head flat-head"}>
         {above}
         <PlayButtons pending={pending} {...controls} />
@@ -81,11 +90,11 @@ export function ViewHeader({ shelf, pending, title, count, above, lead, ...contr
 
 type Parts = Omit<ViewHeaderProps, "title">
 
-function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, pending, search }: Parts) {
+function PlayButtons({ onPlay, onShuffle, playLabel = "Play", shuffleLabel = "Shuffle", disabled, busy, pending, search }: Parts) {
   // songs on their way, or a search that finds none: the title stays where it is
   if (!onPlay && !onShuffle && !pending && !search?.value) return null
   const button = (name: string, look: string, sign: ReactNode, press?: () => void) => (
-    <button onClick={press} disabled={disabled || !press} aria-label={name} title={name} className={`${look} btn-round`}>
+    <button onClick={press} disabled={disabled || busy || !press} aria-busy={busy || undefined} aria-label={name} title={name} className={`${look} btn-round`}>
       {sign}
     </button>
   )

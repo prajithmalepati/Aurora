@@ -654,6 +654,16 @@ describe("songs of the user's server", () => {
     expect(sent().every((url) => url === address(1))).toBe(true)
   })
 
+  it("may be opened from the copy kept here, and only then", async () => {
+    const t = await start()
+    const { useKept } = await import("@/stores/keptStore")
+    useKept.setState({ status: { lists: [], here: [1], bytes: 0, limit: null, left: 0, stopped: null } })
+    t.player().playSong(three()[0], three())
+    await t.run(DURATION - 2)
+    expect(engines()[0].source).toMatchObject({ url: address(1), songId: "1", local: true })
+    expect(engines()[1].source).toMatchObject({ url: address(2), songId: "2", local: false })
+  })
+
   it("stop after two in a row that fail, with one message naming the server", async () => {
     const t = await start([1, 2, 3])
     t.player().playSong(three()[0], three())

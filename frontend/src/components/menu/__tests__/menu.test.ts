@@ -102,6 +102,7 @@ describe("itemsFor", () => {
 
   it("offers collections their own entries", () => {
     expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0 })).toEqual([["Edit details"], ["Delete"]])
+    expect(labels({ kind: "playlist", music, id: 1, name: "p", count: 0, missing: 2 })).toEqual([["Edit details", "Save missing songs as a list"], ["Delete"]])
     expect(labels({ kind: "tag", music, name: "t" })).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist"], ["Delete"]])
     expect(labels({ kind: "folder", music, path: "/m" }).at(-1)).toEqual(["Show folder"])
     const sp = { id: 1, name: "s", query: "x" } as Extract<Target, { kind: "smart" }>["sp"]

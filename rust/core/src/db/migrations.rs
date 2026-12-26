@@ -337,6 +337,78 @@ const MIGRATIONS: &[Migration] = &[
             "CREATE INDEX IF NOT EXISTS idx_songs_user_edits ON songs(id) WHERE user_edits IS NOT NULL",
         ],
     },
+    // Version 11 (v2.3): what a recording is known by, songs a playlist waits for, songs kept on this computer, and how
+    // a server is looked at.
+    Migration {
+        version: 11,
+        stmts: &[
+            "ALTER TABLE songs ADD COLUMN isrc TEXT",
+            // MusicBrainz' id of the recording
+            "ALTER TABLE songs ADD COLUMN mbid TEXT",
+            "CREATE INDEX IF NOT EXISTS idx_songs_isrc ON songs(isrc) WHERE isrc IS NOT NULL",
+            "CREATE INDEX IF NOT EXISTS idx_songs_mbid ON songs(mbid) WHERE mbid IS NOT NULL",
+            // position counts in one row with playlist_songs.position; line is what the imported list said
+            "CREATE TABLE IF NOT EXISTS playlist_missing (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                playlist_id  INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                position     INTEGER NOT NULL,
+                title        TEXT    NOT NULL,
+                artist       TEXT    NOT NULL,
+                album        TEXT,
+                duration     INTEGER,
+                isrc         TEXT,
+                mbid         TEXT,
+                line         TEXT,
+                refused      TEXT,
+                start_time_ms INTEGER NOT NULL DEFAULT 0,
+                end_time_ms  INTEGER NOT NULL DEFAULT 0,
+                added_at     TEXT    NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_playlist_missing_playlist ON playlist_missing(playlist_id)",
+            // either a playlist or an album
+            "CREATE TABLE IF NOT EXISTS kept_lists (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                playlist_id  INTEGER UNIQUE REFERENCES playlists(id) ON DELETE CASCADE,
+                album        TEXT,
+                album_artist TEXT    NOT NULL DEFAULT '',
+                added_at     TEXT    NOT NULL,
+                UNIQUE(album, album_artist),
+                CHECK((playlist_id IS NULL) <> (album IS NULL))
+            )",
+            // the songs a kept album had when it was last looked at
+            "CREATE TABLE IF NOT EXISTS kept_songs (
+                list_id INTEGER NOT NULL REFERENCES kept_lists(id) ON DELETE CASCADE,
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                PRIMARY KEY (list_id, song_id)
+            ) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS idx_kept_songs_song ON kept_songs(song_id)",
+            // stamp and size are the remote file's when the copy was made
+            "CREATE TABLE IF NOT EXISTS kept_files (
+                song_id        INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+                name           TEXT    NOT NULL UNIQUE,
+                stamp          TEXT    NOT NULL,
+                size           INTEGER NOT NULL,
+                kept_at        TEXT    NOT NULL,
+                last_played_at TEXT
+            )",
+            // minutes between two looks while Aurora is open; NULL = as in Settings, 0 = only by hand
+            "ALTER TABLE servers ADD COLUMN look_every INTEGER",
+            // how many songs the last look found gone and did not mark, until the user has decided
+            "ALTER TABLE servers ADD COLUMN held_back INTEGER NOT NULL DEFAULT 0",
+            // where the same server answers when `base_url` cannot be reached
+            "ALTER TABLE servers ADD COLUMN second_url TEXT",
+            // 1 = the user said yes to this add-on at an address of the home network
+            "ALTER TABLE addons ADD COLUMN at_home INTEGER NOT NULL DEFAULT 0",
+            // in a folder's playlist: the file there that brought the song in, if the song's own file is elsewhere
+            "ALTER TABLE playlist_songs ADD COLUMN copy_path TEXT",
+            // what the file or the server says for the album, where that is not what is shown (db/edits.rs)
+            "ALTER TABLE songs ADD COLUMN album_tag TEXT",
+            // every scan and sync from now on writes both; an album a person typed stays
+            "UPDATE songs SET album_tag = album, album = aurora_album(album) \
+             WHERE (file_path IS NOT NULL OR source LIKE 'server:%') AND aurora_album(album) <> album \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album') END IS NULL",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -358,6 +430,9 @@ fn run_migrations_to(conn: &Connection, target: i64) -> Result<()> {
              (library version {current}, this Aurora reads up to {CURRENT_VERSION})"
         );
     }
+
+    // version 11 asks for the shown name of an album
+    crate::filter::sql::register_functions(conn)?;
 
     // A fresh database (or one created before versioning existed) has every
     // column from INIT_SQL already, so it runs every step and ignores
@@ -889,7 +964,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 10);
+        assert_eq!(CURRENT_VERSION, 11);
     }
 
     #[test]
@@ -1184,7 +1259,7 @@ mod tests {
 
             for start in 0..2 {
                 let conn = crate::db::open_and_migrate(&db_path).unwrap();
-                assert_eq!(user_version(&conn), 10);
+                assert_eq!(user_version(&conn), CURRENT_VERSION);
                 assert!(column_exists(&conn, "songs", "user_edits"));
                 assert!(index_exists(&conn, "idx_songs_user_edits"));
                 assert_eq!(dump(&conn, &old), dump(&old, &old), "from {from}");
@@ -1205,6 +1280,137 @@ mod tests {
             let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
             assert_eq!(copies, [bak]);
         }
+    }
+
+    /// A library of v2.2, with an edit of the user's and a song of a server's.
+    fn v10_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v9_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 10).unwrap();
+        conn.execute_batch("UPDATE songs SET user_edits = 'title' WHERE title = 'Far'").unwrap();
+        assert_eq!(user_version(&conn), 10);
+        db_path
+    }
+
+    const V11_TABLES: [&str; 4] = ["playlist_missing", "kept_lists", "kept_songs", "kept_files"];
+
+    #[test]
+    fn a_v10_library_is_backed_up_once_and_keeps_every_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let was = tmp.path().join("copy.db");
+        std::fs::copy(&db_path, &was).unwrap();
+        let old = Connection::open(&was).unwrap();
+        let bak = tmp.path().join("aurora.db.pre-v11.bak");
+
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+            for table in V11_TABLES {
+                assert!(table_exists(&conn, table), "{table}");
+                assert_eq!(count(&conn, table), 0, "{table}");
+            }
+            for (table, column) in [
+                ("songs", "isrc"), ("songs", "mbid"), ("servers", "look_every"), ("servers", "held_back"),
+                ("servers", "second_url"), ("addons", "at_home"), ("playlist_songs", "copy_path"),
+                ("songs", "album_tag"),
+            ] {
+                assert!(column_exists(&conn, table, column), "{table}.{column}");
+            }
+            assert_eq!(dump(&conn, &old), dump(&old, &old));
+            assert_eq!(count(&conn, "servers"), 1);
+        }
+
+        let backup = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&backup), 10);
+        assert_eq!(dump(&backup, &old), dump(&old, &old));
+        let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v11.bak"]);
+    }
+
+    #[test]
+    fn songs_of_a_v10_library_go_under_their_film_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let old = Connection::open(&db_path).unwrap();
+        old.execute_batch(
+            r#"DELETE FROM songs;
+             INSERT INTO songs (id, title, artist, album, file_path, source, external_id, user_edits, created_at, updated_at) VALUES
+               (1, 'a', 'A', 'a (From "Harbor Lights") - Single', '/m/a.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (2, 'b', 'A', 'b [Music from “Harbor Lights”]', NULL, 'server:1', 's2', '{"title":"B"}', 'x', 'x'),
+               (3, 'c', 'A', 'c (From "My Name")', '/m/c.mp3', 'local_scan', NULL, '{"album":"c (From \"Harbor Lights\")"}', 'x', 'x'),
+               (4, 'd', 'A', 'd (From Harbor Lights)', '/m/d.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (5, 'e', 'A', NULL, '/m/e.mp3', 'local_scan', NULL, NULL, 'x', 'x'),
+               (6, 'f', 'A', 'f (From "Harbor Lights")', NULL, 'addon:x', 's6', NULL, 'x', 'x');"#,
+        )
+        .unwrap();
+        drop(old);
+
+        for start in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            let rows: Vec<(Option<String>, Option<String>, String)> = conn
+                .prepare("SELECT album, album_tag, updated_at FROM songs WHERE id < 7 ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let row = |album: &str, tag: Option<&str>| (Some(album.to_string()), tag.map(str::to_string), "x".to_string());
+            assert_eq!(
+                rows,
+                [
+                    row("Harbor Lights", Some(r#"a (From "Harbor Lights") - Single"#)),
+                    row("Harbor Lights", Some("b [Music from “Harbor Lights”]")),
+                    row(r#"c (From "My Name")"#, None),
+                    row("d (From Harbor Lights)", None),
+                    (None, None, "x".to_string()),
+                    row(r#"f (From "Harbor Lights")"#, None),
+                ]
+            );
+            // the next start does not look again
+            if start == 0 {
+                let by_hand = r#"INSERT INTO songs (id, title, artist, album, file_path, source, created_at, updated_at)
+                    VALUES (7, 'g', 'A', 'g (From "Harbor Lights")', '/m/g.mp3', 'local_scan', 'x', 'x')"#;
+                conn.execute_batch(by_hand).unwrap();
+            } else {
+                let album: String = conn.query_row("SELECT album FROM songs WHERE id = 7", [], |r| r.get(0)).unwrap();
+                assert_eq!(album, r#"g (From "Harbor Lights")"#);
+            }
+        }
+    }
+
+    #[test]
+    fn no_step_from_10_without_its_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let long = unbackupable(tmp.path(), v10_file(tmp.path()));
+        assert!(crate::db::open_and_migrate(&long).is_err());
+        let conn = Connection::open(&long).unwrap();
+        assert_eq!(user_version(&conn), 10);
+        assert!(!table_exists(&conn, "kept_files"));
+    }
+
+    #[test]
+    fn a_list_is_kept_once_and_goes_with_its_playlist() {
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('p', 'x', 'x');
+             INSERT INTO kept_lists (playlist_id, added_at) VALUES (1, 'x');
+             INSERT INTO kept_lists (album, added_at) VALUES ('a', 'x');
+             INSERT INTO kept_lists (album, album_artist, added_at) VALUES ('a', 'b', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at) VALUES (1, 0, 't', 'a', 'x');",
+        )
+        .unwrap();
+        for twice in [
+            "INSERT INTO kept_lists (playlist_id, added_at) VALUES (1, 'x')",
+            "INSERT INTO kept_lists (album, added_at) VALUES ('a', 'x')",
+            "INSERT INTO kept_lists (added_at) VALUES ('x')",
+            "INSERT INTO kept_lists (playlist_id, album, added_at) VALUES (1, 'c', 'x')",
+        ] {
+            assert!(conn.execute_batch(twice).is_err(), "{twice}");
+        }
+        conn.execute_batch("DELETE FROM playlists").unwrap();
+        assert_eq!(count(&conn, "kept_lists"), 2);
+        assert_eq!(count(&conn, "playlist_missing"), 0);
     }
 
     #[test]

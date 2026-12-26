@@ -9,7 +9,7 @@
     "core:default",
     "core:webview:allow-set-webview-zoom",
     "dialog:allow-open",
-    "updater:default",
+    "updater:allow-download-and-install",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

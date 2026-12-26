@@ -96,6 +96,14 @@ jobs:
         run: npm run build
         working-directory: frontend
 
+      # Two settings in vite.config.ts see to it, and nothing else would tell if they stopped working
+      - name: No WebAssembly and no font inside the stylesheet in the window
+        run: |
+          test -f dist/index.html
+          test -z "$(find dist -name '*.wasm' -print)"
+          test -z "$(grep -rlE 'url\(["'"'"']?data:(font|application/font)' dist --include='*.css')"
+        working-directory: frontend
+
   rust:
     name: Rust tests + clippy
     runs-on: ubuntu-24.04

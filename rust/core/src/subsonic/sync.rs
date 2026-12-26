@@ -4,7 +4,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::client::Page;
-use super::{Client, Error, RemoteSong};
+use super::{Error, RemoteSong};
+use crate::music::Music;
 
 const SONG_PAGE: usize = 500;
 const ALBUM_PAGE: usize = 500;
@@ -38,7 +39,7 @@ impl Default for Bounds {
 
 /// Pages through a server's songs, giving each one once.
 pub struct Pager<'a> {
-    client: &'a Client,
+    client: &'a Music,
     state: State,
     seen: HashSet<String>,
     seen_albums: HashSet<String>,
@@ -52,7 +53,7 @@ fn albums() -> State {
 }
 
 impl<'a> Pager<'a> {
-    pub fn new(client: &'a Client) -> Self {
+    pub fn new(client: &'a Music) -> Self {
         Self {
             client,
             state: State::Search { offset: 0 },
@@ -64,7 +65,7 @@ impl<'a> Pager<'a> {
         }
     }
 
-    pub fn with_bounds(client: &'a Client, bounds: Bounds) -> Self {
+    pub fn with_bounds(client: &'a Music, bounds: Bounds) -> Self {
         Self { bounds, ..Self::new(client) }
     }
 

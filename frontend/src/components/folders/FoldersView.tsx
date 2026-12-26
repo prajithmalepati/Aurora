@@ -2,7 +2,7 @@ import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { folderTops, folderTrail } from "@/lib/folderTops"
 import { useSorted, type Order } from "@/lib/useSorted"
-import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
+import type { FolderNode, Song, FolderTreeResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
@@ -11,15 +11,17 @@ import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { useMenu } from "@/components/menu/store"
-import { ALL_SONGS, folderTarget } from "@/components/menu/targets"
+import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Nothing } from "@/components/ui/Nothing"
 import { useImportStore } from "@/stores/importStore"
+import { readFolder, type FolderList } from "./folderSongs"
 import { ChevronRight, ChevronDown, FolderOpen } from "lucide-react"
 
 /** The order the server gives a folder's songs in. */
 const BY_TITLE: Order = { field: "title", order: "asc" }
+const NONE: Song[] = []
 
 export function FoldersView() {
   const playSong = usePlayerStore((state) => state.playSong)
@@ -33,16 +35,19 @@ export function FoldersView() {
   const [currentPath, setCurrentPath] = useState<string | null>(null)
 
   // Song listing state
-  const [given, setSongs] = useState<Song[]>([])
-  const { songs, sorting } = useSorted(given, "folders", BY_TITLE)
-  const [songsLoading, setSongsLoading] = useState(false)
-  const [songsError, setSongsError] = useState<string | null>(null)
+  const [list, setList] = useState<FolderList | null>(null)
   const [recursive, setRecursive] = useState(true)
   const [songsAttempt, setSongsAttempt] = useState(0)
-  /** what has been asked for and has come, or not: the folder, with or without what is below it */
-  const [answered, setAnswered] = useState<string | null>(null)
-  const asked = currentPath === null ? null : `${recursive}:${currentPath}`
-  const pending = songsLoading || answered !== asked
+  const key = `${songsAttempt}\n${recursive}\n${currentPath}`
+  // until the folder asked for has answered, what was shown stays
+  const pending = !!currentPath && list?.key !== key
+  const songsError = currentPath && list?.key === key ? list.error : null
+  const partial = !!currentPath && !!list && !list.whole
+  const { songs: sorted, sort, sorting } = useSorted(currentPath && list ? list.songs : NONE, "folders", BY_TITLE)
+  // the first songs by title are not the first in another order
+  const asCame = sorting.sortField === BY_TITLE.field && sorting.sortOrder === BY_TITLE.order
+  const songs = partial && !asCame ? NONE : sorted
+  const total = currentPath && list ? list.total : 0
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -74,37 +79,12 @@ export function FoldersView() {
   }, [attempt])
 
   // Fetch songs when currentPath changes
+  const drop = useRef(() => {})
   useEffect(() => {
-    if (!currentPath) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale songs when the path is cleared
-      setSongs([])
-      return
-    }
-    setSongsLoading(true)
-    setSongsError(null)
-    let stale = false
-    const params = new URLSearchParams({ path: currentPath, limit: ALL_SONGS })
-    if (recursive) params.set("recursive", "true")
-    api
-      .get<FolderSongsResponse>(`/folders/songs?${params.toString()}`)
-      .then((res) => {
-        if (stale) return
-        setSongs(res.data)
-        setSongsLoading(false)
-        setAnswered(`${recursive}:${currentPath}`)
-      })
-      .catch((err) => {
-        if (stale) return
-        // the songs of the folder before are not this one's
-        setSongs([])
-        setSongsError(err.message)
-        setSongsLoading(false)
-        setAnswered(`${recursive}:${currentPath}`)
-      })
-    return () => {
-      stale = true
-    }
-  }, [currentPath, recursive, songsAttempt])
+    if (!currentPath) return
+    drop.current = readFolder(key, currentPath, recursive, setList)
+    return () => drop.current()
+  }, [currentPath, recursive, key])
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -125,21 +105,45 @@ export function FoldersView() {
 
   // after the menu changed songs, read again what is shown, where it stands
   const revision = useMenu((s) => s.revision)
-  const shown = useRef({ currentPath, recursive })
+  const shown = useRef({ currentPath, recursive, key })
   useEffect(() => {
-    shown.current = { currentPath, recursive }
-  }, [currentPath, recursive])
+    shown.current = { currentPath, recursive, key }
+  }, [currentPath, recursive, key])
   useEffect(() => {
     if (!revision) return
     readTree().then(setTree, () => {})
-    const { currentPath: path, recursive } = shown.current
+    const { currentPath: path, recursive, key } = shown.current
     if (!path) return
-    const params = new URLSearchParams({ path, limit: ALL_SONGS })
-    if (recursive) params.set("recursive", "true")
-    api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
-      if (shown.current.currentPath === path && shown.current.recursive === recursive) setSongs(res.data)
-    }, () => {})
+    drop.current()
+    // all at once, so that the list does not shrink under the reader; one that was whole stays when this fails
+    drop.current = readFolder(
+      key,
+      path,
+      recursive,
+      (next) => setList((was) => (next.error && was?.whole && was.key === next.key ? was : next)),
+      { first: false },
+    )
   }, [revision])
+
+  // Play, Shuffle and a row act on every song of the folder: while only the first are here, they wait for the rest
+  const [waiting, setWaiting] = useState(false)
+  const presses = useRef(0)
+  const withAll = useCallback(
+    (act: (songs: Song[]) => void) => {
+      const press = ++presses.current
+      setWaiting(false)
+      if (!list || list.whole) return act(sorted)
+      const queue = usePlayerStore.getState().queueSeq
+      setWaiting(true)
+      void list.all.then((all) => {
+        if (press !== presses.current) return
+        setWaiting(false)
+        // unless something else was started meanwhile
+        if (all && usePlayerStore.getState().queueSeq === queue) act(sort(all))
+      })
+    },
+    [list, sorted, sort],
+  )
 
   const play = useCallback(
     (song: Song, list: Song[]) =>
@@ -147,18 +151,22 @@ export function FoldersView() {
     [playSong, currentPath],
   )
 
-  const handlePlaySong = useCallback((song: Song) => play(song, songs), [play, songs])
+  const handlePlaySong = useCallback(
+    (song: Song) => withAll((all) => play(all.find((s) => s.id === song.id) ?? song, all)),
+    [withAll, play],
+  )
 
   const handlePlayAll = useCallback(() => {
-    if (pending || songs.length === 0) return
-    play(songs[0], songs)
-  }, [pending, songs, play])
+    if (!pending) withAll((all) => void (all.length && play(all[0], all)))
+  }, [pending, withAll, play])
 
   const handleShuffleAll = useCallback(() => {
-    if (pending || songs.length === 0) return
-    const mixed = shuffled(songs)
-    play(mixed[0], mixed)
-  }, [pending, songs, play])
+    if (pending) return
+    withAll((all) => {
+      const mixed = shuffled(all)
+      if (mixed.length) play(mixed[0], mixed)
+    })
+  }, [pending, withAll, play])
 
   // "Show in list" may ask for a song that is in a folder below
   useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setRecursive(true))), [])
@@ -258,12 +266,13 @@ export function FoldersView() {
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !pending ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
+        count={currentPath && !pending && !songsError ? `${total} ${total === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
-        pending={treeLoading || pending}
+        pending={treeLoading || pending || (partial && !asCame)}
         // the buttons stay while another folder's songs are on their way, and wait for them
-        onPlay={songs.length ? handlePlayAll : undefined}
-        onShuffle={songs.length ? handleShuffleAll : undefined}
+        onPlay={total ? handlePlayAll : undefined}
+        onShuffle={total ? handleShuffleAll : undefined}
+        busy={waiting}
         playLabel="Play Folder"
         menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />
@@ -309,7 +318,8 @@ export function FoldersView() {
             <SongTable
               columnContext="folder"
               songs={songs}
-              loading={songsLoading}
+              loading={pending || partial}
+              partial={partial}
               error={songsError}
               onPlay={handlePlaySong}
               {...sorting}

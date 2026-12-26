@@ -21,11 +21,13 @@ use tokio::time::Instant;
 
 pub use listing::Entry;
 
-use crate::subsonic::client::transport;
+use crate::proxy;
+use crate::subsonic::wire::transport;
 use crate::subsonic::{Address, Error};
 
 const MAX_REDIRECTS: usize = 3;
 const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>"#;
+const NO_CLIENT: Error = Error::Unreachable("the connection could not be set up");
 const BUSY: Error = Error::Unreachable("it says it is too busy");
 const AWAY: Error = Error::Unreachable("it says it is not available right now");
 
@@ -107,8 +109,8 @@ pub struct Client {
     base: Address,
     username: String,
     password: String,
-    api: reqwest::Client,
-    audio: reqwest::Client,
+    api: proxy::Client,
+    audio: proxy::Client,
     limits: Limits,
     pace: Pace,
 }
@@ -165,7 +167,7 @@ impl Client {
     pub fn with_limits(base_url: &str, username: &str, password: &str, limits: Limits) -> Result<Self, Error> {
         let base = Address::parse(base_url)?;
         // Redirects are followed by hand: each one decides whether the login goes along.
-        let builder = || {
+        let builder = move || {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .referer(false)
@@ -173,13 +175,12 @@ impl Client {
                 .connect_timeout(limits.connect)
                 .user_agent(concat!("Aurora/", env!("CARGO_PKG_VERSION")))
         };
-        let failed = |_| Error::Unreachable("the connection could not be set up");
         Ok(Self {
             base,
             username: username.to_string(),
             password: password.to_string(),
-            api: builder().timeout(limits.timeout).build().map_err(failed)?,
-            audio: builder().read_timeout(limits.idle).build().map_err(failed)?,
+            api: proxy::Client::new(move || builder().timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
+            audio: proxy::Client::new(move || builder().read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
             limits,
             pace: Pace { slots: Semaphore::new(limits.at_once), next: Mutex::new(Instant::now()) },
         })
@@ -235,9 +236,9 @@ impl Client {
 
     async fn propfind(&self, mut url: Url) -> Result<reqwest::Response, Error> {
         let method = Method::from_bytes(b"PROPFIND").map_err(|_| Error::NotWebdav("it cannot be asked"))?;
+        let api = self.api.now().map_err(|_| NO_CLIENT)?;
         for _ in 0..=MAX_REDIRECTS {
-            let resp = self
-                .api
+            let resp = api
                 .request(method.clone(), url.clone())
                 .basic_auth(&self.username, Some(&self.password))
                 .header("Depth", "1")
@@ -257,16 +258,25 @@ impl Client {
 
     /// A file, or its `range`, following redirects on the typed host.
     pub async fn get(&self, path: &str, range: Option<&str>) -> Result<Got, Error> {
+        self.get_if(path, range, None).await
+    }
+
+    /// Like [`Client::get`]; the range is only given out while the file still has the ETag `if_range`.
+    pub async fn get_if(&self, path: &str, range: Option<&str>, if_range: Option<&str>) -> Result<Got, Error> {
         let base = Url::parse(self.base_url()).map_err(|_| Error::BadAddress("That is not a web address"))?;
         let mut url = self.url_of(path, false)?;
         let mut left = false;
+        let audio = self.audio.now().map_err(|_| NO_CLIENT)?;
         for _ in 0..=MAX_REDIRECTS {
-            let mut req = self.audio.get(url.clone());
+            let mut req = audio.get(url.clone());
             if !left {
                 req = req.basic_auth(&self.username, Some(&self.password));
             }
             if let Some(r) = range {
                 req = req.header(header::RANGE, r);
+            }
+            if let Some(etag) = if_range {
+                req = req.header(header::IF_RANGE, etag);
             }
             let resp = req.send().await.map_err(|e| transport(&e))?;
             if !resp.status().is_redirection() {

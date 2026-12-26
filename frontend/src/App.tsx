@@ -10,11 +10,13 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
+import { followKept } from "@/stores/keptStore"
 import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
 import { AppMenu } from "@/components/menu/AppMenu"
+import { SongDragChip } from "@/components/songs/SongDragChip"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
@@ -80,7 +82,6 @@ function App() {
   const addons = useAddonStore((state) => state.addons)
   const fetchAddons = useAddonStore((state) => state.fetchAddons)
   const servers = useServerStore((state) => state.servers)
-  const readServers = useServerStore((state) => state.readStale)
   const fetchSmartPlaylists = useSmartPlaylistStore((state) => state.fetchSmartPlaylists)
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
@@ -97,9 +98,18 @@ function App() {
     fetchPlaylists()
     fetchTags()
     fetchAddons()
-    void readServers()
     fetchSmartPlaylists()
-  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
+  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
+
+  // The user's servers, at the start and then each at its own pace
+  useEffect(() => {
+    const { readStale, lookAtDue } = useServerStore.getState()
+    void readStale()
+    const id = window.setInterval(() => void lookAtDue(), 60_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(followKept, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
@@ -325,6 +335,7 @@ function App() {
       <ToastClickDismiss />
       <ScanDialog />
       <AppMenu />
+      <SongDragChip />
       <KeyboardShortcutsOverlay
         open={isOverlayOpen}
         onOpenChange={(open) => {

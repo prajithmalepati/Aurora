@@ -11,18 +11,19 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use super::{LASTFM, LISTENBRAINZ, Outcome, Reply, Runtime, lastfm, listenbrainz, secrets, unix_now};
+use super::{Account, LASTFM, LISTENBRAINZ, Outcome, Reply, Runtime, lastfm, listenbrainz, queue_name, secrets, unix_now};
 use crate::db::scrobble as q;
 use crate::db::scrobble::{Listen, Snapshot};
 
 const IDLE_WAIT_S: i64 = 60;
 
 /// Send one batch to a provider. No database or secrets writes.
-pub fn send_batch(rt: &Runtime, provider: &str, credential: &str, batch: &[Listen]) -> Reply {
-    match provider {
-        LISTENBRAINZ => Reply::Whole(listenbrainz::submit(&rt.config.listenbrainz_url, credential, batch)),
+pub fn send_batch(rt: &Runtime, account: &Account, batch: &[Listen]) -> Reply {
+    let Account { url, credential, .. } = account;
+    match account.provider {
+        LISTENBRAINZ => Reply::Whole(listenbrainz::submit(url, credential, batch)),
         LASTFM => match (&rt.config.lastfm_key, &rt.config.lastfm_secret) {
-            (Some(k), Some(s)) => lastfm::scrobble(&rt.config.lastfm_url, k, s, credential, batch),
+            (Some(k), Some(s)) => lastfm::scrobble(url, k, s, credential, batch),
             _ => Reply::Whole(Outcome::Permanent("Last.fm is not available in this build".into())),
         },
         _ => Reply::Whole(Outcome::Permanent("unknown provider".into())),
@@ -33,10 +34,13 @@ fn batch_limit(provider: &str) -> usize {
     if provider == LASTFM { lastfm::MAX_BATCH } else { 100 }
 }
 
-/// Mark the provider valid/invalid, but only while `credential` is still the stored one.
-fn set_valid(rt: &Runtime, provider: &str, credential: &str, valid: bool, success_at: Option<i64>) {
+/// Mark the account valid/invalid, but only while it is still the stored one.
+fn set_valid(rt: &Runtime, account: &Account, valid: bool, success_at: Option<i64>) {
+    let same = |c: &secrets::Connection| {
+        c.credential == account.credential && queue_name(account.provider, c.base_url.as_deref()) == account.queue
+    };
     let _ = secrets::update(&rt.secrets_path, |s| {
-        if let Some(c) = s.connections.get_mut(provider).filter(|c| c.credential == credential) {
+        if let Some(c) = s.connections.get_mut(account.provider).filter(|c| same(c)) {
             c.valid = valid;
             if success_at.is_some() {
                 c.last_success_at = success_at;
@@ -50,8 +54,8 @@ fn set_valid(rt: &Runtime, provider: &str, credential: &str, valid: bool, succes
 pub struct PassState {
     /// Acknowledged by a provider but not yet recorded in the DB: never POSTed again.
     acked: HashSet<i64>,
-    /// Providers paused after a bookkeeping error, until this Unix time.
-    hold_until: HashMap<&'static str, i64>,
+    /// Queues paused after a bookkeeping error, until this Unix time.
+    hold_until: HashMap<String, i64>,
     /// Set by the handle on drop; checked between batches.
     pub stop: Arc<AtomicBool>,
 }
@@ -83,19 +87,18 @@ fn record_one(conn: &Connection, l: &Listen, o: &Outcome, now: i64) -> rusqlite:
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Apply a reply to the rows, one transaction per batch. Ok(true) = the pass may
 /// continue with this provider. Err = bookkeeping failed; the caller must pause the provider.
 fn apply_reply(
     conn: &Connection,
     rt: &Runtime,
     st: &mut PassState,
-    provider: &'static str,
-    cred: &str,
+    account: &Account,
     batch: &[Listen],
     reply: &Reply,
     now: i64,
 ) -> rusqlite::Result<bool> {
+    let provider = account.provider;
     let outs: Vec<Outcome> = match reply {
         Reply::Items(v) => v.clone(),
         Reply::Whole(o) => vec![o.clone(); batch.len()],
@@ -110,7 +113,7 @@ fn apply_reply(
     match (&first, reply) {
         (Outcome::Unauthorized, _) => {
             eprintln!("scrobble: {provider} rejected the credential; marked invalid");
-            set_valid(rt, provider, cred, false, None);
+            set_valid(rt, account, false, None);
             Ok(false)
         }
         (Outcome::Permanent(_), Reply::Whole(_)) if batch.len() > 1 => {
@@ -120,8 +123,8 @@ fn apply_reply(
                     return Ok(false);
                 }
                 let one = std::slice::from_ref(l);
-                let r = send_batch(rt, provider, cred, one);
-                if !apply_reply(conn, rt, st, provider, cred, one, &r, now)? {
+                let r = send_batch(rt, account, one);
+                if !apply_reply(conn, rt, st, account, one, &r, now)? {
                     return Ok(false);
                 }
             }
@@ -140,7 +143,7 @@ fn apply_reply(
                 }
             }
             if outs.contains(&Outcome::Ok) {
-                set_valid(rt, provider, cred, true, Some(now));
+                set_valid(rt, account, true, Some(now));
             }
             for o in &outs {
                 if let Outcome::Permanent(e) = o {
@@ -152,18 +155,13 @@ fn apply_reply(
     }
 }
 
-fn credential(rt: &Runtime, provider: &str) -> Option<String> {
-    let s = secrets::load(&rt.secrets_path);
-    s.connections.get(provider).filter(|c| c.valid).map(|c| c.credential.clone())
-}
-
 const FAILED_KEEP_S: i64 = 30 * 86_400;
 
 /// One sweep over the providers. Returns the earliest time more work is due.
 pub fn run_pass(conn: &Connection, rt: &Runtime, now: i64, st: &mut PassState) -> Option<i64> {
     let _ = q::prune_failed(conn, now - FAILED_KEEP_S);
-    for provider in rt.active_providers() {
-        if st.hold_until.get(provider).is_some_and(|t| *t > now) {
+    for Account { provider, queue, .. } in rt.accounts() {
+        if st.hold_until.get(&queue).is_some_and(|t| *t > now) {
             continue;
         }
         // first record anything the provider already acknowledged
@@ -173,21 +171,22 @@ pub fn run_pass(conn: &Connection, rt: &Runtime, now: i64, st: &mut PassState) -
                 Ok(()) => st.acked.clear(),
                 Err(e) => {
                     eprintln!("scrobble: cannot record sent listens: {e}");
-                    st.hold_until.insert(provider, now + HOLD_S);
+                    st.hold_until.insert(queue, now + HOLD_S);
                     continue;
                 }
             }
         }
         while !st.stop.load(Ordering::SeqCst) {
-            // before the plays: when another account signs in between the two, its sign-in never meets the old plays
-            let Some(cred) = credential(rt, provider) else { break };
-            let Ok(mut batch) = q::due_batch(conn, provider, now, batch_limit(provider)) else { break };
+            // read again for each batch, and before the plays: when another account signs in between the two, its sign-in
+            // never meets the old plays
+            let Some(account) = rt.account(&queue) else { break };
+            let Ok(mut batch) = q::due_batch(conn, &queue, now, batch_limit(provider)) else { break };
             batch.retain(|l| !st.acked.contains(&l.queue_id));
             if batch.is_empty() {
                 break;
             }
-            let reply = send_batch(rt, provider, &cred, &batch);
-            match apply_reply(conn, rt, st, provider, &cred, &batch, &reply, now) {
+            let reply = send_batch(rt, &account, &batch);
+            match apply_reply(conn, rt, st, &account, &batch, &reply, now) {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(e) => {
@@ -196,17 +195,17 @@ pub fn run_pass(conn: &Connection, rt: &Runtime, now: i64, st: &mut PassState) -
                         Reply::Whole(Outcome::RateLimited(s)) => (*s as i64).max(HOLD_S),
                         _ => HOLD_S,
                     };
-                    st.hold_until.insert(provider, now + wait);
+                    st.hold_until.insert(queue.clone(), now + wait);
                     break;
                 }
             }
         }
     }
-    rt.active_providers()
+    rt.accounts()
         .into_iter()
-        .filter_map(|p| {
-            let due = q::next_due(conn, p).ok().flatten();
-            let hold = st.hold_until.get(p).copied().filter(|t| *t > now);
+        .filter_map(|a| {
+            let due = q::next_due(conn, &a.queue).ok().flatten();
+            let hold = st.hold_until.get(&a.queue).copied().filter(|t| *t > now);
             match (due, hold) {
                 (Some(d), Some(h)) => Some(d.max(h)),
                 (Some(d), None) => Some(d),
@@ -263,18 +262,17 @@ pub fn start_sender(rt: Arc<Runtime>, db_path: &Path) -> SenderHandle {
 
 /// Fire-and-forget now-playing to every active provider; never queued, never retried.
 pub fn now_playing(rt: &Arc<Runtime>, snap: Snapshot) {
-    let providers = rt.active_providers();
-    if providers.is_empty() || !snap.is_scrobblable() {
+    let accounts = rt.accounts();
+    if accounts.is_empty() || !snap.is_scrobblable() {
         return;
     }
     let rt = rt.clone();
     std::thread::spawn(move || {
-        for p in providers {
-            let Some(cred) = credential(&rt, p) else { continue };
-            let _ = match p {
-                LISTENBRAINZ => listenbrainz::now_playing(&rt.config.listenbrainz_url, &cred, &snap),
+        for Account { provider, url, credential, .. } in accounts {
+            let _ = match provider {
+                LISTENBRAINZ => listenbrainz::now_playing(&url, &credential, &snap),
                 _ => match (&rt.config.lastfm_key, &rt.config.lastfm_secret) {
-                    (Some(k), Some(s)) => lastfm::update_now_playing(&rt.config.lastfm_url, k, s, &cred, &snap),
+                    (Some(k), Some(s)) => lastfm::update_now_playing(&url, k, s, &credential, &snap),
                     _ => continue,
                 },
             };

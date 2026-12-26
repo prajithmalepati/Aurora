@@ -36,7 +36,7 @@ pub struct SongLookup {
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
     Ok(conn
         .query_row(
-            "SELECT title, artist, album, duration, file_path, source, external_id FROM songs WHERE id = ?1",
+            "SELECT title, artist, COALESCE(album_tag, album), duration, file_path, source, external_id FROM songs WHERE id = ?1",
             params![song_id],
             |r| {
                 Ok(SongLookup {
@@ -96,6 +96,14 @@ pub fn forget_looked_up(conn: &Connection, song_id: i64) -> rusqlite::Result<()>
         "UPDATE lyrics_cache SET synced = NULL WHERE song_id = ?1 AND synced = ?2",
         params![song_id, NONE_TIMED],
     )?;
+    Ok(())
+}
+
+/// Lyrics are looked up elsewhere now: what was not found is asked for again.
+/// Words that were found stay.
+pub fn forget_misses(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lyrics_cache WHERE source = ?1", [SOURCE_NONE])?;
+    conn.execute("UPDATE lyrics_cache SET synced = NULL WHERE synced = ?1", [NONE_TIMED])?;
     Ok(())
 }
 

@@ -13,8 +13,11 @@ use image::ImageFormat;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use aurora_core::csv_list;
 use aurora_core::db::queries::{ImportSong, PlaylistError};
+use aurora_core::db::waiting;
 use aurora_core::m3u::{self, Error};
+use aurora_core::recording;
 use crate::AppState;
 use super::envelope;
 
@@ -36,7 +39,13 @@ pub async fn list_playlists(
         backfill_dominant_color_from_json(&conn, pl);
     }
     let total = playlists.len() as i64;
-    envelope::ok_meta(Value::Array(playlists), "ok", serde_json::json!({ "total": total })).into_response()
+    let mut meta = serde_json::json!({ "total": total });
+    // told once: the window says it, and reads an open playlist again
+    let placed = waiting::take_placed(&conn);
+    if placed > 0 {
+        meta["placed"] = placed.into();
+    }
+    envelope::ok_meta(Value::Array(playlists), "ok", meta).into_response()
 }
 
 fn list_failed(e: anyhow::Error) -> Response {
@@ -299,6 +308,28 @@ pub async fn add_song_to_playlist(
     }
 }
 
+#[derive(Deserialize)]
+pub struct AddSongs {
+    pub song_ids: Vec<i64>,
+}
+
+/// POST /api/playlists/{id}/songs/batch — add many songs in one go; answers with what became of them.
+pub async fn add_songs_to_playlist(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(body): Json<AddSongs>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::queries::add_songs_to_playlist(&conn, playlist_id, &body.song_ids) {
+        Ok(done) => envelope::ok(serde_json::json!(done), "ok").into_response(),
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
+        }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
 /// DELETE /api/playlists/{id}/songs/{song_id} — remove a song from a playlist.
 pub async fn remove_song_from_playlist(
     State(state): State<Arc<AppState>>,
@@ -326,6 +357,9 @@ pub async fn remove_song_from_playlist(
 #[derive(Deserialize)]
 pub struct ReorderSongs {
     pub song_ids: Vec<i64>,
+    /// Pairs of a waiting row and its place in the whole list, songs and waiting rows together.
+    #[serde(default)]
+    pub waiting: Vec<(i64, i64)>,
 }
 
 /// PUT /api/playlists/{id}/songs/reorder — reorder songs.
@@ -335,7 +369,7 @@ pub async fn reorder_playlist_songs(
     Json(body): Json<ReorderSongs>,
 ) -> Response {
     let conn = state.conn.lock().await;
-    match aurora_core::db::queries::reorder_playlist_songs(&conn, playlist_id, &body.song_ids) {
+    match aurora_core::db::queries::reorder_playlist_songs(&conn, playlist_id, &body.song_ids, &body.waiting) {
         Ok(_) => {
             match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
                 Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
@@ -351,6 +385,85 @@ pub async fn reorder_playlist_songs(
             envelope::bad_request("song_ids doesn't match the actual songs in the playlist").into_response()
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+/// The playlist after a waiting row was changed; `done` is false when there was no such row or song.
+fn after_waiting(
+    conn: &aurora_core::rusqlite::Connection,
+    playlist_id: i64,
+    done: anyhow::Result<bool>,
+) -> Response {
+    let playlist = done.and_then(|done| {
+        if done { aurora_core::db::queries::get_playlist(conn, playlist_id) } else { Ok(None) }
+    });
+    match playlist {
+        Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
+        Ok(None) => envelope::not_found("This row is no longer in the playlist").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WaitingAnswer {
+    pub song_id: i64,
+    /// Whether the row means this song.
+    pub same: bool,
+}
+
+/// POST /api/playlists/{id}/waiting/{row} — the answer to "Is it this one?".
+pub async fn answer_waiting(
+    State(state): State<Arc<AppState>>,
+    Path((playlist_id, row)): Path<(i64, i64)>,
+    Json(body): Json<WaitingAnswer>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let done = waiting::answer(&conn, playlist_id, row, body.song_id, body.same);
+    after_waiting(&conn, playlist_id, done)
+}
+
+/// DELETE /api/playlists/{id}/waiting/{row} — no longer wait for a song.
+pub async fn remove_waiting(
+    State(state): State<Arc<AppState>>,
+    Path((playlist_id, row)): Path<(i64, i64)>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    match waiting::remove(&conn, playlist_id, row) {
+        Ok(Some(removed)) => with_playlist(&conn, playlist_id, serde_json::json!({ "removed": removed })),
+        Ok(None) => envelope::not_found("This row is no longer in the playlist").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST /api/playlists/{id}/waiting — a removed row back at its place, as the removal handed it out.
+pub async fn restore_waiting(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(mut row): Json<waiting::Removed>,
+) -> Response {
+    if row.position < 0 {
+        return envelope::bad_request("position must not be negative").into_response();
+    }
+    if row.title.is_empty() && row.line.as_deref().unwrap_or_default().is_empty() {
+        return envelope::bad_request("The row has no title.").into_response();
+    }
+    row.isrc = row.isrc.and_then(|t| recording::isrc(&t));
+    row.mbid = row.mbid.and_then(|t| recording::mbid(&t));
+    (row.start_time_ms, row.end_time_ms) = trim_of(row.start_time_ms, row.end_time_ms);
+    let conn = state.conn.lock().await;
+    match waiting::restore(&conn, playlist_id, &row) {
+        Ok(Some(id)) => with_playlist(&conn, playlist_id, serde_json::json!({ "id": id })),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The whole playlist, with `meta` beside it.
+fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
+    match aurora_core::db::queries::get_playlist(conn, playlist_id) {
+        Ok(Some(pl)) => envelope::ok_meta(pl, "ok", meta).into_response(),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 
@@ -616,7 +729,23 @@ pub async fn export_playlist(
                 .map(|c| if c.is_control() || "\\/*?:\"<>|".contains(c) { '_' } else { c })
                 .collect();
 
-            if format == "json" {
+            if format == "missing" {
+                let table = match waiting::as_csv(&conn, playlist_id) {
+                    Ok(Some(table)) => table,
+                    Ok(None) => return envelope::not_found("No songs are missing from this playlist").into_response(),
+                    Err(e) => return refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+                };
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/csv; charset=utf-8")
+                    .header("content-disposition", format!("attachment; filename=\"{safe_name} - missing songs.csv\""))
+                    .body(Body::from(table))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            } else if format == "json" {
+                let songs = match waiting::among(&conn, playlist_id, songs) {
+                    Ok(songs) => songs,
+                    Err(e) => return refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+                };
                 let export = serde_json::json!({
                     "aurora_version": "1.0",
                     "playlist": playlist_meta,
@@ -633,7 +762,9 @@ pub async fn export_playlist(
                 // M3U / M3U8 — return raw text (Python parity)
                 let mut lines = vec!["#EXTM3U".to_string()];
                 // a list of paths has no place for a song without a file: left out, and the window says how many
-                for s in songs.iter().filter(|s| s["file_path"].as_str().is_some_and(|p| !p.is_empty())) {
+                // a path with a line break would read back as two songs
+                let written = |p: &str| !p.is_empty() && !p.contains(['\n', '\r']);
+                for s in songs.iter().filter(|s| s["file_path"].as_str().is_some_and(written)) {
                     let duration = s.get("duration").and_then(|v| v.as_i64()).unwrap_or(-1);
                     let artist = s.get("artist").and_then(|v| v.as_str()).unwrap_or("");
                     let title = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -643,6 +774,7 @@ pub async fn export_playlist(
                     } else {
                         format!("{} - {}", artist, title)
                     };
+                    let artist_title = artist_title.replace(char::is_control, " ");
                     lines.push(format!("#EXTINF:{},{}", duration, artist_title));
                     lines.push(file_path.replace('\\', "/"));
                 }
@@ -688,13 +820,43 @@ fn refused(status: StatusCode, detail: &str) -> Response {
     (status, Json(serde_json::json!({ "detail": detail }))).into_response()
 }
 
+fn name_from(filename: &str) -> String {
+    let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem).trim();
+    if stem.is_empty() { UNNAMED } else { stem }.to_string()
+}
+
+/// Start and end as a file or a window names them; ones that cannot be are none.
+fn trim_of(start: i64, end: i64) -> (i64, i64) {
+    match (start.max(0), end.max(0)) {
+        (start, end) if end != 0 && start >= end => (0, 0),
+        trim => trim,
+    }
+}
+
+fn from_csv(data: &[u8], filename: &str) -> Result<ListFile, String> {
+    if data.contains(&0) {
+        return Err(Error::NotAPlaylist.to_string());
+    }
+    let songs = csv_list::read(data)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|e| ImportSong {
+            file_path: None,
+            title: e.title,
+            artist: e.artist,
+            album: e.album,
+            duration: e.duration,
+            isrc: e.isrc,
+            mbid: e.mbid,
+            ..Default::default()
+        })
+        .collect();
+    Ok(ListFile { name: name_from(filename), songs, ..Default::default() })
+}
+
 fn from_m3u(data: &[u8], filename: &str) -> Result<ListFile, String> {
     let list = m3u::read(data).map_err(|e| e.to_string())?;
-    if list.entries.is_empty() {
-        return Err("This playlist has no songs.".to_string());
-    }
-    let stem = filename.rsplit_once('.').map_or(filename, |(stem, _)| stem).trim();
-    let name = list.name.unwrap_or_else(|| if stem.is_empty() { UNNAMED } else { stem }.to_string());
+    let name = list.name.unwrap_or_else(|| name_from(filename));
     let songs = list
         .entries
         .into_iter()
@@ -702,9 +864,8 @@ fn from_m3u(data: &[u8], filename: &str) -> Result<ListFile, String> {
             file_path: Some(e.path),
             title: e.title,
             artist: e.artist,
-            album: None,
             duration: e.duration,
-            trim: (0, 0),
+            ..Default::default()
         })
         .collect();
     Ok(ListFile { name, songs, ..Default::default() })
@@ -722,17 +883,16 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
         .iter()
         .map(|s| {
             let text = |key: &str| s.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-            let ms = |key: &str| s.get(key).and_then(Value::as_i64).map_or(0, |ms| ms.max(0));
+            let ms = |key: &str| s.get(key).and_then(Value::as_i64).unwrap_or(0);
             ImportSong {
                 file_path: text("file_path"),
                 title: text("title").unwrap_or_default(),
                 artist: text("artist").unwrap_or_default(),
                 album: text("album"),
                 duration: s.get("duration").and_then(Value::as_f64),
-                trim: match (ms("start_time_ms"), ms("end_time_ms")) {
-                    (start, end) if end != 0 && start >= end => (0, 0),
-                    trim => trim,
-                },
+                isrc: text("isrc").and_then(|t| recording::isrc(&t)),
+                mbid: text("mbid").and_then(|t| recording::mbid(&t)),
+                trim: trim_of(ms("start_time_ms"), ms("end_time_ms")),
             }
         })
         .collect();
@@ -747,7 +907,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
     })
 }
 
-/// POST /api/playlists/import — import a playlist from JSON/M3U file.
+/// POST /api/playlists/import — import a playlist from a JSON, M3U or CSV file.
 pub async fn import_playlist(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -779,6 +939,8 @@ pub async fn import_playlist(
         from_m3u(&data, &filename)
     } else if ending == "json" || start.starts_with(b"{") {
         from_json(start)
+    } else if ending == "csv" || ending == "tsv" {
+        from_csv(&data, &filename)
     } else {
         Err(Error::NotAPlaylist.to_string())
     };
@@ -788,27 +950,27 @@ pub async fn import_playlist(
     };
     let name = playlist_name.unwrap_or(list.name);
     let wanted = list.songs;
+    if wanted.iter().all(|s| s.file_path.is_none() && s.title.is_empty()) {
+        return refused(StatusCode::BAD_REQUEST, "This playlist has no songs.");
+    }
 
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::import_playlist(
         &conn, &name, list.color.as_deref(), list.emoji.as_deref(),
         list.crossfade_enabled, list.crossfade_duration_s, list.crossfade_curve.as_deref(), &wanted,
     ) {
-        Ok((playlist_id, final_name, matched_count, unmatched_paths)) => {
-            envelope::ok(serde_json::json!({
-                "playlist_id": playlist_id,
-                "name": final_name,
-                "matched_count": matched_count,
-                "unmatched_paths": unmatched_paths,
-            }), "ok").into_response()
-        }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("no_matches") {
-                (StatusCode::NOT_FOUND, Json(serde_json::json!({"detail": format!("No songs matched from the library. {} song(s) not found.", wanted.len())}))).into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": msg}))).into_response()
+        Ok(done) => {
+            let mut data = serde_json::json!({
+                "playlist_id": done.playlist_id,
+                "name": done.name,
+                "matched_count": done.matched,
+                "unmatched_paths": done.unmatched,
+            });
+            if done.unsure > 0 {
+                data["unsure_count"] = done.unsure.into();
             }
+            envelope::ok(data, "ok").into_response()
         }
+        Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

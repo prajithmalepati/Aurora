@@ -16,6 +16,7 @@ import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
+import { isHere } from "@/stores/keptStore"
 import { useServerStore } from "@/stores/serverStore"
 import { firstSongs } from "@/mix/play"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
@@ -112,7 +113,7 @@ function readySource(songId: string, song: Song, gapless = false): PlaybackSourc
   if (song.file_path) return streamSource(songId, song.file_path, gapless)
   if (sourceOf(song.source).kind !== "server") return null
   // the address has no ending, so the engine is told the format; it reads the real one from the answer
-  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
+  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless, songId, local: isHere(song.id) }
 }
 
 interface EngineFailure extends PlaybackFailure {

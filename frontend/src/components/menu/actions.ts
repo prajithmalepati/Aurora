@@ -1,12 +1,14 @@
 /* What the menu's entries do. */
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
+import { savePlaylist } from "@/lib/savePlaylist"
 import { toast } from "@/lib/toast"
 import { emptyState, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
+import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
 import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -81,27 +83,22 @@ async function addToQueue(t: MusicTarget) {
   toast.success(`${songs(list.length)} added to queue`)
 }
 
-const ADDING = 20
-
-/** Run `send` for every item, a few at a time; the number that failed. */
-async function each<T>(list: T[], send: (item: T) => Promise<unknown>): Promise<number> {
-  let failed = 0
-  for (let i = 0; i < list.length; i += ADDING) {
-    const results = await Promise.allSettled(list.slice(i, i + ADDING).map(send))
-    failed += results.filter((r) => r.status === "rejected").length
-  }
-  return failed
-}
+/** What became of songs that were to go into a playlist. */
+type AddedSongs = { added: number; already_there: number[]; not_found: number[] }
 
 export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name: string }): Promise<void> {
   const list = await t.music.load()
   let added = 0
   let reason = ""
-  // one after another: they stand in the playlist in this order
-  for (const song of list) {
+  if (list.length) {
     try {
-      await api.post(`/playlists/${playlist.id}/songs`, { song_id: song.id })
-      added++
+      const { data } = await api.post<ApiResponse<AddedSongs>>(`/playlists/${playlist.id}/songs/batch`, {
+        song_ids: list.map((song) => song.id),
+      })
+      added = data.added
+      reason = [data.already_there.length && "Song already in playlist", data.not_found.length && "Song not found"]
+        .filter(Boolean)
+        .join(", ")
     } catch (e) {
       reason = errorMessage(e) ?? ""
     }
@@ -118,6 +115,9 @@ export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
   await addToPlaylist(t, { id, name })
 }
 
+/** Which songs got a tag they did not have, or lost it. */
+type TagChange = { name: string; song_ids: number[] }
+
 /** Give `list` the tag, or take it from them. Says which songs it now is on. */
 export async function setTag(list: Song[], name: string, on: boolean): Promise<Song[]> {
   const change = list.filter((s) => s.tags.includes(name) !== on)
@@ -127,11 +127,18 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
     tagId = useTagStore.getState().tags.find((t) => t.name === name)?.id
     if (tagId === undefined) return list
   }
-  const failed = await each(change, (s) =>
-    on ? api.post(`/songs/${s.id}/tags`, { tag_names: [name] }) : api.delete(`/songs/${s.id}/tags/${tagId}`),
-  )
-  if (failed) toast.error(on ? "Failed to add tag" : "Failed to remove tag")
-  else toast.success(`Tag "${name}" ${on ? "added to" : "removed from"} ${songs(change.length)}`)
+  const song_ids = change.map((s) => s.id)
+  try {
+    const { data } = await (on
+      ? api.post<ApiResponse<TagChange[]>>("/tags/songs", { song_ids, tag_names: [name] })
+      : api.post<ApiResponse<TagChange[]>>("/tags/songs/remove", { song_ids, tag_ids: [tagId] }))
+    const changed = new Set(data.flatMap((tag) => tag.song_ids)).size
+    // a comma in the name made several of it
+    const tags = `${data.length > 1 ? "Tags" : "Tag"} ${data.map((tag) => `"${tag.name}"`).join(", ")}`
+    if (changed) toast.success(`${tags} ${on ? "added to" : "removed from"} ${songs(changed)}`)
+  } catch {
+    toast.error(on ? "Failed to add tag" : "Failed to remove tag")
+  }
   const now = await byIds(list.map((s) => s.id))
   await refresh()
   return now
@@ -178,6 +185,12 @@ async function remove(t: MusicTarget) {
   }
 }
 
+function keep(t: MusicTarget, on: boolean) {
+  if (t.kind !== "playlist" && t.kind !== "album") return
+  const which = t.kind === "playlist" ? { playlist: t.id } : { album: t.name, artist: t.albumBy }
+  return useKept.getState()[on ? "keep" : "stop"](which, t.name)
+}
+
 async function perform(id: ItemId, t: MusicTarget): Promise<void> {
   switch (id) {
     case "play":
@@ -210,6 +223,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     }
     case "edit":
       return edit(t)
+    case "saveMissing":
+      if (t.kind === "playlist") await savePlaylist(t, "missing")
+      return
     case "editInMix":
       if (t.kind === "smart") editInMix(t)
       return
@@ -237,6 +253,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return
+    case "keep":
+    case "unkeep":
+      return keep(t, id === "keep")
     case "delete":
     case "deleteSongs":
       return remove(t)

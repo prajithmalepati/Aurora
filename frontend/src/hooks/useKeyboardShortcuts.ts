@@ -117,6 +117,9 @@ export function useKeyboardShortcuts() {
       // All remaining shortcuts only fire when NOT typing
       if (isTyping) return
 
+      // F5 would reload the window, F3 open the browser's own search
+      if (/^F\d/.test(e.key)) e.preventDefault()
+
       // reached with the keyboard, a button takes Space for itself; after a click Space still plays or pauses
       if (e.code === "Space" && active?.matches('button:focus-visible, [role="button"]:focus-visible')) return
 

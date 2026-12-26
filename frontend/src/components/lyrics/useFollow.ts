@@ -1,4 +1,5 @@
 import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react"
+import { useSteady } from "./useSteady"
 
 /** A scroll by hand is left alone this long. */
 export const HOLD_MS = 4000
@@ -29,8 +30,8 @@ export function holder(ms: number, then: () => void) {
 }
 
 /** Keeps the sung line in place in a scrolling list of lines, unless it was scrolled by hand just now.
-    The box must be positioned: its buttons are the lines. */
-export function useFollow(box: RefObject<HTMLElement | null>, active: number, lines: readonly unknown[], at: number) {
+    The box must be positioned: its buttons are the lines. `grown`: what came under them since. */
+export function useFollow(box: RefObject<HTMLElement | null>, active: number, lines: readonly unknown[], at: number, grown?: unknown) {
   const line = useRef(active)
   const shown = useRef<readonly unknown[]>(null)
   const follow = useRef((smooth: boolean) => {
@@ -51,6 +52,11 @@ export function useFollow(box: RefObject<HTMLElement | null>, active: number, li
     if (fresh) hand.current?.release()
     if (!hand.current?.held()) follow.current(!fresh)
   }, [active, lines])
+
+  useSteady(box, "button", lines, [grown], (view, top) => {
+    if (hand.current?.held()) view.scrollTop = top
+    else follow.current(false)
+  })
 
   const hold = () => hand.current?.hold()
   return {

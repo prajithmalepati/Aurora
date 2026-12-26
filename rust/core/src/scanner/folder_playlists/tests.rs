@@ -332,6 +332,25 @@ fn a_better_copy_new_to_a_folder_joins_that_folders_playlist() {
     assert_eq!(sorted_members(&lib), ["Anime: x", "FLAC: other, x"]);
 }
 
+#[test]
+fn a_song_taken_out_of_its_folders_playlist_stays_out_when_a_better_copy_comes() {
+    if !crate::scanner::tests::ffmpeg_available() {
+        return;
+    }
+    let lib = Library::new(&[]);
+    tagged(&lib, "A/x.mp3", "x");
+    tagged(&lib, "A/y.mp3", "y");
+    lib.scan_as(None, true);
+    lib.remove_from_playlists("x");
+
+    tagged(&lib, "A/x.flac", "x");
+    tagged(&lib, "A/y.flac", "y");
+    lib.rescan();
+
+    assert_eq!(lib.playlists(), ["A: y"]);
+    assert_eq!(lib.count("SELECT COUNT(*) FROM songs WHERE file_format = 'flac'"), 2);
+}
+
 /// A file whose only twin in the library is a server's song stands for no song
 /// here, so it puts nothing into its folder's playlist.
 #[test]
@@ -372,4 +391,287 @@ fn songs_are_added_after_the_last_place_without_a_hole() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert_eq!(places, [(1, 1, 0), (1, 3, 5), (1, 2, 6), (1, 4, 7), (2, 1, 0), (2, 2, 1)]);
+}
+
+impl Library {
+    fn copy(&self, from: &str, to: &str) {
+        let to = self.music().join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(self.music().join(from), to).unwrap();
+    }
+
+    fn delete(&self, file: &str) {
+        std::fs::remove_file(self.music().join(file)).unwrap();
+    }
+
+    /// The watcher's scan of `folder`; how many songs left a playlist with their copy.
+    fn look(&self, folder: &str) -> usize {
+        let folder = self.music().join(folder);
+        let result =
+            import_scanned_songs_opts(&self.conn, folder.to_str().unwrap(), None, None, None, ImportOptions::default())
+                .unwrap();
+        assert!(result.copies_gone == 0 || result.changed_library());
+        result.copies_gone
+    }
+
+    /// `playlist: title by folder/file` for every song that is in a playlist by a copy.
+    fn copies(&self) -> Vec<String> {
+        self.conn
+            .prepare(
+                "SELECT l.name, s.title, p.copy_path FROM playlist_songs p
+                 JOIN playlists l ON l.id = p.playlist_id JOIN songs s ON s.id = p.song_id
+                 WHERE p.copy_path IS NOT NULL ORDER BY l.name, s.title",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                let copy = PathBuf::from(r.get::<_, String>(2)?);
+                let name = |p: &std::path::Path| p.file_name().unwrap().to_string_lossy().into_owned();
+                let (folder, file) = (name(copy.parent().unwrap()), name(&copy));
+                Ok(format!("{}: {} by {folder}/{file}", r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        self.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+}
+
+/// The library knows song `a` by the file in T; H has a copy of it and a song of its own.
+fn a_copy_in_h() -> Library {
+    let lib = Library::new(&["T/a.wav", "H/h.wav"]);
+    lib.rescan();
+    lib.copy("T/a.wav", "H/a.wav");
+    assert_eq!(lib.scan_as(None, true), 2);
+    assert_eq!(lib.playlists(), ["H: a, h", "T: a"]);
+    assert_eq!(lib.copies(), ["H: a by H/a.wav"]);
+    lib
+}
+
+const WITHOUT_THE_COPY: [&str; 2] = ["H: h", "T: a"];
+const WITH_THE_COPY: [&str; 2] = ["H: a, h", "T: a"];
+
+#[test]
+fn a_song_leaves_its_folders_playlist_with_its_copy() {
+    let lib = a_copy_in_h();
+    assert_eq!(lib.look(""), 0);
+    lib.delete("H/a.wav");
+
+    assert_eq!(lib.look("H"), 1);
+
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+    assert_eq!(lib.count("SELECT COUNT(*) FROM songs WHERE missing_since IS NULL"), 2, "the song stays");
+    assert_eq!(lib.count("SELECT MAX(position) FROM playlist_songs"), 0, "h moved up");
+    assert_eq!(lib.look(""), 0);
+}
+
+#[test]
+fn a_song_leaves_the_playlist_made_for_a_library_already_there_too() {
+    let lib = Library::new(&["T/a.wav", "H/h.wav"]);
+    lib.rescan();
+    lib.copy("T/a.wav", "H/a.wav");
+    lib.rescan();
+    assert_eq!(lib.make(""), 2);
+    assert_eq!(lib.copies(), ["H: a by H/a.wav"]);
+    lib.delete("H/a.wav");
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn a_playlist_from_before_copies_were_noted_learns_of_them() {
+    let lib = a_copy_in_h();
+    lib.conn.execute("UPDATE playlist_songs SET copy_path = NULL", []).unwrap();
+    lib.look("H");
+    assert_eq!(lib.copies(), ["H: a by H/a.wav"]);
+}
+
+#[test]
+fn a_song_added_by_hand_stays_when_a_copy_comes_and_goes() {
+    let lib = Library::new(&["T/a.wav", "H/h.wav"]);
+    lib.scan_as(None, true);
+    let id = |sql: &str| lib.count(sql);
+    let (list, song) = (id("SELECT id FROM playlists WHERE name = 'H'"), id("SELECT id FROM songs WHERE title = 'a'"));
+    crate::db::queries::add_song_to_playlist(&lib.conn, list, song).unwrap();
+
+    lib.copy("T/a.wav", "H/a.wav");
+    lib.look("");
+    assert!(lib.copies().is_empty());
+    lib.delete("H/a.wav");
+
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.playlists(), ["H: h, a", "T: a"]);
+}
+
+#[test]
+fn a_drive_that_is_away_takes_no_copy_out() {
+    let lib = a_copy_in_h();
+    let h = lib.music().join("H");
+    crate::db::queries::insert_watched_folder(&lib.conn, &crate::scanner::stored_path(&h)).unwrap();
+    std::fs::remove_dir_all(&h).unwrap();
+    assert_eq!((lib.look(""), lib.look("H")), (0, 0), "not there");
+    std::fs::create_dir(&h).unwrap();
+    assert_eq!((lib.look(""), lib.look("H")), (0, 0), "empty");
+    assert_eq!(lib.playlists(), WITH_THE_COPY);
+
+    lib.add("H/h.wav");
+    assert_eq!(lib.look(""), 1, "there again without the copy");
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn an_emptied_folder_below_the_scanned_one_takes_its_copies_out() {
+    let lib = a_copy_in_h();
+    lib.delete("H/a.wav");
+    lib.delete("H/h.wav");
+    let came = |when: &str| lib.conn.execute("UPDATE playlist_songs SET added_at = ?1", [when]).unwrap();
+    came("2999-01-01T00:00:00.123456+00:00");
+    assert_eq!(lib.look(""), 0, "the folder is older than the entry: a drive was mounted there");
+    came("2020-01-01T00:00:00.123456+00:00");
+    assert_eq!(lib.look("H"), 0, "the scanned folder itself is empty");
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn with_both_files_gone_the_song_is_missing_and_only_the_copys_entry_goes() {
+    let lib = a_copy_in_h();
+    lib.add("T/t.wav");
+    lib.delete("H/a.wav");
+    lib.delete("T/a.wav");
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(lib.playlists(), ["H: h", "T: a, t"]);
+    assert_eq!(lib.count("SELECT COUNT(*) FROM songs WHERE title = 'a' AND missing_since IS NOT NULL"), 1);
+}
+
+#[test]
+fn a_copy_that_becomes_the_songs_own_file_is_none_any_more() {
+    let lib = a_copy_in_h();
+    lib.add("T/t.wav");
+    lib.delete("T/a.wav");
+    lib.look("");
+    assert!(lib.copies().is_empty());
+    assert_eq!(lib.playlists(), ["H: a, h", "T: a, t"]);
+
+    lib.delete("H/a.wav");
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.playlists(), ["H: a, h", "T: a, t"], "the song's own file, as ever");
+}
+
+#[test]
+fn a_copy_moved_to_a_third_folder_leaves_the_second_ones_playlist() {
+    let lib = a_copy_in_h();
+    std::fs::create_dir(lib.music().join("K")).unwrap();
+    std::fs::rename(lib.music().join("H/a.wav"), lib.music().join("K/a.wav")).unwrap();
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn a_folder_renamed_as_a_whole_keeps_its_playlist_whole() {
+    let lib = a_copy_in_h();
+    std::fs::rename(lib.music().join("H"), lib.music().join("H2")).unwrap();
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.playlists(), WITH_THE_COPY);
+    std::fs::remove_dir_all(lib.music().join("H2")).unwrap();
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_may_be_the_copy() {
+    let lib = a_copy_in_h();
+    lib.delete("H/a.wav");
+    let half = lib.music().join("H/half.wav");
+    std::fs::write(&half, b"not audio at all").unwrap();
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.playlists(), WITH_THE_COPY);
+    std::fs::remove_file(half).unwrap();
+    assert_eq!(lib.look(""), 1);
+}
+
+/// As [`a_copy_in_h`], with a title in the files, so that they can be renamed.
+fn a_tagged_copy_in_h() -> Option<Library> {
+    if !crate::scanner::tests::ffmpeg_available() {
+        return None;
+    }
+    let lib = Library::new(&["H/h.wav"]);
+    tagged(&lib, "T/one.mp3", "a");
+    lib.rescan();
+    lib.copy("T/one.mp3", "H/one.mp3");
+    Some(lib)
+}
+
+#[test]
+fn a_copy_renamed_in_its_folder_stays_until_it_is_deleted() {
+    let Some(lib) = a_tagged_copy_in_h() else { return };
+    lib.scan_as(None, true);
+    std::fs::rename(lib.music().join("H/one.mp3"), lib.music().join("H/two.mp3")).unwrap();
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.copies(), ["H: a by H/two.mp3"]);
+    lib.delete("H/two.mp3");
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(sorted_members(&lib), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn of_two_copies_in_one_folder_the_last_one_counts() {
+    let Some(lib) = a_tagged_copy_in_h() else { return };
+    lib.copy("T/one.mp3", "H/two.mp3");
+    lib.scan_as(None, true);
+    let noted = lib.copies();
+    let (first, second) =
+        if noted == ["H: a by H/one.mp3"] { ("H/one.mp3", "H/two.mp3") } else { ("H/two.mp3", "H/one.mp3") };
+    lib.delete(first);
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(lib.copies(), [format!("H: a by {second}")]);
+    lib.delete(second);
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(sorted_members(&lib), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn a_better_file_elsewhere_leaves_the_copy_noted() {
+    let Some(lib) = a_tagged_copy_in_h() else { return };
+    lib.scan_as(None, true);
+    tagged(&lib, "K/one.flac", "a");
+    lib.look("");
+    // the first file is a copy now as well
+    assert_eq!(lib.copies(), ["H: a by H/one.mp3", "T: a by T/one.mp3"]);
+    lib.delete("H/one.mp3");
+    assert_eq!(lib.look(""), 1);
+    assert_eq!(sorted_members(&lib), WITHOUT_THE_COPY);
+}
+
+#[test]
+fn a_better_file_beside_the_copy_is_the_songs_own() {
+    let Some(lib) = a_tagged_copy_in_h() else { return };
+    lib.scan_as(None, true);
+    tagged(&lib, "H/one.flac", "a");
+    lib.look("");
+    assert_eq!(lib.copies(), ["T: a by T/one.mp3"]);
+    lib.delete("H/one.mp3");
+    assert_eq!(lib.look(""), 0);
+    assert_eq!(sorted_members(&lib), WITH_THE_COPY);
+}
+
+#[test]
+fn copies_follow_a_watched_folder_to_its_new_place() {
+    let lib = a_copy_in_h();
+    lib.watch(false);
+    let new = lib.root.path().join("Moved");
+    std::fs::rename(lib.music(), &new).unwrap();
+    let new_root = crate::scanner::stored_path(&new);
+    crate::scanner::moved_folder::move_watched_folder(&lib.conn, 1, &new_root).unwrap();
+    let copy = std::path::Path::new(&new_root).join("H").join("a.wav");
+    let noted: String =
+        lib.conn.query_row("SELECT copy_path FROM playlist_songs WHERE copy_path IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(noted, copy.to_string_lossy());
+
+    std::fs::remove_file(copy).unwrap();
+    // `look` joins its folder to the old place unless it is a whole path
+    assert_eq!(lib.look(&new_root), 1);
+    assert_eq!(lib.playlists(), WITHOUT_THE_COPY);
 }

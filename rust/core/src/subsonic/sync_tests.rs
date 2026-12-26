@@ -4,6 +4,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::sync::{Bounds, Pager};
 use super::*;
+use crate::music::Music;
 
 fn ok(mut body: Value) -> ResponseTemplate {
     let mut r = json!({"status": "ok", "version": "1.16.1"});
@@ -51,7 +52,7 @@ fn with_songs(ids: &[&str]) -> ResponseTemplate {
 
 async fn walk(server: &MockServer) -> Result<(Vec<String>, bool), Error> {
     let cred = Credential::Password { username: "u".into(), password: "p".into() };
-    let client = Client::new(&server.uri(), cred).unwrap();
+    let client = Music::from(Client::new(&server.uri(), cred).unwrap());
     let mut pager = Pager::new(&client);
     let mut ids = Vec::new();
     while let Some(batch) = pager.next().await? {
@@ -176,7 +177,7 @@ async fn endless_albums(server: &MockServer, per_page: usize) {
 /// The error a bounded walk ends with, and the requests it made.
 async fn walk_bounded(server: &MockServer, bounds: Bounds) -> (Option<Error>, usize) {
     let cred = Credential::Password { username: "u".into(), password: "p".into() };
-    let client = Client::new(&server.uri(), cred).unwrap();
+    let client = Music::from(Client::new(&server.uri(), cred).unwrap());
     let mut pager = Pager::with_bounds(&client, bounds);
     let walk = async {
         loop {

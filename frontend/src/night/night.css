@@ -771,8 +771,6 @@ html:not([data-shelf]) .song-list { container-type: inline-size; }
 .song-row > td:first-child { border-radius: 12px 0 0 12px; }
 .song-row > td:last-child { border-radius: 0 12px 12px 0; }
 .song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }
-/* an open menu of the line above the list lies over the column headings (33), not under them */
-.song-tools:has(.menu) { z-index: 35; }
 .song-list tbody { transition: opacity 0.12s; }
 .song-list tbody[data-waiting] { opacity: 0.55; transition-delay: 0.3s; }
 
@@ -854,8 +852,29 @@ html:not([data-shelf]) .song-list { container-type: inline-size; }
 .sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.5); }
 .sky-lines button[aria-current] { color: #fff; }
 .sky-lines button:hover, .sky-lines button:focus-visible { color: rgb(245 245 247 / 0.88); }
-/* how a line sounds: under it, smaller and quieter, lit with it */
-.latin-line { display: block; margin-top: 0.15em; font-size: max(13px, 0.6em); font-weight: 500; line-height: 1.35; letter-spacing: 0; opacity: 0.78; overflow-wrap: anywhere; }
+/* how a line sounds, and what it says: under it, smaller and quieter, lit with it */
+.latin-line, .english-line { display: block; margin-top: 0.15em; font-size: max(13px, 0.6em); font-weight: 500; line-height: 1.35; letter-spacing: 0; opacity: 0.78; overflow-wrap: anywhere; }
+.english-line { font-weight: 450; animation: words-in 0.3s; }
+.sky-lines, .sky-words { overflow-anchor: none; }
 .sky-lyrics .sky-sound { align-self: flex-start; flex: none; pointer-events: auto; margin-top: 8px; }
+/* the note has its room before it is there: the words do not move for it */
+.word-tools { position: relative; z-index: 1; padding-bottom: 4px; }
+.word-tools > div:first-child { display: flex; flex-wrap: wrap; }
+.translation-note { min-height: 20px; padding: 0 14px; font-size: 13px; line-height: 20px; color: var(--text-3); }
+.sky-lyrics .translation-note { color: rgb(245 245 247 / 0.72); }
+.translation-note button { color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* over the words, which stay where they are */
+.translator-ask {
+  position: absolute; top: calc(100% - 20px); left: 6px; width: min(340px, 100vw - 48px); display: flex; flex-direction: column; gap: 12px;
+  padding: 14px 16px; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgb(0 0 0 / 0.45);
+  font-size: 14px; line-height: 1.45; color: var(--text-2); outline: 0; animation: words-in 0.15s;
+}
+.sky-lyrics .word-tools { margin-left: -14px; padding: 0; }
+.sky-lyrics .translator-ask { left: 14px; top: auto; bottom: calc(100% + 6px); }
+.translator-ask > div:last-child { display: flex; gap: 4px; }
+.translator-bar { display: flex; align-items: center; gap: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.translator-bar > div { flex: 1; height: 3px; border-radius: 2px; overflow: hidden; background: var(--fill); }
+.translator-bar i { display: block; height: 100%; background: var(--night-lit); transform-origin: left; transition: transform 0.4s linear; }
+.translator-bar > span { min-width: 4ch; text-align: right; }
 .lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
 .sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

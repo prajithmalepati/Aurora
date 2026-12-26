@@ -27,7 +27,8 @@ export interface PlaybackSource {
   /** Library song id (as a string). Together with `local`, lets an engine that
    *  plays files itself ask the backend for the file instead of using `url`. */
   songId?: string
-  /** True when the song is a local file the native engine may open. */
+  /** True when the song is a local file the native engine may open: one of the
+   *  library, or a server's song of which a copy is kept on this computer. */
   local?: boolean
 }
 

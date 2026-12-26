@@ -1,5 +1,19 @@
 /* Enough of a browser for React to draw into under Node: a tree of nodes, no layout and no events. A thing is pressed
-   by calling what it was given to call. Import this before anything that draws. */
+   by calling what it was given to call. Import this before anything that draws. Menus are their closed buttons. */
+import { createElement, type ReactNode } from "react"
+import { vi } from "vitest"
+
+vi.mock("@base-ui/react/select", () => ({ Select: closed("combobox") }))
+vi.mock("@base-ui/react/popover", () => ({ Popover: closed() }))
+
+function closed(role?: string) {
+  const none = () => null
+  return {
+    Root: ({ children }: { children: ReactNode }) => children,
+    Trigger: ({ type = "button", ...props }: { type?: "button" }) => createElement("button", { type, role, ...props }),
+    Portal: none, Positioner: none, Popup: none, Backdrop: none, Item: none,
+  }
+}
 
 class Node {
   childNodes: Node[] = []

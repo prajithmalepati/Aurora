@@ -1,55 +1,23 @@
 //! The requests. A request address holds the token or the API key, so it is
 //! never kept, printed or copied into an error.
 
-use std::time::Duration;
-
 use md5::{Digest, Md5};
 use reqwest::Url;
+use reqwest::header::HeaderMap;
 use serde_json::Value;
 
-use super::{Address, Credential, Error, RemoteSong, ServerInfo};
+use super::wire::{Limits, Wire, is_audio, part, picture_type};
+use super::{Credential, Error, RemoteSong, ServerInfo};
+use crate::db::servers::KnownSong;
 use crate::lyrics::lrc::{ParsedLrc, SyncedLine};
+use crate::recording;
 
-const MAX_REDIRECTS: usize = 3;
 /// Longest song, album or cover id taken from a server, in bytes.
 const MAX_ID_LEN: usize = 512;
-const NO_ANSWER: &str = "it did not answer in time";
-
-/// Caps on every answer.
-#[derive(Debug, Clone, Copy)]
-pub struct Limits {
-    pub json_bytes: u64,
-    pub cover_bytes: u64,
-    pub stream_bytes: u64,
-    pub connect: Duration,
-    /// Whole request, except audio.
-    pub timeout: Duration,
-    /// Longest wait for audio to begin to be answered.
-    pub first_byte: Duration,
-    /// Longest silence inside an audio body.
-    pub idle: Duration,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            json_bytes: 16 * 1024 * 1024,
-            cover_bytes: 10 * 1024 * 1024,
-            stream_bytes: 4 * 1024 * 1024 * 1024,
-            connect: Duration::from_secs(10),
-            timeout: Duration::from_secs(30),
-            first_byte: Duration::from_secs(10),
-            idle: Duration::from_secs(30),
-        }
-    }
-}
 
 pub struct Client {
-    base: Address,
+    wire: Wire,
     cred: Credential,
-    api: reqwest::Client,
-    audio: reqwest::Client,
-    limits: Limits,
 }
 
 impl std::fmt::Debug for Client {
@@ -67,33 +35,6 @@ fn fresh_salt() -> Result<String, Error> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::Unreachable("no random numbers for signing in"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// A transport failure, reduced to fixed text: reqwest's own message can carry
-/// the request address.
-pub(crate) fn transport(e: &reqwest::Error) -> Error {
-    Error::Unreachable(if e.is_timeout() {
-        NO_ANSWER
-    } else if e.is_connect() {
-        "the connection failed"
-    } else {
-        "the connection broke"
-    })
-}
-
-async fn read_capped(mut resp: reqwest::Response, max: u64) -> Result<Vec<u8>, Error> {
-    const TOO_LARGE: Error = Error::NotSubsonic("the answer is too large");
-    if resp.content_length().is_some_and(|n| n > max) {
-        return Err(TOO_LARGE);
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| transport(&e))? {
-        if body.len() as u64 + chunk.len() as u64 > max {
-            return Err(TOO_LARGE);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }
 
 fn api_error(code: i64) -> Error {
@@ -125,7 +66,7 @@ fn envelope(status: u16, body: &[u8]) -> Result<Value, Error> {
     }
 }
 
-fn text(v: &Value, key: &str) -> Option<String> {
+pub(crate) fn text(v: &Value, key: &str) -> Option<String> {
     let s = match v.get(key)? {
         Value::String(s) => s.trim().to_string(),
         Value::Number(n) => n.to_string(),
@@ -143,13 +84,21 @@ fn id(v: &Value, key: &str) -> Result<Option<String>, Error> {
     }
 }
 
-fn int(v: &Value, key: &str) -> Option<i64> {
+pub(crate) fn int(v: &Value, key: &str) -> Option<i64> {
     v.get(key).and_then(Value::as_i64).filter(|n| *n > 0)
 }
 
 fn names(v: &Value, key: &str) -> Vec<String> {
     let list = v.get(key).and_then(Value::as_array);
     list.into_iter().flatten().filter_map(|a| text(a, "name")).collect()
+}
+
+/// A list by the protocol; some servers give one text.
+fn isrc(v: &Value) -> Option<String> {
+    match v.get("isrc")? {
+        Value::Array(list) => list.iter().filter_map(Value::as_str).find_map(recording::isrc),
+        one => one.as_str().and_then(recording::isrc),
+    }
 }
 
 /// One `Child`; `None` for folders, videos and entries without an id.
@@ -183,6 +132,8 @@ fn song(v: &Value) -> Result<Option<RemoteSong>, Error> {
         replaygain_track_peak: gain("trackPeak"),
         replaygain_album_gain: gain("albumGain"),
         replaygain_album_peak: gain("albumPeak"),
+        isrc: isrc(v),
+        mbid: text(v, "musicBrainzId").and_then(|id| recording::mbid(&id)),
     }))
 }
 
@@ -199,6 +150,7 @@ fn songs(list: &Value) -> Result<Vec<RemoteSong>, Error> {
 }
 
 /// One page of a search.
+#[derive(Debug)]
 pub struct Page {
     pub songs: Vec<RemoteSong>,
     /// How many the server listed, videos and folders too: the next page starts after them.
@@ -242,35 +194,17 @@ impl Client {
     }
 
     pub fn with_limits(base_url: &str, cred: Credential, limits: Limits) -> Result<Self, Error> {
-        let base = Address::parse(base_url)?;
-        // Redirects are followed by hand, and there is no proxy or Referer:
-        // each could hand the address, token included, to another host.
-        let builder = || {
-            reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .referer(false)
-                .no_proxy()
-                .connect_timeout(limits.connect)
-                .user_agent(concat!("Aurora/", env!("CARGO_PKG_VERSION")))
-        };
-        let failed = |_| Error::Unreachable("the connection could not be set up");
-        Ok(Self {
-            base,
-            cred,
-            api: builder().timeout(limits.timeout).build().map_err(failed)?,
-            audio: builder().read_timeout(limits.idle).build().map_err(failed)?,
-            limits,
-        })
+        Ok(Self { wire: Wire::new(base_url, limits)?, cred })
     }
 
     /// The server address, without anything secret.
     pub fn base_url(&self) -> &str {
-        self.base.as_str()
+        self.wire.base.as_str()
     }
 
     /// The address of one call. Holds the token or key: never keep or print it.
     fn url(&self, endpoint: &str, params: &[(&str, &str)], signed: bool) -> Result<Url, Error> {
-        let mut url = self.base.endpoint(endpoint);
+        let mut url = self.wire.base.endpoint(&["rest", endpoint]);
         let mut q = url.query_pairs_mut();
         q.clear().append_pair("v", "1.16.1").append_pair("c", "Aurora").append_pair("f", "json");
         match &self.cred {
@@ -292,36 +226,15 @@ impl Client {
         Ok(url)
     }
 
-    /// GET, following redirects that stay on the typed origin.
-    async fn send(&self, http: &reqwest::Client, mut url: Url, range: Option<&str>) -> Result<reqwest::Response, Error> {
-        for _ in 0..=MAX_REDIRECTS {
-            let mut req = http.get(url.clone());
-            if let Some(r) = range {
-                req = req.header(reqwest::header::RANGE, r);
-            }
-            let resp = req.send().await.map_err(|e| transport(&e))?;
-            if !resp.status().is_redirection() {
-                return Ok(resp);
-            }
-            let location = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or(Error::NotSubsonic("it sent an unreadable redirect"))?;
-            url = self.base.follow(&url, location)?;
-        }
-        Err(Error::Unreachable("it redirects too many times"))
-    }
-
     async fn read_envelope(&self, resp: reqwest::Response) -> Result<Value, Error> {
         let status = resp.status().as_u16();
-        let body = read_capped(resp, self.limits.json_bytes).await?;
+        let body = self.wire.json_body(resp).await?;
         envelope(status, &body)
     }
 
     async fn call(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Value, Error> {
         let url = self.url(endpoint, params, true)?;
-        let resp = self.send(&self.api, url, None).await?;
+        let resp = self.wire.get(url, HeaderMap::new()).await?;
         self.read_envelope(resp).await
     }
 
@@ -340,7 +253,7 @@ impl Client {
     /// Names of the server's OpenSubsonic extensions. Public: sent unsigned.
     async fn extensions(&self) -> Result<Vec<String>, Error> {
         let url = self.url("getOpenSubsonicExtensions", &[], false)?;
-        let resp = self.send(&self.api, url, None).await?;
+        let resp = self.wire.get(url, HeaderMap::new()).await?;
         let r = self.read_envelope(resp).await?;
         Ok(names(&r, "openSubsonicExtensions"))
     }
@@ -389,6 +302,26 @@ impl Client {
         songs(&r["album"]["song"])
     }
 
+    /// One song as the server has it now.
+    pub async fn song(&self, song_id: &str) -> Result<RemoteSong, Error> {
+        let r = self.call("getSong", &[("id", song_id)]).await?;
+        song(&r["song"])?.ok_or(Error::NotFound)
+    }
+
+    /// Whether this is the server that had `songs` at the last look.
+    pub async fn has(&self, songs: &[KnownSong]) -> Result<bool, Error> {
+        let mut fit = 0;
+        for known in songs {
+            match self.song(&known.id).await {
+                Ok(s) if s.title == known.title && s.duration == known.duration => fit += 1,
+                Ok(_) | Err(Error::NotFound | Error::Server(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        // one or two may have changed since then
+        Ok(fit * 2 > songs.len())
+    }
+
     pub async fn lyrics(&self, song_id: &str) -> Result<Option<ParsedLrc>, Error> {
         let r = self.call("getLyricsBySongId", &[("id", song_id)]).await?;
         Ok(lyrics_from(&r["lyricsList"]["structuredLyrics"]))
@@ -402,47 +335,45 @@ impl Client {
             params.push(("size", s));
         }
         let url = self.url("getCoverArt", &params, true)?;
-        let resp = self.send(&self.api, url, None).await?;
-        let ct = media_type(&resp);
-        if !resp.status().is_success() || !ct.starts_with("image/") || ct.starts_with("image/svg") {
+        let resp = self.wire.get(url, HeaderMap::new()).await?;
+        let Some(ct) = picture_type(&resp) else {
             self.read_envelope(resp).await?;
             return Err(Error::NotSubsonic("the answer is not a picture"));
-        }
-        Ok((ct, read_capped(resp, self.limits.cover_bytes).await?))
+        };
+        Ok((ct, self.wire.cover_body(resp).await?))
     }
 
     /// The original audio file. The answer is 200, 206 or 416; the caller
     /// reads the body and stops at `limits.stream_bytes`.
     pub async fn stream(&self, song_id: &str, range: Option<&str>) -> Result<reqwest::Response, Error> {
-        let url = self.url("stream", &[("id", song_id), ("format", "raw")], true)?;
-        let resp = tokio::time::timeout(self.limits.first_byte, self.send(&self.audio, url, range))
-            .await
-            .map_err(|_| Error::Unreachable(NO_ANSWER))??;
-        let status = resp.status().as_u16();
-        if status == 416 {
+        let resp = self.ask_audio(song_id, range, None).await?;
+        self.wire.within(self.check_audio(resp).await?)
+    }
+
+    /// Like [`Client::stream`], to copy the file: the answer may also be a 429 or 503 to wait for, or larger than
+    /// `limits.stream_bytes`, and a range is only given out while the file still has the ETag `if_range`.
+    pub async fn file(&self, song_id: &str, range: Option<&str>, if_range: Option<&str>) -> Result<reqwest::Response, Error> {
+        let resp = self.ask_audio(song_id, range, if_range).await?;
+        if matches!(resp.status().as_u16(), 429 | 503) {
             return Ok(resp);
         }
-        let ct = media_type(&resp);
-        let audio = ["audio/", "video/", "application/octet-stream", "application/ogg", "binary/octet-stream"]
-            .iter()
-            .any(|p| ct.starts_with(p));
-        if !matches!(status, 200 | 206) || !audio {
+        self.check_audio(resp).await
+    }
+
+    async fn ask_audio(&self, song_id: &str, range: Option<&str>, if_range: Option<&str>) -> Result<reqwest::Response, Error> {
+        let url = self.url("stream", &[("id", song_id), ("format", "raw")], true)?;
+        self.wire.get_audio(url, part(range, if_range)).await
+    }
+
+    async fn check_audio(&self, resp: reqwest::Response) -> Result<reqwest::Response, Error> {
+        if !is_audio(&resp) {
             self.read_envelope(resp).await?;
             return Err(Error::NotSubsonic("the answer is not audio"));
-        }
-        if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
-            return Err(Error::NotSubsonic("the answer is too large"));
         }
         Ok(resp)
     }
 
     pub fn limits(&self) -> Limits {
-        self.limits
+        self.wire.limits
     }
-}
-
-/// `Content-Type` without parameters, lower case.
-fn media_type(resp: &reqwest::Response) -> String {
-    let ct = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
-    ct.unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase()
 }

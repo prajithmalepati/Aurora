@@ -1,7 +1,7 @@
 /* The same aurora as behind the pages, small, once per way of the light show. One GL picture is drawn for each and
    copied to its canvas, so three skies need one context. */
 import type { RGB } from "./palette"
-import { FS_AUR, LIGHT, NOISE, VS_FULL } from "./shaders"
+import { FS_AUR, FS_CURTAIN, LIGHT, NOISE, VS_FULL } from "./shaders"
 import type { Mode } from "./scene"
 
 const W = 224
@@ -27,7 +27,8 @@ export interface SmallSkies {
   dispose(): void
 }
 
-export function createSmallSkies(): SmallSkies | null {
+/** `around`: with the curtains of the sky that is all around */
+export function createSmallSkies(around: boolean): SmallSkies | null {
   const canvas = document.createElement("canvas")
   canvas.width = W * 2
   canvas.height = H * 2
@@ -46,7 +47,7 @@ export function createSmallSkies(): SmallSkies | null {
     gl.linkProgram(p)
     return p
   }
-  const aurora = program(FS_AUR)
+  const aurora = program(around ? FS_CURTAIN : FS_AUR)
   const page = program(FS_SMALL)
   if (!gl.getProgramParameter(aurora, gl.LINK_STATUS) || !gl.getProgramParameter(page, gl.LINK_STATUS)) return null
 

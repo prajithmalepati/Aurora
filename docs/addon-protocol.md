@@ -314,8 +314,13 @@ Aurora validates all outbound addon requests to prevent Server-Side Request Forg
 
 ### Scheme Validation
 - Only `https://` is allowed by default.
-- `http://` is allowed **only** for an add-on on this computer: one added with an address at `localhost`, `127.0.0.1` or `::1`.
+- `http://` is allowed for an add-on on this computer: one added with an address at `localhost`, `127.0.0.1` or `::1`. It is also allowed for one address on the home network after the user said yes to it.
 - Such an add-on may name addresses on this computer only with the very host and port it was added with, and only while it is switched on. Other add-ons may name none.
+
+### Add-ons on the home network
+- Only `http://` at an address in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`. Link-local addresses and those of this computer never count.
+- The yes is for one origin (scheme, host and port), for the add-on's own answers and its songs. A redirect to another private address or port is refused.
+- The address is kept as a number. A name is resolved once, before the user is asked, so links should carry the number as well.
 
 ### Request Safeguards
 - **Timeouts:** 10 s to connect. 30 s in all for the manifest, search, stream, lyrics and covers. Audio has no limit in all, only 30 s without any data.
@@ -323,6 +328,7 @@ Aurora validates all outbound addon requests to prevent Server-Side Request Forg
 - **Kinds:** Covers must be `image/*`, and not SVG. Audio must be `audio/*`, `video/*`, `application/ogg`, `application/octet-stream` or `binary/octet-stream`.
 - **Redirect cap:** Maximum 3 redirects, each hop re-validated for SSRF. A remote address may not redirect to this computer.
 - **No header/cookie forwarding:** Aurora never forwards internal headers or cookies to addons. Only `Range` is passed on, for audio.
+- **One header of the user's:** an add-on can ask its user for a key, such as `X-Api-Key` or `Authorization`. It is sent to the add-on's own origin only, and not after a redirect has left it.
 
 ---
 
@@ -368,6 +374,12 @@ When playing a song, Aurora resolves the audio source in this order:
 ### Audio Transport
 
 The window never contacts an add-on or its audio host itself. It plays `/api/songs/{id}/remote-stream` from Aurora's own server, which fetches `stream_url` under the rules of §7 and passes the bytes on, with HTTP Range support.
+
+---
+
+### A Link That Ends Mid-Song
+
+When a `stream_url` breaks off or stops working in the middle of a song, Aurora calls `/stream/{external_id}` once and requests the missing bytes from the new URL with `Range`. It goes on only if the answer is `206` with a full `Content-Range`, the same total size and the same `ETag` as before (or none both times). Otherwise the song fails.
 
 ---
 

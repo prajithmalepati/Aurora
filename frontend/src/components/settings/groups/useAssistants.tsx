@@ -9,7 +9,7 @@ export function useAssistants(): Setting[] {
   return [
     {
       id: "assistant", group: "connections", section: "Assistants", name: "Let an assistant control Aurora",
-      line: "It can search, play, queue, make playlists and add tags. It cannot delete, change settings or see your files or sign-ins. What it reads goes where the assistant sends it.",
+      line: "It can search, play, queue, make playlists and add or remove tags. It cannot delete, change settings or see your files or sign-ins. What it reads goes where the assistant sends it.",
       words: "assistant ai agent mcp claude control automation",
       control: <Switch label="Let an assistant control Aurora" on={on} onChange={set} />,
       press: () => set(!on),

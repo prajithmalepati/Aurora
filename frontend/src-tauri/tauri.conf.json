@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Aurora",
-  "version": "2.2.0-test.10",
+  "version": "2.3.0-test.2",
   "identifier": "app.aurora.music",
   "build": {
     "frontendDist": "../dist",
@@ -14,11 +14,11 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "connect-src": "'self' http://127.0.0.1:* ipc: http://ipc.localhost https://api.github.com https://github.com",
+        "connect-src": "'self' http://127.0.0.1:* ipc: http://ipc.localhost",
         "img-src": "'self' http://127.0.0.1:* data: blob:",
         "media-src": "'self' http://127.0.0.1:*",
         "style-src": "'self' 'unsafe-inline'",
-        "script-src": "'self'"
+        "script-src": "'self' 'wasm-unsafe-eval'"
       }
     }
   },

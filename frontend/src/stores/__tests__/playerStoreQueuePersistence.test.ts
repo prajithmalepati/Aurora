@@ -389,4 +389,53 @@ describe("playerStore queue persistence", () => {
     expect(saved.queueIds).toEqual([2])
     expect(saved.currentSongId).toBe(2)
   })
+
+  it("while a song plays, only the place in it is written again", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const songs = [makeSong(1), makeSong(2), makeSong(3)]
+    usePlayerStore.getState().playSong(songs[0], songs)
+    localStorageMock.setItem.mockClear()
+
+    usePlayerStore.getState().updateSeek(42)
+
+    expect(localStorageMock.setItem.mock.calls.map(([key]) => key)).toEqual(["aurora-queue-place-v1"])
+    usePlayerStore.getState().restoreQueue(songs)
+    expect(usePlayerStore.getState().seek).toBe(42)
+  })
+
+  it("writes the whole queue again when it changed without saying so", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const songs = [makeSong(1), makeSong(2)]
+    usePlayerStore.getState().playSong(songs[0], songs)
+    usePlayerStore.setState({ queue: [...songs, makeSong(3)] })
+
+    usePlayerStore.getState().updateSeek(42)
+
+    expect(JSON.parse(store["aurora-queue-v1"]).queueIds).toEqual([1, 2, 3])
+  })
+
+  it("the place of one song is not given to another", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const songs = [makeSong(1), makeSong(2)]
+    usePlayerStore.getState().playSong(songs[0], songs)
+    store["aurora-queue-place-v1"] = JSON.stringify({ songId: 2, seek: 42 })
+
+    usePlayerStore.getState().restoreQueue(songs)
+
+    expect(usePlayerStore.getState().seek).toBe(0)
+  })
+
+  it("says so when the queue is too long to keep, and keeps no older one", async () => {
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const { toast } = await import("@/lib/toast")
+    const said = vi.spyOn(toast, "error")
+    const songs = [makeSong(1), makeSong(2)]
+    usePlayerStore.getState().playSong(songs[0], songs)
+    localStorageMock.setItem.mockImplementationOnce(() => { throw new Error("full") })
+
+    usePlayerStore.getState().addToQueue(makeSong(3))
+
+    expect(said).toHaveBeenCalledTimes(1)
+    expect(store["aurora-queue-v1"]).toBeUndefined()
+  })
 })

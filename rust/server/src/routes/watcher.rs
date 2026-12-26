@@ -34,7 +34,7 @@ pub struct MoveFolderRequest {
 }
 
 /// A folder that is there, in the form paths are stored.
-fn existing_folder(path: &str) -> Option<String> {
+pub(crate) fn existing_folder(path: &str) -> Option<String> {
     let folder = std::path::Path::new(path).canonicalize().ok()?;
     folder
         .is_dir()

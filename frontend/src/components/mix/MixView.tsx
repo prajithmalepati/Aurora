@@ -5,6 +5,7 @@ import { playMix } from "@/mix/play"
 import { emptyState, runMix, shuffled, type MixState } from "@/mix/model"
 import type { GroupId } from "@/mix/index"
 import { toQuery, type Query } from "@/mix/query"
+import { useSlow } from "@/lib/useSlow"
 import { libraryVersion, onLibraryChange } from "@/mix/stale"
 import { useMix } from "@/mix/store"
 import { useStage } from "@/night/stage"
@@ -21,20 +22,6 @@ import "./mix.css"
 
 const change = (next: (state: MixState) => MixState) => useMix.getState().change(next)
 const clearAll = () => change((s) => ({ ...emptyState(), arrange: s.arrange }))
-
-/** True once `busy` has lasted longer than a moment: a quick answer should not flash a skeleton. */
-function useSlow(busy: boolean): boolean {
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    if (!busy) return
-    const timer = setTimeout(() => setSlow(true), 150)
-    return () => {
-      clearTimeout(timer)
-      setSlow(false)
-    }
-  }, [busy])
-  return busy && slow
-}
 
 /** Open today's typed query, filled with what is picked. */
 function writeQuery(query: string) {
@@ -59,7 +46,7 @@ export function MixView() {
   const result = useMemo(() => (index ? runMix(index, state) : null), [index, state])
   const [menu, setMenu] = useState<{ group: GroupId; anchor: HTMLElement } | null>(null)
   const [saving, setSaving] = useState<Query | null>(null)
-  const slow = useSlow(!index && loading)
+  const slow = useSlow(!index && loading, 150)
   const [headHeight, setHeadHeight] = useState(0)
 
   const songIds = useCallback(

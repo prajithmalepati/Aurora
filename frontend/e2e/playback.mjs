@@ -19,6 +19,14 @@ function check(name, ok, detail) {
   if (!ok) failures.push(name)
 }
 
+/** The open list of a dropdown, and one of its options taken with the pointer. */
+const openList = (page) => page.locator('.menu[role="listbox"]')
+async function choose(page, control, name) {
+  await control.click()
+  await openList(page).getByRole("option", { name, exact: true }).click()
+  await openList(page).waitFor({ state: "detached" })
+}
+
 /** Longest stretch (ms) during which a song was playing but its seek did not move. */
 function longestFreeze(samples) {
   let worst = 0
@@ -1613,6 +1621,225 @@ async function pronunciation({ page, lib }) {
   }
 }
 
+/** Stands in for Mozilla's engine: takes the files as the real one does and answers line by line, taking its time. */
+const PRETENDED_ENGINE = `function loadBergamot(module) {
+  class List { constructor() { this.items = [] } push_back(item) { this.items.push(item) } delete() {} }
+  class AlignedMemory { constructor(size) { this.bytes = new Uint8Array(size) } getByteArrayView() { return this.bytes } }
+  const says = (memory) => new TextDecoder().decode(memory.bytes)
+  setTimeout(() => module.onRuntimeInitialized())
+  return {
+    AlignedMemory, AlignedMemoryList: List, VectorString: List, VectorResponseOptions: List,
+    TranslationModel: class {
+      constructor(from, to, config, model, lex, vocabs) {
+        this.is = [new TextDecoder().decode(module.wasmBinary), from, to, says(model), says(lex), ...vocabs.items.map(says)].join(" ")
+      }
+    },
+    BlockingService: class {
+      translate(model, texts) {
+        const until = Date.now() + 400
+        while (Date.now() < until);
+        const text = model.is === "engine ja en model lex vocab"
+          ? texts.items[0].split("\\n").map((line) => "In English this line has " + line.length + " signs and goes on for a while").join("\\n")
+          : "wrong files: " + model.is
+        return { get: () => ({ getTranslatedText: () => text }), delete() {} }
+      }
+    },
+  }
+}`
+
+/** The words in English: nothing is downloaded before it is asked for, the sung line stays where it is while the English
+ *  comes in, and the files can be removed. Engine, files and download are pretended. */
+async function translation({ page, lib }) {
+  const beside = join(AUDIO_DIR, "len_300s.lrc")
+  const english = join(AUDIO_DIR, "len_45s.lrc")
+  const untimed = join(AUDIO_DIR, "len_20s.lrc")
+  const verse = ["紙の舟を川に流した", "窓の外で猫が寝ている", "青い傘をさして歩く", "ラジオの音が小さくなる"]
+  const lines = [...verse, "", ...verse, "", ...verse, "", "la la la", ...verse.slice(0, 3)]
+  const words = page.locator(".sky-lyrics")
+  const panel = page.locator("[data-side-panel]")
+  const button = (root, name) => root.getByRole("button", { name, exact: true })
+  const calls = []
+  let state = { state: "absent", done: 0 }
+  let full = false
+  const answer = (route) => route.fulfill({
+    json: { data: { engine_ready: state.state === "ready", languages: [{ id: "ja", download: 51_594_117, size: 75_255_499, ...state }] }, message: "ok" },
+  })
+  const api = /\/api\/translator/
+  const engine = "**/translator/bergamot-translator.js"
+  await page.route(api, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/translator", "")
+    const method = route.request().method()
+    if (path === "/engine" || path.startsWith("/ja/files/")) {
+      calls.push(path)
+      return route.fulfill({ body: path.split("/").at(-1), contentType: "application/octet-stream" })
+    }
+    if (method !== "GET") calls.push(`${method} ${path}`)
+    if (method === "POST") state = full ? { state: "failed", reason: "disk_full", done: 0, here: 40_000_000 } : { state: "loading", done: 0 }
+    else if (method === "DELETE") state = { state: "absent", done: 0 }
+    else if (state.state === "loading") state = state.done >= 0.8 ? { state: "ready", done: 1 } : { state: "loading", done: state.done + 0.4 }
+    return answer(route)
+  })
+  await page.route(engine, (route) => route.fulfill({ body: PRETENDED_ENGINE, contentType: "text/javascript" }))
+  writeFileSync(beside, lines.map((l, i) => `[00:${String(i * 3).padStart(2, "0")}.00]${l}`).join("\n"), { flag: "wx" })
+  writeFileSync(english, "[00:00.00]The paper boat goes down the river\n[00:04.00]And the cat is asleep", { flag: "wx" })
+  writeFileSync(untimed, Array(10).fill(verse.join("\n")).join("\n\n"), { flag: "wx" })
+  try {
+    await playQueue(page, [lib.get("len_300s.flac")])
+    await page.getByRole("button", { name: "Open Now Playing" }).press("Enter")
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(words, "Show translation").waitFor()
+    // the last verse: all the others grow above it
+    await words.locator(".sky-lines button").nth(13).click()
+    await page.evaluate(() => window.__auroraTest.player.setState({ isPlaying: false }))
+    await sleep(1200)
+    const middle = (root) => page.locator(`${root} button[aria-current="true"]`).evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return Math.round(box.top + box.height / 2)
+    })
+    const stood = await middle(".sky-lyrics")
+    const place = await button(words, "Show translation").boundingBox()
+
+    await button(words, "Show translation").click()
+    await words.getByText("To translate Japanese, Aurora downloads 52 MB once. Nothing is sent.").waitFor()
+    check("translation: asking does not move the words", (await middle(".sky-lyrics")) === stood, `${stood} → ${await middle(".sky-lyrics")}`)
+    await button(words, "Not now").focus()
+    await page.keyboard.press("Enter")
+    check("translation: Not now downloads nothing, and the keyboard is back on the button",
+      calls.length === 0 && (await page.evaluate(() => document.activeElement.textContent)) === "Show translation", calls.join())
+
+    await page.keyboard.press("Enter")
+    await button(words, "Download").focus()
+    await page.keyboard.press("Enter")
+    await words.getByRole("progressbar").waitFor()
+    check("translation: the keyboard stays with the download", await page.evaluate(() => document.activeElement.closest(".translator-ask") !== null))
+    await button(words, "Cancel").click()
+    await words.getByRole("progressbar").waitFor({ state: "detached" })
+    check("translation: Cancel stops it", calls.join() === "POST /ja,DELETE /ja", calls.join())
+
+    await button(words, "Show translation").click()
+    await button(words, "Download").click()
+    await page.evaluate(() => {
+      window.__middles = []
+      const look = () => {
+        const el = document.querySelector('.sky-lines button[aria-current="true"]')
+        const box = el?.getBoundingClientRect()
+        if (box) window.__middles.push(Math.round(box.top + box.height / 2))
+        window.__looking = requestAnimationFrame(look)
+      }
+      look()
+    })
+    await words.locator(".english-line").first().waitFor()
+    const first = await words.locator(".english-line").count()
+    await page.waitForFunction(() => document.querySelectorAll(".sky-lyrics .english-line").length === 15)
+    await sleep(500)
+    const middles = await page.evaluate(() => (cancelAnimationFrame(window.__looking), window.__middles))
+    check("translation: comes verse by verse, under every line that needs it", first < 15 && (await words.getByRole("button", { name: "la la la" }).locator(".english-line").count()) === 0, `${first} first`)
+    check("translation: the engine got the files, once each", calls.slice(3).sort().join() === "/engine,/ja/files/lex,/ja/files/model,/ja/files/vocab"
+      && (await words.locator(".english-line").first().textContent()) === "In English this line has 9 signs and goes on for a while",
+      `${calls.join()} ${await words.locator(".english-line").first().textContent()}`)
+    check("translation: the sung line stays at its place while it comes in", middles.every((m) => Math.abs(m - stood) <= 2), `${stood}: ${Math.min(...middles)} to ${Math.max(...middles)}`)
+    check("translation: says once that it can be wrong", (await words.getByText("Translated on this computer. It can be wrong.").count()) === 1)
+    check("translation: is read as English", (await words.locator(`.sky-lines [lang="en"]`).count()) === 15)
+    const now = await button(words, "Hide translation").boundingBox()
+    check("translation: and the button has not moved", now.x === place.x && now.y === place.y, `${place.x},${place.y} → ${now.x},${now.y}`)
+
+    await button(words, "Show pronunciation").click()
+    const under = await words.locator(".sky-lines button").first().locator("span").evaluateAll((all) => all.map((el) => el.className))
+    check("translation: stands below how it sounds", under.join() === ",latin-line,english-line", under.join())
+    await button(words, "Hide pronunciation").click()
+
+    await page.getByRole("button", { name: "Close Now Playing" }).press("Enter")
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(panel, "Hide translation").waitFor()
+    await panel.locator("button[aria-current]").waitFor()
+    await sleep(600)
+    check("translation: the choice holds in the panel", (await panel.locator(".english-line").count()) === 15)
+    check("translation: nothing is cut off in the panel",
+      await panel.locator(".english-line, button").evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth + 1)))
+    // scrolled by hand: the line at the top stays there
+    const list = panel.locator(".overflow-y-auto")
+    await list.hover()
+    await page.mouse.wheel(0, -120)
+    await sleep(300)
+    const topOf = (at) => list.evaluate((view, at) => {
+      const top = view.getBoundingClientRect().top
+      const all = [...view.querySelectorAll("button")]
+      const line = all[at] ?? all.findLast((el) => el.getBoundingClientRect().top <= top)
+      return [all.indexOf(line), Math.round(line.getBoundingClientRect().top - top)]
+    }, at)
+    const [at, was] = await topOf()
+    await button(panel, "Hide translation").press("Enter")
+    const [, is] = await topOf(at)
+    check("translation: a list scrolled by hand keeps the line at its top", at > 0 && Math.abs(is - was) <= 1, `line ${at}: ${was} → ${is}`)
+    await button(panel, "Show translation").click()
+    check("translation: is there at once the second time", (await panel.locator(".english-line").count()) === 15 && calls.length === 7, calls.join())
+
+    await playQueue(page, [lib.get("len_20s.flac")])
+    await page.evaluate(() => window.__auroraTest.player.setState({ isPlaying: false }))
+    await page.waitForFunction(() => document.querySelectorAll("[data-side-panel] [data-line] .english-line").length === 40)
+    check("translation: words without times have no sign in the gap between two verses", (await panel.locator("[data-line] svg").count()) === 0)
+    await button(panel, "Hide translation").click()
+    const read = (at) => list.evaluate((view, at) => {
+      const top = view.getBoundingClientRect().top
+      const all = [...view.querySelectorAll("[data-line]")]
+      const line = all[at] ?? all.findLast((el) => el.getBoundingClientRect().top <= top + 0.5)
+      return [all.indexOf(line), line.getBoundingClientRect().top - top]
+    }, at)
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight / 3))
+    const moved = []
+    for (const name of ["Show pronunciation", "Show translation", "Hide pronunciation", "Hide translation"]) {
+      await sleep(100)
+      const [at, was] = await read()
+      await button(panel, name).click()
+      moved.push([at, Math.round((await read(at))[1] - was)])
+    }
+    check("translation: words without times stay where they are read", moved.every(([at, by]) => at > 5 && Math.abs(by) <= 1), JSON.stringify(moved))
+    await button(panel, "Show translation").click()
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight))
+    await sleep(100)
+    await button(panel, "Hide translation").click()
+    const left = await list.evaluate((view) => view.scrollHeight - view.clientHeight - view.scrollTop)
+    check("translation: and at their end they stay at their end", left <= 1, `${left} from it`)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    const row = page.locator('[data-setting="lyrics-translation"]')
+    await row.getByText("75 MB").waitFor()
+    await row.getByRole("button", { name: "Remove Japanese" }).click()
+    await row.getByText("75 MB").waitFor({ state: "detached" })
+    check("translation: Settings removes the files", calls.at(-1) === "DELETE /ja", calls.at(-1))
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await button(panel, "Show translation").waitFor()
+    check("translation: and the words stand alone again", (await panel.locator(".english-line").count()) === 0)
+
+    full = true
+    await button(panel, "Show translation").click()
+    await button(panel, "Download").click()
+    await panel.getByText("There is not enough room on the disk.").waitFor()
+    await row.getByText("Download not finished, 40 MB").waitFor()
+    const before = calls.length
+    await button(panel, "Not now").click()
+    await row.getByText("Download not finished, 40 MB").waitFor({ state: "detached" })
+    check("translation: a full disk gets its room back", calls.slice(before).join() === "DELETE /ja", calls.slice(before).join())
+
+    await playQueue(page, [lib.get("len_45s.flac")])
+    await panel.getByText("The paper boat goes down the river").waitFor()
+    check("translation: no button for English words", (await panel.getByRole("button", { name: "translation" }).count()) === 0)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+  } finally {
+    for (const path of [beside, english, untimed]) rmSync(path, { force: true })
+    await page.unroute(api)
+    await page.unroute(engine)
+    await page.evaluate(() => {
+      window.__auroraTest.settings.getState().setShowTranslation(false)
+      window.__auroraTest.settings.getState().setShowPronunciation(false)
+    })
+  }
+}
+
 /** The chosen playlist, smart playlist and tag each carry the one mark, and no other entry does. */
 async function sideBarMark({ page }) {
   const made = (await apiCall("POST", "/playlists", { name: `e2e mark ${Date.now()}` })).data
@@ -1745,6 +1972,49 @@ async function sortHere({ page }) {
   await go("All Songs"); await main.locator("tbody tr").first().waitFor(); await settle()
   await main.evaluate((el) => (el.scrollTop = 0)); await settle()
   check("sort: All Songs keeps its own order", (await titles()).join() === library, `${await titles()}`)
+}
+
+/** A long folder shows its first songs before the rest has come, and Play means all of them. */
+async function folderFirst({ page }) {
+  const main = page.locator("[data-scroll-main]")
+  const queue = () => page.evaluate(() => window.__auroraTest.player.getState().queue.length)
+  const play = page.getByRole("button", { name: "Play Folder" })
+  let free, fail = false
+  let held = new Promise((done) => (free = done))
+  const url = /\/api\/folders\/songs\?/
+  await page.route(url, async (route) => {
+    const asked = new URL(route.request().url())
+    // the first answer holds three songs, as if the folder had thousands
+    if (asked.searchParams.get("limit") === "200") {
+      asked.searchParams.set("limit", "3")
+      return route.continue({ url: asked.href })
+    }
+    await held
+    await (fail ? route.fulfill({ status: 500, json: { detail: "disk gone" }, headers: { "Access-Control-Allow-Origin": "*" } }) : route.continue())
+  })
+  const open = async () => {
+    await page.reload()
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await page.locator(".night-sidebar").getByRole("button", { name: "Folders", exact: true }).click()
+    await main.locator("tbody tr.song-row").first().waitFor()
+  }
+  await open()
+  const head = page.locator(".night-main")
+  const all = Number((await head.getByText(/^\d+ songs$/).first().innerText()).split(" ")[0])
+  check("long folder: the first songs are here, the count is of all", (await main.locator("tbody tr.song-row").count()) === 3 && all > 3, `${all}`)
+  await play.click()
+  await sleep(300)
+  check("long folder: Play waits for the rest", (await queue()) === 0 && (await play.getAttribute("aria-busy")) === "true")
+  free()
+  await sleep(900)
+  check("long folder: and then plays all of them", (await queue()) === all && (await play.getAttribute("aria-busy")) === null, `${await queue()} of ${all}`)
+  held = new Promise((done) => (free = done))
+  fail = true
+  await open()
+  free()
+  await main.getByRole("button", { name: /try again/i }).waitFor()
+  check("long folder: when the rest fails, no count and no songs stay", (await head.getByText(/^\d+ songs?$/).count()) === 0 && (await main.locator("tbody tr.song-row").count()) === 0)
+  await page.unroute(url)
 }
 
 /** History takes a new listen while it is open, keeps the place, and says how little was heard. */
@@ -2191,6 +2461,12 @@ async function ownServer({ page }) {
     await listed.waitFor()
     const [{ name, id }] = await servers()
     check("own-server: the list names the server on its songs", (await listed.innerText()).includes(name))
+    const size = page.viewportSize()
+    await page.setViewportSize({ width: 1000, height: 640 })
+    await sleep(300)
+    const title = await listed.getByText("Server song 1", { exact: true }).evaluate((e) => ({ needs: e.scrollWidth, has: e.clientWidth }))
+    check("own-server: in a small window its name leaves the title its room", title.has >= title.needs, JSON.stringify(title))
+    await page.setViewportSize(size)
     await page.waitForFunction(() => [...document.querySelectorAll('img[src*="/api/servers/"]')].some((i) => i.naturalWidth > 0))
     check("own-server: and shows their cover", true)
     const song = (await apiCall("GET", `/songs?source=server:${id}&limit=10`)).data.find((s) => s.title === "Server song 1")
@@ -2206,7 +2482,7 @@ async function ownServer({ page }) {
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
     const asks = await dialog.innerText()
-    check("own-server: Remove asks first and names what goes", /This takes 4 songs, 1 tag on them and \d+ plays? in your history out of your library/.test(asks), asks)
+    check("own-server: Remove asks first and names what goes", asks.includes("This takes 4 songs and 1 tag on them out of your library. Tags and plays come back when the same songs do."), asks)
     await dialog.getByRole("button", { name: "Cancel" }).click()
     check("own-server: Cancel keeps it", (await servers()).length === 1)
     await row.getByRole("button", { name: `Remove ${name}` }).click()
@@ -2257,9 +2533,14 @@ async function cloudStorage({ page }) {
     await password.press("Enter")
     const folder = add.getByLabel("Signed in. Which folder holds your music?")
     await folder.waitFor()
+    await folder.click()
+    await openList(page).waitFor()
+    const offered = (await openList(page).getByRole("option").allInnerTexts()).join()
     check("cloud-storage: after signing in, a folder is asked for, all of it first",
-      (await folder.locator("option").allInnerTexts()).join() === "All folders,Films,Music")
-    await folder.selectOption("Music")
+      offered === "All folders,Films,Music" && (await folder.innerText()) === "All folders", offered)
+    await page.keyboard.press("Escape")
+    await openList(page).waitFor({ state: "detached" })
+    await choose(page, folder, "Music")
     await add.getByRole("button", { name: "Add", exact: true }).click()
     const row = page.locator('.set-row[data-setting^="server-"]:not([data-setting="server-add"])')
     await row.getByText("2 songs, read").waitFor()
@@ -2314,7 +2595,7 @@ async function cloudStorage({ page }) {
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
     const asks = await dialog.innerText()
-    check("cloud-storage: Remove asks first and names what goes", /This takes 2 songs and \d+ plays? in your history out of your library/.test(asks), asks)
+    check("cloud-storage: Remove asks first and names what goes", asks.includes("This takes 2 songs out of your library. Tags and plays come back when the same songs do."), asks)
     await dialog.getByRole("button", { name: "Remove" }).click()
     await row.waitFor({ state: "detached" })
     check("cloud-storage: Remove removes it and its songs",
@@ -2326,7 +2607,7 @@ async function cloudStorage({ page }) {
     await add.getByLabel("User name").fill(fake.user)
     await password.fill("new horse")
     await password.press("Enter")
-    await folder.selectOption("Films")
+    await choose(page, folder, "Films")
     await add.getByRole("button", { name: "Add", exact: true }).click()
     await row.getByText("Signed in, but there are no music files yet.").waitFor()
     check("cloud-storage: a storage with no music is not an error", (await row.getByRole("button", { name: "Look now" }).count()) === 1)
@@ -2334,6 +2615,203 @@ async function cloudStorage({ page }) {
     // the other scenarios count the library's songs
     await removeMade()
     await fake.close()
+  }
+}
+
+/** A longer line under the name pushes none of the buttons beside it out of the page. */
+async function headFits(page, name) {
+  const was = page.viewportSize()
+  for (const width of [1440, 1280, 1000]) {
+    await page.setViewportSize({ width, height: 800 })
+    await sleep(500)
+    const { right, end, cut } = await page.locator("[data-scroll-main] header").evaluate((head) => {
+      const line = head.querySelector("p")
+      return {
+        right: Math.max(...[...head.querySelectorAll("button")].map((b) => b.getBoundingClientRect().right)),
+        end: head.getBoundingClientRect().right,
+        cut: line.scrollWidth - line.clientWidth,
+      }
+    })
+    check(`${name}: at ${width} the head's buttons are all there and its line is whole`, right <= end && cut <= 1, `buttons to ${right} of ${end}, ${cut} px cut`)
+  }
+  await page.setViewportSize(was)
+}
+
+/** Lines of a list whose songs are not in the library stand in it as gray rows, and take their song when it is there. */
+async function waitingRows({ page }) {
+  const { data: [song] } = await apiCall("GET", "/songs?limit=1&sort=title")
+  const name = `e2e waiting ${Date.now()}`
+  const form = new FormData()
+  // the addition makes it unsure, whatever length the song has
+  const table = ["Title,Artist", `"Nowhere To Be Found","Nobody"`, `"${song.title} (Remastered 2011)","${song.artist}"`].join("\n")
+  form.append("file", new Blob([table]), `${name}.csv`)
+  const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
+  try {
+    check("waiting-rows: a list of which nothing is surely there is made", list.matched_count === 0 && list.unmatched_paths.length === 2, JSON.stringify(list))
+    await page.reload()
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await page.getByText("Not in your library", { exact: true }).waitFor()
+    await headFits(page, "waiting-rows")
+    check("waiting-rows: a placeholder that has no room ends in an ellipsis", await page.locator(".view-search input").evaluate((el) => getComputedStyle(el).textOverflow) === "ellipsis")
+    await page.getByRole("button", { name: /^Yes, .* is this one$/ }).click()
+    const row = page.locator(`[data-scroll-main] tr[data-song-id="${song.id}"]`)
+    await row.waitFor()
+    const left = (at) => at.evaluate((e) => Math.round(e.getBoundingClientRect().left))
+    const [gray, white] = [await left(page.getByText("Nowhere To Be Found", { exact: true })), await left(row.getByText(song.title, { exact: true }))]
+    check("waiting-rows: the name of a gray row stands under those of the songs", gray === white, `${gray} and ${white}`)
+    const gone = page.getByText("Nowhere To Be Found", { exact: true })
+    const remove = async () => {
+      await page.getByRole("button", { name: "Remove Nowhere To Be Found from this playlist" }).click()
+      await gone.waitFor({ state: "detached" })
+    }
+    const missing = page.locator("[data-scroll-main] header .count-more")
+    await remove()
+    const none = await missing.count()
+    await page.getByRole("button", { name: "Undo" }).click()
+    await gone.waitFor()
+    const { data: back } = await apiCall("GET", `/playlists/${list.playlist_id}`)
+    const above = (await gone.boundingBox()).y < (await row.boundingBox()).y
+    check("waiting-rows: Undo puts a removed row back in its place, and the head counts it",
+      none === 0 && (await missing.innerText()).includes("1 missing") && above && back.waiting?.[0]?.position === 0 && back.songs[0].position === 1,
+      JSON.stringify({ none, above, waiting: back.waiting, song: back.songs[0]?.position }))
+    await remove()
+    const { data: now } = await apiCall("GET", `/playlists/${list.playlist_id}`)
+    check("waiting-rows: Yes puts the song in its place, and a row can be removed", now.songs.length === 1 && now.songs[0].id === song.id && !now.waiting)
+  } finally {
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+  }
+}
+
+/** With Aurora's own engine a kept song is opened by the shell; one whose copy is gone by then is streamed. The shell and
+ *  its engine are a stand-in here. */
+async function keptInOwnEngine(page, songs) {
+  const app = await page.context().browser().newPage()
+  try {
+    const streamed = []
+    app.on("request", (r) => {
+      const song = /\/songs\/(\d+)\/remote-stream/.exec(r.url())
+      if (song) streamed.push(Number(song[1]))
+    })
+    await app.addInitScript(({ port, token }) => {
+      if (token) window.__AURORA_TOKEN__ = token
+      localStorage.setItem("aurora-welcome-dismissed", "1")
+      const callbacks = []
+      const listeners = []
+      const tell = (payload) => setTimeout(() => listeners.forEach((id) => callbacks[id - 1]({ event: "aurora-audio", id, payload })))
+      window.__shell = { loads: [], gone: false }
+      const does = {
+        sidecar_endpoint: () => port,
+        "plugin:event|listen": ({ event, handler }) => {
+          if (event === "aurora-audio") listeners.push(handler)
+          return handler
+        },
+        audio_load: ({ voice, songId }) => {
+          window.__shell.loads.push(songId)
+          tell(window.__shell.gone ? { type: "loaderror", voice, reason: "file", message: "gone" } : { type: "load", voice, duration: 20 })
+        },
+        audio_play: ({ voice }) => tell({ type: "play", voice }),
+      }
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        transformCallback: (callback) => callbacks.push(callback),
+        unregisterCallback: () => {},
+        convertFileSrc: (path) => path,
+        invoke: async (cmd, args) => does[cmd]?.(args) ?? null,
+      }
+    }, { port: Number(new URL(API).port), token: TOKEN })
+    await app.goto(APP)
+    await app.waitForFunction(() => window.__auroraTest !== undefined, null, { timeout: 30_000 })
+    await app.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).waitFor()
+    await setCrossfade(app, 0)
+    await app.evaluate(() => window.__auroraTest.settings.setState({ audioEngine: "native" }))
+    const look = async () => ({ ...(await readState(app)), loads: await app.evaluate(() => window.__shell.loads), streamed: [...streamed] })
+
+    await playQueue(app, [songs[0]])
+    await sleep(2500)
+    const own = await look()
+    check("keep-offline: the own engine plays a kept song", own.isPlaying && own.seek > 1 && own.loads.join() === `${songs[0].id}` && !own.streamed.length, JSON.stringify(own))
+
+    await app.evaluate(() => { window.__shell.gone = true })
+    await playQueue(app, [songs[1]])
+    await sleep(2500)
+    const back = await look()
+    check("keep-offline: one whose copy is gone is streamed", back.isPlaying && back.seek > 1 && back.loads[1] === songs[1].id && back.streamed.includes(songs[1].id), JSON.stringify(back))
+    check("keep-offline: and nothing is said of it", (await app.locator("[data-sonner-toast]").count()) === 0)
+  } finally {
+    await app.close()
+  }
+}
+
+/** Songs of cloud storage kept on this computer: from the menu, in the head of the list, in Settings, and playing when the
+ *  storage is gone. */
+async function keepOffline({ page }) {
+  const fake = await fakeWebdav()
+  const made = []
+  let open = true
+  try {
+    const { data: server } = await apiCall("POST", "/servers", { kind: "webdav", url: fake.url, username: fake.user, password: "right horse", folder: "Music" })
+    await fetch(`${API}/api/servers/${server.id}/sync`, { method: "POST" }).then((r) => r.text())
+    const songs = (await apiCall("GET", `/songs?source=server:${server.id}&limit=10&sort=title`)).data
+    const name = `e2e kept ${Date.now()}`
+    const { data: list } = await apiCall("POST", "/playlists", { name })
+    made.push(list.id)
+    for (const song of songs) await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
+    await page.reload()
+    const entry = page.locator(".night-sidebar").getByText(name, { exact: true })
+    await entry.click()
+    const head = page.locator("[data-scroll-main] header")
+    await head.getByText(name).waitFor()
+    const pick = async (label) => {
+      // the menu offers it once the window has asked what can be kept
+      const item = page.getByRole("menuitem", { name: label, exact: true })
+      for (let i = 0; i < 20; i++) {
+        await entry.click({ button: "right" })
+        if (await item.count()) return item.click()
+        await page.keyboard.press("Escape")
+        await sleep(500)
+      }
+      throw new Error(`the menu does not offer "${label}"`)
+    }
+    await pick("Keep on this computer")
+    await head.getByText("2 of 2 kept").waitFor({ timeout: 20_000 })
+    check("keep-offline: the head of the list says how many are kept", true)
+    await headFits(page, "keep-offline")
+    check("keep-offline: the side bar marks the list", (await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).count()) === 1)
+    await keptInOwnEngine(page, songs)
+
+    await fake.close()
+    open = false
+    const net = await page.context().newCDPSession(page)
+    await net.send("Network.enable")
+    await net.send("Network.setCacheDisabled", { cacheDisabled: true })
+    await setCrossfade(page, 0)
+    await playQueue(page, songs)
+    await sleep(2500)
+    const state = await readState(page)
+    check("keep-offline: a kept song plays when the storage is gone", state.songId === songs[0].id && state.isPlaying && state.seek > 1, JSON.stringify(state))
+    await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
+    await page.keyboard.press("ArrowRight")
+    await sleep(1500)
+    const sought = await readState(page)
+    check("keep-offline: and seeking works in it", sought.isPlaying && sought.seek > state.seek + 4, `seek ${sought.seek.toFixed(1)}`)
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    const row = page.locator('[data-setting="kept"]')
+    check("keep-offline: Settings says how much room they take", /\d MB of 10 GB/.test(await row.innerText()), await row.innerText())
+    await choose(page, row.getByLabel("Most space for kept songs"), "Up to 25 GB")
+    await row.getByText("of 25 GB").waitFor()
+
+    await pick("Stop keeping")
+    await page.locator(".night-sidebar").getByRole("img", { name: "Kept on this computer" }).waitFor({ state: "detached" })
+    check("keep-offline: Stop keeping lets the list go", (await apiCall("GET", "/kept")).data.lists.length === 0)
+  } finally {
+    await page.evaluate(() => window.__auroraTest.player.getState().clearQueue())
+    await apiCall("PUT", "/kept/limit", { gb: 10 })
+    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
+    for (const s of (await apiCall("GET", "/servers")).data) await apiCall("DELETE", `/servers/${s.id}?confirm=true`)
+    if (open) await fake.close()
   }
 }
 
@@ -2357,11 +2835,13 @@ async function playlistToPlaylist() {
     const title = page.locator("[data-scroll-main] h1")
     await open("e2e long sky")
     await page.locator(".shelf-room").waitFor()
-    /** where the front cover is once it has come to rest: the same place in ten frames of the scene */
+    /** where the front cover is once it has come to rest: the same place in ten frames of the scene. A frame moves it by
+     *  0.05 s at most, so a machine that draws two a second needs half a minute. */
     const front = () => page.evaluate(() => new Promise((done, fail) => {
-      const late = setTimeout(() => fail(new Error("the covers do not come to rest")), 25_000)
-      let last, still = 0
+      let last, still = 0, frames = 0
+      const late = setTimeout(() => fail(new Error(`the covers do not come to rest: ${frames} frames, the front one at ${last}`)), 90_000)
       const off = window.__auroraTest.stage.onFrame((f) => {
+        frames++
         const x = f.shelf.find((s) => s.away < 0.01)?.x
         still = Math.abs(x - last) < 0.02 ? still + 1 : 0
         last = x
@@ -2401,6 +2881,67 @@ async function playlistToPlaylist() {
 
 /** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
  *  only the last page is drawn. */
+// The aurora all around (Settings): it is drawn, no lighter than words can stand on, and stays where it is when the page changes.
+async function skyAround({ lib }) {
+  const { browser, page } = await openApp({ gpu: true })
+  const missing = []
+  page.on("console", (m) => /curtains of light/.test(m.text()) && missing.push(m.text()))
+  try {
+    await setCrossfade(page, 0)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const side = page.locator(".night-sidebar")
+    const go = async (name) => { await side.getByRole("button", { name, exact: true }).click(); await sleep(1500) }
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await go("Settings")
+    if (!(await page.locator(".skies canvas").count())) await page.getByText("Look and motion", { exact: true }).first().click()
+    const choice = page.getByRole("radiogroup", { name: "Aurora", exact: true })
+    await choice.getByText("All around", { exact: true }).click()
+    await sleep(1500)
+    const words = "[data-scroll-main] *, .night-sidebar * { visibility: hidden !important }"
+    /** the light behind the page, as shares of white: the lightest spot where words stand, and a row of spots in the sky */
+    const seen = async () => {
+      const style = await page.addStyleTag({ content: words })
+      await sleep(200)
+      const shot = (await page.screenshot()).toString("base64")
+      await style.evaluate((e) => e.remove())
+      return page.evaluate(async (png) => {
+        const picture = new Image()
+        picture.src = `data:image/png;base64,${png}`
+        await picture.decode()
+        const canvas = new OffscreenCanvas(picture.width, picture.height), draw = canvas.getContext("2d")
+        draw.drawImage(picture, 0, 0)
+        const light = (x, y, w, h) => {
+          const { data } = draw.getImageData(x, y, w, h), all = []
+          for (let i = 0; i < data.length; i += 4) {
+            const [r, g, b] = [0, 1, 2].map((k) => { const v = data[i + k] / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 })
+            all.push(r * 0.2126 + g * 0.7152 + b * 0.0722)
+          }
+          return all.sort((a, b) => a - b)
+        }
+        const list = light(280, 400, 1100, 360)
+        const row = Array.from({ length: 24 }, (_, i) => { const l = light(290 + i * 46, 400, 30, 60); return l.reduce((a, b) => a + b, 0) / l.length })
+        return { top: list.at(-1), row }
+      }, shot)
+    }
+    if (!(await page.evaluate(() => document.documentElement.hasAttribute("data-sky-around")))) return check("sky around: the choice reaches the scene", false)
+    await go("All Songs")
+    if (!(await page.locator(".shelf-room").count())) return console.log("SKIP sky around: no 3D graphics here")
+    const list = await seen()
+    await go("Settings")
+    const settings = await seen()
+    check("sky around: this chip draws the curtains", missing.length === 0, missing.join(" "))
+    // the quiet text's own colour, on the lightest spot
+    const contrast = (top) => (0.4566 + 0.05) / (top + 0.05)
+    check("sky around: words can be read on its lightest spot", contrast(list.top) >= 4.5 && contrast(settings.top) >= 4.5, `list ${contrast(list.top).toFixed(1)}:1, Settings ${contrast(settings.top).toFixed(1)}:1`)
+    const most = Math.max(...list.row), least = Math.min(...list.row)
+    check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
+    const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
+    check("sky around: it stays where it is from page to page", moved < most * 0.6, `at most ${moved.toFixed(4)} of ${most.toFixed(4)}`)
+  } finally {
+    await browser.close()
+  }
+}
+
 async function calmPages({ lib }) {
   const { browser, page } = await openApp({ gpu: true })
   try {
@@ -2803,7 +3344,7 @@ async function dialogs({ page, lib }) {
   await go("Settings")
   await page.getByRole("button", { name: "Remove audio" }).waitFor()
   const chooser = page.waitForEvent("filechooser", { timeout: 5000 }).then(() => true, () => false)
-  await page.getByText("From another player: an M3U, M3U8 or JSON file.").click()
+  await page.getByText("From another player or service: an M3U, M3U8, CSV or JSON file.").click()
   check("dialogs: a press on the row for bringing in a playlist asks for a file", await chooser)
 }
 
@@ -3164,11 +3705,394 @@ async function columnWidths({ page, lib }) {
   }
 }
 
+/** The app's dropdown by keyboard and pointer: in a dialog, in a popover, and over a list of songs. */
+async function dropdowns({ page }) {
+  const before = page.viewportSize()
+  const made = []
+  const list = openList(page)
+  const gone = () => list.waitFor({ state: "detached" })
+  const focused = () => page.evaluate(() => document.activeElement?.textContent)
+  const focusOn = (text) => page.waitForFunction((t) => document.activeElement?.role === "option" && document.activeElement.textContent === t, text, { timeout: 5000 })
+    .then(() => true, () => false)
+  const inWindow = async (name) => {
+    await list.waitFor()
+    await sleep(200)
+    const { width, height } = page.viewportSize()
+    const box = await list.boundingBox()
+    const top = await list.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    })
+    check(`dropdowns: the list ${name} lies within the window, over everything`,
+      top && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box))
+  }
+  try {
+    await page.setViewportSize({ width: 1000, height: 640 })
+    const long = `e2e drop 00 ${"a very long name ".repeat(8).trim()}`
+    for (const name of [long, ...Array.from({ length: 24 }, (_, i) => `e2e drop ${String(i + 1).padStart(2, "0")}`), "Zebra e2e drop"]) {
+      made.push((await apiCall("POST", "/playlists", { name })).data.id)
+    }
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    const main = page.locator("[data-scroll-main]")
+    await main.locator("tbody tr").first().click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Edit details" }).click()
+    const dialog = page.getByRole("dialog")
+    const playlist = dialog.getByRole("combobox", { name: "Add to playlist", exact: true })
+    await playlist.focus()
+    await page.keyboard.press("Enter")
+    check("dropdowns: Enter opens the list at the chosen option", await focusOn("Select a playlist…"), await focused())
+    await inWindow("in a dialog")
+    const names = await list.getByRole("option").allTextContents()
+    const cut = await list.getByRole("option", { name: long, exact: true }).locator("span").evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")
+    check("dropdowns: a long list scrolls inside, and a long name ends in an ellipsis", cut && await list.evaluate((el) => el.scrollHeight > el.clientHeight))
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[1])
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[2])
+    await page.keyboard.press("Enter")
+    await gone()
+    check("dropdowns: the arrows and Enter choose", (await playlist.innerText()) === names[2] && await dialog.isVisible(), `${await playlist.innerText()} of ${names[2]}`)
+    check("dropdowns: the focus is back on the control", await playlist.evaluate((el) => el === document.activeElement))
+
+    await page.keyboard.press("ArrowDown")
+    await focusOn(names[2])
+    await page.keyboard.press("z")
+    check("dropdowns: a letter jumps to what begins with it", await focusOn("Zebra e2e drop"), await focused())
+    await page.keyboard.press("Escape")
+    await gone()
+    await sleep(300)
+    check("dropdowns: Escape closes the list, not the dialog, and chooses nothing", await dialog.isVisible() && (await playlist.innerText()) === names[2])
+
+    await playlist.click()
+    await list.waitFor()
+    await page.mouse.click(4, 4)
+    await gone()
+    await sleep(300)
+    check("dropdowns: so does a press beside the dialog", await dialog.isVisible())
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    check("dropdowns: a second Escape closes the dialog", true)
+
+    await main.getByRole("combobox", { name: /^Sort: / }).click()
+    await inWindow("of Sort")
+    await list.getByRole("option", { name: "Title Z–A", exact: true }).click()
+    await gone()
+    await page.locator('th[aria-sort="descending"]').filter({ hasText: "Title" }).waitFor()
+    check("dropdowns: Sort sorts", (await main.getByRole("combobox", { name: /^Sort: / }).innerText()) === "Title Z–A")
+    await choose(page, main.getByRole("combobox", { name: /^Sort: / }), "Title A–Z")
+
+    await page.locator(".night-sidebar").getByRole("button", { name: "Mix", exact: true }).click()
+    await page.locator(".mix-write").click()
+    await page.getByRole("button", { name: "Add filter", exact: true }).click()
+    await dialog.getByRole("option", { name: "Last played", exact: true }).click()
+    await dialog.getByRole("option", { name: "in the last", exact: true }).click()
+    const amount = dialog.getByRole("spinbutton", { name: "Custom amount", exact: true })
+    const look = () => amount.evaluate((el) => ({ line: getComputedStyle(el).outlineStyle, size: `${el.offsetWidth} x ${el.offsetHeight}` }))
+    const calm = await look()
+    await amount.focus()
+    const lit = await look()
+    check("dropdowns: the number beside them shows its focus, at the same size", calm.line === "none" && lit.line === "solid" && lit.size === calm.size, JSON.stringify([calm, lit]))
+    const unit = dialog.getByRole("combobox", { name: "Custom unit", exact: true })
+    await unit.focus()
+    await page.keyboard.press("ArrowDown")
+    await focusOn("days")
+    await inWindow("in a popover")
+    await page.keyboard.press("Escape")
+    await gone()
+    await sleep(300)
+    check("dropdowns: Escape leaves the popover as it is", await unit.isVisible() && (await unit.innerText()) === "days")
+    await choose(page, unit, "weeks")
+    check("dropdowns: and a pick leaves it open", await unit.isVisible() && (await unit.innerText()) === "weeks")
+  } finally {
+    for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
+    await page.setViewportSize(before)
+  }
+}
+
+/** The list of columns over everything in a small window: by pointer and keyboard, and a column moved with either. */
+async function columnList({ page }) {
+  const before = page.viewportSize()
+  const main = page.locator("[data-scroll-main]")
+  const button = main.locator("button", { hasText: /^Columns$/ })
+  const list = page.getByRole("dialog", { name: "Columns", exact: true })
+  const gone = () => list.waitFor({ state: "detached" })
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+  const order = () => list.getByRole("checkbox").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")))
+  const grip = (name) => list.getByRole("button", { name: `Move ${name}`, exact: true })
+  const press = async (key) => {
+    await page.keyboard.press(key)
+    await sleep(350)
+  }
+  try {
+    await page.setViewportSize({ width: 1000, height: 640 })
+    await page.reload()
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await main.locator("tbody tr").first().waitFor()
+    await button.click()
+    await list.waitFor()
+    await sleep(200)
+    const seen = await list.evaluate((el) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect()
+      const middle = (left + right) / 2
+      const over = [top + 12, (top + bottom) / 2, bottom - 12].every((y) => el.contains(document.elementFromPoint(middle, y)))
+      return { over, inside: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight, left, top, right, bottom }
+    })
+    check("column-list: it lies whole within a small window, over everything", seen.over && seen.inside, JSON.stringify(seen))
+    await press("Escape")
+    await gone()
+    check("column-list: Escape closes it, and the focus is back on the button", await focused(button))
+
+    await button.click()
+    await list.waitFor()
+    await main.locator("h1").click()
+    await gone()
+    check("column-list: a press outside closes it", true)
+
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await list.waitFor()
+    const was = await order()
+    const [first, second] = was
+    await grip(first).focus()
+    await press("Space")
+    await press("ArrowDown")
+    await press("Escape")
+    check("column-list: Escape puts back a column that is being moved, and leaves the list open",
+      await list.isVisible() && (await order()).join() === was.join() && await focused(grip(first)), (await order()).join())
+    await press("Space")
+    await press("ArrowDown")
+    await press("Space")
+    const moved = await order()
+    check("column-list: the keyboard moves a column", moved[0] === second && moved[1] === first && await list.isVisible(), moved.join())
+
+    const from = await grip(second).boundingBox()
+    const to = await grip(first).boundingBox()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 8, { steps: 3 })
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 + 4, { steps: 6 })
+    await sleep(200)
+    await page.mouse.up()
+    await sleep(400)
+    check("column-list: and so does the pointer", (await order()).join() === was.join() && await list.isVisible(), (await order()).join())
+
+    await press("Escape")
+    await gone()
+    check("column-list: then Escape closes it", await focused(button))
+  } finally {
+    await page.setViewportSize(before)
+  }
+}
+
+/** Albums and History that take their time: nothing at first, then gray shapes where the real ones come to stand. */
+async function slowPages({ page, lib }) {
+  await apiCall("POST", `/songs/${lib.get("len_300s.flac").id}/played`, { started_at: Math.floor(Date.now() / 1000), listened_ms: 200_000 })
+  await page.reload()
+  const side = page.locator(".night-sidebar")
+  const go = (name) => side.getByRole("button", { name, exact: true }).click()
+  const main = page.locator("[data-scroll-main]")
+  const pages = [
+    { name: "Albums", api: /\/api\/albums(\?|$)/, gray: ".wall-gray", real: ".mix-hit" },
+    { name: "History", api: /\/api\/history\?/, gray: "[data-gray]", real: "[data-scroll-main] [data-at]" },
+  ]
+  for (const { name, api, gray, real } of pages) {
+    // seen once, so that it is known how many there are
+    await go(name)
+    await page.locator(real).first().waitFor()
+    await go("All Songs")
+    await main.locator("tbody tr").first().waitFor()
+    await sleep(500)
+    const late = async (route) => {
+      await sleep(2000)
+      await route.continue()
+    }
+    await page.route(api, late)
+    try {
+      const after = await page.evaluate(({ name, gray }) => new Promise((done) => {
+        const from = performance.now()
+        const look = () => {
+          const ms = performance.now() - from
+          if (document.querySelector(gray) || ms > 1900) done(ms)
+          else requestAnimationFrame(look)
+        }
+        ;[...document.querySelectorAll(".night-sidebar button")].find((b) => b.textContent.trim() === name).click()
+        look()
+      }), { name, gray })
+      check(`slow-pages: ${name} shows nothing at first, then gray shapes`, after >= 390 && after < 1900, `after ${Math.round(after)} ms`)
+      const box = (selector) => page.locator(selector).first().evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return [x, y, width, height].map(Math.round)
+      })
+      await sleep(300)
+      const stood = await box(gray)
+      await page.locator(real).first().waitFor()
+      await sleep(500)
+      const stands = await box(real)
+      check(`slow-pages: the first of ${name} stands where its gray shape stood`, stood.every((v, i) => Math.abs(v - stands[i]) <= 1), `${stood} and ${stands}`)
+      check(`slow-pages: and no gray shape of ${name} is left`, (await page.locator(gray).count()) === 0)
+    } finally {
+      await page.unroute(api, late)
+    }
+  }
+}
+
+/** Songs dragged from a list onto a playlist of the side bar; a click and the grip that sorts do what they did. */
+async function dragToPlaylist({ page }) {
+  await setCrossfade(page, 0)
+  const songs = (await apiCall("GET", "/songs?limit=1000&sort=title&order=asc")).data.filter((s) => s.title.startsWith("Tone ")).slice(0, 4)
+  const run = Date.now()
+  const lists = []
+  for (const name of [`e2e drag one ${run}`, `e2e drag three ${run}`]) lists.push((await apiCall("POST", "/playlists", { name })).data)
+  const [one, three] = lists
+  const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar")
+  const chip = page.locator("[data-song-drag]")
+  const row = (song) => main.locator(`tr[data-song-id="${song.id}"]`)
+  const entry = (list) => side.locator(`[data-playlist="${list.id}"]`)
+  const inside = async (list) => (await apiCall("GET", `/playlists/${list.id}`)).data.songs.map((s) => s.id).join()
+  const ids = (list) => list.map((s) => s.id).join()
+  const current = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.id ?? null)
+  const allSongs = async () => {
+    await side.getByRole("button", { name: "All Songs", exact: true }).click()
+    await page.getByPlaceholder(/^Search titles/).fill("Tone ")
+    await main.locator("tbody tr").first().filter({ hasText: "Tone " }).waitFor()
+    await row(songs[3]).waitFor()
+    // the answer to the search draws the list anew
+    await sleep(800)
+  }
+  const middle = async (what) => {
+    const box = await what.boundingBox()
+    return [box.x + box.width / 2, box.y + box.height / 2]
+  }
+  /** takes a row by its title and holds it at a point */
+  const hold = async (song, to) => {
+    const [x, y] = await middle(row(song).getByText(song.title, { exact: true }).first())
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 10, y, { steps: 2 })
+    await page.mouse.move(...to, { steps: 8 })
+  }
+  try {
+    await page.reload()
+    await allSongs()
+    const before = await current()
+
+    await entry(one).scrollIntoViewIfNeeded()
+    await hold(songs[1], await middle(entry(one)))
+    const lit = await side.locator("[data-playlist] > button:first-child").evaluateAll((all) => all.filter((b) => b.classList.contains("bg-[var(--fill-2)]")).length)
+    check("drag: the chip names the playlist, which alone lights up", (await chip.innerText()) === `Add to ${one.name}` && lit === 1, `${await chip.innerText()}, ${lit} lit`)
+    await page.mouse.up()
+    await sleep(800)
+    check("drag: the song is in the playlist", (await inside(one)) === `${songs[1].id}`, `[${await inside(one)}]`)
+    check("drag: the chip is gone, and nothing was played", (await chip.count()) === 0 && (await current()) === before)
+
+    // ticked in another order than the list's, and taken by one of them
+    for (const i of [3, 0, 2]) await row(songs[i]).getByText(songs[i].title, { exact: true }).first().click({ modifiers: ["Control"] })
+    const ticked = main.locator("tbody").getByRole("checkbox", { checked: true })
+    const listed = await main.locator("tbody tr[data-selected]").evaluateAll((rows) => rows.map((r) => Number(r.dataset.songId)).join())
+
+    const nowhere = await middle(side.getByRole("button", { name: "Settings", exact: true }))
+    await hold(songs[2], nowhere)
+    check("drag: ticked songs go together", (await chip.innerText()) === "3 songs", await chip.innerText())
+    await page.mouse.up()
+    await sleep(300)
+    check("drag: let go elsewhere, nothing happens", (await ticked.count()) === 3 && (await row(songs[2]).isVisible()) && (await current()) === before && (await inside(three)) === "")
+
+    await entry(three).scrollIntoViewIfNeeded()
+    await hold(songs[2], await middle(entry(three)))
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await sleep(300)
+    check("drag: Escape puts them back and leaves the ticks", (await ticked.count()) === 3 && (await inside(three)) === "", `${await ticked.count()} ticked`)
+
+    await hold(songs[2], await middle(entry(three)))
+    await page.mouse.up()
+    await sleep(1200)
+    check("drag: three ticked songs are added in the list's order", (await inside(three)) === listed && listed.split(",").length === 3, `[${await inside(three)}] of [${listed}]`)
+    check("drag: and the ticks are gone", (await ticked.count()) === 0)
+
+    await page.reload()
+    await allSongs()
+    await row(songs[0]).getByText(songs[0].title, { exact: true }).first().click()
+    await page.waitForFunction((id) => window.__auroraTest.player.getState().currentSong?.id === id, songs[0].id, { timeout: 5000 }).catch(() => {})
+    check("drag: a click still plays", (await current()) === songs[0].id)
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+
+    await row(songs[0]).click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Go to album" }).click()
+    await row(songs[0]).waitFor()
+    await sleep(800)
+    await hold(songs[0], nowhere)
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await sleep(500)
+    check("drag: Escape does not leave the album's page", await row(songs[0]).isVisible())
+
+    await entry(three).getByText(three.name).click()
+    const [first, second, third] = listed.split(",").map((id) => songs.find((s) => s.id === Number(id)))
+    await row(third).waitFor()
+    await sleep(500)
+    const grip = await middle(main.getByRole("button", { name: `Move ${first.title}`, exact: true }))
+    await page.mouse.move(...grip)
+    await page.mouse.down()
+    await page.mouse.move(grip[0], grip[1] + 10, { steps: 2 })
+    await page.mouse.move(grip[0], (await middle(row(second)))[1] + 4, { steps: 8 })
+    check("drag: the grip takes nothing to the side bar", (await chip.count()) === 0)
+    await page.mouse.up()
+    await sleep(800)
+    check("drag: the grip still sorts", (await inside(three)) === ids([second, first, third]), `[${await inside(three)}]`)
+  } finally {
+    await page.mouse.up()
+    for (const list of lists) await apiCall("DELETE", `/playlists/${list.id}`)
+  }
+}
+
+/** Keys the listener chooses, in a real dialog with real focus. */
+async function ownKeys({ page, lib }) {
+  const list = page.getByRole("dialog")
+  const cap = (action) => list.getByRole("button", { name: `Change the key for ${action}`, exact: true })
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"))
+  await playQueue(page, [lib.get("len_300s.flac"), lib.get("len_20s.flac")])
+  await sleep(800)
+  await page.keyboard.press("?")
+  await cap("Next song").click()
+  await page.keyboard.press("Space")
+  await sleep(300)
+  check("own-keys: Space keeps its place, and nothing pauses", (await list.innerText()).includes("Space always plays and pauses.") && (await readState(page)).isPlaying)
+  check("own-keys: the keyboard is still on the key", (await focused()) === "Change the key for Next song" && !(await list.innerText()).includes("Press a key"), await focused())
+
+  await cap("Next song").click()
+  await page.mouse.click(5, 300)
+  await sleep(400)
+  check("own-keys: a click beside the list only ends the waiting", (await list.count()) === 1 && !(await list.innerText()).includes("Press a key"))
+  await cap("Next song").click()
+  await page.keyboard.press("Escape")
+  await sleep(400)
+  check("own-keys: so does Escape", (await list.count()) === 1 && (await cap("Next song").innerText()) === "N")
+
+  await cap("Next song").click()
+  await page.keyboard.press("p")
+  await list.getByRole("button", { name: "Use it here" }).click()
+  check("own-keys: a key in use is traded", (await cap("Next song").innerText()) === "P" && (await cap("Previous song").innerText()) === "N" && (await focused()) === "Change the key for Next song")
+  await page.keyboard.press("Escape")
+  await list.waitFor({ state: "detached" })
+  await page.keyboard.press("p")
+  await sleep(600)
+  check("own-keys: and does the other thing from then on", (await readState(page)).queueIndex === 1, `song ${(await readState(page)).queueIndex}`)
+
+  await page.keyboard.press("?")
+  await list.getByRole("button", { name: "Reset keys" }).click()
+  check("own-keys: Reset brings the usual ones back", (await cap("Next song").innerText()) === "N" && (await list.getByRole("button", { name: "Reset keys" }).count()) === 0)
+  await page.keyboard.press("Escape")
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
   "control-colours": controlColours,
   "calm-pages": calmPages,
+  "sky-around": skyAround,
   "early-play": earlyPlay,
   "late-ready": lateReady,
   "stage": stageStays,
@@ -3176,6 +4100,7 @@ const SCENARIOS = {
   "settings": settings,
   "words-in-time": wordsInTime,
   "pronunciation": pronunciation,
+  "translation": translation,
   "side-bar-mark": sideBarMark,
   "nothing-found": nothingFound,
   "song-menu": menuTargets,
@@ -3217,8 +4142,16 @@ const SCENARIOS = {
   "cloud-storage": cloudStorage,
   "assistants": assistants,
   "dialogs": dialogs,
+  "folder-first": folderFirst,
   "start-window": startWindow,
   "playlist-to-playlist": playlistToPlaylist,
+  "keep-offline": keepOffline,
+  "waiting-rows": waitingRows,
+  "dropdowns": dropdowns,
+  "column-list": columnList,
+  "own-keys": ownKeys,
+  "slow-pages": slowPages,
+  "drag-to-playlist": dragToPlaylist,
   "watched-folder": watchedFolder,
 }
 

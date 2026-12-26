@@ -3,10 +3,11 @@ import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
+import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
 import { loadIndex } from "@/mix/index"
-import type { ApiResponse, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
+import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "./types"
 
 const BATCH = 5000
@@ -72,6 +73,7 @@ export function albumTarget({ name, artist, load, ...rest }: AlbumOf): Target {
     album: name,
     albumBy: artist,
     artist: artist === "Various Artists" ? null : artist,
+    keep: keepingOf({ album: name, artist }),
     music: { ...lazy(load ?? (() => fetchAlbum(name, artist))), from: { kind: "album", name, by: artist } },
     ...rest,
   }
@@ -84,9 +86,12 @@ export function folderTarget(path: string, recursive = true): Target {
   return { kind: "folder", path, music: { ...lazy(load), from: { kind: "folder", path } } }
 }
 
-export function playlistTarget({ id, name, song_count }: { id: number; name: string; song_count: number }): Target {
+export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Playlist, "id" | "name" | "song_count" | "waiting_count">): Target {
   const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
-  return { kind: "playlist", id, name, count: song_count, music: lazy(load, id) }
+  return {
+    kind: "playlist", id, name, count: song_count, missing: waiting_count, music: lazy(load, id),
+    keep: keepingOf({ playlist: id }),
+  }
 }
 
 export function smartTarget(sp: SmartPlaylistDefinition): Target {

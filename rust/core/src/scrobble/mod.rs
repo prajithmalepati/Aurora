@@ -74,6 +74,22 @@ impl Config {
     }
 }
 
+/// A sign-in that is in use, read in one go: its credential goes to its own address only.
+#[derive(Clone)]
+pub struct Account {
+    pub provider: &'static str,
+    /// What its listens wait under, see [`queue_name`].
+    pub queue: String,
+    pub url: String,
+    pub credential: String,
+}
+
+/// The `provider` of rows in the queue. Listens for a server of the user's own
+/// carry its address, so they never go to another.
+pub fn queue_name(provider: &str, base_url: Option<&str>) -> String {
+    base_url.map_or_else(|| provider.to_string(), |url| format!("{provider} {url}"))
+}
+
 /// Per-database scrobbling state shared by the routes and the sender.
 pub struct Runtime {
     pub config: Config,
@@ -89,13 +105,28 @@ impl Runtime {
         cv.notify_all();
     }
 
-    /// Providers that are connected, usable and available in this build.
-    pub fn active_providers(&self) -> Vec<&'static str> {
-        let s = secrets::load(&self.secrets_path);
+    /// The sign-ins that are connected, usable and available in this build.
+    pub fn accounts(&self) -> Vec<Account> {
+        let mut s = secrets::load(&self.secrets_path);
         PROVIDERS
             .into_iter()
-            .filter(|p| self.config.available(p) && s.connections.get(*p).is_some_and(|c| c.valid))
+            .filter(|p| self.config.available(p))
+            .filter_map(|provider| {
+                let c = s.connections.remove(provider).filter(|c| c.valid)?;
+                let usual = if provider == LASTFM { &self.config.lastfm_url } else { &self.config.listenbrainz_url };
+                Some(Account {
+                    provider,
+                    queue: queue_name(provider, c.base_url.as_deref()),
+                    url: c.base_url.unwrap_or_else(|| usual.clone()),
+                    credential: c.credential,
+                })
+            })
             .collect()
+    }
+
+    /// The account whose listens wait under `queue`, if it is still in use.
+    pub fn account(&self, queue: &str) -> Option<Account> {
+        self.accounts().into_iter().find(|a| a.queue == queue)
     }
 }
 
@@ -135,6 +166,7 @@ pub fn status(conn: &rusqlite::Connection, rt: &Runtime) -> Vec<serde_json::Valu
         .into_iter()
         .map(|p| {
             let c = s.connections.get(p);
+            let address = c.and_then(|c| c.base_url.as_deref());
             serde_json::json!({
                 "provider": p,
                 "available": rt.config.available(p),
@@ -142,7 +174,8 @@ pub fn status(conn: &rusqlite::Connection, rt: &Runtime) -> Vec<serde_json::Valu
                 "valid": c.is_some_and(|c| c.valid),
                 "user_name": c.and_then(|c| c.user_name.clone()),
                 "last_success_at": c.and_then(|c| c.last_success_at),
-                "pending": crate::db::scrobble::pending_count(conn, p).unwrap_or(0),
+                "address": address,
+                "pending": crate::db::scrobble::pending_count(conn, &queue_name(p, address)).unwrap_or(0),
             })
         })
         .collect()
@@ -156,9 +189,16 @@ pub(crate) fn unix_now() -> i64 {
 }
 
 pub(crate) fn http_client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent("Aurora")
+    build_client(reqwest::blocking::Client::builder())
+}
+
+/// For a token that belongs to one address: a redirect is not followed.
+pub(crate) fn staying_client() -> Result<reqwest::blocking::Client, String> {
+    build_client(reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()))
+}
+
+fn build_client(builder: reqwest::blocking::ClientBuilder) -> Result<reqwest::blocking::Client, String> {
+    crate::proxy::on_blocking(builder.timeout(std::time::Duration::from_secs(15)).user_agent("Aurora"))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -182,7 +222,7 @@ pub(crate) fn classify(status: u16, headers: &reqwest::header::HeaderMap, body: 
         200..=299 => Outcome::Ok,
         401 | 403 => Outcome::Unauthorized,
         429 => Outcome::RateLimited(retry_after(headers)),
-        408 | 500..=599 => Outcome::Transient(format!("HTTP {status}")),
+        300..=399 | 408 | 500..=599 => Outcome::Transient(format!("HTTP {status}")),
         _ => Outcome::Permanent(format!("HTTP {status}: {}", body.chars().take(200).collect::<String>())),
     }
 }
