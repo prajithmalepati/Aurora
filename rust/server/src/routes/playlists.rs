@@ -740,7 +740,9 @@ pub async fn export_playlist(
                 // M3U / M3U8 — return raw text (Python parity)
                 let mut lines = vec!["#EXTM3U".to_string()];
                 // a list of paths has no place for a song without a file: left out, and the window says how many
-                for s in songs.iter().filter(|s| s["file_path"].as_str().is_some_and(|p| !p.is_empty())) {
+                // a path with a line break would read back as two songs
+                let written = |p: &str| !p.is_empty() && !p.contains(['\n', '\r']);
+                for s in songs.iter().filter(|s| s["file_path"].as_str().is_some_and(written)) {
                     let duration = s.get("duration").and_then(|v| v.as_i64()).unwrap_or(-1);
                     let artist = s.get("artist").and_then(|v| v.as_str()).unwrap_or("");
                     let title = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -750,6 +752,7 @@ pub async fn export_playlist(
                     } else {
                         format!("{} - {}", artist, title)
                     };
+                    let artist_title = artist_title.replace(char::is_control, " ");
                     lines.push(format!("#EXTINF:{},{}", duration, artist_title));
                     lines.push(file_path.replace('\\', "/"));
                 }
