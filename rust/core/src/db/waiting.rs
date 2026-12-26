@@ -193,7 +193,7 @@ pub(crate) fn end_of(conn: &Connection, playlist_id: i64) -> rusqlite::Result<i6
 }
 
 /// A row at `position` is gone: what stands after it moves up.
-pub(super) fn close_gap(conn: &Connection, playlist_id: i64, position: i64) -> rusqlite::Result<()> {
+pub(crate) fn close_gap(conn: &Connection, playlist_id: i64, position: i64) -> rusqlite::Result<()> {
     for table in ["playlist_songs", "playlist_missing"] {
         conn.execute(
             &format!("UPDATE {table} SET position = position - 1 WHERE playlist_id = ?1 AND position > ?2"),

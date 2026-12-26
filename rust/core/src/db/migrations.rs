@@ -399,6 +399,8 @@ const MIGRATIONS: &[Migration] = &[
             "ALTER TABLE servers ADD COLUMN second_url TEXT",
             // 1 = the user said yes to this add-on at an address of the home network
             "ALTER TABLE addons ADD COLUMN at_home INTEGER NOT NULL DEFAULT 0",
+            // in a folder's playlist: the file there that brought the song in, if the song's own file is elsewhere
+            "ALTER TABLE playlist_songs ADD COLUMN copy_path TEXT",
         ],
     },
 ];
@@ -1301,7 +1303,7 @@ mod tests {
             }
             for (table, column) in [
                 ("songs", "isrc"), ("songs", "mbid"), ("servers", "look_every"), ("servers", "held_back"),
-                ("servers", "second_url"), ("addons", "at_home"),
+                ("servers", "second_url"), ("addons", "at_home"), ("playlist_songs", "copy_path"),
             ] {
                 assert!(column_exists(&conn, table, column), "{table}.{column}");
             }

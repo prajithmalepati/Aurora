@@ -58,12 +58,21 @@ pub struct ScanResult {
     pub pictures: usize,
     /// Songs whose file is gone since the last scan, or there again.
     pub marked: usize,
+    /// Songs that left a folder's playlist with the copy that brought them in.
+    pub copies_gone: usize,
 }
 
 impl ScanResult {
     /// Whether the library is another one than before the scan.
     pub fn changed_library(&self) -> bool {
-        self.imported + self.replaced + self.marked + self.waiting_found + self.pictures + self.playlists_created > 0
+        self.imported
+            + self.replaced
+            + self.marked
+            + self.copies_gone
+            + self.waiting_found
+            + self.pictures
+            + self.playlists_created
+            > 0
     }
 }
 
@@ -139,14 +148,18 @@ fn walk_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             walk_recursive(&path, out);
         } else if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = format!(".{}", ext.to_lowercase());
-                if SUPPORTED_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    out.push(path);
-                }
+            if is_supported(&path) {
+                out.push(path);
             }
         }
     }
+}
+
+/// Whether the file's name is that of an audio file Aurora reads.
+pub(super) fn is_supported(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| SUPPORTED_EXTENSIONS.contains(&format!(".{}", ext.to_lowercase()).as_str()))
 }
 
 /// Atomically replace an existing song row with a higher-quality version.
@@ -554,6 +567,9 @@ pub fn import_scanned_songs_opts(
     }
 
     result.playlists_created = folders.update_playlists(conn, options.folder_playlists)?;
+    if total_files > 0 && !cancelled {
+        result.copies_gone = folders.drop_deleted_copies(conn, &scan_prefix)?;
+    }
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
