@@ -4,9 +4,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { shortcutCategories } from "@/lib/shortcuts"
-
-const categories = shortcutCategories()
+import { MOD, shortcutCategories } from "@/lib/shortcuts"
+import { useSettingsStore } from "@/stores/settingsStore"
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
@@ -31,6 +30,8 @@ export function KeyboardShortcutsOverlay({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const changed = useSettingsStore((s) => s.shortcutKeys)
+  const categories = shortcutCategories(MOD, changed)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -54,7 +55,7 @@ export function KeyboardShortcutsOverlay({
               <div className="flex flex-col gap-2">
                 {cat.shortcuts.map((entry) => (
                   <div
-                    key={entry.keys}
+                    key={entry.id ?? entry.keys}
                     className="flex items-center justify-between"
                   >
                     <span

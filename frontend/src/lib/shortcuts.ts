@@ -1,6 +1,45 @@
-/* The keyboard shortcuts as the overview and About list them. `hooks/shortcutFor.ts` acts on them. */
+/* The keyboard shortcuts as the overview lists them. `hooks/shortcutFor.ts` acts on them. */
+
+/** The shortcuts whose key can be changed, with their usual keys. */
+export const DEFAULT_KEYS = {
+  next: "n",
+  previous: "p",
+  "volume-down": "[",
+  "volume-up": "]",
+  mute: "m",
+  shuffle: "l",
+  repeat: "r",
+  find: "/",
+  settings: "s",
+  "now-playing": "f",
+}
+
+export type Changeable = keyof typeof DEFAULT_KEYS
+export type Keys = typeof DEFAULT_KEYS
+/** only what differs from the usual keys */
+export type ChangedKeys = Partial<Keys>
+
+export const F_KEY = /^F([1-9]|1[0-2])$/
+
+/** A saved table as far as it can be used: one key each, or else the usual keys. */
+export function toKeys(value: unknown): ChangedKeys {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const changed: ChangedKeys = {}
+  for (const [action, key] of Object.entries(value)) {
+    if (!Object.hasOwn(DEFAULT_KEYS, action) || key === DEFAULT_KEYS[action as Changeable]) continue
+    if (typeof key !== "string" || !(F_KEY.test(key) || (key.length === 1 && !/[\s?\d]/.test(key) && key === key.toLowerCase()))) return {}
+    changed[action as Changeable] = key
+  }
+  const all = Object.values({ ...DEFAULT_KEYS, ...changed })
+  return new Set(all).size === all.length ? changed : {}
+}
+
+/** A key as its cap shows it. */
+export const capOf = (key: string) => (/^[a-z]$/.test(key) ? key.toUpperCase() : key)
 
 export interface ShortcutEntry {
+  /** set where the key can be changed */
+  id?: Changeable
   /** parts of a combination are joined with " + " */
   keys: string
   action: string
@@ -14,37 +53,39 @@ export interface ShortcutCategory {
 export const MOD =
   typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"
 
-export function shortcutCategories(mod: string = MOD): ShortcutCategory[] {
+export function shortcutCategories(mod: string = MOD, changed: ChangedKeys = {}): ShortcutCategory[] {
+  const table = { ...DEFAULT_KEYS, ...changed }
+  const row = (id: Changeable, action: string) => ({ id, keys: capOf(table[id]), action })
   return [
     {
       name: "Playback",
       shortcuts: [
         { keys: "Space", action: "Play / Pause" },
         { keys: "←  →", action: "Seek 5s back / forward" },
-        { keys: "N", action: "Next song" },
-        { keys: "P", action: "Previous song" },
-        { keys: "[", action: "Volume down 5%" },
-        { keys: "]", action: "Volume up 5%" },
-        { keys: "M", action: "Mute / Unmute" },
+        row("next", "Next song"),
+        row("previous", "Previous song"),
+        row("volume-down", "Volume down 5%"),
+        row("volume-up", "Volume up 5%"),
+        row("mute", "Mute / Unmute"),
       ],
     },
     {
       name: "Queue",
       shortcuts: [
-        { keys: "L", action: "Toggle shuffle" },
-        { keys: "R", action: "Cycle repeat (off → all → one)" },
+        row("shuffle", "Toggle shuffle"),
+        row("repeat", "Cycle repeat (off → all → one)"),
         { keys: "Alt + ←  →", action: "Move the focused cover in Now Playing" },
       ],
     },
     {
       name: "Navigation",
       shortcuts: [
-        { keys: "/", action: "Search in Mix" },
+        row("find", "Search in Mix"),
         { keys: `${mod} + F`, action: "Search in Mix" },
         { keys: "1 — 9", action: "Quick switch to playlist" },
-        { keys: "S", action: "Toggle settings" },
+        row("settings", "Toggle settings"),
         { keys: `${mod} + ,`, action: "Search in settings" },
-        { keys: "F", action: "Now Playing" },
+        row("now-playing", "Now Playing"),
       ],
     },
     {
