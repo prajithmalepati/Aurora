@@ -3227,7 +3227,12 @@ async function usabilityLooks({ page, lib }) {
   await page.getByRole("button", { name: "Open queue" }).click()
   const rows = page.locator(".side-panel [data-queue-at]")
   await rows.first().waitFor()
+  await sleep(400)
+  const ends = () => page.locator(".side-panel .tabular-nums.w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
+  const lengths = await ends()
+  check("looks: the lengths in the queue end on one line", lengths.length === songs.length && new Set(lengths).size === 1, lengths.join())
   await rows.first().hover()
+  check("looks: also when a row is pointed at", JSON.stringify(await ends()) === JSON.stringify(lengths), (await ends()).join())
   const boxes = await rows.first().getByRole("button").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
   check("looks: a queue row's buttons are 28 px or more, 4 px apart",
     // the grip, Remove and More
