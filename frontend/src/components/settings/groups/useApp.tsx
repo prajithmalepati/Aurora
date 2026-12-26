@@ -124,7 +124,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         control: <Action onClick={() => copy(log, "Path")}>Copy path</Action>,
       },
       {
-        id: "query", group: "app", more: true, name: "Typed filters in Mix", line: "“Write a query” in Mix understands AND, OR, NOT and brackets.", words: "filter syntax query boolean and or not tags search help",
+        id: "query", group: "app", more: true, name: "Typed filters in Mix", line: "“Spell it out” in Mix understands AND, OR, NOT and brackets.", words: "filter syntax query boolean and or not tags search help",
         below: <dl className="set-examples">{FILTERS.map(([query, means]) => <div key={query}><dt>{query}</dt><dd>{means}</dd></div>)}</dl>,
       },
       {

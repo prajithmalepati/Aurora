@@ -29,18 +29,29 @@ function tighten(head: HTMLElement, by: number) {
   else delete head.dataset.tight
 }
 
-/** Let as little as possible give way for the rows to end at `end`. Whether that can be. */
-function fit(head: HTMLElement, rows: HTMLElement[], end: number, height: number) {
+/** How many lines the title takes, or would. */
+function linesOf(title: Element) {
+  const sentence = title.querySelector<HTMLElement>(".mix-say")
+  return sentence ? Math.round(sentence.offsetHeight / parseFloat(getComputedStyle(title).lineHeight)) : 1
+}
+
+/** Let as little as possible give way for the rows to end at `end`, in a height that `stands`. Whether that can be. */
+function fit(head: HTMLElement, rows: HTMLElement[], end: number, stands: (height: number) => boolean) {
   // what sticks out into the head's own padding is no overflow to a browser
   const fits = () =>
-    head.offsetHeight === height && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
+    stands(head.offsetHeight) && rows.every((row) => whole(row) && row.getBoundingClientRect().right <= end + 1)
   const title = head.querySelector("h1")
   // where the line under the name says more than a count, its lengths go before a word of it is cut
   const line = head.querySelector(".count-more")?.closest("p")
   const most = head.matches(".shelf-head") ? 5 : 1
   for (const by of most === 1 ? [0, 1] : [0, 1, 2, 3]) {
     tighten(head, by)
-    if (fits() && (!title || whole(title)) && (!line || whole(line))) return true
+    if (fits() && (!title || (whole(title) && linesOf(title) === 1)) && (!line || whole(line))) return true
+  }
+  // Mix's sentence has a second line for what does not fit into one; 1.5 is 2 with a whole search field
+  for (const by of title && linesOf(title) > 1 ? [1.5, 2, 3] : []) {
+    tighten(head, by)
+    if (fits() && linesOf(title!) <= 2) return true
   }
   // a long title is cut, and nothing more goes for it
   for (const all of line ? [true, false] : [false]) {
@@ -56,7 +67,9 @@ function fit(head: HTMLElement, rows: HTMLElement[], end: number, height: number
 function settle(head: HTMLElement, rows: HTMLElement[]) {
   free(head)
   if (!head.matches(".shelf-head")) return
-  fit(head, rows, head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight || "0"), head.offsetHeight)
+  const height = head.offsetHeight
+  // a sentence that gets more room may need a line less
+  fit(head, rows, head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight || "0"), (now) => now <= height)
 }
 
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
@@ -68,7 +81,7 @@ function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   const height = head.offsetHeight
   head.style.paddingRight = `${room}px`
   head.dataset.aside = ""
-  if (!fit(head, rows, end, height)) settle(head, rows)
+  if (!fit(head, rows, end, (now) => now === height)) settle(head, rows)
 }
 
 /** The rows are drawn from where they are seen now: `room` is set once, the way there is by transform. */

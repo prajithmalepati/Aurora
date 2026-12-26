@@ -2,7 +2,7 @@
 
 ## Queries
 
-A query combines tag names, playlist names and conditions. Upper and lower case make no difference.
+To write one, open **Mix** and press **Spell it out**. A query combines tag names, playlist names and conditions. Upper and lower case make no difference.
 
 | Write | To get |
 |---|---|
