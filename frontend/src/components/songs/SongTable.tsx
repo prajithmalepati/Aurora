@@ -80,15 +80,17 @@ interface CheckboxProps {
   indeterminate?: boolean
   onChange: () => void
   ariaLabel: string
+  title?: string
 }
 
-function Checkbox({ checked, indeterminate, onChange, ariaLabel }: CheckboxProps) {
+function Checkbox({ checked, indeterminate, onChange, ariaLabel, title }: CheckboxProps) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={indeterminate ? "mixed" : checked}
       aria-label={ariaLabel}
+      title={title}
       onClick={(e) => { e.stopPropagation(); onChange() }}
       className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150"
       style={{
@@ -121,6 +123,8 @@ interface TableHeaderProps {
   isAllSelected: boolean
   isIndeterminate: boolean
   onSelectAll: () => void
+  /** How many the box ticks, when the list holds more than are loaded. */
+  loadedOnly?: number
   isDraggable?: boolean
   /** The width's grip of a column, where widths can be changed. */
   grip?: (col: ColumnDef) => React.ReactNode
@@ -136,7 +140,8 @@ function Draggable({ when, overlay, children, ...handlers }: DndContextProps & {
   )
 }
 
-function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, grip }: TableHeaderProps) {
+function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, loadedOnly, isDraggable, grip }: TableHeaderProps) {
+  const some = loadedOnly === undefined ? undefined : `Select the ${loadedOnly} loaded songs`
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
 
   return (
@@ -151,7 +156,8 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
               checked={isAllSelected}
               indeterminate={isIndeterminate}
               onChange={onSelectAll}
-              ariaLabel="Select all songs"
+              ariaLabel={some ?? "Select all songs"}
+              title={some}
             />
           </th>
         )}
@@ -778,6 +784,7 @@ export function SongTable({
             isAllSelected={isAllSelected}
             isIndeterminate={!isAllSelected && selectedIds.size > 0}
             onSelectAll={toggleSelectAll}
+            loadedOnly={hasMore ? songs.length : undefined}
             isDraggable={isDraggable}
             grip={grip}
           />

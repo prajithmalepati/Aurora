@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { draw, act } from "@/test/miniDom"
 import { SongTable } from "../SongTable"
 import type { RowActions } from "../SongRow"
+import { useSongStore } from "@/stores/songStore"
 import type { Song } from "@/types"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
@@ -50,5 +51,21 @@ describe("ticking songs", () => {
     await act(async () => {})
     await table.press("Song 2", { shiftKey: true })
     expect(table.text()).toContain("2 selected")
+  })
+})
+
+describe("the box in the head", () => {
+  const box = async (table: Awaited<ReturnType<typeof ticking>>) =>
+    table.all((props) => props.role === "checkbox")[0]
+
+  it("says that it ticks the loaded songs when there are more", async () => {
+    useSongStore.setState({ hasMore: true, totalCount: 352 })
+    const table = await draw(<SongTable songs={songs} />)
+    await table.press("Select")
+    expect(await box(table)).toMatchObject({ "aria-label": "Select the 6 loaded songs", title: "Select the 6 loaded songs" })
+  })
+
+  it("says all songs when they are all there", async () => {
+    expect(await box(await ticking())).toMatchObject({ "aria-label": "Select all songs" })
   })
 })
