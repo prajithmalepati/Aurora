@@ -38,7 +38,7 @@ struct Looks {
     drives: Duration,
 }
 
-const LOOKS: Looks = Looks { first: Duration::from_secs(20), drives: Duration::from_secs(60) };
+const LOOKS: Looks = Looks { first: Duration::from_secs(5), drives: Duration::from_secs(60) };
 
 /// Start the background file watcher.
 ///
@@ -409,7 +409,7 @@ mod tests {
         let music = tempfile::tempdir().unwrap();
         put_song(&music.path().join("album/a.wav"));
         let (_data, db_path) = watching(music.path());
-        let (_handle, _stop) = start_background_watcher(db_path.clone());
+        let (_handle, _stop) = start_with(db_path.clone(), Looks { first: NEVER, drives: NEVER });
         tokio::time::sleep(Duration::from_millis(500)).await;
         put_song(&music.path().join("album/b.wav"));
         comes_to(&db_path, SONGS, 2).await;

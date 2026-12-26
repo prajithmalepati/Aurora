@@ -2939,7 +2939,7 @@ async function watchedFolder({ page }) {
   const music = mkdtempSync(join(tmpdir(), "aurora-watched-"))
   const row = page.locator("tr[data-at]").filter({ hasText: "wandering-tone" })
   const beside = page.locator("tr[data-at]").filter({ hasText: "wandering-beside" })
-  // the window asks every ten seconds, and at once when it is seen again
+  // the window asks every five seconds, and at once when it is seen again
   const comes = async (state) => {
     for (let i = 0; i < 24; i++) {
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
