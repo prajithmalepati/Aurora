@@ -803,6 +803,10 @@ async function panelRoom({ page, lib }) {
     await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
   }
   const main = page.locator("[data-scroll-main]")
+  /** The buttons and the field that can be seen in the page's head, and where they stand. */
+  const inHead = () => page.evaluate(() => [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
+    .filter((e) => e.offsetWidth)
+    .map((e) => `${e.getAttribute("aria-label") || e.innerText || e.placeholder} ${Math.round(e.getBoundingClientRect().x)}`).join(", "))
   const boxes = () => page.evaluate(() => {
     const view = document.querySelector("[data-scroll-main]")
     const what = [view, ...view.querySelectorAll("thead th, tbody tr, .mix-hit")]
@@ -822,6 +826,7 @@ async function panelRoom({ page, lib }) {
       if (view === "All Songs") await main.evaluate((el) => (el.scrollTop = 300))
       await sleep(800)
       const stood = await boxes()
+      const held = await inHead()
       for (const name of ["Open queue", "Open lyrics"]) {
         await page.getByRole("button", { name }).click()
         await sleep(500)
@@ -833,6 +838,8 @@ async function panelRoom({ page, lib }) {
         await page.keyboard.press("Escape")
         await sleep(400)
         check(`panel at ${width}, ${view}, ${name}: nothing moves on closing`, (await boxes()) === stood)
+        const holds = await inHead()
+        check(`panel at ${width}, ${view}, ${name}: the head holds what it held before`, holds === held, `${held} | ${holds}`)
       }
     }
   }
