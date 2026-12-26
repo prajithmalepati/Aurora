@@ -100,8 +100,9 @@ function place(head: HTMLElement, parts: string | undefined, out: boolean, move:
     row.animate([{ transform: `translateX(${from[i] - beside[i]}px)` }, { transform: `translateX(${back[i] - beside[i]}px)` }], GOES),
   )
   ways[0].onfinish = () => {
-    settle(head, rows)
+    // a row still on its way would be measured where it is drawn, past the head's end: everything would give way
     ways.forEach((way) => way.cancel())
+    settle(head, rows)
   }
 }
 
