@@ -305,31 +305,35 @@ struct SameFile {
     missing: bool,
 }
 
-/// The row at `path` if it was stored from a file with this mtime.
+/// The row at `path` if it was stored from a file with this mtime and size. Some
+/// tag editors keep the time; a size that was never stored says nothing.
 fn row_of_same_file(
     conn: &Connection,
     path: &str,
     mtime: Option<f64>,
+    size: Option<i64>,
 ) -> rusqlite::Result<Option<SameFile>> {
     let row = conn
-        .prepare_cached("SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1")?
+        .prepare_cached("SELECT id, file_mtime, missing_since, file_size FROM songs WHERE file_path = ?1")?
         .query_row([path], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, Option<f64>>(1)?,
                 r.get::<_, Option<String>>(2)?.is_some(),
+                r.get::<_, Option<i64>>(3)?,
             ))
         })
         .optional()?;
-    Ok(row.and_then(|(id, stored, missing)| {
-        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0);
+    Ok(row.and_then(|(id, stored, missing, stored_size)| {
+        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0) && agree(stored_size, size);
         same.then_some(SameFile { id, missing })
     }))
 }
 
 /// Asked before reading a file: nothing to read if the library already has it.
 fn unchanged(conn: &Connection, file_path: &Path) -> rusqlite::Result<Option<SameFile>> {
-    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path))
+    let size = std::fs::metadata(file_path).ok().map(|m| m.len() as i64);
+    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path), size)
 }
 
 fn keep_unchanged(
@@ -821,7 +825,7 @@ fn import_one(
     let incoming_mtime = metadata.file_mtime;
 
     // Rule 1: exact file_path match
-    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime)? {
+    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime, metadata.file_size)? {
         keep_unchanged(conn, row, result, playlist_song_ids)?;
         return Ok(Outcome::Known);
     }
@@ -830,7 +834,7 @@ fn import_one(
         .optional()?;
 
     if let Some(existing_id) = exact {
-        // F6: mtime changed → update in place + count as imported
+        // F6: the file changed → update in place + count as imported
         let art_path = save_art(metadata.album_art_bytes.as_deref());
         if art_path.is_some() {
             result.art_extracted += 1;
@@ -1802,11 +1806,36 @@ mod tests {
     }
 
     /// Put other bytes in a file without changing its mtime.
-    fn corrupt_keeping_mtime(path: &Path) {
+    fn write_keeping_mtime(path: &Path, bytes: &[u8]) {
         let mtime = std::fs::metadata(path).unwrap().modified().unwrap();
-        std::fs::write(path, b"not audio any more").unwrap();
+        std::fs::write(path, bytes).unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_modified(mtime).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_by_a_program_that_keeps_its_time_is_read_again() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("s.wav");
+        std::fs::write(&file, create_minimal_wav()).unwrap();
+        let scan = || import_scanned_songs(&conn, root.path().to_str().unwrap(), None, None, None).unwrap();
+        scan();
+        let mut longer = create_minimal_wav();
+        longer.resize(44 + 3 * 88_200, 0);
+        longer[4..8].copy_from_slice(&(36 + 3 * 88_200u32).to_le_bytes());
+        longer[40..44].copy_from_slice(&(3 * 88_200u32).to_le_bytes());
+        write_keeping_mtime(&file, &longer);
+
+        let again = scan();
+
+        assert_eq!((again.imported, again.new_songs), (1, 0));
+        let duration: i64 = conn.query_row("SELECT duration FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(duration, 3);
+        assert_eq!(scan().skipped_exact, 1);
+        // rows of an old library have no size
+        conn.execute("UPDATE songs SET file_size = NULL", []).unwrap();
+        assert_eq!(scan().skipped_exact, 1);
     }
 
     #[test]
@@ -1818,7 +1847,7 @@ mod tests {
         let folder = root.path().to_str().unwrap();
         import_scanned_songs(&conn, folder, None, None, None).unwrap();
         conn.execute("UPDATE songs SET missing_since = 'then'", []).unwrap();
-        corrupt_keeping_mtime(&file);
+        write_keeping_mtime(&file, &vec![b'x'; create_minimal_wav().len()]);
 
         let result = import_scanned_songs(&conn, folder, Some("P"), None, None).unwrap();
 
