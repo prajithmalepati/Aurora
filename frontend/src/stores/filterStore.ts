@@ -1,8 +1,8 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { FilterResult, ApiResponse, Song } from "@/types"
-import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
+import { newLoad } from "@/mix/play"
 import { useTagStore } from "@/stores/tagStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { toast } from "@/lib/toast"
@@ -89,6 +89,42 @@ function getKnownAtoms(): string[] {
   return [...tags, ...playlists]
 }
 
+/** raised by every question and by clearing: only the answer to the newest is shown */
+let question = 0
+
+type Order = (rows: FilterResult[]) => FilterResult[]
+
+/** The songs of `query`, in `order`; shown unless something newer was asked for. Nothing when they cannot be read. */
+async function ask(query: string, order: Order = (rows) => rows): Promise<FilterResult[] | undefined> {
+  const mine = ++question
+  useFilterStore.setState({ loading: true, error: null })
+  const show = (now: Partial<FilterState>) => {
+    if (mine === question) useFilterStore.setState((s) => ({ ...now, loading: false, resultsVersion: s.resultsVersion + 1 }))
+  }
+  try {
+    const results = order((await api.post<ApiResponse<FilterResult[]>>("/filter", { query })).data)
+    show({ results })
+    return results
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : "Unknown error"
+    show({ error: friendlyFilterError(query, message), results: [] })
+  }
+}
+
+/** Play the songs of `query`, unless something else has been started while they were on their way. */
+async function jam(query: string, said: string, order: Order, sort: Order = (rows) => rows): Promise<void> {
+  const load = newLoad()
+  const results = await ask(query, order)
+  if (!results || load.stale()) return
+  const queue = sort(results).filter(isPlayable).map(filterResultToSong)
+  if (!queue.length) {
+    toast.error("No playable songs in this mix")
+    return
+  }
+  load.play(queue[0], queue)
+  toast.success(`${said} ${queue.length} ${queue.length === 1 ? "song" : "songs"}`)
+}
+
 export const useFilterStore = create<FilterState>((set, get) => ({
   query: "",
   results: [],
@@ -146,77 +182,26 @@ export const useFilterStore = create<FilterState>((set, get) => ({
 
   executeFilter: async () => {
     const query = get().query.trim()
-    if (!query) return
-
-    set({ loading: true, error: null })
-    try {
-      const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
-      set({ results: res.data, loading: false, resultsVersion: get().resultsVersion + 1 })
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      set({ error: friendlyFilterError(query, message), loading: false, results: [], resultsVersion: get().resultsVersion + 1 })
-    }
+    if (query) await ask(query)
   },
 
   shuffleFilter: async () => {
     const query = get().query.trim()
-    if (!query) return
-
-    set({ loading: true, error: null })
-    try {
-      const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
-      const shuffled = shuffleArray(res.data)
-      set({ results: shuffled, loading: false, resultsVersion: get().resultsVersion + 1 })
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      set({ error: friendlyFilterError(query, message), loading: false, results: [], resultsVersion: get().resultsVersion + 1 })
-    }
+    if (query) await ask(query, shuffleArray)
   },
 
   jamFilter: async (sort = (songs) => songs) => {
     const query = get().query.trim()
-    if (!query) return
-
-    set({ loading: true, error: null })
-    try {
-      const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
-      set({ results: res.data, loading: false, resultsVersion: get().resultsVersion + 1 })
-      const playable = sort(res.data).filter(isPlayable)
-      if (playable.length === 0) {
-        toast.error("No playable songs in this mix")
-        return
-      }
-      const queue = playable.map(filterResultToSong)
-      usePlayerStore.getState().playSong(queue[0], queue)
-      toast.success(`Jamming ${queue.length} ${queue.length === 1 ? "song" : "songs"}`)
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      set({ error: friendlyFilterError(query, message), loading: false, results: [] })
-    }
+    if (query) await jam(query, "Jamming", (rows) => rows, sort)
   },
 
   shuffleAndJamFilter: async () => {
     const query = get().query.trim()
-    if (!query) return
-
-    set({ loading: true, error: null })
-    try {
-      const res = await api.post<ApiResponse<FilterResult[]>>("/filter", { query })
-      const shuffled = shuffleArray(res.data)
-      set({ results: shuffled, loading: false, resultsVersion: get().resultsVersion + 1 })
-      const playable = shuffled.filter(isPlayable)
-      if (playable.length === 0) {
-        toast.error("No playable songs in this mix")
-        return
-      }
-      const queue = playable.map(filterResultToSong)
-      usePlayerStore.getState().playSong(queue[0], queue)
-      toast.success(`Shuffled ${queue.length} ${queue.length === 1 ? "song" : "songs"}`)
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      set({ error: friendlyFilterError(query, message), loading: false, results: [] })
-    }
+    if (query) await jam(query, "Shuffled", shuffleArray)
   },
 
-  clearResults: () => set({ query: "", results: [], error: null, resultsVersion: 0 }),
+  clearResults: () => {
+    question++
+    set({ query: "", results: [], loading: false, error: null, resultsVersion: 0 })
+  },
 }))

@@ -37,7 +37,7 @@ async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[];
 const player = () => usePlayerStore.getState()
 
 /** A new load. Its `stale` says whether something else has been started since. */
-function newLoad() {
+export function newLoad() {
   const mine = ++latest
   let queue = player().queueSeq
   return {

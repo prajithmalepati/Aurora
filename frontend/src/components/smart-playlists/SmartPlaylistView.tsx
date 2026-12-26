@@ -151,10 +151,15 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
 
   // after the menu changed songs, read the matches again
   const revision = useMenu((s) => s.revision)
+  const [openedAt] = useState(revision)
   useEffect(() => {
-    if (!revision) return
-    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
-  }, [revision, playlistId])
+    if (revision === openedAt) return
+    let cancelled = false
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => {
+      if (!cancelled) setSongs(res.data)
+    }, () => {})
+    return () => { cancelled = true }
+  }, [revision, openedAt, playlistId])
 
   const playable = buildSmartPlaylistQueue(songs)
   const from = useMemo(() => ({ kind: "smart", id: playlistId }) as const, [playlistId])
