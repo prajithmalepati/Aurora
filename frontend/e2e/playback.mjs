@@ -1,7 +1,7 @@
 // Real-browser playback checks for the audio orchestrator.
 // Usage: node e2e/playback.mjs [scenario ... | --shard=1/3]   (no args = all). "mix" needs ffmpeg.
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -2933,6 +2933,53 @@ async function startWindow({ page }) {
   await late.close()
 }
 
+/** Songs copied into a watched folder are in the list without a click; an album deleted there goes, the song beside it
+ *  stays. (Without any music left the folder could be another drive's: then nothing goes.) */
+async function watchedFolder({ page }) {
+  const music = mkdtempSync(join(tmpdir(), "aurora-watched-"))
+  const row = page.locator("tr[data-at]").filter({ hasText: "wandering-tone" })
+  const beside = page.locator("tr[data-at]").filter({ hasText: "wandering-beside" })
+  // the window asks every ten seconds, and at once when it is seen again
+  const comes = async (state) => {
+    for (let i = 0; i < 24; i++) {
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      if (await row.waitFor({ state, timeout: 500 }).then(() => true, () => false)) return true
+    }
+    return false
+  }
+  const { data } = await apiCall("POST", "/watch", { path: music })
+  try {
+    await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
+    await page.getByPlaceholder(/^Search titles/).fill("wandering")
+    await sleep(600)
+    mkdirSync(join(music, "Album"))
+    // a file without tags is called by its name
+    writeFileSync(join(music, "Album", "wandering-tone.wav"), wav(7))
+    writeFileSync(join(music, "wandering-beside.wav"), wav(8))
+    check("watched folder: a new song shows up by itself", await comes("visible"))
+    rmSync(join(music, "Album"), { recursive: true })
+    check("watched folder: the songs of a deleted album go", await comes("hidden"))
+    check("watched folder: the song beside it stays", (await beside.count()) === 1)
+  } finally {
+    await apiCall("DELETE", `/watch/${data.id}`)
+    const left = await apiCall("GET", "/songs?search=wandering&limit=10")
+    for (const song of left.data) await apiCall("DELETE", `/songs/${song.id}`)
+    rmSync(music, { recursive: true, force: true })
+  }
+}
+
+/** One second of quiet; `seed` makes it a recording of its own. */
+function wav(seed) {
+  const samples = Buffer.alloc(88_200)
+  for (let i = 0; i < 44_100; i++) samples.writeInt16LE(Math.round(900 * Math.sin((i * (300 + seed)) / 7000)), i * 2)
+  const head = Buffer.alloc(44)
+  head.write("RIFF", 0); head.writeUInt32LE(36 + samples.length, 4); head.write("WAVEfmt ", 8)
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(44_100, 24); head.writeUInt32LE(88_200, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34)
+  head.write("data", 36); head.writeUInt32LE(samples.length, 40)
+  return Buffer.concat([head, samples])
+}
+
 /** The line between two columns goes where the pointer goes, in All Songs and in a playlist; arrows move it too. */
 async function columnWidths({ page, lib }) {
   const before = page.viewportSize()
@@ -3121,6 +3168,7 @@ const SCENARIOS = {
   "dialogs": dialogs,
   "start-window": startWindow,
   "playlist-to-playlist": playlistToPlaylist,
+  "watched-folder": watchedFolder,
 }
 
 const wanted = process.argv.slice(2)

@@ -7,7 +7,7 @@ beforeAll(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const load = () => import("../groups/useFolders")
-const nothing = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0 }
+const nothing = { imported: 0, newSongs: 0, moved: 0, copies: 0, known: 0, replaced: 0 }
 
 describe("what a look into a folder says", () => {
   it("counts the songs it added", async () => {
@@ -26,6 +26,12 @@ describe("what a look into a folder says", () => {
     expect(lookedMessage({ ...nothing, known: 4 }, "New disk")).toBe("Nothing new in New disk")
     expect(lookedMessage({ ...nothing, known: 4, copies: 1 }, "New disk")).toBe("Nothing new in New disk")
     expect(lookedMessage(nothing, "New disk")).toBe("Nothing new in New disk")
+  })
+
+  it("counts the songs a better copy took the place of", async () => {
+    const { lookedMessage } = await load()
+    expect(lookedMessage({ ...nothing, replaced: 2, known: 4 }, "New disk")).toBe("2 songs upgraded from New disk")
+    expect(lookedMessage({ ...nothing, replaced: 1, imported: 3, newSongs: 3 }, "New disk")).toBe("3 songs added from New disk, 1 upgraded")
   })
 })
 
@@ -55,12 +61,18 @@ describe("what is said once a folder is where it was chosen to be", () => {
 })
 
 it("reads from the done event what the look did", async () => {
-  const done = { type: "done", imported: 3, new_songs: 1, moved: 2, skipped_same_format: 1, skipped_lower_quality: 2, skipped_exact: 5 }
+  const done = { type: "done", imported: 3, new_songs: 1, moved: 2, replaced: 4, skipped_same_format: 1, skipped_lower_quality: 2, skipped_exact: 5 }
   const body = new Response(`data: {"type":"total","total":1}\n\ndata: ${JSON.stringify(done)}\n\n`)
   vi.stubGlobal("fetch", async () => body)
   const { look } = await load()
 
   const result = await look("/music", new AbortController().signal, () => {})
 
-  expect(result).toEqual({ imported: 3, newSongs: 1, moved: 2, copies: 3, known: 5 })
+  expect(result).toEqual({ imported: 3, newSongs: 1, moved: 2, copies: 3, known: 5, replaced: 4 })
+})
+
+it("does not take a look that was cut off for one that found nothing", async () => {
+  vi.stubGlobal("fetch", async () => new Response(`data: {"type":"total","total":9}\n\n`))
+  const { look } = await load()
+  await expect(look("/music", new AbortController().signal, () => {})).rejects.toThrow("interrupted")
 })

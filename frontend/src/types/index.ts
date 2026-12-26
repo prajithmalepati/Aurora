@@ -145,15 +145,18 @@ export interface FilterResult {
 }
 export interface ScanResult {
   scanned: number
+  /** new, found again and read again */
   imported: number
+  /** songs the library did not have */
+  new_songs?: number
+  /** songs found again at another path */
+  moved?: number
   replaced: number
   skipped: number
   skipped_exact: number
   skipped_same_format: number
   skipped_lower_quality: number
   errors: { file: string; error: string }[]
-  songs: Song[]
-  replaced_songs: { id: number; replaced_path: string; title: string; artist: string }[]
   art_extracted: number
   playlists_created: number
 }
