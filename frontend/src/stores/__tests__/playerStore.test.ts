@@ -261,6 +261,14 @@ describe("playerStore", () => {
     })
   })
 
+  it("an empty queue has no next song, also with repeat all, and the armed timer stays", () => {
+    usePlayerStore.getState().cycleRepeat()
+    usePlayerStore.getState().setSleepTimer({ mode: "end-of-track" })
+    expect(() => usePlayerStore.getState().skip()).not.toThrow()
+    expect(usePlayerStore.getState()).toMatchObject({ currentSong: null, isPlaying: false, sleepTimer: { mode: "end-of-track" } })
+    usePlayerStore.getState().clearSleepTimer()
+  })
+
   // ── previous ─────────────────────────────────────────────────────────────
 
   describe("previous", () => {

@@ -316,6 +316,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       saveQueueToStorage(get)
       return
     }
+    if (queue.length === 0) return
     // repeat-one is handled by useAudioPlayer onend — pressing Next still advances
     if (queueIndex < queue.length - 1) {
       const nextSong = queue[queueIndex + 1]
