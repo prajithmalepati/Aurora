@@ -148,11 +148,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
   const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
 
-  // The tile without a picture: flat, with a little of the colour the user gave the playlist
-  const heroTileColor = activePlaylist?.color
-    ? `color-mix(in oklab, ${activePlaylist.color} 30%, var(--panel))`
-    : "var(--panel)"
-
   const totalDuration = useMemo(() => {
     if (!activePlaylist) return 0
     return activePlaylist.songs.reduce((sum, s) => sum + (s.duration ?? 0), 0)
@@ -348,7 +343,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     heroArtGrid
   ) : (
     // Paints its own ground: the tile behind it has none when an image was expected
-    <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
+    <div className="w-full h-full flex items-center justify-center" style={{ background: "var(--panel)" }}>
       {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
     </div>
   )
@@ -359,7 +354,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         lead={
           <div
             className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-2xl"
-            style={{ background: heroImage || showArtGrid ? undefined : heroTileColor }}
+            style={{ background: heroImage || showArtGrid ? undefined : "var(--panel)" }}
           >
             <CoverImage
               src={heroImage}

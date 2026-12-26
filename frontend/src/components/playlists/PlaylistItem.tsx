@@ -50,11 +50,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
-          {/* the colour the user gave this playlist */}
-          {playlist.color && (
-            <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />
-          )}
+        <span className={`text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
         </span>
       </span>

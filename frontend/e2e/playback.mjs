@@ -772,6 +772,10 @@ async function wholeList({ page }) {
 }
 
 /** What of a page's head lies under the side panel. */
+/** Opens or closes the song page: its button lies under the whole bar, so it is pressed where the cover is. */
+const pressBar = (page, what) =>
+  page.getByRole("button", { name: `${what} Now Playing` }).click({ position: { x: 40, y: 36 } })
+
 const underPanel = (page) => page.evaluate(() => {
   const edge = document.querySelector("[data-side-panel]").getBoundingClientRect().left
   const all = [...document.querySelectorAll("[data-scroll-main] header :is(button, input)")]
@@ -1270,12 +1274,12 @@ async function settings({ page, lib }) {
 
   await playQueue(page, [lib.get("len_300s.flac")])
   const words = page.locator(".sky-lyrics")
-  await page.getByRole("button", { name: "Open Now Playing" }).click()
+  await pressBar(page, "Open")
   await sleep(900)
   await page.getByRole("button", { name: "Open lyrics" }).click()
   await sleep(600)
   check("settings: lyrics open on the song page", !(await words.evaluate((el) => el.inert)))
-  await page.getByRole("button", { name: "Close Now Playing" }).click()
+  await pressBar(page, "Close")
   await sleep(900)
   check("settings: and are closed after leaving it",
     (await page.locator("[data-side-panel]").count()) === 0 && (await page.getByRole("button", { name: "Open lyrics" }).getAttribute("aria-expanded")) === "false")
@@ -1312,8 +1316,35 @@ async function songPage({ page, lib }) {
     await setCrossfade(page, 0)
     await setRepeat(page, "none")
     await playQueue(page, songs)
+    for (const [width, height] of [[1280, 800], [800, 700], [600, 800]]) {
+      await page.setViewportSize({ width, height })
+      await sleep(400)
+      const hit = await page.evaluate(() => {
+        const bar = document.querySelector(".night-bar")
+        const box = (selector) => bar.querySelector(selector).getBoundingClientRect()
+        const opens = (x, y) => document.elementFromPoint(x, y)?.className === "night-open"
+        const [wave, keys, text] = [box(".night-seek-bar"), box(".night-tp"), box(".night-tx b")]
+        const covered = [...bar.querySelectorAll("button:not(.night-open):not(:disabled)")].filter((button) => {
+          const b = button.getBoundingClientRect()
+          return b.width && document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest("button") !== button
+        })
+        return {
+          open: opens(text.x + 5, text.y + text.height / 2) && opens(keys.right + 6, keys.y + keys.height / 2),
+          wave: [-8, wave.height / 2].some((y) => opens(wave.x + wave.width / 2, wave.y + y)),
+          between: [...bar.querySelectorAll(".night-tp, .night-side")].some((group) => {
+            const all = [...group.children].map((one) => one.getBoundingClientRect()).filter((b) => b.width)
+            return all.slice(1).some((b, i) => opens((all[i].right + b.left) / 2, b.y + b.height / 2))
+          }),
+          covered: covered.map((button) => button.getAttribute("aria-label")),
+        }
+      })
+      check(`song page: at ${width}, the empty places of the bar open it, not the wave, what is near it or the gap between two buttons`, hit.open && !hit.wave && !hit.between, JSON.stringify(hit))
+      check(`song page: at ${width}, every button of the bar can be pressed`, hit.covered.length === 0, hit.covered.join())
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await sleep(400)
     const stood = await words.boundingBox()
-    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await pressBar(page, "Open")
     await sleep(1200)
     check("song page: the player still says what plays", (await words.locator("b").textContent()) === long && (await words.isVisible()))
     const moved = await words.boundingBox()
@@ -1417,7 +1448,7 @@ async function songPage({ page, lib }) {
     await sleep(600)
     const pressed = await player()
     check("carry: a press without moving still plays it", pressed.song === songs[1].id && pressed.queue === on.queue)
-    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await pressBar(page, "Close")
   } finally {
     await page.evaluate(() => window.__auroraTest.settings.getState().setLightShow("full"))
     await page.setViewportSize(before)
@@ -1449,7 +1480,7 @@ async function wordsInTime({ page, lib }) {
     await setCrossfade(page, 0)
     await lookup(false)
     await playQueue(page, [song])
-    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await pressBar(page, "Open")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     const words = page.locator(".sky-lyrics")
@@ -1481,7 +1512,7 @@ async function wordsInTime({ page, lib }) {
     check("timed words: and the song is followed again after 4 s", Math.abs((await top()) - stood) <= 2, `${await top()} of ${stood}`)
 
     // the side panel, on any other page
-    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await pressBar(page, "Close")
     await lookup(false)
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
@@ -1507,12 +1538,12 @@ async function wordsInTime({ page, lib }) {
     check("words in the panel: the wait and the break are note signs", (await notes.count()) === 2 && (await notes.first().getAttribute("aria-current")) === "true", `${await notes.count()}`)
     check("words in the panel: the first line stands near the top", gap >= 0 && gap < 40, `${gap}px`)
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
-    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await pressBar(page, "Open")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     await words.getByRole("button", { name: "Music", exact: true }).first().waitFor()
     check("words on the song page: the same note signs", (await words.getByRole("button", { name: "Music", exact: true }).count()) === 2)
-    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await pressBar(page, "Close")
   } finally {
     for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)
@@ -1535,7 +1566,7 @@ async function pronunciation({ page, lib }) {
   writeFileSync(beside, lines.map((l, i) => `[0${i}:00.00]${l}`).join("\n"), { flag: "wx" })
   try {
     await playQueue(page, [lib.get("len_300s.flac")])
-    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await pressBar(page, "Open")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     await show(words).waitFor()
@@ -1555,7 +1586,7 @@ async function pronunciation({ page, lib }) {
     const hide = await words.getByRole("button", { name: "Hide pronunciation" }).boundingBox()
     check("pronunciation: and the button has not moved", hide.x === button.x && hide.y === button.y, `${button.x},${button.y} → ${hide.x},${hide.y}`)
 
-    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await pressBar(page, "Close")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     const panel = page.locator("[data-side-panel]")
@@ -1749,7 +1780,7 @@ async function historyLive({ page, lib }) {
 /** A playlist's own fade, and a save that does not speak of the fade. */
 async function playlistFade({ page, lib }) {
   const name = `Fade ${Date.now()}`
-  const { data } = await apiCall("POST", "/playlists", { name })
+  const { data } = await apiCall("POST", "/playlists", { name, color: "#a78bfa" })
   await apiCall("POST", `/playlists/${data.id}/songs`, { song_id: lib.get("len_45s.flac").id })
   const read = async () => (await apiCall("GET", `/playlists/${data.id}`)).data
   await page.reload()
@@ -1769,10 +1800,9 @@ async function playlistFade({ page, lib }) {
   await dialog.getByText("Own", { exact: true }).click()
   await dialog.getByRole("slider", { name: "Length of the fade" }).fill("7")
   await dialog.getByText("Late", { exact: true }).click()
-  await dialog.getByRole("radio", { name: "Violet" }).check({ force: true })
   await save()
   const own = await read()
-  check("playlist: its own length, shape and colour are kept",
+  check("playlist: its own length and shape are kept, and the color it had stays",
     own.crossfade_enabled === 1 && own.crossfade_duration_s === 7 && own.crossfade_curve === "lagged" && own.color === "#a78bfa",
     JSON.stringify(own))
   check("playlist: the head says so", (await page.getByRole("button", { name: "Between songs: Fade 7 s" }).count()) === 1)
@@ -1821,7 +1851,7 @@ async function stageStays() {
 /** A song moved in the queue: its cover goes to the new place, it does not jump there. */
 async function coversChangePlaces(page) {
   // the checks before end on the song page
-  if (await page.locator("html[data-night-now]").count()) await page.getByRole("button", { name: "Close Now Playing" }).click()
+  if (await page.locator("html[data-night-now]").count()) await pressBar(page, "Close")
   await sleep(900)
   const lib = await songsByFile()
   const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac", "tone_16_44.flac"].map((f) => lib.get(f))
@@ -2998,13 +3028,15 @@ async function columnWidths({ page, lib }) {
   const main = page.locator("[data-scroll-main]")
   const side = page.locator(".night-sidebar")
   const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-  /** every heading but the title's: its width, its left edge, and whether it is sorted by */
+  /** every heading: its width, its left edge, and whether it is sorted by */
   const heads = () => main.locator("thead").evaluate((head) => Object.fromEntries([...head.querySelectorAll("th")].map((th) => {
     const box = th.getBoundingClientRect()
     return [th.textContent.trim(), { width: box.width, left: box.left, sort: th.getAttribute("aria-sort") }]
   })))
-  const others = (all, label) => JSON.stringify(Object.entries(all).filter(([k]) => k !== "Title" && k !== label)
-    .map(([k, v]) => [k, Math.round(v.width), v.sort]))
+  /** the columns right of a line: they stay where they are */
+  const after = (all, label) => JSON.stringify(Object.entries(all).filter(([, v]) => v.left > all[label].left + 1)
+    .map(([k, v]) => [k, Math.round(v.left), Math.round(v.width)]))
+  const sorts = (all) => JSON.stringify(Object.entries(all).map(([k, v]) => [k, v.sort]))
   const grip = (label) => main.getByRole("separator", { name: `Width of ${label}`, exact: true })
   const hold = async (label) => {
     await main.locator("thead th").filter({ hasText: label }).hover()
@@ -3044,7 +3076,10 @@ async function columnWidths({ page, lib }) {
     const tag = `column widths, ${where}, ${label} by ${by}`
     check(`${tag}: the line stays under the pointer`, worst <= 1, `at worst ${worst.toFixed(2)} px`)
     check(`${tag}: its width follows`, Math.abs(now[label].width - (was[label].width - by)) <= 1, `${was[label].width} → ${now[label].width}`)
-    check(`${tag}: no other column changes, and nothing is sorted`, others(now, label) === others(was, label), others(now, label))
+    // Duration stands left of the line in both lists; at its smallest, the next ones give
+    const left = Math.max(96, was.Duration.width + by)
+    check(`${tag}: the column left of it gives or takes the room`, Math.abs(now.Duration.width - left) <= 1, `${was.Duration.width} → ${now.Duration.width}`)
+    check(`${tag}: nothing right of it moves, and nothing is sorted`, after(now, label) === after(was, label) && sorts(now) === sorts(was), after(now, label))
     check(`${tag}: written once`, writes === 1, `${writes} writes`)
   }
   const open = {
@@ -3073,6 +3108,7 @@ async function columnWidths({ page, lib }) {
     await open["All Songs"]()
     await grip("Artist").waitFor({ state: "attached" })
     const start = (await heads()).Artist.width
+    const startLeft = (await heads()).Duration.width
     let at = await hold("Artist")
     await move("Artist", at, 0, 500)
     const least = (await heads()).Artist.width
@@ -3084,6 +3120,7 @@ async function columnWidths({ page, lib }) {
     await frames()
     await page.mouse.up()
     check("column widths: Escape puts the old width back", Math.abs((await heads()).Artist.width - start) <= 1, `${(await heads()).Artist.width} px, was ${start}`)
+    check("column widths: also that of the column left of the line", Math.abs((await heads()).Duration.width - startLeft) <= 1, `${(await heads()).Duration.width} px, was ${startLeft}`)
 
     await grip("Artist").dblclick()
     await frames()
