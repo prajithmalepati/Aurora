@@ -76,7 +76,8 @@ function useBarGlass() {
 /** stable, so that React does not take the cover away and give it back on every render */
 const miniRef = (element: HTMLElement | null) => stage.setMini(element)
 
-/** The cover and title of what plays, on every page; they open and close Now Playing. */
+/** The cover and title of what plays, on every page. The button lies under the whole bar: a click on any empty place of it
+ *  opens and closes Now Playing. */
 function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
   const lifted = useStage((s) => s.lifted)
   const isCrossfading = usePlayerStore((s) => s.isCrossfading)
@@ -87,11 +88,13 @@ function WhoIsPlaying({ song, hasSong }: { song: Song; hasSong: boolean }) {
 
   return (
     <div className="night-who has-more" {...menuProps(target)}>
-      <button
-        className="night-open"
-        onClick={() => stage.lift(!lifted)}
-        aria-label={lifted ? "Close Now Playing" : "Open Now Playing"}
-      />
+      {(hasSong || lifted) && (
+        <button
+          className="night-open"
+          onClick={() => stage.lift(!lifted)}
+          aria-label={lifted ? "Close Now Playing" : "Open Now Playing"}
+        />
+      )}
       <span className="night-mini" ref={miniRef} style={{ clipPath: MINI_CLIP }}>
         <Cover song={song} />
       </span>
