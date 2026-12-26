@@ -2933,8 +2933,8 @@ async function startWindow({ page }) {
   await late.close()
 }
 
-/** Songs copied into a watched folder are in the list without a click; an album deleted there goes, the song beside it
- *  stays. (Without any music left the folder could be another drive's: then nothing goes.) */
+/** Songs copied into a watched folder are in the list without a click, and a new folder's playlist in the side bar; an
+ *  album deleted there goes, the song beside it stays. (Without any music left the folder could be another drive's: then nothing goes.) */
 async function watchedFolder({ page }) {
   const music = mkdtempSync(join(tmpdir(), "aurora-watched-"))
   const row = page.locator("tr[data-at]").filter({ hasText: "wandering-tone" })
@@ -2947,23 +2947,29 @@ async function watchedFolder({ page }) {
     }
     return false
   }
-  const { data } = await apiCall("POST", "/watch", { path: music })
+  const playlists = async () => (await apiCall("GET", "/playlists")).data.map((p) => p.id)
+  const before = await playlists()
+  const { data } = await apiCall("POST", "/watch", { path: music, folder_playlists: true })
   try {
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
     await page.getByPlaceholder(/^Search titles/).fill("wandering")
     await sleep(600)
-    mkdirSync(join(music, "Album"))
+    mkdirSync(join(music, "wandering-album"))
     // a file without tags is called by its name
-    writeFileSync(join(music, "Album", "wandering-tone.wav"), wav(7))
+    writeFileSync(join(music, "wandering-album", "wandering-tone.wav"), wav(7))
     writeFileSync(join(music, "wandering-beside.wav"), wav(8))
     check("watched folder: a new song shows up by itself", await comes("visible"))
-    rmSync(join(music, "Album"), { recursive: true })
+    const list = page.locator(".night-sidebar").getByText("wandering-album", { exact: true })
+    check("watched folder: the playlist of a new folder shows up by itself",
+      await list.waitFor({ timeout: 5000 }).then(() => true, () => false))
+    rmSync(join(music, "wandering-album"), { recursive: true })
     check("watched folder: the songs of a deleted album go", await comes("hidden"))
     check("watched folder: the song beside it stays", (await beside.count()) === 1)
   } finally {
     await apiCall("DELETE", `/watch/${data.id}`)
     const left = await apiCall("GET", "/songs?search=wandering&limit=10")
     for (const song of left.data) await apiCall("DELETE", `/songs/${song.id}`)
+    for (const id of await playlists()) if (!before.includes(id)) await apiCall("DELETE", `/playlists/${id}`)
     rmSync(music, { recursive: true, force: true })
   }
 }
