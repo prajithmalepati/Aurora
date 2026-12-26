@@ -151,7 +151,9 @@ fn search(conn: &Connection, args: Search) -> Answer {
     let offset = i64::try_from(args.offset).unwrap_or(i64::MAX);
     let (songs, total) = if args.language == Language::Filter {
         let part = FilterPage { limit: PAGE as i64, offset, sort: "title", order: "asc" };
-        queries::filter_songs_page(conn, &args.query, &part).map_err(filter_failed)?
+        let (found, total) = queries::filter_songs_page(conn, &args.query, &part).map_err(filter_failed)?;
+        // a filter counts the names of playlists as tags: read as they are, the songs have their own only
+        (queries::get_songs_by_ids(conn, &ids_of(&found)).map_err(broken)?, total)
     } else {
         queries::list_songs(conn, Some(&args.query), None, "title", "asc", PAGE as i64, offset).map_err(broken)?
     };

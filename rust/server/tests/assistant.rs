@@ -198,6 +198,10 @@ async fn answers_hold_no_paths() {
     assert_eq!(found["data"]["songs"][0]["title"], "Alpha");
     let filtered = app.tool("search_songs", json!({"query": "artist:ben", "language": "filter"})).await;
     assert_eq!(filtered["data"]["songs"][0]["id"], 2);
+    app.tool("make_playlist", json!({"name": "Night", "song_ids": [2, 1]})).await;
+    let by_list = app.tool("search_songs", json!({"query": "Night", "language": "filter"})).await;
+    let ids: Vec<_> = by_list["data"]["songs"].as_array().unwrap().iter().map(|s| (&s["id"], &s["tags"])).collect();
+    assert_eq!(ids, [(&json!(1), &json!([])), (&json!(2), &json!([]))], "a playlist is no tag of its songs");
     let now = app.tool("now_playing", json!({})).await;
     assert_eq!(now["data"]["song"]["title"], "Alpha");
     assert_eq!(now["data"]["queue"]["total"], 2);
