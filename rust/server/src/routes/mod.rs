@@ -10,6 +10,7 @@ pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
+pub(crate) mod proxy;
 pub mod scanner;
 pub(crate) mod scrobble;
 pub(crate) mod servers;
@@ -18,6 +19,7 @@ mod songs;
 pub(crate) mod tag_io;
 mod tags;
 pub(crate) mod translator;
+pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};

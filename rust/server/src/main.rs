@@ -50,6 +50,9 @@ async fn main() -> anyhow::Result<()> {
     let door_files = [aurora_server::assistant::file_for(&db_path), aurora_server::tool_door::file_for(&db_path)];
     spawn_parent_watch(door_files.clone());
 
+    // before anything can go online
+    aurora_core::proxy::load(&aurora_core::scrobble::secrets::path_for(&db_path));
+
     println!("Aurora Rust server starting...");
     println!("  DB path: {}", db_path.display());
     println!("  Port:    {port}");
