@@ -27,7 +27,7 @@
 .shelf-over canvas {
   position: absolute;
   left: 0;
-  top: 0;
+  top: calc(-1 * var(--stage-pad));
   background: var(--night-land);
   visibility: hidden;
 }
