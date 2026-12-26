@@ -17,6 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Before anything is built; the Windows job waits for this one. No tag, nothing to check
+      - name: The tag is the version
+        run: node scripts/tag-version.mjs "$TAG"
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+
       - name: Install system dependencies
         run: |
           sudo apt-get update

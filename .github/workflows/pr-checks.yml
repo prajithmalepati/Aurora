@@ -88,6 +88,10 @@ jobs:
       - name: Licences of what ships
         run: node --test scripts/tests/notices.test.mjs && node scripts/notices.mjs
 
+      # What the release build asks of its tag
+      - name: Tag and version check
+        run: node --test scripts/tests/tag-version.test.mjs
+
       - name: Type-check and build
         run: npm run build
         working-directory: frontend
