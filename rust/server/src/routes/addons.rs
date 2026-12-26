@@ -518,6 +518,12 @@ fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
     })
 }
 
+/// Whether `addon_id` is switched on; `None` when it is not there (any more).
+fn is_enabled(conn: &aurora_core::rusqlite::Connection, addon_id: &str) -> Option<bool> {
+    let addon = aurora_core::db::queries::get_addon(conn, addon_id).ok().flatten()?;
+    addon["enabled"].as_bool()
+}
+
 /// The loopback origin `addon_id` may reach: the one it was registered with,
 /// and only while it is enabled.
 fn enabled_loopback_owner(
@@ -996,6 +1002,13 @@ pub async fn resolve_stream(
         })).into_response();
     }
 
+    // An address may be good for a while yet: switched off or removed, the add-on is left alone at once.
+    match source.strip_prefix("addon:").map(|id| is_enabled(&conn, id)) {
+        Some(None) => return envelope::not_found("Addon not found").into_response(),
+        Some(Some(false)) => return envelope::forbidden("Addon is disabled").into_response(),
+        _ => {}
+    }
+
     // 2. Fresh stream URL
     if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
         if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
@@ -1128,6 +1141,9 @@ pub async fn song_remote_stream(
     if let (Some(server_id), Some(external_id)) = (aurora_core::db::servers::id_of(&source), &external_id) {
         drop(conn);
         return super::servers::stream(&state, server_id, external_id, range).await;
+    }
+    if source.strip_prefix("addon:").is_some_and(|id| is_enabled(&conn, id) != Some(true)) {
+        return detail(StatusCode::BAD_REQUEST, "Addon is switched off or removed");
     }
     // Only the song's own addon can vouch for a loopback stream.
     let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));

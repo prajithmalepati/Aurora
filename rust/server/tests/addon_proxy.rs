@@ -241,3 +241,33 @@ async fn a_manifest_of_unsaid_length_is_read_up_to_its_limit() {
         assert_eq!(added.status, status, "{}", added.text());
     }
 }
+
+#[tokio::test]
+async fn songs_of_an_add_on_that_is_off_or_gone_do_not_play() {
+    let (app, state, _dir) = app_with(None);
+    register(&state, "https://addon.example", json!({})).await;
+    {
+        let conn = state.conn.lock().await;
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, source, external_id, stream_url, stream_url_expires_at, created_at, updated_at)
+             VALUES (7, 't', 'a', 'addon:x', 't1', 'https://192.0.2.1/a.mp3', '2999-01-01T00:00:00.000+00:00', 'x', 'x')",
+            [],
+        )
+        .unwrap();
+        queries::toggle_addon(&conn, "x", false).unwrap();
+    }
+    assert_eq!(get(&app, "/api/songs/7/resolve").await.status, StatusCode::FORBIDDEN);
+    let stream = get(&app, "/api/songs/7/remote-stream").await;
+    assert_eq!(stream.status, StatusCode::BAD_REQUEST);
+    assert_eq!(stream.json()["detail"], "Addon is switched off or removed");
+
+    queries::toggle_addon(&*state.conn.lock().await, "x", true).unwrap();
+    assert_eq!(get(&app, "/api/songs/7/resolve").await.status, StatusCode::OK);
+
+    queries::delete_addon(&*state.conn.lock().await, "x").unwrap();
+    assert_eq!(get(&app, "/api/songs/7/resolve").await.status, StatusCode::NOT_FOUND);
+    let stream = get(&app, "/api/songs/7/remote-stream").await;
+    assert_eq!(stream.json()["detail"], "Addon is switched off or removed");
+    // the song itself stays
+    assert_eq!(get(&app, "/api/songs/7").await.status, StatusCode::OK);
+}
