@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { draw, takeDown } from "@/test/miniDom"
+import { act, draw, takeDown } from "@/test/miniDom"
 import { ViewHeader } from "../ViewHeader"
 import { SongTable } from "@/components/songs/SongTable"
+import { useStage } from "@/night/stage"
 import type { Song } from "@/types"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
@@ -56,5 +57,14 @@ describe("the head of a page", () => {
     expect(page.all((props) => props["aria-label"] === "Play")[0]).toMatchObject({ disabled: true })
     await page.again(<ViewHeader title="A list" />)
     expect(page.button("Play")).toBeUndefined()
+  })
+
+  it("has the sky for what passes under it, where there is 3D graphics to draw it", async () => {
+    const skies = (page: Awaited<ReturnType<typeof draw>>) => page.all((_, el) => el.tagName === "CANVAS").length
+    const page = await draw(<ViewHeader title="A list" />)
+    expect(skies(page)).toBe(1)
+    await act(async () => useStage.setState({ flat: true }))
+    expect(skies(page)).toBe(0)
+    useStage.setState({ flat: false })
   })
 })

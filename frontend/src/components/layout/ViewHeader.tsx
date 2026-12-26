@@ -5,12 +5,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Play, Search, Shuffle } from "lucide-react"
 import { AlbumShelf, type AlbumsOf } from "@/components/shelf/AlbumShelf"
 import { CoverShelf, type ShelfOf } from "@/components/shelf/CoverShelf"
+import { FlatOver } from "@/components/shelf/FlatOver"
 import { useShelfShown } from "@/components/shelf/useShelfShown"
 import "@/components/shelf/shelf.css"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
+import { useStage } from "@/night/stage"
 import { useMakeWay } from "./useMakeWay"
 
 interface ViewHeaderProps {
@@ -71,6 +73,7 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
   const covers = useShelfShown(listOf(shelf))
   const empty = useShelfShown(pending && roomy ? SOME : undefined) && !covers
   const shown = covers || empty
+  const flat = useStage((s) => s.flat)
   // a page that turns out to have no covers says so: what a page before it left on the ground goes
   const bare = !!shelf && !shown && !pending
   useEffect(() => {
@@ -78,7 +81,8 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
   }, [bare])
   const head = useRef<HTMLElement>(null)
   useMakeWay(head, [shown, title, typeof count === "string" && count, pending, !!controls.onPlay, !!controls.onShuffle, !!controls.search, !!controls.actions])
-  // without the covers' ground the head gets its own while it stands over the page: a part of it is out of sight then
+  // Rows go under the head: the sky lies over them there (FlatOver). Without 3D graphics the head gets a ground of its own
+  // while it stands over the page: a part of it is out of sight then
   useEffect(() => {
     const element = head.current!
     if (shown || typeof IntersectionObserver === "undefined") return
@@ -96,6 +100,7 @@ export function ViewHeader({ shelf: given, pending, roomy, title, count, above, 
     <>
       {empty && <div className="shelf-room" />}
       {covers && shelf && ("songs" in shelf ? <CoverShelf {...shelf} /> : <AlbumShelf {...shelf} />)}
+      {!shown && !flat && <FlatOver />}
       <header ref={head} className={shown ? "shelf-head" : "shelf-head flat-head"}>
         {above}
         <PlayButtons pending={pending} {...controls} />
