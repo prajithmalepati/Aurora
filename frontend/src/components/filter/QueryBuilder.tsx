@@ -250,7 +250,7 @@ export function QueryBuilder() {
               >
                 <span
                   className="w-[5px] h-[5px] rounded-full flex-shrink-0"
-                  style={{ backgroundColor: playlist.color || "#a78bfa" }}
+                  style={{ backgroundColor: "#a78bfa" }}
                 />
                 {playlist.name}
               </button>
