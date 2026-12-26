@@ -3,29 +3,20 @@ use crossbeam_channel::Sender;
 use rodio::source::SeekError;
 use rodio::{ChannelCount, SampleRate, Source};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub(crate) type BoxedDecoder = Box<dyn Source<Item = f32> + Send>;
 
-pub(crate) struct SeekRequest {
-    pub to: Duration,
-    /// Answered once the audio side has performed (or failed) the seek.
-    pub ack: Option<Sender<Result<(), String>>>,
-}
-
 /// State shared between the control thread (writer) and the audio side
-/// (reader) of one playing source. Everything is an atomic except the seek
-/// slot, which the audio side holds only long enough to `take()` the request.
+/// (reader) of one playing source.
 pub(crate) struct Shared {
     gain: AtomicU32,
     pub paused: AtomicBool,
     pub retired: AtomicBool,
     pub exhausted: AtomicBool,
     pos_samples: AtomicU64,
-    pub seek_pending: AtomicBool,
-    seek: Mutex<Option<SeekRequest>>,
     channels: u16,
     rate: u32,
 }
@@ -38,8 +29,6 @@ impl Shared {
             retired: AtomicBool::new(false),
             exhausted: AtomicBool::new(false),
             pos_samples: AtomicU64::new(0),
-            seek_pending: AtomicBool::new(false),
-            seek: Mutex::new(None),
             channels,
             rate,
         }
@@ -54,50 +43,49 @@ impl Shared {
             / (f64::from(self.rate) * f64::from(self.channels))
     }
 
-    /// Declare the position the source will have after a queued seek.
+    /// Where in the song the source starts.
     pub fn set_position_secs(&self, secs: f64) {
         let frames = (secs * f64::from(self.rate)) as u64;
         self.pos_samples
             .store(frames * u64::from(self.channels), Ordering::Relaxed);
     }
+}
 
-    fn slot(&self) -> MutexGuard<'_, Option<SeekRequest>> {
-        // The lock is only ever held to swap an Option, so a poisoned guard
-        // still holds a valid value.
-        self.seek.lock().unwrap_or_else(|p| p.into_inner())
+/// Counts the samples the output fetches, so that one that stops without a word is noticed.
+pub(crate) struct Counted<S> {
+    pub src: S,
+    pub fetched: Arc<AtomicU64>,
+}
+
+impl<S: Source> Iterator for Counted<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.fetched.fetch_add(1, Ordering::Relaxed);
+        self.src.next()
     }
+}
 
-    /// Queue a seek for the audio side to perform at its next frame boundary.
-    pub fn post_seek(&self, req: SeekRequest) {
-        let mut slot = self.slot();
-        *slot = Some(req);
-        self.seek_pending.store(true, Ordering::Release);
+impl<S: Source> Source for Counted<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        None
     }
-
-    /// Take back an unperformed request.
-    pub fn withdraw_seek(&self) {
-        let mut slot = self.slot();
-        slot.take();
-        self.seek_pending.store(false, Ordering::Release);
+    fn channels(&self) -> ChannelCount {
+        self.src.channels()
     }
-
-    /// Audio side: never blocks; `None` when the slot is busy or empty.
-    fn take_seek(&self) -> Option<SeekRequest> {
-        let mut slot = match self.seek.try_lock() {
-            Ok(g) => g,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
-        self.seek_pending.store(false, Ordering::Release);
-        slot.take()
+    fn sample_rate(&self) -> SampleRate {
+        self.src.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
     }
 }
 
 /// The decoder plus the controls the engine needs. Runs on the output's pull
-/// thread: it never blocks on the control thread. Pausing, resuming and
-/// seeking only take effect on a frame boundary (`phase == 0`) so interleaved
-/// channels never slip. A source that reaches the end of the file reports it
-/// once through the command channel and then ends.
+/// thread: it never blocks on the control thread. Pausing and resuming only
+/// take effect on a frame boundary (`phase == 0`) so interleaved channels never
+/// slip. A source that reaches the end of the file reports it once through the
+/// command channel and then ends.
 pub(crate) struct VoiceSource {
     dec: BoxedDecoder,
     shared: Arc<Shared>,
@@ -134,19 +122,6 @@ impl VoiceSource {
         }
     }
 
-    fn perform_seek(&mut self) {
-        let Some(req) = self.shared.take_seek() else {
-            return;
-        };
-        let res = Source::try_seek(&mut *self.dec, req.to).map_err(|e| e.to_string());
-        if res.is_ok() {
-            self.shared.set_position_secs(req.to.as_secs_f64());
-        }
-        if let Some(ack) = req.ack {
-            let _ = ack.send(res);
-        }
-    }
-
     fn fail(&mut self, message: String) -> Option<f32> {
         self.done = true;
         let _ = self.tx.send(Command::SourceFailed {
@@ -166,12 +141,6 @@ impl Iterator for VoiceSource {
             return None;
         }
         if self.phase == 0 {
-            if self.shared.seek_pending.load(Ordering::Acquire) {
-                match catch_unwind(AssertUnwindSafe(|| self.perform_seek())) {
-                    Ok(()) => {}
-                    Err(_) => return self.fail("decoder panicked while seeking".into()),
-                }
-            }
             self.sounding = !self.shared.paused.load(Ordering::Relaxed);
         }
         let out = if self.sounding {

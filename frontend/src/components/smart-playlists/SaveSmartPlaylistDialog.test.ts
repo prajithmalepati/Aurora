@@ -6,39 +6,39 @@ describe("buildUpdatePatch", () => {
   it("includes the current query in the update patch", () => {
     const patch = buildUpdatePatch({
       name: "My Playlist",
-      color: "#5eead4",
       emoji: "🎸",
       query: 'genre is "rock" and bpm > 120',
     })
 
     expect(patch).toEqual({
       name: "My Playlist",
-      color: "#5eead4",
       emoji: "🎸",
       query: 'genre is "rock" and bpm > 120',
     })
   })
 
-  it("converts empty color/emoji to null", () => {
+  it("converts an empty emoji to null", () => {
     const patch = buildUpdatePatch({
       name: "Minimal",
-      color: "",
       emoji: "",
       query: "artist is foo",
     })
 
     expect(patch).toEqual({
       name: "Minimal",
-      color: null,
       emoji: null,
       query: "artist is foo",
     })
   })
 
+  it("says nothing about a color, so that a stored one stays", () => {
+    const stored = { name: "Mix", color: "#5eead4", emoji: "", query: "year > 2020" }
+    expect(buildUpdatePatch(stored)).not.toHaveProperty("color")
+  })
+
   it("trims name", () => {
     const patch = buildUpdatePatch({
       name: "  Padded  ",
-      color: "#f87171",
       emoji: "🔥",
       query: "year > 2020",
     })

@@ -1,0 +1,649 @@
+//! The user's own music servers and their songs, which are ordinary `songs`
+//! rows with `source = "server:<id>"`, the server's song id in `external_id`
+//! and no file.
+
+use std::collections::HashSet;
+
+use anyhow::Result;
+use rusqlite::types::Value;
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
+
+use super::edits;
+use super::queries::chrono_now;
+use crate::scanner::remote::{Art, FileTags};
+use crate::subsonic::RemoteSong;
+use crate::webdav::names::Named;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Server {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub username: String,
+    pub added_at: String,
+    pub last_sync_at: Option<String>,
+    pub last_error: Option<String>,
+    pub song_count: i64,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Counts {
+    pub added: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    /// Were marked missing and are back.
+    pub restored: usize,
+}
+
+/// What removing a server takes with it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Footprint {
+    pub songs: i64,
+    /// Tag assignments on those songs.
+    pub tags: i64,
+    pub playlist_entries: i64,
+    /// Lines in the history.
+    pub plays: i64,
+}
+
+/// The `songs.source` of a server's songs.
+pub fn source_of(id: i64) -> String {
+    format!("server:{id}")
+}
+
+/// The server id in a `songs.source`.
+pub fn id_of(source: &str) -> Option<i64> {
+    source.strip_prefix("server:")?.parse().ok()
+}
+
+pub fn insert(conn: &Connection, kind: &str, name: &str, base_url: &str, username: &str) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO servers (kind, name, base_url, username, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![kind, name, base_url, username, chrono_now()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+const SELECT: &str = "SELECT id, kind, name, base_url, username, added_at, last_sync_at, last_error, \
+     (SELECT COUNT(*) FROM songs WHERE source = 'server:' || servers.id) FROM servers";
+
+fn server(r: &Row) -> rusqlite::Result<Server> {
+    Ok(Server {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        name: r.get(2)?,
+        base_url: r.get(3)?,
+        username: r.get(4)?,
+        added_at: r.get(5)?,
+        last_sync_at: r.get(6)?,
+        last_error: r.get(7)?,
+        song_count: r.get(8)?,
+    })
+}
+
+/// Change what a server is; its id and songs stay.
+pub fn update(conn: &Connection, id: i64, kind: &str, name: &str, base_url: &str, username: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE servers SET kind = ?2, name = ?3, base_url = ?4, username = ?5 WHERE id = ?1",
+        params![id, kind, name, base_url, username],
+    )?;
+    Ok(())
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<Option<Server>> {
+    Ok(conn.query_row(&format!("{SELECT} WHERE id = ?1"), [id], server).optional()?)
+}
+
+/// Where a server is and who signs in there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub kind: String,
+    pub base_url: String,
+    pub username: String,
+}
+
+/// Like `get`, without counting the songs.
+pub fn place(conn: &Connection, id: i64) -> Result<Option<Place>> {
+    let mut stmt = conn.prepare_cached("SELECT kind, base_url, username FROM servers WHERE id = ?1")?;
+    let found = stmt.query_row([id], |r| Ok(Place { kind: r.get(0)?, base_url: r.get(1)?, username: r.get(2)? }));
+    Ok(found.optional()?)
+}
+
+pub fn list(conn: &Connection) -> Result<Vec<Server>> {
+    let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY id"))?;
+    let rows = stmt.query_map([], server)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn exists(conn: &Connection, base_url: &str, username: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM servers WHERE base_url = ?1 AND username = ?2)",
+        [base_url, username],
+        |r| r.get(0),
+    )?)
+}
+
+/// The song columns a sync owns, in the order `values` gives them.
+const COLUMNS: &str = "title, artist, artists, album, album_artist, duration, year, genre, track_number, \
+     disc_number, file_format, bitrate, sample_rate, bit_depth, file_size, artwork_url, \
+     replaygain_track_gain, replaygain_track_peak, replaygain_album_gain, replaygain_album_peak";
+
+fn values(server_id: i64, s: &RemoteSong) -> Vec<Value> {
+    let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
+    let int = |v: Option<i64>| v.map_or(Value::Null, Value::Integer);
+    let real = |v: Option<f64>| v.map_or(Value::Null, Value::Real);
+    let artists = (!s.artists.is_empty()).then(|| serde_json::json!(s.artists).to_string());
+    let cover = s.cover_id.as_deref().and_then(|c| cover_path(server_id, c));
+    vec![
+        Value::Text(s.title.clone()),
+        Value::Text(s.artist.clone()),
+        text(&artists),
+        text(&s.album),
+        text(&s.album_artist),
+        int(s.duration),
+        int(s.year),
+        text(&s.genre),
+        int(s.track_number),
+        int(s.disc_number),
+        text(&s.format),
+        int(s.bitrate),
+        int(s.sample_rate),
+        int(s.bit_depth),
+        int(s.size),
+        text(&cover),
+        real(s.replaygain_track_gain),
+        real(s.replaygain_track_peak),
+        real(s.replaygain_album_gain),
+        real(s.replaygain_album_peak),
+    ]
+}
+
+/// Aurora's own address for a cover, with the id as one path segment. An id
+/// that would change the path (`.`, `..`) gives none.
+fn cover_path(server_id: i64, cover_id: &str) -> Option<String> {
+    if matches!(cover_id, "." | "..") {
+        return None;
+    }
+    let mut out = format!("/api/servers/{server_id}/cover/");
+    for b in cover_id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(out)
+}
+
+/// A write lock from the start: a deferred transaction that reads first fails
+/// when another connection (the scanner) writes in between.
+pub fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+}
+
+/// Add or update one batch in a single short transaction.
+pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> Result<Counts> {
+    let tx = write_tx(conn)?;
+    let source = source_of(server_id);
+    let now = chrono_now();
+    let n = COLUMNS.split(',').count();
+    let marks: Vec<String> = (1..=n).map(|i| format!("?{i}")).collect();
+    let columns: Vec<(&str, &str)> = COLUMNS.split(',').map(str::trim).zip(marks.iter().map(String::as_str)).collect();
+    // what a person typed stays; the rest is taken from the server
+    let owned: Vec<String> = columns.iter().map(|(c, v)| edits::kept(c, v)).collect();
+    let (owned, says) = (owned.join(", "), edits::file_says(columns));
+    let marks = marks.join(", ");
+    // ?n+1 is the time, ?n+2 the source, ?n+3 the server's song id.
+    let (time, src, ext) = (n + 1, n + 2, n + 3);
+    let mut counts = Counts::default();
+    {
+        let mut restore = tx.prepare_cached(
+            "UPDATE songs SET missing_since = NULL \
+             WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT NULL",
+        )?;
+        let mut update = tx.prepare(&format!(
+            "UPDATE songs SET ({COLUMNS}, user_edits, updated_at) = ({owned}, {says}, ?{time}) \
+             WHERE source = ?{src} AND external_id = ?{ext} \
+             AND (({COLUMNS}) IS NOT ({owned}) OR user_edits IS NOT {says})"
+        ))?;
+        let mut known =
+            tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
+        let mut insert = tx.prepare(&format!(
+            "INSERT INTO songs ({COLUMNS}, created_at, updated_at, source, external_id, metadata_version) \
+             VALUES ({marks}, ?{time}, ?{time}, ?{src}, ?{ext}, 1)"
+        ))?;
+        for song in songs {
+            counts.restored += restore.execute(params![source, song.id])?;
+            let mut row = values(server_id, song);
+            row.extend([Value::Text(now.clone()), Value::Text(source.clone()), Value::Text(song.id.clone())]);
+            if update.execute(params_from_iter(&row))? > 0 {
+                counts.updated += 1;
+            } else if known.query_row(params![source, song.id], |r| r.get::<_, bool>(0))? {
+                counts.unchanged += 1;
+            } else {
+                insert.execute(params_from_iter(&row))?;
+                counts.added += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(counts)
+}
+
+// ── Songs of cloud storage ──
+// Their `external_id` is a path, `file_size` and `file_mtime` tell whether the
+// file has changed, and `metadata_version` 0 means its tags are still to be read.
+
+/// One audio file as the listing shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileSong {
+    pub path: String,
+    pub named: Named,
+    pub size: Option<i64>,
+    /// Stands for the ETag or date.
+    pub stamp: f64,
+}
+
+/// A date or ETag as a number `file_mtime` holds exactly.
+pub fn stamp_of(text: &str) -> f64 {
+    use sha1::{Digest, Sha1};
+    let hash = Sha1::digest(text.as_bytes());
+    let mut first = [0u8; 8];
+    first[2..].copy_from_slice(&hash[..6]);
+    u64::from_be_bytes(first) as f64
+}
+
+/// Add new files under what their paths say. A changed file keeps its tags
+/// until they are read again; an unchanged one is left alone.
+pub fn upsert_files(conn: &Connection, server_id: i64, files: &[FileSong]) -> Result<Counts> {
+    let tx = write_tx(conn)?;
+    let source = source_of(server_id);
+    let now = chrono_now();
+    let mut counts = Counts::default();
+    {
+        let mut restore = tx.prepare(
+            "UPDATE songs SET missing_since = NULL \
+             WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT NULL",
+        )?;
+        // the old cover goes with the old content
+        let mut update = tx.prepare(
+            "UPDATE songs SET file_size = ?3, file_mtime = ?4, metadata_version = 0, album_art_path = NULL, \
+             dominant_color = NULL, dominant_color_2 = NULL, bleed_thumb = NULL, updated_at = ?5 \
+             WHERE source = ?1 AND external_id = ?2 AND (file_size IS NOT ?3 OR file_mtime IS NOT ?4)",
+        )?;
+        let mut known = tx.prepare("SELECT EXISTS(SELECT 1 FROM songs WHERE source = ?1 AND external_id = ?2)")?;
+        let mut insert = tx.prepare(
+            "INSERT INTO songs (title, artist, album, track_number, file_format, file_size, file_mtime, \
+             created_at, updated_at, source, external_id, metadata_version) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, 0)",
+        )?;
+        for f in files {
+            counts.restored += restore.execute(params![source, f.path])?;
+            if update.execute(params![source, f.path, f.size, f.stamp, now])? > 0 {
+                counts.updated += 1;
+            } else if known.query_row(params![source, f.path], |r| r.get::<_, bool>(0))? {
+                counts.unchanged += 1;
+            } else {
+                let n = &f.named;
+                insert.execute(params![
+                    n.title, n.artist, n.album, n.track_number, n.format, f.size, f.stamp, now, source, f.path
+                ])?;
+                counts.added += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(counts)
+}
+
+/// A file of cloud storage still to be looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub id: i64,
+    pub path: String,
+    pub size: Option<i64>,
+}
+
+fn files_where(conn: &Connection, server_id: i64, condition: &str) -> Result<Vec<Unread>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, external_id, file_size FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL AND {condition} ORDER BY id"
+    ))?;
+    let rows = stmt.query_map([source_of(server_id)], |r| {
+        Ok(Unread { id: r.get(0)?, path: r.get(1)?, size: r.get(2)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Files whose tags are still to be read.
+pub fn unread(conn: &Connection, server_id: i64) -> Result<Vec<Unread>> {
+    files_where(conn, server_id, "metadata_version = 0")
+}
+
+/// Files without a cover.
+pub fn without_art(conn: &Connection, server_id: i64) -> Result<Vec<Unread>> {
+    files_where(conn, server_id, "album_art_path IS NULL")
+}
+
+pub fn set_art(conn: &Connection, song_id: i64, art: &Art) -> Result<()> {
+    let (x, y, w, h) = art.region;
+    conn.execute(
+        "UPDATE songs SET album_art_path = ?2, dominant_color = ?3, dominant_color_2 = ?4, bleed_thumb = ?5, \
+         bleed_region_x = ?6, bleed_region_y = ?7, bleed_region_w = ?8, bleed_region_h = ?9 WHERE id = ?1",
+        params![song_id, art.file, art.color, art.color_2, art.thumb, x, y, w, h],
+    )?;
+    Ok(())
+}
+
+/// What a file of cloud storage has for a cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    pub id: i64,
+    pub path: String,
+    pub album: Option<String>,
+    pub has_art: bool,
+    /// Its large picture was fetched and could not be kept.
+    pub lost: bool,
+}
+
+pub fn covers(conn: &Connection, server_id: i64) -> Result<Vec<Cover>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, external_id, album, album_art_path IS NOT NULL, metadata_version = 2 FROM songs \
+         WHERE source = ?1 AND missing_since IS NULL AND external_id IS NOT NULL ORDER BY id",
+    )?;
+    let rows = stmt.query_map([source_of(server_id)], |r| {
+        Ok(Cover { id: r.get(0)?, path: r.get(1)?, album: r.get(2)?, has_art: r.get(3)?, lost: r.get(4)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Give song `to` the cover song `from` has.
+pub fn copy_art(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE songs SET (album_art_path, dominant_color, dominant_color_2, bleed_thumb, bleed_region_x, \
+         bleed_region_y, bleed_region_w, bleed_region_h) = (SELECT album_art_path, dominant_color, \
+         dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y, bleed_region_w, bleed_region_h \
+         FROM songs WHERE id = ?1) WHERE id = ?2",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
+/// Record that the large picture of a file could not be kept, so that it is not
+/// fetched again for its folder.
+pub fn lose_cover(conn: &Connection, song_id: i64) -> Result<()> {
+    conn.execute("UPDATE songs SET metadata_version = 2 WHERE id = ?1", [song_id])?;
+    Ok(())
+}
+
+/// Keep what a file said, over what its path said, and count it as read. `None`
+/// for a file that cannot be read: it keeps its names until it changes.
+pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Result<()> {
+    let tx = write_tx(conn)?;
+    if let Some(t) = tags {
+        let json = |names: &[String]| (!names.is_empty()).then(|| serde_json::json!(names).to_string());
+        let (track_gain, track_peak, album_gain, album_peak) = t.replaygain;
+        // a file without this tag keeps what its path says, which is not what a person typed
+        let or_path = |v: &str, column: &str| format!("COALESCE({v}, {})", edits::said(column));
+        let words = [
+            ("title", or_path("?2", "title")),
+            ("artist", or_path("?3", "artist")),
+            ("artists", "?4".into()),
+            ("featured_artists", "?5".into()),
+            ("album", or_path("?6", "album")),
+            ("album_artist", "?7".into()),
+            ("year", "?9".into()),
+            ("genre", "?10".into()),
+            ("track_number", or_path("?11", "track_number")),
+            ("disc_number", "?12".into()),
+        ];
+        let sets: String = words.iter().map(|(c, v)| format!("{c} = {}, ", edits::kept(c, v))).collect();
+        let says = edits::file_says(words.iter().map(|(c, v)| (*c, v.as_str())));
+        tx.execute(
+            &format!(
+                "UPDATE songs SET {sets}user_edits = {says}, duration = ?8, bitrate = ?13, sample_rate = ?14, \
+                 bit_depth = ?15, file_format = COALESCE(?16, file_format), replaygain_track_gain = ?17, \
+                 replaygain_track_peak = ?18, replaygain_album_gain = ?19, replaygain_album_peak = ?20, \
+                 updated_at = ?21 WHERE id = ?1"
+            ),
+            params![
+                song_id,
+                t.title,
+                t.artist,
+                json(&t.artists),
+                t.featured_artists.as_deref().and_then(json),
+                t.album,
+                t.album_artist,
+                t.duration,
+                t.year,
+                t.genre,
+                t.track_number,
+                t.disc_number,
+                t.bitrate,
+                t.sample_rate,
+                t.bit_depth,
+                t.format,
+                track_gain,
+                track_peak,
+                album_gain,
+                album_peak,
+                chrono_now()
+            ],
+        )?;
+    }
+    tx.execute("UPDATE songs SET metadata_version = 1 WHERE id = ?1", [song_id])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Mark the songs not in `seen`. Call only after a complete pass.
+pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>) -> Result<usize> {
+    let tx = write_tx(conn)?;
+    let gone: Vec<i64> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, external_id FROM songs WHERE source = ?1 AND missing_since IS NULL",
+        )?;
+        let rows = stmt.query_map([source_of(server_id)], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|(_, ext)| ext.as_ref().is_none_or(|e| !seen.contains(e)))
+            .map(|(id, _)| id)
+            .collect()
+    };
+    {
+        let now = chrono_now();
+        let mut mark = tx.prepare("UPDATE songs SET missing_since = ?1 WHERE id = ?2")?;
+        for id in &gone {
+            mark.execute(params![now, id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(gone.len())
+}
+
+/// Record the outcome of a sync; `None` is success.
+pub fn finish_sync(conn: &Connection, id: i64, error: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE servers SET last_error = ?2, \
+         last_sync_at = CASE WHEN ?2 IS NULL THEN ?3 ELSE last_sync_at END WHERE id = ?1",
+        params![id, error, chrono_now()],
+    )?;
+    Ok(())
+}
+
+/// Record a sync that could not read everything: it does not count as one.
+pub fn finish_incomplete(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE servers SET last_error = NULL WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn footprint(conn: &Connection, id: i64) -> Result<Footprint> {
+    let count = |sql: &str| conn.query_row(sql, [source_of(id)], |r| r.get(0));
+    Ok(Footprint {
+        songs: count("SELECT COUNT(*) FROM songs WHERE source = ?1")?,
+        tags: count("SELECT COUNT(*) FROM song_tags WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)")?,
+        playlist_entries: count(
+            "SELECT COUNT(*) FROM playlist_songs WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)",
+        )?,
+        plays: count("SELECT COUNT(*) FROM play_events WHERE song_id IN (SELECT id FROM songs WHERE source = ?1)")?,
+    })
+}
+
+/// Remove the server and its songs; tags and playlist entries go with them.
+pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
+    let tx = write_tx(conn)?;
+    tx.execute("DELETE FROM songs WHERE source = ?1", [source_of(id)])?;
+    let removed = tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(removed > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(id: &str, title: &str) -> RemoteSong {
+        RemoteSong {
+            id: id.into(),
+            title: title.into(),
+            artist: "A".into(),
+            artists: vec!["A".into(), "B".into()],
+            album: Some("Al".into()),
+            duration: Some(100),
+            format: Some("flac".into()),
+            cover_id: Some("al 1/x".into()),
+            ..RemoteSong::default()
+        }
+    }
+
+    fn setup() -> (Connection, i64) {
+        let conn = crate::db::open_memory().unwrap();
+        let id = insert(&conn, "navidrome", "Home", "http://h:4533", "demo").unwrap();
+        (conn, id)
+    }
+
+    fn text(conn: &Connection, sql: &str) -> String {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn upsert_adds_then_updates_only_what_changed() {
+        let (conn, id) = setup();
+        let first = [song("1", "One"), song("2", "Two")];
+        assert_eq!(upsert_songs(&conn, id, &first).unwrap(), Counts { added: 2, ..Counts::default() });
+        assert_eq!(upsert_songs(&conn, id, &first).unwrap(), Counts { unchanged: 2, ..Counts::default() });
+        conn.execute_batch("UPDATE songs SET updated_at = 'old'").unwrap();
+        let next = [song("1", "One"), song("2", "Two (remaster)")];
+        assert_eq!(
+            upsert_songs(&conn, id, &next).unwrap(),
+            Counts { updated: 1, unchanged: 1, ..Counts::default() }
+        );
+        assert_eq!(text(&conn, "SELECT updated_at FROM songs WHERE external_id = '1'"), "old");
+        assert_ne!(text(&conn, "SELECT updated_at FROM songs WHERE external_id = '2'"), "old");
+        assert_eq!(text(&conn, "SELECT title FROM songs WHERE external_id = '2'"), "Two (remaster)");
+
+        let row = "SELECT source || '|' || IFNULL(file_path, 'none') || '|' || file_format || '|' || artists \
+                   || '|' || artwork_url FROM songs WHERE external_id = '1'";
+        assert_eq!(
+            text(&conn, row),
+            format!(r#"server:{id}|none|flac|["A","B"]|/api/servers/{id}/cover/al%201%2Fx"#)
+        );
+        // The ordinary song listing reads these rows.
+        let (songs, total) =
+            crate::db::queries::list_songs(&conn, None, Some(&source_of(id)), "title", "asc", 10, 0).unwrap();
+        assert_eq!((total, songs.len()), (2, 2));
+        assert_eq!(get(&conn, id).unwrap().unwrap().song_count, 2);
+    }
+
+    #[test]
+    fn the_source_filter_keeps_servers_apart() {
+        let (conn, id) = setup();
+        let other = insert(&conn, "gonic", "Other", "http://o", "demo").unwrap();
+        upsert_songs(&conn, id, &[song("1", "One")]).unwrap();
+        upsert_songs(&conn, other, &[song("1", "Same id, other server")]).unwrap();
+        for (source, n) in [(Some(source_of(id)), 1), (Some(source_of(other)), 1), (Some("offline".into()), 0), (None, 2)] {
+            let (_, total) =
+                crate::db::queries::list_songs(&conn, None, source.as_deref(), "title", "asc", 10, 0).unwrap();
+            assert_eq!(total, n, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn missing_songs_are_marked_kept_and_restored() {
+        let (conn, id) = setup();
+        upsert_songs(&conn, id, &[song("1", "One"), song("2", "Two")]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tags (name, created_at) VALUES ('t', 'x');
+             INSERT INTO song_tags (song_id, tag_id) SELECT id, 1 FROM songs WHERE external_id = '2';
+             INSERT INTO playlists (name, created_at, updated_at) VALUES ('P', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
+               SELECT 1, id, 0, 'x' FROM songs WHERE external_id = '2';
+             INSERT INTO play_events (song_id, started_at, listened_ms) SELECT id, 100, 60000 FROM songs;
+             INSERT INTO songs (title, artist, source, created_at, updated_at) VALUES ('local', 'A', 'manual', 'x', 'x');",
+        )
+        .unwrap();
+        let seen: HashSet<String> = ["1".to_string()].into();
+        assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 1);
+        assert_eq!(mark_missing(&conn, id, &seen).unwrap(), 0, "marked once");
+        assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs WHERE missing_since IS NOT NULL"), "Two");
+        assert_eq!(footprint(&conn, id).unwrap(), Footprint { songs: 2, tags: 1, playlist_entries: 1, plays: 2 });
+
+        let back = upsert_songs(&conn, id, &[song("2", "Two")]).unwrap();
+        assert_eq!(back, Counts { unchanged: 1, restored: 1, ..Counts::default() });
+
+        assert!(delete(&conn, id).unwrap());
+        assert!(!delete(&conn, id).unwrap());
+        assert_eq!(text(&conn, "SELECT group_concat(title) FROM songs"), "local");
+        assert_eq!(footprint(&conn, id).unwrap(), Footprint::default());
+    }
+
+    fn file(path: &str, size: i64, etag: &str) -> FileSong {
+        let named = crate::webdav::names::from_path(path).unwrap();
+        FileSong { path: path.into(), named, size: Some(size), stamp: stamp_of(etag) }
+    }
+
+    #[test]
+    fn a_file_keeps_its_tags_until_it_changes() {
+        let (conn, id) = setup();
+        let first = [file("Artist/Album/01%20-%20One.flac", 10, "a"), file("two.mp3", 20, "b")];
+        assert_eq!(upsert_files(&conn, id, &first).unwrap(), Counts { added: 2, ..Counts::default() });
+        let row = "SELECT title || '|' || artist || '|' || IFNULL(album, '-') || '|' || IFNULL(duration, '-') \
+                   FROM songs WHERE external_id LIKE 'Artist%'";
+        assert_eq!(text(&conn, row), "One|Artist|Album|-");
+
+        let waiting = unread(&conn, id).unwrap();
+        assert_eq!(waiting.len(), 2);
+        let tags = FileTags { title: Some("Real title".into()), duration: Some(5), ..FileTags::default() };
+        set_tags(&conn, waiting[0].id, Some(&tags)).unwrap();
+        set_tags(&conn, waiting[1].id, None).unwrap();
+        assert!(unread(&conn, id).unwrap().is_empty());
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5");
+
+        assert_eq!(upsert_files(&conn, id, &first).unwrap(), Counts { unchanged: 2, ..Counts::default() });
+        assert!(unread(&conn, id).unwrap().is_empty(), "not read again");
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5");
+
+        let next = [file("Artist/Album/01%20-%20One.flac", 10, "new"), file("two.mp3", 21, "b")];
+        assert_eq!(upsert_files(&conn, id, &next).unwrap(), Counts { updated: 2, ..Counts::default() });
+        assert_eq!(unread(&conn, id).unwrap().len(), 2);
+        assert_eq!(text(&conn, row), "Real title|Artist|Album|5", "until they are read");
+    }
+
+    #[test]
+    fn sync_outcome_is_recorded() {
+        let (conn, id) = setup();
+        finish_sync(&conn, id, Some("boom")).unwrap();
+        let s = get(&conn, id).unwrap().unwrap();
+        assert_eq!((s.last_error.as_deref(), s.last_sync_at), (Some("boom"), None));
+        finish_sync(&conn, id, None).unwrap();
+        let s = list(&conn).unwrap().remove(0);
+        assert!(s.last_error.is_none() && s.last_sync_at.is_some());
+        assert!(exists(&conn, "http://h:4533", "demo").unwrap());
+        assert!(!exists(&conn, "http://h:4533", "other").unwrap());
+    }
+}

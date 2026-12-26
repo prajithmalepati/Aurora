@@ -11,9 +11,10 @@ type View =
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import { useFilterStore } from "@/stores/filterStore"
-import { showCovers } from "@/mix/showCovers"
+import { chooseSmartPlaylist, showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useServerStore } from "@/stores/serverStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
@@ -28,7 +29,7 @@ import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server, Hash } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -53,8 +54,23 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const sourceFilter = useSongStore((state) => state.sourceFilter)
   const enabledAddons = addons.filter((a) => a.enabled)
+  const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
+
+  const newSmartPlaylist = (
+    <button
+      onClick={() => {
+        chooseSmartPlaylist()
+        onViewChange({ kind: "filter" })
+      }}
+      className="btn-quiet btn-icon !h-7 !w-7"
+      aria-label="New smart playlist"
+      title="New smart playlist"
+    >
+      <Plus className="h-4 w-4" />
+    </button>
+  )
 
   const handleTagClick = (tagName: string) => {
     const term = `"${tagName}"`
@@ -75,7 +91,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
     }
     return currentView.kind === view.kind
   }
-  const addonShown = currentView.kind === "all-songs" && enabledAddons.some((a) => sourceFilter === `addon:${a.id}`)
+  // the add-ons and the user's servers: each shows its own songs in All Songs
+  const sources = [
+    ...enabledAddons.map((a) => ({ id: `addon:${a.id}`, name: a.name ?? a.id, Icon: Cloud })),
+    ...servers.map((s) => ({ id: `server:${s.id}`, name: s.name, Icon: Server })),
+  ]
+  const sourceShown = currentView.kind === "all-songs" && sources.some((s) => sourceFilter === s.id)
 
   // a playlist or tag chosen out of sight is brought into it, without moving anything but this list
   const lists = useRef<HTMLDivElement>(null)
@@ -103,7 +124,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <NavItem
             icon={<Library className="h-4 w-4" strokeWidth={1.5} />}
             label="All Songs"
-            active={isActive({ kind: "all-songs" }) && !addonShown}
+            active={isActive({ kind: "all-songs" }) && !sourceShown}
             onClick={() => onViewChange({ kind: "all-songs" })}
           />
           <NavItem
@@ -119,6 +140,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             onClick={() => onViewChange({ kind: "history" })}
           />
           <NavItem
+            icon={<FolderOpen className="h-4 w-4" strokeWidth={1.5} />}
+            label="Folders"
+            active={isActive({ kind: "folders" })}
+            onClick={() => onViewChange({ kind: "folders" })}
+          />
+          <NavItem
             icon={<SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />}
             label="Mix"
             active={isActive({ kind: "filter" }) && !isQuickTagView}
@@ -128,12 +155,6 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             }}
           />
           <NavItem
-            icon={<FolderOpen className="h-4 w-4" strokeWidth={1.5} />}
-            label="Folders"
-            active={isActive({ kind: "folders" })}
-            onClick={() => onViewChange({ kind: "folders" })}
-          />
-          <NavItem
             icon={<Disc3 className="h-4 w-4" strokeWidth={1.5} />}
             label="Albums"
             active={isActive({ kind: "albums" })}
@@ -141,19 +162,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           />
         </nav>
 
-        {/* Online section — visible only when ≥1 addon is enabled */}
-        {enabledAddons.length > 0 && (
+        {/* Online section — visible only with an enabled add-on or a server */}
+        {sources.length > 0 && (
           <>
             <div className="px-3 pt-5 space-y-0.5">
               <SectionHead label="Online" className="px-3" />
-              {enabledAddons.map((addon) => (
+              {sources.map(({ id, name, Icon }) => (
                 <NavItem
-                  key={addon.id}
-                  icon={<Cloud className="h-4 w-4" strokeWidth={1.5} />}
-                  label={addon.name ?? addon.id}
-                  active={currentView.kind === "all-songs" && sourceFilter === `addon:${addon.id}`}
+                  key={id}
+                  icon={<Icon className="h-4 w-4" strokeWidth={1.5} />}
+                  label={name}
+                  active={currentView.kind === "all-songs" && sourceFilter === id}
                   onClick={() => {
-                    setSourceFilter(`addon:${addon.id}`)
+                    setSourceFilter(id)
                     onViewChange({ kind: "all-songs" })
                   }}
                 />
@@ -205,14 +226,17 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           </div>
 
           {smartListReady && smartPlaylists.length === 0 && (
-            <SectionHead label="Smart playlists" count={0} className="px-6">
+            <SectionHead label="Smart playlists" title={SMART_PLAYLISTS} count={0} className="px-6">
               <StarterSmartPlaylistsButton compact />
+              {newSmartPlaylist}
             </SectionHead>
           )}
 
           {smartPlaylists.length > 0 && (
             <div>
-              <SectionHead label="Smart playlists" count={smartPlaylists.length} className="px-6" />
+              <SectionHead label="Smart playlists" title={SMART_PLAYLISTS} count={smartPlaylists.length} className="px-6">
+                {newSmartPlaylist}
+              </SectionHead>
               <div className="px-3 pb-1">
                 <div className="space-y-0.5">
                   {smartPlaylists.map((sp) => (
@@ -294,15 +318,19 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   )
 }
 
-function SectionHead({ label, count, className, children }: {
+const SMART_PLAYLISTS = "Fill themselves by a rule, such as added this month"
+
+function SectionHead({ label, title, count, className, children }: {
   label: string
+  /** said over the name */
+  title?: string
   count?: number
   className?: string
   children?: React.ReactNode
 }) {
   return (
     <div className={`flex h-8 flex-none items-center gap-2 ${className ?? ""}`}>
-      <span className="text-[13px] font-semibold text-[var(--text-2)]">{label}</span>
+      <span title={title} className="text-[13px] font-semibold text-[var(--text-2)]">{label}</span>
       {count !== undefined && <span className="text-[13px] tabular-nums text-[var(--text-3)]">{count}</span>}
       {children && <span className="-mr-3 ml-auto flex">{children}</span>}
     </div>
@@ -354,7 +382,7 @@ function TagSidebarItem({ name, count, active = false, onClick }: TagSidebarItem
   return (
     <div className="has-more relative" {...menuProps(() => tagTarget(name))}>
       <button onClick={onClick} aria-current={active ? "page" : undefined} className={`h-8 gap-3 ${entry(active)}`}>
-        <span className={`h-1 w-1 flex-shrink-0 rounded-full ${active ? "bg-[var(--night-lit)]" : "bg-[var(--text-3)]"}`} aria-hidden="true" />
+        <Hash className="h-4 w-4 flex-none" strokeWidth={1.5} aria-hidden="true" />
         <span className="flex-1 min-w-0 truncate">{name}</span>
         <span className={`more-under text-[13px] tabular-nums ${active ? "" : "text-[var(--text-3)]"}`}>{count}</span>
       </button>

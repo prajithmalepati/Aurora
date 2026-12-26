@@ -10,13 +10,10 @@
  */
 import { describe, it, expect, vi } from "vitest"
 
-// Mock isPlayable — all test songs are playable
-vi.mock("@/stores/playerStore", () => ({
-  isPlayable: (song: { file_path?: string | null }) => !!song.file_path,
-}))
-
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import type { PlaylistSong } from "@/types"
+
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
 function makePlaylistSong(overrides: Partial<PlaylistSong> & { id: number; title: string }): PlaylistSong {
   return {
@@ -33,6 +30,18 @@ function makePlaylistSong(overrides: Partial<PlaylistSong> & { id: number; title
 }
 
 describe("buildPlaylistQueue", () => {
+  it("leaves every song where it comes from, so that its sound and cover are asked for there", () => {
+    const sources = ["local", "server:1", "addon:radio"]
+    const songs = sources.map((source, i) => makePlaylistSong({ id: i + 1, title: source, source, file_path: i ? null : "/music/a.mp3" }))
+    expect(buildPlaylistQueue(songs).map((s) => s.source)).toEqual(sources)
+  })
+
+  it("leaves out a song that is gone, wherever it came from", () => {
+    const songs = ["local", "server:1"].flatMap((source, i) =>
+      [false, true].map((missing) => makePlaylistSong({ id: i * 2 + Number(missing), title: source, source, missing })))
+    expect(buildPlaylistQueue(songs).map((s) => s.id)).toEqual([0, 2])
+  })
+
   it("returns songs in display order (sorted by title ascending)", () => {
     const sortedSongs: PlaylistSong[] = [
       makePlaylistSong({ id: 3, title: "Alpha" }),

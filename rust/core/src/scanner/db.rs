@@ -10,12 +10,13 @@ use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::folder_playlists::ScanFolders;
 use super::{extract_metadata, format_tier, ScannedMetadata};
+use crate::db::edits;
 use crate::db::queries::chrono_now;
 use crate::paths;
 
@@ -51,6 +52,15 @@ pub struct ScanResult {
     pub new_songs: usize,
     /// Songs found again at another path.
     pub moved: usize,
+    /// Songs whose file is gone since the last scan, or there again.
+    pub marked: usize,
+}
+
+impl ScanResult {
+    /// Whether the library is another one than before the scan.
+    pub fn changed_library(&self) -> bool {
+        self.imported + self.replaced + self.marked + self.playlists_created > 0
+    }
 }
 
 /// Scan error entry.
@@ -89,8 +99,6 @@ pub enum ScanProgress {
         new_songs: usize,
         #[serde(default)]
         moved: usize,
-        songs: Vec<serde_json::Value>,
-        replaced_songs: Vec<serde_json::Value>,
     },
     #[serde(rename = "error")]
     Error { message: String },
@@ -240,6 +248,8 @@ pub fn replace_song(
             conn.execute(sql, rusqlite::params![new_id, old_id])?;
         }
 
+        crate::db::edits::carry_over(conn, old_id, new_id)?;
+
         // Delete old song
         conn.execute("DELETE FROM songs WHERE id = ?1", [old_id])?;
 
@@ -295,31 +305,35 @@ struct SameFile {
     missing: bool,
 }
 
-/// The row at `path` if it was stored from a file with this mtime.
+/// The row at `path` if it was stored from a file with this mtime and size. Some
+/// tag editors keep the time; a size that was never stored says nothing.
 fn row_of_same_file(
     conn: &Connection,
     path: &str,
     mtime: Option<f64>,
+    size: Option<i64>,
 ) -> rusqlite::Result<Option<SameFile>> {
     let row = conn
-        .prepare_cached("SELECT id, file_mtime, missing_since FROM songs WHERE file_path = ?1")?
+        .prepare_cached("SELECT id, file_mtime, missing_since, file_size FROM songs WHERE file_path = ?1")?
         .query_row([path], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, Option<f64>>(1)?,
                 r.get::<_, Option<String>>(2)?.is_some(),
+                r.get::<_, Option<i64>>(3)?,
             ))
         })
         .optional()?;
-    Ok(row.and_then(|(id, stored, missing)| {
-        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0);
+    Ok(row.and_then(|(id, stored, missing, stored_size)| {
+        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0) && agree(stored_size, size);
         same.then_some(SameFile { id, missing })
     }))
 }
 
 /// Asked before reading a file: nothing to read if the library already has it.
 fn unchanged(conn: &Connection, file_path: &Path) -> rusqlite::Result<Option<SameFile>> {
-    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path))
+    let size = std::fs::metadata(file_path).ok().map(|m| m.len() as i64);
+    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path), size)
 }
 
 fn keep_unchanged(
@@ -329,7 +343,7 @@ fn keep_unchanged(
     playlist_song_ids: &mut Vec<i64>,
 ) -> rusqlite::Result<()> {
     if row.missing {
-        conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
+        result.marked += conn.execute("UPDATE songs SET missing_since = NULL WHERE id = ?1", [row.id])?;
     }
     result.skipped_exact += 1;
     result.skipped += 1;
@@ -503,6 +517,7 @@ pub fn import_scanned_songs_opts(
                     }
                 }
                 tx.commit()?;
+                crate::db::leave_a_turn();
                 continue;
             }
             if in_flight == 0 {
@@ -522,7 +537,7 @@ pub fn import_scanned_songs_opts(
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
-        super::missing::mark_missing_under(conn, folder_path, &now)?;
+        result.marked += super::missing::mark_missing_under(conn, folder_path, &now)?;
     }
 
     if !cancelled && Path::new(folder_path).is_dir() {
@@ -606,8 +621,6 @@ pub fn import_scanned_songs_opts(
             playlists_created: result.playlists_created,
             new_songs: result.new_songs,
             moved: result.moved,
-            songs: result.songs.clone(),
-            replaced_songs: result.replaced_songs.clone(),
         });
     }
 
@@ -628,14 +641,28 @@ pub(super) struct Namesake {
     track: Option<i64>,
 }
 
-/// All rows with this title and artist, the flagged ones first.
+/// All rows with this title and artist, the flagged ones first. A song of the
+/// user's server has no file, so no file on disk can stand for it.
 pub(super) fn namesakes(conn: &Connection, title: &str, artist: &str) -> rusqlite::Result<Vec<Namesake>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, file_path, file_format, source, missing_since, duration,
-                album, disc_number, track_number
-         FROM songs WHERE title = ?1 AND artist = ?2
-         ORDER BY missing_since IS NULL, id",
-    )?;
+    // by the words shown, and by the words of the file where a person typed others
+    let columns = format!(
+        "id, file_path, file_format, source, missing_since, duration, {} AS album, \
+         {} AS disc_number, {} AS track_number",
+        edits::said("album"),
+        edits::said("disc_number"),
+        edits::said("track_number")
+    );
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT * FROM (
+           SELECT {columns} FROM songs
+            WHERE title = ?1 AND artist = ?2 AND source NOT LIKE 'server:%'
+           UNION
+           SELECT {columns} FROM songs
+            WHERE user_edits IS NOT NULL AND {} = ?1 AND {} = ?2 AND source NOT LIKE 'server:%'
+         ) ORDER BY missing_since IS NULL, id",
+        edits::said("title"),
+        edits::said("artist")
+    ))?;
     let rows = stmt.query_map([title, artist], |row| {
         Ok(Namesake {
             id: row.get(0)?,
@@ -686,7 +713,7 @@ impl Namesake {
             .is_some_and(|p| matches!(Path::new(p).try_exists(), Ok(true)))
     }
 
-    /// The row's file is definitely gone (same rule as missing.rs).
+    /// The row's file is definitely gone, and its folder is still there.
     fn file_confirmed_gone(&self, scan_prefix: &str) -> bool {
         self.path.as_deref().is_some_and(|p| {
             let old = Path::new(p);
@@ -799,7 +826,7 @@ fn import_one(
     let incoming_mtime = metadata.file_mtime;
 
     // Rule 1: exact file_path match
-    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime)? {
+    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime, metadata.file_size)? {
         keep_unchanged(conn, row, result, playlist_song_ids)?;
         return Ok(Outcome::Known);
     }
@@ -808,7 +835,7 @@ fn import_one(
         .optional()?;
 
     if let Some(existing_id) = exact {
-        // F6: mtime changed → update in place + count as imported
+        // F6: the file changed → update in place + count as imported
         let art_path = save_art(metadata.album_art_bytes.as_deref());
         if art_path.is_some() {
             result.art_extracted += 1;
@@ -941,7 +968,7 @@ fn import_one(
 /// Returns the saved filename or None.
 /// Uses real SHA-1 (matching Python hashlib.sha1) for content-addressed dedup.
 /// Extension matches Python: "png" if PNG magic bytes, else "jpg".
-fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
+pub(super) fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let art_bytes = art_bytes?;
 
     let art_dir = paths::ALBUM_ART_DIR.clone();
@@ -963,12 +990,25 @@ fn save_art(art_bytes: Option<&[u8]>) -> Option<String> {
     let filename = format!("{}.{}", hash, ext);
     let art_path = art_dir.join(&filename);
 
-    if !art_path.exists() {
-        let mut file = std::fs::File::create(&art_path).ok()?;
-        std::io::Write::write_all(&mut file, art_bytes).ok()?;
+    // a write that was cut short left a file of another length
+    let whole = std::fs::metadata(&art_path).is_ok_and(|m| m.len() == art_bytes.len() as u64);
+    if !whole {
+        write_beside(&art_path, art_bytes).ok()?;
     }
 
     Some(filename)
+}
+
+/// Write under a name of its own, then rename, so that nobody finds half a file.
+fn write_beside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp = target.with_extension(format!("{}-{sequence}.tmp", std::process::id()));
+    let written = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 /// Rewrite an existing row from freshly scanned metadata (same id), clearing
@@ -990,9 +1030,24 @@ fn update_song_in_place(
         .as_ref()
         .and_then(|p| serde_json::to_string(p).ok());
 
+    let words = [
+        ("title", "?1"),
+        ("artist", "?2"),
+        ("album", "?3"),
+        ("artists", "?24"),
+        ("featured_artists", "?25"),
+        ("year", "?28"),
+        ("genre", "?29"),
+        ("track_number", "?30"),
+        ("disc_number", "?31"),
+        ("album_artist", "?32"),
+    ];
+    // what a person typed stays; the rest is taken from the file
+    let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
+    let says = edits::file_says(words);
     conn.execute(
-        "UPDATE songs SET
-           title=?1, artist=?2, album=?3, duration=?4, file_format=?5,
+        &format!("UPDATE songs SET {sets}
+           user_edits={says}, duration=?4, file_format=?5,
            album_art_path=COALESCE(?6, album_art_path),
            waveform_peaks=?7, dominant_color=?8, dominant_color_2=?9,
            bleed_thumb=?10, bleed_region_x=?11, bleed_region_y=?12,
@@ -1000,11 +1055,8 @@ fn update_song_in_place(
            bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
            replaygain_track_gain=?20, replaygain_track_peak=?21,
            replaygain_album_gain=?22, replaygain_album_peak=?23,
-           artists=?24, featured_artists=?25,
-           updated_at=?26, file_path=?33,
-           year=?28, genre=?29, track_number=?30, disc_number=?31,
-           album_artist=?32, metadata_version=1, missing_since=NULL
-         WHERE id=?27",
+           updated_at=?26, file_path=?33, metadata_version=1, missing_since=NULL
+         WHERE id=?27"),
         rusqlite::params![
             metadata.title,
             metadata.artist,
@@ -1068,7 +1120,9 @@ fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_js
         "sample_rate": metadata.sample_rate,
         "bit_depth": metadata.bit_depth,
         "file_size": metadata.file_size,
-        "waveform_peaks": metadata.waveform_peaks,
+        // in the library, and `GET /songs/{id}` gives them: in the answer of a first scan they were ten kilobytes a
+        // song, and a large folder's answer took gigabytes
+        "waveform_peaks": null,
         "dominant_color": metadata.dominant_color,
         "dominant_color_2": metadata.dominant_color_2,
         "replaygain_track_gain": metadata.replaygain_track_gain,
@@ -1216,6 +1270,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cover_that_was_cut_short_is_made_whole() {
+        let art = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7u8; 500]].concat();
+        let file = paths::ALBUM_ART_DIR.join(save_art(Some(&art)).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        std::fs::write(&file, &art[..100]).unwrap();
+
+        save_art(Some(&art)).unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), art);
+        let stem = file.file_stem().unwrap().to_str().unwrap();
+        let of_it = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten();
+        let left = of_it.filter(|e| e.file_name().to_string_lossy().starts_with(stem)).count();
+        assert_eq!(left, 1, "nothing is left beside it");
+    }
+
+    #[test]
     fn test_save_art_none_bytes() {
         let result = save_art(None);
         assert!(result.is_none());
@@ -1313,7 +1383,7 @@ mod tests {
         assert_eq!((r2.skipped_exact, r2.imported), (1, 0));
     }
 
-    /// F5: Done event has errors as list, songs/replaced_songs included.
+    /// F5: Done event has errors as list.
     #[test]
     fn test_done_event_shape() {
         use crate::db::open_memory;
@@ -1331,37 +1401,46 @@ mod tests {
             events.borrow_mut().push(parsed);
         };
 
-        let _ = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb));
+        let result = import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
 
         let events = events.borrow();
         // Find the done event
         let done = events.iter().find(|e| matches!(e, ScanProgress::Done { .. }));
         assert!(done.is_some(), "Should have a done event");
 
-        if let Some(ScanProgress::Done {
-            errors,
-            songs,
-            replaced_songs,
-            ..
-        }) = done
-        {
+        if let Some(ScanProgress::Done { errors, .. }) = done {
             // errors must be a Vec (not an int)
             assert!(errors.is_empty(), "No errors expected for valid WAV");
-            // songs should contain the imported song
-            assert_eq!(songs.len(), 1, "Should have 1 song in done event");
-            // Song should have full metadata fields
-            let song = &songs[0];
+            // the answer of `POST /scan` has the imported song, with full metadata fields
+            assert_eq!(result.songs.len(), 1);
+            let song = &result.songs[0];
             assert!(song.get("file_mtime").is_some(), "Song must have file_mtime");
-            assert!(song.get("waveform_peaks").is_some(), "Song must have waveform_peaks");
+            assert_eq!(song.get("waveform_peaks"), Some(&serde_json::Value::Null));
             assert!(song.get("bitrate").is_some(), "Song must have bitrate");
             assert!(song.get("artists").is_some(), "Song must have artists");
             // Must NOT have bleed_thumb bytes
             assert!(song.get("bleed_thumb").is_none(), "Song must not have bleed_thumb");
-            // replaced_songs should be empty
-            assert!(replaced_songs.is_empty());
+            assert!(result.replaced_songs.is_empty());
         } else {
             panic!("Expected Done variant");
         }
+    }
+
+    #[test]
+    fn the_last_event_of_a_scan_does_not_grow_with_the_library() {
+        let conn = crate::db::open_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            std::fs::write(tmp.path().join(format!("{i}.wav")), create_minimal_wav()).unwrap();
+        }
+        let last = std::cell::RefCell::new(String::new());
+        let cb = |event: ScanProgress| *last.borrow_mut() = serde_json::to_string(&event).unwrap();
+
+        import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, Some(&cb)).unwrap();
+
+        let last = last.borrow();
+        assert!(last.contains(r#""new_songs":50"#), "{last}");
+        assert!(last.len() < 2000, "{} bytes", last.len());
     }
 
     /// F6: mtime-changed update counts as imported.
@@ -1404,6 +1483,69 @@ mod tests {
         assert_eq!(result2.imported, 1, "mtime-changed update should count as imported");
         assert_eq!(result2.songs.len(), 1);
         assert_eq!(result2.songs[0]["id"].as_i64().unwrap(), original_id, "Should keep same id");
+    }
+
+    /// A song of the user's server has no file: a local file of the same title
+    /// and artist is imported beside it and never takes over or removes its row.
+    #[test]
+    fn test_scan_leaves_server_songs_alone() {
+        for server_format in [None, Some("flac")] {
+            let conn = crate::db::open_memory().unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("song.wav");
+            std::fs::write(&path, create_minimal_wav()).unwrap();
+            let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, source, external_id, file_format, created_at, updated_at)
+                 VALUES (50, ?1, ?2, 'server:1', 'r1', ?3, 'x', 'x')",
+                rusqlite::params![meta.title, meta.artist, server_format],
+            )
+            .unwrap();
+
+            let result =
+                import_scanned_songs(&conn, tmp.path().to_str().unwrap(), None, None, None).unwrap();
+
+            assert_eq!((result.imported, result.replaced, result.skipped), (1, 0, 0), "{server_format:?}");
+            let server_row: i64 = conn
+                .query_row("SELECT COUNT(*) FROM songs WHERE id = 50 AND file_path IS NULL", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(server_row, 1, "{server_format:?}");
+        }
+    }
+
+    fn server_row_and_file() -> (rusqlite::Connection, tempfile::TempDir, ScannedMetadata) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("song.wav");
+        std::fs::write(&path, create_minimal_wav()).unwrap();
+        let meta = extract_metadata(&path.to_string_lossy()).unwrap();
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO songs (title, artist, album, duration, source, external_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'server:1', 'r1', 'x', 'x')",
+            rusqlite::params![meta.title, meta.artist, meta.album, meta.duration],
+        )
+        .unwrap();
+        (conn, tmp, meta)
+    }
+
+    #[test]
+    fn a_server_song_is_nobodys_namesake() {
+        let (conn, _tmp, meta) = server_row_and_file();
+        assert!(namesakes(&conn, &meta.title, &meta.artist).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_server_song_has_moved_nowhere() {
+        let (conn, tmp, meta) = server_row_and_file();
+        let gone = tmp.path().join("gone.wav");
+        conn.execute("UPDATE songs SET source = 'local_scan', file_path = ?1", [gone.to_str().unwrap()])
+            .unwrap();
+        let mut row = namesakes(&conn, &meta.title, &meta.artist).unwrap().remove(0);
+        row.missing = true;
+        let scan_prefix = super::super::missing::folder_prefix(tmp.path().to_str().unwrap());
+        assert!(row.may_have_moved_to(&meta, &scan_prefix), "a local row in its place would move");
+        row.source = "server:1".into();
+        assert!(!row.may_have_moved_to(&meta, &scan_prefix));
     }
 
     /// D15: a format-tier replacement keeps the song's listening history.
@@ -1636,6 +1778,8 @@ mod tests {
         let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
         conn.execute("UPDATE songs SET duration = 200", []).unwrap();
         std::fs::remove_file(&old).unwrap();
+        // an empty folder could be an unmounted drive
+        std::fs::write(d1.join("cover.txt"), b"x").unwrap();
         let new = d2.join("s.wav");
         std::fs::write(&new, create_minimal_wav()).unwrap();
         scan(&conn);
@@ -1692,11 +1836,36 @@ mod tests {
     }
 
     /// Put other bytes in a file without changing its mtime.
-    fn corrupt_keeping_mtime(path: &Path) {
+    fn write_keeping_mtime(path: &Path, bytes: &[u8]) {
         let mtime = std::fs::metadata(path).unwrap().modified().unwrap();
-        std::fs::write(path, b"not audio any more").unwrap();
+        std::fs::write(path, bytes).unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_modified(mtime).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_by_a_program_that_keeps_its_time_is_read_again() {
+        let conn = crate::db::open_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("s.wav");
+        std::fs::write(&file, create_minimal_wav()).unwrap();
+        let scan = || import_scanned_songs(&conn, root.path().to_str().unwrap(), None, None, None).unwrap();
+        scan();
+        let mut longer = create_minimal_wav();
+        longer.resize(44 + 3 * 88_200, 0);
+        longer[4..8].copy_from_slice(&(36 + 3 * 88_200u32).to_le_bytes());
+        longer[40..44].copy_from_slice(&(3 * 88_200u32).to_le_bytes());
+        write_keeping_mtime(&file, &longer);
+
+        let again = scan();
+
+        assert_eq!((again.imported, again.new_songs), (1, 0));
+        let duration: i64 = conn.query_row("SELECT duration FROM songs", [], |r| r.get(0)).unwrap();
+        assert_eq!(duration, 3);
+        assert_eq!(scan().skipped_exact, 1);
+        // rows of an old library have no size
+        conn.execute("UPDATE songs SET file_size = NULL", []).unwrap();
+        assert_eq!(scan().skipped_exact, 1);
     }
 
     #[test]
@@ -1708,7 +1877,7 @@ mod tests {
         let folder = root.path().to_str().unwrap();
         import_scanned_songs(&conn, folder, None, None, None).unwrap();
         conn.execute("UPDATE songs SET missing_since = 'then'", []).unwrap();
-        corrupt_keeping_mtime(&file);
+        write_keeping_mtime(&file, &vec![b'x'; create_minimal_wav().len()]);
 
         let result = import_scanned_songs(&conn, folder, Some("P"), None, None).unwrap();
 

@@ -50,9 +50,10 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
         </div>
       </div>
       <div className="set-side">
-        {connected ? <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => onDisconnect(status.provider)}>Disconnect</button>
+        {status.connected ? <button type="button" className="btn-sec btn-sm" disabled={busy} onClick={() => onDisconnect(status.provider)}>Disconnect</button>
           : !open && <button type="button" className="btn-sec btn-sm" onClick={() => setAsked(true)}>Connect</button>}
       </div>
+      {error && !open && <div className="set-below set-form"><p className="set-warn" role="alert">{error}</p></div>}
       {open && (
         <form className="set-below set-form" onSubmit={submit}>
           {lastfm && <input className="field" type="text" autoComplete="off" autoFocus={asked} placeholder="Username" aria-label="Username" value={a} onChange={(e) => setA(e.target.value)} disabled={busy} />}

@@ -7,6 +7,8 @@ import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { playlistTarget } from "@/components/menu/targets"
 import { entry } from "@/components/layout/sidebarEntry"
+import { ListPlayButton } from "@/components/layout/ListPlayButton"
+import { playList } from "@/components/layout/listPlay"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -24,6 +26,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
     <div className="group has-more relative" {...menuProps(target)}>
     <button
       onClick={() => onSelect(playlist.id)}
+      onDoubleClick={() => playlist.song_count > 0 && playList(playlist.id, target)}
       aria-current={isActive ? "page" : undefined}
       className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(isActive)}`}
     >
@@ -47,15 +50,12 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.emoji ? `${playlist.emoji} ` : ""}
           {playlist.name}
         </span>
-        <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
-          {/* the colour the user gave this playlist */}
-          {playlist.color && (
-            <span className="h-2 w-2 flex-none rounded-full" style={{ background: playlist.color }} aria-hidden="true" />
-          )}
+        <span className={`text-[13px] tabular-nums ${isActive ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
           {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
         </span>
       </span>
     </button>
+    {playlist.song_count > 0 && <ListPlayButton id={playlist.id} name={playlist.name} target={target} />}
     <MoreButton target={target} label={`More for ${playlist.name}`} className="absolute right-1.5 top-1/2 -translate-y-1/2" />
     </div>
   )

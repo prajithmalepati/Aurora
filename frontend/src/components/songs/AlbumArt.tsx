@@ -1,6 +1,6 @@
 import { useState, useLayoutEffect, useRef } from "react"
 import { getBaseUrl, withToken } from "@/lib/api"
-import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
+import { coverSrc, type CoverSize } from "@/lib/songSource"
 import { toSceneCover, type CoverSong } from "@/night/covers"
 
 const SIZE_CLASSES: Record<string, string> = {
@@ -11,7 +11,7 @@ const SIZE_CLASSES: Record<string, string> = {
 }
 
 /** A cover is fetched as small as it is shown: a full one is decoded on the thread that scrolls. */
-const THUMB: Record<AlbumArtProps["size"], number> = { sm: 160, md: 160, lg: 480, fill: 480 }
+const THUMB: Record<AlbumArtProps["size"], CoverSize> = { sm: 160, md: 160, lg: 480, fill: 480 }
 
 interface AlbumArtProps {
   song: CoverSong
@@ -30,7 +30,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
   // Base URL read at render time: the sidecar can move to a new port
   const src = song.album_art_path
     ? withToken(`${getBaseUrl()}/api/album-art/${encodeURIComponent(song.album_art_path)}?size=${THUMB[size]}`)
-    : remoteArtworkSrc(song.artwork_url, addonIdOf(song.source))
+    : coverSrc(song, THUMB[size])
   const showImg = !!src && !error
 
   // before paint, so that a cover already at hand does not fade in again in every row that scrolls up
@@ -57,6 +57,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
           src={src}
           alt=""
           loading="lazy"
+          fetchPriority="low"
           decoding="async"
           draggable={false}
           onLoad={() => setLoaded(true)}

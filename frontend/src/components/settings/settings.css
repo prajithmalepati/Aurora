@@ -223,6 +223,24 @@
 .curves input:checked ~ svg { background: var(--fill); stroke: var(--night-lit); outline: 2px solid var(--night-lit); }
 .curves input:checked ~ span { color: var(--night-lit); }
 
+/* ---------- the equalizer ---------- */
+.eq { display: grid; gap: 16px; }
+.eq .set-marks { flex-wrap: wrap; }
+.eq-bands { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); padding: 14px 8px 12px; border-radius: 14px; background: var(--fill-soft); }
+.eq-band { display: grid; justify-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.eq-band span { color: var(--text-2); }
+/* the line is 4 px and lit from the middle to the thumb, what takes the pointer is wider */
+.eq-band .range {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 36px;
+  max-width: 100%;
+  height: 152px;
+  background:
+    linear-gradient(var(--text-3), var(--text-3)) center / 14px 1px no-repeat,
+    linear-gradient(to top, var(--fill-2) var(--low), var(--night-lit) var(--low) var(--high), var(--fill-2) var(--high)) center / 4px 100% no-repeat;
+}
+
 @media (max-width: 1080px) {
   .settings { grid-template-columns: minmax(0, 720px); padding: 24px 24px 96px; }
   .set-search { margin: 16px 0 0; }
@@ -245,3 +263,13 @@
 .set-tags input { flex: none; width: 15px; height: 15px; accent-color: var(--night-lit); }
 .set-tags span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .set-tags small { flex: none; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* ---------- signing in to a music server: one field to a line, what went wrong under it ---------- */
+.set-signin { display: grid; max-width: 420px; }
+.set-signin .field { width: 100%; }
+.set-signin label { font-size: 13px; }
+.set-signin .set-warn { margin: -2px 0 0; }
+.set-signin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.set-paste { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.set-paste pre { justify-self: stretch; overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: var(--fill); font-size: 12px; line-height: 18px; color: var(--text-2); user-select: text; }

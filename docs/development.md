@@ -10,7 +10,7 @@
 | `frontend/` | The window: React, TypeScript, Vite, Tailwind CSS, WebGL |
 | `frontend/src-tauri` | The desktop app (Tauri 2). It starts the server on a free port on `127.0.0.1` with a random token and opens the window |
 
-Every `/api` request except `/api/health` must carry the token, as the `X-Aurora-Token` header or `?token=`.
+Every `/api` request must carry the token, as the `X-Aurora-Token` header or `?token=`. `/api/health` also answers without it, with `{"status":"ok"}` and nothing else.
 
 ## Run it
 
@@ -32,6 +32,8 @@ Always point a development server at a scratch folder as above, so that it never
 
 The server listens on `AURORA_PORT` (8001 if not set) and asks for a token only when `AURORA_TOKEN` is set. The window looks for it at the address the desktop app gives it, then `VITE_API_BASE_URL`, then `http://localhost:8001`.
 
+The first build of the server downloads the Japanese dictionary (IPADIC), ready made, from lindera's releases on GitHub and checks its SHA-256; it becomes part of the program. If the address does not answer, the build stops: try again, or set `LINDERA_BUILD_DICTIONARY_FROM_SOURCE=1` to build it from the source on lindera.dev.
+
 ## Tests
 
 ```bash
@@ -47,8 +49,10 @@ e2e/run.sh ../rust/target/debug/aurora_server   # after cargo build -p aurora_se
 
 `filter_check '<query>'` tells whether the real parser accepts a query; the frontend tests check every query the window can build against it.
 
-`e2e/run.sh` drives a real browser against a server with scratch data, and needs ffmpeg. `npm run test:e2e` runs the same checks against a server and window that are already running, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
+`e2e/run.sh` drives a real browser against a server with scratch data, and needs ffmpeg. Names after the server run only those checks: `e2e/run.sh <server> gapless-0 repeat-one-3`. `npm run test:e2e` runs the same checks against a server and window that are already running, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
 
 ## Installers
 
 A `v*` tag builds and signs the Windows and Linux installers. The workflow "Desktop Build" can also be started by hand for a test build.
+
+The Windows installer's own pages are in `frontend/src-tauri/installer/look.nsh`, with their picture `scene.jpg`; `installer.nsi` beside them is a copy of Tauri's template with each change marked `AURORA`, and `installer-hooks.nsh` one folder up holds what else happens on install and removal. When the Tauri CLI is updated, take the template of the bundler version it uses (the build log names it; tag `tauri-bundler-v<version>` of tauri-apps/tauri), redo the marked changes, name the version in its head comment, and compare `pages/reinstall.nsh` with `AuroraDetect` and `PageLeaveReinstall`'s use in `look.nsh`.

@@ -3,6 +3,7 @@ import { shuffled } from "@/lib/shuffled"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import type { PlaylistSong, PlaylistDetail as PlaylistDetailType, Song } from "@/types"
 import { findSongs } from "@/lib/findSongs"
+import { leftOutOfList } from "@/lib/leftOut"
 import { errorMessage } from "@/lib/errorMessage"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { stage } from "@/night/appStage"
@@ -10,7 +11,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, playlistSongToSong } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
@@ -36,19 +37,10 @@ import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { BASE_URL, getBaseUrl, getAuroraToken, withToken } from "@/lib/api"
 import { SongTable } from "@/components/songs/SongTable"
+import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { useMenu } from "@/components/menu/store"
 import { playlistTarget } from "@/components/menu/targets"
-
-function playlistSongToSong(ps: PlaylistSong): Song {
-  return {
-    ...ps,
-    source: "local",
-    playlists: [],
-    created_at: "",
-    updated_at: "",
-  }
-}
 
 interface PlaylistDetailProps {
   playlistId: number
@@ -58,7 +50,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const setView = useSongStore((state) => state.setView)
   const fetchPlaylistDetail = usePlaylistStore((state) => state.fetchPlaylistDetail)
   const deletePlaylist = usePlaylistStore((state) => state.deletePlaylist)
-  const removeSongFromPlaylist = usePlaylistStore((state) => state.removeSongFromPlaylist)
+  const removeSongsFromPlaylist = usePlaylistStore((state) => state.removeSongsFromPlaylist)
   const reorderSongs = usePlaylistStore((state) => state.reorderSongs)
   const addSongToPlaylist = usePlaylistStore((state) => state.addSongToPlaylist)
 
@@ -71,6 +63,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  // "Show in list" is not to find its row searched away
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setSearchQuery(""))), [])
   const [addSongSearch, setAddSongSearch] = useState("")
   const [addSongOpen, setAddSongOpen] = useState(false)
   const [sortField, setSortField] = useState<PlaylistSortField>('position')
@@ -154,11 +148,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
   const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
 
-  // The tile without a picture: flat, with a little of the colour the user gave the playlist
-  const heroTileColor = activePlaylist?.color
-    ? `color-mix(in oklab, ${activePlaylist.color} 30%, var(--panel))`
-    : "var(--panel)"
-
   const totalDuration = useMemo(() => {
     if (!activePlaylist) return 0
     return activePlaylist.songs.reduce((sum, s) => sum + (s.duration ?? 0), 0)
@@ -168,7 +157,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const songsWithArt = useMemo(
     () =>
       activePlaylist && !activePlaylist.image_url
-        ? activePlaylist.songs.filter((s) => s.album_art_path)
+        ? activePlaylist.songs.filter((s) => s.album_art_path || s.artwork_url)
         : [],
     [activePlaylist]
   )
@@ -193,6 +182,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
+      const left = leftOutOfList(format, activePlaylist.songs)
+      if (left) toast(left, { duration: 6000 })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Export failed'
       toast.error(message)
@@ -204,11 +195,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const visit = useMenu((s) => s.visit)
+  // "Edit" picked in a menu: the dialog opens once the playlist is there, and the wish is used up
+  const asked = !!visit && "editPlaylist" in visit && !loading && activePlaylist?.id === visit.editPlaylist
+  if (asked && !editDialogOpen) setEditDialogOpen(true)
   useEffect(() => {
-    if (!visit || !("editPlaylist" in visit) || loading || activePlaylist?.id !== visit.editPlaylist) return
-    useMenu.setState({ visit: null })
-    handleEdit()
-  })
+    if (asked) useMenu.setState({ visit: null })
+  }, [asked])
 
   const handleDelete = async () => {
     if (!activePlaylist) return
@@ -224,16 +216,14 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }
 
-  // ── Single song remove ──
+  // ── Remove songs ──
 
-  const handleRemoveSong = async (song: PlaylistSong) => {
+  const handleRemoveSongs = async (songs: Song[]) => {
     if (!activePlaylist) return
     try {
-      await removeSongFromPlaylist(activePlaylist.id, song.id)
-      toast.success("Song removed from playlist")
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to remove song"
-      toast.error(message)
+      await removeSongsFromPlaylist(activePlaylist.id, songs.map((s) => s.id))
+    } catch {
+      // toast is already in store
     }
   }
 
@@ -353,7 +343,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     heroArtGrid
   ) : (
     // Paints its own ground: the tile behind it has none when an image was expected
-    <div className="w-full h-full flex items-center justify-center" style={{ background: heroTileColor }}>
+    <div className="w-full h-full flex items-center justify-center" style={{ background: "var(--panel)" }}>
       {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
     </div>
   )
@@ -363,8 +353,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       <ViewHeader
         lead={
           <div
-            className="relative h-[96px] w-[96px] flex-shrink-0 overflow-hidden rounded-[16px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-3xl"
-            style={{ background: heroImage || showArtGrid ? undefined : heroTileColor }}
+            className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_var(--hair)] flex items-center justify-center text-2xl"
+            style={{ background: heroImage || showArtGrid ? undefined : "var(--panel)" }}
           >
             <CoverImage
               src={heroImage}
@@ -519,10 +509,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             const ps = sortedSongs[index]
             if (ps) handlePlaySong(ps)
           }}
-          onRemoveFromPlaylist={(song) => {
-            const ps = activePlaylist?.songs.find((s) => s.id === song.id)
-            if (ps) handleRemoveSong(ps)
-          }}
+          onRemoveFromPlaylist={(songs) => void handleRemoveSongs(songs)}
           onTrim={(songId) => setOpenTrimId(openTrimId === songId ? null : songId)}
           isDraggable={isDragEnabled}
           onReorder={handleReorder}
@@ -567,7 +554,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
             open={true}
             onClose={() => setOpenTrimId(null)}
             onSaved={(startMs, endMs) =>
-              usePlaylistStore.getState().updateSongTiming(trimSong.id, startMs, endMs)
+              usePlaylistStore.getState().updateSongTiming(playlistId, trimSong.id, startMs, endMs)
             }
           />
         )
@@ -583,7 +570,7 @@ function FadeChip({ playlist, onPress }: { playlist: PlaylistDetailType; onPress
   const curve = useSettingsStore((s) => s.crossfadeCurve)
   const words = fadeWords(playlist, { enabled, duration, curve })
   return (
-    <button type="button" className="btn-quiet btn-sm" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
+    <button type="button" className="btn-quiet btn-sm head-spare" title="Between songs" aria-label={`Between songs: ${words}`} onClick={onPress}>
       {words}
     </button>
   )

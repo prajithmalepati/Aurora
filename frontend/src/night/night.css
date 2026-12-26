@@ -1,7 +1,8 @@
 /* The night field's own parts: the canvas, the floating player bar and Now Playing. Numbers are the prototype's. */
 :root {
   --night-key: rgb(120 150 255);
-  --night-lit: color-mix(in oklab, var(--night-key) 42%, white);
+  /* what litOf makes of the key: a control is never white or silver, also with nothing playing */
+  --night-lit: rgb(119 149 254);
   --night-t2: #d2d4dc;
   /* the land under a list; the scene tints it by its sky (palette.ts landOf) */
   --night-land: rgb(10 15 21);
@@ -108,18 +109,32 @@
 }
 .night-who {
   grid-area: who;
-  position: relative;
   display: flex;
   align-items: center;
   gap: 13px;
   min-width: 0;
   min-height: 56px;
 }
+/* under the whole bar, whose box is the nearest that holds it */
 .night-open {
   position: absolute;
   inset: 0;
   z-index: 1;
-  border-radius: 24px;
+  border-radius: 40px;
+}
+/* a press that just misses the wave is not one on the bar */
+.night-sk::before {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
+  z-index: 2;
+}
+/* nor is one between two buttons that stand close together */
+.night-tp,
+.night-side,
+.night-bar .night-seek-bar {
+  position: relative;
+  z-index: 3;
 }
 .night-mini {
   width: 48px;
@@ -127,7 +142,7 @@
   margin-left: 2px;
   flex: none;
   overflow: hidden;
-  transition: transform 0.14s ease-out, opacity 0.12s;
+  transition: transform 0.14s ease-out, opacity 0.12s, margin-right 0.34s cubic-bezier(0.23, 1, 0.32, 1);
   /* Chromium on a GPU paints a path()-clipped box a second time, a few pixels off, into the bar:
      a layer of its own stops it */
   will-change: transform;
@@ -137,6 +152,12 @@
 }
 [data-night-flying] .night-mini {
   opacity: 0;
+}
+/* the cover stands in the middle now: the words take its place, as far as the round end of the bar lets them. The cover
+   keeps its box, for the scene brings it back there */
+[data-night-now] .night-mini {
+  margin-right: -45px;
+  transition-delay: 0s, 0s, 0.08s;
 }
 .night-mini img,
 .night-mini .night-sleeve,
@@ -153,15 +174,9 @@
 }
 .night-tx {
   min-width: 0;
-  transition: opacity 0.2s;
-}
-[data-night-now] .night-tx {
-  opacity: 0;
 }
 .night-tx em,
 .night-tx b,
-.night-nx em,
-.night-nx b,
 .night-quality,
 .night-fade span {
   display: block;
@@ -170,15 +185,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.night-tx b,
-.night-nx b {
+.night-tx b {
   font-weight: 640;
   font-size: 15px;
   letter-spacing: -0.01em;
   min-width: 0;
 }
-.night-tx em,
-.night-nx em {
+.night-tx em {
   color: var(--night-t2);
   font-size: 13px;
   line-height: 1.35;
@@ -198,13 +211,6 @@
 .night-fade i {
   color: var(--night-lit);
   font-style: normal;
-}
-.night-nx {
-  position: absolute;
-  left: 18px;
-  right: 0;
-  pointer-events: none;
-  animation: night-in 0.2s 0.2s ease backwards;
 }
 
 .night-tp {
@@ -240,8 +246,19 @@
   width: 50px;
   height: 50px;
   margin: 0 4px;
-  background: #fff;
-  color: #0a0b10;
+  /* the cover's colour, as every button of the song has it; it changes with the light, not after it */
+  background: var(--night-lit);
+  color: var(--on-lit);
+  isolation: isolate;
+  transition: transform 0.12s ease-out;
+}
+.night-pp:active {
+  background: color-mix(in oklab, var(--night-lit), black 10%);
+}
+/* busy: a disc of the button's own colour grows from under it. It is full, so that no gap opens between the two */
+.night-pp .star-buffering {
+  z-index: -1;
+  background: color-mix(in oklab, var(--night-lit) 60%, transparent);
 }
 .night-ib:active,
 .night-pp:active,
@@ -276,6 +293,7 @@
 }
 .night-sk {
   grid-area: sk;
+  position: relative;
 }
 .night-sleep {
   display: inline-flex;
@@ -332,7 +350,8 @@
 .night-now {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* under the queue (.side-well), or a press on one of its rows would play the cover behind it */
+  z-index: 18;
   pointer-events: none;
   visibility: hidden;
   font: 500 14px/1.4 "Inter Variable", system-ui, sans-serif;
@@ -366,6 +385,35 @@
 [data-night-now] .night-back {
   opacity: 1;
   transition-delay: 0.15s, 0s;
+}
+/* on the line of "Back" */
+.night-light {
+  position: absolute;
+  right: 24px;
+  top: 19px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  pointer-events: auto;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    translate 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-night-now] .night-light {
+  opacity: 1;
+  transition-delay: 0.15s, 0s;
+}
+/* beside the queue */
+.night-light[data-beside] {
+  translate: -392px 0;
+}
+.night-light .set-choice {
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  text-shadow: none;
 }
 .night-title {
   position: absolute;
@@ -418,6 +466,15 @@
 .night-queued[hidden] {
   display: none;
 }
+.night-queued:not([data-current]) {
+  touch-action: none;
+}
+.night-queued[data-held] {
+  cursor: grabbing;
+}
+.night-queued[data-held]:not([data-away="1"]) > .night-caption {
+  opacity: 0;
+}
 .night-caption {
   position: absolute;
   left: 50%;
@@ -444,6 +501,29 @@
 }
 .night-queued:focus-visible > .night-caption {
   opacity: 1;
+}
+/* what comes next always says so. Its two lines end above the current title, however wide that is: between the foot of
+   the next cover and the title there are 3.4 % of the window's width and 6 px */
+.night-queued[data-away="1"] > .night-caption {
+  top: calc(100% + 4px);
+  max-width: max(15vw, 110px);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--night-t2);
+  text-shadow: 0 0 3px rgb(6 8 14 / 0.55), 0 0 14px rgb(6 8 14 / 0.7);
+  opacity: 1;
+  animation: words-in 0.3s;
+}
+.night-queued[data-away="1"] b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 18px;
+}
+/* beside it there is less room */
+.night-queued[data-away="2"] > .night-caption {
+  max-width: min(220px, 11vw);
 }
 .night-queued img,
 .night-queued > .night-sleeve {
@@ -479,6 +559,9 @@
 }
 
 @media (hover: hover) {
+  .night-pp:hover:not(:active) {
+    background: color-mix(in oklab, var(--night-lit), white 20%);
+  }
   .night-ib:hover {
     background: rgb(255 255 255 / 0.12);
   }
@@ -502,7 +585,8 @@
 }
 /* the quality line shows only where there is room for it */
 @media (max-width: 1179px) {
-  .night-quality {
+  .night-quality,
+  .night-fade {
     display: none;
   }
 }
@@ -516,6 +600,12 @@
   }
 }
 @media (max-width: 859px) {
+  .night-light > span {
+    display: none;
+  }
+  .night-light[data-beside] {
+    visibility: hidden;
+  }
   .night-bar {
     height: auto;
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -523,6 +613,9 @@
       "who tp side"
       "sk sk sk";
     padding: 10px 20px 2px;
+    border-radius: 34px;
+  }
+  .night-open {
     border-radius: 34px;
   }
 }
@@ -539,6 +632,9 @@
     justify-content: space-between;
     row-gap: 2px;
     padding: 10px 14px;
+    border-radius: 24px;
+  }
+  .night-open {
     border-radius: 24px;
   }
   .night-vol {
@@ -564,6 +660,9 @@
   .night-shuffle-all {
     display: none;
   }
+  .night-light {
+    right: 16px;
+  }
   .night-title {
     bottom: 200px;
     left: 16px;
@@ -573,15 +672,13 @@
 @media (prefers-reduced-motion: reduce) {
   .night-behind,
   .night-back,
+  .night-light,
   .night-title,
-  .night-tx,
+  .night-mini,
   .night-ib,
   .night-pp {
     transition: none !important;
     animation: none !important;
-  }
-  .night-nx {
-    animation: none;
   }
 }
 /* ---------- surfaces ---------- */
@@ -637,11 +734,24 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  isolation: isolate;
   border-radius: 22px;
   pointer-events: auto;
   /* out: up from behind the player, and down again */
   transform: translateY(calc(100% + 8px));
   transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1);
+}
+/* the scene goes on in it, soft and darker (night/echo.ts); without 3D graphics it has the ground of every other surface */
+.side-panel > canvas {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.side-panel > canvas[data-live] {
+  opacity: 1;
 }
 .side-panel[data-open] {
   transform: none;
@@ -657,10 +767,14 @@
 }
 
 /* ---------- lists on the night ---------- */
-.song-list { container-type: inline-size; }
+html:not([data-shelf]) .song-list { container-type: inline-size; }
 .song-row > td:first-child { border-radius: 12px 0 0 12px; }
 .song-row > td:last-child { border-radius: 0 12px 12px 0; }
 .song-row:hover > td, .song-row[data-selected] > td { background: var(--fill-soft); }
+/* an open menu of the line above the list lies over the column headings (33), not under them */
+.song-tools:has(.menu) { z-index: 35; }
+.song-list tbody { transition: opacity 0.12s; }
+.song-list tbody[data-waiting] { opacity: 0.55; transition-delay: 0.3s; }
 
 /* rows end cleanly under the column headings once these stick */
 .song-head:first-child::before {
@@ -722,6 +836,8 @@
   opacity: clamp(0, (var(--aside, 0) - 0.4) * 2, 1);
   transform: translateX(calc((1 - var(--aside, 0)) * 9vw));
 }
+/* a word can be wider than its line */
+.sky-lyrics, .side-panel { overflow-wrap: anywhere; }
 .sky-page { position: relative; flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 74%, transparent); }
 .sky-lines { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .sky-lines > div { padding: 40vh 4px 52vh; }
@@ -738,5 +854,8 @@
 .sky-lines button[data-far="1"] { color: rgb(245 245 247 / 0.5); }
 .sky-lines button[aria-current] { color: #fff; }
 .sky-lines button:hover, .sky-lines button:focus-visible { color: rgb(245 245 247 / 0.88); }
+/* how a line sounds: under it, smaller and quieter, lit with it */
+.latin-line { display: block; margin-top: 0.15em; font-size: max(13px, 0.6em); font-weight: 500; line-height: 1.35; letter-spacing: 0; opacity: 0.78; overflow-wrap: anywhere; }
+.sky-lyrics .sky-sound { align-self: flex-start; flex: none; pointer-events: auto; margin-top: 8px; }
 .lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
 .sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

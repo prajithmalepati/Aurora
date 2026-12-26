@@ -3,10 +3,12 @@ import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 import { emptyState, setPick } from "@/mix/model"
+import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
 import { useFilterStore } from "@/stores/filterStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
@@ -55,8 +57,9 @@ async function playable(t: MusicTarget): Promise<Song[] | null> {
 async function play(t: MusicTarget) {
   if (t.kind === "queue") return usePlayerStore.getState().jumpTo(t.index)
   if ((t.kind === "songs" || t.kind === "album") && t.play) return t.play()
+  const load = newLoad()
   const list = await playable(t)
-  if (list) usePlayerStore.getState().playSong(list[0], list, t.music.playlistId)
+  if (list && !load.stale()) load.play(list[0], list, t.music.playlistId, t.music.from)
 }
 
 async function playNext(t: MusicTarget) {
@@ -157,8 +160,9 @@ async function edit(t: MusicTarget) {
     useSongStore.getState().setView({ kind: "playlist", playlistId: t.id })
     return
   }
-  const [song] = await t.music.load()
-  if (song) useMenu.setState({ dialog: { kind: "edit-song", song } })
+  // asked again: the copy at hand may be old, or hold less than the dialog shows
+  const list = await byIds((await t.music.load()).map((song) => song.id))
+  if (list.length) useMenu.setState({ dialog: { kind: "edit-song", songs: list } })
 }
 
 async function remove(t: MusicTarget) {
@@ -184,7 +188,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return addToQueue(t)
     case "album":
       if ("album" in t && t.album) {
-        useMenu.setState({ visit: { album: t.album } })
+        useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
         useSongStore.getState().setView({ kind: "albums" })
       }
       return
@@ -224,6 +228,12 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
         t.done?.()
       }
       return
+    case "moveUp":
+    case "moveDown":
+      if (t.kind === "queue") usePlayerStore.getState().reorderQueue(t.index, t.index + (id === "moveUp" ? -1 : 1))
+      return
+    case "show":
+      return showInList()
     case "removeFromQueue":
       if (t.kind === "queue") usePlayerStore.getState().removeFromQueue(t.index)
       return

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queueIds } from "../queueIds"
-import { bringIn, spacers } from "../listWindow"
+import { bringIn, middleOf, spacers } from "../listWindow"
 
 describe("spacers", () => {
   it("keeps room for the rows above and below the drawn ones, leaving out what stands over the list", () => {
@@ -14,6 +14,16 @@ describe("spacers", () => {
 
   it("asks for no room when nothing is drawn", () => {
     expect(spacers([], 520, 100)).toEqual({ before: 0, after: 0 })
+  })
+})
+
+describe("middleOf", () => {
+  it("puts a row in the middle of what can be seen, under the head that stays", () => {
+    expect(middleOf({ start: 1000, end: 1056 }, { height: 656, covered: 100 })).toBe(650)
+  })
+
+  it("does not scroll above the top", () => {
+    expect(middleOf({ start: 56, end: 112 }, { height: 656, covered: 0 })).toBe(0)
   })
 })
 

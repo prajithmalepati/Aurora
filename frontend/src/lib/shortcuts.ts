@@ -33,6 +33,7 @@ export function shortcutCategories(mod: string = MOD): ShortcutCategory[] {
       shortcuts: [
         { keys: "L", action: "Toggle shuffle" },
         { keys: "R", action: "Cycle repeat (off → all → one)" },
+        { keys: "Alt + ←  →", action: "Move the focused cover in Now Playing" },
       ],
     },
     {

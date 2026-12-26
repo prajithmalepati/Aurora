@@ -13,6 +13,17 @@ export interface Palette {
   /** coarse hue (0..17) used to sort covers by colour; 99 for black and white */
   hue: number
   grey: boolean
+  /** what the buttons and lit words take their colour from: never silver (the light in the room may be) */
+  lit: RGB
+  /** the five colours of the seek bar */
+  string: RGB[]
+}
+
+/** Aurora's own blue-violet, for the controls where no cover gives a colour. In screen colours, 0..255. */
+const OWN_KEY: RGB = [120, 150, 255]
+const OWN_CONTROLS = {
+  lit: OWN_KEY.map((v) => (v / 255) ** 2.2) as RGB,
+  string: [[0.19, 0.31, 1], [0.36, 0.2, 0.95], [0.12, 0.3, 0.9], [0.25, 0.25, 1], [0.42, 0.16, 0.9]] as RGB[],
 }
 
 /** The light used until a cover has been read. */
@@ -22,6 +33,7 @@ export const PLACEHOLDER_PALETTE: Palette = {
   c2: [0.5, 2 / 3, 1],
   hue: 0,
   grey: false,
+  ...OWN_CONTROLS,
 }
 
 /** The aurora's own colours, while nothing plays: green low down, violet above it. */
@@ -31,6 +43,7 @@ export const OWN_PALETTE: Palette = {
   c2: [0.55, 0.45, 1],
   hue: 0,
   grey: false,
+  ...OWN_CONTROLS,
 }
 
 /** The land under a list: nearly black, with a little of the sky's colours in it. In screen colours, 0..255, so that
@@ -56,7 +69,7 @@ function toLab(red: number, green: number, blue: number): RGB {
   const r = f(red)
   const g = f(green)
   const b = f(blue)
-  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0815 * b)
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0514 * b)
   const m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b)
   const s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b)
   return [
@@ -88,6 +101,48 @@ function glow(L: number, C: number, deg: number): RGB {
   }
 }
 
+const screen = (v: number) => Math.round(255 * (clamp(v) <= 0.0031308 ? 12.92 * clamp(v) : 1.055 * clamp(v) ** (1 / 2.4) - 0.055))
+const luminance = (c: RGB) =>
+  c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0)
+
+/** What --on-lit writing needs under it for 7:1 (tokens.css: #0a0b10). */
+const LIT_LUMINANCE = 7 * (luminance([10, 11, 16]) + 0.05) - 0.05
+
+/** The colour of buttons and lit words, from the colour of the light (both 0..255): its hue, as much of its colour as
+ *  fits the screen, and no lighter than black writing needs. A grey or silver light gives Aurora's own blue-violet:
+ *  a control is never white or silver. */
+export function litOf(key: RGB): RGB {
+  const [, a, b] = toLab(key[0] / 255, key[1] / 255, key[2] / 255)
+  const want = Math.hypot(a, b)
+  return want < 0.06 ? litOf(OWN_KEY) : litWith(want, Math.atan2(b, a))
+}
+
+/** The same from chroma and hue (radians). */
+function litWith(want: number, h: number): RGB {
+  let best: RGB = [255, 255, 255]
+  let most = -1
+  for (let L = 0.5; L <= 1; L += 0.004) {
+    const inside = (c: number) => toLin(L, c, h).every((v) => v >= -0.002 && v <= 1.002)
+    let fits = want
+    if (!inside(want)) {
+      let low = 0
+      for (let i = 0; i < 12; i++) {
+        const mid = (low + fits) / 2
+        if (inside(mid)) low = mid
+        else fits = mid
+      }
+      fits = low
+    }
+    if (fits <= most + 0.002) continue
+    const lit = toLin(L, fits, h).map(screen) as RGB
+    if (luminance(lit) < LIT_LUMINANCE) continue
+    best = lit
+    most = fits
+    if (fits === want) break
+  }
+  return best
+}
+
 interface Lamp {
   i: number
   h: number
@@ -98,11 +153,23 @@ interface Lamp {
 const lamp = (o: Lamp, dh = 0, dl = 0, k = 1): RGB =>
   glow(clamp(o.L * 0.35 + 0.47 + dl, 0.58, 0.84), clamp(o.C * 1.35, 0.105, 0.21) * k, o.h + dh)
 
+/** The controls keep the cover's own strength of colour: the light in the room is stronger, and made a calm green neon. */
+const litFor = (o: Lamp): RGB =>
+  litWith(clamp(o.C * 1.15, 0.09, 0.3), (o.h * Math.PI) / 180).map((v) => (v / 255) ** 2.2) as RGB
+
+/** A grey cover's controls take its one accent, if it is more than a few stray pixels, or the pale tint it has all over. */
+function accentControls(accent: Lamp | undefined, vivid: number, tinted: number): Pick<Palette, "lit" | "string"> {
+  if (!accent || (vivid < 24 && tinted < 460)) return OWN_CONTROLS
+  const string = [lamp(accent), lamp(accent, 16), lamp(accent, -16), lamp(accent, 0, 0.05), lamp(accent, 28)]
+  return { lit: litFor(accent), string }
+}
+
 /** Read the light of a cover from its pixels (RGBA, meant for a 48×48 picture). */
 export function readPalette(pixels: Uint8ClampedArray): Palette {
   const B = 24
   const bins = Array.from({ length: B }, () => [0, 0, 0, 0, 0])
   let vivid = 0
+  let tinted = 0
   let ta = 0
   let tb = 0
   for (let i = 0; i < pixels.length; i += 4) {
@@ -111,6 +178,7 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
     ta += a
     tb += b
     if (L < 0.13 || C < 0.02 || C / L < 0.085) continue
+    tinted++
     if (C / L > 0.13) vivid++
     const q = bins[Math.floor(((((Math.atan2(b, a) / Math.PI) * 180 + 360) % 360) / 360) * B)]
     const w = (C * (0.55 + L * 0.5)) / 4
@@ -182,7 +250,14 @@ export function readPalette(pixels: Uint8ClampedArray): Palette {
     const m = Math.max(...v)
     return v.map((x) => x / m) as RGB
   }
-  return { pal, c1: bright(pal[0]), c2: bright(pal[1]), hue, grey }
+  const controls = grey ? accentControls(got[0], vivid, tinted) : { lit: litFor(got[0]), string: pal }
+  return { pal, c1: bright(pal[0]), c2: bright(pal[1]), hue, grey, ...controls }
+}
+
+/** What the seek bar is drawn with for the cover at `url`, given what was read last (null: that one could not be
+ *  read). While the next cover is read the one before stays; without one there is nothing of it to keep. */
+export function paletteShown(url: string | null, held: { url: string; palette: Palette | null } | null): Palette {
+  return (url && held?.palette) || PLACEHOLDER_PALETTE
 }
 
 /** Palette of an already-loaded picture. Throws if the picture is from another origin without CORS. */
@@ -210,6 +285,7 @@ export function loadCover(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
     image.crossOrigin = "anonymous"
+    image.fetchPriority = "low"
     image.onload = () => resolve(image)
     image.onerror = () => reject(new Error("cover failed to load"))
     image.src = url

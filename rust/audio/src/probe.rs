@@ -50,31 +50,37 @@ pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
         .ok_or_else(|| AudioError::Unsupported("no decoder for this codec".into()))?
         .short_name
         .to_string();
-    let sample_rate = params
-        .sample_rate
-        .filter(|r| *r > 0)
-        .ok_or_else(|| AudioError::Decode("unknown sample rate".into()))?;
-    let mut channels = params.channels.map(|c| c.count() as u16).unwrap_or(0);
+    // The header can be wrong (an MP4 sample entry holds no rate above 65 535 Hz), so rate
+    // and channels are what the decoder gives for the first packet, as the player gets them.
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&params, &DecoderOptions::default())
+        .map_err(map_err)?;
+    let mut heard = None;
     let mut frames = 0u64;
-    if channels == 0 {
-        // Some containers (mp4/aac) only reveal the layout once decoding starts.
-        let mut decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(map_err)?;
-        while let Ok(packet) = format.next_packet() {
-            if packet.track_id() != id {
-                continue;
-            }
-            frames += packet.dur;
-            if let Ok(buf) = decoder.decode(&packet) {
-                channels = buf.spec().channels.count() as u16;
-                break;
-            }
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id {
+            continue;
+        }
+        frames += packet.dur;
+        if let Ok(buf) = decoder.decode(&packet) {
+            heard = Some(*buf.spec());
+            break;
         }
     }
-    if channels == 0 {
-        return Err(AudioError::Decode("unknown channel layout".into()));
+    let sample_rate = heard
+        .map(|spec| spec.rate)
+        .or(params.sample_rate)
+        .filter(|r| *r > 0)
+        .ok_or_else(|| AudioError::Decode("unknown sample rate".into()))?;
+    if !crate::guard::RATES.contains(&sample_rate) {
+        return Err(AudioError::Unsupported("implausible audio header".into()));
     }
+    let channels = heard
+        .map(|spec| spec.channels)
+        .or(params.channels)
+        .map(|c| c.count() as u16)
+        .filter(|c| *c > 0)
+        .ok_or_else(|| AudioError::Decode("unknown channel layout".into()))?;
 
     if let Some(n) = params.n_frames.filter(|n| *n > 0) {
         frames = n;

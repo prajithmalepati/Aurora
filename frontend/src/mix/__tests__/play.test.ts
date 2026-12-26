@@ -5,7 +5,7 @@ const post = vi.fn()
 const error = vi.fn()
 const get = vi.fn()
 vi.mock("@/lib/api", () => ({ api: { post: (...args: unknown[]) => post(...args), get: (...args: unknown[]) => get(...args) } }))
-vi.mock("@/lib/toast", () => ({ toast: { error: (m: string) => error(m), success: vi.fn() } }))
+vi.mock("@/lib/toast", () => ({ toast: { error: (m: string) => error(m), success: vi.fn(), undo: vi.fn() } }))
 
 beforeEach(() => {
   vi.resetModules()
@@ -237,6 +237,47 @@ describe("playHistory", () => {
     expect(store.getState().currentSong?.id).toBe(2)
     expect(queue()).toEqual([1, 2, ...range(200).map((i) => i + 2), 1, 900])
     expect(get.mock.calls.map((c) => c[0])).toEqual(["/history?limit=200&before=100", "/history?limit=200&before=50"])
+  })
+
+  it("stands at the pressed play when the song was heard more than once", async () => {
+    const { playHistory, store, queue } = await load()
+    await playHistory([song(1), song(2), song(1), song(3)], null, { at: 2 })
+    expect(queue()).toEqual([1, 2, 1, 3])
+    expect(store.getState().queueIndex).toBe(2)
+  })
+
+  it.each([
+    ["the page's Play", undefined, 2],
+    ["a play of it", 2, 4],
+  ])("goes on with the next play when the song is gone: %s", async (_name, at, first) => {
+    const { playHistory, store, queue } = await load()
+    store.getState().playSong(song(9))
+    await playHistory([song(1, { missing: true }), song(2), song(3, { missing: true }), song(4)], null, { at })
+    expect(store.getState().currentSong?.id).toBe(first)
+    expect(queue()).toEqual([2, 4])
+  })
+
+  it("starts with an older play when all the loaded ones are gone", async () => {
+    const { playHistory, store, queue } = await load()
+    store.getState().playSong(song(9))
+    get.mockResolvedValue({ data: plays([7, 8]), meta: { next_before: null } })
+    await playHistory([song(1, { missing: true })], 100)
+    expect(store.getState().currentSong?.id).toBe(7)
+    expect(queue()).toEqual([7, 8])
+  })
+
+  it("says so when none of them is left, and what plays goes on", async () => {
+    const { playHistory, queue } = await load()
+    await playHistory([song(1, { missing: true })], null)
+    expect(error).toHaveBeenCalledWith("No playable songs here")
+    expect(queue()).toEqual([])
+  })
+
+  it("leaves the song that sounds alone when the page's Play is pressed", async () => {
+    const { playHistory, store } = await load()
+    store.getState().playSong(song(1))
+    await playHistory([song(1), song(2)], null)
+    expect(store.getState()).toMatchObject({ queueIndex: 0, songStarts: 0 })
   })
 
   it("shuffles every song ever played, each once", async () => {

@@ -5,6 +5,7 @@
 //! PUT /watch/{id} — a watched folder is now somewhere else.
 //! DELETE /watch/{id} — remove watched folder.
 //! POST /watch/{id}/scan — trigger scan of watched folder.
+//! GET /watch/changes — a number that rises when the watcher changed the library.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -131,25 +132,9 @@ pub async fn add_watched_folder(
     let Some(path_str) = existing_folder(&req.path) else {
         return no_such_folder();
     };
-    let conn = state.conn.lock().await;
-
-    let existing = aurora_core::db::queries::get_watched_folder_by_path(&conn, &path_str);
-
-    match existing {
-        Ok(Some((id, is_active))) => {
-            if !is_active {
-                let _ = aurora_core::db::queries::reactivate_watched_folder(&conn, id);
-            }
-            let message = if is_active {
-                "Folder already watched"
-            } else {
-                "Folder reactivated"
-            };
-            if let Err(e) = remember_folder_playlists(&conn, id, req.folder_playlists) {
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()})))
-                    .into_response();
-            }
-            drop(conn);
+    let added = put_on_watch_list(&*state.conn.lock().await, &path_str, req.folder_playlists);
+    match added {
+        Ok((id, message)) => {
             signal_reconfigure(&state).await;
             envelope::ok(
                 serde_json::json!({"id": id, "folder_path": path_str, "is_active": true}),
@@ -157,43 +142,31 @@ pub async fn add_watched_folder(
             )
             .into_response()
         }
-        Ok(None) => match aurora_core::db::queries::insert_watched_folder(&conn, &path_str) {
-            Ok(id) => {
-                if let Err(e) = remember_folder_playlists(&conn, id, req.folder_playlists) {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()})))
-                        .into_response();
-                }
-                drop(conn);
-                signal_reconfigure(&state).await;
-                envelope::ok(
-                    serde_json::json!({"id": id, "folder_path": path_str, "is_active": true}),
-                    "ok",
-                )
-                .into_response()
-            }
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"detail": e.to_string()})),
-            )
-                .into_response(),
-        },
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"detail": e.to_string()})),
-        )
-            .into_response(),
+        Err(e) => failed(e),
     }
 }
 
-fn remember_folder_playlists(
+/// The folder and its setting are kept together or not at all.
+fn put_on_watch_list(
     conn: &aurora_core::rusqlite::Connection,
-    folder_id: i64,
-    wanted: Option<bool>,
-) -> anyhow::Result<()> {
-    match wanted {
-        Some(wanted) => aurora_core::db::queries::set_watched_folder_playlists(conn, folder_id, wanted),
-        None => Ok(()),
+    path: &str,
+    folder_playlists: Option<bool>,
+) -> anyhow::Result<(i64, &'static str)> {
+    use aurora_core::db::queries;
+    let tx = conn.unchecked_transaction()?;
+    let (id, message) = match queries::get_watched_folder_by_path(conn, path)? {
+        Some((id, true)) => (id, "Folder already watched"),
+        Some((id, false)) => {
+            queries::reactivate_watched_folder(conn, id)?;
+            (id, "Folder reactivated")
+        }
+        None => (queries::insert_watched_folder(conn, path)?, "ok"),
+    };
+    if let Some(wanted) = folder_playlists {
+        queries::set_watched_folder_playlists(conn, id, wanted)?;
     }
+    tx.commit()?;
+    Ok((id, message))
 }
 
 /// PUT /api/watch/{id} — this watched folder is now there. Its songs follow;
@@ -241,6 +214,13 @@ pub async fn move_watched_folder(
     }
 }
 
+/// GET /api/watch/changes — asked for every few seconds, so it touches no database.
+pub async fn library_changes(State(state): State<Arc<AppState>>) -> Response {
+    let handle = state.watcher_handle.as_ref();
+    let changes = handle.map_or(0, |h| h.changes.load(std::sync::atomic::Ordering::Relaxed));
+    envelope::ok(serde_json::json!({ "changes": changes }), "ok").into_response()
+}
+
 /// DELETE /api/watch/{id} — remove a watched folder.
 pub async fn remove_watched_folder(
     State(state): State<Arc<AppState>>,
@@ -259,7 +239,9 @@ pub async fn remove_watched_folder(
         }
     }
 
-    let _ = aurora_core::db::queries::delete_watched_folder(&conn, folder_id);
+    if let Err(e) = aurora_core::db::queries::delete_watched_folder(&conn, folder_id) {
+        return failed(e);
+    }
     drop(conn);
     signal_reconfigure(&state).await;
     envelope::ok(serde_json::json!({"id": folder_id}), "ok").into_response()

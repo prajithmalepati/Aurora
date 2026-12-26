@@ -2,17 +2,23 @@
 //! voices mixed into an [`Output`].
 
 mod engine;
+mod equalizer;
 mod error;
 mod guard;
+mod limiter;
 mod output;
 mod path;
 mod probe;
+mod resample;
 mod source;
+mod watch;
 
 pub use engine::{Engine, Event, VoiceId, VoiceState};
-pub use error::AudioError;
+pub use equalizer::{BANDS, Gains, MAX_GAIN};
+pub use error::{AudioError, Reason};
 #[cfg(feature = "device")]
 pub use output::CpalOutput;
-pub use output::{ErrorSink, Meter, NullOutput, OpenOutput, Output, from_env};
+pub use output::{Devices, ErrorSink, Meter, NullOutput, OpenOutput, Output, from_env};
 pub use path::{ALLOWED_EXTENSIONS, validate_audio_path};
 pub use probe::{TrackInfo, probe_file};
+pub use watch::DeviceWatch;

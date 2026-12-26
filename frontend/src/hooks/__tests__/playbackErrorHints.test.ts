@@ -75,6 +75,14 @@ describe("buildPlaybackErrorHint", () => {
     expect(buildPlaybackErrorHint(null, "mp3", "play")).toBe("")
   })
 
+  it("names the device or the engine when the file is not to blame", () => {
+    expect(buildPlaybackErrorHint(null, "flac", "play", true, "device")).toBe(
+      " — your speakers or headphones could not be used",
+    )
+    expect(buildPlaybackErrorHint(null, "flac", "load", true, "engine")).toBe(" — Aurora's sound engine stopped")
+    expect(buildPlaybackErrorHint(3, "flac", "load", true, "file")).toContain("could not be decoded")
+  })
+
   it("unknown code (e.g. 1) — returns empty string", () => {
     expect(buildPlaybackErrorHint(1, "wav", "load")).toBe("")
   })

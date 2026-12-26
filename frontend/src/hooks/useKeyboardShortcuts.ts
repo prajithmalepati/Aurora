@@ -6,16 +6,18 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { keySeek } from "@/night/seek"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { nowPlayingKey } from "./nowPlayingKey"
 import { shortcutFor, type Shortcut } from "./shortcutFor"
+
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
 
 /** Open, close or leave Now Playing as the key press asks. */
 function moveNowPlaying(e: KeyboardEvent): void {
   const open = nowPlayingKey(e, {
     open: useStage.getState().lifted,
     hasSong: usePlayerStore.getState().currentSong !== null,
-    covered: document.querySelector('[role="dialog"], [data-side-panel]') !== null,
+    covered: document.querySelector(`${DIALOG}, [data-side-panel]`) !== null,
   })
   if (open !== null) stage.lift(open)
 }
@@ -27,6 +29,14 @@ function seekBy(e: KeyboardEvent, way: -1 | 1): void {
   e.preventDefault()
   const to = keySeek(way < 0 ? "ArrowLeft" : "ArrowRight", seek, duration || Number.MAX_SAFE_INTEGER)
   if (to !== null) requestSeek(to)
+}
+
+/** The page's own search field, where it has one in sight. */
+function ownSearch(): HTMLInputElement | null {
+  const input = document.querySelector<HTMLInputElement>(".view-search input")
+  if (!input?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null
+  const { top, bottom, width } = input.getBoundingClientRect()
+  return width > 0 && bottom > 0 && top < window.innerHeight ? input : null
 }
 
 /** The Mix search box, or the typed query's. The view may still be on its way. */
@@ -44,7 +54,6 @@ export function useKeyboardShortcuts() {
   // Player actions
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const next = usePlayerStore((s) => s.skip)
-  const previous = usePlayerStore((s) => s.previous)
   const toggleMute = usePlayerStore((s) => s.toggleMute)
   const setVolume = usePlayerStore((s) => s.setVolume)
   const volume = usePlayerStore((s) => s.volume)
@@ -78,6 +87,8 @@ export function useKeyboardShortcuts() {
       const isTyping =
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
+        // letters look for a choice there
+        tag === "SELECT" ||
         active?.isContentEditable === true
 
       // Escape — blur, allow dialog to handle rest
@@ -91,6 +102,9 @@ export function useKeyboardShortcuts() {
       const shortcut = shortcutFor(e)
       if (!shortcut) return
 
+      // nothing happens behind a dialog, nor behind a question
+      if (active?.closest(DIALOG)) return
+
       // the overview (only when not typing)
       if (shortcut === "help") {
         if (!isTyping) {
@@ -100,11 +114,11 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      const isInDialog = active?.closest('[role="dialog"]') !== null || 
-                         active?.closest('[data-slot="dialog-content"]') !== null
+      // All remaining shortcuts only fire when NOT typing
+      if (isTyping) return
 
-      // All remaining shortcuts only fire when NOT typing and NOT in a dialog
-      if (isTyping || isInDialog) return
+      // reached with the keyboard, a button takes Space for itself; after a click Space still plays or pauses
+      if (e.code === "Space" && active?.matches('button:focus-visible, [role="button"]:focus-visible')) return
 
       if (typeof shortcut === "object") {
         const playlist = playlistsRef.current[shortcut.playlist]
@@ -115,10 +129,15 @@ export function useKeyboardShortcuts() {
       actions[shortcut](e)
     }
 
-    /** Ctrl+F and /: the filter, with its search box focused; in Settings, the search there. */
+    /** Ctrl+F and /: the page's search field; in Settings, the search there; else the filter, with its box focused. */
     const find = (e: KeyboardEvent) => {
       e.preventDefault()
       if (viewRef.current.kind === "settings") return focusSearch("[data-settings-search]")
+      const own = ownSearch()
+      if (own) {
+        own.focus()
+        return own.select()
+      }
       if (viewRef.current.kind !== "filter") setView({ kind: "filter" })
       focusSearch()
     }
@@ -154,7 +173,7 @@ export function useKeyboardShortcuts() {
       "now-playing": moveNowPlaying,
       mute: () => toggleMute(),
       next: () => next(),
-      previous: () => previous(),
+      previous: goBack,
       shuffle: () => toggleShuffle(),
       repeat: () => cycleRepeat(),
       settings: () => setView(viewRef.current.kind === "settings" ? { kind: "all-songs" } : { kind: "settings" }),
@@ -173,7 +192,6 @@ export function useKeyboardShortcuts() {
   }, [
     togglePlay,
     next,
-    previous,
     toggleMute,
     setVolume,
     cycleRepeat,

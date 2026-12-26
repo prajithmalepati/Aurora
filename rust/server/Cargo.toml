@@ -4,6 +4,7 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
+default-run = "aurora_server"
 
 [dependencies]
 aurora_core = { path = "../core" }
@@ -13,6 +14,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tower-http = { version = "0.7", features = ["cors"] }
 anyhow = "1"
+thiserror = "2"
 dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 async-stream = "0.3"
@@ -21,8 +23,9 @@ reqwest = { version = "0.13", features = ["json", "query", "rustls"], default-fe
 chrono = { version = "0.4", features = ["serde"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
-base64 = "0.22"
+base64 = "0.23"
 md-5 = "0.11"
+getrandom = "0.4"
 notify = "9"
 notify-debouncer-mini = "0.8"
 
@@ -32,3 +35,5 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tempfile = "3"
 wiremock = "0.6"
+log = "0.4"
+futures-util = "0.3"

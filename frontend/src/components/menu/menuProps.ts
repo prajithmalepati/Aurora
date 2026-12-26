@@ -23,19 +23,19 @@ function release() {
   press = null
 }
 
-/** The click that follows a long press is not one. */
-function swallowClick() {
+/** The press has become something else, and opens no menu. */
+export const endLongPress = release
+
+/** The click that follows a long press, or a drag, is not one. */
+export function swallowClick() {
   if (typeof window === "undefined") return
   const stop = (e: Event) => {
     e.stopPropagation()
     e.preventDefault()
   }
   window.addEventListener("click", stop, { capture: true, once: true })
-  window.addEventListener(
-    "pointerup",
-    () => setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 50),
-    { once: true },
-  )
+  const over = () => setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 50)
+  for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, over, { once: true })
 }
 
 /** `target` gets the element the event happened on; null or nothing to offer leaves the event alone. */

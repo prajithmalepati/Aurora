@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
+import { createPortal } from "react-dom"
 import { bringIn, useListWindow } from "@/lib/listWindow"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 import { songsTarget } from "@/components/menu/targets"
+import { MoreButton } from "@/components/menu/MoreButton"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
 import type { Song } from "@/types"
 import { SongRow, type RowActions } from "./SongRow"
@@ -13,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatDuration } from "@/lib/utils"
 import { ColumnPicker } from "./ColumnPicker"
 import { AlbumArt } from "./AlbumArt"
-import { ChevronUp, ChevronDown } from "lucide-react"
+import { ArrowUpDown, Check, ChevronUp, ChevronDown, ListChecks } from "lucide-react"
 import { Nothing } from "@/components/ui/Nothing"
 import type { Place } from "@/lib/emptyPlace"
 import {
@@ -34,7 +36,10 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { columnsWithoutRoom } from "./columnFit"
+import { ColumnGrip } from "./ColumnGrip"
+import { pulledWidths, type PullColumn } from "./columnPull"
 import { useListWidth } from "./useListWidth"
+import { useShownRow } from "./useShownRow"
 
 interface SongTableProps {
   songs: Song[]
@@ -42,14 +47,14 @@ interface SongTableProps {
   error?: string | null
   onPlay?: (song: Song, index: number) => void
   animKey?: number
-  /** The page's own controls, on the line with Select and Sort. */
+  /** The page's own controls. With them Sort, Columns and Select stand on a line above the list, not in the page's head. */
   tools?: React.ReactNode
   showSort?: boolean
   columnContext?: ColumnContext
   /** When true, songs are the complete set (no pagination). Disables "Load more" and shows songs.length as total. */
   disableInfiniteScroll?: boolean
   // Playlist-mode optional props (passed through to SongRow)
-  onRemoveFromPlaylist?: (song: Song) => void
+  onRemoveFromPlaylist?: (songs: Song[]) => void
   onTrim?: (songId: number) => void
   /** What the list says when it holds no song, and what its button does. */
   nothing?: Place
@@ -77,15 +82,17 @@ interface CheckboxProps {
   indeterminate?: boolean
   onChange: () => void
   ariaLabel: string
+  title?: string
 }
 
-function Checkbox({ checked, indeterminate, onChange, ariaLabel }: CheckboxProps) {
+function Checkbox({ checked, indeterminate, onChange, ariaLabel, title }: CheckboxProps) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={indeterminate ? "mixed" : checked}
       aria-label={ariaLabel}
+      title={title}
       onClick={(e) => { e.stopPropagation(); onChange() }}
       className="h-4 w-4 rounded-[3px] flex items-center justify-center transition-[color,background-color,border-color,box-shadow] duration-150"
       style={{
@@ -118,9 +125,11 @@ interface TableHeaderProps {
   isAllSelected: boolean
   isIndeterminate: boolean
   onSelectAll: () => void
+  /** How many the box ticks, when the list holds more than are loaded. */
+  loadedOnly?: number
   isDraggable?: boolean
-  onResize?: (id: ColumnId, width: number) => void
-  columnWidths?: Partial<Record<ColumnId, number>>
+  /** The width's grip of a column, where widths can be changed. */
+  grip?: (col: ColumnDef) => React.ReactNode
 }
 
 function Draggable({ when, overlay, children, ...handlers }: DndContextProps & { when?: boolean; overlay: React.ReactNode }) {
@@ -133,47 +142,13 @@ function Draggable({ when, overlay, children, ...handlers }: DndContextProps & {
   )
 }
 
-function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, isDraggable, onResize, columnWidths }: TableHeaderProps) {
+function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbox, isAllSelected, isIndeterminate, onSelectAll, loadedOnly, isDraggable, grip }: TableHeaderProps) {
+  const some = loadedOnly === undefined ? undefined : `Select the ${loadedOnly} loaded songs`
   const SortArrow = sortOrder === "asc" ? ChevronUp : ChevronDown
-
-  // Resize state
-  const resizingRef = useRef<{ id: ColumnId; startX: number; startWidth: number } | null>(null)
-
-  const handleResizeStart = useCallback((e: React.MouseEvent, col: ColumnDef) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const startWidth = columnWidths?.[col.id] ?? col.defaultWidth ?? 100
-    resizingRef.current = { id: col.id, startX: e.clientX, startWidth }
-
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!resizingRef.current) return
-      const delta = ev.clientX - resizingRef.current.startX
-      const newWidth = Math.max(resizingRef.current.startWidth + delta, col.minWidth ?? 48)
-      onResize?.(resizingRef.current.id, newWidth)
-    }
-
-    const handleMouseUp = () => {
-      resizingRef.current = null
-      document.removeEventListener("mousemove", handleMouseMove)
-      document.removeEventListener("mouseup", handleMouseUp)
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-    }
-
-    document.addEventListener("mousemove", handleMouseMove)
-    document.addEventListener("mouseup", handleMouseUp)
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-  }, [columnWidths, onResize])
-
-  const handleDoubleClick = useCallback((col: ColumnDef) => {
-    if (col.fixed || !onResize) return
-    onResize(col.id, col.defaultWidth ?? 100)
-  }, [onResize])
 
   return (
     <thead>
-      <tr>
+      <tr className="group/head">
         {isDraggable && (
           <th className="song-head sticky top-0 z-[25] py-2 w-4" />
         )}
@@ -183,38 +158,36 @@ function TableHeader({ visibleColumns, sortField, sortOrder, onSort, showCheckbo
               checked={isAllSelected}
               indeterminate={isIndeterminate}
               onChange={onSelectAll}
-              ariaLabel="Select all songs"
+              ariaLabel={some ?? "Select all songs"}
+              title={some}
             />
           </th>
         )}
         {visibleColumns.map((col) => {
-          const active = col.sortable && sortField === col.sortable
-          const isSortable = !!col.sortable
-          const isResizable = !!onResize && !col.fixed
+          const active = !!col.sortable && sortField === col.sortable
           return (
             <th
               key={col.id}
-              className={`${HEADER_CLASS} ${isSortable ? "cursor-pointer select-none hover:text-[var(--text-2)] hover:bg-[var(--fill-soft)] transition-[background-color,color] duration-150" : ""} ${active ? "!text-[var(--text)]" : ""} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25] group/th`}
-              onClick={isSortable ? () => onSort(col.sortable!) : undefined}
+              className={`${HEADER_CLASS} ${col.headerClassName ?? ""} song-head sticky top-0 z-[25]`}
+              aria-sort={active ? (sortOrder === "asc" ? "ascending" : "descending") : undefined}
             >
-              {isSortable ? (
-                <span className="inline-flex items-center gap-0.5">
+              {col.sortable ? (
+                /* the arrow has its place right behind the word, shown or not, so that nothing shifts */
+                <button
+                  type="button"
+                  onClick={() => onSort(col.sortable!)}
+                  className={`group/sort relative -my-1 -ml-2 cursor-pointer select-none rounded-[10px] py-1 pl-2 pr-[18px] font-medium transition-colors duration-150 hover:bg-[var(--fill-soft)] focus-visible:bg-[var(--fill-soft)] ${active ? "text-[var(--text)]" : "hover:text-[var(--text-2)]"}`}
+                >
                   {col.label}
-                  <SortArrow className={`h-2.5 w-2.5 transition-opacity duration-200 ${active ? "opacity-100" : "opacity-0"}`} />
-                </span>
+                  <SortArrow
+                    aria-hidden="true"
+                    className={`absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 ${active ? "" : "opacity-0 group-hover/sort:opacity-50 group-focus-visible/sort:opacity-50"}`}
+                  />
+                </button>
               ) : (
                 col.label
               )}
-              {/* Resize handle */}
-              {isResizable && (
-                <div
-                  className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize opacity-0 pointer-events-none group-hover/th:opacity-60 group-hover/th:pointer-events-auto hover:!opacity-100 transition-opacity z-10"
-                  style={{ background: "var(--night-lit)" }}
-                  onMouseDown={(e) => handleResizeStart(e, col)}
-                  onDoubleClick={() => handleDoubleClick(col)}
-                  onClick={(e) => e.stopPropagation()}
-                />
-              )}
+              {!col.fixed && grip?.(col)}
             </th>
           )
         })}
@@ -279,35 +252,27 @@ function SortDropdown({ value, onChange, context }: { value: string; onChange: (
       <button
         ref={buttonRef}
         onClick={() => setOpen(!open)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
-          open
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
-        }`}
+        aria-label={`Sort: ${currentLabel}`}
+        aria-expanded={open}
+        title={`Sort: ${currentLabel}`}
+        className="tool"
+        data-on={open || undefined}
       >
-        {currentLabel}
-        <ChevronDown className="h-3.5 w-3.5" />
+        <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+        <span className="head-word">{currentLabel}</span>
       </button>
 
       {open && (
         <div
           ref={panelRef}
-          className="absolute right-0 top-full mt-1 z-50 min-w-[180px] py-1.5 rounded-lg shadow-xl border"
-          style={{
-            background: "var(--panel)",
-            borderColor: "var(--hair)",
-            boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
-          }}
+          className="menu absolute right-0 top-full mt-1 z-50 min-w-[180px] max-h-[min(420px,44vh)] overflow-y-auto p-1.5"
         >
           {SORT_OPTIONS.filter((opt) => sortsHere(opt.value, context)).map((opt) => (
             <button
               key={opt.value}
               onClick={() => { onChange(opt.value); setOpen(false) }}
-              className={`w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 ${
-                value === opt.value
-                  ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-                  : "text-[var(--text-2)] hover:bg-white/[0.04] hover:text-[var(--text)]"
-              }`}
+              className="menu-item !min-h-[30px] !text-[13px]"
+              data-on={value === opt.value || undefined}
             >
               {opt.label}
             </button>
@@ -333,6 +298,10 @@ export function SongTable({
   const storeSortField = useSongStore((state) => state.sortField)
   const storeSortOrder = useSongStore((state) => state.sortOrder)
   const sortSongs = useSongStore((state) => state.sortSongs)
+  const askedSort = useSongStore((state) => state.asked)
+  const storeOffset = useSongStore((state) => state.offset)
+  // the library's list is being read again (not its next page)
+  const rereading = useSongStore((state) => state.loading && state.offset === 0) && !disableInfiniteScroll
   // Use external sort when provided (playlist mode), otherwise store
   const sortField = (externalSortField ?? storeSortField) as SortField
   const sortOrder = externalSortOrder ?? storeSortOrder
@@ -346,7 +315,8 @@ export function SongTable({
 
   // Multi-select state
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
-  const lastSelectedIndexRef = useRef<number | null>(null)
+  /** the row ticked last, where a Shift-tick starts from */
+  const anchorRef = useRef<number | null>(null)
   const [selectMode, setSelectMode] = useState(false)
 
   // dnd-kit sensors (for playlist drag reorder)
@@ -370,7 +340,7 @@ export function SongTable({
   // Column state from persistent store (or defaults if no context)
   const columnContext = _columnContext ?? "all-songs"
   const columnConfig = useColumnStore((s) => s.getConfig(columnContext))
-  const setColumnWidth = useColumnStore((s) => s.setWidth)
+  const setColumnWidths = useColumnStore((s) => s.setWidths)
 
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     setActiveDragId(null)
@@ -388,14 +358,20 @@ export function SongTable({
       .map((id) => getColumn(id))
   }, [columnConfig])
 
-  const widthOf = (col: ColumnDef) =>
-    col.id === "title" ? (col.minWidth ?? 200) : (columnConfig.widths[col.id] ?? col.defaultWidth ?? 100)
+  // the column whose line is held, how far it is pulled, and the columns and what stepped back when it was taken
+  const [pull, setPull] = useState<{ id: ColumnId; moved: number; from: PullColumn[]; noRoom: string } | null>(null)
+  const pulled = pull && pulledWidths(pull.from, pull.id, pull.moved)
+  const widthOf = (col: ColumnDef) => {
+    if (col.id === "title") return col.minWidth ?? 200
+    return pulled?.[col.id] ?? columnConfig.widths[col.id] ?? col.defaultWidth ?? 100
+  }
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
   const extraWidth = (isDraggable ? 16 : 0) + (selectMode ? 40 : 0)
-  const noRoom = listWidth === null
+  // no column comes or goes while a line is held, or the line would leave the pointer
+  const noRoom = pull?.noRoom ?? (listWidth === null
     ? ""
-    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join()
+    : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join())
   // the same array until the set changes, so that the rows are left alone
   const visibleColumns = useMemo(() => {
     const out = new Set(noRoom.split(","))
@@ -408,22 +384,47 @@ export function SongTable({
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
 
-  // a column is dragged no wider than the list has room for, or it would step back under the pointer
-  const handleResize = (id: ColumnId, width: number) => {
-    const free = listWidth === null ? Infinity : Math.max(0, listWidth - tableMinWidth)
-    setColumnWidth(columnContext, id, Math.min(width, widthOf(getColumn(id)) + free))
-  }
+  // what the title has above its smallest; a line is pulled no further than there is room
+  const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
+  const drawnNow = (): PullColumn[] =>
+    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth ?? 48 }))
+  // none on a phone, where the list scrolls sideways
+  const grip = listWidth === null ? undefined : (col: ColumnDef) => (
+    <ColumnGrip
+      label={col.label}
+      width={widthOf(col)}
+      min={col.minWidth ?? 48}
+      max={pulledWidths(drawnNow(), col.id, -listWidth)[col.id] ?? widthOf(col)}
+      usual={col.defaultWidth ?? 100}
+      held={pull?.id === col.id}
+      onStart={() => setPull({ id: col.id, moved: 0, from: drawnNow(), noRoom })}
+      onPull={(moved) => setPull((held) => held && { ...held, moved })}
+      onEnd={(moved) => {
+        // the grip calls the one it was given when the line was taken: these are the widths from before
+        const widths = moved === null ? {} : pulledWidths(drawnNow(), col.id, moved)
+        if (Object.keys(widths).length) setColumnWidths(columnContext, widths)
+        setPull(null)
+      }}
+    />
+  )
 
   // Only clear selection when songs are replaced (first ID changes), not when appended
   const firstId = songs[0]?.id ?? null
   const [seenFirstId, setSeenFirstId] = useState(firstId)
+  const [seenSongs, setSeenSongs] = useState(songs)
   if (firstId !== seenFirstId) {
     setSeenFirstId(firstId)
     setSelectedIds(new Set())
     setSelectMode(false)
   }
+  if (songs !== seenSongs) setSeenSongs(songs)
+  // a song that left the list is not ticked any more
+  if (songs !== seenSongs && selectedIds.size) {
+    const here = new Set(songs.map((s) => s.id))
+    if ([...selectedIds].some((id) => !here.has(id))) setSelectedIds(new Set([...selectedIds].filter((id) => here.has(id))))
+  }
   useEffect(() => {
-    lastSelectedIndexRef.current = null
+    anchorRef.current = null
   }, [seenFirstId])
 
   // Esc exits select mode
@@ -433,7 +434,7 @@ export function SongTable({
       if (e.key === "Escape") {
         setSelectMode(false)
         setSelectedIds(new Set())
-        lastSelectedIndexRef.current = null
+        anchorRef.current = null
       }
     }
     window.addEventListener("keydown", handler)
@@ -448,7 +449,7 @@ export function SongTable({
     } else {
       setSelectedIds(new Set(songs.map((s) => s.id)))
     }
-    lastSelectedIndexRef.current = null
+    anchorRef.current = null
   }
 
   const toggleSelectOne = useCallback((songId: number, shiftKey: boolean, metaKey?: boolean) => {
@@ -456,35 +457,27 @@ export function SongTable({
     if (!selectMode && metaKey) {
       setSelectMode(true)
     }
+    // read now: React may run the change below only when it next draws
+    const anchor = anchorRef.current
+    anchorRef.current = songId
     setSelectedIds((prev) => {
       const next = new Set(prev)
-      if (shiftKey && lastSelectedIndexRef.current !== null) {
-        const currIndex = songs.findIndex((s) => s.id === songId)
-        const lastIndex = lastSelectedIndexRef.current
-        if (currIndex !== -1 && lastIndex !== -1) {
-          const [from, to] = lastIndex < currIndex ? [lastIndex, currIndex] : [currIndex, lastIndex]
-          for (let i = from; i <= to; i++) {
-            next.add(songs[i].id)
-          }
-        } else {
-          if (next.has(songId)) next.delete(songId)
-          else next.add(songId)
-        }
-      } else {
-        if (next.has(songId)) next.delete(songId)
-        else next.add(songId)
+      const to = songs.findIndex((s) => s.id === songId)
+      const from = shiftKey ? songs.findIndex((s) => s.id === anchor) : -1
+      if (from >= 0 && to >= 0) {
+        for (const song of songs.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(song.id)
+      } else if (!next.delete(songId)) {
+        next.add(songId)
       }
       return next
     })
-    const index = songs.findIndex((s) => s.id === songId)
-    lastSelectedIndexRef.current = index
   }, [songs, selectMode])
 
   /** After an action on `ids`: a selection it was about is done with, any other stays. */
   const releaseSelection = (ids: number[]) => {
     setSelectedIds((prev) => {
       if (!ids.some((id) => prev.has(id))) return prev
-      lastSelectedIndexRef.current = null
+      anchorRef.current = null
       return new Set()
     })
   }
@@ -498,7 +491,7 @@ export function SongTable({
     return songsTarget(targets, {
       onAlbumPage: columnContext === "album",
       play,
-      removeFromPlaylist: onRemoveFromPlaylist && ((list) => list.forEach(onRemoveFromPlaylist)),
+      removeFromPlaylist: onRemoveFromPlaylist,
       trim: onTrim && (() => onTrim(song.id)),
       done: () => releaseSelection(targets.map((s) => s.id)),
     })
@@ -522,8 +515,9 @@ export function SongTable({
   function handleColumnSort(field: SortField) {
     if (onSortChange) {
       onSortChange(field)
-    } else if (field === sortField) {
-      sortSongs(field, sortOrder === "asc" ? "desc" : "asc")
+    } else if (field === (askedSort?.field ?? sortField)) {
+      // a second press before the answer is about the order asked for
+      sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
     } else {
       sortSongs(field, "asc")
     }
@@ -542,42 +536,62 @@ export function SongTable({
 
   const sortDropdownValue = `${sortField}-${sortOrder}`
 
-  const toolbar = (
-    (showSort || selectMode) ? (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pb-2 shrink-0">
-      {/* Select mode toggle */}
+  // with several ticked, the menu of any of them is the menu of all
+  const ticked = selectMode ? songs.findIndex((s) => selectedIds.has(s.id)) : -1
+
+  // the place for the tools in the page's head
+  const [head, setHead] = useState<Element | null>(null)
+  useLayoutEffect(() => {
+    // known only once the page stands, and before it is painted
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHead(document.querySelector("[data-scroll-main] [data-head-tools]"))
+  }, [])
+
+  const order = showSort && (
+    <>
+      <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
+      <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
+    </>
+  )
+  const picking = (showSort || selectMode) && (
+    <>
+      {ticked >= 0 && (
+        <div className="flex items-center gap-1 pl-2">
+          <span className="whitespace-nowrap text-[13px] tabular-nums text-[var(--text-2)]" aria-live="polite">{selectedIds.size} selected</span>
+          <MoreButton target={() => menuTarget(songs[ticked], ticked)} label="More for the selection" className="!h-9 !w-9 !opacity-100" />
+        </div>
+      )}
       <button
         onClick={() => {
           if (selectMode) {
             setSelectMode(false)
             setSelectedIds(new Set())
-            lastSelectedIndexRef.current = null
+            anchorRef.current = null
           } else {
             setSelectMode(true)
           }
         }}
-        className={`-ml-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[13px] font-medium transition-colors duration-150 ${
-          selectMode
-            ? "text-[var(--night-lit)] bg-[var(--night-lit)]/10"
-            : "text-[var(--text-3)] hover:text-[var(--text-2)] hover:bg-white/[0.04]"
-        }`}
+        title={selectMode ? "Done" : "Select"}
+        className="tool"
+        data-on={selectMode || undefined}
+        data-ticking={selectMode || undefined}
       >
-        {selectMode ? "Done" : "Select"}
+        {selectMode ? <Check className="h-4 w-4" aria-hidden="true" /> : <ListChecks className="h-4 w-4" aria-hidden="true" />}
+        <span className="head-word">{selectMode ? "Done" : "Select"}</span>
       </button>
-      {tools && <div className="mr-auto flex items-center gap-4">{tools}</div>}
-      {showSort && (
-      <div className="ml-auto flex items-center gap-2">
-        <span className="text-[13px] text-[var(--text-3)]">Sort</span>
-        <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
-        <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
-      </div>
-      )}
+    </>
+  )
+  // while songs are ticked the head holds what is about them, and the headings still sort
+  const toolbar = head && !tools ? createPortal(<>{!selectMode && order}{picking}</>, head) : (order || picking || tools) && (
+    <div className="song-line">
+      {tools && <div className="mr-auto flex flex-none items-center gap-4 pl-[11px]">{tools}</div>}
+      {order}
+      {picking}
     </div>
-    ) : null
   )
 
   // ── Only the rows near the view are drawn ──
-  const { start: rowsStart, scroller, virtualizer: rowVirtualizer, items: virtualItems, before: topSpacerHeight, after: bottomSpacerHeight } =
+  const { start: rowsStart, anchor, scroller, virtualizer: rowVirtualizer, items: virtualItems, before: topSpacerHeight, after: bottomSpacerHeight } =
     useListWindow({
       count: songs.length,
       estimateSize: () => ROW_HEIGHT,
@@ -616,16 +630,22 @@ export function SongTable({
     return () => clearTimeout(timer)
   }, [currentSongId, songs, rowVirtualizer, scroller])
 
+  useShownRow({ songs, loading, paged: !disableInfiniteScroll, virtualizer: rowVirtualizer, scroller, anchor })
+
   // ── Infinite scroll: the next page when the end comes near ──
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
   // observed again after each page, so that a view still at the end asks for the next one
+  const askedFor = useRef<Song[] | null>(null)
   useEffect(() => {
     if (!sentinel || !scroller) return
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && useSongStore.getState().hasMore && !useSongStore.getState().loading) {
+        const { hasMore, loading, songs: list } = useSongStore.getState()
+        // once for a list: a page that failed is not asked for again by itself, Load more does that
+        if (entry.isIntersecting && hasMore && !loading && askedFor.current !== list) {
+          askedFor.current = list
           fetchMore()
         }
       },
@@ -644,11 +664,24 @@ export function SongTable({
     const observer = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < e.rootBounds!.top + 1), {
       root,
       // under a head that stays
-      rootMargin: root.querySelector(".shelf-head") ? "-68px 0px 0px" : "0px",
+      rootMargin: `-${parseFloat(getComputedStyle(headEdge!.parentElement!.querySelector("thead th")!).top) || 0}px 0px 0px`,
     })
     observer.observe(headEdge!)
     return () => observer.disconnect()
   }, [headEdge])
+
+  // A new order in a list that was scrolled past its top begins at the top: before it is painted
+  const sortedBy = `${sortField} ${sortOrder}`
+  const wasSortedBy = useRef(sortedBy)
+  useLayoutEffect(() => {
+    if (sortedBy === wasSortedBy.current) return
+    wasSortedBy.current = sortedBy
+    const scroll = headEdge?.closest("[data-scroll-main]")
+    const head = headEdge?.parentElement?.querySelector("thead th")
+    if (!scroll || !head) return
+    const past = head.getBoundingClientRect().top - headEdge!.getBoundingClientRect().top
+    if (past > 1) scroll.scrollTop -= past
+  }, [sortedBy, headEdge])
 
   // ── Loading state ──
   if (loading && songs.length === 0) {
@@ -668,35 +701,25 @@ export function SongTable({
             isDraggable={isDraggable}
           />
           <tbody>
+            {/* in the shape of the rows to come: the cover and two lines under the title, a short line elsewhere */}
             {[...Array(6)].map((_, i) => (
-              <tr key={i}>
-                <td className="px-4 py-3">
-                  <Skeleton className="h-4 w-4 mx-auto" />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="space-y-2">
-                    <Skeleton className="h-4 w-48" />
-                    <Skeleton className="h-3 w-32" />
-                  </div>
-                </td>
-                <td className="px-4 py-3 hidden @xl:table-cell">
-                  <Skeleton className="h-3 w-10" />
-                </td>
-                <td className="px-4 py-3 hidden @xl:table-cell">
-                  <Skeleton className="h-3 w-20" />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-1.5">
-                    <Skeleton className="h-5 w-14 rounded-full" />
-                    <Skeleton className="h-5 w-10 rounded-full" />
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-1 justify-end">
-                    <Skeleton className="h-7 w-7 rounded-md" />
-                    <Skeleton className="h-7 w-7 rounded-md" />
-                  </div>
-                </td>
+              <tr key={i} className="h-14">
+                {isDraggable && <td />}
+                {visibleColumns.map((col) => (
+                  <td key={col.id} className="px-4 py-2">
+                    {col.id === "title" ? (
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="h-10 w-10 flex-none rounded-md" />
+                        <div className="space-y-2">
+                          <Skeleton className="h-3.5 w-48 max-w-full" />
+                          <Skeleton className="h-3 w-32 max-w-full" />
+                        </div>
+                      </div>
+                    ) : (
+                      <Skeleton className={`h-3 ${col.id === "index" ? "mx-auto w-3" : "w-3/5"}`} />
+                    )}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -710,6 +733,8 @@ export function SongTable({
     return (
       <div ref={listRef}>
         {tools && <div className="flex flex-wrap items-center gap-4 px-4 pb-2">{tools}</div>}
+        {/* typing on, the search field stays where it is */}
+        {!error && nothing.kind === "search" && head && !tools && createPortal(<div className="invisible contents">{order}{picking}</div>, head)}
         {error ? (
           <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={onRetry ?? (() => void useSongStore.getState().refetchSongs())} />
         ) : (
@@ -720,7 +745,7 @@ export function SongTable({
   }
 
   // ── Virtualized render ──
-  const isLoadingMore = loading && songs.length > 0
+  const isLoadingMore = loading && songs.length > 0 && storeOffset > 0
 
   return (
     <div ref={listRef}>
@@ -766,7 +791,7 @@ export function SongTable({
             {visibleColumns.map((col) => (
               <col
                 key={col.id}
-                style={{ width: col.id === "title" ? undefined : (columnConfig.widths[col.id] ?? col.defaultWidth) }}
+                style={{ width: col.id === "title" ? undefined : widthOf(col) }}
               />
             ))}
           </colgroup>
@@ -779,11 +804,12 @@ export function SongTable({
             isAllSelected={isAllSelected}
             isIndeterminate={!isAllSelected && selectedIds.size > 0}
             onSelectAll={toggleSelectAll}
+            loadedOnly={hasMore ? songs.length : undefined}
             isDraggable={isDraggable}
-            onResize={handleResize}
-            columnWidths={columnConfig.widths}
+            grip={grip}
           />
-          <tbody key={animKey} ref={rowsStart}>
+          {/* the same rows until the new ones are here; a slow answer dims them */}
+          <tbody key={animKey} ref={rowsStart} data-waiting={rereading || undefined}>
             {/* Top spacer */}
             {topSpacerHeight > 0 && (
               <tr aria-hidden="true">

@@ -1,4 +1,4 @@
-use aurora_audio::{Engine, Event, Meter, NullOutput};
+use aurora_audio::{Engine, Event, Meter, NullOutput, Reason};
 use crossbeam_channel::Receiver;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -101,6 +101,7 @@ fn every_decodable_format_loads_plays_and_ends() {
         "tone.mp3",
         "tone.ogg",
         "tone.m4a",
+        "tone_alac.m4a",
         "tone.wav",
     ] {
         let h = harness(FAST);
@@ -151,7 +152,13 @@ fn commands_right_after_load_are_applied_when_load_completes() {
     h.engine.set_volume("a", 0.25);
     h.engine.seek("a", 2.0);
     h.engine.play("a");
-    let evs = h.collect(0.05);
+    // up to the end of the song, however long the machine takes for it
+    let mut evs = Vec::new();
+    while !evs.iter().any(is_end("a")) {
+        let next = h.wait(10.0, |_| true);
+        assert!(next.is_some(), "no end: {evs:?}");
+        evs.extend(next);
+    }
     // Order: load completes before the queued play takes effect.
     let load = evs
         .iter()
@@ -164,9 +171,6 @@ fn commands_right_after_load_are_applied_when_load_completes() {
     assert!(load < play, "{evs:?}");
     assert!((h.engine.volume("a") - 0.25).abs() < 1e-6);
     // It played from the seek position (1 s left), at the queued volume.
-    let mut ended = evs.iter().any(|e| matches!(e, Event::End { .. }));
-    ended |= h.wait(5.0, is_end("a")).is_some();
-    assert!(ended);
     assert!(
         (h.meter.active_seconds() - 1.0).abs() < 0.1,
         "{}",
@@ -294,7 +298,6 @@ fn unload_prevents_end_and_is_idempotent() {
 #[test]
 fn commands_on_unknown_voice_are_harmless() {
     let h = harness(FAST);
-    h.engine.play("x");
     h.engine.pause("x");
     h.engine.stop("x");
     h.engine.seek("x", 5.0);
@@ -302,6 +305,32 @@ fn commands_on_unknown_voice_are_harmless() {
     assert_eq!(h.engine.position("x"), 0.0);
     assert!(!h.engine.is_playing("x"));
     assert!(h.collect(0.05).is_empty());
+}
+
+#[test]
+fn play_without_a_song_answers_with_an_error() {
+    let h = harness(FAST);
+    h.engine.set_volume("known", 0.5);
+    for id in ["unknown", "known"] {
+        h.engine.play(id);
+        let evs = h.collect(0.05);
+        assert!(
+            matches!(&evs[..], [Event::PlayError { voice, reason: Reason::Engine, .. }] if voice == id),
+            "{evs:?}"
+        );
+        assert!(!h.engine.is_playing(id));
+    }
+}
+
+#[test]
+fn play_after_a_failed_load_adds_nothing_to_its_error() {
+    let h = harness(FAST);
+    assert!(h.engine.load("a", &fixture("not_there.flac")).is_err());
+    let failed = |e: &Event| matches!(e, Event::LoadError { reason: Reason::File, .. });
+    assert!(h.wait(5.0, failed).is_some());
+    h.engine.play("a");
+    let evs = h.collect(0.05);
+    assert!(evs.iter().all(|e| matches!(e, Event::Buffering { .. })), "{evs:?}");
 }
 
 #[test]
@@ -460,52 +489,101 @@ fn seek_lands_where_decoding_resumes() {
 }
 
 #[test]
-fn seek_against_a_stalled_output_times_out_with_an_event() {
-    let out = NullOutput::new(0.0); // never pulls: nobody can perform the seek
-    let (engine, rx) =
-        Engine::with_seek_timeout(Box::new(out), Duration::from_millis(150)).unwrap();
+fn a_seek_waits_for_nobody() {
+    let out = NullOutput::new(0.0); // a device that fetches nothing
+    let (engine, rx) = Engine::new(Box::new(out)).unwrap();
     engine.load("a", &fixture("seek_3s.flac")).unwrap();
+    engine.play("a");
     let t0 = Instant::now();
     engine.seek("a", 1.0);
-    let _ = engine.position("a"); // control thread is responsive again
-    assert!(
-        t0.elapsed() < Duration::from_secs(2),
-        "control thread must not hang"
-    );
-    let err = rx
-        .try_iter()
-        .find(|e| matches!(e, Event::PlayError { .. }))
-        .expect("PlayError event for the timed-out seek");
-    assert!(matches!(err, Event::PlayError { voice, .. } if voice == "a"));
-    assert_eq!(engine.position("a"), 0.0, "stale seek withdrawn");
+    assert_eq!(engine.position("a"), 1.0, "at once where it was told to go");
+    assert!(t0.elapsed() < Duration::from_millis(500), "the control thread went on");
+    settle(&engine, "a");
+    assert_eq!(engine.position("a"), 1.0);
+    assert!(engine.is_playing("a"));
+    assert!(!rx.try_iter().any(|e| matches!(e, Event::PlayError { .. })));
+}
+
+/// Until the voice stands where it was told to.
+fn settle(engine: &Engine, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !engine.state(id).ready {
+        assert!(Instant::now() < deadline, "still on its way");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Three hours of silence: a frame of 32 kbit/s, again and again.
+fn write_long_mp3(path: &std::path::Path) {
+    const FRAME: usize = 104;
+    const FRAMES: usize = 3 * 3600 * 44_100 / 1152;
+    let mut frame = [0u8; FRAME];
+    frame[..4].copy_from_slice(&[0xFF, 0xFB, 0x10, 0xC4]);
+    std::fs::write(path, frame.repeat(FRAMES)).unwrap();
+}
+
+#[test]
+fn a_long_seek_neither_stops_the_sound_nor_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = dir.path().join("mix.mp3");
+    write_long_mp3(&mix);
+    let h = harness(REAL);
+    let length = h.engine.load("mix", &mix).unwrap();
+    assert!((length - 10_800.0).abs() < 120.0, "{length}");
+    h.engine.load("tone", &fixture("seek_3s.flac")).unwrap();
+    h.engine.play("mix");
+    h.engine.play("tone");
+    std::thread::sleep(Duration::from_millis(100));
+
+    h.meter.reset();
+    let start = Instant::now();
+    h.engine.seek("mix", 10_000.0);
+    assert!(h.engine.position("mix") >= 10_000.0);
+    assert!(start.elapsed() < Duration::from_millis(500), "the control thread went on");
+    // the tone lasts three seconds, the way there may take longer
+    while !h.engine.state("mix").ready && start.elapsed() < Duration::from_millis(2_500) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let took = start.elapsed().as_secs_f64();
+    let heard = h.meter.active_seconds();
+    assert!(heard > took * 0.5 - 0.05, "{heard} s of sound in the {took} s of the seek");
+    settle(&h.engine, "mix");
+    assert!(h.engine.is_playing("mix"));
+    assert!((10_000.0..10_010.0).contains(&h.engine.position("mix")));
+    assert!(!h.collect(0.05).iter().any(|e| matches!(e, Event::PlayError { .. })));
 }
 
 // ------------------------------------------------------- multiple voices
 
 #[test]
 fn two_voices_are_mixed_together() {
-    let single = harness(FAST);
-    single
-        .engine
-        .load("a", &fixture("tone_16_44.flac"))
-        .unwrap();
-    single.engine.play("a");
-    assert!(single.wait(5.0, is_end("a")).is_some());
-    let one = single.meter.peak();
-
-    let h = harness(REAL);
-    h.engine.load("a", &fixture("tone_16_44.flac")).unwrap();
-    h.engine.load("b", &fixture("tone_16_44.flac")).unwrap();
-    // Start both before the output pulls anything audible: pause-then-play is
-    // not needed, play is issued back to back.
-    h.engine.play("a");
-    h.engine.play("b");
-    assert!(h.wait(5.0, is_end("a")).is_some());
-    assert!(h.wait(5.0, is_end("b")).is_some());
-    let two = h.meter.peak();
+    // Pulled by hand, so that both start on the same frame.
+    let peak = |voices: &[&str]| {
+        let (tx, out) = crossbeam_channel::bounded(1);
+        let (engine, events) = Engine::with_patience(Box::new(Hand(tx)), Duration::MAX).unwrap();
+        let mut out = out.recv().unwrap();
+        for id in voices {
+            engine.load(id, &fixture("tone_16_44.flac")).unwrap();
+        }
+        for id in voices {
+            engine.play(id);
+            assert!(engine.is_playing(id));
+        }
+        let peak = (0..HAND_RATE * 3).filter_map(|_| out.next()).fold(0f32, |m, s| m.max(s.abs()));
+        let mut ended = Vec::new();
+        while ended.len() < voices.len() {
+            if let Event::End { voice } = events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                ended.push(voice);
+            }
+        }
+        ended.sort();
+        assert_eq!(ended, voices);
+        peak
+    };
+    let (one, two) = (peak(&["a"]), peak(&["a", "b"]));
     assert!(
-        two > one * 1.5,
-        "mixed peak {two} should exceed single {one}"
+        two > one * 1.9,
+        "mixed peak {two} should be twice the single {one}"
     );
 }
 
@@ -729,28 +807,65 @@ fn non_finite_volumes_become_silence() {
     assert!(v.is_finite() && (0.0..=0.5).contains(&v), "{v}");
 }
 
-#[test]
-fn device_failure_reports_play_errors_and_refuses_new_loads() {
-    let out = NullOutput::new(REAL);
-    let fail = out.failure_switch();
-    let (engine, rx) = Engine::new(Box::new(out)).unwrap();
-    engine.load("a", &fixture("seek_3s.flac")).unwrap();
-    engine.load("b", &fixture("seek_3s.flac")).unwrap();
-    engine.play("a");
-    fail.store(true, std::sync::atomic::Ordering::SeqCst);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut errored = Vec::new();
-    while Instant::now() < deadline && errored.is_empty() {
-        if let Ok(Event::PlayError { voice, .. }) = rx.recv_timeout(Duration::from_millis(50)) {
-            errored.push(voice);
-        }
+// ---------------------------------------------------------------- rates
+
+/// An output the test pulls by hand, so that a number of frames is a time.
+struct Hand(crossbeam_channel::Sender<rodio::mixer::MixerSource>);
+
+const HAND_RATE: u32 = 48_000;
+
+impl aurora_audio::Output for Hand {
+    fn default_device(&self) -> Option<String> {
+        Some("hand".into())
     }
-    assert_eq!(
-        errored,
-        vec!["a".to_string()],
-        "only the playing voice reports"
-    );
-    assert!(!engine.is_playing("a"));
-    let err = engine.load("c", &fixture("tone_16_44.flac")).unwrap_err();
-    assert!(err.to_string().contains("output"), "{err}");
+
+    fn open(
+        &self,
+        _: aurora_audio::ErrorSink,
+    ) -> Result<aurora_audio::OpenOutput, aurora_audio::AudioError> {
+        let two = std::num::NonZero::new(2).unwrap();
+        let rate = std::num::NonZero::new(HAND_RATE).unwrap();
+        let (mixer, source) = rodio::mixer::mixer(two, rate);
+        mixer.add(rodio::source::Zero::new(two, rate));
+        self.0.send(source).unwrap();
+        let device = "hand".into();
+        Ok(aurora_audio::OpenOutput::new(mixer, two, rate, "hand", device, Box::new(())))
+    }
+}
+
+fn pull(out: &mut rodio::mixer::MixerSource, secs: f64) {
+    for _ in 0..(secs * f64::from(HAND_RATE)) as usize * 2 {
+        out.next();
+    }
+}
+
+#[test]
+fn position_and_seek_follow_the_file_above_48_khz() {
+    for name in ["tone_alac_88k.m4a", "tone_alac_96k.m4a"] {
+        let (tx, out) = crossbeam_channel::bounded(1);
+        let (engine, events) = Engine::with_patience(Box::new(Hand(tx)), Duration::MAX).unwrap();
+        let mut out = out.recv().unwrap();
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 0.02, "{name}: {got} for {want}");
+
+        near(engine.load("a", &fixture(name)).unwrap(), 1.0);
+        engine.play("a");
+        assert!(engine.is_playing("a"));
+        pull(&mut out, 0.25);
+        near(engine.position("a"), 0.25);
+
+        engine.pause("a");
+        engine.seek("a", 0.6);
+        near(engine.position("a"), 0.6);
+        settle(&engine, "a");
+        engine.play("a");
+        assert!(engine.is_playing("a"));
+        pull(&mut out, 0.2);
+        near(engine.position("a"), 0.8);
+        // 0.2 s are left of the file: not over before, over after
+        pull(&mut out, 0.15);
+        assert!(!events.try_iter().any(|e| matches!(e, Event::End { .. })), "{name}: ended early");
+        pull(&mut out, 0.1);
+        let mut late = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(5)).ok());
+        assert!(late.any(|e| matches!(e, Event::End { .. })), "{name}: no End");
+    }
 }

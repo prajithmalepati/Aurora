@@ -1,5 +1,6 @@
 pub mod addons;
 mod albums;
+mod details;
 mod envelope;
 pub(crate) mod facets;
 mod filter;
@@ -10,6 +11,7 @@ pub(crate) mod lyrics;
 mod playlists;
 pub mod scanner;
 pub(crate) mod scrobble;
+pub(crate) mod servers;
 mod smart_playlists;
 mod songs;
 pub(crate) mod tag_io;
@@ -17,6 +19,7 @@ mod tags;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
+pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{
@@ -34,8 +37,10 @@ pub use tags::{
     assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags,
 };
 
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -50,10 +55,16 @@ pub struct HealthResponse {
     pub data_dir: String,
 }
 
-/// GET /api/health — full health probe matching Python parity (7-key body).
+/// GET /api/health — without the app's token only that the server is up: any
+/// page in a browser can ask. With it, the full probe (7-key body).
 pub async fn health(
     State(state): State<Arc<crate::AppState>>,
-) -> Json<HealthResponse> {
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !crate::has_token(&state, &headers, &uri) {
+        return Json(serde_json::json!({"status": "ok"})).into_response();
+    }
     let conn = state.conn.lock().await;
     let song_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
@@ -81,4 +92,5 @@ pub async fn health(
         db_path,
         data_dir,
     })
+    .into_response()
 }

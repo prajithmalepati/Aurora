@@ -297,13 +297,13 @@ async fn check_hop(
 
 /// Read the response body with a running byte count, aborting past max_bytes.
 /// Mirrors Python's chunked read + abort (addons.py:140-147).
-async fn read_body_capped(
+pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
 ) -> Result<Vec<u8>, (StatusCode, String)> {
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
-        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e))
+        (StatusCode::BAD_GATEWAY, format!("Read error: {}", e.without_url()))
     })? {
         if (body.len() as u64) + (chunk.len() as u64) > max_bytes {
             return Err((
@@ -317,6 +317,7 @@ async fn read_body_capped(
 }
 
 /// Fetch a URL with manual redirect following + SSRF validation on every hop.
+/// An address may hold a key: no error, here or later, names it.
 async fn safe_get(
     clients: &Clients,
     owner: Option<&LoopbackOrigin>,
@@ -355,7 +356,7 @@ async fn safe_get_ranged(
         current_params = None;
 
         let resp = req.send().await.map_err(|e| {
-            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e))
+            (StatusCode::BAD_GATEWAY, format!("Addon unreachable: {}", e.without_url()))
         })?;
 
         let status = resp.status();
@@ -391,6 +392,13 @@ async fn safe_get_ranged(
     Err((StatusCode::BAD_GATEWAY, format!("Too many redirects (>{})", _MAX_REDIRECTS)))
 }
 
+/// A file another service passes on: fetched under the rules for remote add-ons
+/// (https, no private addresses, every redirect checked), with nothing of the
+/// user's sign-in. The error is dropped, as it would carry the address.
+pub(crate) async fn fetch_public(state: &AddonState, url: &str, range: Option<&str>) -> Option<reqwest::Response> {
+    safe_get_ranged(&state.stream, None, url, None, u64::MAX, range).await.ok()
+}
+
 // ── Circuit Breaker ───────────────────────────────────────────────────
 
 /// Returns true if circuit is OPEN (request should be blocked).
@@ -423,6 +431,10 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
         ));
     }
 
+    if data["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "Manifest field id must be a text that is not empty".to_string()));
+    }
+
     let valid_types = ["track", "album", "artist", "playlist"];
     // Optional in the Eclipse format; a manifest without it offers tracks.
     let default_types = serde_json::json!(["track"]);
@@ -449,13 +461,55 @@ fn validate_manifest(data: &Value) -> Result<(), (StatusCode, String)> {
 
 // ── Response Normalization ────────────────────────────────────────────
 
+const _SEARCH_FIELDS: &[&str] = &["tracks", "albums", "artists", "playlists"];
+const _STREAM_FIELDS: &[&str] = &["url"];
+const _LYRICS_FIELDS: &[&str] = &["lyrics"];
+
+/// An add-on answers with the fields themselves or with the same fields inside `data`.
+fn payload<'a>(raw: &'a Value, fields: &[&str]) -> &'a Value {
+    let bare = fields.iter().any(|f| raw.get(f).is_some_and(|v| !v.is_null()));
+    raw.get("data").filter(|d| !bare && d.is_object()).unwrap_or(raw)
+}
+
+/// A track as the window can show and add it, or `None` without an id, a title or an artist.
+/// Fields Aurora does not know pass through.
+fn clean_track(track: &Value) -> Option<Value> {
+    let mut track = track.as_object()?.clone();
+    // some number their tracks
+    if let Some(id) = track.get_mut("id").filter(|id| id.is_number()) {
+        *id = id.to_string().into();
+    }
+    let text = |key: &str| track.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    text("id")?;
+    if !["title", "artist"].iter().all(|key| track.get(*key).is_some_and(Value::is_string)) {
+        return None;
+    }
+    // the window reads a cover from `artworkURL` only
+    let cover = ["artworkURL", "image", "cover", "albumCover"].into_iter().find_map(text).map(str::to_string);
+    for key in ["album", "artworkURL", "streamURL"] {
+        if let Some(value) = track.get_mut(key).filter(|v| v.as_str().is_none_or(str::is_empty)) {
+            *value = Value::Null;
+        }
+    }
+    if let Some(cover) = cover {
+        track.insert("artworkURL".into(), cover.into());
+    }
+    if let Some(seconds) = track.get_mut("duration") {
+        *seconds = seconds.as_f64().filter(|s| (0.0..1e9).contains(s)).map(|s| s.round() as i64).into();
+    }
+    Some(track.into())
+}
+
 fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _SEARCH_FIELDS);
+    let tracks: Vec<Value> = raw.get("tracks").and_then(Value::as_array).into_iter().flatten().filter_map(clean_track).collect();
+    let list = |key: &str| raw.get(key).filter(|l| l.is_array()).cloned().unwrap_or_else(|| Value::Array(vec![]));
     serde_json::json!({
         "data": {
-            "tracks": raw.get("tracks").cloned().unwrap_or(Value::Array(vec![])),
-            "albums": raw.get("albums").cloned().unwrap_or(Value::Array(vec![])),
-            "artists": raw.get("artists").cloned().unwrap_or(Value::Array(vec![])),
-            "playlists": raw.get("playlists").cloned().unwrap_or(Value::Array(vec![])),
+            "tracks": tracks,
+            "albums": list("albums"),
+            "artists": list("artists"),
+            "playlists": list("playlists"),
         },
         "meta": {"addon_id": addon_id},
         "message": "ok",
@@ -463,6 +517,7 @@ fn normalize_search_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _STREAM_FIELDS);
     serde_json::json!({
         "data": {
             "url": raw.get("url"),
@@ -476,6 +531,7 @@ fn normalize_stream_response(raw: &Value, addon_id: &str) -> Value {
 }
 
 fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
+    let raw = payload(raw, _LYRICS_FIELDS);
     serde_json::json!({
         "data": {
             "lyrics": raw.get("lyrics").cloned().unwrap_or(Value::String(String::new())),
@@ -483,6 +539,12 @@ fn normalize_lyrics_response(raw: &Value, addon_id: &str) -> Value {
         "meta": {"addon_id": addon_id, "format": "lrc"},
         "message": "ok",
     })
+}
+
+/// Whether `addon_id` is switched on; `None` when it is not there (any more).
+fn is_enabled(conn: &aurora_core::rusqlite::Connection, addon_id: &str) -> Option<bool> {
+    let addon = aurora_core::db::queries::get_addon(conn, addon_id).ok().flatten()?;
+    addon["enabled"].as_bool()
 }
 
 /// The loopback origin `addon_id` may reach: the one it was registered with,
@@ -536,8 +598,12 @@ fn get_addon_rpm(manifest: &Value) -> u32 {
         .get("aurora")
         .and_then(|a| a.get("rate_limit_rpm"))
         .and_then(|v| v.as_u64())
-        .unwrap_or(60) as u32
+        .unwrap_or(60)
+        .clamp(1, u32::MAX.into()) as u32
 }
+
+/// Thirty days.
+const _LONGEST_TTL: i64 = 30 * 24 * 3600;
 
 fn get_stream_ttl(manifest: &Value) -> i64 {
     manifest
@@ -545,6 +611,23 @@ fn get_stream_ttl(manifest: &Value) -> i64 {
         .and_then(|a| a.get("stream_ttl_seconds"))
         .and_then(|v| v.as_i64())
         .unwrap_or(3600)
+        .clamp(0, _LONGEST_TTL)
+}
+
+/// The last second a four-digit year can name.
+const _LAST_SECOND: i64 = 253_402_300_799;
+
+/// When the address in a `/stream` answer runs out: as the add-on says, else after the manifest's time.
+fn stream_expires_at(answer: &Value, manifest: &Value) -> String {
+    answer
+        .get("expiresAt")
+        .and_then(Value::as_f64)
+        .map(|at| at as i64)
+        .filter(|at| (1..=_LAST_SECOND).contains(at))
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(get_stream_ttl(manifest)))
+        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
+        .to_string()
 }
 
 // ── Upstream stream path ──────────────────────────────────────────────
@@ -603,40 +686,30 @@ async fn proxy_request(
         }
     }
 
-    let result = safe_get(&state.addon_state.http, owner.as_ref(), &url, params, _MAX_BODY_PROXY).await;
-
-    match result {
-        Ok(resp) => {
-            let status = resp.status();
-            if status.is_success() {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_success(&conn, addon_id);
-
-                // F1: read body with running byte cap — chunked responses bypass Content-Length check.
-                let body_bytes = read_body_capped(resp, _MAX_BODY_PROXY).await.map_err(|(s, m)| {
-                    (s, Json(serde_json::json!({"detail": m}))).into_response()
-                })?;
-                let body = String::from_utf8(body_bytes).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid UTF-8: {}", e)}))).into_response()
-                })?;
-                Ok(serde_json::from_str(&body).map_err(|e| {
-                    (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid JSON: {}", e)}))).into_response()
-                })?)
-            } else {
-                let conn = state.conn.lock().await;
-                let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-                Err(Box::new((
-                    StatusCode::BAD_GATEWAY,
-                    Json(serde_json::json!({"detail": format!("Addon returned {}", status.as_u16())})),
-                ).into_response()))
-            }
-        }
-        Err((s, m)) => {
-            let conn = state.conn.lock().await;
-            let _ = aurora_core::db::queries::update_addon_failure(&conn, addon_id);
-            Err(Box::new((s, Json(serde_json::json!({"detail": m}))).into_response()))
-        }
+    // The answer is read to its end before the library is touched: a slow add-on holds nobody up.
+    let result = fetch_json(&state.addon_state.http, owner.as_ref(), &url, params).await;
+    {
+        let conn = state.conn.lock().await;
+        let _ = match &result {
+            Ok(_) => aurora_core::db::queries::update_addon_success(&conn, addon_id),
+            Err(_) => aurora_core::db::queries::update_addon_failure(&conn, addon_id),
+        };
     }
+    result.map_err(|(s, m)| Box::new(detail(s, m)))
+}
+
+async fn fetch_json(
+    clients: &Clients,
+    owner: Option<&LoopbackOrigin>,
+    url: &str,
+    params: Option<&[(&str, &str)]>,
+) -> Result<Value, (StatusCode, String)> {
+    let resp = safe_get(clients, owner, url, params, _MAX_BODY_PROXY).await?;
+    if !resp.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("Addon returned {}", resp.status().as_u16())));
+    }
+    let body = read_body_capped(resp, _MAX_BODY_PROXY).await?;
+    serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_GATEWAY, format!("Invalid JSON: {e}")))
 }
 
 // ── Request Bodies ────────────────────────────────────────────────────
@@ -702,9 +775,13 @@ pub async fn add_addon(
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Addon manifest returned {}", resp.status().as_u16())}))).into_response();
     }
 
-    let manifest: Value = match resp.json().await {
+    let body = match read_body_capped(resp, _MAX_BODY_MANIFEST).await {
+        Ok(b) => b,
+        Err((s, m)) => return detail(s, m),
+    };
+    let manifest: Value = match serde_json::from_slice(&body) {
         Ok(m) => m,
-        Err(e) => return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": format!("Invalid manifest JSON: {}", e)}))).into_response(),
+        Err(e) => return detail(StatusCode::BAD_GATEWAY, format!("Invalid manifest JSON: {e}")),
     };
 
     if let Err((s, m)) = validate_manifest(&manifest) {
@@ -880,11 +957,8 @@ pub async fn save_addon_track(
     };
     drop(conn);
 
-    let ttl = get_stream_ttl(&manifest);
-
     let (stream_url, stream_url_expires_at) = if let Some(url) = body.stream_url {
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(&Value::Null, &manifest))
     } else {
         let path = match stream_path_or_response(&body.external_id) {
             Ok(p) => p,
@@ -894,12 +968,12 @@ pub async fn save_addon_track(
             Ok(v) => v,
             Err(resp) => return *resp,
         };
-        let url = raw["url"].as_str().unwrap_or("").to_string();
+        let answer = payload(&raw, _STREAM_FIELDS);
+        let url = answer["url"].as_str().unwrap_or("").to_string();
         if url.is_empty() {
             return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
         }
-        let exp = chrono::Utc::now() + chrono::Duration::seconds(ttl);
-        (url, exp.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string())
+        (url, stream_expires_at(answer, &manifest))
     };
 
     let conn = state.conn.lock().await;
@@ -939,12 +1013,28 @@ pub async fn resolve_stream(
 
     let (file_path, stream_url, stream_url_expires_at, source, external_id) = info;
 
+    // A song of the user's server is always playable through the sidecar.
+    if aurora_core::db::servers::id_of(&source).is_some() {
+        let expires = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+        return Json(serde_json::json!({
+            "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
+            "message": "ok",
+        })).into_response();
+    }
+
     // 1. Local file
     if let Some(ref path) = file_path {
         return Json(serde_json::json!({
             "data": {"type": "local", "url": path},
             "message": "ok",
         })).into_response();
+    }
+
+    // An address may be good for a while yet: switched off or removed, the add-on is left alone at once.
+    match source.strip_prefix("addon:").map(|id| is_enabled(&conn, id)) {
+        Some(None) => return envelope::not_found("Addon not found").into_response(),
+        Some(Some(false)) => return envelope::forbidden("Addon is disabled").into_response(),
+        _ => {}
     }
 
     // 2. Fresh stream URL
@@ -985,18 +1075,19 @@ pub async fn resolve_stream(
         Err(resp) => return *resp,
     };
 
-    let new_url = raw["url"].as_str().unwrap_or("");
+    let answer = payload(&raw, _STREAM_FIELDS);
+    let new_url = answer["url"].as_str().unwrap_or("");
     if new_url.is_empty() {
         return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": "Addon did not return a stream URL"}))).into_response();
     }
 
-    let ttl = get_stream_ttl(&manifest);
-    let new_expires = (chrono::Utc::now() + chrono::Duration::seconds(ttl))
-        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00")
-        .to_string();
+    let new_expires = stream_expires_at(answer, &manifest);
 
     let conn = state.conn.lock().await;
-    let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires);
+    // the player is handed the kept address, not this one
+    if let Err(e) = aurora_core::db::queries::update_song_stream_url(&conn, song_id, new_url, &new_expires) {
+        return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
 
     Json(serde_json::json!({
         "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": new_expires, "re-resolved": true},
@@ -1073,7 +1164,15 @@ pub async fn song_remote_stream(
         Ok(None) => return envelope::not_found("Song not found").into_response(),
         Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let (file_path, stream_url, _, source, _) = info;
+    let (file_path, stream_url, _, source, external_id) = info;
+    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    if let (Some(server_id), Some(external_id)) = (aurora_core::db::servers::id_of(&source), &external_id) {
+        drop(conn);
+        return super::servers::stream(&state, server_id, external_id, range).await;
+    }
+    if source.strip_prefix("addon:").is_some_and(|id| is_enabled(&conn, id) != Some(true)) {
+        return detail(StatusCode::BAD_REQUEST, "Addon is switched off or removed");
+    }
     // Only the song's own addon can vouch for a loopback stream.
     let owner = source.strip_prefix("addon:").and_then(|id| enabled_loopback_owner(&conn, id));
     drop(conn);
@@ -1082,7 +1181,6 @@ pub async fn song_remote_stream(
         _ => return envelope::not_found("No remote stream for this song").into_response(),
     };
 
-    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let resp = match safe_get_ranged(&state.addon_state.stream, owner.as_ref(), &url, None, u64::MAX, range).await {
         Ok(r) => r,
         Err((s, m)) => return detail(s, m),
@@ -1117,7 +1215,7 @@ pub async fn song_remote_stream(
                 Ok(Some(chunk)) => yield Ok::<_, std::io::Error>(chunk),
                 Ok(None) => break,
                 Err(e) => {
-                    yield Err(std::io::Error::other(e.to_string()));
+                    yield Err(std::io::Error::other(e.without_url().to_string()));
                     break;
                 }
             }

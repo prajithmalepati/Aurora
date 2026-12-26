@@ -1,6 +1,7 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
+import { sourceOf } from "@/lib/songSource"
 import { isPlayable } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
@@ -63,16 +64,15 @@ export const SongRow = memo(function SongRow({
     : {}
 
   const handlePlay = (e?: React.MouseEvent) => {
-    if (!isPlayable(song)) return
     // In select mode or when ctrl/meta held, toggle selection instead of playing
     if (selectMode || e?.metaKey || e?.ctrlKey) {
       onToggleSelect(e?.shiftKey ?? false, e?.metaKey || e?.ctrlKey)
       return
     }
-    if (!actions.play(song, index)) playSong(song)
+    if (isPlayable(song) && !actions.play(song, index)) playSong(song)
   }
 
-  const isAddon = song.source.startsWith("addon:")
+  const isRemote = sourceOf(song.source).kind !== "file"
   const canPlay = isPlayable(song)
 
   // Build cell context for registry render functions
@@ -80,7 +80,7 @@ export const SongRow = memo(function SongRow({
     isCurrentSong,
     isCurrentlyPlaying,
     index,
-    isAddon,
+    isRemote,
     onPlay: handlePlay,
     menuTarget,
   }
@@ -94,11 +94,12 @@ export const SongRow = memo(function SongRow({
         onClick={(e) => handlePlay(e)}
         {...menuProps(menuTarget)}
         data-at={index}
+        data-song-id={song.id}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}
         className={`song-row group has-more relative transition-opacity duration-100 ${
-          canPlay ? "cursor-pointer" : "cursor-not-allowed opacity-40"
-        }`}
+          canPlay || selectMode ? "cursor-pointer" : "cursor-not-allowed"
+        } ${canPlay ? "" : "opacity-40"}`}
         style={{
           ...sortableStyle,
         }}
@@ -109,6 +110,7 @@ export const SongRow = memo(function SongRow({
             className="py-2 w-4 text-center cursor-grab active:cursor-grabbing"
             {...attributes}
             {...listeners}
+            aria-label={`Move ${song.title}`}
           >
             <GripVertical className="h-3.5 w-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 transition-opacity duration-150 mx-auto" />
           </td>

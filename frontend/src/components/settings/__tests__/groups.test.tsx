@@ -2,6 +2,9 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Setting } from "../setting"
 
+const openUrl = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }))
+
 beforeAll(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
   vi.stubGlobal("window", globalThis)
@@ -27,9 +30,40 @@ describe("the groups of Settings", () => {
 
   it("keep the lyrics lookup under Connections, found by “lyrics” and by “words”", async () => {
     const lyrics = await rows(async () => (await import("../groups/useLyrics")).useLyrics)
-    expect(lyrics).toMatchObject([{ group: "connections", section: "Lyrics", name: "Look up lyrics online" }])
+    expect(lyrics).toMatchObject([
+      { group: "connections", section: "Lyrics", name: "Look up lyrics online" },
+      { group: "connections", section: "Lyrics", name: "Show pronunciation" },
+    ])
     const { findSettings } = await import("../setting")
-    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(1)
+    for (const word of ["lyrics", "words"]) expect(findSettings(lyrics, word, () => "Connections")).toHaveLength(2)
+  })
+
+  it("keep assistants off until asked, under Connections, found by “mcp”", async () => {
+    const assistants = await rows(async () => (await import("../groups/useAssistants")).useAssistants)
+    expect(assistants).toMatchObject([{ group: "connections", section: "Assistants", name: "Let an assistant control Aurora" }])
+    expect(assistants[0].below).toBeUndefined()
+    const { findSettings } = await import("../setting")
+    expect(findSettings(assistants, "mcp", () => "Connections")).toHaveLength(1)
+    const { config } = await import("@/lib/assistantConfig")
+    expect(JSON.parse(config({ command: "/opt/aurora", args: ["mcp"] }))).toEqual({
+      mcpServers: { aurora: { command: "/opt/aurora", args: ["mcp"] } },
+    })
+  })
+
+  it("offer a music server of one's own, found by “navidrome”", async () => {
+    const server = await rows(async () => (await import("../groups/useMusicServer")).useMusicServer)
+    expect(server).toMatchObject([
+      { group: "connections", section: "Your music server", name: "Connect a server" },
+      { group: "connections", section: "Cloud storage", name: "Connect cloud storage" },
+    ])
+    const { findSettings } = await import("../setting")
+    expect(findSettings(server, "navidrome", () => "Connections")).toHaveLength(1)
+  })
+
+  it("find the sleep timer, which is in the queue panel", async () => {
+    const playback = await rows(async () => (await import("../groups/usePlayback")).usePlayback)
+    const { findSettings } = await import("../setting")
+    expect(findSettings(playback, "sleep timer", () => "Playback").map((s) => s.id)).toEqual(["sleep"])
   })
 
   it("show each heading of Look and motion once: the sky, the song page, lists", async () => {
@@ -46,5 +80,22 @@ describe("the groups of Settings", () => {
     const about = app.filter((s) => s.section === "About Aurora")
     expect(about.map((s) => s.id)).toEqual(["about", "new", "data", "details"])
     expect(about.every((s) => s.end && !s.more)).toBe(true)
+  })
+
+  it("open a Help link in the system's browser, and in a tab where there is no shell", async () => {
+    const app = await rows(async () => {
+      const { useApp } = await import("../groups/useApp")
+      return () => useApp().settings
+    })
+    const open = vi.fn()
+    vi.stubGlobal("open", open)
+    const link = "https://github.com/prajithmalepati/Aurora/issues/new"
+    openUrl.mockResolvedValue(undefined)
+    app.find((s) => s.id === "report")!.press!()
+    await vi.waitFor(() => expect(openUrl).toHaveBeenCalledWith(link))
+    expect(open).not.toHaveBeenCalled()
+    openUrl.mockRejectedValue(new Error("no shell"))
+    app.find((s) => s.id === "report")!.press!()
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(link, "_blank", "noopener"))
   })
 })

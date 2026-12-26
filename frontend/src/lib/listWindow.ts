@@ -22,10 +22,14 @@ interface View {
   covered: number
 }
 
+/** Where to scroll so that a row stands in the middle of what can be seen. */
+export const middleOf = (row: { start: number; end: number }, { height, covered }: Omit<View, "top">) =>
+  Math.max(0, (row.start + row.end - height - covered) / 2)
+
 /** Where to scroll so that a row stands in the middle of what can be seen; null when it can be seen already. */
 export function bringIn(row: { start: number; end: number }, { top, height, covered }: View): number | null {
   if (row.start >= top + covered && row.end <= top + height) return null
-  return Math.max(0, (row.start + row.end - height - covered) / 2)
+  return middleOf(row, { height, covered })
 }
 
 interface ListWindowOptions {
@@ -54,6 +58,7 @@ export function useListWindow({ count, estimateSize, getItemKey, overscan = 10, 
     return () => observer.disconnect()
   }, [anchor, scroller])
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual hands out live functions; we do not build with React Compiler
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scroller,
@@ -71,5 +76,5 @@ export function useListWindow({ count, estimateSize, getItemKey, overscan = 10, 
   })
   const items = virtualizer.getVirtualItems()
 
-  return { start, scroller, virtualizer, items, ...spacers(items, virtualizer.getTotalSize(), margin) }
+  return { start, anchor, scroller, virtualizer, items, ...spacers(items, virtualizer.getTotalSize(), margin) }
 }

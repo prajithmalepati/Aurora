@@ -194,12 +194,17 @@ fn append(conn: &Connection, playlist: i64, ids: Vec<i64>, now: &str) -> rusqlit
         }
     }
     order.sort();
+    let mut position: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_songs WHERE playlist_id = ?1",
+        [playlist],
+        |r| r.get(0),
+    )?;
     let mut add = conn.prepare_cached(
-        "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at)
-         SELECT ?1, ?2, COALESCE(MAX(position), -1) + 1, ?3 FROM playlist_songs WHERE playlist_id = ?1",
+        "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
     )?;
     for (_, id) in order {
-        add.execute(rusqlite::params![playlist, id, now])?;
+        // a song that is there already takes no place
+        position += add.execute(rusqlite::params![playlist, id, position, now])? as i64;
     }
     Ok(())
 }

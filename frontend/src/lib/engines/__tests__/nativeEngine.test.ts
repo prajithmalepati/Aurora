@@ -76,7 +76,7 @@ describe("NativeEngine", () => {
     e.load({ url: "x", songId: "1", local: true })
     await flush()
     const voice = (invoke.mock.calls[0][1] as { voice: string }).voice
-    send({ type: "loaderror", voice, message: "bad" })
+    send({ type: "loaderror", voice, reason: "file", message: "bad" })
     reject("bad")
     await flush()
     expect(err).toHaveBeenCalledTimes(1)
@@ -96,15 +96,20 @@ describe("NativeEngine", () => {
     expect(calls()).toEqual(["audio_load", "audio_set_volume", "audio_play"])
   })
 
-  it("loaderror event reaches handlers", async () => {
+  it.each([
+    ["file", 3],
+    ["format", 4],
+    ["device", null],
+    ["engine", null],
+  ])("a loaderror reaches handlers with its reason (%s)", async (reason, code) => {
     const e = new NativeEngine()
     const err = vi.fn()
     e.on("loaderror", err)
     e.load({ url: "x", songId: "1", local: true })
     await flush()
     const voice = (invoke.mock.calls[0][1] as { voice: string }).voice
-    send({ type: "loaderror", voice, message: "bad.flac: nope" })
-    expect(err).toHaveBeenCalledWith("bad.flac: nope")
+    send({ type: "loaderror", voice, reason, message: "bad.flac: nope" })
+    expect(err).toHaveBeenCalledWith({ code, name: `native ${reason} error`, message: "bad.flac: nope", reason })
     expect(e.isLoaded()).toBe(false)
   })
 
@@ -122,6 +127,54 @@ describe("NativeEngine", () => {
     vi.advanceTimersByTime(2000)
     expect(e.position()).toBeCloseTo(10.4, 2)
     expect(e.isPlaying()).toBe(false)
+  })
+
+  it("lets the clock run only once the engine says that it plays", async () => {
+    const { e, voice } = await loaded()
+    e.seek(20)
+    e.play()
+    expect(e.isPlaying()).toBe(true)
+    vi.advanceTimersByTime(3000)
+    expect(e.position()).toBe(20)
+    send({ type: "play", voice })
+    vi.advanceTimersByTime(500)
+    expect(e.position()).toBeCloseTo(20.5, 2)
+  })
+
+  it("reports a play that the shell turns down", async () => {
+    const { e } = await loaded()
+    const err = vi.fn()
+    e.on("playerror", err)
+    invoke.mockRejectedValueOnce("audio engine has shut down")
+    e.play()
+    await flush()
+    expect(err).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: null, reason: "engine" }))
+    expect(e.isPlaying()).toBe(false)
+  })
+
+  it.each([
+    ["playerror", { reason: "device", message: "m" }],
+    ["devicelost", { at_play: false, message: "m" }],
+  ])("stands still at its place after %s", async (type, rest) => {
+    const { e, voice } = await loaded()
+    e.play()
+    send({ type: "play", voice })
+    send({ type: "position", voice, secs: 10 })
+    e.fade(0.2, 0.8, 5000)
+    send({ type, voice, ...rest })
+    vi.advanceTimersByTime(4000)
+    expect(e.position()).toBe(10)
+    expect(e.isPlaying()).toBe(false)
+    expect(e.getVolume()).toBe(0.8)
+  })
+
+  it.each([true, false])("tells of a device that is gone (at Play: %s)", async (atPlay) => {
+    const { e, voice } = await loaded()
+    const lost = vi.fn()
+    e.on("devicelost", lost)
+    e.play()
+    send({ type: "devicelost", voice, at_play: atPlay, message: "m" })
+    expect(lost).toHaveBeenCalledExactlyOnceWith({ atPlay })
   })
 
   it("clamps extrapolated position to the duration", async () => {

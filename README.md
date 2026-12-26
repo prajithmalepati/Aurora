@@ -62,14 +62,18 @@ Get the file for your system from the [latest release](https://github.com/prajit
 
 ## What goes online
 
-Playing music never needs a connection. This is everything that uses one:
+Playing music from your computer never needs a connection. This is everything that uses one:
 
 | What | When | What is sent |
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when |
+| Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
+| Your music server | Only after you connect it, then also at start | Your sign-in and requests for its songs, covers and lyrics, to that server |
+| Your cloud storage | Only after you connect it, then also at start | Your sign-in and requests for its files, to that storage |
+| An assistant | Off until you let it control Aurora | Aurora itself sends nothing. What the assistant reads, song titles included, goes wherever your assistant sends it |
 
 ## More
 

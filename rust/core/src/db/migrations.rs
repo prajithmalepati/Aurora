@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS songs (
     disc_number             INTEGER,
     album_artist            TEXT,
     missing_since           TEXT,
-    metadata_version        INTEGER NOT NULL DEFAULT 0
+    metadata_version        INTEGER NOT NULL DEFAULT 0,
+    user_edits              TEXT
 );
 
 CREATE TABLE IF NOT EXISTS playlists (
@@ -143,6 +144,18 @@ CREATE TABLE IF NOT EXISTS aurora_ext (
     play_count      INTEGER NOT NULL DEFAULT 0,
     last_played_at  TEXT,
     UNIQUE(song_id)
+);
+
+CREATE TABLE IF NOT EXISTS servers (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT    NOT NULL,
+    name         TEXT    NOT NULL,
+    base_url     TEXT    NOT NULL,
+    username     TEXT    NOT NULL,
+    added_at     TEXT    NOT NULL,
+    last_sync_at TEXT,
+    last_error   TEXT,
+    UNIQUE(base_url, username)
 );
 
 CREATE TABLE IF NOT EXISTS smart_playlist_definitions (
@@ -298,6 +311,32 @@ const MIGRATIONS: &[Migration] = &[
         version: 8,
         stmts: &["ALTER TABLE playlists ADD COLUMN crossfade_curve TEXT"],
     },
+    // Version 9: the user's own music servers.
+    Migration {
+        version: 9,
+        stmts: &[
+            "CREATE TABLE IF NOT EXISTS servers (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind         TEXT    NOT NULL,
+                name         TEXT    NOT NULL,
+                base_url     TEXT    NOT NULL,
+                username     TEXT    NOT NULL,
+                added_at     TEXT    NOT NULL,
+                last_sync_at TEXT,
+                last_error   TEXT,
+                UNIQUE(base_url, username)
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_songs_source_external ON songs(source, external_id)",
+        ],
+    },
+    // Version 10: what a person typed about a song stays (db/edits.rs).
+    Migration {
+        version: 10,
+        stmts: &[
+            "ALTER TABLE songs ADD COLUMN user_edits TEXT",
+            "CREATE INDEX IF NOT EXISTS idx_songs_user_edits ON songs(id) WHERE user_edits IS NOT NULL",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -314,9 +353,9 @@ fn run_migrations_to(conn: &Connection, target: i64) -> Result<()> {
 
     if current > CURRENT_VERSION {
         anyhow::bail!(
-            "Database is at schema version {current}, but this code only \
-             understands up to version {CURRENT_VERSION}. \
-             Upgrade Aurora before using this database."
+            "This library was last opened by a newer Aurora, and this older one cannot read it. \
+             Install the newer one again: your songs and playlists are all still there. \
+             (library version {current}, this Aurora reads up to {CURRENT_VERSION})"
         );
     }
 
@@ -545,7 +584,7 @@ mod tests {
             result
                 .unwrap_err()
                 .to_string()
-                .contains("schema version 99")
+                .contains("library version 99")
         );
     }
 
@@ -850,7 +889,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 8);
+        assert_eq!(CURRENT_VERSION, 10);
     }
 
     #[test]
@@ -966,16 +1005,20 @@ mod tests {
              INSERT INTO play_events (id, song_id, started_at, listened_ms) VALUES (1, 1, 10, 20);
              INSERT INTO scrobble_queue (play_event_id, provider, title, artist, state)
                VALUES (1, 'listenbrainz', 'MySong', 'MyArtist', 'pending');
-             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'x', 'la', 1);",
+             INSERT INTO lyrics_cache (song_id, source, plain, fetched_at) VALUES (1, 'x', 'la', 1);
+             INSERT INTO addons (id, base_url, manifest_json) VALUES ('a', 'https://example.com', '{}');
+             INSERT INTO smart_playlist_definitions (playlist_id, query, created_at, updated_at)
+               VALUES (1, 'year > 1990', 'x', 'x');",
         )
         .unwrap();
         assert_eq!(user_version(&conn), 6);
         db_path
     }
 
-    const V6_TABLES: [&str; 10] = [
+    const V6_TABLES: [&str; 12] = [
         "songs", "playlists", "playlist_songs", "tags", "song_tags", "aurora_ext",
-        "watched_folders", "play_events", "scrobble_queue", "lyrics_cache",
+        "watched_folders", "play_events", "scrobble_queue", "lyrics_cache", "addons",
+        "smart_playlist_definitions",
     ];
 
     /// Every row of every table, by the columns `conn` has now.
@@ -1002,7 +1045,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v6_library_is_backed_up_and_upgraded_to_v7_with_everything_in_it() {
+    fn a_v6_library_is_backed_up_and_upgraded_to_v9_with_everything_in_it() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v6_file(tmp.path());
         let old = tmp.path().join("copy-of-v6.db");
@@ -1012,8 +1055,10 @@ mod tests {
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
             assert_eq!(user_version(&conn), CURRENT_VERSION);
+            assert!(table_exists(&conn, "servers"));
             assert_eq!(dump(&conn, &old), dump(&old, &old));
             assert!(column_exists(&conn, "playlists", "folder_path"));
+            assert!(column_exists(&conn, "playlists", "crossfade_curve"));
             let flag: i64 = conn
                 .query_row("SELECT folder_playlists FROM watched_folders", [], |r| r.get(0))
                 .unwrap();
@@ -1026,16 +1071,199 @@ mod tests {
         assert_eq!(dump(&backup, &old), dump(&old, &old));
         assert!(!crate::db::pre_v6_backup_path(&db_path).exists());
         assert!(!tmp.path().join("aurora.db.pre-v7.2.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v8.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v9.bak").exists());
+    }
+
+    /// A v2.1 library: folder playlists and watched folders in use.
+    fn v7_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v6_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 7).unwrap();
+        conn.execute_batch(
+            "INSERT INTO watched_folders (folder_path, folder_playlists) VALUES ('/more', 1);
+             INSERT INTO playlists (name, folder_path, created_at, updated_at)
+               VALUES ('more', '/more', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (2, 1, 0, 'x');",
+        )
+        .unwrap();
+        assert_eq!(user_version(&conn), 7);
+        assert!(!table_exists(&conn, "servers"));
+        db_path
+    }
+
+    /// A library of the test builds with a fade's shape per playlist.
+    fn v8_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v7_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 8).unwrap();
+        conn.execute_batch("UPDATE playlists SET crossfade_curve = 'lagged' WHERE id = 2")
+            .unwrap();
+        assert_eq!(user_version(&conn), 8);
+        assert!(!table_exists(&conn, "servers"));
+        db_path
+    }
+
+    /// Upgrade a v7 or v8 file twice; the copy taken first is the file as it was.
+    fn assert_upgrades_to_v9(dir: &std::path::Path, db_path: &std::path::Path) {
+        let was = dir.join("copy.db");
+        std::fs::copy(db_path, &was).unwrap();
+        let old = Connection::open(&was).unwrap();
+        let from = user_version(&old);
+        let bak = dir.join("aurora.db.pre-v9.bak");
+        let mut first_copy = Vec::new();
+
+        for start in 0..2 {
+            let conn = crate::db::open_and_migrate(db_path).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+            assert!(table_exists(&conn, "servers"));
+            assert!(column_exists(&conn, "playlists", "crossfade_curve"));
+            assert_eq!(dump(&conn, &old), dump(&old, &old));
+            assert_eq!(count(&conn, "servers"), 0);
+            if start == 0 {
+                first_copy = std::fs::read(&bak).unwrap();
+            }
+        }
+
+        assert_eq!(std::fs::read(&bak).unwrap(), first_copy, "a second start changes nothing");
+        let backup = Connection::open(&bak).unwrap();
+        assert_eq!(user_version(&backup), from);
+        assert!(!table_exists(&backup, "servers"), "written before the step to 9");
+        assert_eq!(dump(&backup, &old), dump(&old, &old));
+        let copies: Vec<_> = dir_names(dir).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v9.bak"]);
     }
 
     #[test]
-    fn a_v5_library_goes_to_v7_with_the_one_backup() {
+    fn a_v7_library_is_backed_up_and_upgraded_to_v9_with_everything_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v7_file(tmp.path());
+        assert_upgrades_to_v9(tmp.path(), &db_path);
+    }
+
+    #[test]
+    fn a_v8_library_is_backed_up_and_upgraded_to_v9_and_keeps_its_fade_shapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v8_file(tmp.path());
+        assert_upgrades_to_v9(tmp.path(), &db_path);
+        let conn = Connection::open(&db_path).unwrap();
+        let shape: String = conn
+            .query_row("SELECT crossfade_curve FROM playlists WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shape, "lagged");
+    }
+
+    /// The library of the first build with music servers, with what one sync left in it.
+    fn v9_file(dir: &std::path::Path) -> std::path::PathBuf {
+        let db_path = v8_file(dir);
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO servers (kind, name, base_url, username, added_at) VALUES ('subsonic', 'n', 'http://h', 'u', 'x');
+             INSERT INTO songs (title, artist, source, external_id, created_at, updated_at)
+               VALUES ('Far', 'B', 'server:1', 's1', 'x', 'x');",
+        )
+        .unwrap();
+        assert_eq!(user_version(&conn), 9);
+        assert!(!column_exists(&conn, "songs", "user_edits"));
+        db_path
+    }
+
+    #[test]
+    fn libraries_of_8_and_9_get_the_marks_once_with_one_backup_and_every_row() {
+        for (make, from, bak) in [
+            (v8_file as fn(&std::path::Path) -> std::path::PathBuf, 8, "aurora.db.pre-v9.bak"),
+            (v9_file, 9, "aurora.db.pre-v10.bak"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let db_path = make(tmp.path());
+            let was = tmp.path().join("copy.db");
+            std::fs::copy(&db_path, &was).unwrap();
+            let old = Connection::open(&was).unwrap();
+            let mut first_copy = Vec::new();
+
+            for start in 0..2 {
+                let conn = crate::db::open_and_migrate(&db_path).unwrap();
+                assert_eq!(user_version(&conn), 10);
+                assert!(column_exists(&conn, "songs", "user_edits"));
+                assert!(index_exists(&conn, "idx_songs_user_edits"));
+                assert_eq!(dump(&conn, &old), dump(&old, &old), "from {from}");
+                let marked: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM songs WHERE user_edits IS NOT NULL", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(marked, 0);
+                if start == 0 {
+                    first_copy = std::fs::read(tmp.path().join(bak)).unwrap();
+                }
+            }
+
+            assert_eq!(std::fs::read(tmp.path().join(bak)).unwrap(), first_copy, "a second start changes nothing");
+            let backup = Connection::open(tmp.path().join(bak)).unwrap();
+            assert_eq!(user_version(&backup), from);
+            assert!(!column_exists(&backup, "songs", "user_edits"));
+            assert_eq!(dump(&backup, &old), dump(&old, &old));
+            let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+            assert_eq!(copies, [bak]);
+        }
+    }
+
+    #[test]
+    fn no_step_from_9_without_its_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let long = unbackupable(tmp.path(), v9_file(tmp.path()));
+        assert!(crate::db::open_and_migrate(&long).is_err());
+        let conn = Connection::open(&long).unwrap();
+        assert_eq!(user_version(&conn), 9);
+        assert!(!column_exists(&conn, "songs", "user_edits"));
+    }
+
+    #[test]
+    fn a_v5_library_goes_to_v9_with_the_one_backup() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = v5_file(tmp.path());
         let conn = crate::db::open_and_migrate(&db_path).unwrap();
         assert_eq!(user_version(&conn), CURRENT_VERSION);
         assert_good_v5_backup(&crate::db::pre_v6_backup_path(&db_path));
         assert!(!tmp.path().join("aurora.db.pre-v7.bak").exists());
+        assert!(!tmp.path().join("aurora.db.pre-v9.bak").exists());
+    }
+
+    #[test]
+    fn a_fresh_database_is_v9_and_takes_no_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fresh = tmp.path().join("aurora.db");
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&fresh).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+        }
+        assert!(!dir_names(tmp.path()).iter().any(|n| n.ends_with(".bak")));
+    }
+
+    #[test]
+    fn test_v9_adds_the_servers_table_and_never_reuses_an_id() {
+        let conn = crate::db::open_memory().unwrap();
+        assert_eq!(user_version(&conn), CURRENT_VERSION);
+        assert!(table_exists(&conn, "servers"));
+        assert!(index_exists(&conn, "idx_songs_source_external"));
+        let add = "INSERT INTO servers (kind, name, base_url, username, added_at) \
+                   VALUES ('subsonic', 'n', 'http://h', 'u', 'x')";
+        conn.execute_batch(add).unwrap();
+        conn.execute_batch("DELETE FROM servers").unwrap();
+        conn.execute_batch(add).unwrap();
+        let id: i64 = conn.query_row("SELECT id FROM servers", [], |r| r.get(0)).unwrap();
+        assert_eq!(id, 2);
+    }
+
+    #[test]
+    fn test_no_v9_without_its_backup() {
+        for (make, version) in [(v7_file as fn(&std::path::Path) -> _, 7), (v8_file, 8)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let long = unbackupable(tmp.path(), make(tmp.path()));
+            assert!(crate::db::open_and_migrate(&long).is_err());
+            let conn = Connection::open(&long).unwrap();
+            assert_eq!(user_version(&conn), version);
+            assert!(!table_exists(&conn, "servers"));
+        }
     }
 
     #[test]
@@ -1075,10 +1303,14 @@ mod tests {
     /// and its -wal fit, the temporary backup name does not. The limit is 255
     /// bytes a name, and for SQLite on Windows 259 characters a path.
     fn v5_file_unbackupable(dir: &std::path::Path) -> std::path::PathBuf {
-        let short = v5_file(dir);
+        unbackupable(dir, v5_file(dir))
+    }
+
+    /// `db` renamed so that it still opens and no backup can be written beside it.
+    fn unbackupable(dir: &std::path::Path, db: std::path::PathBuf) -> std::path::PathBuf {
         let len = if cfg!(windows) { 244 - dir.as_os_str().len() } else { 240 };
         let long = dir.join(format!("{}.db", "a".repeat(len)));
-        std::fs::rename(short, &long).unwrap();
+        std::fs::rename(db, &long).unwrap();
         long
     }
 
@@ -1249,6 +1481,27 @@ mod tests {
         assert_good_v5_backup(&backup_name(&db_path, 1));
     }
 
+    /// Copies cut off long ago go; one that may still be written stays.
+    #[test]
+    fn copies_that_were_cut_off_go_with_the_next_upgrade() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v5_file(tmp.path());
+        let beside = |ending: &str| {
+            let mut name = db_path.as_os_str().to_os_string();
+            name.push(ending);
+            let path = std::path::PathBuf::from(name);
+            std::fs::write(&path, b"half").unwrap();
+            path
+        };
+        let (old, young, other) = (beside(".pre-v9.bak.77-0.tmp"), beside(".pre-v9.bak.78-0.tmp"), beside(".tmp"));
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        for file in [&old, &other] {
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(long_ago).unwrap();
+        }
+        drop(crate::db::open_and_migrate(&db_path).unwrap());
+        assert!(!old.exists() && young.exists() && other.exists());
+    }
+
     /// Review M1: a pre-versioning database (user_version 0) that already
     /// holds a library is backed up too; an empty file is not.
     #[test]
@@ -1287,5 +1540,24 @@ mod tests {
             .query_row("SELECT play_count FROM aurora_ext WHERE song_id = 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(pc, 9, "a second v6 must not reset counts recorded after the first");
+    }
+
+    /// Newer than the database and sound, but a copy of another library.
+    #[test]
+    fn test_backup_rejects_a_copy_of_another_library() {
+        for more in [
+            "INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('Other', 'O', 'x', 'x')",
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Other', 'x', 'x')",
+            "DELETE FROM songs; INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('Other', 'O', 'x', 'x')",
+        ] {
+            let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let db_path = v5_file(tmp.path());
+            let other_path = v5_file(other.path());
+            Connection::open(&other_path).unwrap().execute_batch(more).unwrap();
+            let bak = backup_name(&db_path, 1);
+            copy_v5(&other_path, &bak);
+            set_mtime(&bak, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+            assert_rejected_backup(&db_path);
+        }
     }
 }

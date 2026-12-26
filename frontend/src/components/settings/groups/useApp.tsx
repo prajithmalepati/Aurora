@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
-import { ExternalLink } from "lucide-react"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { Check, ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { resetWelcome } from "@/components/welcome/WelcomeOverlay"
-import { getBaseUrl } from "@/lib/api"
+import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
-import { checkForUpdates } from "@/lib/updater"
+import { checkForUpdates, lookedWhen } from "@/lib/updater"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { Action } from "../controls"
@@ -14,6 +15,9 @@ import { differs, type Setting } from "../setting"
 const REPO = "https://github.com/prajithmalepati/Aurora"
 const windows = /Win/.test(navigator.platform)
 const HOME = windows ? "%LOCALAPPDATA%\\Aurora\\Aurora" : "~/.local/share/Aurora"
+
+/** The shell opens no window of its own accord: there the system's browser is asked for. */
+const openLink = (href: string) => void openUrl(href).catch(() => window.open(href, "_blank", "noopener"))
 
 interface Health {
   status: string
@@ -36,7 +40,7 @@ function useFacts() {
   const [health, setHealth] = useState<Health | false | null>(null)
   useEffect(() => {
     void import("@tauri-apps/api/app").then((m) => m.getVersion()).then(setVersion, () => setVersion(String(import.meta.env.VITE_APP_VERSION || "dev")))
-    void fetch(`${getBaseUrl()}/api/health`).then((r) => (r.ok ? r.json() : Promise.reject(new Error()))).then(setHealth, () => setHealth(false))
+    void api.get<Health>("/health").then(setHealth, () => setHealth(false))
   }, [])
   return { version, health }
 }
@@ -45,7 +49,7 @@ const copy = (text: string, what: string) => void navigator.clipboard.writeText(
 
 export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   const { zoomLevel, zoomIn, zoomOut, setZoomLevel } = useSettingsStore()
-  const { status, availableVersion, install } = useUpdateStore()
+  const { status, availableVersion, install, newest, lookFailed } = useUpdateStore()
   const { version, health } = useFacts()
   const [keysOpen, setKeysOpen] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -63,16 +67,22 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
       `DB: ${health ? health.db_path : `${HOME}/aurora.db`}`, `Data dir: ${folder}`].join("\n"), "Details")
   }
 
-  const update = {
-    idle: ["Look for updates", asking ? "Looking…" : "Aurora also looks when it starts."],
-    error: ["Look for updates", "The last look did not work."],
+  // a time kept from before an update says nothing about this version
+  const when = newest && newest.version === version ? lookedWhen(newest.at) : null
+  const looked = lookFailed ? <>The last look did not work.{when && ` This was the newest version ${when}.`}</>
+    : when ? <><Check className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" strokeWidth={2} aria-hidden="true" />This is the newest version. Looked {when}.</>
+    : "Aurora also looks when it starts."
+  const current: [string, React.ReactNode] = [version ? `Aurora ${version}` : "Aurora", looked]
+  const update: [string, React.ReactNode] = {
+    idle: current,
+    error: current,
     available: [`Aurora ${availableVersion} is ready`, "Your library and settings stay as they are."],
     downloading: [`Aurora ${availableVersion} is on its way`, "You can go on listening."],
     installed: ["The update is in place", "Close Aurora and open it again to use it."],
-  }[status]
+  }[status] as [string, React.ReactNode]
 
   const link = (id: string, name: string, line: string, words: string, href: string): Setting => ({
-    id, group: "app", section: "Help", name, line, words, press: () => window.open(href, "_blank", "noopener"),
+    id, group: "app", section: "Help", name, line, words, press: () => openLink(href),
     control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></a>,
   })
 
@@ -82,7 +92,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
         control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
           : status === "downloading" || status === "installed" ? <span className="set-value">{status === "installed" ? "Done" : "Loading…"}</span>
-          : <Action busy={asking} onClick={() => void check()}>Look now</Action>,
+          : <Action busy={asking} onClick={() => void check()}>{asking ? "Looking…" : when || lookFailed ? "Look again" : "Look now"}</Action>,
       },
       {
         id: "zoom", group: "app", section: "This app", name: "Size of everything", line: "Text, covers and buttons together. Ctrl with + and − does the same.",

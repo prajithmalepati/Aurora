@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { SkyLines } from "@/components/player/SkyLyrics"
 import type { Lyrics } from "@/types/lyrics"
 import { LyricsOffer } from "../LyricsOffer"
+import { LONG_WAIT_MS, withWaits } from "@/lib/lyrics"
+import { SyncedLyrics } from "../LyricsPanel"
 import { followTop, HOLD_MS, holder } from "../useFollow"
 
 // the stores read what was kept as they are loaded
@@ -20,7 +22,7 @@ describe("under words that cannot follow the song", () => {
     const html = offer(plain, false)
     expect(html).toContain("These lyrics have no timing, so they can't follow the song.")
     expect(html).toContain("Find timed lyrics online</button>")
-    expect(html).toContain("Sends the title, artist, album and duration to lrclib.net")
+    expect(html).toContain("Sends only the title, artist, album and length to lrclib.net")
   })
   it("offers to find words where there are none", () => {
     const html = offer(none, false)
@@ -53,6 +55,29 @@ describe("words with times", () => {
   it("stand with the sung line at its place", () => {
     expect(followTop({ offsetTop: 500, offsetHeight: 40 }, 600, 0.5)).toBe(220)
     expect(followTop({ offsetTop: 10, offsetHeight: 40 }, 600, 0.5)).toBe(0)
+  })
+})
+
+describe("a line without words", () => {
+  const lines = [{ t_ms: 0, line: "" }, { t_ms: 4000, line: "paper boats" }, { t_ms: 9000, line: " \u266a " }]
+  for (const [where, html] of [
+    ["the song page", () => renderToStaticMarkup(<SkyLines lines={lines} />)],
+    ["the panel", () => renderToStaticMarkup(<SyncedLyrics lines={lines} seekTo={() => {}} />)],
+  ] as const) {
+    it(`is a note sign with a name on ${where}`, () => {
+      expect(html().match(/<span class="sr-only">Music<\/span>/g)).toHaveLength(2)
+      expect(html().match(/<svg[^>]*aria-hidden="true"/g)).toHaveLength(2)
+      expect(html()).toContain("paper boats</button>")
+    })
+  }
+  it("stands for a long wait before the first words", () => {
+    const late = [{ t_ms: LONG_WAIT_MS, line: "paper boats" }]
+    expect(withWaits(late)).toEqual([{ t_ms: 0, line: "" }, ...late])
+    const soon = [{ t_ms: LONG_WAIT_MS - 1, line: "paper boats" }]
+    expect(withWaits(soon)).toBe(soon)
+    const marked = [{ t_ms: 20_000, line: "" }, { t_ms: 25_000, line: "paper boats" }]
+    expect(withWaits(marked)).toBe(marked)
+    expect(withWaits([])).toEqual([])
   })
 })
 

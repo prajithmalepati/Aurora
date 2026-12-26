@@ -3,9 +3,15 @@ import type { Song } from "@/types"
 import { folderOf } from "../folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
+import { albumTarget, queueTarget, songsTarget } from "../targets"
+import { usePlayerStore } from "@/stores/playerStore"
+import { wording } from "../wording"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
 import { closeMenu, openMenu, useMenu } from "../store"
 import type { Music, Target } from "../types"
+
+// the stores read what was kept as they are loaded
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
 
 const music: Music = { load: () => Promise.resolve([] as Song[]) }
 const labels = (t: Target) => itemsFor(t).map((g) => g.map((i) => i.label))
@@ -18,7 +24,8 @@ describe("itemsFor", () => {
       ["Add to playlist", "Tags"],
       ["Go to album", "Go to artist", "Show folder"],
       ["Edit details", "Trim"],
-      ["Remove from this playlist", "Delete from library"],
+      ["Remove from this playlist"],
+      ["Delete from library"],
     ])
   })
 
@@ -29,16 +36,68 @@ describe("itemsFor", () => {
 
   it("works on several songs and says how many", () => {
     const several: Target = { ...one, count: 3, trim: () => {} }
-    expect(labels(several)).toEqual([["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Delete from library"]])
+    expect(labels(several)).toEqual([
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Edit details"], ["Delete from library"],
+    ])
     expect(headingFor(several)).toBe("3 songs")
     expect(headingFor(one)).toBeNull()
   })
 
+  it("lets the words of a server's song be edited, and nothing about its file", () => {
+    expect(labels({ ...one, local: false, server: true })).toEqual([
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist"], ["Edit details"],
+    ])
+    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Delete from library")
+    expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).toContain("Edit details")
+  })
+
+  it("offers no Trim where Aurora has no file", () => {
+    const of = (source: string) => ({ id: 1, title: "t", file_path: null, source }) as unknown as Song
+    for (const source of ["server:2", "addon:x"]) {
+      // as a playlist's table makes it
+      expect(labels(songsTarget([of(source)], { trim: () => {} })).flat()).not.toContain("Trim")
+    }
+    const file = { id: 1, title: "t", file_path: "/m/a.flac", source: "local_scan" } as unknown as Song
+    expect(labels(songsTarget([file], { trim: () => {} })).flat()).toContain("Trim")
+  })
+
+  it("knows a server's song in a selection", () => {
+    const of = (source: string) => ({ id: 1, file_path: null, source }) as unknown as Song
+    expect(songsTarget([of("local_scan"), of("server:2")])).toMatchObject({ server: true })
+    expect(songsTarget([of("local_scan"), of("addon:x")])).toMatchObject({ server: false })
+    expect(queueTarget(of("server:2"), 0, false)).toMatchObject({ server: true })
+  })
+
   it("takes a waiting song from the queue, and not the one playing", () => {
     const queued: Target = { kind: "queue", music, index: 2, current: false }
-    expect(labels(queued).at(-1)).toEqual(["Remove from the queue", "Delete from library"])
+    // a line between taking it off the list and taking it out of the library
+    expect(labels(queued).slice(-2)).toEqual([["Remove from the queue"], ["Delete from library"]])
     expect(labels(queued)[0]).toEqual(["Play", "Play next"])
     expect(labels({ ...queued, current: true }).flat()).not.toContain("Remove from the queue")
+  })
+
+  it("offers to show the playing song in its list, and no other", () => {
+    expect(labels({ kind: "queue", music, index: 0, current: true, show: true })).toContainEqual(["Show in list"])
+    const song = { id: 1, source: "local" } as Song
+    usePlayerStore.setState({ currentSong: song, queue: [song, song], queueIndex: 0, queuePlaylistId: null, queueFrom: null })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: true })
+    expect(queueTarget(song, 1, false)).toMatchObject({ show: false })
+    // the playlist it plays from is gone
+    usePlayerStore.setState({ queuePlaylistId: 99 })
+    expect(queueTarget(song, 0, true)).toMatchObject({ show: false })
+    usePlayerStore.setState({ currentSong: null, queue: [], queuePlaylistId: null })
+  })
+
+  it("moves a waiting song up and down, where it has somewhere to go", () => {
+    const queued: Target = { kind: "queue", music, index: 2, current: false, up: true, down: true }
+    expect(labels(queued)[1]).toEqual(["Move up", "Move down"])
+    expect(labels({ ...queued, up: false, down: false }).flat()).not.toContain("Move up")
+    usePlayerStore.setState({ queue: [1, 2, 3, 4].map((id) => ({ id }) as Song), queueIndex: 0 })
+    const at = (i: number) => queueTarget({ id: i + 1, source: "local" } as Song, i, i === 0)
+    // the first that waits cannot go above the song that plays, the last not below the end
+    expect(at(1)).toMatchObject({ up: false, down: true })
+    expect(at(3)).toMatchObject({ up: true, down: false })
+    expect(at(0)).toMatchObject({ up: false, down: false })
   })
 
   it("offers collections their own entries", () => {
@@ -149,5 +208,44 @@ describe("opening", () => {
     props.onPointerDown(down)
     vi.advanceTimersByTime(LONG_PRESS_MS)
     expect(useMenu.getState().menu).toMatchObject({ x: 50, y: 50 })
+  })
+})
+
+describe("the question before deleting", () => {
+  const ask = (...songs: Partial<Song>[]) => wording({ kind: "delete-songs", songs: songs as Song[] }).text
+  const file = { file_path: "/m/a.flac", source: "local" }
+
+  it("says that a song whose file stays comes back, and not that it is gone for good", () => {
+    expect(ask(file)).toBe(
+      "The song leaves your library, playlists and tags. Its file stays on disk, so the next look at its folder brings it back as a new song.",
+    )
+    expect(ask(file, file)).toBe(
+      "The songs leave your library, playlists and tags. Files stay on disk, so the next look at their folders brings them back as new songs.",
+    )
+  })
+
+  it("does not say so of a song without a file", () => {
+    expect(ask({ file_path: null, source: "addon:x" })).toBe(
+      "The song leaves your library, playlists and tags. Files on disk are not touched. This cannot be undone.",
+    )
+  })
+})
+
+describe("an album from the menu", () => {
+  it("is asked for by its name and its artist", async () => {
+    const asked: string[] = []
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url)
+      return { ok: true, json: async () => ({ data: { songs: [] } }) }
+    })
+    const target = albumTarget({ name: "Symphony No. 5", artist: "Various Artists" })
+    if (target.kind === "album") await target.music.load()
+    expect(asked[0]).toContain("/albums/Symphony%20No.%205?artist=Various%20Artists")
+  })
+
+  it("is known to a song by its album artist, else its artist", () => {
+    const song = { album: "Comp", artist: "A1", album_artist: "Various", source: "local", file_path: "/a" } as Song
+    expect(songsTarget([song])).toMatchObject({ albumBy: "Various" })
+    expect(songsTarget([{ ...song, album_artist: "" }])).toMatchObject({ albumBy: "A1" })
   })
 })

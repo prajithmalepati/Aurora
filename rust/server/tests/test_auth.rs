@@ -118,6 +118,49 @@ async fn auth_health_exempt_no_token() {
     assert_eq!(s, 200, "GET /api/health must be 200 with no token (exempt)");
 }
 
+// ── What the health check says, and to whom ───────────────────────────
+
+async fn health(app: &axum::Router, req: Request<Body>) -> serde_json::Value {
+    let (s, body) = send(app, req).await;
+    assert_eq!(s, 200);
+    serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn health_without_the_token_says_only_that_the_server_is_up() {
+    let app = build_app_with_token();
+    for request in [
+        get("/api/health"),
+        get_with_header("/api/health", "X-Aurora-Token", "wrong"),
+        get("/api/health?token=wrong"),
+        get_with_origin("/api/health", "https://example.com"),
+    ] {
+        assert_eq!(health(&app, request).await, serde_json::json!({"status": "ok"}));
+    }
+}
+
+#[tokio::test]
+async fn health_with_the_token_says_the_rest() {
+    let app = build_app_with_token();
+    let query = format!("/api/health?token={TEST_TOKEN}");
+    for request in [get_with_header("/api/health", "X-Aurora-Token", TEST_TOKEN), get(&query)] {
+        let full = health(&app, request).await;
+        assert_eq!(full["song_count"], 1);
+        assert_eq!(full["database"], "connected");
+        assert!(full["db_path"].is_string() && full["data_dir"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn health_without_a_configured_token_is_readable_by_local_origins_only() {
+    let app = build_app_no_token();
+    for (origin, readable) in [("http://localhost:5173", true), ("https://example.com", false)] {
+        let response = app.clone().oneshot(get_with_origin("/api/health", origin)).await.unwrap();
+        assert_eq!(response.headers().contains_key("access-control-allow-origin"), readable, "{origin}");
+    }
+    assert_eq!(health(&app, get("/api/health")).await["song_count"], 1);
+}
+
 #[tokio::test]
 async fn auth_options_exempt() {
     let app = build_app_with_token();

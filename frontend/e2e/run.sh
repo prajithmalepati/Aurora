@@ -32,13 +32,21 @@ tone len_300s.flac 300 44100 -sample_fmt s16
 
 # lyrics are asked for at a stand-in the scenarios start themselves, never at the real LRCLIB
 export AURORA_LRCLIB_URL=http://127.0.0.1:8012
+export AURORA_E2E_SERVER=$server
 export AURORA_E2E_API=http://127.0.0.1:8011 AURORA_E2E_APP=http://localhost:5181 AURORA_E2E_AUDIO=$work/audio
+# whoever already answers on these ports would be tested, and written to, in their place
+for url in "$AURORA_E2E_APP" "$AURORA_E2E_API"; do
+  ! curl -s -o /dev/null "$url" || { echo "$url is already taken" >&2; exit 1; }
+done
 AURORA_DATA_DIR=$work/data AURORA_DB_PATH=$work/data/aurora.db AURORA_PLAYLIST_IMAGES_DIR=$work/data/img \
   AURORA_PORT=8011 "$server" > "$work/server.log" 2>&1 & pids+=($!)
 node node_modules/vite/bin/vite.js --port 5181 --strictPort > "$work/vite.log" 2>&1 & pids+=($!)
 for _ in $(seq 60); do
   curl -sf -o /dev/null "$AURORA_E2E_APP" && curl -sf -o /dev/null "$AURORA_E2E_API/api/songs?limit=1" && break
   sleep 1
+done
+for pid in "${pids[@]}"; do
+  kill -0 "$pid" 2>/dev/null || { echo "the server or the window stopped" >&2; tail -n 40 "$work/server.log" "$work/vite.log"; exit 1; }
 done
 
 node e2e/playback.mjs "$@" || { code=$?; tail -n 40 "$work/server.log" "$work/vite.log"; exit $code; }

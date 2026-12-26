@@ -9,7 +9,7 @@ let startupCheckDone = false
  * on Linux deb installs (no APPIMAGE env), falls back to a
  * GitHub API version comparison.
  *
- * @param manual  true when triggered from the Settings button (shows errors)
+ * @param manual  true when triggered from the Settings button, whose row says what came of it: no toast then
  */
 export async function checkForUpdates(manual: boolean): Promise<void> {
   const store = useUpdateStore.getState()
@@ -17,21 +17,30 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
     const { check } = await import("@tauri-apps/plugin-updater")
     const update = await check()
     if (update) {
+      // offered in two places, the start's toast and Settings: only one of them may start it
       const install = async () => {
+        const { status } = useUpdateStore.getState()
+        if (status === "downloading" || status === "installed") return
         store.setDownloading()
         toast("Downloading update…")
-        await update.downloadAndInstall()
+        try {
+          await update.downloadAndInstall()
+        } catch (e) {
+          console.error("[Aurora] update:", e)
+          store.setAvailable(update.version, install)
+          toast.error("The update did not get through. Try again from Settings.")
+          return
+        }
         store.setInstalled()
         toast("Update installed — restart Aurora to apply")
       }
       store.setAvailable(update.version, install)
-      showUpdateToast(update.version, install)
+      if (!manual) showUpdateToast(update.version, install)
       return
     }
     // check() returned null — no update (or already latest)
-    if (manual) {
-      toast("You're on the latest version")
-    }
+    const { getVersion } = await import("@tauri-apps/api/app")
+    store.setNewest(await getVersion())
   } catch {
     // Updater not available (Linux deb, no APPIMAGE) — try GitHub fallback
     await githubFallbackCheck(manual)
@@ -82,10 +91,7 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
     const resp = await fetch(
       "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest",
     )
-    if (!resp.ok) {
-      if (manual) toast("Could not check for updates")
-      return
-    }
+    if (!resp.ok) return store.setLookFailed()
 
     const data = await resp.json()
     const latest: string = data.tag_name ?? ""
@@ -93,17 +99,28 @@ async function githubFallbackCheck(manual: boolean): Promise<void> {
     const latestClean = latest.replace(/^v/, "")
     const currentClean = current.replace(/^v/, "")
 
-    if (latestClean && isNewerVersion(latestClean, currentClean)) {
+    if (!latestClean) return store.setLookFailed()
+    if (isNewerVersion(latestClean, currentClean)) {
       const htmlUrl: string = data.html_url ?? ""
       const install = async () => { await openUrl(htmlUrl) }
       store.setAvailable(latestClean, install)
-      showUpdateToast(latestClean, install)
-    } else if (manual) {
-      toast("You're on the latest version")
+      if (!manual) showUpdateToast(latestClean, install)
+    } else {
+      store.setNewest(current)
     }
   } catch {
-    if (manual) toast("Could not check for updates")
+    store.setLookFailed()
   }
+}
+
+/** When a look was, as the update row says it: "today at 7:02 AM". */
+export function lookedWhen(at: number, now = new Date()): string {
+  const then = new Date(at)
+  const time = then.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(now) - midnight(then)) / 86_400_000)
+  const day = days === 0 ? "today" : days === 1 ? "yesterday" : `on ${then.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+  return `${day} at ${time}`
 }
 
 function showUpdateToast(version: string, onInstall: () => void) {

@@ -4,7 +4,9 @@ import { folderTops, folderTrail } from "@/lib/folderTops"
 import { useSorted, type Order } from "@/lib/useSorted"
 import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
+import { shuffled } from "@/lib/shuffled"
 import { makeFolderPlaylists } from "./makePlaylists"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -37,8 +39,10 @@ export function FoldersView() {
   const [songsError, setSongsError] = useState<string | null>(null)
   const [recursive, setRecursive] = useState(true)
   const [songsAttempt, setSongsAttempt] = useState(0)
-  /** the folder whose songs have been asked for and have come, or not */
+  /** what has been asked for and has come, or not: the folder, with or without what is below it */
   const [answered, setAnswered] = useState<string | null>(null)
+  const asked = currentPath === null ? null : `${recursive}:${currentPath}`
+  const pending = songsLoading || answered !== asked
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -78,20 +82,28 @@ export function FoldersView() {
     }
     setSongsLoading(true)
     setSongsError(null)
+    let stale = false
     const params = new URLSearchParams({ path: currentPath, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api
       .get<FolderSongsResponse>(`/folders/songs?${params.toString()}`)
       .then((res) => {
+        if (stale) return
         setSongs(res.data)
         setSongsLoading(false)
-        setAnswered(currentPath)
+        setAnswered(`${recursive}:${currentPath}`)
       })
       .catch((err) => {
+        if (stale) return
+        // the songs of the folder before are not this one's
+        setSongs([])
         setSongsError(err.message)
         setSongsLoading(false)
-        setAnswered(currentPath)
+        setAnswered(`${recursive}:${currentPath}`)
       })
+    return () => {
+      stale = true
+    }
   }, [currentPath, recursive, songsAttempt])
 
   const visit = useMenu((s) => s.visit)
@@ -125,27 +137,31 @@ export function FoldersView() {
     const params = new URLSearchParams({ path, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
-      if (shown.current.currentPath === path) setSongs(res.data)
+      if (shown.current.currentPath === path && shown.current.recursive === recursive) setSongs(res.data)
     }, () => {})
   }, [revision])
 
-  const handlePlaySong = useCallback(
-    (song: Song) => {
-      playSong(song, songs)
-    },
-    [playSong, songs]
+  const play = useCallback(
+    (song: Song, list: Song[]) =>
+      playSong(song, list, null, undefined, currentPath ? { kind: "folder", path: currentPath } : undefined),
+    [playSong, currentPath],
   )
 
+  const handlePlaySong = useCallback((song: Song) => play(song, songs), [play, songs])
+
   const handlePlayAll = useCallback(() => {
-    if (songs.length === 0) return
-    playSong(songs[0], songs)
-  }, [songs, playSong])
+    if (pending || songs.length === 0) return
+    play(songs[0], songs)
+  }, [pending, songs, play])
 
   const handleShuffleAll = useCallback(() => {
-    if (songs.length === 0) return
-    const shuffled = [...songs].sort(() => Math.random() - 0.5)
-    playSong(shuffled[0], shuffled)
-  }, [songs, playSong])
+    if (pending || songs.length === 0) return
+    const mixed = shuffled(songs)
+    play(mixed[0], mixed)
+  }, [pending, songs, play])
+
+  // "Show in list" may ask for a song that is in a folder below
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal && setRecursive(true))), [])
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
@@ -175,7 +191,7 @@ export function FoldersView() {
             setCurrentPath(node.path)
           }}
           title={node.path.replace(/^\/(?=[a-z]:)/i, "")}
-          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
+          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-[10px] text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
               ? "text-[var(--text)] bg-white/[0.05]"
               : ""
@@ -183,7 +199,7 @@ export function FoldersView() {
           style={{ paddingLeft: `${4 + depth * 10}px` }}
         >
           <span
-            className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
+            className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
             style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />
@@ -242,13 +258,14 @@ export function FoldersView() {
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
+        count={currentPath && !pending ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
-        pending={treeLoading || songsLoading || answered !== currentPath}
+        pending={treeLoading || pending}
+        // the buttons stay while another folder's songs are on their way, and wait for them
         onPlay={songs.length ? handlePlayAll : undefined}
         onShuffle={songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"
-        menu={currentPath ? () => folderTarget(currentPath) : undefined}
+        menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />
 
     <div className="flex flex-col md:flex-row md:items-start">
