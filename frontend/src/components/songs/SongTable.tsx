@@ -347,8 +347,7 @@ export function SongTable({
   // Compute colspan from visible columns + drag + checkbox
   const tableColspan = visibleColumns.length + (isDraggable ? 1 : 0) + (selectMode ? 1 : 0)
   const beforeTitle = tableColspan - visibleColumns.length + visibleColumns.findIndex((col) => col.id === "title")
-  const artistColumn = visibleColumns.findIndex((col) => col.id === "artist")
-  const artistCell = artistColumn < 0 ? -1 : tableColspan - visibleColumns.length + artistColumn
+  const artistShown = visibleColumns.some((col) => col.id === "artist")
 
   // what the title has above its smallest; a line is pulled no further than there is room
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
@@ -699,7 +698,7 @@ export function SongTable({
                         <Skeleton className="h-10 w-10 flex-none rounded-md" />
                         <div className="space-y-2">
                           <Skeleton className="h-3.5 w-48 max-w-full" />
-                          {artistColumn < 0 && <Skeleton className="h-3 w-32 max-w-full" />}
+                          {!artistShown && <Skeleton className="h-3 w-32 max-w-full" />}
                         </div>
                       </div>
                     ) : (
@@ -812,7 +811,7 @@ export function SongTable({
                 const what = rows ? rows[virtualRow.index] : virtualRow.index
                 if (typeof what === "object") {
                   return waitingActions && (
-                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} artistAt={artistCell} actions={waitingActions} isDraggable={isDraggable} />
+                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} />
                   )
                 }
                 const song = songs[what]

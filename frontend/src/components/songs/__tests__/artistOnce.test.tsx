@@ -92,26 +92,11 @@ describe("a row says the artist once", () => {
     expect(row.map((c) => c.text)).toContain("SongSinger")
   })
 
-  it("in a waiting row too: the artist moves into the column, and the row stays as wide", async () => {
-    let [, row] = await rows(withWaiting)
-    expect(row.map((c) => c.text).join("|")).toContain("GoneOther singer · Old")
-    const wide = row.reduce((sum, c) => sum + c.spans, 0)
-    await takeDown()
-
+  it("under the title of a waiting row, which is one piece from there on and needs the room for its question", async () => {
     store().toggleVisible("playlist", "artist")
-    ;[, row] = await rows(withWaiting)
-    expect(row.map((c) => c.text)).toContain("Other singer")
-    expect(times(row, "Other singer")).toBe(1)
-    expect(row.reduce((sum, c) => sum + c.spans, 0)).toBe(wide + 1)
-  })
-
-  it("in a waiting row also where Artist stands before Title", async () => {
-    store().toggleVisible("playlist", "artist")
-    store().setOrder("playlist", ["index", "artist", "title", "duration", "type", "album", "year", "genre", "plays", "last_played", "tags"])
     const [song, row] = await rows(withWaiting)
-    const at = song.findIndex((c) => c.text === "Singer")
-    const start = (n: number) => row.slice(0, n).reduce((sum, c) => sum + c.spans, 0)
-    expect(row.findIndex((c, i) => c.text === "Other singer" && start(i) === at)).toBeGreaterThan(-1)
+    expect(row.at(-1)!.text).toContain("GoneOther singer · Old")
+    expect(times(row, "Other singer")).toBe(1)
     expect(row.reduce((sum, c) => sum + c.spans, 0)).toBe(song.length)
   })
 })
