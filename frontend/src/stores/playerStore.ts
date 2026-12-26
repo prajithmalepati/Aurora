@@ -4,6 +4,7 @@ import type { Song } from "@/types"
 import { api } from "@/lib/api"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
+import { store, stored } from "@/lib/storage"
 import { toast } from "@/lib/toast"
 import { useSettingsStore } from "@/stores/settingsStore"
 
@@ -63,11 +64,7 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     queueFrom: s.queueFrom ?? undefined,
     cuts: cutsOf(s.queue.concat(s.originalQueue)),
   }
-  try {
-    localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
-  } catch {
-    // localStorage full or unavailable — silently ignore
-  }
+  store(QUEUE_SAVE_KEY, JSON.stringify(shape))
 }
 
 /** A song is playable if it has a local file or is streamed from an add-on or a server. */
@@ -248,8 +245,8 @@ interface PlayerState {
 }
 
 function loadStoredVolume(): number {
-  const stored = parseFloat(localStorage.getItem("aurora-volume") ?? "")
-  return !isNaN(stored) && stored >= 0 && stored <= 1 ? stored : 0.7
+  const saved = parseFloat(stored("aurora-volume") ?? "")
+  return !isNaN(saved) && saved >= 0 && saved <= 1 ? saved : 0.7
 }
 
 const _initVol = loadStoredVolume()
@@ -473,23 +470,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setVolume: (v) => {
     const clamped = Math.max(0, Math.min(1, v))
-    localStorage.setItem("aurora-volume", String(clamped))
     if (clamped > 0) {
       set({ volume: clamped, preMuteVolume: clamped })
     } else {
       set({ volume: clamped })
     }
+    store("aurora-volume", String(clamped))
   },
 
   toggleMute: () => {
     const { volume, preMuteVolume } = get()
     if (volume > 0) {
-      localStorage.setItem("aurora-volume", "0")
       set({ volume: 0, preMuteVolume: volume })
+      store("aurora-volume", "0")
     } else {
       const restored = preMuteVolume > 0 ? preMuteVolume : 0.7
-      localStorage.setItem("aurora-volume", String(restored))
       set({ volume: restored })
+      store("aurora-volume", String(restored))
     }
   },
   setSeek: (s) => set({ seek: s }),
@@ -725,15 +722,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   restoreQueueFromServer: () => {
     const bring = async () => {
-      const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+      const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
-      let data: Partial<QueuePersistShape>
+      let data: Partial<QueuePersistShape> | null
       try {
         data = JSON.parse(raw)
       } catch {
         return
       }
-      if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
+      if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
       const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
         .filter((id): id is number => typeof id === "number")
       if (ids.length === 0) return
@@ -743,7 +740,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
           // Something started (or the saved data changed) while the request was in flight.
           if (get().currentSong !== null) return
-          if (localStorage.getItem(QUEUE_SAVE_KEY) !== raw) return
+          if (stored(QUEUE_SAVE_KEY) !== raw) return
           for (const song of res.data) songs.push(song)
         }
         get().restoreQueue(songs, data as QueuePersistShape)
@@ -760,7 +757,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (saved) {
       data = saved
     } else {
-      const raw = localStorage.getItem(QUEUE_SAVE_KEY)
+      const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
       try {
         data = JSON.parse(raw)
@@ -769,7 +766,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
     // Guard against malformed shape (valid JSON, wrong keys)
-    if (!Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) {
+    if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) {
       return
     }
     // Build ID → Song lookup
@@ -789,7 +786,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // Find current song — may have been deleted
     const currentSong = songMap.get(data.currentSongId) ?? queue[0]
-    const at = { queue, originalQueue, queueIndex: restoredIndex(data, queue, songMap, currentSong.id), isShuffled: data.shuffle }
+    const at = { queue, originalQueue, queueIndex: restoredIndex(data, queue, songMap, currentSong.id), isShuffled: data.shuffle === true }
     // 2.1 could save a song that plays outside its queue
     const placed = queue.some((s) => s.id === currentSong.id) ? at : placeOfHeard(at, currentSong)
 
@@ -816,9 +813,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       broughtBack: currentSong?.id ?? null,
       duration: currentSong?.duration ?? 0,
       repeatMode,
-      isShuffled: data.shuffle,
+      // without its old order a queue would be empty once shuffle is switched off
+      isShuffled: data.shuffle === true && originalQueue.length > 0,
       originalQueue: placed.originalQueue,
-      queuePlaylistId: data.queuePlaylistId,
+      queuePlaylistId: typeof data.queuePlaylistId === "number" ? data.queuePlaylistId : null,
       queueFrom: readPlace(data.queueFrom),
       queueByHand: Array.isArray(data.queueByHand) ? data.queueByHand.filter((id) => typeof id === "number") : [],
     })
