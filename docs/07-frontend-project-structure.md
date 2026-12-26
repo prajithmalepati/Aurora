@@ -1,3 +1,4 @@
+> From the first version, kept for its history. How Aurora is built today: [development.md](development.md).
 # Aurora — Frontend Project Structure & Setup
 ## Document 7 of 12
 

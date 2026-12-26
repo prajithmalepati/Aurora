@@ -1,5 +1,5 @@
 // Browser harness for playback checks. It starts nothing itself: it expects a
-// sidecar on AURORA_E2E_API and the dev frontend on AURORA_E2E_APP (see README).
+// sidecar on AURORA_E2E_API and the dev frontend on AURORA_E2E_APP (see docs/development.md).
 import { chromium } from "playwright"
 
 export const API = process.env.AURORA_E2E_API ?? "http://127.0.0.1:8011"
