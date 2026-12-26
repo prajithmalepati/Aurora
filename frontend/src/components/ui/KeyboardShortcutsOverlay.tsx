@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -9,13 +10,14 @@ import { shortcutFor } from "@/hooks/shortcutFor"
 import { DEFAULT_KEYS, MOD, capOf, keyName, shortcutCategories, type Changeable } from "@/lib/shortcuts"
 import { useSettingsStore } from "@/stores/settingsStore"
 
-function Kbd({ children }: { children: React.ReactNode }) {
+/** `outlined`: a key that can be changed */
+function Kbd({ children, outlined = false }: { children: React.ReactNode; outlined?: boolean }) {
   return (
     <kbd
       className="inline-flex items-center justify-center rounded-md px-2 py-0.5 text-[13px] font-mono font-medium leading-relaxed"
       style={{
         background: "var(--fill-soft)",
-        boxShadow: "inset 0 -1px 0 var(--hair), 0 1px 0 var(--hair)",
+        boxShadow: outlined ? "inset 0 0 0 1px var(--text-3)" : "inset 0 -1px 0 var(--hair), 0 1px 0 var(--hair)",
         color: "var(--text-2)",
         minWidth: "1.6em",
       }}
@@ -143,7 +145,7 @@ function Shortcuts() {
                       onClick={(e) => wait(entry.id!, e.currentTarget)}
                     >
                       <span id={`key-of-${entry.id}`} className="flex">
-                        <Kbd>{waiting === entry.id ? "Press a key" : entry.keys}</Kbd>
+                        <Kbd outlined>{waiting === entry.id ? "Press a key" : entry.keys}</Kbd>
                       </span>
                     </button>
                   ) : (
@@ -216,6 +218,7 @@ export function KeyboardShortcutsOverlay({
       >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <DialogDescription>Click an outlined key to change it.</DialogDescription>
         </DialogHeader>
 
         <Shortcuts />
@@ -227,7 +230,7 @@ export function KeyboardShortcutsOverlay({
             color: "var(--text-3)",
           }}
         >
-          Press <Kbd>?</Kbd> any time to open this overlay
+          Press <Kbd>?</Kbd> any time to open this list
         </div>
       </DialogContent>
     </Dialog>

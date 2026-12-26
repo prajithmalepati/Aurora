@@ -6,7 +6,7 @@ import { KeyboardShortcutsOverlay } from "../KeyboardShortcutsOverlay"
 
 vi.mock("@/components/ui/dialog", () => {
   const through = ({ children }: { children: ReactNode }) => <div>{children}</div>
-  return { Dialog: through, DialogContent: through, DialogHeader: through, DialogTitle: through }
+  return { Dialog: through, DialogContent: through, DialogHeader: through, DialogTitle: through, DialogDescription: through }
 })
 
 const heard = new Map<string, (e: unknown) => void>()
