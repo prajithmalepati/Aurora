@@ -2929,10 +2929,12 @@ async function startWindow({ page }) {
   await late.close()
 }
 
-/** A song copied into a watched folder is in the list without a click; its album deleted, it is gone again. */
+/** Songs copied into a watched folder are in the list without a click; an album deleted there goes, the song beside it
+ *  stays. (Without any music left the folder could be another drive's: then nothing goes.) */
 async function watchedFolder({ page }) {
   const music = mkdtempSync(join(tmpdir(), "aurora-watched-"))
   const row = page.locator("tr[data-at]").filter({ hasText: "wandering-tone" })
+  const beside = page.locator("tr[data-at]").filter({ hasText: "wandering-beside" })
   // the window asks every ten seconds, and at once when it is seen again
   const comes = async (state) => {
     for (let i = 0; i < 24; i++) {
@@ -2943,18 +2945,21 @@ async function watchedFolder({ page }) {
   }
   const { data } = await apiCall("POST", "/watch", { path: music })
   try {
-    writeFileSync(join(music, "beside.txt"), "x")
     await page.locator(".night-sidebar").getByRole("button", { name: "All Songs", exact: true }).click()
-    await page.getByPlaceholder(/^Search titles/).fill("wandering-tone")
+    await page.getByPlaceholder(/^Search titles/).fill("wandering")
     await sleep(600)
     mkdirSync(join(music, "Album"))
     // a file without tags is called by its name
     writeFileSync(join(music, "Album", "wandering-tone.wav"), wav(7))
+    writeFileSync(join(music, "wandering-beside.wav"), wav(8))
     check("watched folder: a new song shows up by itself", await comes("visible"))
     rmSync(join(music, "Album"), { recursive: true })
     check("watched folder: the songs of a deleted album go", await comes("hidden"))
+    check("watched folder: the song beside it stays", (await beside.count()) === 1)
   } finally {
     await apiCall("DELETE", `/watch/${data.id}`)
+    const left = await apiCall("GET", "/songs?search=wandering&limit=10")
+    for (const song of left.data) await apiCall("DELETE", `/songs/${song.id}`)
     rmSync(music, { recursive: true, force: true })
   }
 }
