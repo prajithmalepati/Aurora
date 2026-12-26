@@ -1556,6 +1556,21 @@ async function wordsInTime({ page, lib }) {
     await words.getByRole("button", { name: "Music", exact: true }).first().waitFor()
     check("words on the song page: the same note signs", (await words.getByRole("button", { name: "Music", exact: true }).count()) === 2)
     await pressBar(page, "Close")
+
+    // a song without any
+    await lookup(false)
+    await playQueue(page, [lib.get("tone.mp3")])
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await panel.getByRole("button", { name: "Find lyrics online" }).waitFor()
+    await sleep(400)
+    const middles = await panel.locator(".lyrics-none").evaluate((el) =>
+      [...el.querySelectorAll("svg, p, button")].map((e) => {
+        const box = e.getBoundingClientRect()
+        return Math.round(box.x + box.width / 2)
+      }))
+    check("no words in the panel: all of it is centered", middles.length === 5 && Math.max(...middles) - Math.min(...middles) <= 1, middles.join())
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
   } finally {
     for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)

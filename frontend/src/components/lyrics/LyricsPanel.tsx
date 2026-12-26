@@ -64,7 +64,7 @@ export function SyncedLyrics({ lines: sung, english, seekTo }: SyncedLyricsProps
 
 function EmptyState({ children }: { children?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center py-20 gap-3 px-5">
+    <div className="lyrics-none flex flex-col items-center justify-center py-20 gap-3 px-5">
       <MicVocal className="h-8 w-8 text-[var(--text-3)]" />
       <p className="text-[15px] text-[var(--text-3)]">
         No lyrics found for this song
