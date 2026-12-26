@@ -2350,7 +2350,7 @@ pub fn update_song_stream_url(
 /// List all watched folders ordered by created_at DESC.
 pub fn list_watched_folders(conn: &Connection) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, folder_path, is_active, last_scan_at, created_at FROM watched_folders ORDER BY created_at DESC",
+        "SELECT id, folder_path, is_active, last_scan_at, created_at, folder_playlists FROM watched_folders ORDER BY created_at DESC",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(serde_json::json!({
@@ -2359,6 +2359,7 @@ pub fn list_watched_folders(conn: &Connection) -> Result<Vec<serde_json::Value>>
             "is_active": row.get::<_, i64>(2)? != 0,
             "last_scan_at": row.get::<_, Option<String>>(3)?,
             "created_at": row.get::<_, String>(4)?,
+            "folder_playlists": row.get::<_, i64>(5)? != 0,
         }))
     })?;
     let mut data = Vec::new();

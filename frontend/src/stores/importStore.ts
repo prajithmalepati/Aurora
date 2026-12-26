@@ -16,7 +16,7 @@ const SETTLE_MS = 1500
 /** A long file takes longer. */
 const SETTLE_LONG_MS = 6000
 /** How often the window asks whether a watched folder brought something. */
-const ASK_MS = 10_000
+const ASK_MS = 5_000
 
 interface ImportState {
   running: boolean
@@ -81,6 +81,7 @@ export function followWatchedFolders(): void {
   void askForChanges()
   setInterval(() => void askForChanges(), ASK_MS)
   document.addEventListener("visibilitychange", () => void askForChanges())
+  window.addEventListener("focus", () => void askForChanges())
 }
 
 /** The `data:` events of a server-sent stream. */

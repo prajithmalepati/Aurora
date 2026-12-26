@@ -179,8 +179,10 @@ describe("songs that come into a watched folder by themselves", () => {
       addEventListener: (_: string, f: () => void) => void (seen = f),
     }
     vi.stubGlobal("document", page)
+    let focused = () => {}
+    vi.stubGlobal("window", { addEventListener: (name: string, f: () => void) => void (name === "focus" && (focused = f)) })
     h.get.mockImplementation(async () => ({ data: { changes } }))
-    const wait = () => vi.advanceTimersByTimeAsync(10_000)
+    const wait = () => vi.advanceTimersByTimeAsync(5_000)
 
     followWatchedFolders()
     await wait()
@@ -214,11 +216,17 @@ describe("songs that come into a watched folder by themselves", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(h.songs).toHaveBeenCalledTimes(3)
 
+    // a window that was seen all along asks when somebody turns to it
+    changes = 9
+    focused()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.songs).toHaveBeenCalledTimes(4)
+
     // a server that does not answer is asked again
     h.get.mockRejectedValueOnce(new Error("gone"))
-    changes = 9
+    changes = 10
     await wait()
     await wait()
-    expect(h.songs).toHaveBeenCalledTimes(4)
+    expect(h.songs).toHaveBeenCalledTimes(5)
   })
 })
