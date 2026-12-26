@@ -2,6 +2,10 @@
 //! songs, remembered by `playlists.folder_path`. Songs new to the library go to
 //! the end of their folder's playlist; nothing is ever put back, and a folder
 //! whose playlist was deleted gets no new one unless asked.
+//!
+//! The library has one row for equal recordings, so a song may be in a folder's
+//! playlist by a copy, while its own file is elsewhere. `playlist_songs.copy_path`
+//! names that copy, and the song leaves the playlist with it.
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -23,12 +27,19 @@ pub fn count_song_folders(folder_path: &str) -> Result<usize> {
     Ok(folders.len())
 }
 
+/// A file in a folder and the song it stands for.
+struct Found {
+    id: i64,
+    path: String,
+    /// The scan added the song to the library.
+    new: bool,
+}
+
 /// What one scan finds, folder by folder.
 pub(crate) struct ScanFolders {
     /// Folders the library already had songs in before the scan.
     known: HashSet<String>,
-    /// Each folder's songs, and whether the scan added them to the library.
-    found: BTreeMap<String, Vec<(i64, bool)>>,
+    found: BTreeMap<String, Vec<Found>>,
 }
 
 impl ScanFolders {
@@ -43,13 +54,13 @@ impl ScanFolders {
     }
 
     pub(crate) fn add(&mut self, file_path: &str, song_id: i64, new: bool) {
-        self.found.entry(folder_of(file_path)).or_default().push((song_id, new));
+        self.found.entry(folder_of(file_path)).or_default().push(Found { id: song_id, path: file_path.to_string(), new });
     }
 
     /// The song `old` now goes by `new`.
     pub(crate) fn rename(&mut self, old: i64, new: i64) {
         let songs = self.found.values_mut().flatten();
-        songs.filter(|s| s.0 == old).for_each(|s| s.0 = new);
+        songs.filter(|s| s.id == old).for_each(|s| s.id = new);
     }
 
     /// Append new songs to the playlists of their folders, and make the missing
@@ -65,15 +76,15 @@ impl ScanFolders {
         let mut made = 0;
         let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         for (folder, songs) in &self.found {
-            let any_new = songs.iter().any(|&(_, new)| new);
+            let any_new = songs.iter().any(|s| s.new);
             match playlist_of(conn, folder)? {
                 Some(playlist) => {
-                    let new = songs.iter().filter(|s| s.1).map(|s| s.0).collect();
+                    let new = songs.iter().filter(|s| s.new).map(|s| s.id).collect();
                     append(conn, playlist, new, &now)?;
+                    note_copies(conn, playlist, folder, songs, &now)?;
                 }
                 None if asked || (any_new && !self.known.contains(folder) && watched(folder)) => {
-                    let all = songs.iter().map(|s| s.0).collect();
-                    create(conn, folder, all, &now)?;
+                    create(conn, folder, songs, &now)?;
                     made += 1;
                 }
                 None => {}
@@ -82,6 +93,149 @@ impl ScanFolders {
         tx.commit()?;
         Ok(made)
     }
+
+    /// Take the songs out of their folder's playlist whose copy there was
+    /// deleted. Nothing brings them back, so whatever is not certain stays.
+    /// `prefix` is that of the scanned folder, and the scan must have read all of
+    /// it. Returns how many went.
+    pub(crate) fn drop_deleted_copies(&self, conn: &Connection, prefix: &str) -> rusqlite::Result<usize> {
+        let entries: Vec<Entry> = conn
+            .prepare(
+                "SELECT p.id, p.song_id, p.copy_path, unixepoch(p.added_at), l.folder_path, s.file_path
+                 FROM playlist_songs p JOIN playlists l ON l.id = p.playlist_id JOIN songs s ON s.id = p.song_id
+                 WHERE l.folder_path IS NOT NULL AND substr(p.copy_path, 1, length(?1)) = ?1",
+            )?
+            .query_map([prefix], |r| {
+                Ok(Entry {
+                    id: r.get(0)?,
+                    song: r.get(1)?,
+                    copy: r.get(2)?,
+                    added: r.get(3)?,
+                    folder: r.get(4)?,
+                    own: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let below = super::missing::Below::new(conn, prefix)?;
+        let mut gone = Vec::new();
+        for entry in entries {
+            if below.is_gone(Path::new(&entry.copy), entry.added) && !self.may_still_be_there(conn, &entry)? {
+                gone.push(entry);
+            }
+        }
+        if gone.is_empty() {
+            return Ok(0);
+        }
+
+        let mut dropped = 0;
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        for entry in gone {
+            let place: Option<(i64, i64)> = tx
+                .prepare_cached("DELETE FROM playlist_songs WHERE id = ?1 AND copy_path = ?2 RETURNING playlist_id, position")?
+                .query_row(rusqlite::params![entry.id, entry.copy], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            if let Some((playlist, position)) = place {
+                crate::db::waiting::close_gap(&tx, playlist, position)?;
+                dropped += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(dropped)
+    }
+
+    /// Whether the folder may hold the song under another name, or be somewhere
+    /// else now, although the file `entry.copy` is gone.
+    fn may_still_be_there(&self, conn: &Connection, entry: &Entry) -> rusqlite::Result<bool> {
+        let folder = Path::new(&entry.folder);
+        let in_folder = |path: &str| Path::new(path).parent() == Some(folder);
+        if !in_folder(&entry.copy) || entry.own.as_deref().is_some_and(in_folder) {
+            return Ok(true);
+        }
+        let here = self.found.get(&entry.folder).map(Vec::as_slice).unwrap_or_default();
+        for found in here {
+            // a renamed copy may count as one of another row of the recording
+            if found.id == entry.song || same_words(conn, found.id, entry.song)? {
+                return Ok(true);
+            }
+        }
+        match std::fs::read_dir(folder) {
+            // a file the scan could not read, or that came after it, may be the copy
+            Ok(mut files) => Ok(files.any(|file| {
+                let Ok(file) = file else { return true };
+                let path = file.path();
+                super::db::is_supported(&path) && !here.iter().any(|f| Path::new(&f.path) == path)
+            })),
+            // renamed or moved as a whole: its other songs stay in the playlist too
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut files = self.found.values().flatten();
+                Ok(files.any(|f| f.id == entry.song && Some(&f.path) != entry.own.as_ref()))
+            }
+            Err(_) => Ok(true),
+        }
+    }
+}
+
+/// A song in a folder's playlist by a copy.
+struct Entry {
+    id: i64,
+    song: i64,
+    copy: String,
+    added: Option<i64>,
+    folder: String,
+    /// The song's own file.
+    own: Option<String>,
+}
+
+fn same_words(conn: &Connection, a: i64, b: i64) -> rusqlite::Result<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM songs a JOIN songs b ON b.id = ?2
+         WHERE a.id = ?1 AND a.title = b.title AND a.artist = b.artist AND a.album IS b.album)",
+    )?
+    .query_row([a, b], |r| r.get(0))
+}
+
+/// Keep `copy_path` true for the songs of a folder's playlist that have a file in
+/// `songs`, the files found in that folder. An entry without one gets it only if
+/// a scan made the entry: just now, or together with the playlist. Any other may
+/// have been added by hand.
+fn note_copies(conn: &Connection, playlist: i64, folder: &str, songs: &[Found], now: &str) -> rusqlite::Result<()> {
+    let mut entry = conn.prepare_cached(
+        "SELECT p.id, p.copy_path, s.file_path, p.added_at IN (?3, l.created_at)
+         FROM playlist_songs p JOIN songs s ON s.id = p.song_id JOIN playlists l ON l.id = p.playlist_id
+         WHERE p.playlist_id = ?1 AND p.song_id = ?2",
+    )?;
+    let mut note = conn.prepare_cached("UPDATE playlist_songs SET copy_path = ?1 WHERE id = ?2")?;
+    for song in songs {
+        let row = entry
+            .query_row(rusqlite::params![playlist, song.id, now], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            })
+            .optional()?;
+        let Some((id, copy, own, by_scan)) = row else { continue };
+        // the row may write the way to its file differently
+        let own_here = own.is_some_and(|own| {
+            folder_of(&own) == folder || folder_of(&super::stored_path(Path::new(&own))) == folder
+        });
+        if own_here {
+            if copy.is_some() {
+                note.execute(rusqlite::params![None::<String>, id])?;
+            }
+            continue;
+        }
+        let outdated = match &copy {
+            Some(copy) => matches!(Path::new(copy).try_exists(), Ok(false)),
+            None => by_scan,
+        };
+        if outdated {
+            note.execute(rusqlite::params![song.path, id])?;
+        }
+    }
+    Ok(())
 }
 
 /// Make a playlist for every folder at or below `path` (in the form the folder
@@ -92,19 +246,20 @@ impl ScanFolders {
 pub fn make_folder_playlists(conn: &Connection, path: &str) -> Result<usize> {
     let root = super::stored_path(Path::new(&on_disk(path)));
     let prefix = super::missing::folder_prefix(&root);
-    let mut folders: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut folders: BTreeMap<String, Vec<Found>> = BTreeMap::new();
     for file in super::db::walk_audio_files(&root)? {
         if let Some(id) = super::db::song_of_file(conn, &file, &prefix)? {
-            folders.entry(folder_of(&super::stored_path(&file))).or_default().push(id);
+            let path = super::stored_path(&file);
+            folders.entry(folder_of(&path)).or_default().push(Found { id, path, new: false });
         }
     }
 
     let now = chrono_now();
     let mut made = 0;
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    for (folder, ids) in folders {
+    for (folder, songs) in folders {
         if playlist_of(conn, &folder)?.is_none() {
-            create(conn, &folder, ids, &now)?;
+            create(conn, &folder, &songs, &now)?;
             made += 1;
         }
     }
@@ -164,12 +319,14 @@ fn free_name(conn: &Connection, folder: &str) -> rusqlite::Result<String> {
     Ok(candidate)
 }
 
-fn create(conn: &Connection, folder: &str, ids: Vec<i64>, now: &str) -> rusqlite::Result<()> {
+fn create(conn: &Connection, folder: &str, songs: &[Found], now: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO playlists (name, folder_path, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
         rusqlite::params![free_name(conn, folder)?, folder, now],
     )?;
-    append(conn, conn.last_insert_rowid(), ids, now)
+    let playlist = conn.last_insert_rowid();
+    append(conn, playlist, songs.iter().map(|s| s.id).collect(), now)?;
+    note_copies(conn, playlist, folder, songs, now)
 }
 
 /// Add the songs after the last one, by track number, then file name.
