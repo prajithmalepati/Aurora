@@ -3944,6 +3944,45 @@ async function dragToPlaylist({ page }) {
   }
 }
 
+/** Keys the listener chooses, in a real dialog with real focus. */
+async function ownKeys({ page, lib }) {
+  const list = page.getByRole("dialog")
+  const cap = (action) => list.getByRole("button", { name: `Change the key for ${action}`, exact: true })
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"))
+  await playQueue(page, [lib.get("len_300s.flac"), lib.get("len_20s.flac")])
+  await sleep(800)
+  await page.keyboard.press("?")
+  await cap("Next song").click()
+  await page.keyboard.press("Space")
+  await sleep(300)
+  check("own-keys: Space keeps its place, and nothing pauses", (await list.innerText()).includes("Space always plays and pauses.") && (await readState(page)).isPlaying)
+  check("own-keys: the keyboard is still on the key", (await focused()) === "Change the key for Next song" && !(await list.innerText()).includes("Press a key"), await focused())
+
+  await cap("Next song").click()
+  await page.mouse.click(5, 300)
+  await sleep(400)
+  check("own-keys: a click beside the list only ends the waiting", (await list.count()) === 1 && !(await list.innerText()).includes("Press a key"))
+  await cap("Next song").click()
+  await page.keyboard.press("Escape")
+  await sleep(400)
+  check("own-keys: so does Escape", (await list.count()) === 1 && (await cap("Next song").innerText()) === "N")
+
+  await cap("Next song").click()
+  await page.keyboard.press("p")
+  await list.getByRole("button", { name: "Use it here" }).click()
+  check("own-keys: a key in use is traded", (await cap("Next song").innerText()) === "P" && (await cap("Previous song").innerText()) === "N" && (await focused()) === "Change the key for Next song")
+  await page.keyboard.press("Escape")
+  await list.waitFor({ state: "detached" })
+  await page.keyboard.press("p")
+  await sleep(600)
+  check("own-keys: and does the other thing from then on", (await readState(page)).queueIndex === 1, `song ${(await readState(page)).queueIndex}`)
+
+  await page.keyboard.press("?")
+  await list.getByRole("button", { name: "Reset keys" }).click()
+  check("own-keys: Reset brings the usual ones back", (await cap("Next song").innerText()) === "N" && (await list.getByRole("button", { name: "Reset keys" }).count()) === 0)
+  await page.keyboard.press("Escape")
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4004,6 +4043,7 @@ const SCENARIOS = {
   "waiting-rows": waitingRows,
   "dropdowns": dropdowns,
   "column-list": columnList,
+  "own-keys": ownKeys,
   "slow-pages": slowPages,
   "drag-to-playlist": dragToPlaylist,
   "watched-folder": watchedFolder,
