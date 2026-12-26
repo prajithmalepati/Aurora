@@ -37,9 +37,11 @@ export interface Look {
   brightness: number
   /** the room dims when nobody has moved for a while */
   dim: boolean
+  /** the song page's sky and ground stay behind the lists, with curtains of light over still water */
+  around: boolean
 }
 
-export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true }
+export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true, around: false }
 
 export interface SceneCover {
   /** stable: the same album keeps the same id */
@@ -345,6 +347,8 @@ interface View {
   k: number
   /** 1 above a list, 0 in the song page and wherever nothing stands */
   w: number
+  /** the same for the ground and the sky: with the sky all around they stay as in the song page */
+  far: { k: number; to: [number, number] }
 }
 
 export interface SceneOptions {
@@ -1364,7 +1368,10 @@ export class Scene {
     const open = smooth(0, 1, this.now.v)
     const w = smooth(0, 1, this.land.v) * (1 - open)
     const at = this.standsAt
-    return { size, from, k: lerp(lerp(1, fit, open), at.size / size, w), to: [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)], w: place.whole ? 0 : w }
+    const k = lerp(lerp(1, fit, open), at.size / size, w)
+    const to: [number, number] = [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)]
+    const far = this.look.around ? { k: lerp(1, fit, open), to: [from[0], lerp(from[1], this.clear, open)] as [number, number] } : { k, to }
+    return { size, from, k, to, w: place.whole ? 0 : w, far }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1594,11 +1601,11 @@ export class Scene {
       this.earth = landOf(this.sky)
     }
     this.pal = this.pal.map((c, i) => mix3(c, this.sky[i], ease))
-    const far = (c: RGB, i: number) => {
+    const apart = (c: RGB, i: number) => {
       const to = this.sky[i]
       return Math.abs(c[0] - to[0]) + Math.abs(c[1] - to[1]) + Math.abs(c[2] - to[2]) > 0.01
     }
-    if (this.pal.some(far)) moving = true
+    if (this.pal.some(apart)) moving = true
     if (this.ring >= 0) {
       this.ring += dt
       if (this.ring > pulse.life) this.ring = -1
@@ -1647,19 +1654,21 @@ export class Scene {
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
     const open = smooth(0.08, 0.72, np)
     // how much of the window is a page: below its covers lies the land its list stands on
-    const page = view.w
+    const { around } = this.look
+    const page = around ? 0 : view.w
+    const { far } = view
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
-    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page * landLeft }
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w * landLeft }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
-    const hor = H - ((level - view.from[1]) * view.k + view.to[1])
+    const hor = H - ((level - view.from[1]) * far.k + far.to[1])
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
           (0.075 + 0.045 * this.loud) *
           lum *
           this.look.brightness *
-          smooth(0.3, 0.9, np) *
+          (around ? 1 : smooth(0.3, 0.9, np)) *
           (1 - 0.5 * page) +
         0.006,
     )
@@ -1708,16 +1717,20 @@ export class Scene {
         uO: O,
         uNP: np,
         uStars: 0.8,
+        uSheer: around ? 1 : 0,
         // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
         uHaze: smooth(0.02, 0.3, np),
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
         uOpen: open,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
-        uView: [view.k, view.to[0] - W / 2 - (view.from[0] - W / 2) * view.k, H / 2 - view.to[1] - (H / 2 - view.from[1]) * view.k],
+        uView: [far.k, far.to[0] - W / 2 - (view.from[0] - W / 2) * far.k, H / 2 - far.to[1] - (H / 2 - view.from[1]) * far.k],
         uEnd: H * 3,
       },
-      shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, shore.a],
+      shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, around ? 0 : shore.a],
+      around,
+      skyLight: 0.62 * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v,
+      list: [at.foot, shore.y, around ? view.w * (1 - gone) : 0, this.place.left ?? 0],
       land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
       // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
       sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
@@ -1729,7 +1742,7 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: [lerp(0, hor, open), lerp(1, lerp(0.62, 0.62 * Math.sqrt(view.k), page), open)],
+      rim: around ? [hor, 0.62] : [lerp(0, hor, open), lerp(1, lerp(0.62, 0.62 * Math.sqrt(view.k), page), open)],
       sprites,
       glass: this.glass(np),
       hor,

@@ -32,6 +32,14 @@ export function useLook(): Setting[] {
       below: <SkyChoice />,
     },
     {
+      id: "sky", group: "look", section: "The sky", name: "Aurora",
+      line: s.skyAround ? "Curtains of light behind everything, mirrored in still water." : "It stands above your lists. All around, it goes on behind them.",
+      words: "aurora sky horizon background behind lists whole window curtains water look theme",
+      idle: false,
+      control: <Choice<"above" | "around"> name="sky" label="Aurora" value={s.skyAround ? "around" : "above"} onChange={(v) => s.setSkyAround(v === "around")} options={[["above", "Above lists"], ["around", "All around"]]} />,
+      ...differs(s.skyAround, false, s.setSkyAround),
+    },
+    {
       id: "brightness", group: "look", section: "The sky", name: "Brightness of the sky", line: "Lists and titles stay readable at every step.", words: "aurora bright dark dim light intensity glow",
       idle: dark,
       control: <Slider label="Brightness of the sky" value={s.auroraBrightness} min={BRIGHTNESS.min} max={BRIGHTNESS.max} step={5} text={`${s.auroraBrightness}%`} onChange={s.setAuroraBrightness} />,
