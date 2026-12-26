@@ -1263,9 +1263,11 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
     Ok(())
 }
 
-/// Reorder songs in a playlist.
+/// Reorder songs in a playlist: `song_ids` names each of them once.
 /// Returns Ok(()), Err("playlist_not_found"), or Err("id_mismatch").
 pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<(), PlaylistError> {
+    // from before the first read, so that no other writer changes the list in between
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     // Check playlist
     let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -1288,16 +1290,16 @@ pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i
 
     let current_set: std::collections::HashSet<i64> = current.iter().copied().collect();
     let new_set: std::collections::HashSet<i64> = song_ids.iter().copied().collect();
-    if current_set != new_set {
+    if song_ids.len() != current.len() || current_set != new_set {
         return Err(PlaylistError::IdMismatch);
     }
 
+    let mut place =
+        conn.prepare("UPDATE playlist_songs SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3")?;
     for (pos, sid) in song_ids.iter().enumerate() {
-        conn.execute(
-            "UPDATE playlist_songs SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3",
-            rusqlite::params![pos as i64, playlist_id, sid],
-        )?;
+        place.execute(rusqlite::params![pos as i64, playlist_id, sid])?;
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -3039,5 +3041,51 @@ mod tests {
             assert_eq!((total, data.len()), (1, 1), "recursive: {recursive}");
         }
         assert_eq!(list_watched_folders(&conn).unwrap()[0]["song_count"], 1);
+    }
+
+    /// Playlist 1 with songs 1 to 3 of a minute each, in that order.
+    fn playlist_of_three() -> rusqlite::Connection {
+        let conn = test_db();
+        create_playlist(&conn, "P", None, None).unwrap();
+        for id in 1..=3 {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+            conn.execute("UPDATE songs SET duration = 60 WHERE id = ?1", [id]).unwrap();
+            add_song_to_playlist(&conn, 1, id).unwrap();
+        }
+        conn
+    }
+
+    fn places(conn: &rusqlite::Connection) -> Vec<(i64, i64)> {
+        conn.prepare("SELECT song_id, position FROM playlist_songs WHERE playlist_id = 1 ORDER BY position, song_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_order_that_does_not_name_every_song_once_changes_nothing() {
+        let conn = playlist_of_three();
+        for ids in [&[1, 1, 2, 3][..], &[3, 2], &[3, 2, 1, 4], &[1, 1, 2], &[]] {
+            let refused = reorder_playlist_songs(&conn, 1, ids);
+            assert!(matches!(refused, Err(PlaylistError::IdMismatch)), "{ids:?}: {refused:?}");
+            assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)], "{ids:?}");
+        }
+        reorder_playlist_songs(&conn, 1, &[3, 1, 2]).unwrap();
+        assert_eq!(places(&conn), [(3, 0), (1, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn an_order_that_fails_halfway_leaves_the_old_one() {
+        let conn = playlist_of_three();
+        conn.execute_batch(
+            "CREATE TRIGGER no_room BEFORE UPDATE ON playlist_songs WHEN NEW.song_id = 1
+             BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+        assert!(matches!(reorder_playlist_songs(&conn, 1, &[3, 1, 2]), Err(PlaylistError::Db(_))));
+        assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)]);
+        assert!(conn.is_autocommit());
     }
 }
