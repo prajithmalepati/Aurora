@@ -208,6 +208,26 @@ async fn answers_hold_no_paths() {
 }
 
 #[tokio::test]
+async fn a_song_comes_with_its_year_genre_and_plays() {
+    let app = app();
+    app.state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "UPDATE songs SET year = 1999, genre = 'Jazz' WHERE id = 1; UPDATE songs SET genre = '' WHERE id = 2;
+             INSERT INTO aurora_ext (song_id, play_count) VALUES (1, 7);",
+        )
+        .unwrap();
+    let (_, _stream) = app.window().await;
+    let found = app.tool("search_songs", json!({"query": "first"})).await;
+    let songs = &found["data"]["songs"];
+    assert_eq!((&songs[0]["year"], &songs[0]["genre"], &songs[0]["plays"]), (&json!(1999), &json!("Jazz"), &json!(7)));
+    assert_eq!(songs[1]["plays"], 0);
+    assert!(songs[1].get("year").is_none() && songs[1].get("genre").is_none(), "{found}");
+}
+
+#[tokio::test]
 async fn a_command_waits_for_the_newest_window() {
     let app = app();
     let (first, mut old) = app.window().await;

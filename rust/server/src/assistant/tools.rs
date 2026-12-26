@@ -64,8 +64,14 @@ fn text(value: &Value) -> Value {
 
 fn song(of: &Value) -> Value {
     let tags: Vec<Value> = of["tags"].as_array().into_iter().flatten().take(30).map(text).collect();
-    json!({"id": of["id"], "title": text(&of["title"]), "artist": text(&of["artist"]),
-        "album": text(&of["album"]), "seconds": of["duration"], "tags": tags})
+    let mut song = json!({"id": of["id"], "title": text(&of["title"]), "artist": text(&of["artist"]),
+        "album": text(&of["album"]), "seconds": of["duration"], "tags": tags});
+    for (name, value) in [("year", of["year"].clone()), ("genre", text(&of["genre"])), ("plays", of["play_count"].clone())] {
+        if !value.is_null() && value != "" {
+            song[name] = value;
+        }
+    }
+    song
 }
 
 fn page(all: &[Value], offset: usize) -> Vec<Value> {
