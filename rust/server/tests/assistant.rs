@@ -21,6 +21,7 @@ const NOT_OPEN: &str = "Aurora is not open";
 
 struct App {
     router: Router,
+    state: Arc<AppState>,
     door: Arc<Door>,
     dir: tempfile::TempDir,
 }
@@ -44,7 +45,7 @@ fn app() -> App {
     });
     let door = Arc::new(Door::new(Some(&db), 4321).waiting(Duration::from_millis(400)));
     let router = aurora_server::build_router_with(state.clone(), door.clone());
-    App { router, door, dir }
+    App { router, state, door, dir }
 }
 
 impl App {
@@ -267,4 +268,50 @@ async fn a_playlist_and_tags_are_made_and_the_window_is_told() {
     assert!(unknown["error"].is_string());
     let lists = app.tool("list_playlists", json!({})).await;
     assert_eq!(lists["data"]["total"], 1);
+}
+
+#[tokio::test]
+async fn a_door_without_a_window_answers_nothing() {
+    let app = app();
+    let (_, stream) = app.window().await;
+    assert_eq!(app.tool("search_songs", json!({"query": "alpha"})).await["data"]["total"], 1);
+    drop(stream);
+    for (tool, args) in [
+        ("search_songs", json!({"query": "alpha"})),
+        ("list_playlists", json!({})),
+        ("list_tags", json!({})),
+        ("lyrics", json!({"song_id": 1})),
+        ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+    ] {
+        assert_eq!(app.tool(tool, args).await, json!({"error": NOT_OPEN}), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn a_door_that_closes_during_a_call_leaves_it_without_an_answer() {
+    for again in [false, true] {
+        for (tool, args) in [
+            ("search_songs", json!({"query": "alpha"})),
+            ("lyrics", json!({"song_id": 1})),
+            ("make_playlist", json!({"name": "Night", "song_ids": [1]})),
+            ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
+        ] {
+            let app = app();
+            let (_, _stream) = app.window().await;
+            // the library is busy, so the call has to wait
+            let busy = app.state.conn.lock().await;
+            let mut call = std::pin::pin!(app.tool(tool, args));
+            assert!(tokio::time::timeout(Duration::from_millis(100), &mut call).await.is_err());
+            app.door.close();
+            // switched on again at once: that is another door
+            let _new = if again { Some(app.window().await) } else { None };
+            drop(busy);
+            assert_eq!(call.await, json!({"error": NOT_OPEN}), "{tool}");
+            let conn = app.state.conn.lock().await;
+            let made: i64 = conn
+                .query_row("SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM song_tags)", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(made, 0, "{tool}");
+        }
+    }
 }

@@ -230,7 +230,7 @@ function App() {
               ))}
             </div>
           )}
-          <OnlineResults searchQuery={searchQuery} />
+          <OnlineResults searchQuery={searchQuery} source={sourceFilter} />
           <SongTable
             songs={songs}
             // typing on from nothing found: what it says stays until the answer is there
