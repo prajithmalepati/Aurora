@@ -204,7 +204,8 @@ async fn answers_hold_no_paths() {
     assert_eq!(now["data"]["volume"], 50);
     let tagged = app.tool("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
     let untagged = app.tool("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})).await;
-    for answer in [found, filtered, now, tagged, untagged] {
+    let smart = app.tool("make_smart_playlist", json!({"name": "Ben", "filter": "artist:ben"})).await;
+    for answer in [found, filtered, now, tagged, untagged, smart] {
         assert!(!answer.to_string().contains("secret"), "{answer}");
     }
 }
@@ -268,6 +269,7 @@ async fn no_window_and_a_slow_window_are_said_plainly() {
         ("control", json!({"action": "pause"})),
         ("now_playing", json!({})),
         ("make_playlist", json!({"name": "x", "song_ids": [1]})),
+        ("make_smart_playlist", json!({"name": "x", "filter": "calm"})),
     ] {
         assert_eq!(app.tool(tool, args).await["error"], NOT_OPEN, "{tool}");
     }
@@ -327,6 +329,28 @@ async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
 }
 
 #[tokio::test]
+async fn a_smart_playlist_is_made_from_a_filter() {
+    let app = app();
+    let (_, mut window) = app.window().await;
+    let make = |name: &str, filter: &str| app.tool("make_smart_playlist", json!({"name": name, "filter": filter}));
+    let made = make(" Ben ", "artist:ben").await;
+    let id = made["data"]["smart_playlist_id"].as_i64().unwrap();
+    assert_eq!(window.next().await, json!({"do": "made", "smart": id, "name": "Ben"}));
+    let songs = app.ours("GET", &format!("/api/smart-playlists/{id}/songs"), json!({})).await.1;
+    let songs: Value = serde_json::from_str(&songs).unwrap();
+    assert_eq!((songs["data"].as_array().unwrap().len(), &songs["data"][0]["id"]), (1, &json!(2)));
+
+    assert_eq!(make("Ben", "artist:ann").await["error"], "A playlist with that name is already there");
+    let wrong = make("Other", "(calm").await;
+    assert_eq!(wrong["error"], app.tool("search_songs", json!({"query": "(calm", "language": "filter"})).await["error"]);
+    assert!(wrong["error"].as_str().unwrap().contains("parenthesis"), "{wrong}");
+    assert!(make(" ", "calm").await["error"].is_string());
+    assert!(make("Other", " ").await["error"].is_string());
+    let lists = app.tool("list_playlists", json!({})).await;
+    assert_eq!(lists["data"]["total"], 1);
+}
+
+#[tokio::test]
 async fn untagging_is_all_or_nothing() {
     let app = app();
     let (_, _stream) = app.window().await;
@@ -372,6 +396,7 @@ async fn a_door_that_closes_during_a_call_leaves_it_without_an_answer() {
             ("search_songs", json!({"query": "alpha"})),
             ("lyrics", json!({"song_id": 1})),
             ("make_playlist", json!({"name": "Night", "song_ids": [1]})),
+            ("make_smart_playlist", json!({"name": "x", "filter": "calm"})),
             ("tag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
             ("untag_songs", json!({"song_ids": [1], "tags": ["calm"]})),
         ] {

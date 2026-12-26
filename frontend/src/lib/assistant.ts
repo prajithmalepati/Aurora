@@ -12,6 +12,7 @@ import { playMix } from "@/mix/play"
 import { libraryChanged } from "@/mix/stale"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
+import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import type { ApiResponse, PlaylistDetail, Song } from "@/types"
 
 export type Command = { id?: number } & (
@@ -25,7 +26,7 @@ export type Command = { id?: number } & (
       repeat?: "none" | "all" | "one"
       shuffle?: boolean
     }
-  | { do: "made"; playlist: number; name: string }
+  | { do: "made"; playlist?: number; smart?: number; name: string }
   | { do: "changed"; added?: number; playlist?: string }
   | { do: "tagged"; on: boolean; tags: TagChange[] }
 )
@@ -101,10 +102,14 @@ function control(command: Extract<Command, { do: "control" }>): void {
   if (command.seek_seconds !== undefined) requestSeek(command.seek_seconds)
 }
 
-function sayMade(id: number, name: string): void {
-  toast.success(`Your assistant made the playlist "${name}"`, {
+function sayMade({ playlist, smart, name }: Extract<Command, { do: "made" }>): void {
+  const remove = async () => {
+    if (smart !== undefined) await useSmartPlaylistStore.getState().deleteSmartPlaylist(smart)
+    else if (playlist !== undefined) await usePlaylistStore.getState().deletePlaylist(playlist)
+  }
+  toast.success(`Your assistant made the ${smart === undefined ? "playlist" : "smart playlist"} "${name}"`, {
     duration: 10000,
-    action: { label: "Undo", onClick: () => void usePlaylistStore.getState().deletePlaylist(id).catch(() => {}) },
+    action: { label: "Undo", onClick: () => void remove().catch(() => {}) },
   })
 }
 
@@ -191,8 +196,9 @@ export async function obey(command: Command, still: Still = () => true): Promise
     case "control":
       return control(command)
     case "made":
-      sayMade(command.playlist, command.name)
+      sayMade(command)
       libraryChanged()
+      if (command.smart !== undefined) await useSmartPlaylistStore.getState().fetchSmartPlaylists()
       return refresh()
     case "changed":
       sayChanged(command)

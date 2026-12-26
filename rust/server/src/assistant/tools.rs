@@ -35,6 +35,7 @@ pub(super) async fn run(state: &AppState, door: &Visit<'_>, tool: &str, args: Va
         "control" => control(door, read(args)?).await,
         "list_playlists" => playlists(&*door.library(state).await?, read(args)?),
         "make_playlist" => make_playlist(state, door, read(args)?).await,
+        "make_smart_playlist" => make_smart_playlist(state, door, read(args)?).await,
         "add_to_playlist" => add_to_playlist(state, door, read(args)?).await,
         "list_tags" => tags(&*door.library(state).await?, read(args)?),
         "tag_songs" => tag_songs(state, door, read(args)?).await,
@@ -311,21 +312,47 @@ fn add(conn: &Connection, playlist: i64, ids: &[i64]) -> Result<usize, String> {
     Ok(added)
 }
 
-async fn make_playlist(state: &AppState, door: &Visit<'_>, args: MakePlaylist) -> Answer {
-    let name = args.name.trim();
+fn playlist_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
     if name.is_empty() || name.chars().count() > LONGEST_NAME {
         return Err(format!("A playlist's name has 1 to {LONGEST_NAME} characters"));
     }
+    Ok(name)
+}
+
+fn not_made(e: PlaylistError) -> String {
+    match e {
+        PlaylistError::DuplicateName => "A playlist with that name is already there".into(),
+        PlaylistError::InvalidQuery(wrong) => wrong,
+        e => broken(e),
+    }
+}
+
+async fn make_playlist(state: &AppState, door: &Visit<'_>, args: MakePlaylist) -> Answer {
+    let name = playlist_name(&args.name)?;
     let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
-    let id = queries::create_playlist(&conn, name, None, None).map_err(|e| match e {
-        PlaylistError::DuplicateName => "A playlist with that name is already there".into(),
-        e => broken(e),
-    })?;
+    let id = queries::create_playlist(&conn, name, None, None).map_err(not_made)?;
     let added = add(&conn, id, &args.song_ids)?;
     drop(conn);
     door.tell(json!({"do": "made", "playlist": id, "name": name}));
     Ok(json!({"playlist_id": id, "added": added}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakeSmartPlaylist {
+    name: String,
+    filter: String,
+}
+
+async fn make_smart_playlist(state: &AppState, door: &Visit<'_>, args: MakeSmartPlaylist) -> Answer {
+    let name = playlist_name(&args.name)?;
+    let conn = door.library(state).await?;
+    let id = queries::create_smart_playlist(&conn, name, None, None, &args.filter).map_err(not_made)?;
+    drop(conn);
+    door.tell(json!({"do": "made", "smart": id, "name": name}));
+    Ok(json!({"smart_playlist_id": id}))
 }
 
 #[derive(Deserialize)]

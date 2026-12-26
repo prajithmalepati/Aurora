@@ -5,6 +5,7 @@ import { registerSeek } from "@/lib/seekBridge"
 import { toast } from "@/lib/toast"
 import { usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
+import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import type { Song } from "@/types"
 
 // the stores read their settings as they are imported; there is no browser here
@@ -100,6 +101,22 @@ describe("an assistant's commands", () => {
     usePlaylistStore.setState({ deletePlaylist: remove, fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
     await run({ do: "made", playlist: 9, name: "Night" })
     expect(said).toHaveBeenCalledWith('Your assistant made the playlist "Night"', expect.anything())
+    const options = said.mock.calls[0][1] as unknown as { action: { label: string; onClick: () => void } }
+    expect(options.action.label).toBe("Undo")
+    options.action.onClick()
+    expect(remove).toHaveBeenCalledWith(9)
+  })
+})
+
+describe("a smart playlist an assistant makes", () => {
+  it("is said and shown, with Undo", async () => {
+    const said = vi.spyOn(toast, "success").mockReturnValue(1)
+    const [remove, fetch] = [vi.fn().mockResolvedValue(undefined), vi.fn().mockResolvedValue(undefined)]
+    usePlaylistStore.setState({ fetchPlaylists: vi.fn().mockResolvedValue(undefined) })
+    useSmartPlaylistStore.setState({ deleteSmartPlaylist: remove, fetchSmartPlaylists: fetch })
+    await run({ do: "made", smart: 9, name: "Calm nights" })
+    expect(said).toHaveBeenCalledWith('Your assistant made the smart playlist "Calm nights"', expect.anything())
+    expect(fetch).toHaveBeenCalled()
     const options = said.mock.calls[0][1] as unknown as { action: { label: string; onClick: () => void } }
     expect(options.action.label).toBe("Undo")
     options.action.onClick()

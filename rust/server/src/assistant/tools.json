@@ -13,6 +13,8 @@
    "inputSchema": {"type": "object", "additionalProperties": false, "properties": {"offset": {"type": "integer", "minimum": 0}}}},
   {"name": "make_playlist", "description": "Make a new playlist from songs, in the order given. The user is told and can undo it.",
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["name", "song_ids"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "song_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 500}}}},
+  {"name": "make_smart_playlist", "description": "Make a smart playlist: it always holds the songs its filter finds, also those added later. filter is the same as in search_songs with language \"filter\"; try it there first. The user is told and can undo it.",
+   "inputSchema": {"type": "object", "additionalProperties": false, "required": ["name", "filter"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "filter": {"type": "string", "minLength": 1}}}},
   {"name": "add_to_playlist", "description": "Add songs to a playlist. Songs already in it are left as they are.",
    "inputSchema": {"type": "object", "additionalProperties": false, "required": ["playlist_id", "song_ids"], "properties": {"playlist_id": {"type": "integer"}, "song_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 500}}}},
   {"name": "list_tags", "description": "The tags and how many songs each has, 50 at a time with the total.",
