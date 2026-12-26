@@ -252,8 +252,14 @@ pub async fn delete_playlist(
     Path(playlist_id): Path<i64>,
 ) -> Response {
     let conn = state.conn.lock().await;
+    let cover = aurora_core::db::queries::get_playlist_image_info(&conn, playlist_id).ok().flatten().flatten();
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
-        Ok(true) => envelope::ok(Value::Null, "Playlist deleted successfully").into_response(),
+        Ok(true) => {
+            if let Some(file) = cover.as_deref().and_then(|url| url.rsplit('/').next()).filter(|f| !f.is_empty()) {
+                let _ = std::fs::remove_file(playlist_images_dir().join(file));
+            }
+            envelope::ok(Value::Null, "Playlist deleted successfully").into_response()
+        }
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
         Err(PlaylistError::IsSmart) => envelope::conflict(SMART_VIA_MANUAL_API).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
@@ -392,9 +398,9 @@ fn playlist_images_dir() -> PathBuf {
 /// 2. body > 10 MB → 413
 /// 3. structure validation via image crate decode → 400
 /// 4. extension from MIME map (png/gif/webp explicit, else jpg)
-/// 5. stale-file cleanup: delete `{id}.*` before writing
-/// 6. re-encode through decoder (polyglot defense)
-/// 7. dominant colors: extract + persist
+/// 5. re-encode through decoder (polyglot defense)
+/// 6. dominant colors: extract + persist
+/// 7. the old cover goes only when the new one is stored
 pub async fn upload_playlist_image(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
@@ -458,46 +464,64 @@ pub async fn upload_playlist_image(
         _ => "jpg",
     };
 
-    // T4.5 — stale-file cleanup: delete {id}.* before writing
-    let images_dir = playlist_images_dir();
-    std::fs::create_dir_all(&images_dir).ok();
-    if let Ok(entries) = std::fs::read_dir(&images_dir) {
-        for entry in entries.flatten() {
-            let fname = entry.file_name();
-            let fname_str = fname.to_string_lossy();
-            if fname_str.starts_with(&format!("{}.", playlist_id)) {
-                let _ = std::fs::remove_file(entry.path());
-            }
+    // T4.5 — re-encode through decoder (polyglot defense)
+    let Some(picture) = reencode_image(&img, ext) else {
+        return refused(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save image");
+    };
+
+    // T4.6 — dominant colors
+    let colors = aurora_core::scanner::analysis::extract_dominant_colors(&data);
+
+    let filename = format!("{playlist_id}.{ext}");
+    let image_url = format!("/api/playlist-images/{filename}");
+
+    // T4.7 — the file and its row
+    let conn = state.conn.lock().await;
+    match store_cover(&conn, playlist_id, &filename, &picture, &image_url, colors) {
+        Ok(true) => envelope::ok(serde_json::json!({"image_url": image_url}), "ok").into_response(),
+        Ok(false) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => {
+            eprintln!("playlist cover failed: {e}");
+            refused(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save image")
         }
     }
+}
 
-    // T4.6 — re-encode through decoder (polyglot defense)
-    let filename = format!("{}.{}", playlist_id, ext);
-    let filepath = images_dir.join(&filename);
-    let re_encoded = reencode_image(&img, ext);
-    if std::fs::write(&filepath, &re_encoded).is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Failed to save image"}))).into_response();
+/// The new cover is written beside the old one and takes its place only once the
+/// row is written too. False if there is no such playlist any more.
+fn store_cover(
+    conn: &rusqlite::Connection,
+    playlist_id: i64,
+    filename: &str,
+    picture: &[u8],
+    image_url: &str,
+    (color, color_2): (Option<String>, Option<String>),
+) -> anyhow::Result<bool> {
+    let dir = playlist_images_dir();
+    std::fs::create_dir_all(&dir)?;
+    let part = dir.join(format!("{playlist_id}.part"));
+    std::fs::write(&part, picture)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if !aurora_core::db::queries::update_playlist_image(
+        conn, playlist_id, Some(image_url), color.as_deref(), color_2.as_deref(),
+    )? {
+        return Ok(false);
     }
-
-    // T4.7 — dominant colors
-    let (dominant_color, dominant_color_2) = aurora_core::scanner::analysis::extract_dominant_colors(&data);
-
-    let image_url = format!("/api/playlist-images/{}", filename);
-
-    // Update DB with image_url + colors
-    {
-        let conn = state.conn.lock().await;
-        aurora_core::db::queries::update_playlist_image(
-            &conn, playlist_id, Some(&image_url), dominant_color.as_deref(), dominant_color_2.as_deref(),
-        ).ok();
+    std::fs::rename(&part, dir.join(filename))?;
+    tx.commit()?;
+    for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = file.file_name();
+        if name != *filename && name.to_string_lossy().starts_with(&format!("{playlist_id}.")) {
+            let _ = std::fs::remove_file(file.path());
+        }
     }
-
-    envelope::ok(serde_json::json!({"image_url": image_url}), "ok").into_response()
+    Ok(true)
 }
 
 /// Re-encode a decoded image for the target extension (polyglot defense).
-/// Converts RGBA/P → RGB for JPEG. Returns raw bytes to write.
-fn reencode_image(img: &image::DynamicImage, ext: &str) -> Vec<u8> {
+/// Converts RGBA/P → RGB for JPEG. Returns raw bytes to write, None if the
+/// format cannot hold the picture.
+fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
     use image::codecs::jpeg::JpegEncoder;
     use image::codecs::png::PngEncoder;
     use image::ImageEncoder;
@@ -507,24 +531,19 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Vec<u8> {
         "jpg" => {
             let rgb = img.to_rgb8();
             let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
-            let _ = encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into());
+            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
         }
         "png" => {
             let encoder = PngEncoder::new(&mut buf);
             let rgba = img.to_rgba8();
-            let _ = encoder.write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ColorType::Rgba8.into());
+            encoder.write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ColorType::Rgba8.into())
         }
-        "gif" => {
-            let _ = img.write_to(&mut buf, ImageFormat::Gif);
-        }
-        "webp" => {
-            let _ = img.write_to(&mut buf, ImageFormat::WebP);
-        }
-        _ => {
-            let _ = img.write_to(&mut buf, ImageFormat::Jpeg);
-        }
+        "gif" => img.write_to(&mut buf, ImageFormat::Gif),
+        "webp" => img.write_to(&mut buf, ImageFormat::WebP),
+        _ => img.write_to(&mut buf, ImageFormat::Jpeg),
     }
-    buf.into_inner()
+    .ok()?;
+    Some(buf.into_inner()).filter(|bytes| !bytes.is_empty())
 }
 
 /// DELETE /api/playlists/{id}/image — remove cover image.
