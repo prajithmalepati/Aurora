@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import { Check, ExternalLink } from "lucide-react"
 import { LicenceNotice } from "@/components/about/LicenceNotice"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
@@ -14,6 +15,9 @@ import { differs, type Setting } from "../setting"
 const REPO = "https://github.com/prajithmalepati/Aurora"
 const windows = /Win/.test(navigator.platform)
 const HOME = windows ? "%LOCALAPPDATA%\\Aurora\\Aurora" : "~/.local/share/Aurora"
+
+/** The shell opens no window of its own accord: there the system's browser is asked for. */
+const openLink = (href: string) => void openUrl(href).catch(() => window.open(href, "_blank", "noopener"))
 
 interface Health {
   status: string
@@ -78,7 +82,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   }[status] as [string, React.ReactNode]
 
   const link = (id: string, name: string, line: string, words: string, href: string): Setting => ({
-    id, group: "app", section: "Help", name, line, words, press: () => window.open(href, "_blank", "noopener"),
+    id, group: "app", section: "Help", name, line, words, press: () => openLink(href),
     control: <a href={href} target="_blank" rel="noopener noreferrer" className="btn-quiet btn-icon" aria-label={name}><ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} /></a>,
   })
 

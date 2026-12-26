@@ -2,6 +2,9 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Setting } from "../setting"
 
+const openUrl = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }))
+
 beforeAll(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
   vi.stubGlobal("window", globalThis)
@@ -89,5 +92,22 @@ describe("the groups of Settings", () => {
     const about = app.filter((s) => s.section === "About Aurora")
     expect(about.map((s) => s.id)).toEqual(["about", "new", "data", "details"])
     expect(about.every((s) => s.end && !s.more)).toBe(true)
+  })
+
+  it("open a Help link in the system's browser, and in a tab where there is no shell", async () => {
+    const app = await rows(async () => {
+      const { useApp } = await import("../groups/useApp")
+      return () => useApp().settings
+    })
+    const open = vi.fn()
+    vi.stubGlobal("open", open)
+    const link = "https://github.com/prajithmalepati/Aurora/issues/new"
+    openUrl.mockResolvedValue(undefined)
+    app.find((s) => s.id === "report")!.press!()
+    await vi.waitFor(() => expect(openUrl).toHaveBeenCalledWith(link))
+    expect(open).not.toHaveBeenCalled()
+    openUrl.mockRejectedValue(new Error("no shell"))
+    app.find((s) => s.id === "report")!.press!()
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(link, "_blank", "noopener"))
   })
 })
