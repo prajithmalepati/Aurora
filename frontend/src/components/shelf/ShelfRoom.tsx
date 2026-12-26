@@ -5,16 +5,12 @@ import { createPortal } from "react-dom"
 import { menuProps } from "@/components/menu/menuProps"
 import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
-import { echo } from "@/night/echo"
 import type { SceneFrame } from "@/night/scene"
 import { GROUND, STANDS } from "@/night/shelf"
-import { useStage } from "@/night/stage"
-import { under } from "./under"
+import { overRows } from "./overRows"
 
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
 const REST = 80
-/** ms the page takes to go when the song page opens */
-const GOES = 320
 /** covers that can be pressed */
 const PRESSABLE = 7
 
@@ -47,52 +43,9 @@ export function ShelfRoom(props: RoomProps) {
     const element = room.current!
     const scroller = element.closest<HTMLElement>("[data-scroll-main]")!
     const root = document.documentElement
-    const canvas = over.current!
     let tall = 0
     let pad = 0
-    // Rows pass under the room, the head and the column headings: there the scene lies over them, as a copy. The copy has
-    // one size for all of that and is cut to what is needed: a canvas that changes its size costs frames
-    let covered = 0
-    let whole = 0
-    const roll = () => {
-      let to = 0
-      if (scroller.scrollTop > 0) {
-        const head = scroller.querySelector(".shelf-head")
-        const headings = scroller.querySelector(".song-list .song-head")?.getBoundingClientRect()
-        const line = scroller.querySelector<HTMLElement>(".song-tools")
-        const now = under({
-          pad,
-          tall,
-          head: head?.clientHeight ?? 0,
-          line: line?.offsetHeight ?? 0,
-          headings: headings?.height ?? 0,
-          headTop: head?.getBoundingClientRect().top ?? null,
-          headingsTop: headings?.top ?? null,
-          viewTop: scroller.getBoundingClientRect().top,
-        })
-        to = now.to
-        whole = now.whole
-      }
-      if (to === covered) return
-      root.toggleAttribute("data-under", (covered = to) > 0)
-      if (to) canvas.style.clipPath = `inset(0 0 ${whole - to}px)`
-      stage.redraw()
-    }
-    let gone = 0
-    let [wide, high] = [0, 0]
-    const offLifted = useStage.subscribe((s, was) => {
-      if (s.lifted !== was.lifted) gone = s.lifted ? performance.now() + GOES : 0
-    })
-    const offEcho = echo(canvas, () => {
-      if (!covered || (gone && performance.now() > gone)) return null
-      const view = scroller.getBoundingClientRect()
-      const w = scroller.clientWidth
-      if (w !== wide || whole !== high) {
-        canvas.style.width = `${(wide = w)}px`
-        canvas.style.height = `${(high = whole)}px`
-      }
-      return { x: view.x, y: view.top, w, h: whole }
-    })
+    const rows = overRows(over.current!, scroller, () => ({ pad, tall }))
     const measure = () => {
       tall = element.offsetHeight
       const box = element.getBoundingClientRect()
@@ -105,7 +58,7 @@ export function ShelfRoom(props: RoomProps) {
       const scrollbar = scroller.offsetWidth - scroller.clientWidth
       stage.setShelfPlace({ x: box.x + (box.width + scrollbar) / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
-      roll()
+      rows.roll()
     }
     root.setAttribute("data-shelf", "")
     const observer = new ResizeObserver(measure)
@@ -119,20 +72,17 @@ export function ShelfRoom(props: RoomProps) {
       if (row) rest = setTimeout(() => live.current.onPoint?.(Number(row.getAttribute("data-at"))), REST)
     }
     const leave = () => clearTimeout(rest)
-    scroller.addEventListener("scroll", roll, { passive: true })
     scroller.addEventListener("pointerover", point)
     scroller.addEventListener("focusin", point)
     scroller.addEventListener("pointerleave", leave)
     return () => {
       leave()
-      offEcho()
-      offLifted()
+      rows.off()
       observer.disconnect()
-      scroller.removeEventListener("scroll", roll)
       scroller.removeEventListener("pointerover", point)
       scroller.removeEventListener("focusin", point)
       scroller.removeEventListener("pointerleave", leave)
-      for (const name of ["data-shelf", "data-stage", "data-under"]) root.removeAttribute(name)
+      for (const name of ["data-shelf", "data-stage"]) root.removeAttribute(name)
     }
   }, [])
 

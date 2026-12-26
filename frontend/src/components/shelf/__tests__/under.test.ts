@@ -23,4 +23,10 @@ describe("what of a scrolled page is covered", () => {
   it("counts a line of tools that stays", () => {
     expect(under({ ...page, line: 40, headingsTop: 408 })).toEqual({ to: 442, whole: 442 })
   })
+
+  it("counts what is left of a head without covers, whose upper part is scrolled away", () => {
+    const flat = { ...page, tall: -20, head: 96, headTop: -20, headingsTop: 76 }
+    expect(under(flat)).toEqual({ to: 110, whole: 110 })
+    expect(under({ ...flat, headingsTop: 130 })).toEqual({ to: 76, whole: 110 })
+  })
 })

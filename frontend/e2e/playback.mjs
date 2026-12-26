@@ -2993,6 +2993,46 @@ async function skyAround({ lib }) {
     check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
     const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
     check("sky around: it stays where it is from page to page", moved < most * 0.6, `at most ${moved.toFixed(4)} of ${most.toFixed(4)}`)
+
+    // a scrolled list without covers: under its head and its headings is the sky, and no row
+    for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
+      await apiCall("POST", "/songs", { title: `e2e room ${i}`, artist: "E2e Room" })
+    }
+    await page.evaluate(() => localStorage.setItem("aurora-covers-above", "false"))
+    await page.reload()
+    await go("All Songs")
+    await playQueue(page, [lib.get("len_20s.flac"), lib.get("tone_16_44.flac")])
+    await page.mouse.move(800, 600)
+    await page.mouse.wheel(0, 700)
+    await sleep(1500)
+    const band = async (hidden) => {
+      const style = await page.addStyleTag({ content: `${hidden} { visibility: hidden !important }` })
+      await sleep(100)
+      const shot = (await page.screenshot({ clip: { x: 270, y: 0, width: 1150, height: await headingsEnd() } })).toString("base64")
+      await style.evaluate((e) => e.remove())
+      return shot
+    }
+    const headingsEnd = () => page.evaluate(() => Math.floor(document.querySelector(".song-head").getBoundingClientRect().bottom) - 1)
+    const covered = await band(".shelf-head *, .song-head *, .song-head")
+    const open = await band("[data-scroll-main] *")
+    const { off, top, sky } = await page.evaluate(async (shots) => {
+      const [a, b] = await Promise.all(shots.map(async (png) => {
+        const picture = new Image()
+        picture.src = `data:image/png;base64,${png}`
+        await picture.decode()
+        const draw = new OffscreenCanvas(picture.width, picture.height).getContext("2d")
+        draw.drawImage(picture, 0, 0)
+        const { data } = draw.getImageData(0, 0, picture.width, picture.height), all = []
+        for (let i = 0; i < data.length; i += 4) all.push([data[i], data[i + 1], data[i + 2]])
+        return all
+      }))
+      const lum = (p) => p.map((v) => v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+      const most = (of) => of.reduce((m, v) => Math.max(m, v), 0)
+      return { off: a.filter((p, i) => p.some((v, k) => Math.abs(v - b[i][k]) > 12)).length / a.length, top: most(a.map(lum)), sky: most(b.map((p) => Math.max(...p))) }
+    }, [covered, open])
+    check("sky around: the list is scrolled, and there is light over it", sky > 40 && !(await page.locator(".shelf-room").count()) && (await page.locator("[data-scroll-main]").evaluate((e) => e.scrollTop)) > 300, `lightest ${sky}`)
+    check("sky around: without covers the sky goes on under the head of a scrolled list", off < 0.002, `${(off * 100).toFixed(2)} % of it is something else`)
+    check("sky around: and its words can be read there", contrast(top) >= 4.5, `${contrast(top).toFixed(1)}:1`)
   } finally {
     await browser.close()
   }

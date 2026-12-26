@@ -250,7 +250,7 @@
     flex-wrap: nowrap;
     height: 44px;
   }
-  html:not([data-shelf]) .song-tools:has(~ [data-stuck])::before {
+  html:not([data-over-rows]) .song-tools:has(~ [data-stuck])::before {
     content: "";
     position: absolute;
     inset: 0 -16px;
@@ -407,7 +407,7 @@
   transition: opacity 0.12s;
   pointer-events: none;
 }
-.flat-head[data-over]::before {
+html:not([data-over-rows]) .flat-head[data-over]::before {
   opacity: 1;
 }
 @media (min-width: 768px) {
@@ -428,9 +428,12 @@ html:not([data-shelf]) .folder-tree {
 
 [data-shelf] .song-head {
   top: calc(var(--stage) + var(--head) + var(--line, 0px));
+}
+/* the copy of the scene covers the rows, not a color */
+[data-over-rows] .song-head {
   z-index: 33;
 }
-[data-shelf] .song-head:first-child::before {
+[data-over-rows] .song-head:first-child::before {
   display: none;
 }
 [data-shelf] .night-main {
@@ -520,7 +523,7 @@ html:not([data-shelf]) .folder-tree {
 }
 @media (min-width: 768px) {
   /* no row passes under it: the copy of the scene stays behind */
-  [data-shelf] .folder-tree {
+  [data-over-rows] .folder-tree {
     z-index: 32;
   }
 }
