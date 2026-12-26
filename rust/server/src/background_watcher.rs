@@ -17,6 +17,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
 
 use aurora_core::db::queries;
 use aurora_core::scanner::db::SUPPORTED_EXTENSIONS;
+use aurora_core::scanner::missing::has_songs_below;
 
 /// Handle for communicating with the background watcher task.
 /// Stored in AppState so endpoints can signal reconfiguration.
@@ -109,7 +110,8 @@ async fn watcher_task(
             events = event_rx.recv() => {
                 match events {
                     Some(batch) => {
-                        scan_folders(&db_path, folders_waiting(&batch, &mut event_rx, &watched_paths), &changes).await;
+                        let folders = folders_waiting(&batch, &mut event_rx, &watched_paths, &songs_of(&db_path));
+                        scan_folders(&db_path, folders, &changes).await;
                     }
                     None => break, // Channel closed
                 }
@@ -220,13 +222,20 @@ fn holds_something(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|mut entries| matches!(entries.next(), Some(Ok(_))))
 }
 
+/// Tells whether the library has songs below a folder that is gone.
+fn songs_of(db_path: &Path) -> impl Fn(&Path) -> bool {
+    let conn = std::cell::LazyCell::new(|| aurora_core::db::open_and_migrate(db_path).ok());
+    move |folder| (*conn).as_ref().is_some_and(|c| has_songs_below(c, folder).unwrap_or(false))
+}
+
 /// The watched folders a batch of events calls for scanning, by folder id: those
 /// with a changed audio file or subfolder, or all of them when events were lost.
 /// A file written into a subfolder the moment it appears, or a whole folder
-/// moved in, is only announced as the subfolder.
+/// moved in or out, is only announced as the subfolder.
 fn folders_to_scan(
     batch: &DebouncedEventBatch,
     watched_paths: &HashMap<PathBuf, i64>,
+    had_songs: &dyn Fn(&Path) -> bool,
 ) -> HashMap<i64, String> {
     let all = |(path, &id): (&PathBuf, &i64)| (id, path.to_string_lossy().to_string());
     match batch {
@@ -235,8 +244,12 @@ fn folders_to_scan(
             .iter()
             .filter_map(|e| {
                 let (folder, id) = watched_paths.iter().find(|(path, _)| e.path.starts_with(path))?;
-                let subfolder = e.path != *folder && e.path.is_dir();
-                (is_audio_file(&e.path) || subfolder).then_some((folder, id))
+                let subfolder = || match e.path.try_exists() {
+                    Ok(true) => e.path.is_dir(),
+                    Ok(false) => had_songs(&e.path),
+                    Err(_) => false,
+                };
+                (is_audio_file(&e.path) || (e.path != *folder && subfolder())).then_some((folder, id))
             })
             .map(all)
             .collect(),
@@ -250,10 +263,11 @@ fn folders_waiting(
     first: &DebouncedEventBatch,
     event_rx: &mut mpsc::Receiver<DebouncedEventBatch>,
     watched_paths: &HashMap<PathBuf, i64>,
+    had_songs: &dyn Fn(&Path) -> bool,
 ) -> HashMap<i64, String> {
-    let mut folders = folders_to_scan(first, watched_paths);
+    let mut folders = folders_to_scan(first, watched_paths, had_songs);
     while let Ok(more) = event_rx.try_recv() {
-        folders.extend(folders_to_scan(&more, watched_paths));
+        folders.extend(folders_to_scan(&more, watched_paths, had_songs));
     }
     folders
 }
@@ -316,9 +330,9 @@ mod tests {
     #[test]
     fn lost_events_call_for_every_watched_folder() {
         let watched = HashMap::from([(PathBuf::from("/a"), 1), (PathBuf::from("/b"), 2)]);
-        let all = folders_to_scan(&DebouncedEventBatch::Rescan, &watched);
+        let all = folders_to_scan(&DebouncedEventBatch::Rescan, &watched, &|_| false);
         assert_eq!(all, HashMap::from([(1, "/a".to_string()), (2, "/b".to_string())]));
-        let none = folders_to_scan(&DebouncedEventBatch::Events(Vec::new()), &watched);
+        let none = folders_to_scan(&DebouncedEventBatch::Events(Vec::new()), &watched, &|_| false);
         assert!(none.is_empty());
     }
 
@@ -330,11 +344,14 @@ mod tests {
         let watched = HashMap::from([(root.path().to_path_buf(), 1)]);
         let changed = |path: &Path| {
             let event = DebouncedEvent::new(path.to_path_buf(), DebouncedEventKind::Any);
-            folders_to_scan(&DebouncedEventBatch::Events(vec![event]), &watched).len()
+            folders_to_scan(&DebouncedEventBatch::Events(vec![event]), &watched, &|p| p.ends_with("Vol. 2")).len()
         };
         assert_eq!(changed(&sub), 1);
         assert_eq!(changed(root.path()), 0);
         assert_eq!(changed(&root.path().join("cover.jpg")), 0);
+        // gone: a folder that had songs, and one more temporary file
+        assert_eq!(changed(&root.path().join("Vol. 2")), 1);
+        assert_eq!(changed(&root.path().join("a.part")), 0);
     }
 
     #[test]
@@ -347,7 +364,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(64);
         (1..10).for_each(|n| tx.try_send(batch(n)).unwrap());
 
-        let folders = folders_waiting(&batch(0), &mut rx, &watched);
+        let folders = folders_waiting(&batch(0), &mut rx, &watched, &|_| false);
 
         assert_eq!(folders, HashMap::from([(1, "/a".to_string())]));
         assert!(rx.try_recv().is_err(), "nothing is left to scan again for");
@@ -456,6 +473,24 @@ mod tests {
         put_song(&unplugged.join("album/b.wav"));
         std::fs::rename(unplugged.join("album"), drive.join("album")).unwrap();
         comes_to(&db_path, SONGS, 2).await;
+    }
+
+    #[tokio::test]
+    async fn an_album_moved_away_leaves_the_lists_and_comes_back() {
+        let music = tempfile::tempdir().unwrap();
+        let away = tempfile::tempdir().unwrap();
+        put_song(&music.path().join("Vol. 1/a.wav"));
+        put_song(&music.path().join("Vol. 2/b.wav"));
+        let (_data, db_path) = watching(music.path());
+        let (_handle, _stop) = start_with(db_path.clone(), Looks { first: SOON, drives: NEVER });
+        comes_to(&db_path, SONGS, 2).await;
+
+        std::fs::rename(music.path().join("Vol. 2"), away.path().join("Vol. 2")).unwrap();
+        comes_to(&db_path, SONGS, 1).await;
+
+        std::fs::rename(away.path().join("Vol. 2"), music.path().join("Vol. 2")).unwrap();
+        comes_to(&db_path, SONGS, 2).await;
+        assert_eq!(ask::<i64>(&db_path, "SELECT COUNT(*) FROM songs"), 2);
     }
 
     #[tokio::test]

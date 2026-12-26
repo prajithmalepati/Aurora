@@ -712,7 +712,7 @@ impl Namesake {
             .is_some_and(|p| matches!(Path::new(p).try_exists(), Ok(true)))
     }
 
-    /// The row's file is definitely gone (same rule as missing.rs).
+    /// The row's file is definitely gone, and its folder is still there.
     fn file_confirmed_gone(&self, scan_prefix: &str) -> bool {
         self.path.as_deref().is_some_and(|p| {
             let old = Path::new(p);
@@ -1737,6 +1737,8 @@ mod tests {
         let old_id: i64 = conn.query_row("SELECT id FROM songs", [], |r| r.get(0)).unwrap();
         conn.execute("UPDATE songs SET duration = 200", []).unwrap();
         std::fs::remove_file(&old).unwrap();
+        // an empty folder could be an unmounted drive
+        std::fs::write(d1.join("cover.txt"), b"x").unwrap();
         let new = d2.join("s.wav");
         std::fs::write(&new, create_minimal_wav()).unwrap();
         scan(&conn);
