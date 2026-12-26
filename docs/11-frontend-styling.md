@@ -1,3 +1,4 @@
+> From the first version, kept for its history. How Aurora is built today: [development.md](development.md).
 # Aurora — Frontend Styling & Theme
 ## Document 11 of 12
 

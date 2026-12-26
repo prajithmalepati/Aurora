@@ -1,3 +1,4 @@
+> From the first version, kept for its history. How Aurora is built today: [development.md](development.md).
 # Aurora — Frontend Types & API Client
 ## Document 8 of 12
 
