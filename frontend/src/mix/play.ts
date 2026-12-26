@@ -1,6 +1,7 @@
 /* Playing a long list: a mix, All Songs or the history. It can hold 20 000 songs, so it starts with a few and the rest
    join the queue behind its back. */
 import { api } from "@/lib/api"
+import type { PlayPlace } from "@/lib/playPlace"
 import { toast } from "@/lib/toast"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
@@ -37,14 +38,14 @@ async function firstSongs(ids: number[], from: number): Promise<{ songs: Song[];
 const player = () => usePlayerStore.getState()
 
 /** A new load. Its `stale` says whether something else has been started since. */
-function newLoad() {
+export function newLoad() {
   const mine = ++latest
   let queue = player().queueSeq
   return {
     stale: () => mine !== latest || player().queueSeq !== queue,
     /** play, and take the queue this makes as the load's own */
-    play: (song: Song, songs: Song[], at?: number) => {
-      player().playSong(song, songs, null, at)
+    play: (song: Song, songs: Song[], playlistId?: number | null, from?: PlayPlace, at?: number) => {
+      player().playSong(song, songs, playlistId, at, from)
       queue = player().queueSeq
     },
   }
@@ -162,7 +163,7 @@ export async function playHistory(
 ): Promise<void> {
   const load = newLoad()
   // what is on screen need not wait for the rest
-  if (!shuffle) load.play(loaded[at ?? 0], loaded, at)
+  if (!shuffle) load.play(loaded[at ?? 0], loaded, null, undefined, at)
   try {
     const older = await olderPlays(before, load.stale)
     if (load.stale()) return

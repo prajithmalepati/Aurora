@@ -72,6 +72,22 @@ interface SongState {
 
 let fetchId = 0
 
+/** how All Songs was sorted and filtered when Recently Added was opened */
+let allSongs: Pick<SongState, "sortField" | "sortOrder" | "sourceFilter"> | null = null
+
+/** a reading for new songs that a load stood in the way of: how long a list it wanted */
+let again: number | null = null
+/** the reading for new songs that is on its way */
+let taking: { id: number; atLeast: number } | null = null
+
+/** Read for the new songs now, if a load stood in the way. */
+function askAgain(): void {
+  if (again === null) return
+  const atLeast = again
+  again = null
+  void useSongStore.getState().takeInNewSongs(atLeast)
+}
+
 export const useSongStore = create<SongState>((set, get) => ({
   songs: [],
   loading: false,
@@ -126,6 +142,8 @@ export const useSongStore = create<SongState>((set, get) => ({
         return
       }
       set({ error: errorMessage(e), loading: false, asked: null })
+    } finally {
+      if (myId === fetchId) askAgain()
     }
   },
 
@@ -133,9 +151,13 @@ export const useSongStore = create<SongState>((set, get) => ({
 
   takeInNewSongs: async (atLeast = 0) => {
     const { songs, sortField, sortOrder, loading, lastSearch, lastSourceFilter } = get()
-    // a load under way will bring them
-    if (loading) return
+    // a load under way may have been read before they were added
+    if (loading) {
+      again = Math.max(again ?? 0, atLeast)
+      return
+    }
     const myId = ++fetchId
+    taking = { id: myId, atLeast }
     const params = new URLSearchParams({
       limit: String(Math.max(PAGE_SIZE, songs.length, atLeast)),
       offset: "0",
@@ -148,15 +170,19 @@ export const useSongStore = create<SongState>((set, get) => ({
       const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
       if (myId !== fetchId) return
       const total = res.meta?.total ?? res.data.length
-      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0 })
+      set({ songs: res.data, totalCount: total, hasMore: res.data.length < total, offset: 0, error: null })
     } catch {
       // the list stays as it is; the next round asks again
+    } finally {
+      if (taking?.id === myId) taking = null
     }
   },
 
   fetchMore: async () => {
     const { sortField, sortOrder, songs, totalCount, loading, lastSearch, lastSourceFilter } = get()
     if (loading || songs.length >= totalCount) return
+    // its answer will be thrown away: it is asked for after this page
+    if (taking?.id === fetchId) again = Math.max(again ?? 0, taking.atLeast)
     const myId = ++fetchId
     const newOffset = songs.length
     set({ offset: newOffset, loading: true })
@@ -171,15 +197,24 @@ export const useSongStore = create<SongState>((set, get) => ({
       params.set("order", sortOrder)
       const res = await api.get<ApiResponse<Song[]>>(`/songs?${params.toString()}`)
       if (myId !== fetchId) return
-      set((state) => ({
-        songs: [...state.songs, ...res.data],
-        loading: false,
-        totalCount: res.meta?.total ?? state.songs.length + res.data.length,
-        hasMore: (newOffset + PAGE_SIZE) < (res.meta?.total ?? state.songs.length + res.data.length),
-      }))
+      set((state) => {
+        // songs added ahead of this page push some that are here into it
+        const here = new Set(state.songs.map((s) => s.id))
+        const total = res.meta?.total ?? state.songs.length + res.data.length
+        return {
+          songs: [...state.songs, ...res.data.filter((s) => !here.has(s.id))],
+          loading: false,
+          totalCount: total,
+          hasMore: newOffset + PAGE_SIZE < total,
+        }
+      })
     } catch (e: unknown) {
       if (myId !== fetchId) return
-      set({ error: errorMessage(e), loading: false })
+      // the list is still true: only this page is missing
+      set({ loading: false })
+      toast.error(errorMessage(e))
+    } finally {
+      if (myId === fetchId) askAgain()
     }
   },
 
@@ -195,7 +230,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       await get().refetchSongs()
       toast.success("Song added")
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to add song")
       throw e  // re-throw so the dialog can show the error
     }
@@ -209,7 +243,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       await get().refetchSongs()
       toast.success("Song deleted")
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       if (!quiet) toast.error(errorMessage(e) ?? "Failed to delete song")
       throw e
     }
@@ -225,7 +258,6 @@ export const useSongStore = create<SongState>((set, get) => ({
         if (filterState.query.trim()) await filterState.executeFilter()
       }
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to update tags")
       throw e
     }
@@ -238,7 +270,6 @@ export const useSongStore = create<SongState>((set, get) => ({
       const filterState = useFilterStore.getState()
       if (filterState.query.trim()) await filterState.executeFilter()
     } catch (e: unknown) {
-      set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to remove tag")
       throw e
     }
@@ -284,12 +315,23 @@ export const useSongStore = create<SongState>((set, get) => ({
       return
     }
     set({ view })
-    // Recently Added is the whole list, newest first: the search box is on All Songs only
+    const readAnew = (how: Partial<SongState>) => {
+      set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
+      get().fetchSongs()
+    }
+    // Recently Added is the whole list, newest first: the search box and the sources are on All Songs only
     if (view.kind === "recently-added") {
-      const { sortField, sortOrder, lastSearch } = get()
-      if (sortField !== "created_at" || sortOrder !== "desc" || lastSearch) {
-        set({ sortField: "created_at", sortOrder: "desc", asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
-        get().fetchSongs()
+      const { sortField, sortOrder, asked, sourceFilter, lastSearch } = get()
+      allSongs ??= { sortField: asked?.field ?? sortField, sortOrder: asked?.order ?? sortOrder, sourceFilter }
+      if (sortField !== "created_at" || sortOrder !== "desc" || asked || sourceFilter || lastSearch) {
+        readAnew({ sortField: "created_at", sortOrder: "desc", sourceFilter: null })
+      }
+    } else if (view.kind === "all-songs" && allSongs) {
+      const left = allSongs
+      allSongs = null
+      const now = get()
+      if (left.sortField !== now.sortField || left.sortOrder !== now.sortOrder || left.sourceFilter !== now.sourceFilter) {
+        readAnew(left)
       }
     }
   },
