@@ -55,7 +55,7 @@ pub async fn list_songs(
     let limit = params.limit.unwrap_or(50);
     let offset = params.offset.unwrap_or(0);
 
-    let (songs, total) = aurora_core::db::queries::list_songs(
+    match aurora_core::db::queries::list_songs(
         &conn,
         params.search.as_deref(),
         params.source.as_deref(),
@@ -63,15 +63,15 @@ pub async fn list_songs(
         order,
         limit,
         offset,
-    )
-    .unwrap_or_default();
-
-    envelope::ok_meta(
-        Value::Array(songs),
-        "ok",
-        serde_json::json!({"total": total}),
-    )
-    .into_response()
+    ) {
+        Ok((songs, total)) => {
+            envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+        }
+        Err(e) => {
+            eprintln!("song list failed: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
+        }
+    }
 }
 
 fn song_ids(conn: &Connection, params: &ListParams, sort: &str, order: &str) -> Response {

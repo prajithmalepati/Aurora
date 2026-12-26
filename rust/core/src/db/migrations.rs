@@ -1541,4 +1541,23 @@ mod tests {
             .unwrap();
         assert_eq!(pc, 9, "a second v6 must not reset counts recorded after the first");
     }
+
+    /// Newer than the database and sound, but a copy of another library.
+    #[test]
+    fn test_backup_rejects_a_copy_of_another_library() {
+        for more in [
+            "INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('Other', 'O', 'x', 'x')",
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Other', 'x', 'x')",
+            "DELETE FROM songs; INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('Other', 'O', 'x', 'x')",
+        ] {
+            let (tmp, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let db_path = v5_file(tmp.path());
+            let other_path = v5_file(other.path());
+            Connection::open(&other_path).unwrap().execute_batch(more).unwrap();
+            let bak = backup_name(&db_path, 1);
+            copy_v5(&other_path, &bak);
+            set_mtime(&bak, std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+            assert_rejected_backup(&db_path);
+        }
+    }
 }

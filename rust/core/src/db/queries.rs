@@ -168,7 +168,14 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
     let mut conditions: Vec<String> = vec!["s.missing_since IS NULL".to_string()];
     let mut params: SqlParams = Vec::new();
 
-    if let Some(q) = search {
+    if let Some(q) = search.filter(|q| !q.is_ascii()) {
+        // LIKE knows the capitals of A to Z only. The two small sigmas are one letter.
+        let has = ["title", "album", "artist", "artists", "featured_artists"]
+            .map(|column| format!("instr(replace(aurora_lower(s.{column}), 'ς', 'σ'), ?) > 0"));
+        conditions.push(format!("({})", has.join(" OR ")));
+        let lowered = q.to_lowercase().replace('ς', "σ");
+        params.extend(has.iter().map(|_| Box::new(lowered.clone()) as Box<dyn rusqlite::types::ToSql>));
+    } else if let Some(q) = search {
         let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let pattern = format!("%{}%", escaped);
         conditions.push("(s.title LIKE ? ESCAPE '\\' OR s.album LIKE ? ESCAPE '\\' OR s.artist LIKE ? ESCAPE '\\' OR s.artists LIKE ? ESCAPE '\\' OR s.featured_artists LIKE ? ESCAPE '\\')".to_string());
@@ -1263,9 +1270,11 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
     Ok(())
 }
 
-/// Reorder songs in a playlist.
+/// Reorder songs in a playlist: `song_ids` names each of them once.
 /// Returns Ok(()), Err("playlist_not_found"), or Err("id_mismatch").
 pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<(), PlaylistError> {
+    // from before the first read, so that no other writer changes the list in between
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     // Check playlist
     let pl_exists: bool = conn.query_row(
         "SELECT COUNT(*) FROM playlists WHERE id = ?1",
@@ -1288,16 +1297,16 @@ pub fn reorder_playlist_songs(conn: &Connection, playlist_id: i64, song_ids: &[i
 
     let current_set: std::collections::HashSet<i64> = current.iter().copied().collect();
     let new_set: std::collections::HashSet<i64> = song_ids.iter().copied().collect();
-    if current_set != new_set {
+    if song_ids.len() != current.len() || current_set != new_set {
         return Err(PlaylistError::IdMismatch);
     }
 
+    let mut place =
+        conn.prepare("UPDATE playlist_songs SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3")?;
     for (pos, sid) in song_ids.iter().enumerate() {
-        conn.execute(
-            "UPDATE playlist_songs SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3",
-            rusqlite::params![pos as i64, playlist_id, sid],
-        )?;
+        place.execute(rusqlite::params![pos as i64, playlist_id, sid])?;
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -1311,6 +1320,9 @@ pub fn update_song_timing(
     end_time_ms: i64,
 ) -> Result<(i64, i64), PlaylistError> {
     // Validate timing
+    if start_time_ms < 0 || end_time_ms < 0 {
+        return Err(PlaylistError::InvalidTiming);
+    }
     if start_time_ms > 0 && end_time_ms > 0 && start_time_ms >= end_time_ms {
         return Err(PlaylistError::InvalidTiming);
     }
@@ -1462,6 +1474,16 @@ pub struct ImportSong {
     pub trim: (i64, i64),
 }
 
+/// The trim as this song can be played with it, or none: a playlist file may
+/// have been written for a longer recording. `duration` is in seconds.
+fn fitting_trim((start, end): (i64, i64), duration: Option<i64>) -> (i64, i64) {
+    let length = duration.filter(|d| *d > 0).map(|d| d * 1000);
+    let end = length.map_or(end, |length| end.min(length));
+    // 0 stands for the end of the song
+    let last = if end > 0 { Some(end) } else { length };
+    if start < 0 || end < 0 || last.is_some_and(|last| start >= last) { (0, 0) } else { (start, end) }
+}
+
 /// Import: create a playlist with songs matched by file_path, and those without one by what they are.
 #[allow(clippy::too_many_arguments)]
 pub fn import_playlist(
@@ -1503,10 +1525,14 @@ pub fn import_playlist(
 
     // Deduplicate preserving order
     let mut seen = std::collections::HashSet::new();
-    let unique_ids: Vec<(i64, (i64, i64))> = matched_ids
+    let mut unique_ids: Vec<(i64, (i64, i64))> = matched_ids
         .into_iter()
         .filter(|(id, _)| seen.insert(*id))
         .collect();
+    for (id, trim) in unique_ids.iter_mut().filter(|(_, trim)| *trim != (0, 0)) {
+        let duration = conn.query_row("SELECT duration FROM songs WHERE id = ?1", [*id], |r| r.get(0))?;
+        *trim = fitting_trim(*trim, duration);
+    }
 
     // Handle name collision
     let mut final_name = name.trim().to_string();
@@ -3039,5 +3065,101 @@ mod tests {
             assert_eq!((total, data.len()), (1, 1), "recursive: {recursive}");
         }
         assert_eq!(list_watched_folders(&conn).unwrap()[0]["song_count"], 1);
+    }
+
+    #[test]
+    fn search_knows_no_capitals_in_any_script() {
+        let conn = test_db();
+        for (id, column, value) in [
+            (1, "title", "Été"),
+            (2, "album", "Бах"),
+            (3, "artist", "Άρης"),
+            (4, "artists", "[\"Østby\"]"),
+            (5, "featured_artists", "[\"Æther\"]"),
+            (6, "title", "ΟΔΟΣ"),
+            (7, "title", "50% été"),
+        ] {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+            conn.execute(&format!("UPDATE songs SET {column} = ?1 WHERE id = ?2"), rusqlite::params![value, id]).unwrap();
+        }
+        for (search, found) in [
+            ("été", vec![1, 7]),
+            ("ÉTÉ", vec![1, 7]),
+            ("бах", vec![2]),
+            ("БАХ", vec![2]),
+            ("άρης", vec![3]),
+            ("ΆΡΗΣ", vec![3]),
+            ("ØSTBY", vec![4]),
+            ("æther", vec![5]),
+            // a sigma at the end of a word is another letter only when small
+            ("οδος", vec![6]),
+            ("οδοσ", vec![6]),
+            ("0% É", vec![7]),
+            ("_té", vec![]),
+            ("%", vec![7]),
+            ("song", vec![2, 3, 4, 5]),
+        ] {
+            let mut ids = list_song_ids(&conn, Some(search), None, "title", "asc").unwrap();
+            ids.sort();
+            assert_eq!(ids, found, "{search}");
+            let (songs, total) = list_songs(&conn, Some(search), None, "title", "asc", 50, 0).unwrap();
+            assert_eq!((songs.len(), total), (found.len(), found.len() as i64), "{search}");
+        }
+    }
+
+    /// Playlist 1 with songs 1 to 3 of a minute each, in that order.
+    fn playlist_of_three() -> rusqlite::Connection {
+        let conn = test_db();
+        create_playlist(&conn, "P", None, None).unwrap();
+        for id in 1..=3 {
+            insert_song(&conn, id, &format!("/m/{id}.mp3"));
+            conn.execute("UPDATE songs SET duration = 60 WHERE id = ?1", [id]).unwrap();
+            add_song_to_playlist(&conn, 1, id).unwrap();
+        }
+        conn
+    }
+
+    fn places(conn: &rusqlite::Connection) -> Vec<(i64, i64)> {
+        conn.prepare("SELECT song_id, position FROM playlist_songs WHERE playlist_id = 1 ORDER BY position, song_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_order_that_does_not_name_every_song_once_changes_nothing() {
+        let conn = playlist_of_three();
+        for ids in [&[1, 1, 2, 3][..], &[3, 2], &[3, 2, 1, 4], &[1, 1, 2], &[]] {
+            let refused = reorder_playlist_songs(&conn, 1, ids);
+            assert!(matches!(refused, Err(PlaylistError::IdMismatch)), "{ids:?}: {refused:?}");
+            assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)], "{ids:?}");
+        }
+        reorder_playlist_songs(&conn, 1, &[3, 1, 2]).unwrap();
+        assert_eq!(places(&conn), [(3, 0), (1, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn an_order_that_fails_halfway_leaves_the_old_one() {
+        let conn = playlist_of_three();
+        conn.execute_batch(
+            "CREATE TRIGGER no_room BEFORE UPDATE ON playlist_songs WHEN NEW.song_id = 1
+             BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+        assert!(matches!(reorder_playlist_songs(&conn, 1, &[3, 1, 2]), Err(PlaylistError::Db(_))));
+        assert_eq!(places(&conn), [(1, 0), (2, 1), (3, 2)]);
+        assert!(conn.is_autocommit());
+    }
+
+    #[test]
+    fn a_trim_before_the_start_is_refused() {
+        let conn = playlist_of_three();
+        for (start, end) in [(-5, 10), (0, -10), (-5, 0)] {
+            let refused = update_song_timing(&conn, 1, 1, start, end);
+            assert!(matches!(refused, Err(PlaylistError::InvalidTiming)), "{start} to {end}: {refused:?}");
+        }
+        assert_eq!(update_song_timing(&conn, 1, 1, 10_000, 90_000).unwrap(), (10_000, 60_000));
     }
 }
