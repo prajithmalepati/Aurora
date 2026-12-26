@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use notify::EventKindMask;
 use notify_debouncer_mini::{DebouncedEventBatch, Debouncer};
 use tokio::sync::{mpsc, watch};
 
@@ -68,7 +69,7 @@ async fn watcher_task(
             events = event_rx.recv() => {
                 match events {
                     Some(batch) => {
-                        handle_events(&db_path, &batch, &watched_paths).await;
+                        scan_folders(&db_path, folders_waiting(&batch, &mut event_rx, &watched_paths)).await;
                     }
                     None => break, // Channel closed
                 }
@@ -100,9 +101,13 @@ fn reconfigure_watches(
     *debouncer = None;
     watched_paths.clear();
 
-    // Create new debouncer with 2s quiet window
-    let mut deb = notify_debouncer_mini::new_debouncer(
-        Duration::from_secs(2),
+    // Create new debouncer with 2s quiet window. A file or folder that is only
+    // opened is no news: a scan opens every folder and would call for the next.
+    let changes_only = notify::Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut deb = notify_debouncer_mini::new_debouncer_opt::<_, notify::RecommendedWatcher>(
+        notify_debouncer_mini::Config::default()
+            .with_timeout(Duration::from_secs(2))
+            .with_notify_config(changes_only),
         move |events: Result<DebouncedEventBatch, notify::Error>| {
             if let Ok(events) = events {
                 let _ = event_tx.blocking_send(events);
@@ -153,16 +158,24 @@ fn folders_to_scan(
     }
 }
 
-/// Handle debounced file events — trigger imports for affected folders.
-async fn handle_events(
-    db_path: &Path,
-    batch: &DebouncedEventBatch,
+/// The folders `first` and all batches that came during the last scan call for:
+/// one scan answers them all.
+fn folders_waiting(
+    first: &DebouncedEventBatch,
+    event_rx: &mut mpsc::Receiver<DebouncedEventBatch>,
     watched_paths: &HashMap<PathBuf, i64>,
-) {
-    let folders_to_scan = folders_to_scan(batch, watched_paths);
+) -> HashMap<i64, String> {
+    let mut folders = folders_to_scan(first, watched_paths);
+    while let Ok(more) = event_rx.try_recv() {
+        folders.extend(folders_to_scan(&more, watched_paths));
+    }
+    folders
+}
 
+/// Import what is new in these folders.
+async fn scan_folders(db_path: &Path, folders: HashMap<i64, String>) {
     // Import each affected folder on a blocking thread
-    for (_, folder_path) in folders_to_scan {
+    for (_, folder_path) in folders {
         let db_path = db_path.to_path_buf();
         let folder_path_clone = folder_path.clone();
 
@@ -232,5 +245,73 @@ mod tests {
         assert_eq!(changed(&sub), 1);
         assert_eq!(changed(root.path()), 0);
         assert_eq!(changed(&root.path().join("cover.jpg")), 0);
+    }
+
+    #[test]
+    fn all_that_came_during_a_scan_calls_for_one_more() {
+        let watched = HashMap::from([(PathBuf::from("/a"), 1), (PathBuf::from("/b"), 2)]);
+        let batch = |n: usize| {
+            let event = DebouncedEvent::new(PathBuf::from(format!("/a/{n}.mp3")), DebouncedEventKind::Any);
+            DebouncedEventBatch::Events(vec![event])
+        };
+        let (tx, mut rx) = mpsc::channel(64);
+        (1..10).for_each(|n| tx.try_send(batch(n)).unwrap());
+
+        let folders = folders_waiting(&batch(0), &mut rx, &watched);
+
+        assert_eq!(folders, HashMap::from([(1, "/a".to_string())]));
+        assert!(rx.try_recv().is_err(), "nothing is left to scan again for");
+    }
+
+    /// A database that watches `folder`, as the server keeps it.
+    fn watching(folder: &Path) -> (tempfile::TempDir, PathBuf) {
+        let data = tempfile::tempdir().unwrap();
+        let db_path = data.path().join("aurora.db");
+        let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
+        let folder = aurora_core::paths::strip_verbatim_prefix(&folder.canonicalize().unwrap().to_string_lossy());
+        queries::insert_watched_folder(&conn, &folder).unwrap();
+        (data, db_path)
+    }
+
+    fn put_song(file: &Path) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, aurora_core::scanner::db::create_minimal_wav()).unwrap();
+    }
+
+    fn ask<T: aurora_core::rusqlite::types::FromSql>(db_path: &Path, sql: &str) -> T {
+        let conn = aurora_core::db::open_and_migrate(db_path).unwrap();
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// Waits until `sql` answers `wanted`.
+    async fn comes_to(db_path: &Path, sql: &str, wanted: i64) {
+        for _ in 0..150 {
+            if ask::<i64>(db_path, sql) == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{sql} is {}, not {wanted}", ask::<i64>(db_path, sql));
+    }
+
+    const SONGS: &str = "SELECT COUNT(*) FROM songs WHERE missing_since IS NULL";
+    const LAST_LOOK: &str = "SELECT last_scan_at FROM watched_folders";
+
+    #[tokio::test]
+    async fn a_scan_does_not_call_for_the_next_one() {
+        let music = tempfile::tempdir().unwrap();
+        put_song(&music.path().join("album/a.wav"));
+        let (_data, db_path) = watching(music.path());
+        let (_handle, _stop) = start_background_watcher(db_path.clone());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        put_song(&music.path().join("album/b.wav"));
+        comes_to(&db_path, SONGS, 2).await;
+        // what the writing itself still called for
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let last: String = ask(&db_path, LAST_LOOK);
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+
+        assert_eq!(ask::<String>(&db_path, LAST_LOOK), last);
     }
 }
