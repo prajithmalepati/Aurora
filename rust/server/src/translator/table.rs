@@ -1,8 +1,8 @@
 //! What there is to download, packed one by one with gzip: Mozilla's translation engine and its models, and a model for
 //! Indian languages that brings an engine of its own.
 
-/// Where the files of [`TABLE`] lie: a prerelease of Aurora's own, never the latest one.
-pub const ADDRESS: &str = "https://github.com/prajithmalepati/Aurora/releases/download/lyrics-models-1/";
+/// Where the files of [`TABLE`] lie: a repository of their own, so that they never meet Aurora's updates.
+pub const ADDRESS: &str = "https://github.com/prajithmalepati/aurora-lyrics-models/releases/download/v1/";
 
 #[derive(Debug)]
 pub struct File {
