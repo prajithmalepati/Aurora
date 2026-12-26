@@ -96,6 +96,14 @@ export interface Drawn {
 const propsOf = (element: Element) =>
   Object.entries(element).find(([key]) => key.startsWith("__reactProps"))?.[1] as Record<string, unknown> | undefined
 
+const drawn = new Set<() => Promise<void>>()
+
+/** Take down all that was drawn: what is left standing still listens to the stores. */
+export async function takeDown(): Promise<void> {
+  for (const leave of drawn) await leave()
+  drawn.clear()
+}
+
 export async function draw(node: React.ReactNode): Promise<Drawn> {
   const container = new Element("div")
   const root = createRoot(container as unknown as HTMLElement)
@@ -116,6 +124,9 @@ export async function draw(node: React.ReactNode): Promise<Drawn> {
   const button: Drawn["button"] = (name) =>
     all((props, el) => el.tagName === "BUTTON" && (props["aria-label"] === name || el.textContent === name))[0]
 
+  const leave = () => act(async () => root.unmount())
+  drawn.add(leave)
+
   return {
     all,
     button,
@@ -126,6 +137,6 @@ export async function draw(node: React.ReactNode): Promise<Drawn> {
       await act(async () => (props.onClick as (e: unknown) => void)({ stopPropagation() {}, preventDefault() {}, ...event }))
     },
     again: (next) => act(async () => root.render(next)),
-    leave: () => act(async () => root.unmount()),
+    leave,
   }
 }

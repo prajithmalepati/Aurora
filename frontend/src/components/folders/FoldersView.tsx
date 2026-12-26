@@ -38,8 +38,10 @@ export function FoldersView() {
   const [songsError, setSongsError] = useState<string | null>(null)
   const [recursive, setRecursive] = useState(true)
   const [songsAttempt, setSongsAttempt] = useState(0)
-  /** the folder whose songs have been asked for and have come, or not */
+  /** what has been asked for and has come, or not: the folder, with or without what is below it */
   const [answered, setAnswered] = useState<string | null>(null)
+  const asked = currentPath === null ? null : `${recursive}:${currentPath}`
+  const pending = songsLoading || answered !== asked
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -79,20 +81,28 @@ export function FoldersView() {
     }
     setSongsLoading(true)
     setSongsError(null)
+    let stale = false
     const params = new URLSearchParams({ path: currentPath, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api
       .get<FolderSongsResponse>(`/folders/songs?${params.toString()}`)
       .then((res) => {
+        if (stale) return
         setSongs(res.data)
         setSongsLoading(false)
-        setAnswered(currentPath)
+        setAnswered(`${recursive}:${currentPath}`)
       })
       .catch((err) => {
+        if (stale) return
+        // the songs of the folder before are not this one's
+        setSongs([])
         setSongsError(err.message)
         setSongsLoading(false)
-        setAnswered(currentPath)
+        setAnswered(`${recursive}:${currentPath}`)
       })
+    return () => {
+      stale = true
+    }
   }, [currentPath, recursive, songsAttempt])
 
   const visit = useMenu((s) => s.visit)
@@ -126,7 +136,7 @@ export function FoldersView() {
     const params = new URLSearchParams({ path, limit: ALL_SONGS })
     if (recursive) params.set("recursive", "true")
     api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
-      if (shown.current.currentPath === path) setSongs(res.data)
+      if (shown.current.currentPath === path && shown.current.recursive === recursive) setSongs(res.data)
     }, () => {})
   }, [revision])
 
@@ -247,11 +257,11 @@ export function FoldersView() {
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
+        count={currentPath && !pending ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
         shelf={{ songs, onPlay: handlePlaySong }}
-        pending={treeLoading || songsLoading || answered !== currentPath}
-        onPlay={songs.length ? handlePlayAll : undefined}
-        onShuffle={songs.length ? handleShuffleAll : undefined}
+        pending={treeLoading || pending}
+        onPlay={!pending && songs.length ? handlePlayAll : undefined}
+        onShuffle={!pending && songs.length ? handleShuffleAll : undefined}
         playLabel="Play Folder"
         menu={currentPath ? () => folderTarget(currentPath) : undefined}
       />
