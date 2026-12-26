@@ -18,7 +18,7 @@ pub struct CreateTag {
     pub name: String,
 }
 
-/// POST /api/tags — create a new tag (201).
+/// POST /api/tags — create a new tag (201). Of several with commas between them, the first new one is the answer.
 pub async fn create_tag(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CreateTag>,
@@ -29,10 +29,10 @@ pub async fn create_tag(
 
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::create_tag(&conn, &body.name) {
-        Ok((tag_id, created_at)) => {
+        Ok((tag_id, name, created_at)) => {
             let data = serde_json::json!({
                 "id": tag_id,
-                "name": body.name.to_lowercase().trim(),
+                "name": name,
                 "song_count": 0,
                 "created_at": created_at,
             });

@@ -389,9 +389,13 @@ impl TagSongs {
     fn fit(&self) -> Result<(), String> {
         let fits = |t: &String| !t.trim().is_empty() && t.chars().count() <= 50;
         if self.tags.is_empty() || self.tags.len() > MOST_TAGS || !self.tags.iter().all(fits) {
-            return Err(format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters"));
+            return Err(Self::wrong());
         }
         Ok(())
+    }
+
+    fn wrong() -> String {
+        format!("Give 1 to {MOST_TAGS} tags of 1 to 50 characters")
     }
 }
 
@@ -399,7 +403,12 @@ async fn tag_songs(state: &AppState, door: &Visit<'_>, args: TagSongs) -> Answer
     args.fit()?;
     let conn = door.library(state).await?;
     known(&conn, &args.song_ids)?;
-    let changes = tag_tidy::tag_songs(&conn, &args.song_ids, &args.tags).map_err(broken)?;
+    // a comma may have made more of them, or none
+    let names = queries::tag_names(&conn, &args.tags).map_err(broken)?;
+    if names.is_empty() || names.len() > MOST_TAGS {
+        return Err(TagSongs::wrong());
+    }
+    let changes = tag_tidy::tag_songs(&conn, &args.song_ids, &names).map_err(broken)?;
     drop(conn);
     door.tell(json!({"do": "tagged", "on": true, "tags": changes}));
     Ok(json!({"tagged": args.song_ids.len()}))

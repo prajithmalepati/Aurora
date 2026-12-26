@@ -347,6 +347,18 @@ async fn the_window_hears_which_songs_changed_and_can_undo_exactly_that() {
 }
 
 #[tokio::test]
+async fn a_comma_ends_the_name_of_a_tag() {
+    let app = app();
+    let (_, _stream) = app.window().await;
+    app.tool("tag_songs", json!({"song_ids": [1], "tags": ["Calm, late"]})).await;
+    for tags in [",", "a,b,c,d,e,f,g,h,i,j,k"] {
+        assert!(app.tool("tag_songs", json!({"song_ids": [1], "tags": [tags]})).await["error"].is_string(), "{tags}");
+    }
+    let tags = app.tool("list_tags", json!({})).await;
+    assert_eq!(tags["data"]["tags"], json!([{"name": "calm", "songs": 1}, {"name": "late", "songs": 1}]));
+}
+
+#[tokio::test]
 async fn a_smart_playlist_is_made_from_a_filter() {
     let app = app();
     let (_, mut window) = app.window().await;

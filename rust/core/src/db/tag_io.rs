@@ -66,11 +66,6 @@ pub struct ImportSummary {
     pub matched_by: MatchedBy,
 }
 
-/// Same normalisation as tag creation: Unicode-lowercase and trim.
-fn norm(name: &str) -> String {
-    name.to_lowercase().trim().to_string()
-}
-
 /// Build the export document (songs sorted by path, tags sorted).
 pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
     let mut stmt = conn.prepare(
@@ -258,13 +253,7 @@ fn plan(conn: &Connection, doc: &TagDocument) -> Result<Plan> {
         };
         match id {
             Some(id) => {
-                let set = wanted.entry(id).or_default();
-                for t in &entry.tags {
-                    let n = norm(t);
-                    if !n.is_empty() {
-                        set.insert(n);
-                    }
-                }
+                wanted.entry(id).or_default().extend(super::queries::tag_names(conn, &entry.tags)?);
             }
             None => unmatched.push(Unmatched {
                 path: entry.path.clone(),
@@ -425,6 +414,19 @@ mod tests {
         assert_eq!(links(&conn), vec![(1, "rock".to_string())]);
         let tags: i64 = conn.query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0)).unwrap();
         assert_eq!(tags, 1);
+    }
+
+    #[test]
+    fn a_comma_ends_a_tag_unless_the_library_has_it_so() {
+        let conn = open_memory().unwrap();
+        song(&conn, 1, "A", "X", Some(100), "/m/a.mp3");
+        conn.execute("INSERT INTO tags (name, created_at) VALUES ('road, trip', 'then')", []).unwrap();
+        let s = apply_import(&conn, &doc(vec![entry("/m/a.mp3", "A", "X", None, &["a, B,", "b", "Road, Trip"])])).unwrap();
+        assert_eq!((s.adds, s.new_tags), (3, vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(links(&conn), ["a", "b", "road, trip"].map(|t| (1, t.to_string())));
+        // its own file changes nothing
+        let s = apply_import(&conn, &export_tags(&conn).unwrap()).unwrap();
+        assert_eq!((s.adds, s.already_present), (0, 3));
     }
 
     #[test]

@@ -11,6 +11,8 @@ A query combines tag names, playlist names and conditions. Upper and lower case 
 | `A AND B`, `A OR B`, `NOT A` | also `&`, `\|` and `~` |
 | `( … )` | grouping |
 
+A comma ends a tag's name: adding `rock, calm` to a song gives it two tags.
+
 Conditions are written `field:value`:
 
 | Field | Values |

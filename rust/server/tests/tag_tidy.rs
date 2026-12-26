@@ -102,4 +102,10 @@ async fn many_songs_are_tagged_and_undone_exactly() {
     assert_eq!(tags().await, vec![json!([]); 4]);
     call(&app, "POST", "/api/tags/restore", json!({"tags": taken["data"]})).await;
     assert_eq!(tags().await, before);
+
+    // a comma ends a name
+    let (_, put) = call(&app, "POST", "/api/tags/songs", json!({"song_ids": [2], "tag_names": ["a, b"]})).await;
+    assert_eq!(tags().await[1], json!(["a", "b"]));
+    call(&app, "POST", "/api/tags/untag", json!({"tags": put["data"]})).await;
+    assert_eq!(tags().await, before);
 }

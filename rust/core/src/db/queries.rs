@@ -435,27 +435,46 @@ pub fn delete_song(conn: &Connection, song_id: i64) -> Result<bool> {
 
 // ── Tag queries ───────────────────────────────────────────────────────────
 
-/// Create a tag. Returns Ok((id, created_at)) or Err("duplicate").
-pub fn create_tag(conn: &Connection, name: &str) -> Result<(i64, String)> {
-    let name = name.to_lowercase().trim().to_string();
-    if name.is_empty() {
-        return Err(anyhow::anyhow!("empty_name"));
-    }
-    let now = chrono_now();
-    match conn.execute(
-        "INSERT INTO tags (name, created_at) VALUES (?1, ?2)",
-        rusqlite::params![name, now],
-    ) {
-        Ok(_) => Ok((conn.last_insert_rowid(), now.to_string())),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE constraint failed") {
-                Err(anyhow::anyhow!("duplicate_tag"))
-            } else {
-                Err(e.into())
+/// The tag names in what was given, in order and each once: lower case, trimmed, and a comma ends a name.
+/// A tag from before with a comma in its name is still one name.
+pub fn tag_names(conn: &Connection, given: &[String]) -> rusqlite::Result<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for raw in given {
+        let whole = raw.to_lowercase().trim().to_string();
+        let there = whole.contains(',')
+            && conn.query_row("SELECT EXISTS (SELECT 1 FROM tags WHERE name = ?1)", [&whole], |r| r.get::<_, bool>(0))?;
+        let pieces: Vec<&str> = if there { vec![whole.as_str()] } else { whole.split(',').map(str::trim).collect() };
+        for name in pieces {
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
             }
         }
     }
+    Ok(names)
+}
+
+/// Create a tag, or several with commas between them; those that exist already stay as they are.
+/// Returns the id, name and created_at of the first new one, or Err("duplicate_tag") if none is new.
+pub fn create_tag(conn: &Connection, name: &str) -> Result<(i64, String, String)> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let names = tag_names(&tx, &[name.to_string()])?;
+    if names.is_empty() {
+        return Err(anyhow::anyhow!("empty_name"));
+    }
+    let now = chrono_now();
+    let mut first = None;
+    for name in names {
+        let made = tx.execute(
+            "INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, ?2)",
+            rusqlite::params![name, now],
+        )? > 0;
+        if made && first.is_none() {
+            first = Some((tx.last_insert_rowid(), name, now.clone()));
+        }
+    }
+    let first = first.ok_or_else(|| anyhow::anyhow!("duplicate_tag"))?;
+    tx.commit()?;
+    Ok(first)
 }
 
 /// List all tags with song_count, ordered by name ASC. Songs of a removed server are not counted.
@@ -500,26 +519,7 @@ pub fn assign_tags(conn: &Connection, song_id: i64, tag_names: &[String]) -> Res
         return Ok(false);
     }
 
-    let now = chrono_now();
-    for raw_name in tag_names {
-        let name = raw_name.to_lowercase().trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        // Insert tag if not exists
-        conn.execute(
-            "INSERT OR IGNORE INTO tags (name, created_at) VALUES (?1, ?2)",
-            rusqlite::params![name, now],
-        )?;
-        // Get tag id
-        let tag_id: i64 =
-            conn.query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))?;
-        // Insert song_tag link if not exists
-        conn.execute(
-            "INSERT OR IGNORE INTO song_tags (song_id, tag_id) VALUES (?1, ?2)",
-            rusqlite::params![song_id, tag_id],
-        )?;
-    }
+    super::tag_tidy::tag_songs(conn, &[song_id], tag_names)?;
     Ok(true)
 }
 
@@ -3185,6 +3185,34 @@ mod tests {
             let (songs, total) = list_songs(&conn, Some(search), None, "title", "asc", 50, 0).unwrap();
             assert_eq!((songs.len(), total), (found.len(), found.len() as i64), "{search}");
         }
+    }
+
+    fn names_of_tags(conn: &rusqlite::Connection) -> Vec<String> {
+        list_tags(conn).unwrap().0.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_comma_ends_the_name_of_a_new_tag() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/m/1.mp3");
+        let (_, name, _) = create_tag(&conn, " B, a,,b ").unwrap();
+        assert_eq!((name.as_str(), names_of_tags(&conn)), ("b", vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(create_tag(&conn, "a, b").unwrap_err().to_string(), "duplicate_tag");
+        assert_eq!(create_tag(&conn, " , ").unwrap_err().to_string(), "empty_name");
+        // one of them is new
+        assert_eq!(create_tag(&conn, "a, c").unwrap().1, "c");
+        assign_tags(&conn, 1, &["C, D".to_string(), "d".to_string()]).unwrap();
+        assert_eq!(get_song(&conn, 1).unwrap().unwrap()["tags"], serde_json::json!(["c", "d"]));
+    }
+
+    #[test]
+    fn a_tag_that_has_a_comma_already_stays_one() {
+        let conn = test_db();
+        insert_song(&conn, 1, "/m/1.mp3");
+        conn.execute("INSERT INTO tags (name, created_at) VALUES ('road, trip', 'then')", []).unwrap();
+        assert_eq!(create_tag(&conn, "Road, Trip").unwrap_err().to_string(), "duplicate_tag");
+        assign_tags(&conn, 1, &["Road, Trip".to_string()]).unwrap();
+        assert_eq!(names_of_tags(&conn), ["road, trip"]);
     }
 
     /// Playlist 1 with songs 1 to 3 of a minute each, in that order.
