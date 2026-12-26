@@ -13,8 +13,6 @@ vi.mock("react", async (original) => ({
     if (!(i in h.states)) h.states[i] = typeof initial === "function" ? initial() : initial
     return [h.states[i], (next: unknown) => void (h.states[i] = typeof next === "function" ? next(h.states[i]) : next)]
   },
-  useRef: (initial: unknown) => (h.states[h.state++] ??= { current: initial }),
-  useCallback: (fn: unknown) => fn,
   useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
     const i = h.effect++
     const prev = h.effects[i]
@@ -133,5 +131,47 @@ describe("late answers", () => {
     answers[0]([track("old")])
     await vi.advanceTimersByTimeAsync(0)
     expect(useAddonStore.getState().searchResults).toEqual({})
+  })
+})
+
+describe("Add", () => {
+  /** The one row as it stands now. */
+  const row = () => draw("boats", null)[0]
+  const press = () => row().onSave("one", track("a"))
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+
+  beforeEach(() => {
+    draw("boats", null)
+    useAddonStore.setState({ searchResults: { one: { tracks: [track("a")], loading: false, error: null, stale: false } } })
+  })
+
+  it("can be pressed again after it failed", async () => {
+    api.post.mockRejectedValueOnce(new Error("no answer")).mockResolvedValueOnce({})
+    await press()
+    expect(row()).toMatchObject({ isSaved: false, isPending: false })
+    await press()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(row()).toMatchObject({ isSaved: true, isPending: false })
+  })
+
+  it("sends one request for two presses", async () => {
+    let done = () => {}
+    api.post.mockReturnValueOnce(new Promise((r) => (done = () => r({}))))
+    void press()
+    expect(row().isPending).toBe(true)
+    void press()
+    done()
+    await settle()
+    expect(row()).toMatchObject({ isSaved: true, isPending: false })
+    await press()
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([undefined, 409])("brings the song into the list below, new or there already", async (status) => {
+    if (status) api.post.mockRejectedValueOnce(Object.assign(new Error("there"), { status }))
+    else api.post.mockResolvedValueOnce({})
+    await press()
+    expect(row().isSaved).toBe(true)
+    expect(api.get.mock.calls.some(([path]) => (path as string).startsWith("/songs?"))).toBe(true)
   })
 })

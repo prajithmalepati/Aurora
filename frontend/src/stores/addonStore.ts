@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Addon, AddonSearchTrack, AddonSearchResponse, ApiResponse } from "@/types"
 import { toast } from "@/lib/toast"
+import { useSongStore } from "@/stores/songStore"
 
 // ── Online search result, keyed per addon ───────────────────────────────
 
@@ -35,8 +36,8 @@ interface AddonState {
   leaveSearch: () => void
   clearSearch: () => void
 
-  // Save track to library
-  saveTrack: (addonId: string, track: AddonSearchTrack) => Promise<void>
+  // Save track to library; false when that failed
+  saveTrack: (addonId: string, track: AddonSearchTrack) => Promise<boolean>
 }
 
 /** Raised with every search and whenever one is left: an answer to an older one is not shown. */
@@ -189,10 +190,13 @@ export const useAddonStore = create<AddonState>((set, get) => ({
       const status = (e as { status?: number })?.status
       if (status === 409) {
         toast.info(`"${track.title}" is already in your library`)
-        return
+      } else {
+        const msg = e instanceof Error ? e.message : "Failed to save track"
+        toast.error(msg)
+        return false
       }
-      const msg = e instanceof Error ? e.message : "Failed to save track"
-      toast.error(msg)
     }
+    void useSongStore.getState().takeInNewSongs()
+    return true
   },
 }))
