@@ -1685,7 +1685,7 @@ async function translation({ page, lib }) {
   writeFileSync(untimed, Array(10).fill(verse.join("\n")).join("\n\n"), { flag: "wx" })
   try {
     await playQueue(page, [lib.get("len_300s.flac")])
-    await page.getByRole("button", { name: "Open Now Playing" }).click()
+    await page.getByRole("button", { name: "Open Now Playing" }).press("Enter")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     await button(words, "Show translation").waitFor()
@@ -1749,7 +1749,7 @@ async function translation({ page, lib }) {
     check("translation: stands below how it sounds", under.join() === ",latin-line,english-line", under.join())
     await button(words, "Hide pronunciation").click()
 
-    await page.getByRole("button", { name: "Close Now Playing" }).click()
+    await page.getByRole("button", { name: "Close Now Playing" }).press("Enter")
     await sleep(900)
     await page.getByRole("button", { name: "Open lyrics" }).click()
     await button(panel, "Hide translation").waitFor()
@@ -2439,7 +2439,7 @@ async function ownServer({ page }) {
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
     const asks = await dialog.innerText()
-    check("own-server: Remove asks first and names what goes", /This takes 4 songs, 1 tag on them and \d+ plays? in your history out of your library/.test(asks), asks)
+    check("own-server: Remove asks first and names what goes", asks.includes("This takes 4 songs and 1 tag on them out of your library. Tags and plays come back when the same songs do."), asks)
     await dialog.getByRole("button", { name: "Cancel" }).click()
     check("own-server: Cancel keeps it", (await servers()).length === 1)
     await row.getByRole("button", { name: `Remove ${name}` }).click()
@@ -2552,7 +2552,7 @@ async function cloudStorage({ page }) {
     await row.getByRole("button", { name: `Remove ${name}` }).click()
     const dialog = page.getByRole("alertdialog")
     const asks = await dialog.innerText()
-    check("cloud-storage: Remove asks first and names what goes", /This takes 2 songs and \d+ plays? in your history out of your library/.test(asks), asks)
+    check("cloud-storage: Remove asks first and names what goes", asks.includes("This takes 2 songs out of your library. Tags and plays come back when the same songs do."), asks)
     await dialog.getByRole("button", { name: "Remove" }).click()
     await row.waitFor({ state: "detached" })
     check("cloud-storage: Remove removes it and its songs",
