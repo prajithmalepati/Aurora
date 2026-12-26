@@ -14,7 +14,16 @@ async fn a_library_that_cannot_be_read_is_not_an_empty_one() {
         let answer = get(&app, uri).await;
         assert_eq!((answer.status, &answer.json()["data"]), (StatusCode::OK, &json!([])), "{uri}");
     }
-    state.conn.lock().await.execute_batch("DROP TABLE song_tags; DROP TABLE playlist_songs;").unwrap();
+    // tags are read for the songs there are, so there has to be one
+    state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO songs (title, artist, created_at, updated_at) VALUES ('t', 'a', 'n', 'n');
+             DROP TABLE song_tags; DROP TABLE playlist_songs;",
+        )
+        .unwrap();
     for uri in ["/api/songs", "/api/tags", "/api/playlists"] {
         let answer = get(&app, uri).await;
         assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
