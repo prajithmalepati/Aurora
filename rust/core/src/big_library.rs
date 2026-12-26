@@ -1,6 +1,6 @@
 //! A generated library of any size, the same for the same size and seed.
 //!
-//! Songs go in through the scanner's own insert, tags and playlists through the queries the app uses. Rows carry what
+//! Songs are filled in by the scanner's own update, tags and playlists through the queries the app uses. Rows carry what
 //! a scanned row carries (1000 peaks, a bleed thumb, a cover), since the size of a row decides what reading it costs.
 
 use std::path::Path;
@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 
 use crate::db::queries;
 use crate::scanner::ScannedMetadata;
-use crate::scanner::db::replace_song;
+use crate::scanner::db::update_song_in_place;
 
 pub const SEED: u64 = 0x2545_F491_4F6C_DD1D;
 
@@ -171,6 +171,8 @@ fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String], peaks: 
         track_number: Some(track),
         disc_number: Some(1),
         album_artist: (!album.artist.is_multiple_of(3)).then(|| artists[album.artist].clone()),
+        isrc: None,
+        mbid: None,
     }
 }
 
@@ -195,7 +197,14 @@ fn insert_songs(conn: &Connection, rng: &mut Rng, opts: &Options) -> Result<Vec<
     for at in 0..opts.songs {
         let album = &albums[rng.below(albums.len())];
         let song = metadata(rng, at, album, &artists, &peaks);
-        ids.push(replace_song(conn, 0, &song, album.cover.as_deref(), &added_at(rng))?);
+        let added = added_at(rng);
+        conn.prepare_cached(
+            "INSERT INTO songs (title, artist, source, created_at, updated_at) VALUES ('', '', 'local_scan', ?1, ?1)",
+        )?
+        .execute([&added])?;
+        let id = conn.last_insert_rowid();
+        update_song_in_place(conn, id, &song, album.cover.as_deref(), &added)?;
+        ids.push(id);
     }
     Ok(ids)
 }
