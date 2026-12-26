@@ -37,6 +37,7 @@ import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { getBaseUrl, withToken } from "@/lib/api"
+import { playlistThumbnail } from "@/lib/playlistImage"
 import { savePlaylist } from "@/lib/savePlaylist"
 import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
 import { SongTable } from "@/components/songs/SongTable"
@@ -318,11 +319,13 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   )
 
   const playable = buildPlaylistQueue(sortedSongs)
+  // without songs it has the color it has in the side bar
+  const ground = activePlaylist.songs.length ? "var(--panel)" : playlistThumbnail(activePlaylist.name)
   const heroFallback = showArtGrid ? (
     heroArtGrid
   ) : (
     // Paints its own ground: the tile behind it has none when an image was expected
-    <div className="w-full h-full flex items-center justify-center" style={{ background: "var(--panel)" }}>
+    <div className="w-full h-full flex items-center justify-center" style={{ background: ground }}>
       {activePlaylist.emoji && <span>{activePlaylist.emoji}</span>}
     </div>
   )
