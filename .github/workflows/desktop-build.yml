@@ -41,7 +41,7 @@ jobs:
         run: mkdir -p frontend/src-tauri/backend-bin && cp rust/target/release/aurora_server frontend/src-tauri/backend-bin/
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         with:
           projectPath: frontend
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
@@ -90,7 +90,7 @@ jobs:
         shell: cmd
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         with:
           projectPath: frontend
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
