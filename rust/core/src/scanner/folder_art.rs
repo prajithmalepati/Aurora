@@ -168,11 +168,9 @@ fn decode(picture: &Picture) -> Option<Art> {
         return None;
     }
     let img = image::load_from_memory_with_format(&bytes, format).ok()?;
-    let (color, color_2) = analysis::dominant_colors_of(&img);
-    let (thumb, x, y, w, h) = analysis::bright_region_of(&img);
     let file = format!("{}.{ending}", picture.stem);
     keep(&file, &bytes).ok()?;
-    Some(Art { file, color, color_2, thumb, region: (x, y, w, h) })
+    Some(Art { file, look: analysis::look_of(&img) })
 }
 
 fn keep(file: &str, bytes: &[u8]) -> io::Result<()> {

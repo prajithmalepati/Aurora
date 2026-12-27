@@ -79,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
     println!("  Background watcher: started");
 
     aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
+    aurora_core::scanner::waveforms::start(db_path.clone());
 
     let aurora_token = std::env::var("AURORA_TOKEN").ok().filter(|t| !t.is_empty());
     if aurora_token.is_some() {

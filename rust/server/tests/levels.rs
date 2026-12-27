@@ -1,4 +1,4 @@
-//! GET /api/songs/{id}/levels: contract shape, disk cache, 404s.
+//! GET /api/songs/{id}/levels: contract shape, disk cache, 404s; and /waveform, which is made when first asked for.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -75,7 +75,10 @@ fn app_with_song(song_id: i64, file_path: Option<&Path>) -> axum::Router {
 }
 
 async fn get(app: &axum::Router, song_id: i64) -> (StatusCode, Value) {
-    let uri = format!("/api/songs/{song_id}/levels");
+    ask(app, format!("/api/songs/{song_id}/levels")).await
+}
+
+async fn ask(app: &axum::Router, uri: String) -> (StatusCode, Value) {
     let r = app
         .clone()
         .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
@@ -186,4 +189,30 @@ async fn a_good_request_still_works_after_a_failed_one() {
     let app = app_with_song(21, Some(&good));
     let next = tokio::time::timeout(std::time::Duration::from_secs(10), get(&app, 21)).await;
     assert_eq!(next.expect("request hung").0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_waveform_is_made_when_asked_for_and_then_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let audio = dir.path().join("a.wav");
+    write_tone(&audio, 2);
+    let app = app_with_song(60, Some(&audio));
+    let waveform = || ask(&app, "/api/songs/60/waveform".into());
+
+    let (st, first) = waveform().await;
+    assert_eq!(st, StatusCode::OK);
+    let bars = first["data"].as_array().unwrap();
+    assert_eq!(bars.len(), 1000);
+    assert!((bars[500].as_f64().unwrap() - 0.488).abs() < 0.02, "{}", bars[500]);
+
+    std::fs::remove_file(&audio).unwrap();
+    assert_eq!(waveform().await, (StatusCode::OK, first));
+}
+
+#[tokio::test]
+async fn a_song_without_a_file_has_an_empty_waveform_and_an_unknown_song_none() {
+    let app = app_with_song(61, None);
+    let (st, v) = ask(&app, "/api/songs/61/waveform".into()).await;
+    assert_eq!((st, &v["data"]), (StatusCode::OK, &serde_json::json!([])));
+    assert_eq!(ask(&app, "/api/songs/62/waveform".into()).await.0, StatusCode::NOT_FOUND);
 }

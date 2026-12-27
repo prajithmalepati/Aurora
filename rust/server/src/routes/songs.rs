@@ -2,6 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
+use aurora_core::scanner::waveforms;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -624,6 +625,37 @@ pub async fn song_levels(
         .into_response(),
         None => envelope::not_found("No levels available").into_response(),
     }
+}
+
+/// One waveform at a time for the trim editor, beside the ones made in the background.
+static WAVEFORM_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/waveform — the song's loudness as bars of 0 to 1, none if it has none to show.
+/// Made here and now if the background has not come to it yet.
+pub async fn song_waveform(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let (stored, waiting) = {
+        let conn = state.conn.lock().await;
+        match waveforms::stored(&conn, song_id).and_then(|s| Ok((s, waveforms::waiting(&conn, song_id)?))) {
+            Ok(found) => found,
+            Err(e) => return internal_error(e),
+        }
+    };
+    let Some(mut waveform) = stored else { return envelope::not_found("Song not found").into_response() };
+    if let Some(song) = waiting {
+        let (path, _) = match song_audio_file(&state, song_id).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        waveform = gated_blocking(&WAVEFORM_GATE, move || waveforms::make(&path)).await;
+        if let Some(made) = &waveform
+            && let Err(e) = waveforms::store(&*state.conn.lock().await, &song, made)
+        {
+            // it is made again the next time
+            eprintln!("A waveform was not kept: {e}");
+        }
+    }
+    let bars: Vec<f64> = waveform.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or_default();
+    envelope::ok(serde_json::json!(bars), "ok").into_response()
 }
 
 /// Run `work` off the async threads while holding one permit of `gate`. The

@@ -9,13 +9,15 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, TransactionBehavior};
 use rusqlite::OptionalExtension;
 use std::collections::VecDeque;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 
 use super::crash_guard::{scanning_dir, ReadGuard};
 use super::folder_playlists::ScanFolders;
-use super::{extract_metadata, format_tier, ScannedMetadata};
+use super::remote::Art;
+use super::{ScannedMetadata, analysis, format_tier, read_metadata, waveforms};
 use crate::db::edits;
 use crate::db::queries::chrono_now;
 use crate::paths;
@@ -133,24 +135,19 @@ pub fn walk_audio_files(folder_path: &str) -> Result<Vec<PathBuf>> {
     Ok(results)
 }
 
-#[allow(clippy::collapsible_if)]
 fn walk_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
     };
     for entry in entries.flatten() {
+        // The folder's listing says what an entry is: no file is asked. Symlinks are neither of the two.
+        let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
-        // Skip symlinks
-        if path.is_symlink() {
-            continue;
-        }
-        if path.is_dir() {
+        if kind.is_dir() {
             walk_recursive(&path, out);
-        } else if path.is_file() {
-            if is_supported(&path) {
-                out.push(path);
-            }
+        } else if kind.is_file() && is_supported(&path) {
+            out.push(path);
         }
     }
 }
@@ -191,7 +188,7 @@ fn replace_song(
 
 /// What became of one file of a scan before its turn to be written.
 enum Read {
-    Unchanged,
+    Unchanged(FileStamp),
     /// With the name of its cover among the album art. The picture itself is on
     /// disk by then, not in memory.
     Song(Box<ScannedMetadata>, Option<String>),
@@ -207,18 +204,84 @@ fn scan_workers() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from).min(8)
 }
 
-fn read_file(guard: &mut ReadGuard, file_path: &Path) -> Read {
+/// What tells whether a file was touched since it was read.
+#[derive(Clone, Copy)]
+struct FileStamp {
+    mtime: Option<f64>,
+    size: Option<i64>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Self {
+        let meta = std::fs::metadata(path).ok();
+        Self { mtime: meta.as_ref().and_then(super::mtime_of), size: meta.map(|m| m.len() as i64) }
+    }
+}
+
+/// Files asked about in one go; a scan that is cancelled has asked this many too many at most.
+const STAMPED_AT_ONCE: usize = 512;
+
+/// The stamps of `files`, in their order. Asked for side by side: a network drive takes its time over each answer.
+fn stamps_of(files: &[PathBuf]) -> VecDeque<FileStamp> {
+    let each = files.len().div_ceil(scan_workers()).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = files
+            .chunks(each)
+            .map(|part| scope.spawn(move || part.iter().map(|f| FileStamp::of(f)).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|part| part.join().expect("asks the disk only")).collect()
+    })
+}
+
+/// The covers of the files read last. The songs of an album carry the same one, and to look at it takes longer than
+/// everything else in the file.
+#[derive(Default)]
+struct Covers(Mutex<VecDeque<Arc<Cover>>>);
+
+struct Cover {
+    bytes: Vec<u8>,
+    art: OnceLock<Option<Art>>,
+}
+
+impl Covers {
+    /// Albums that are read at the same time; more would only hold memory.
+    const KEPT: usize = 16;
+
+    /// The cover, saved and looked at once. Whoever comes while another is at it waits for the answer.
+    fn art_of(&self, bytes: Vec<u8>) -> Option<Art> {
+        let cover = {
+            let mut covers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            covers.iter().find(|c| c.bytes == bytes).cloned().unwrap_or_else(|| {
+                let cover = Arc::new(Cover { bytes, art: OnceLock::new() });
+                covers.truncate(Self::KEPT - 1);
+                covers.push_front(cover.clone());
+                cover
+            })
+        };
+        let look = || Some(Art { file: save_art(Some(&cover.bytes))?, look: analysis::look_at(&cover.bytes) });
+        cover.art.get_or_init(look).clone()
+    }
+}
+
+fn read_file(guard: &mut ReadGuard, covers: &Covers, file_path: &Path) -> Read {
     let read = guard.read(file_path, || {
         #[cfg(test)]
         super::crash_guard::tests::die_here(file_path);
         // A panic over one broken file must not take the scan with it.
-        std::panic::catch_unwind(|| extract_metadata(&file_path.to_string_lossy())).ok().flatten()
+        std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut song = read_metadata(&file_path.to_string_lossy())?;
+            let art = song.album_art_bytes.take().and_then(|bytes| covers.art_of(bytes));
+            let cover = art.map(|art| {
+                song.take_look(art.look);
+                art.file
+            });
+            Some((song, cover))
+        }))
+        .ok()
+        .flatten()
     });
     match read {
-        Some(Some(mut m)) => {
-            let cover = save_art(m.album_art_bytes.take().as_deref());
-            Read::Song(Box::new(m), cover)
-        }
+        Some(Some((song, cover))) => Read::Song(Box::new(song), cover),
         Some(None) => Read::Failed("Could not read metadata"),
         None => Read::Failed("Skipped: Aurora closed unexpectedly twice while reading this file. It will be tried again once the file changes."),
     }
@@ -235,8 +298,7 @@ struct SameFile {
 fn row_of_same_file(
     conn: &Connection,
     path: &str,
-    mtime: Option<f64>,
-    size: Option<i64>,
+    now: FileStamp,
 ) -> rusqlite::Result<Option<SameFile>> {
     let row = conn
         .prepare_cached("SELECT id, file_mtime, missing_since, file_size FROM songs WHERE file_path = ?1")?
@@ -250,15 +312,9 @@ fn row_of_same_file(
         })
         .optional()?;
     Ok(row.and_then(|(id, stored, missing, stored_size)| {
-        let same = stored.zip(mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0) && agree(stored_size, size);
+        let same = stored.zip(now.mtime).is_some_and(|(a, b)| (a - b).abs() < 1.0) && agree(stored_size, now.size);
         same.then_some(SameFile { id, missing })
     }))
-}
-
-/// Asked before reading a file: nothing to read if the library already has it.
-fn unchanged(conn: &Connection, file_path: &Path) -> rusqlite::Result<Option<SameFile>> {
-    let size = std::fs::metadata(file_path).ok().map(|m| m.len() as i64);
-    row_of_same_file(conn, &super::stored_path(file_path), super::file_mtime(file_path), size)
 }
 
 fn keep_unchanged(
@@ -317,7 +373,9 @@ pub fn import_scanned_songs_opts(
     progress_cb: Option<&dyn Fn(ScanProgress)>,
     options: ImportOptions,
 ) -> Result<ScanResult> {
-    let audio_files = walk_audio_files(folder_path)?;
+    let _scanning = waveforms::Scanning::begin();
+    // From the folder's full path on: no symlink is followed below it, so the files come in the form they are stored in.
+    let audio_files = walk_audio_files(&super::stored_path(Path::new(folder_path)))?;
     let total_files = audio_files.len();
 
     if let Some(cb) = progress_cb {
@@ -331,9 +389,11 @@ pub fn import_scanned_songs_opts(
     let scan_prefix = super::missing::folder_prefix(folder_path);
     let mut folders = ScanFolders::before_scan(conn, folder_path)?;
 
-    // Reading (waveform, art, colours) is the slow part: workers do it, with no
+    // Reading (tags, art, colours) is the slow part: workers do it, with no
     // write lock held. This thread writes what they read, in walk order, in one
     // short transaction per batch.
+    let covers = Covers::default();
+    let mut stamps = VecDeque::new(); // of the files from `done` on
     let mut done = 0usize; // files handed out
     let mut written = 0usize;
     let mut cancelled_early = false;
@@ -344,14 +404,14 @@ pub fn import_scanned_songs_opts(
         let job_rx = Arc::new(Mutex::new(job_rx));
         let workers = scan_workers();
         for _ in 0..workers {
-            let (job_rx, read_tx, files) = (job_rx.clone(), read_tx.clone(), &audio_files);
+            let (job_rx, read_tx, files, covers) = (job_rx.clone(), read_tx.clone(), &audio_files, &covers);
             scope.spawn(move || {
                 let mut guard = None;
                 loop {
                     let job = job_rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok(i) = job else { break };
                     let guard = guard.get_or_insert_with(|| ReadGuard::begin(scanning_dir()));
-                    if read_tx.send((i, read_file(guard, &files[i]))).is_err() {
+                    if read_tx.send((i, read_file(guard, covers, &files[i]))).is_err() {
                         break;
                     }
                 }
@@ -378,8 +438,13 @@ pub fn import_scanned_songs_opts(
                         current: current.to_string(),
                     });
                 }
-                if unchanged(conn, file_path)?.is_some() {
-                    pending.push_back(Some(Read::Unchanged));
+                if stamps.is_empty() {
+                    let next = &audio_files[done..];
+                    stamps = stamps_of(&next[..next.len().min(STAMPED_AT_ONCE)]);
+                }
+                let stamp = stamps.pop_front().context("a file without a stamp")?;
+                if row_of_same_file(conn, &file_path.to_string_lossy(), stamp)?.is_some() {
+                    pending.push_back(Some(Read::Unchanged(stamp)));
                 } else {
                     job_tx.send(done)?;
                     pending.push_back(None);
@@ -397,15 +462,16 @@ pub fn import_scanned_songs_opts(
                     written += 1;
                     result.scanned += 1;
                     let read = match read {
-                        Read::Unchanged => match unchanged(conn, file_path)? {
+                        Read::Unchanged(stamp) => match row_of_same_file(conn, &file_path.to_string_lossy(), stamp)? {
                             Some(row) => {
-                                folders.add(&super::stored_path(file_path), row.id, false);
+                                folders.add(&file_path.to_string_lossy(), row.id, false);
                                 keep_unchanged(conn, row, &mut result, &mut playlist_song_ids)?;
                                 continue;
                             }
                             // Its row went to another file earlier in this scan.
                             None => read_file(
                                 own_guard.get_or_insert_with(|| ReadGuard::begin(scanning_dir())),
+                                &covers,
                                 file_path,
                             ),
                         },
@@ -420,7 +486,7 @@ pub fn import_scanned_songs_opts(
                             });
                             continue;
                         }
-                        Read::Unchanged => continue,
+                        Read::Unchanged(_) => continue,
                     };
                     let new_here = import_one(
                         conn,
@@ -456,7 +522,7 @@ pub fn import_scanned_songs_opts(
     if total_files == 0 {
         println!("Scan of {folder_path} found no audio files; not flagging missing songs");
     } else if !cancelled {
-        result.marked += super::missing::mark_missing_under(conn, folder_path, &now)?;
+        result.marked += super::missing::mark_missing_under(conn, folder_path, &audio_files, &now)?;
     }
 
     if !cancelled && Path::new(folder_path).is_dir() {
@@ -705,7 +771,7 @@ pub(crate) fn song_of_file(
         return Ok(exact);
     }
     let path = file_path.to_string_lossy();
-    let Some(file) = std::panic::catch_unwind(|| super::read_metadata(&path, false)).ok().flatten()
+    let Some(file) = std::panic::catch_unwind(|| super::read_metadata(&path)).ok().flatten()
     else {
         return Ok(None);
     };
@@ -753,7 +819,7 @@ fn import_one(
     let incoming_mtime = metadata.file_mtime;
 
     // Rule 1: exact file_path match
-    if let Some(row) = row_of_same_file(conn, incoming_path, incoming_mtime, metadata.file_size)? {
+    if let Some(row) = row_of_same_file(conn, incoming_path, FileStamp { mtime: incoming_mtime, size: metadata.file_size })? {
         keep_unchanged(conn, row, result, playlist_song_ids)?;
         return Ok(false);
     }
@@ -839,16 +905,12 @@ fn import_one(
         .featured_artists
         .as_ref()
         .and_then(|fa| serde_json::to_string(fa).ok());
-    let peaks_json = metadata
-        .waveform_peaks
-        .as_ref()
-        .and_then(|p| serde_json::to_string(p).ok());
 
     let (album, album_tag) = (edits::taken("album", "?3"), edits::taken("album_tag", "?3"));
     conn.execute(
         &format!("INSERT INTO songs
            (title, artist, album, duration, file_path, file_format,
-            album_art_path, source, waveform_peaks, dominant_color,
+            album_art_path, source, dominant_color,
             dominant_color_2, bleed_thumb, bleed_region_x, bleed_region_y,
             bleed_region_w, bleed_region_h, file_mtime,
             bitrate, sample_rate, bit_depth, file_size,
@@ -858,12 +920,12 @@ fn import_one(
             created_at, updated_at,
             year, genre, track_number, disc_number, album_artist,
             album_tag, metadata_version)
-         VALUES (?1,?2,{album},?4,?5,?6,?7,'local_scan',?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,{album_tag},1)"),
+         VALUES (?1,?2,{album},?4,?5,?6,?7,'local_scan',?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?8,{album_tag},1)"),
         rusqlite::params![
             metadata.title, metadata.artist, metadata.album,
             metadata.duration, incoming_path, incoming_fmt,
             art_path,
-            peaks_json, metadata.dominant_color, metadata.dominant_color_2,
+            metadata.album_artist, metadata.dominant_color, metadata.dominant_color_2,
             metadata.bleed_thumb, metadata.bleed_region_x, metadata.bleed_region_y,
             metadata.bleed_region_w, metadata.bleed_region_h, incoming_mtime,
             metadata.bitrate, metadata.sample_rate, metadata.bit_depth, metadata.file_size,
@@ -874,7 +936,6 @@ fn import_one(
             metadata.genre,
             metadata.track_number,
             metadata.disc_number,
-            metadata.album_artist,
         ],
     )?;
     let song_id = conn.last_insert_rowid();
@@ -950,10 +1011,6 @@ pub(crate) fn update_song_in_place(
         .featured_artists
         .as_ref()
         .and_then(|fa| serde_json::to_string(fa).ok());
-    let peaks_json = metadata
-        .waveform_peaks
-        .as_ref()
-        .and_then(|p| serde_json::to_string(p).ok());
 
     let words = [
         ("title", "?1"),
@@ -988,11 +1045,11 @@ pub(crate) fn update_song_in_place(
         &format!("UPDATE songs SET {sets}
            user_edits={says}, duration=?4, file_format=?5,
            album_art_path=COALESCE(?6, album_art_path),
-           waveform_peaks=?7, {of_cover}file_mtime=?15,
+           waveform_peaks=NULL, {of_cover}file_mtime=?15,
            bitrate=?16, sample_rate=?17, bit_depth=?18, file_size=?19,
            replaygain_track_gain=?20, replaygain_track_peak=?21,
            replaygain_album_gain=?22, replaygain_album_peak=?23,
-           updated_at=?26, file_path=?33, metadata_version=1, missing_since=NULL
+           updated_at=?26, file_path=?7, metadata_version=1, missing_since=NULL
          WHERE id=?27"),
         rusqlite::params![
             metadata.title,
@@ -1001,7 +1058,7 @@ pub(crate) fn update_song_in_place(
             metadata.duration,
             metadata.file_format,
             art_path,
-            peaks_json,
+            metadata.file_path,
             metadata.dominant_color,
             metadata.dominant_color_2,
             metadata.bleed_thumb,
@@ -1027,7 +1084,6 @@ pub(crate) fn update_song_in_place(
             metadata.track_number,
             metadata.disc_number,
             metadata.album_artist,
-        metadata.file_path,
         ],
     )?;
     set_recording(conn, id, metadata)?;
@@ -1065,8 +1121,7 @@ fn song_json_from_metadata(metadata: &ScannedMetadata, song_id: i64) -> serde_js
         "sample_rate": metadata.sample_rate,
         "bit_depth": metadata.bit_depth,
         "file_size": metadata.file_size,
-        // in the library, and `GET /songs/{id}` gives them: in the answer of a first scan they were ten kilobytes a
-        // song, and a large folder's answer took gigabytes
+        // not made yet, see `waveforms`
         "waveform_peaks": null,
         "dominant_color": metadata.dominant_color,
         "dominant_color_2": metadata.dominant_color_2,
@@ -1125,6 +1180,29 @@ pub fn create_minimal_wav() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scanner::extract_metadata;
+
+    #[test]
+    fn songs_of_one_album_share_one_look_at_their_cover_and_another_cover_gets_its_own() {
+        let png = |shade: u8| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(80, 80, image::Rgb([shade, 40, 90]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let covers = Covers::default();
+        let (one, same, other) = (covers.art_of(png(200)), covers.art_of(png(200)), covers.art_of(png(20)));
+        let (one, same, other) = (one.unwrap(), same.unwrap(), other.unwrap());
+        assert_eq!((&one.file, &one.look.color), (&same.file, &same.look.color));
+        assert!(one.file != other.file && one.look.color != other.look.color);
+        assert_eq!(covers.0.lock().unwrap().len(), 2);
+
+        for shade in 100..140 {
+            covers.art_of(png(shade));
+        }
+        assert_eq!(covers.0.lock().unwrap().len(), Covers::KEPT);
+    }
 
     #[test]
     fn test_walk_audio_files_nonexistent() {
