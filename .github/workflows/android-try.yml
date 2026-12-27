@@ -249,10 +249,12 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           sdcard-path-or-size: 200M
+          # one after the other whatever comes of them; the last line says whether a check failed
           script: |
-            node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out
-            node scripts/android-try/phone.mjs songs out/phone apk/aurora-x86_64.apk
-            node scripts/android-try/pictures.mjs demo out/pictures apk/aurora-arm64.apk
+            node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out || touch failed
+            node scripts/android-try/phone.mjs songs out/phone apk/aurora-x86_64.apk || touch failed
+            node scripts/android-try/pictures.mjs demo out/pictures apk/aurora-arm64.apk || touch failed
+            test ! -e failed
 
       - name: What was heard
         if: always()

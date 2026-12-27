@@ -283,6 +283,7 @@ try {
     }
   }
   log("PHONE, FAILED CHECKS:", failures)
+  if (failures) process.exitCode = 1
 } catch (e) {
   log("DRIVER FAILED:", e.stack)
   shot("failed")

@@ -236,6 +236,7 @@ try {
     }
   }
   log("PICTURES, FAILED CHECKS:", failures)
+  if (failures) process.exitCode = 1
 } catch (e) {
   log("DRIVER FAILED:", e.stack)
   shot("failed")
