@@ -305,6 +305,36 @@ describe("Scene", () => {
     expect(w.drawn.length - before).toBeLessThanOrEqual(31)
   })
 
+  it("draws no more on a fast screen than there is to see", async () => {
+    for (const hertz of [75, 90, 120, 144, 165, 240, 360]) {
+      const w = world()
+      w.scene.setPlaying(true)
+      await w.run(3)
+      const before = w.drawn.length
+      await w.run(1, 1000 / hertz)
+      const light = w.drawn.length - before
+      expect(light, `${hertz} Hz`).toBeGreaterThanOrEqual(29)
+      expect(light, `${hertz} Hz`).toBeLessThanOrEqual(45)
+      // someone moves over the page
+      w.scene.touch()
+      await w.run(0.8, 1000 / hertz)
+      const near = (w.drawn.length - before - light) / 0.8
+      expect(near, `${hertz} Hz`).toBeGreaterThanOrEqual(58)
+      expect(near, `${hertz} Hz`).toBeLessThanOrEqual(92)
+    }
+  })
+
+  it("moves covers with every picture of a fast screen", async () => {
+    const w = world()
+    w.scene.setSong(queue, 10)
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    w.scene.lift(true)
+    await w.run(0.2, 1000 / 240)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(46)
+  })
+
   it("drops to four frames a second when the light show is off", async () => {
     const w = world()
     w.scene.setMode("off")

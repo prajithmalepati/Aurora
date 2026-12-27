@@ -2,7 +2,7 @@
    hands the renderer one description per frame. It knows nothing about React, the stores or the page. */
 import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
-import { clamp, lerp, smooth } from "./math"
+import { clamp, lerp, smooth, TOO_SOON } from "./math"
 import {
   landOf,
   loadCover,
@@ -495,7 +495,7 @@ export class Scene {
   private tilesShown = 0
   private awake = 0
   private still = false
-  private odd = false
+  private rested = false
   private raf = 0
   private slow = 0
   private lv: Levels4 = [0, 0, 0, 0]
@@ -1176,17 +1176,25 @@ export class Scene {
   private frame(now: number): void {
     this.raf = 0
     if (this.disposed) return
-    // nothing is moving but the light: half the frames look the same and cost half as much
     // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
     if (!this.due && this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
       this.schedule()
       return
     }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
-    if (quiet && !this.due && (this.odd = !this.odd)) {
+    // nothing is moving but the light: about thirty frames a second look the same and cost half as much, on a fast
+    // screen an eighth. Never two in a row, so that a slow machine gets its rest too
+    if (!this.due && this.still && now - this.last < (quiet ? 24 : TOO_SOON)) {
+      this.rested = true
       this.schedule()
       return
     }
+    if (quiet && !this.due && !this.rested) {
+      this.rested = true
+      this.schedule()
+      return
+    }
+    this.rested = false
     this.due = false
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)

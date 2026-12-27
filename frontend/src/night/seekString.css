@@ -19,7 +19,6 @@
   flex: 1;
   height: 40px;
   min-width: 0;
-  --p: 0%;
   --h: 0%;
   cursor: pointer;
   touch-action: none;
@@ -53,7 +52,7 @@
 }
 .night-seek-thumb {
   position: absolute;
-  left: var(--p);
+  left: 0;
   top: 50%;
   width: 14px;
   height: 14px;
@@ -62,6 +61,7 @@
   background: var(--night-lit);
   box-shadow: 0 1px 5px rgb(0 0 0 / 0.45);
   transform: scale(0.72);
+  will-change: translate;
   transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
   pointer-events: none;
 }
