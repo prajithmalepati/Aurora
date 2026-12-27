@@ -20,7 +20,7 @@ You need [Rust](https://rustup.rs), Node.js 22 or newer and, on Linux, the devel
 # the server, with a library of its own
 mkdir -p /tmp/aurora-dev
 cd rust
-AURORA_DATA_DIR=/tmp/aurora-dev AURORA_DB_PATH=/tmp/aurora-dev/aurora.db cargo run -p aurora_server
+AURORA_DATA_DIR=/tmp/aurora-dev AURORA_DB_PATH=/tmp/aurora-dev/aurora.db cargo run --release -p aurora_server
 
 # the window, in a second terminal: http://localhost:5173
 cd frontend
