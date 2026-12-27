@@ -1,3 +1,4 @@
+import { onAndroid } from "@/lib/android"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Switch } from "../controls"
 import { differs, type Setting } from "../setting"
@@ -7,6 +8,8 @@ const NAME = "Let other programs on this computer ask Aurora to look for new son
 export function useTools(): Setting[] {
   const on = useSettingsStore((s) => s.tools)
   const set = useSettingsStore((s) => s.setTools)
+  // other programs on a phone cannot reach it
+  if (onAndroid) return []
   return [
     {
       id: "tools", group: "connections", section: "Other programs", name: NAME,

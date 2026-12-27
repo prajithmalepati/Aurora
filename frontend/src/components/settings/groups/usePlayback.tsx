@@ -110,6 +110,6 @@ export function usePlayback(): Setting[] {
       ...differs(s.audioEngine, "web", s.setAudioEngine),
     })
   }
-  // a phone plays with Android's own player: no fade from song to song, and no choice of engine
-  return onAndroid ? settings.filter((s) => !s.id.startsWith("fade") && s.id !== "engine") : settings
+  // a phone plays with Android's own player: no fade from song to song, no choice of engine and no equalizer
+  return onAndroid ? settings.filter((s) => !s.id.startsWith("fade") && !["engine", "equalizer"].includes(s.id)) : settings
 }

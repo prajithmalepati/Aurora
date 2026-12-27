@@ -1,3 +1,4 @@
+import { onAndroid } from "@/lib/android"
 import type { KeptList, KeptStatus, KeptStop } from "@/stores/keptStore"
 
 const GB = 1024 ** 3
@@ -28,14 +29,14 @@ export function keptWords({ lists, bytes, limit, stopped }: KeptStatus): { text:
   const text = limit === null ? sizeWords(bytes) : `${sizeWords(bytes)} of ${sizeWords(limit)}`
   const warn = {
     limit: "The limit is reached, so no more songs are kept. Choose a larger limit, or stop keeping a list.",
-    disk_full: "This computer's disk is full, so no more songs are kept. Make some room on it.",
+    disk_full: onAndroid ? "This phone is full, so no more songs are kept. Make some room on it." : "This computer's disk is full, so no more songs are kept. Make some room on it.",
     folder: "Aurora cannot write to its folder for kept songs.",
     sign_in: "Some songs are still missing. Sign in to your server again.",
     unreachable: "Some songs are still missing. The server does not answer; Aurora tries again by itself.",
   }
   if (stopped) return { text, warn: warn[stopped] }
   if (limit !== null && bytes >= 0.9 * limit) return { text, warn: "Almost full." }
-  return { text: lists.length ? text : `${text}. Right-click a playlist or an album with songs from your server to keep it.`, warn: null }
+  return { text: lists.length ? text : `${text}. ${onAndroid ? "Hold" : "Right-click"} a playlist or an album with songs from your server to keep it.`, warn: null }
 }
 
 export const LIMITS = [5, 10, 25, 50, 100]

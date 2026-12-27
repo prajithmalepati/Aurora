@@ -4,6 +4,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { LANGUAGE_NAMES, megabytes, useTranslatorStore, type TranslatorLanguage } from "@/stores/translatorStore"
 import { PronunciationButton } from "./Pronunciation"
 import type { SongEnglish } from "./useEnglish"
+import { device } from "@/lib/android"
 
 const WHY = {
   offline: "The download stopped. Check the internet connection.",
@@ -102,7 +103,7 @@ export function WordTools({ sounds, song, className = "" }: { sounds: boolean; s
         <div className="translation-note" role="status">
           {state === "working" && !song.english?.some(Boolean) ? "Translating…"
             : state === "failed" ? <>The translation did not work. <button type="button" onClick={song.again}>Try again</button></>
-            : song.english?.some(Boolean) ? "Translated on this computer. It can be wrong."
+            : song.english?.some(Boolean) ? `Translated on this ${device}. It can be wrong.`
             : state === "done" ? "These words could not be translated." : null}
         </div>
       )}

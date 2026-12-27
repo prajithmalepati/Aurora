@@ -1,3 +1,4 @@
+import { device, onAndroid } from "@/lib/android"
 import type { About, Item, ItemId, Keeping, Target } from "./types"
 
 const LABELS: Record<ItemId, string> = {
@@ -22,7 +23,7 @@ const LABELS: Record<ItemId, string> = {
   show: "Show in list",
   delete: "Delete",
   deleteSongs: "Delete from library",
-  keep: "Keep on this computer",
+  keep: `Keep on this ${device}`,
   unkeep: "Stop keeping",
   reset: "Reset",
 }
@@ -76,8 +77,9 @@ function groups(t: Target): Wanted[][] {
       return [PLAY, COLLECT, ["folder", "makePlaylists"]]
     case "playlist":
       return [
+        // the window of a phone saves no files
         t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],
-        ["edit", !!t.missing && "saveMissing"], keeping(t), ["delete"],
+        ["edit", !!t.missing && !onAndroid && "saveMissing"], keeping(t), ["delete"],
       ]
     case "smart":
       return [PLAY, COLLECT, ["editInMix", "rename"], ["delete"]]
