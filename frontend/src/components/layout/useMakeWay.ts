@@ -2,6 +2,7 @@
    A side panel lies over the page. The one thing that makes way for it is the head's buttons: they slide left by what the
    panel would cover, with the panel, where there is room for that. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
+import { phoneShape } from "@/lib/phone"
 import { prefersStill } from "@/lib/prefersStill"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
@@ -66,6 +67,8 @@ function fit(head: HTMLElement, rows: HTMLElement[], end: number, stands: (heigh
 /** The head without a panel. */
 function settle(head: HTMLElement, rows: HTMLElement[]) {
   free(head)
+  // a phone's head has its lines from phone.css, and there a panel lies over all of it
+  if (phoneShape()) return
   if (!head.matches(".shelf-head")) return
   const height = head.offsetHeight
   // a sentence that gets more room may need a line less
@@ -75,6 +78,7 @@ function settle(head: HTMLElement, rows: HTMLElement[]) {
 /** Give the head the panel's room, if its parts still stand beside each other then, in as many lines as before. */
 function makeRoom(head: HTMLElement, rows: HTMLElement[]) {
   settle(head, rows)
+  if (phoneShape()) return
   const end = panelEdge(document.documentElement.clientWidth) - GAP
   const room = head.getBoundingClientRect().right - end
   if (room <= parseFloat(getComputedStyle(head).paddingRight || "0")) return

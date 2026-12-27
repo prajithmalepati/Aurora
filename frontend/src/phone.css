@@ -11,7 +11,7 @@ html[data-phone] {
   --stage-pad: var(--safe-top);
   --head: 68px;
   /* how high the large controls of the song page are: its title and words end above them */
-  --lifted: 236px;
+  --lifted: 188px;
 }
 html[data-phone="tall"] {
   --stage: max(0px, min(22vh, 230px));
@@ -19,9 +19,13 @@ html[data-phone="tall"] {
 html[data-phone="wide"] {
   --lifted: 98px;
 }
-/* a playlist's buttons, and an album's, have a line of their own */
-html[data-phone="tall"]:has(.shelf-head :is(.head-crowd, .shelf-back)) {
-  --head: 112px;
+/* a head stays above every list, also one without covers */
+html[data-phone]:not([data-shelf]) {
+  --under-head: var(--head);
+}
+/* a playlist's buttons, an album's and a search field have a line of their own */
+html[data-phone="tall"]:has(.night-main .shelf-head :is(.head-crowd, .shelf-back, .view-search)) {
+  --head: 116px;
 }
 
 /* ---------- the frame ---------- */
@@ -199,11 +203,10 @@ html[data-phone][data-night-now] .night-dock {
   padding-bottom: calc(8px + var(--safe-bottom));
 }
 html[data-phone="tall"][data-night-now] .night-bar {
-  height: 222px;
+  height: 174px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 40px 40px 68px 48px;
+  grid-template-rows: 40px 68px 48px;
   grid-template-areas:
-    "who"
     "sk"
     "tp"
     "side";
@@ -212,17 +215,12 @@ html[data-phone="tall"][data-night-now] .night-bar {
   padding: 0 14px;
   border-radius: 28px;
 }
+/* the title above says it already; the small cover keeps a box, for the large one flies out of it */
 html[data-phone="tall"][data-night-now] .night-who {
-  min-height: 40px;
-}
-html[data-phone="tall"][data-night-now] .night-mini {
-  width: 40px;
+  position: absolute;
+  left: 14px;
+  top: 0;
   visibility: hidden;
-}
-html[data-phone="tall"][data-night-now] .night-nx {
-  left: 4px;
-  text-align: center;
-  right: 4px;
 }
 html[data-phone="tall"][data-night-now] .night-tp {
   justify-content: space-between;
@@ -267,6 +265,11 @@ html[data-phone] .night-back {
   left: calc(12px + var(--safe-left));
   top: calc(10px + var(--safe-top));
   height: 44px;
+  z-index: 2;
+}
+html[data-phone] .night-light {
+  top: calc(8px + var(--safe-top));
+  right: calc(12px + var(--safe-right));
   z-index: 2;
 }
 html[data-phone] .night-title {
@@ -332,30 +335,39 @@ html[data-phone] .sky-lines button {
 html[data-phone] .shelf-head {
   flex-wrap: nowrap;
   align-content: center;
-  gap: 8px 12px;
+  gap: 8px 10px;
+  height: var(--head);
   padding: 0 16px;
 }
-html[data-phone] .shelf-name {
+/* a page without covers has the same head at its top, and it stays */
+html[data-phone] .flat-head {
+  --head: inherit;
+  top: 0;
+}
+html[data-phone] .shelf-head .shelf-name {
   flex: 1 1 0;
   min-width: 0;
-  max-width: none;
 }
-html[data-phone] .shelf-title {
+html[data-phone] .shelf-head .shelf-title {
+  flex: 1 1 0;
   flex-direction: column;
   align-items: stretch;
   gap: 0;
   min-width: 0;
 }
-html[data-phone] .shelf-title h1 {
-  font-size: 28px;
+html[data-phone] .shelf-head .shelf-title h1 {
+  font-size: 26px;
 }
-html[data-phone] .shelf-title p {
+html[data-phone] .shelf-head .shelf-title p {
   max-width: none;
+  contain: none;
   font-size: 12.5px;
   line-height: 1.3;
 }
-html[data-phone] .shelf-controls {
+html[data-phone] .shelf-head .shelf-controls:is(*, :has(.view-search, .tool)) {
   flex: none;
+  gap: 4px;
+  margin: 0;
 }
 html[data-phone] .shelf-head .head-word {
   position: absolute;
@@ -364,31 +376,34 @@ html[data-phone] .shelf-head .head-word {
   overflow: hidden;
   clip-path: inset(50%);
 }
-html[data-phone] .shelf-head :is(.btn-go, .btn-sec):has(> .head-word) {
-  width: 44px;
-  padding: 0;
-}
-html[data-phone] .shelf-back {
+html[data-phone] .shelf-head :is(.btn-round, .shelf-back, .tool, .btn-go:has(> .head-word), .btn-sec:has(> .head-word)) {
   width: 44px;
   height: 44px;
+  padding: 0;
 }
-html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back) {
+html[data-phone] .shelf-play {
+  gap: 0;
+  margin: 0;
+}
+/* while songs are ticked the line belongs to them */
+html[data-phone] .shelf-head:has([data-ticking]) .shelf-play {
+  display: none;
+}
+html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back, .view-search) {
   flex-wrap: wrap;
 }
-html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back) .shelf-name {
-  flex-basis: 100%;
-}
-/* the way back keeps its place beside the name */
-html[data-phone="tall"] .shelf-head:has(.shelf-back) .shelf-name {
-  flex: 1 1 0;
-}
-html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back) .shelf-title h1 {
-  font-size: 24px;
-}
-html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back) .shelf-controls {
+html[data-phone="tall"] .shelf-head:has(.head-crowd, .shelf-back, .view-search) .shelf-controls {
   flex: 1 1 100%;
-  gap: 6px;
-  margin: 0;
+  justify-content: flex-start;
+}
+html[data-phone] .shelf-head .view-search {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+html[data-phone="wide"] .shelf-head .view-search {
+  width: 220px;
 }
 /* the search tab searches; what the menu beside them offers too is left to it */
 html[data-phone] .shelf-head:has(.head-crowd, .shelf-back) :is(.view-search, .head-spare, [aria-label="Edit playlist"]) {
@@ -401,24 +416,6 @@ html[data-phone] .shelf-head:has(.head-crowd, .shelf-back) .shelf-controls > .mo
 html[data-phone] .shelf-ring:not([data-keys]) {
   display: none;
 }
-html[data-phone] .night-main header.sticky {
-  padding: 8px 16px 12px;
-}
-html[data-phone] .night-main header.sticky .view-title {
-  font-size: 30px;
-}
-html[data-phone] .view-search {
-  flex: 1 1 100%;
-  width: 100%;
-  margin: 0;
-}
-html[data-phone] .wall-head {
-  gap: 10px;
-}
-html[data-phone] .wall-head h1 {
-  font-size: 30px;
-}
-
 /* ---------- touch: nothing smaller than 44 px ---------- */
 html[data-phone] :is(.btn-go, .btn-sec, .btn-quiet, .btn-danger) {
   min-height: 44px;
@@ -487,9 +484,6 @@ html[data-phone] .song-row > td {
 html[data-phone] .song-tools button:not(.switch) {
   min-height: 44px;
   min-width: 44px;
-}
-html[data-phone] .song-tools [class*="min-w-[180px]"] button {
-  width: 100%;
 }
 html[data-phone] .song-grip {
   width: 44px;
@@ -588,59 +582,35 @@ html[data-phone] .mix-head {
   position: relative;
   padding: 8px 16px 0;
 }
-html[data-phone] .mix-top {
-  gap: 6px;
-}
-html[data-phone] .mix-search {
-  flex: 1;
-  width: auto;
-  gap: 8px;
-  height: 44px;
-  padding: 0 12px;
-  border-radius: 22px;
-}
-html[data-phone] .mix-search input {
-  text-overflow: ellipsis;
-}
-html[data-phone] .mix-write {
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: 22px;
-}
-html[data-phone] .mix-write span {
-  display: none;
-}
-html[data-phone] .mix-mid {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
+html[data-phone] .mix-head .shelf-head {
+  height: auto;
   min-height: 0;
-  padding: 10px 0;
+  padding: 0 0 10px;
 }
-html[data-phone] .mix-mid h1 {
-  font-size: 26px;
-  max-height: none;
-  mask-image: none;
+html[data-phone] .mix-head .shelf-head.flat-head:has(.mix-say) {
+  padding-block: 0 10px;
+}
+html[data-phone] .mix-head .shelf-head.flat-head:has(.mix-say) .shelf-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* three lines of the sentence, and more of it is scrolled to */
+html[data-phone] .mix-head .shelf-head.flat-head .shelf-title h1:has(.mix-say) {
+  max-height: 124px;
+  font-size: 24px;
+  line-height: 40px;
+}
+html[data-phone="wide"] .mix-head .shelf-head.flat-head .shelf-title h1:has(.mix-say) {
+  max-height: 44px;
 }
 html[data-phone] .mix-token {
   min-height: 36px;
 }
 html[data-phone] .mix-clear {
+  width: 44px;
   height: 44px;
-  min-width: 44px;
   margin: 0;
   border-radius: 22px;
-}
-html[data-phone] .mix-acts {
-  align-self: stretch;
-  gap: 6px;
-  padding: 0;
-}
-html[data-phone] .mix-acts :is(.btn-go, .btn-sec) {
-  flex: 1 1 auto;
-  padding: 0 10px;
 }
 /* the filters on one line, which is pushed sideways; count and order on the next, which stays */
 html[data-phone] .mix-filters {
@@ -681,18 +651,7 @@ html[data-phone] .mix-seg button {
   height: 44px;
   border-radius: 20px;
 }
-/* on its side the words and the ways to play share a line, and so do the filters and the order */
-html[data-phone="wide"] .mix-mid {
-  flex-direction: row;
-  align-items: center;
-  padding: 6px 0;
-}
-html[data-phone="wide"] .mix-acts {
-  align-self: center;
-}
-html[data-phone="wide"] .mix-acts :is(.btn-go, .btn-sec) {
-  padding: 0 16px;
-}
+/* on its side the filters and the order share a line */
 html[data-phone="wide"] .mix-filters {
   display: flex;
   flex-wrap: nowrap;
