@@ -89,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: Some(watcher_handle),
         aurora_token,

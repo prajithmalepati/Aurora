@@ -22,6 +22,7 @@ fn build_state() -> Arc<AppState> {
     Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

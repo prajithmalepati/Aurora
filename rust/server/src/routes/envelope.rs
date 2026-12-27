@@ -10,19 +10,35 @@ use serde_json::Value;
 
 /// Success envelope with data + message. No meta.
 pub fn ok(data: Value, message: &str) -> Json<Value> {
-    Json(serde_json::json!({
-        "data": data,
-        "message": message,
-    }))
+    Json(wrapped(data, message))
+}
+
+/// `json!` would copy all of `data`: with a long list that took as long as reading it.
+fn wrapped(data: Value, message: &str) -> Value {
+    let mut answer = serde_json::Map::new();
+    answer.insert("data".into(), data);
+    answer.insert("message".into(), message.into());
+    Value::Object(answer)
+}
+
+/// The same for data that is JSON already.
+pub fn written(data: &[u8], meta: Option<&Value>) -> Response {
+    let mut body = Vec::with_capacity(data.len() + 256);
+    body.extend_from_slice(b"{\"data\":");
+    body.extend_from_slice(data);
+    body.extend_from_slice(b",\"message\":\"ok\"");
+    if let Some(meta) = meta {
+        body.extend_from_slice(format!(",\"meta\":{meta}").as_bytes());
+    }
+    body.push(b'}');
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 /// Success envelope with data + message + meta.
 pub fn ok_meta(data: Value, message: &str, meta: Value) -> Json<Value> {
-    Json(serde_json::json!({
-        "data": data,
-        "message": message,
-        "meta": meta,
-    }))
+    let mut answer = wrapped(data, message);
+    answer["meta"] = meta;
+    Json(answer)
 }
 
 /// 404 JSON response.

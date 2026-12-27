@@ -52,6 +52,7 @@ async fn get(uri: &str) -> Reply {
     let app = aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

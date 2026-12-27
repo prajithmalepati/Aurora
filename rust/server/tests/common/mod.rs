@@ -30,6 +30,7 @@ pub fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>, tempfile::
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_and_migrate(&db_path).unwrap()),
         db_path: Some(db_path),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: token.map(str::to_string),

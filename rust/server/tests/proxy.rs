@@ -252,6 +252,7 @@ async fn every_way_out_asks_it() {
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_and_migrate(&db_path).unwrap()),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(AddonState::with_translator(Translator::new("https://models.example/", &TABLE))),
         watcher_handle: None,
         aurora_token: None,

@@ -9,6 +9,7 @@
 //! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
 
 pub mod edits;
+pub mod first_covers;
 pub mod history;
 pub mod kept;
 pub mod library_index;
@@ -203,6 +204,11 @@ fn clear_leftovers(db_path: &Path) {
     }
 }
 
+/// A scanned song carries ten kilobytes of peaks, and every search walks past them. Mapped, those pages are not
+/// copied: at 20,000 songs a word is found in 24 ms instead of 141. The price: a read error of the disk ends the
+/// server instead of one request, and the app starts it again. 1 GiB; what lies beyond is read as before.
+const MAPPED: &str = "PRAGMA mmap_size = 1073741824;";
+
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
 /// apply the migration ladder, and return the connection.
 ///
@@ -230,10 +236,7 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
-    // A scanned song carries ten kilobytes of peaks, and every search walks past them. Mapped, those pages are not
-    // copied: at 20,000 songs a word is found in 24 ms instead of 141. The price: a read error of the disk ends the
-    // server instead of one request, and the app starts it again. 1 GiB; what lies beyond is read as before.
-    conn.execute_batch("PRAGMA mmap_size = 1073741824;")?;
+    conn.execute_batch(MAPPED)?;
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
@@ -282,6 +285,7 @@ pub fn open_readonly(db_path: &Path) -> Result<Connection> {
 
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    conn.execute_batch(MAPPED)?;
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;

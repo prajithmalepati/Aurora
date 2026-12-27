@@ -321,7 +321,17 @@ pub fn get_songs_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<serde_json
             by_id.insert(id, song);
         }
     }
-    Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
+    // each is handed over; one that is asked for twice is copied
+    let mut left = std::collections::HashMap::with_capacity(ids.len());
+    for id in ids {
+        *left.entry(*id).or_insert(0) += 1;
+    }
+    let mut take = |id: &i64| {
+        let times = left.get_mut(id)?;
+        *times -= 1;
+        if *times == 0 { by_id.remove(id) } else { by_id.get(id).cloned() }
+    };
+    Ok(ids.iter().filter_map(&mut take).collect())
 }
 
 fn by_ids_sql(count: usize) -> String {
@@ -577,33 +587,7 @@ pub fn remove_tag(conn: &Connection, song_id: i64, tag_id: i64) -> Result<()> {
 /// matching row's sorted union tag set (tags + playlist names), the contract
 /// the filter API has always had. Songs flagged missing never match.
 pub fn filter_songs(conn: &Connection, query: &str) -> Result<Vec<serde_json::Value>> {
-    let (expr, quoted_tags) = filter::parse(query)?;
-    filter::sql::register_functions(conn)?;
-    let compiled = filter::sql::compile(&expr, &quoted_tags);
-
-    let sql = format!(
-        "{} WHERE {} GROUP BY s.id",
-        filter_select(),
-        compiled.where_sql
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(
-        rusqlite::params_from_iter(compiled.params.iter()),
-        |row| row_to_song(row, false),
-    )?;
-
-    let mut results = Vec::new();
-    for row_result in rows {
-        let mut song = row_result?;
-        replace_with_sorted_tag_set(&mut song);
-        results.push(song);
-    }
-
-    // Order is part of the contract when no paging is requested: lowercased
-    // title with Unicode rules, stable over id order.
-    results.sort_by_cached_key(|song| song.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase());
-
-    Ok(results)
+    Ok(serde_json::from_slice(&filter_songs_written(conn, query)?.json)?)
 }
 
 /// Paging for `filter_songs_page`.
@@ -643,25 +627,22 @@ pub fn filter_songs_page(
     )?;
 
     let order = if page.order == "desc" { "DESC" } else { "ASC" };
+    // the page's ids first, as in `list_songs`: tags and playlists are joined for its songs only
     let sql = format!(
-        "{} WHERE {} GROUP BY s.id ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
-        filter_select(),
+        "SELECT s.id, COALESCE(ae.play_count, 0) AS play_count, ae.last_played_at AS last_played_at \
+         FROM songs s{FILTER_JOINS} WHERE {} ORDER BY {} {order}, s.id ASC LIMIT ? OFFSET ?",
         compiled.where_sql,
         sort_column(page.sort),
     );
     let mut params = compiled.params.clone();
     params.push(rusqlite::types::Value::Integer(page.limit));
     params.push(rusqlite::types::Value::Integer(page.offset));
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
-        row_to_song(row, false)
-    })?;
-    let mut songs = Vec::new();
-    for r in rows {
-        let mut song = r?;
-        replace_with_sorted_tag_set(&mut song);
-        songs.push(song);
-    }
+    let ids = conn
+        .prepare(&sql)?
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    let mut songs = get_songs_by_ids(conn, &ids)?;
+    songs.iter_mut().for_each(replace_with_sorted_tag_set);
     Ok((songs, total))
 }
 
@@ -1000,7 +981,22 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
 
 /// Get a single playlist with its songs ordered by position.
 pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_json::Value>> {
-    // Fetch playlist metadata
+    let Some(mut map) = playlist_head(conn, playlist_id)? else { return Ok(None) };
+    let songs = conn
+        .prepare(&playlist_songs_sql())?
+        .query_map([playlist_id], row_to_playlist_song)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    map.insert("song_count".into(), songs.len().into());
+    map.insert("songs".into(), serde_json::Value::Array(songs));
+    Ok(Some(serde_json::Value::Object(map)))
+}
+
+fn playlist_songs_sql() -> String {
+    format!("{PLAYLIST_SONG_SELECT} WHERE ps.playlist_id = ?1 GROUP BY s.id ORDER BY ps.position ASC")
+}
+
+/// What `get_playlist` says about a playlist besides its songs and their number.
+fn playlist_head(conn: &Connection, playlist_id: i64) -> Result<Option<serde_json::Map<String, serde_json::Value>>> {
     let meta = conn.query_row(
         "SELECT id, name, color, emoji, image_url, \
          crossfade_enabled, crossfade_duration_s, \
@@ -1030,19 +1026,6 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
         Err(e) => return Err(e.into()),
     };
 
-    // Fetch songs
-    let sql = format!(
-        "{PLAYLIST_SONG_SELECT} WHERE ps.playlist_id = ?1 GROUP BY s.id ORDER BY ps.position ASC"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let song_rows = stmt.query_map([playlist_id], row_to_playlist_song)?;
-    let mut songs = Vec::new();
-    for r in song_rows {
-        songs.push(r?);
-    }
-    let song_count = songs.len() as i64;
-
-    // Build detail response
     let mut map = serde_json::Map::new();
     map.insert("id".into(), serde_json::json!(id));
     map.insert("name".into(), serde_json::json!(name));
@@ -1054,17 +1037,15 @@ pub fn get_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<serde_
     if let Some(curve) = curve {
         map.insert("crossfade_curve".into(), serde_json::json!(curve));
     }
-    map.insert("song_count".into(), serde_json::json!(song_count));
     map.insert("dominant_color".into(), serde_json::json!(dc));
     map.insert("dominant_color_2".into(), serde_json::json!(dc2));
-    map.insert("songs".into(), serde_json::Value::Array(songs));
     let waiting = super::waiting::of_playlist(conn, playlist_id)?;
     if !waiting.is_empty() {
         map.insert("waiting".into(), serde_json::Value::Array(waiting));
     }
     map.insert("created_at".into(), serde_json::json!(created_at));
     map.insert("updated_at".into(), serde_json::json!(updated_at));
-    Ok(Some(serde_json::Value::Object(map)))
+    Ok(Some(map))
 }
 
 /// The shapes a fade can have (the window's `CURVES`).
@@ -1333,6 +1314,26 @@ pub fn remove_song_from_playlist(conn: &Connection, playlist_id: i64, song_id: i
     super::waiting::close_gap(&tx, playlist_id, position)?;
     tx.commit()?;
     Ok(())
+}
+
+/// Remove many songs from a playlist in one go. Songs that are not in it are passed over; returns those that were.
+pub fn remove_songs_from_playlist(conn: &Connection, playlist_id: i64, song_ids: &[i64]) -> Result<Vec<i64>, PlaylistError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    takes_songs(&tx, playlist_id)?;
+    let mut removed = Vec::new();
+    for id in song_ids {
+        let place = "DELETE FROM playlist_songs WHERE playlist_id = ?1 AND song_id = ?2 RETURNING position";
+        let position: Option<i64> =
+            tx.prepare_cached(place)?.query_row([playlist_id, *id], |row| row.get(0)).optional()?;
+        removed.extend(position.map(|position| (position, *id)));
+    }
+    // from the end, so that the places of those still to be closed are right
+    removed.sort_unstable();
+    for (position, _) in removed.iter().rev() {
+        super::waiting::close_gap(&tx, playlist_id, *position)?;
+    }
+    tx.commit()?;
+    Ok(removed.into_iter().map(|(_, id)| id).collect())
 }
 
 /// Reorder songs in a playlist: `song_ids` names each of them once. `waiting` says at which place of the whole list, songs
@@ -2094,10 +2095,10 @@ pub fn get_album_songs(
     let sql = format!(
         "{} WHERE s.missing_since IS NULL AND COALESCE(s.album, 'Unknown Album') = ?1 GROUP BY s.id \
          ORDER BY {ALBUM_ORDER}",
-        SONG_SELECT
+        list_select()
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([album_name], |row| row_to_song(row, true))?;
+    let rows = stmt.query_map([album_name], |row| row_to_song(row, false))?;
     let mut songs = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     let Some(artist) = artist else { return Ok((None, songs)) };
     let all = albums(conn, Some(album_name), false)?;
@@ -2819,10 +2820,7 @@ pub fn delete_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<bool
 /// Resolve a smart playlist: load its stored query and run the filter engine.
 /// Returns `Ok(None)` if the ID is absent or refers to a manual playlist.
 /// Returns `Err` if the stored query cannot be parsed (degraded state).
-pub fn resolve_smart_playlist(
-    conn: &Connection,
-    playlist_id: i64,
-) -> Result<Option<Vec<serde_json::Value>>> {
+pub fn resolve_smart_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<Written>> {
     use rusqlite::OptionalExtension;
 
     let query: Option<String> = conn
@@ -2832,14 +2830,7 @@ pub fn resolve_smart_playlist(
             |r| r.get(0),
         )
         .optional()?;
-
-    let query = match query {
-        Some(q) => q,
-        None => return Ok(None),
-    };
-
-    let songs = filter_songs(conn, &query)?;
-    Ok(Some(songs))
+    query.map(|query| filter_songs_written(conn, &query)).transpose()
 }
 
 /// Like `resolve_smart_playlist`, but sorted and windowed in SQL; also returns
@@ -2872,6 +2863,9 @@ fn is_smart_playlist(conn: &Connection, playlist_id: i64) -> rusqlite::Result<bo
     )?;
     Ok(count > 0)
 }
+
+mod written;
+pub use written::{Written, filter_songs_written, playlist_written, songs_by_ids_written};
 
 #[cfg(test)]
 mod same_answers;

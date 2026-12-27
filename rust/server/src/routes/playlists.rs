@@ -59,14 +59,26 @@ pub async fn get_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-        Ok(Some(mut pl)) => {
+    match state.read(move |conn| aurora_core::db::queries::playlist_written(conn, playlist_id)).await {
+        Ok(Some((mut head, songs))) => {
             // T4b — lazy backfill
-            backfill_dominant_color_from_json(&conn, &mut pl);
-            envelope::ok(pl, "ok").into_response()
+            if head["image_url"].is_string() && head["dominant_color"].is_null() {
+                let mut pl = head.into();
+                backfill_dominant_color_from_json(&*state.conn.lock().await, &mut pl);
+                head = std::mem::take(pl.as_object_mut().expect("it was one"));
+            }
+            envelope::written(&songs.within(&head), None)
         }
         Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+/// GET /api/playlists/{id}/covers — the first songs whose covers differ, for its picture in the side bar.
+pub async fn playlist_covers(State(state): State<Arc<AppState>>, Path(playlist_id): Path<i64>) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::first_covers::of_playlist(&conn, playlist_id) {
+        Ok(covers) => envelope::ok(covers.into(), "ok").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
@@ -226,22 +238,14 @@ pub async fn update_playlist(
         curve,
     ) {
         Ok(true) => {
-            // Fetch updated playlist with song_count
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(_)) => {
-                    // Use the list query to get song_count correctly
-                    let playlists = match aurora_core::db::queries::list_playlists(&conn) {
-                        Ok(playlists) => playlists,
-                        Err(e) => return list_failed(e),
-                    };
-                    if let Some(pl) = playlists.into_iter().find(|p| p.get("id").and_then(|v| v.as_i64()) == Some(playlist_id)) {
-                        envelope::ok(pl, "ok").into_response()
-                    } else {
-                        envelope::not_found("Playlist not found").into_response()
-                    }
-                }
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+            // the list query gives song_count
+            let playlists = match aurora_core::db::queries::list_playlists(&conn) {
+                Ok(playlists) => playlists,
+                Err(e) => return list_failed(e),
+            };
+            match playlists.into_iter().find(|p| p["id"] == playlist_id) {
+                Some(pl) => envelope::ok(pl, "ok").into_response(),
+                None => envelope::not_found("Playlist not found").into_response(),
             }
         }
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
@@ -282,6 +286,15 @@ pub struct AddSong {
     pub song_id: i64,
 }
 
+/// The playlist with its songs, as `get_playlist` gives it.
+fn whole(conn: &aurora_core::rusqlite::Connection, playlist_id: i64) -> Response {
+    match aurora_core::db::queries::playlist_written(conn, playlist_id) {
+        Ok(Some((head, songs))) => envelope::written(&songs.within(&head), None),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
 /// POST /api/playlists/{id}/songs — add a song to a playlist.
 pub async fn add_song_to_playlist(
     State(state): State<Arc<AppState>>,
@@ -290,14 +303,7 @@ pub async fn add_song_to_playlist(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::add_song_to_playlist(&conn, playlist_id, body.song_id) {
-        Ok(_) => {
-            // Return full playlist detail
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -309,7 +315,7 @@ pub async fn add_song_to_playlist(
 }
 
 #[derive(Deserialize)]
-pub struct AddSongs {
+pub struct SongIds {
     pub song_ids: Vec<i64>,
 }
 
@@ -317,11 +323,28 @@ pub struct AddSongs {
 pub async fn add_songs_to_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
-    Json(body): Json<AddSongs>,
+    Json(body): Json<SongIds>,
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::add_songs_to_playlist(&conn, playlist_id, &body.song_ids) {
         Ok(done) => envelope::ok(serde_json::json!(done), "ok").into_response(),
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
+        }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+/// POST /api/playlists/{id}/songs/remove — remove many songs in one go; answers with the ids of those that were in it.
+pub async fn remove_songs_from_playlist(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(body): Json<SongIds>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::queries::remove_songs_from_playlist(&conn, playlist_id, &body.song_ids) {
+        Ok(removed) => envelope::ok(serde_json::json!({ "removed": removed }), "ok").into_response(),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -337,13 +360,7 @@ pub async fn remove_song_from_playlist(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::remove_song_from_playlist(&conn, playlist_id, song_id) {
-        Ok(_) => {
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -370,13 +387,7 @@ pub async fn reorder_playlist_songs(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::reorder_playlist_songs(&conn, playlist_id, &body.song_ids, &body.waiting) {
-        Ok(_) => {
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
