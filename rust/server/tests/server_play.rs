@@ -110,6 +110,47 @@ async fn covers_are_fetched_once_and_cached() {
     assert_eq!(get(&f.app, "/api/servers/9/cover/al-1").await.status, StatusCode::NOT_FOUND);
 }
 
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+#[tokio::test]
+async fn a_cover_on_the_disk_asks_neither_the_library_nor_the_sign_ins() {
+    let f = fixture().await;
+    Mock::given(path("/rest/getCoverArt"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(PNG, "image/png"))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    let uri = "/api/servers/1/cover/al-1?size=160";
+    assert_eq!(get(&f.app, uri).await.status, StatusCode::OK);
+    std::fs::remove_file(f.dir.path().join("secrets.json")).unwrap();
+    let library = f.state.conn.lock().await;
+    let a = tokio::time::timeout(std::time::Duration::from_secs(5), get(&f.app, uri)).await.expect("it waited for the library");
+    assert_eq!((a.status, a.body.as_slice()), (StatusCode::OK, PNG));
+    drop(library);
+}
+
+#[tokio::test]
+async fn a_cover_that_arrives_after_its_server_was_removed_is_not_kept() {
+    let f = fixture().await;
+    Mock::given(path("/rest/getCoverArt"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(PNG, "image/png").set_delay(std::time::Duration::from_secs(1)),
+        )
+        .mount(&f.server)
+        .await;
+    let uri = "/api/servers/1/cover/al-1?size=160";
+    let removal = async {
+        while f.server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let gone = Request::builder().method("DELETE").uri("/api/servers/1?confirm=true").body(Body::empty()).unwrap();
+        send(&f.app, gone).await.status
+    };
+    let (_, removed) = tokio::join!(get(&f.app, uri), removal);
+    assert_eq!(removed, StatusCode::OK);
+    assert_eq!(get(&f.app, uri).await.status, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn a_cover_that_is_not_a_raster_picture_is_refused_and_not_cached() {
     let f = fixture().await;

@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.2.0-test.1"
+version = "2.3.0-test.4"
 license = "GPL-3.0-or-later"
 description = "Aurora music player"
 authors = ["Prajith"]
@@ -24,7 +24,7 @@ tauri = { version = "2.11.2", features = [] }
 tauri-plugin-log = "2"
 # "rustls" brings a crypto provider: the updater turns rustls on without one, and
 # then even a plain-http client panics while it is built.
-reqwest = { version = "0.13", features = ["blocking", "rustls"], default-features = false }
+reqwest = { version = "0.13", features = ["blocking", "rustls", "socks"], default-features = false }
 tauri-plugin-dialog = "2"
 getrandom = "0.4"
 tauri-plugin-opener = "2.5.4"
@@ -47,6 +47,15 @@ anyhow = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+zbus = "5.9"
 
 [target.'cfg(windows)'.dependencies]
+# with a proxy: Windows would ask a certificate's issuer about it directly
+rustls = { version = "0.23", default-features = false }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Media_Control", "Win32_UI_WindowsAndMessaging"] }

@@ -1,6 +1,9 @@
 import type { PlaylistSong, Song } from "@/types"
 import { isPlayable } from "@/stores/playerStore"
 
+/** A song of a playlist as lists and the player take it. */
+export const playlistSongToSong = (s: PlaylistSong): Song => ({ ...s, playlists: [], created_at: "", updated_at: "" })
+
 /**
  * Build the playback queue from the currently displayed playlist songs.
  *
@@ -15,11 +18,5 @@ import { isPlayable } from "@/stores/playerStore"
  *                        preserving the display order.
  */
 export function buildPlaylistQueue(displayedSongs: PlaylistSong[]): Song[] {
-  return displayedSongs.filter(isPlayable).map((s) => ({
-    ...s,
-    source: "local" as const,
-    playlists: [] as Song["playlists"],
-    created_at: "",
-    updated_at: "",
-  }))
+  return displayedSongs.filter(isPlayable).map(playlistSongToSong)
 }

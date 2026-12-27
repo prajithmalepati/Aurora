@@ -57,6 +57,7 @@ export function AlbumArt({ song, size, className = "", style }: AlbumArtProps) {
           src={src}
           alt=""
           loading="lazy"
+          fetchPriority="low"
           decoding="async"
           draggable={false}
           onLoad={() => setLoaded(true)}

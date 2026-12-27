@@ -19,7 +19,7 @@ interface ColumnState {
   // Mutations
   setOrder: (ctx: ColumnContext, order: ColumnId[]) => void
   toggleVisible: (ctx: ColumnContext, id: ColumnId) => void
-  setWidth: (ctx: ColumnContext, id: ColumnId, width: number) => void
+  setWidths: (ctx: ColumnContext, widths: Partial<Record<ColumnId, number>>) => void
   reset: (ctx: ColumnContext) => void
 }
 
@@ -29,25 +29,25 @@ const OPTIONAL_HIDDEN = OPTIONAL_COLUMN_IDS
 const CONTEXT_DEFAULTS: Record<ColumnContext, { order: ColumnId[]; hidden: ColumnId[] }> = {
   "all-songs": {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
   playlist: {
     // R13: trimmed — no Artist/Album/Type by default
-    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
     hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   album: {
     // Album redundant inside an album
-    order: ["index", "title", "duration", "year", "genre", "plays", "last_played", "tags"],
+    order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
     hidden: ["type", "artist", "album", ...OPTIONAL_HIDDEN],
   },
   folder: {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
   tags: {
     order: ["index", "title", "type", "duration", "artist", "album", "year", "genre", "plays", "last_played", "tags"],
-    hidden: [...OPTIONAL_HIDDEN],
+    hidden: ["artist", ...OPTIONAL_HIDDEN],
   },
 }
 
@@ -158,10 +158,10 @@ export const useColumnStore = create<ColumnState>((set, get) => ({
     })
   },
 
-  setWidth: (ctx, id, width) => {
+  setWidths: (ctx, changed) => {
     set((state) => {
       const current = state.configs[ctx]
-      const widths = { ...current.widths, [id]: width }
+      const widths = { ...current.widths, ...changed }
       const config = { ...current, widths }
       saveConfig(ctx, config)
       return { configs: { ...state.configs, [ctx]: config } }

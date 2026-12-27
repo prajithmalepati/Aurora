@@ -1,6 +1,8 @@
-/* The header: search, the mix said as a sentence, the ways to play it and the filters. */
+/* The header: the head every page has, with the mix said as a sentence for its title, and the filters under it. */
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { Bookmark, ChevronDown, Code, Play, Search, Shuffle, X } from "lucide-react"
+import { Bookmark, ChevronDown, TextCursorInput, X } from "lucide-react"
+import { useMakeWay } from "@/components/layout/useMakeWay"
+import { ViewHeader } from "@/components/layout/ViewHeader"
 import { prefersStill } from "@/lib/prefersStill"
 import type { Arrange, GroupId, LibraryIndex } from "@/mix/index"
 import { GROUPS, groupOf, sentence, setJoin, setPick, type Evaluation, type MixState, type Part } from "@/mix/model"
@@ -47,25 +49,22 @@ const MAKES_ROOM: KeyframeAnimationOptions = { duration: 220, easing: "cubic-bez
 /** The sentence took or gave back a line: what stands below comes from where it was, by transform, so that the wall is
  *  laid out once. Its covers go to their new places by themselves. */
 function makeRoom(h1: HTMLElement, by: number) {
-  const say = h1.parentElement!
   const head = h1.closest(".mix-head")!
-  const below = [head.querySelector<HTMLElement>(".mix-filters"), head.querySelector<HTMLElement>(".mix-acts")]
-  for (const row of below) {
-    // the buttons move only where they stand under the sentence
-    if (row && row.offsetTop >= say.offsetTop + say.offsetHeight) {
-      row.animate([{ transform: `translateY(${-by}px)` }, { transform: "none" }], MAKES_ROOM)
-    }
+  const end = h1.getBoundingClientRect().bottom
+  for (const row of head.querySelectorAll(".mix-filters, .shelf-controls")) {
+    // the tools move only where they stand under the sentence
+    if (row.getBoundingClientRect().top >= end) row.animate([{ transform: `translateY(${-by}px)` }, { transform: "none" }], MAKES_ROOM)
   }
   if (by > 0) h1.animate([{ clipPath: `inset(0 0 ${by}px 0)` }, { clipPath: "inset(0)" }], MAKES_ROOM)
 }
 
 /** The sentence on one line, or on two where it does not fit. */
 function Sentence({ children }: { children: ReactNode }) {
-  const title = useRef<HTMLHeadingElement>(null)
   const words = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
-    const [h1, text] = [title.current!, words.current!]
     if (typeof ResizeObserver === "undefined") return
+    const text = words.current!
+    const h1 = text.closest("h1")!
     let was = 0
     const observer = new ResizeObserver(() => {
       const line = parseFloat(getComputedStyle(h1).lineHeight)
@@ -80,9 +79,9 @@ function Sentence({ children }: { children: ReactNode }) {
     return () => observer.disconnect()
   }, [])
   return (
-    <h1 ref={title} aria-live="polite">
-      <span ref={words}>{children}</span>
-    </h1>
+    <span ref={words} className="mix-say" aria-live="polite">
+      {children}
+    </span>
   )
 }
 
@@ -99,35 +98,23 @@ interface MixHeaderProps {
   onShuffle: () => void
   onSave: () => void
   onWrite: () => void
+  /** a smart playlist is being chosen */
+  making?: boolean
 }
 
 export function MixHeader(props: MixHeaderProps) {
   const { index, state, result, open, onChange } = props
   const any = state.picks.size > 0 || state.q.trim() !== ""
   const none = !result?.count
+  const filters = useRef<HTMLDivElement>(null)
+  useMakeWay(filters, [state, result], ".mix-filter, .mix-order")
   const chosen = (group: GroupId) => [...state.picks.keys()].filter((key) => groupOf(key) === group).length
   return (
     <>
-      <div className="mix-row mix-top">
-        <label className="mix-search">
-          <Search size={17} strokeWidth={1.8} />
-          <input
-            type="search"
-            placeholder="Find a song, artist or album"
-            aria-label="Search"
-            value={state.q}
-            onChange={(e) => onChange((s) => ({ ...s, q: e.target.value }))}
-            onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
-          />
-        </label>
-        <button className="mix-write" onClick={props.onWrite}>
-          <Code size={16} strokeWidth={1.8} />
-          <span>Write a query</span>
-        </button>
-      </div>
+      {props.making && <p className="mix-row mix-making">Choose what belongs in it, then press Save mix</p>}
 
-      <div className="mix-row mix-mid">
-        <div className="mix-say">
+      <ViewHeader
+        title={
           <Sentence>
             Play{" "}
             {index &&
@@ -137,32 +124,34 @@ export function MixHeader(props: MixHeaderProps) {
                 </span>
               ))}
           </Sentence>
-          {any && (
+        }
+        after={
+          any && (
             <button className="mix-clear" aria-label="Clear all" title="Clear all" onClick={props.onClear}>
               <X size={15} strokeWidth={1.8} />
               <span>Clear all</span>
             </button>
-          )}
-        </div>
-        {!none && (
-        <div className="mix-acts">
-          <button className="btn-go" onClick={props.onPlay}>
-            <Play size={18} fill="currentColor" strokeWidth={0} />
-            Play
-          </button>
-          <button className="btn-sec" onClick={props.onShuffle}>
-            <Shuffle size={18} strokeWidth={1.8} />
-            Shuffle
-          </button>
-          <button className="btn-sec" disabled={!any || !index} onClick={props.onSave}>
-            <Bookmark size={18} strokeWidth={1.8} />
-            Save mix
-          </button>
-        </div>
-        )}
-      </div>
+          )
+        }
+        onPlay={props.onPlay}
+        onShuffle={props.onShuffle}
+        disabled={none}
+        search={{ value: state.q, onChange: (q) => onChange((s) => ({ ...s, q })), placeholder: "Search titles, artists, albums..." }}
+        tools={
+          <>
+            <button className="tool" title="Type your own filter" onClick={props.onWrite}>
+              <TextCursorInput className="h-4 w-4" aria-hidden="true" />
+              <span className="head-word">Spell it out</span>
+            </button>
+            <button className="tool" title="Save mix" disabled={none || !any || !index} onClick={props.onSave}>
+              <Bookmark className="h-4 w-4" aria-hidden="true" />
+              <span className="head-word">Save mix</span>
+            </button>
+          </>
+        }
+      />
 
-      <div className="mix-row mix-filters">
+      <div ref={filters} className="mix-row mix-filters">
         <span className="mix-by">Filter by</span>
         {GROUPS.map((group) => (
           <button

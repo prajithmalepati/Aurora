@@ -10,10 +10,13 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
+import { followKept } from "@/stores/keptStore"
+import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
 import { useMediaSession } from "@/hooks/useMediaSession"
 import { AppMenu } from "@/components/menu/AppMenu"
+import { SongDragChip } from "@/components/songs/SongDragChip"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
 import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
@@ -73,6 +76,9 @@ function App() {
     if (!searching) setSearchQuery("")
   }
 
+  // "Show in list" is not to find its row searched away
+  useEffect(() => useReveal.subscribe(({ reveal }) => void (reveal?.place.kind === "all-songs" && setSearchQuery(""))), [])
+
   const fetchSongs = useSongStore((state) => state.fetchSongs)
   const songs = useSongStore((state) => state.songs)
   const songsLoading = useSongStore((state) => state.loading)
@@ -86,7 +92,6 @@ function App() {
   const addons = useAddonStore((state) => state.addons)
   const fetchAddons = useAddonStore((state) => state.fetchAddons)
   const servers = useServerStore((state) => state.servers)
-  const readServers = useServerStore((state) => state.readStale)
   const fetchSmartPlaylists = useSmartPlaylistStore((state) => state.fetchSmartPlaylists)
   const fetchPlaylists = usePlaylistStore((state) => state.fetchPlaylists)
   const fetchTags = useTagStore((state) => state.fetchTags)
@@ -103,9 +108,18 @@ function App() {
     fetchPlaylists()
     fetchTags()
     fetchAddons()
-    void readServers()
     fetchSmartPlaylists()
-  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, readServers, fetchSmartPlaylists])
+  }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
+
+  // The user's servers, at the start and then each at its own pace
+  useEffect(() => {
+    const { readStale, lookAtDue } = useServerStore.getState()
+    void readStale()
+    const id = window.setInterval(() => void lookAtDue(), 60_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(followKept, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
@@ -121,34 +135,10 @@ function App() {
   // Debounced search handler
   const activeSearch = view.kind === "recently-added" ? "" : searchQuery.trim()
   useEffect(() => {
+    if ((useSongStore.getState().lastSearch ?? "") === activeSearch) return
     const timer = setTimeout(() => fetchSongs(activeSearch || undefined), 300)
     return () => clearTimeout(timer)
   }, [activeSearch, fetchSongs])
-
-  const isPlaying = usePlayerStore((state) => state.isPlaying)
-
-  // Wake lock — prevent tab suspension while audio plays
-  useEffect(() => {
-    let wakeLock: WakeLockSentinel | null = null
-
-    async function requestWakeLock() {
-      if ("wakeLock" in navigator && isPlaying) {
-        try {
-          wakeLock = await navigator.wakeLock.request("screen")
-        } catch {
-          // Wake lock request can fail (e.g. tab not visible)
-        }
-      }
-    }
-
-    if (isPlaying) {
-      requestWakeLock()
-    }
-
-    return () => {
-      wakeLock?.release()
-    }
-  }, [isPlaying])
 
   // Dismiss welcome overlay once songs exist
   useEffect(() => {
@@ -208,7 +198,7 @@ function App() {
   const renderMainContent = () => {
     // Show welcome overlay when library is empty and not yet dismissed
     // it stays while the import it began brings in the first songs
-    if (importing || (songs.length === 0 && !songsLoading && !isWelcomeDismissed())) {
+    if (importing || (songs.length === 0 && !songsLoading && !songsError && !isWelcomeDismissed())) {
       return <WelcomeOverlay />
     }
 
@@ -261,7 +251,7 @@ function App() {
               ))}
             </div>
           )}
-          <OnlineResults searchQuery={searchQuery} />
+          <OnlineResults searchQuery={searchQuery} source={sourceFilter} />
           <SongTable
             songs={songs}
             // typing on from nothing found: what it says stays until the answer is there
@@ -356,6 +346,7 @@ function App() {
       <ToastClickDismiss />
       <ScanDialog />
       <AppMenu />
+      <SongDragChip />
       <KeyboardShortcutsOverlay
         open={isOverlayOpen}
         onOpenChange={(open) => {

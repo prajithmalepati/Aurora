@@ -139,29 +139,193 @@ fn server_dies_with_parent_via_pdeathsig_only() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A stand-in backend that notes `AURORA_LAST_EXIT` and reports a fatal error,
-/// so that one start is one line.
-#[test]
+/// A stand-in backend: a shell script at `dir/backend`.
 #[cfg(unix)]
-fn the_first_start_says_closed_and_a_restart_says_crash() {
-    let dir = scratch("last-exit");
+fn stand_in(dir: &std::path::Path, body: &str) -> PathBuf {
     let bin = dir.join("backend");
-    let seen = dir.join("seen");
     // Written by a child: a file this process still holds open cannot be run.
-    let script = format!(
-        "#!/bin/sh\necho \"$AURORA_LAST_EXIT\" >> '{}'\nexit {}\n",
-        seen.display(),
-        crate::supervisor::EXIT_FATAL_STARTUP
-    );
     let written = Command::new("sh")
-        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod +x \"$2\"", "sh", &script])
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod +x \"$2\"", "sh", &format!("#!/bin/sh\n{body}\n")])
         .arg(&bin)
         .status()
         .unwrap();
     assert!(written.success());
+    bin
+}
 
-    assert!(matches!(super::first_start(&bin, None, "t"), Ok(super::FirstStart::Fatal)));
-    assert!(matches!(super::gate_restart(&bin, None, "t"), Ok(super::Gate::Exited(Some(_)))));
+/// What the window and the person are told, in order.
+#[derive(Default)]
+struct Told(std::sync::Mutex<Vec<String>>);
+
+impl Told {
+    fn add(&self, what: &str) {
+        self.0.lock().unwrap().push(what.into());
+    }
+    fn all(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl super::Ui for Told {
+    fn ready(&self, _port: u16) {
+        self.add("ready");
+    }
+    fn unhealthy(&self) {
+        self.add("unhealthy");
+    }
+    fn fatal(&self) {
+        self.add("fatal");
+    }
+    fn gave_up(&self) {
+        self.add("gave up");
+    }
+    fn spawn_failed(&self, _error: &std::io::Error) {
+        self.add("spawn failed");
+    }
+}
+
+fn wait_for(secs: u64, what: impl Fn() -> bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(secs) {
+        if what() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn child_pid(state: &super::SidecarState) -> Option<u32> {
+    super::lock(&state.child).as_ref().map(std::process::Child::id)
+}
+
+#[test]
+#[cfg(unix)]
+fn the_first_start_says_closed_and_a_restart_says_crash() {
+    let dir = scratch("last-exit");
+    let seen = dir.join("seen");
+    let bin = stand_in(
+        &dir,
+        &format!(
+            "echo \"$AURORA_LAST_EXIT\" >> '{}'\nexit {}",
+            seen.display(),
+            crate::supervisor::EXIT_FATAL_STARTUP
+        ),
+    );
+    let state = super::SidecarState::default();
+
+    assert!(matches!(super::first_start(&state, &bin, None, "t"), Ok(super::FirstStart::Fatal)));
+    assert!(matches!(super::gate_restart(&state, &bin, None, "t"), Ok(super::Gate::Exited(Some(_)))));
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "closed\ncrash\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The real server, a second late: nothing is told before it answers, the port
+/// is 0 until then, and it outlives the start (the thread stays with it).
+#[test]
+#[cfg(unix)]
+fn the_port_is_told_only_once_the_server_answers() {
+    let dir = scratch("late");
+    let bin = stand_in(
+        &dir,
+        &format!(
+            "sleep 1\nexport AURORA_DATA_DIR='{d}' AURORA_DB_PATH='{d}/aurora.db'\nexec '{}'",
+            server_bin().display(),
+            d = dir.display()
+        ),
+    );
+    let state = super::SidecarState::default();
+    let told = Told::default();
+    let started = Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| super::supervise(&state, &bin, None, &told));
+        std::thread::sleep(Duration::from_millis(500));
+        let early = told.all();
+        let up = wait_for(10, || !told.all().is_empty());
+        let took = started.elapsed();
+        let pid = child_pid(&state);
+        // past the monitor's first look
+        std::thread::sleep(Duration::from_millis(2500));
+        let still = pid.is_some_and(alive);
+        state.stop();
+        assert!(early.is_empty(), "told before the server answered: {early:?}");
+        assert!(up && took >= Duration::from_secs(1), "ready after {took:?}");
+        assert!(still, "the server ended by itself");
+        assert!(pid.is_some_and(|p| wait_gone(p, 5)), "server left behind");
+    });
+    assert_eq!(told.all(), ["ready"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn closing_while_the_server_starts_ends_it_and_says_nothing() {
+    let dir = scratch("close-early");
+    let bin = stand_in(&dir, "exec sleep 60");
+    let state = super::SidecarState::default();
+    let told = Told::default();
+    let mut pid = None;
+    std::thread::scope(|s| {
+        let run = s.spawn(|| super::supervise(&state, &bin, None, &told));
+        assert!(wait_for(5, || child_pid(&state).is_some()));
+        pid = child_pid(&state);
+        let t = Instant::now();
+        state.stop();
+        run.join().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(5));
+    });
+    assert!(wait_gone(pid.unwrap(), 5), "server left behind");
+    assert!(told.all().is_empty(), "{:?}", told.all());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_app_that_is_already_closing_starts_no_server() {
+    let dir = scratch("closed-before");
+    let seen = dir.join("seen");
+    let bin = stand_in(&dir, &format!("touch '{}'", seen.display()));
+    let state = super::SidecarState::default();
+    state.stop();
+    let told = Told::default();
+    super::supervise(&state, &bin, None, &told);
+    assert!(child_pid(&state).is_none() && !seen.exists() && told.all().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn every_failed_first_start_is_told_once() {
+    let dir = scratch("failures");
+    for (body, said) in [
+        (format!("exit {}", crate::supervisor::EXIT_FATAL_STARTUP), "fatal"),
+        ("exit 1".to_string(), "gave up"),
+    ] {
+        let bin = stand_in(&dir, &body);
+        let told = Told::default();
+        super::supervise(&super::SidecarState::default(), &bin, None, &told);
+        assert_eq!(told.all(), [said]);
+    }
+    let told = Told::default();
+    super::supervise(&super::SidecarState::default(), &dir.join("not-there"), None, &told);
+    assert_eq!(told.all(), ["spawn failed"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Alive but never answering: the window is let go ahead, then told (15 s).
+#[test]
+#[cfg(unix)]
+fn a_server_that_never_answers_is_published_and_then_called_unhealthy() {
+    let dir = scratch("unhealthy");
+    let bin = stand_in(&dir, "exec sleep 60");
+    let state = super::SidecarState::default();
+    let told = Told::default();
+    std::thread::scope(|s| {
+        s.spawn(|| super::supervise(&state, &bin, None, &told));
+        let done = wait_for(25, || told.all().len() == 2);
+        state.stop();
+        assert!(done);
+    });
+    assert_eq!(told.all(), ["ready", "unhealthy"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

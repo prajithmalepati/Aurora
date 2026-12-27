@@ -19,12 +19,13 @@ const FRAME = 1000 / 30
 export function SkyChoice() {
   const lightShow = useSettingsStore((s) => s.lightShow)
   const setLightShow = useSettingsStore((s) => s.setLightShow)
+  const aurora = useSettingsStore((s) => s.aurora)
   const song = usePlayerStore((s) => s.currentSong)
   const songId = song?.id
   const box = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const skies = createSmallSkies()
+    const skies = createSmallSkies(aurora)
     const canvases = [...box.current!.querySelectorAll("canvas")]
     if (!skies) return
     let levels: Levels | null = null
@@ -58,7 +59,7 @@ export function SkyChoice() {
       canvases.forEach((c) => delete c.dataset.drawn)
       skies.dispose()
     }
-  }, [songId])
+  }, [songId, aurora])
 
   return (
     <div ref={box} role="radiogroup" aria-label="Light show" className="skies">

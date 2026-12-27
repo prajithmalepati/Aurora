@@ -1,8 +1,9 @@
 use crate::{AudioError, validate_audio_path};
 use std::fs::File;
 use std::path::Path;
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::audio::{Channels, SignalSpec};
+use symphonia::core::codecs::{CodecParameters, DecoderOptions};
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -18,18 +19,14 @@ pub struct TrackInfo {
     pub duration_secs: f64,
 }
 
-/// Open `path` (validated first) and read its stream parameters. When the
-/// container does not state a frame count the packets are walked and their
-/// durations summed (no decoding).
-pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
-    let path = validate_audio_path(path)?;
-    let file = File::open(&path).map_err(|e| AudioError::Decode(e.to_string()))?;
+fn open(path: &Path) -> Result<Box<dyn FormatReader>, AudioError> {
+    let file = File::open(path).map_err(|e| AudioError::Decode(e.to_string()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    let mut format = symphonia::default::get_probe()
+    Ok(symphonia::default::get_probe()
         .format(
             &hint,
             mss,
@@ -37,13 +34,59 @@ pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
             &MetadataOptions::default(),
         )
         .map_err(map_err)?
-        .format;
+        .format)
+}
+
+/// Decodes up to the first packet of the track that can be: what it holds, and the length of the
+/// packets read.
+fn first_sound(
+    format: &mut dyn FormatReader,
+    id: u32,
+    params: &CodecParameters,
+) -> Result<(Option<SignalSpec>, u64), AudioError> {
+    let mut decoder = symphonia::default::get_codecs()
+        .make(params, &DecoderOptions::default())
+        .map_err(map_err)?;
+    let mut frames = 0u64;
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id {
+            continue;
+        }
+        frames += packet.dur;
+        if let Ok(buf) = decoder.decode(&packet) {
+            return Ok((Some(*buf.spec()), frames));
+        }
+    }
+    Ok((None, frames))
+}
+
+/// Which channels a file that passed [`probe_file`] holds, in the order they are decoded in.
+pub(crate) fn layout(path: &Path) -> Option<Channels> {
+    let mut format = open(path).ok()?;
+    let track = format.default_track()?;
+    let (id, params) = (track.id, track.codec_params.clone());
+    if !crate::guard::header_ok(&params) {
+        return None;
+    }
+    let (heard, _) = first_sound(&mut *format, id, &params).ok()?;
+    heard.map(|spec| spec.channels)
+}
+
+/// Open `path` (validated first) and read its stream parameters. When the
+/// container does not state a frame count the packets are walked and their
+/// durations summed (no decoding).
+pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
+    let path = validate_audio_path(path)?;
+    let mut format = open(&path)?;
     let track = format
         .default_track()
         .ok_or_else(|| AudioError::Decode("no audio track".into()))?;
     let (id, params) = (track.id, track.codec_params.clone());
     if !crate::guard::header_ok(&params) {
         return Err(AudioError::Unsupported("implausible audio header".into()));
+    }
+    if crate::aac::is_he(&params) {
+        return Err(AudioError::Unsupported("HE-AAC, of which only a part can be played".into()));
     }
     let codec = symphonia::default::get_codecs()
         .get_codec(params.codec)
@@ -52,21 +95,7 @@ pub fn probe_file(path: &Path) -> Result<TrackInfo, AudioError> {
         .to_string();
     // The header can be wrong (an MP4 sample entry holds no rate above 65 535 Hz), so rate
     // and channels are what the decoder gives for the first packet, as the player gets them.
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&params, &DecoderOptions::default())
-        .map_err(map_err)?;
-    let mut heard = None;
-    let mut frames = 0u64;
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != id {
-            continue;
-        }
-        frames += packet.dur;
-        if let Ok(buf) = decoder.decode(&packet) {
-            heard = Some(*buf.spec());
-            break;
-        }
-    }
+    let (heard, mut frames) = first_sound(&mut *format, id, &params)?;
     let sample_rate = heard
         .map(|spec| spec.rate)
         .or(params.sample_rate)

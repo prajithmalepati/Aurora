@@ -31,7 +31,10 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
         }, EARLY_MS)
       : undefined
     void ask(online ? "?online=1" : "").then(
-      (r) => current && setHeld({ songId, online, lyrics: r.data }),
+      (r) => {
+        clearTimeout(early)
+        if (current) setHeld({ songId, online, lyrics: r.data })
+      },
       // what is on the screen stays
       () => current && setHeld((was) => (was?.songId === songId && was.lyrics
         ? { songId, online, lyrics: { ...was.lyrics, failed: true } }

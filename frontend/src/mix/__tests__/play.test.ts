@@ -24,10 +24,10 @@ const serve = (make: (id: number) => Song = song) =>
   post.mockImplementation(async (_path: string, { ids }: { ids: number[] }) => ({ data: [...ids].reverse().map(make) }))
 
 async function load() {
-  const { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH } = await import("../play")
+  const { playMix, playAlbums, playAllSongs, playHistory, BATCH, FIRST_BATCH } = await import("../play")
   const { usePlayerStore } = await import("@/stores/playerStore")
   const queue = () => usePlayerStore.getState().queue.map((s) => s.id)
-  return { playMix, playAllSongs, playHistory, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
+  return { playMix, playAlbums, playAllSongs, playHistory, BATCH, FIRST_BATCH, store: usePlayerStore, queue }
 }
 
 describe("playMix", () => {
@@ -239,6 +239,47 @@ describe("playHistory", () => {
     expect(get.mock.calls.map((c) => c[0])).toEqual(["/history?limit=200&before=100", "/history?limit=200&before=50"])
   })
 
+  it("stands at the pressed play when the song was heard more than once", async () => {
+    const { playHistory, store, queue } = await load()
+    await playHistory([song(1), song(2), song(1), song(3)], null, { at: 2 })
+    expect(queue()).toEqual([1, 2, 1, 3])
+    expect(store.getState().queueIndex).toBe(2)
+  })
+
+  it.each([
+    ["the page's Play", undefined, 2],
+    ["a play of it", 2, 4],
+  ])("goes on with the next play when the song is gone: %s", async (_name, at, first) => {
+    const { playHistory, store, queue } = await load()
+    store.getState().playSong(song(9))
+    await playHistory([song(1, { missing: true }), song(2), song(3, { missing: true }), song(4)], null, { at })
+    expect(store.getState().currentSong?.id).toBe(first)
+    expect(queue()).toEqual([2, 4])
+  })
+
+  it("starts with an older play when all the loaded ones are gone", async () => {
+    const { playHistory, store, queue } = await load()
+    store.getState().playSong(song(9))
+    get.mockResolvedValue({ data: plays([7, 8]), meta: { next_before: null } })
+    await playHistory([song(1, { missing: true })], 100)
+    expect(store.getState().currentSong?.id).toBe(7)
+    expect(queue()).toEqual([7, 8])
+  })
+
+  it("says so when none of them is left, and what plays goes on", async () => {
+    const { playHistory, queue } = await load()
+    await playHistory([song(1, { missing: true })], null)
+    expect(error).toHaveBeenCalledWith("No playable songs here")
+    expect(queue()).toEqual([])
+  })
+
+  it("leaves the song that sounds alone when the page's Play is pressed", async () => {
+    const { playHistory, store } = await load()
+    store.getState().playSong(song(1))
+    await playHistory([song(1), song(2)], null)
+    expect(store.getState()).toMatchObject({ queueIndex: 0, songStarts: 0 })
+  })
+
   it("shuffles every song ever played, each once", async () => {
     const { playHistory, queue } = await load()
     servePages()
@@ -251,5 +292,44 @@ describe("playHistory", () => {
     await playHistory([song(4), song(5)], null)
     expect(queue()).toEqual([4, 5])
     expect(get).not.toHaveBeenCalled()
+  })
+})
+
+describe("playAlbums", () => {
+  const album = (album_name: string, album_artist = "A") => ({ album_name, album_artist })
+  const answer = { data: [{ ...album("One"), song_ids: [3, 1] }, { ...album("Two"), song_ids: [2, 9, 4] }, { ...album("Two", "B"), song_ids: [7] }] }
+
+  it("plays them one after another, each in its own order", async () => {
+    const { playAlbums, queue } = await load()
+    serve()
+    get.mockResolvedValue(answer)
+    await playAlbums([album("Two"), album("One")])
+    expect(queue()).toEqual([2, 9, 4, 3, 1])
+  })
+
+  it("mixes the albums, and leaves each whole", async () => {
+    const { playAlbums, queue } = await load()
+    serve()
+    const many = Array.from({ length: 5000 }, (_, i) => ({ ...album(`Album ${i}`), song_ids: [2 * i + 2, 2 * i + 1] }))
+    get.mockResolvedValue({ data: many })
+    await playAlbums(many, { shuffle: true })
+    const played = queue()
+    expect(played).toHaveLength(10_000)
+    expect(played.every((id, i) => i % 2 === 1 || (id % 2 === 0 && played[i + 1] === id - 1))).toBe(true)
+    expect(played[0] === 2 && played[2] === 4 && played[4] === 6).toBe(false)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls.length).toBeLessThan(5)
+  })
+
+  it("leaves alone what was started since", async () => {
+    const { playAlbums, store } = await load()
+    serve()
+    let come: (all: unknown) => void = () => {}
+    get.mockReturnValue(new Promise((resolve) => (come = resolve)))
+    const asked = playAlbums([album("One")])
+    store.getState().playSong(song(5), [song(5)])
+    come(answer)
+    await asked
+    expect(store.getState().currentSong?.id).toBe(5)
   })
 })

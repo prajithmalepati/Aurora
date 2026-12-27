@@ -149,6 +149,29 @@ async fn update_smart_duplicate_name_returns_409_without_sql_text() {
     assert!(s.is_success(), "{s} {r}");
 }
 
+// ── POST /api/playlists/{id}/songs/batch ──────────────────────────────
+
+#[tokio::test]
+async fn many_songs_are_added_in_one_request() {
+    let (app, state) = build_app();
+    seed_songs(&*state.conn.lock().await, 3);
+    let id = create_manual(&app, "Road, Trip").await;
+    let add = |id: i64, ids: &[i64]| json_req("POST", &format!("/api/playlists/{id}/songs/batch"), &serde_json::json!({"song_ids": ids}));
+    send(&app, add(id, &[2])).await;
+    let (s, r) = send(&app, add(id, &[3, 2, 99, 1])).await;
+    assert_eq!(s, 200, "{r}");
+    let v: Value = serde_json::from_str(&r).unwrap();
+    assert_eq!(v["data"], serde_json::json!({"added": 2, "already_there": [2], "not_found": [99]}));
+    let (_, r) = send(&app, plain("GET", &format!("/api/playlists/{id}"))).await;
+    let v: Value = serde_json::from_str(&r).unwrap();
+    let ids: Vec<i64> = v["data"]["songs"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect();
+    assert_eq!((ids, &v["data"]["name"]), (vec![2, 3, 1], &serde_json::json!("Road, Trip")));
+
+    assert_eq!(send(&app, add(999, &[1])).await.0, 404);
+    let smart = create_smart(&app, "Smart One").await;
+    assert_eq!(send(&app, add(smart, &[1])).await.0, 409);
+}
+
 // ── POST /api/songs/by-ids ────────────────────────────────────────────
 
 #[tokio::test]

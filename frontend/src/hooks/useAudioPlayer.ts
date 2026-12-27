@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react"
 import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable, loopsCurrentSong } from "@/stores/playerStore"
+import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -15,9 +15,12 @@ import { fetchContinuationSongs } from "@/lib/continuation"
 import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault } from "@/lib/serverFault"
+import { heardFrom } from "@/lib/shellMedia"
 import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { pauseWithoutDevice } from "@/lib/soundDevice"
+import { isHere } from "@/stores/keptStore"
 import { useServerStore } from "@/stores/serverStore"
-import type { PlaybackEngine, PlaybackSource } from "@/types/playback"
+import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 
 /** A listen is written down from here on, counted as a play or not. */
@@ -111,13 +114,10 @@ function readySource(songId: string, song: Song, gapless = false): PlaybackSourc
   if (song.file_path) return streamSource(songId, song.file_path, gapless)
   if (sourceOf(song.source).kind !== "server") return null
   // the address has no ending, so the engine is told the format; it reads the real one from the answer
-  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
+  return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless, songId, local: isHere(song.id) }
 }
 
-interface EngineFailure {
-  code: number | null
-  name: string
-  message: string
+interface EngineFailure extends PlaybackFailure {
   format?: string
   bothFailed?: boolean
 }
@@ -132,7 +132,7 @@ async function reportFailure(
 ) {
   const lead = context === "load" ? "Failed to load" : "Playback error for"
   const fmt = failure.format ?? song?.file_format ?? "unknown"
-  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed)
+  let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed, failure.reason)
   if (song?.file_path) {
     const res = await fetch(streamSource(songId, song.file_path).url, {
       headers: { Range: "bytes=0-0" },
@@ -162,6 +162,8 @@ function useWindowPlayer() {
   // Outgoing engine while a crossfade is in flight — the pause/resume effect
   // must reach it (prevEngineRef is already nulled by then)
   const fadingOutRef = useRef<PlaybackEngine | null>(null)
+  // Engines that have made a sound: only out of one of these is there something to fade
+  const heardRef = useRef(new WeakSet<PlaybackEngine>())
   // Pending delayed start of the incoming engine (lagged curve) — cleared on
   // transition cleanup so a skip during the delay can't start a ghost engine
   const laggedStartTimerRef = useRef<number | null>(null)
@@ -179,8 +181,11 @@ function useWindowPlayer() {
   const seekingRef = useRef(false)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
-  // Songs of the user's server that failed one after the other, and the engine of the last one
+  // Songs of the user's server that failed one after the other
   const serverFailsRef = useRef(0)
+  // The engine that was told before it loaded where its song goes on
+  const placedRef = useRef<PlaybackEngine | null>(null)
+  // The engine of a song that failed: Play starts the song anew
   const deadEngineRef = useRef<PlaybackEngine | null>(null)
   // The engine of a broken-off song that waits to be asked for again; `due` once the wait is over
   const retryRef = useRef<{ engine: PlaybackEngine; due: boolean; run: () => void } | null>(null)
@@ -242,7 +247,8 @@ function useWindowPlayer() {
       }
     }
     return {
-      enabled: settings.crossfadeEnabled,
+      // a trim is tried to hear its first second
+      enabled: settings.crossfadeEnabled && !isPreviewing(usePlayerStore.getState()),
       duration: settings.crossfadeDuration,
       curve: settings.crossfadeCurve,
     }
@@ -252,22 +258,95 @@ function useWindowPlayer() {
    *  Called from both the load event and after promoting a preloaded engine. */
   function initEngineAfterLoad(engine: PlaybackEngine) {
     setDuration(engine.duration())
+    if (placedRef.current === engine) {
+      placedRef.current = null
+      usePlayerStore.setState({ broughtBack: null })
+      // the other engine took over before the song was there, and starts at 0
+      const { seek } = usePlayerStore.getState()
+      if (Math.abs(engine.position() - seek) > 1) engine.seek(seek)
+      return
+    }
     const song = usePlayerStore.getState().currentSong
-    const { respectTrims } = useSettingsStore.getState()
-    if (respectTrims && song?.start_time_ms && song.start_time_ms > 0) {
+    if (cutsAreUsed() && song?.start_time_ms && song.start_time_ms > 0) {
       engine.seek(song.start_time_ms / 1000)
     }
   }
 
-  /** Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue. */
-  function serverSongFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
+  /** The song brought back when Aurora starts goes on where it was; one that was at its end starts over. Told before
+   *  it has loaded: Play may be pressed by then, and the song would start at 0 and jump. */
+  function goOnWhereItWas(engine: PlaybackEngine, songId: string) {
+    const { broughtBack, currentSong: song, seek } = usePlayerStore.getState()
+    if (broughtBack === null) return
+    if (!song || String(song.id) !== songId || broughtBack !== song.id) {
+      usePlayerStore.setState({ broughtBack: null })
+      return
+    }
+    const trims = cutsAreUsed()
+    const start = (trims && song.start_time_ms ? song.start_time_ms : 0) / 1000
+    const end = trims && song.end_time_ms ? song.end_time_ms / 1000 : song.duration || Infinity
+    const at = seek > start && seek < end - 1 ? seek : start
+    placedRef.current = engine
+    engine.seek(at)
+    updateSeek(at)
+  }
+
+  function stopClock() {
+    if (intervalRef.current) window.clearTimeout(intervalRef.current)
+    intervalRef.current = null
+  }
+
+  /** The end of a crossfade, whether it ran its time or broke off: the one place that says so. A fade that ran its time
+   *  names the engine it faded out, and does nothing where another fade has begun since. */
+  function endCrossfade(outgoing?: PlaybackEngine) {
+    if (outgoing && fadingOutRef.current !== outgoing) return
+    fadingOutRef.current = null
+    if (xfadeIntervalRef.current) window.clearInterval(xfadeIntervalRef.current)
+    for (const timer of [laggedStartTimerRef, tickFadeCleanupRef, fadeCompletionTimerRef]) {
+      if (timer.current) window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    xfadeIntervalRef.current = null
+    const player = usePlayerStore.getState()
+    if (player.isCrossfading) player.setCrossfading(false)
+  }
+
+  /** With "Keep playing", songs of the library follow the last one of the queue. */
+  function keepsPlaying(): boolean {
+    const player = usePlayerStore.getState()
+    if (player.queueIndex < player.queue.length - 1 || player.repeatMode === "all" || isPreviewing(player)) return false
+    return useSettingsStore.getState().continuePlayback
+  }
+
+  /** On from a song that has played to its end, or to its cut. */
+  function goOn() {
+    if (!keepsPlaying()) return next()
+    const { queue, currentSong: ended, songStarts: starts } = usePlayerStore.getState()
+    void fetchContinuationSongs(queue).then((songs) => {
+      const now = usePlayerStore.getState()
+      // The user may have picked another song while this ran
+      if (now.currentSong?.id !== ended?.id || now.songStarts !== starts) return
+      // songs added meanwhile come first, and need no others
+      if (songs.length && now.queueIndex >= now.queue.length - 1) {
+        now.extendQueue([], songs)
+        if (now.isPlaying) toast(`Continuing with ${songs.length} ${songs.length === 1 ? "song" : "songs"} from your library`, { duration: 3000 })
+      }
+      // paused meanwhile, it stays paused: next() would play
+      if (now.isPlaying) next()
+    })
+  }
+
+  /** Passed over after a moment, unless it was paused or started anew by then. */
+  function songFailed(engine: PlaybackEngine, song: Song, failure: EngineFailure, context: "load" | "play") {
     deadEngineRef.current = engine
+    stopClock()
     const player = usePlayerStore.getState()
     player.setIsBuffering(false)
     // a song brought back at the start, or one failing while paused, is no news
     if (!player.isPlaying) return
-    void reportServerFailure(String(song.id), song, failure, context)
-    if (++serverFailsRef.current >= 2) {
+    const served = sourceOf(song.source).kind === "server"
+    void (served ? reportServerFailure : reportFailure)(String(song.id), song, failure, context)
+    // Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue
+    if (served && ++serverFailsRef.current >= 2) {
       serverFailsRef.current = 0
       player.togglePlay()
       return
@@ -366,8 +445,6 @@ function useWindowPlayer() {
    *  engine. Used for both newly created and promoted preloaded engines. */
   function bindEngineHandlers(engine: PlaybackEngine, songId: string, carried?: ListenState) {
     const listen = carried ?? newListen(songId)
-    // has this engine made a sound yet
-    let heard = false
     listenRef.current.set(engine, listen)
 
     engine.on("buffering", (buffering) => {
@@ -375,7 +452,8 @@ function useWindowPlayer() {
     })
 
     engine.on("play", () => {
-      heard = true
+      heardRef.current.add(engine)
+      heardFrom(songId, engine.fromShell?.() ?? false)
       serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
       // play fires on every start and resume: only reset the timing baseline.
@@ -413,9 +491,8 @@ function useWindowPlayer() {
           // Trim-out as effective end (Apple Music "Stop Time" convention),
           // only when the user wants trims respected
           const song = usePlayerStore.getState().currentSong
-          const { respectTrims } = useSettingsStore.getState()
           const trimEndSec =
-            respectTrims && song?.end_time_ms && song.end_time_ms > 0
+            cutsAreUsed() && song?.end_time_ms && song.end_time_ms > 0
               ? Math.min(song.end_time_ms / 1000, engineRef.current.duration() || Infinity)
               : null
 
@@ -444,7 +521,8 @@ function useWindowPlayer() {
                   engineRef.current.off(ev)
                 }
               }
-              next()
+              const goesOn = !willAdvance && !sleepAtTrackEnd() && keepsPlaying()
+              if (!goesOn) next()
               // next() only paused at the end of the queue. No `end` event
               // fires at a trim point, so finish the play here and rewind:
               // playing the song again is then a new, whole listen.
@@ -453,6 +531,8 @@ function useWindowPlayer() {
                 engine.pause()
                 engine.seek((song?.start_time_ms ?? 0) / 1000)
               }
+              // silent by now: the songs that follow take a moment to come
+              if (goesOn) goOn()
             }
             return
           }
@@ -525,8 +605,7 @@ function useWindowPlayer() {
                       tickFadeCleanupRef.current = window.setTimeout(() => {
                         tickFadeCleanupRef.current = null
                         oldEngine.stop(); oldEngine.unload()
-                        if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                        usePlayerStore.getState().setCrossfading(false)
+                        endCrossfade(oldEngine)
                       }, 250)
                     }, fadeDurationMs)
                   } else if (xCurve === 'equalpower') {
@@ -543,8 +622,7 @@ function useWindowPlayer() {
                         clearInterval(eqInterval)
                         xfadeIntervalRef.current = null
                         oldEngine.stop(); oldEngine.unload()
-                        if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                        usePlayerStore.getState().setCrossfading(false)
+                        endCrossfade(oldEngine)
                       }
                     }, 33)
                     xfadeIntervalRef.current = eqInterval as unknown as number
@@ -566,8 +644,7 @@ function useWindowPlayer() {
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
-                      if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                      usePlayerStore.getState().setCrossfading(false)
+                      endCrossfade(oldEngine)
                     }, fadeDurationMs)
                   } else {
                     // Linear: engine-native fade, deferred to play event (PLAYLOCK TRAP)
@@ -580,8 +657,7 @@ function useWindowPlayer() {
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
-                      if (fadingOutRef.current === oldEngine) fadingOutRef.current = null
-                      usePlayerStore.getState().setCrossfading(false)
+                      endCrossfade(oldEngine)
                     }, fadeDurationMs)
                   }
                 } else {
@@ -617,10 +693,22 @@ function useWindowPlayer() {
     engine.on("pause", () => {
       // the app may be closed while paused: what was heard is already on record
       listen.flush()
-      if (intervalRef.current) {
-        window.clearTimeout(intervalRef.current)
-        intervalRef.current = null
-      }
+      stopClock()
+    })
+
+    engine.on("devicelost", ({ atPlay }) => {
+      const current = engineRef.current
+      const outgoing = fadingOutRef.current
+      if (!current || (engine !== current && engine !== outgoing)) return
+      // Play goes on with the new song alone
+      outgoing?.stop()
+      outgoing?.unload()
+      fadingOutRef.current = null
+      if (!usePlayerStore.getState().isPlaying) return
+      listenRef.current.get(current)?.flush()
+      stopClock()
+      if (engine === current) updateSeek(engine.position())
+      pauseWithoutDevice(atPlay)
     })
 
     engine.on("end", () => {
@@ -678,44 +766,12 @@ function useWindowPlayer() {
           updateSeek(startSec)
         }
       } else {
-        // Queue-end continuation: if at last track and continuePlayback is on,
-        // fetch random songs to extend the queue before advancing
-        const state = usePlayerStore.getState()
-        const { queue, queueIndex, repeatMode: rm } = state
-        const atQueueEnd = queueIndex >= queue.length - 1 && rm !== "all"
-        if (atQueueEnd && useSettingsStore.getState().continuePlayback) {
-          const excludeIds = queue.map(s => s.id)
-          const curId = state.currentSong?.id
-          const starts = state.songStarts
-          // The user may pick another song while this fetch runs: only
-          // advance if the song that ended is still the current one.
-          const stillCurrent = () => {
-            const now = usePlayerStore.getState()
-            return now.currentSong?.id === curId && now.songStarts === starts
-          }
-          fetchContinuationSongs(excludeIds).then(songs => {
-            if (!stillCurrent()) return
-            if (songs.length === 0) {
-              next()
-              return
-            }
-            const curState = usePlayerStore.getState()
-            usePlayerStore.setState({
-              queue: [...curState.queue, ...songs]
-            })
-            toast(`Continuing with ${songs.length} songs from your library`, { duration: 3000 })
-            next()
-          }).catch(() => { if (stillCurrent()) next() })
-        } else {
-          next()
-        }
+        goOn()
       }
     })
 
     engine.on("load", () => {
-      if (engineRef.current === engine) {
-        initEngineAfterLoad(engine)
-      }
+      if (engineRef.current === engine) initEngineAfterLoad(engine)
     })
 
     for (const [event, context] of [["loaderror", "load"], ["playerror", "play"]] as const) {
@@ -723,19 +779,10 @@ function useWindowPlayer() {
         const failure = error as EngineFailure
         console.error(`[Aurora] ${event} song ${songId}:`, failure)
         const song = usePlayerStore.getState().currentSong
-        if (song && String(song.id) === songId && sourceOf(song.source).kind === "server") {
-          if (engineRef.current !== engine || deadEngineRef.current === engine) return
-          if (heard && askOnceMore(engine, songId, song, listen)) return
-          serverSongFailed(engine, song, failure, context)
-          return
-        }
-        void reportFailure(songId, usePlayerStore.getState().currentSong, failure, context)
-        setTimeout(() => {
-          const { currentSong } = usePlayerStore.getState()
-          if (currentSong && String(currentSong.id) === songId) {
-            usePlayerStore.getState().next()
-          }
-        }, 1500)
+        if (!song || String(song.id) !== songId || engineRef.current !== engine || deadEngineRef.current === engine) return
+        const served = sourceOf(song.source).kind === "server"
+        if (served && heardRef.current.has(engine) && askOnceMore(engine, songId, song, listen)) return
+        songFailed(engine, song, failure, context)
       })
     }
   }
@@ -821,14 +868,11 @@ function useWindowPlayer() {
         try { stale.stop(); stale.unload() } catch (e) { console.warn("[audio] stale engine cleanup failed", e) }
       }
       staleEnginesRef.current = []
-      if (xfadeIntervalRef.current) { window.clearInterval(xfadeIntervalRef.current); xfadeIntervalRef.current = null }
+      endCrossfade()
       if (engineRef.current) { engineRef.current.stop(); engineRef.current.unload() }
       if (prevEngineRef.current) { prevEngineRef.current.stop(); prevEngineRef.current.unload() }
       if (nextEngineRef.current) { nextEngineRef.current.engine.unload(); nextEngineRef.current = null; preloadReadyRef.current = false }
       if (intervalRef.current) window.clearTimeout(intervalRef.current)
-      if (laggedStartTimerRef.current) window.clearTimeout(laggedStartTimerRef.current)
-      if (tickFadeCleanupRef.current) window.clearTimeout(tickFadeCleanupRef.current)
-      if (fadeCompletionTimerRef.current) window.clearTimeout(fadeCompletionTimerRef.current)
     }
   }, [])
 
@@ -873,7 +917,8 @@ function useWindowPlayer() {
 
     const { enabled, duration: wanted, curve } = resolveXfade()
     const duration = fadeThatFits(wanted, prevSpanRef.current, listenSpanSec(currentSong).durationSec)
-    const crossfadeIn = enabled && (prev?.isPlaying() ?? false)
+    // A song skipped while it loads may say that it plays, and would be heard over the new one once it is there
+    const crossfadeIn = enabled && !!prev && heardRef.current.has(prev) && prev.isPlaying()
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
     if (localStorage.getItem("aurora-debug-audio")) {
@@ -950,6 +995,7 @@ function useWindowPlayer() {
       if (ready) {
         engine.load(ready)
         engineRef.current = engine
+        goOnWhereItWas(engine, songId)
       } else {
         // Addon resolve-then-load (§2b: guarded async inside the effect)
         // load() emits buffering:true via the bound handler — reuse it for the resolve gap
@@ -987,6 +1033,7 @@ function useWindowPlayer() {
               const format = currentSong.file_format ?? undefined
               engine.load({ url, format })
             }
+            goOnWhereItWas(engine, songId)
             // Start playback after load — engine.play() is a no-op before load
             startPlayback(engine)
           } catch (err) {
@@ -1027,9 +1074,6 @@ function useWindowPlayer() {
           const fadeDurationMs = duration * 1000
           const targetVol = resolveVolume()
           fadingOutRef.current = outgoing
-          const fadeDone = () => {
-            if (fadingOutRef.current === outgoing) fadingOutRef.current = null
-          }
 
           // Howler trap: on an already-loaded engine (promoted preload), play()
           // holds _playLock until the html5 play() promise resolves. volume()/
@@ -1050,8 +1094,7 @@ function useWindowPlayer() {
                 fadeCompletionTimerRef.current = null
                 outgoing.stop()
                 outgoing.unload()
-                fadeDone()
-                usePlayerStore.getState().setCrossfading(false)
+                endCrossfade(outgoing)
               }, 250)
             }, fadeDurationMs)
           } else if (curve === 'equalpower') {
@@ -1074,8 +1117,7 @@ function useWindowPlayer() {
                 xfadeIntervalRef.current = null
                 outgoing.stop()
                 outgoing.unload()
-                fadeDone()
-                usePlayerStore.getState().setCrossfading(false)
+                endCrossfade(outgoing)
               }
             }, 33) // ~30fps
             xfadeIntervalRef.current = equalPowerInterval as unknown as number
@@ -1147,8 +1189,7 @@ function useWindowPlayer() {
               fadeCompletionTimerRef.current = null
               prev.stop()
               prev.unload()
-              if (fadingOutRef.current === prev) fadingOutRef.current = null
-              usePlayerStore.getState().setCrossfading(false)
+              endCrossfade(prev)
             }, fadeDurationMs)
           }
         } else {
@@ -1185,24 +1226,8 @@ function useWindowPlayer() {
         window.clearTimeout(intervalRef.current)
         intervalRef.current = null
       }
-      if (xfadeIntervalRef.current) {
-        window.clearInterval(xfadeIntervalRef.current)
-        xfadeIntervalRef.current = null
-        // If crossfade was interrupted, ensure state is cleaned up
-        usePlayerStore.getState().setCrossfading(false)
-      }
-      if (laggedStartTimerRef.current) {
-        window.clearTimeout(laggedStartTimerRef.current)
-        laggedStartTimerRef.current = null
-      }
-      if (tickFadeCleanupRef.current) {
-        window.clearTimeout(tickFadeCleanupRef.current)
-        tickFadeCleanupRef.current = null
-      }
-      if (fadeCompletionTimerRef.current) {
-        window.clearTimeout(fadeCompletionTimerRef.current)
-        fadeCompletionTimerRef.current = null
-      }
+      // a fade under way breaks off here: stopped, skipped, replaced, or its song did not load
+      endCrossfade()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSong?.id, songStarts])
@@ -1212,7 +1237,7 @@ function useWindowPlayer() {
     if (!engineRef.current) return
     const told = toldToPlayRef.current
     if (isPlaying) {
-      // a server's song that did not come is asked for anew
+      // a song that failed is started anew
       if (deadEngineRef.current === engineRef.current) {
         deadEngineRef.current = null
         serverFailsRef.current = 0

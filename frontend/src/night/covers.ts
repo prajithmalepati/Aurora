@@ -99,9 +99,8 @@ export function distinct(queue: CoverSong[], start: number, limit: number): Scen
 
 /** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
  *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false): SceneCover[] {
+export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = coverLimit()): SceneCover[] {
   const all = distinct(queue, 0, Infinity)
-  const limit = coverLimit()
   if (all.length <= limit) return all
   const byId = new Map(all.map((c) => [c.id, c]))
   const near = nearSongs(queue, index, loop).map(coverId)

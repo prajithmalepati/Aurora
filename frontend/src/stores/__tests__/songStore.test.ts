@@ -27,7 +27,7 @@ vi.mock("@/stores/playerStore", () => ({
       queue: [],
       isPlaying: false,
       stop: vi.fn(),
-      removeFromQueue: vi.fn(),
+      forget: vi.fn(),
       playSong: vi.fn(),
       addToQueue: vi.fn(),
     }),

@@ -22,7 +22,7 @@ describe("under words that cannot follow the song", () => {
     const html = offer(plain, false)
     expect(html).toContain("These lyrics have no timing, so they can't follow the song.")
     expect(html).toContain("Find timed lyrics online</button>")
-    expect(html).toContain("Sends the title, artist, album and duration to lrclib.net")
+    expect(html).toContain("Sends only the title, artist, album and length to lrclib.net")
   })
   it("offers to find words where there are none", () => {
     const html = offer(none, false)

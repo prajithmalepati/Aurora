@@ -79,7 +79,8 @@ fn column(field: Field) -> &'static str {
         Field::Format => "s.file_format",
         Field::Artist => "s.artist",
         Field::AlbumArtist => "s.album_artist",
-        Field::Album => "s.album",
+        // the name shown is a part of what the file says, so this finds a song by either
+        Field::Album => "COALESCE(s.album_tag, s.album)",
         Field::Title => "s.title",
         Field::Genre => "s.genre",
         Field::Year => "s.year",
@@ -168,6 +169,13 @@ pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
             rusqlite::types::ValueRef::Real(f) => Some(f.to_string()),
             _ => None,
         })
+    })?;
+
+    // The album a song is shown under, by what its file or server says.
+    conn.create_scalar_function("aurora_album", 1, flags, |ctx| {
+        // never an error, which would keep the library from opening
+        let said = ctx.get_raw(0).as_str().ok();
+        Ok(said.map(|name| crate::album_name::shown(name).to_string()))
     })?;
 
     // Does this tag name contribute `needle` to a song's tag set? A name is

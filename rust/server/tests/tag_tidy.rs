@@ -1,4 +1,4 @@
-//! GET /api/tags/tidy, POST /api/tags/remove and /api/tags/restore.
+//! GET /api/tags/tidy, POST /api/tags/remove and /api/tags/restore; tags on many songs at once.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -56,4 +56,56 @@ async fn tidy_remove_and_undo() {
     assert_eq!(status, StatusCode::OK);
     let (_, again) = call(&app, "GET", "/api/tags/tidy", Value::Null).await;
     assert_eq!(again, tidy);
+}
+
+#[tokio::test]
+async fn many_songs_are_tagged_and_undone_exactly() {
+    let conn = aurora_core::db::open_memory().unwrap();
+    for id in 1..=4 {
+        conn.execute(
+            "INSERT INTO songs (id, title, artist, file_path, file_format, source, created_at, updated_at)
+               VALUES (?1, 't', 'a', '/tmp/' || ?1, 'mp3', 'manual', '', '')",
+            [id],
+        )
+        .unwrap();
+    }
+    // half of them have it
+    for id in [1, 3] {
+        aurora_core::db::queries::assign_tags(&conn, id, &["calm".into()]).unwrap();
+    }
+    let app = aurora_server::build_router(Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: None,
+        addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
+        watcher_handle: None,
+        aurora_token: None,
+    }));
+    let tags = || async {
+        let (_, all) = call(&app, "POST", "/api/songs/by-ids", json!({"ids": [1, 2, 3, 4]})).await;
+        all["data"].as_array().unwrap().iter().map(|s| s["tags"].clone()).collect::<Vec<_>>()
+    };
+    let before = tags().await;
+    assert_eq!(before, [json!(["calm"]), json!([]), json!(["calm"]), json!([])]);
+
+    let (status, put) = call(&app, "POST", "/api/tags/songs", json!({"song_ids": [1, 2, 3, 4, 99], "tag_names": ["Calm"]})).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!((&put["data"][0]["song_ids"], &put["data"][0]["made"]), (&json!([2, 4]), &json!(false)));
+    assert_eq!(tags().await, vec![json!(["calm"]); 4]);
+    let (status, _) = call(&app, "POST", "/api/tags/untag", json!({"tags": put["data"]})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(tags().await, before);
+
+    let id = &put["data"][0]["id"];
+    let (status, taken) = call(&app, "POST", "/api/tags/songs/remove", json!({"song_ids": [1, 2, 3], "tag_ids": [id]})).await;
+    assert_eq!(status, StatusCode::OK, "{taken}");
+    assert_eq!(taken["data"][0]["song_ids"], json!([1, 3]));
+    assert_eq!(tags().await, vec![json!([]); 4]);
+    call(&app, "POST", "/api/tags/restore", json!({"tags": taken["data"]})).await;
+    assert_eq!(tags().await, before);
+
+    // a comma ends a name
+    let (_, put) = call(&app, "POST", "/api/tags/songs", json!({"song_ids": [2], "tag_names": ["a, b"]})).await;
+    assert_eq!(tags().await[1], json!(["a", "b"]));
+    call(&app, "POST", "/api/tags/untag", json!({"tags": put["data"]})).await;
+    assert_eq!(tags().await, before);
 }

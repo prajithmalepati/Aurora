@@ -239,6 +239,30 @@ async fn tags_of_songs_without_a_file_are_found_again_by_what_they_are() {
 }
 
 #[tokio::test]
+async fn a_line_break_in_a_title_or_a_path_makes_no_line_of_its_own_in_m3u() {
+    let (state, app) = build_state();
+    state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "UPDATE songs SET title = 'One' || char(13) || char(10) || 'more' WHERE id = 1; \
+             UPDATE songs SET file_path = '/m/2' || char(10) || '.mp3' WHERE id = 2;",
+        )
+        .unwrap();
+    let (st, _, b) = call(&app, req("POST", "/api/playlists", Some(json!({"name": "Both"}).to_string()))).await;
+    assert!(st.is_success(), "{b}");
+    let id = serde_json::from_str::<Value>(&b).unwrap()["data"]["id"].as_i64().unwrap();
+    for song in [1, 2] {
+        let body = json!({"song_id": song}).to_string();
+        let (st, _, b) = call(&app, req("POST", &format!("/api/playlists/{id}/songs"), Some(body))).await;
+        assert!(st.is_success(), "{b}");
+    }
+    let (_, _, m3u) = call(&app, req("GET", &format!("/api/playlists/{id}/export?format=m3u8"), None)).await;
+    assert_eq!(m3u, "#EXTM3U\n#EXTINF:100,Art - One  more\n/m/1.mp3\n");
+}
+
+#[tokio::test]
 async fn a_playlist_keeps_its_songs_without_a_file_through_json_and_leaves_them_out_of_m3u() {
     let (state, app) = build_state();
     unfiled(&state, 10, "Far", "Other", "server:1").await;

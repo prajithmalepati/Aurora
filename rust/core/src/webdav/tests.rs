@@ -141,7 +141,7 @@ async fn a_busy_server_is_given_the_time_it_asks_for() {
     Mock::given(method("PROPFIND")).respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0"))
         .mount(&always).await;
     let e = client(&always.uri()).connect().await.unwrap_err();
-    assert_eq!(e, Error::Unreachable("it says it is too busy"));
+    assert_eq!(e, Error::Unreachable("it says it is not available right now"));
     assert_eq!(always.received_requests().await.unwrap().len(), 6);
 }
 
@@ -171,4 +171,43 @@ async fn the_walk_reads_every_folder_once_at_four_a_second() {
     // six requests, a quarter of a second apart
     assert!(start.elapsed() >= Duration::from_millis(1250), "{:?}", start.elapsed());
     assert_eq!(server.received_requests().await.unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn folders_that_cannot_be_read_do_not_cost_the_others() {
+    let server = MockServer::start().await;
+    let away = ResponseTemplate::new(503).insert_header("Retry-After", "0");
+    let closed = [("off", away), ("broken", ResponseTemplate::new(500)), ("large", ResponseTemplate::new(207).set_body_string("x".repeat(9000)))];
+    let mut root = vec![entry("D:", "/", true, 0)];
+    for (name, answer) in closed {
+        root.push(entry("D:", &format!("/{name}/"), true, 0));
+        folder(&server, &format!("/{name}/"), answer).await;
+    }
+    root.push(entry("D:", "/open/", true, 0));
+    let inside = [entry("D:", "/open/", true, 0), entry("D:", "/open/t.mp3", false, 1)];
+    folder(&server, "/open/", multistatus("D:", &inside)).await;
+    folder(&server, "/", multistatus("D:", &root)).await;
+
+    let limits = Limits { listing_bytes: 8000, ..quick() };
+    let c = Client::with_limits(&server.uri(), "demo", "right horse", limits).unwrap();
+    let mut walk = Walk::new(Arc::new(c));
+    assert_eq!(files(&walk.next().await.unwrap().unwrap()), [("open/t.mp3", "t.mp3", false)]);
+    assert!(walk.next().await.unwrap().is_none());
+    assert!(!walk.complete(), "what was in them may still be there");
+}
+
+#[tokio::test]
+async fn a_storage_that_answers_for_no_folder_or_refuses_the_pace_ends_the_walk() {
+    for (status, asked) in [(500, 7), (429, 100)] {
+        let server = MockServer::start().await;
+        let folders = (0..50).map(|i| entry("D:", &format!("/f{i}/"), true, 0));
+        let root: Vec<_> = std::iter::once(entry("D:", "/", true, 0)).chain(folders).collect();
+        folder(&server, "/", multistatus("D:", &root)).await;
+        Mock::given(method("PROPFIND")).respond_with(ResponseTemplate::new(status).insert_header("Retry-After", "0"))
+            .with_priority(9).mount(&server).await;
+        let mut walk = Walk::new(Arc::new(client(&server.uri())));
+        assert!(walk.next().await.is_err(), "{status}");
+        let got = server.received_requests().await.unwrap().len();
+        assert!(got <= asked + 3, "{status}: {got} asked");
+    }
 }

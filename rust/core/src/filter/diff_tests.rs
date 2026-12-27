@@ -447,3 +447,17 @@ fn differential_on_real_library_copy() {
     eprintln!("real-library differential: {checked} queries identical, {nonempty} non-empty");
     assert!(checked >= 40);
 }
+
+#[test]
+fn a_song_is_found_by_the_album_shown_and_by_the_one_its_file_says() {
+    let (_d, c) = field_fixture();
+    c.execute(
+        "UPDATE songs SET album = 'Harbor Lights', album_tag = 'Paper Lanterns (From \"Harbor Lights\")' WHERE title = 'B'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(q(&c, "album:\"harbor lights\""), ["B"]);
+    assert_eq!(q(&c, "album:\"paper lanterns (from\""), ["B"]);
+    assert_eq!(q(&c, "album:\"selected ambient\""), ["A"]);
+    assert_eq!(q(&c, "artist:drake AND NOT album:\"paper lanterns\""), Vec::<String>::new());
+}

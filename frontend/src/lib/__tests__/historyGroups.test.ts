@@ -15,9 +15,11 @@ describe("historyGroups", () => {
     expect(dayLabel(at(2026, 10, 11), now)).toBe("11 Nov")
     expect(dayLabel(at(2025, 11, 31), now)).toBe("31 Dec 2025")
   })
-  it("formats the time as HH:MM", () => {
-    expect(playTime(at(2026, 10, 18, 21, 4))).toBe("21:04")
-    expect(playTime(at(2026, 10, 18, 7, 5))).toBe("07:05")
+  it("writes the time as the language does", () => {
+    expect(playTime(at(2026, 10, 18, 21, 4), "en-US")).toBe("9:04 PM")
+    expect(playTime(at(2026, 10, 18, 7, 5), "en-US")).toBe("7:05 AM")
+    expect(playTime(at(2026, 10, 18, 21, 4), "de-DE")).toBe("21:04")
+    expect(playTime(at(2026, 10, 18, 7, 5), "de-DE")).toBe("07:05")
   })
   it("groups consecutive entries by day", () => {
     const e = (id: number, s: number) => ({ play_event_id: id, started_at: s }) as HistoryEntry

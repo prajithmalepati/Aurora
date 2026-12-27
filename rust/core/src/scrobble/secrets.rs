@@ -17,25 +17,63 @@ pub struct Connection {
     /// false after the provider rejected the credential (401/403, bad session).
     pub valid: bool,
     pub last_success_at: Option<i64>,
+    /// The user's own ListenBrainz server, which this was entered for; never used for another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// The sign-in for one of the user's music servers. No `Debug`, as above.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 pub struct ServerSecret {
     /// The address this was entered for; it is never used for another.
     pub base_url: String,
     /// `secret` is an API key, otherwise a password.
     pub api_key: bool,
     pub secret: String,
+    /// The other address the same server was found at; as with `base_url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_url: Option<String>,
+    /// Set for Jellyfin, whose `secret` is the token it gave for the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jellyfin: Option<JellyfinSignIn>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct JellyfinSignIn {
+    /// By which the server is known at another address.
+    pub server_id: String,
+    /// The random name Aurora has there.
+    pub device: String,
+}
+
+/// A header the user gave one add-on. No `Debug`, as above.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AddonKey {
+    /// The address this was entered for; it is never sent to another.
+    pub base_url: String,
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Secrets {
     #[serde(default)]
     pub connections: HashMap<String, Connection>,
+    /// Whose plays wait, by queue: one is kept for each ListenBrainz server while another is signed in to.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub waiting_for: HashMap<String, String>,
     /// By server id.
     #[serde(default)]
     pub servers: HashMap<String, ServerSecret>,
+    /// By add-on id.
+    #[serde(default)]
+    pub addons: HashMap<String, AddonKey>,
+    /// Where lyrics are looked up instead of lrclib.net. Not secret; it is kept with the other addresses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics_url: Option<String>,
+    /// The way out, with its name and password in it, see [`crate::proxy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -64,6 +102,12 @@ pub fn load(path: &Path) -> Secrets {
         }
         Secrets::default()
     })
+}
+
+/// The proxy. Here an unreadable store is an error, as it may name one.
+pub fn proxy(path: &Path) -> std::io::Result<Option<String>> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    read(path).map(|s| s.proxy)
 }
 
 /// Read-modify-write under a process-wide lock; fails if the store is unreadable.
@@ -112,7 +156,7 @@ mod tests {
         let old = r#"{"connections":{"lastfm":{"credential":"sk","user_name":"u","valid":true,"last_success_at":5}}}"#;
         std::fs::write(&p, old).unwrap();
         update(&p, |s| {
-            let secret = ServerSecret { base_url: "http://h".into(), api_key: false, secret: "pw".into() };
+            let secret = ServerSecret { base_url: "http://h".into(), api_key: false, secret: "pw".into(), ..ServerSecret::default() };
             s.servers.insert("1".into(), secret);
         })
         .unwrap();

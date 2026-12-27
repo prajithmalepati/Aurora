@@ -22,14 +22,8 @@ function paintPage() {
     const root = document.documentElement
     if (frame.key !== key) {
       key = frame.key
-      // with nothing on there is no light to take a colour from: the stylesheet's own stays
-      if (key === "rgb(0 0 0)") {
-        root.style.removeProperty("--night-key")
-        root.style.removeProperty("--night-lit")
-      } else {
-        root.style.setProperty("--night-key", key)
-        root.style.setProperty("--night-lit", litCss(key))
-      }
+      root.style.setProperty("--night-key", key)
+      root.style.setProperty("--night-lit", litCss(key))
     }
     if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
     if (frame.sky !== sky) {
@@ -37,6 +31,8 @@ function paintPage() {
       sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
     }
     root.toggleAttribute("data-night-flying", frame.flying)
+    // the song page takes the ground over and gives it back; without 3D graphics there is none
+    if (!frame.flying) root.toggleAttribute("data-ground", stage.gpu && frame.shore.a > 0.5)
     const next = frame.aside.toFixed(3)
     if (next !== aside) root.style.setProperty("--aside", (aside = next))
   }
@@ -86,6 +82,8 @@ const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
   floor: s.floorCovers,
   brightness: s.auroraBrightness / 100,
   dim: s.dimWhenIdle,
+  aurora: s.aurora,
+  around: s.skyAround,
 })
 
 /** What a page has below it, as far as that can be told before it is drawn. */
@@ -107,11 +105,15 @@ function followStores(scene: Scene): () => void {
     if (!s.currentSong && was.currentSong) stage.lift(false)
   })
   scene.setMode(useSettingsStore.getState().lightShow)
-  scene.setLook(lookOf(useSettingsStore.getState()))
+  const setLook = (look: Look) => {
+    scene.setLook(look)
+    document.documentElement.toggleAttribute("data-sky-around", look.around)
+  }
+  setLook(lookOf(useSettingsStore.getState()))
   const offSettings = useSettingsStore.subscribe((s, was) => {
     if (s.lightShow !== was.lightShow) scene.setMode(s.lightShow)
     const [look, before] = [lookOf(s), lookOf(was)]
-    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) scene.setLook(look)
+    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) setLook(look)
   })
   // with the press itself, not once the new page is drawn
   const offView = useSongStore.subscribe((s, was) => {
@@ -138,7 +140,7 @@ export function NightStage() {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
     // an emulator draws with the processor: for its pictures, the checks' build may ask for the scene all the same
     const allowSoftware = !!import.meta.env.VITE_ANDROID_CHECKS && localStorage.getItem("aurora-software-scene") === "1"
-    const made = new Scene(canvas.current!, { covers: [], allowSoftware, onFrame: (frame) => stage.emit(frame) })
+    const made = new Scene(canvas.current!, { covers: [], allowSoftware, onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

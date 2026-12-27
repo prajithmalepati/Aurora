@@ -30,6 +30,7 @@ Var A_MidFont
 Var A_SubFont
 Var A_Installed
 Var A_OnDone
+Var A_Waited
 Var A_Check
 Var A_FolderLink
 Var A_PathEdit
@@ -550,9 +551,44 @@ Function AuroraShortcutIfTicked
   ${EndIf}
 FunctionEnd
 
+; "Open Aurora". Windows may take a long while over a new program, and this window must not stand still
+; meanwhile (a press on its title bar then turns into a move that holds the mouse): the program is started
+; through the shell, which returns at once and starts it as the signed-in person even from an elevated
+; installer, and a timer closes the installer once Aurora's window is there.
 Function AuroraDoneLeave
+  ${If} $A_Waited == -1
+    Return ; the timer's own press: the installer may go
+  ${EndIf}
+  ${If} $A_Waited != ""
+    Abort
+  ${EndIf}
+  StrCpy $A_Waited 0
+  GetDlgItem $0 $HWNDPARENT 1
+  !insertmacro A_SetText $0 "Opening${U+2026}"
+  EnableWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 2
+  EnableWindow $0 0
+  ; -1 (ASFW_ANY): the program started for us may come to the front
+  System::Call 'user32::AllowSetForegroundWindow(i -1)'
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${MAINBINARYNAME}.exe"'
+  ${NSD_CreateTimer} AuroraAwaited 200
+  Abort
+FunctionEnd
+
+; every 200 ms; after 20 s the installer goes in any case
+Function AuroraAwaited
+  IntOp $A_Waited $A_Waited + 1
+  FindWindow $0 "Tauri Window" "${PRODUCTNAME}"
+  System::Call 'user32::IsWindowVisible(p r0) i.r1'
+  ${If} $1 = 0
+  ${AndIf} $A_Waited < 100
+    Return
+  ${EndIf}
+  ${NSD_KillTimer} AuroraAwaited
+  ; last: making the shortcut reads the new program
   Call AuroraShortcutIfTicked
-  Call RunMainBinary
+  StrCpy $A_Waited -1
+  SendMessage $HWNDPARENT 0x408 1 0 ; WM_NOTIFY_OUTER_NEXT
 FunctionEnd
 
 ; "Close", Escape and the window's X on the last page still make the ticked shortcut

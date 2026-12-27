@@ -154,6 +154,7 @@ async fn register_addon(state: &AppState, id: &str, base_url: &str) {
 #[tokio::test]
 async fn resolve_returns_sidecar_url_for_remote_streams() {
     let (app, state) = app_with(Some("tok"));
+    register_addon(&state, "x", "https://addon.example").await;
     insert_remote_song(&state, 7, "https://cdn.example/a.mp3").await;
     let req = Request::builder()
         .uri("/api/songs/7/resolve")
@@ -807,6 +808,49 @@ async fn an_album_is_listed_by_disc_then_track_then_title() {
     assert_eq!(
         album_titles(&app, "/api/albums/Suite?artist=Q").await,
         ["Zebra", "Xylem", "Yarn", "aria", "Bells", "Apple", "Coda"]
+    );
+}
+
+#[tokio::test]
+async fn the_wall_knows_the_year_of_an_album_and_when_its_newest_song_came() {
+    let (app, state) = app_with(None);
+    state
+        .conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO songs (title, artist, album, album_artist, year, source, created_at, updated_at) VALUES
+               ('a', 'Q', 'Suite', 'Q', 1999, 'local', '2025-03-01T00:00:00Z', 'x'),
+               ('b', 'Q', 'Suite', 'Q', 2001, 'local', '2025-01-01T00:00:00Z', 'x'),
+               ('c', 'Q', 'Suite', 'Q', NULL, 'local', '2025-02-01T00:00:00Z', 'x'),
+               ('d', 'Q', 'Waltz', 'Q', 0, 'local', '2025-02-01T00:00:00Z', 'x');",
+        )
+        .unwrap();
+    let (_, _, b) = send(&app, get("/api/albums")).await;
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!((v["data"][0]["year"].as_i64(), v["data"][0]["added"].as_str()), (Some(2001), Some("2025-03-01T00:00:00Z")));
+    assert!(v["data"][1]["year"].is_null());
+}
+
+#[tokio::test]
+async fn the_songs_of_all_albums_come_at_once_each_in_its_albums_order() {
+    let app = app_with_placed(&[
+        ("aria", "Q", None, "Suite", Some(1), None),
+        ("Yarn", "Q", None, "Suite", Some(1), Some(10)),
+        ("Xylem", "Q", None, "Suite", Some(1), Some(2)),
+        ("Apple", "Q", None, "Suite", Some(2), Some(1)),
+        ("Solo", "R", Some("R"), "Etudes", None, None),
+    ])
+    .await;
+    let (s, _, b) = send(&app, get("/api/albums?song_ids=true")).await;
+    assert_eq!(s, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(
+        v["data"],
+        serde_json::json!([
+            { "album_name": "Etudes", "album_artist": "R", "song_ids": [5] },
+            { "album_name": "Suite", "album_artist": "Q", "song_ids": [3, 2, 1, 4] },
+        ])
     );
 }
 

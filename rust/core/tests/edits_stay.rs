@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use aurora_core::db::lyrics::{self, CachedLyrics};
-use aurora_core::db::{edits, open_and_migrate, queries, servers};
+use aurora_core::db::{edits, open_and_migrate, queries, scrobble, servers, tag_io};
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::backfill::backfill_tag_fields;
 use aurora_core::scanner::db::import_scanned_songs;
@@ -308,4 +308,122 @@ fn the_files_details_come_back_and_undo_brings_the_typed_ones() {
     tone(&lib.file("a.flac"), 2, 50);
     lib.scan();
     assert_eq!(lib.words(), [typed()], "the marks came back too");
+}
+
+const SINGLE: &str = r#"Paper Lanterns (From "Harbor Lights") - Single"#;
+
+fn film_song(album: &str) -> RemoteSong {
+    RemoteSong {
+        id: "s1".into(),
+        title: "Paper Lanterns".into(),
+        artist: "Mira Vale".into(),
+        album: Some(album.into()),
+        duration: Some(200),
+        ..RemoteSong::default()
+    }
+}
+
+/// Of the first song: the album shown, and the one its file says where that differs.
+fn album(lib: &Library) -> (String, Option<String>) {
+    lib.conn
+        .query_row("SELECT album, album_tag FROM songs WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+}
+
+#[test]
+fn a_typed_album_wins_over_the_film_and_taking_it_back_shows_the_film_again() {
+    let lib = Library::new();
+    let server = servers::insert(&lib.conn, "subsonic", "Home", "http://h", "u").unwrap();
+    let sync = |name: &str| servers::upsert_songs(&lib.conn, server, &[film_song(name)]).unwrap();
+    let film = ("Harbor Lights".to_string(), Some(SINGLE.to_string()));
+    let typed = ("Typed Album".to_string(), None);
+    let noted = || -> Value {
+        let edits: String = lib.conn.query_row("SELECT user_edits FROM songs", [], |r| r.get(0)).unwrap();
+        serde_json::from_str(&edits).unwrap()
+    };
+
+    sync(SINGLE);
+    assert_eq!(album(&lib), film);
+    assert_eq!(sync(SINGLE).unchanged, 1);
+
+    let before = lib.type_words(1, &["album"]);
+    assert_eq!((album(&lib), noted()), (typed.clone(), json!({"album": SINGLE})));
+    assert_eq!(sync(SINGLE).unchanged, 1);
+    edits::restore(&lib.conn, &before).unwrap();
+    assert_eq!(album(&lib), film);
+
+    // another word of the server's while the typed one stands
+    lib.type_words(1, &["album"]);
+    let other = r#"Paper Lanterns [Songs from "Low Tide"]"#;
+    assert_eq!(sync(other).updated, 1);
+    assert_eq!((album(&lib), noted()), (typed.clone(), json!({"album": other})));
+    let before = edits::take_file(&lib.conn, 1, None).unwrap();
+    assert_eq!(album(&lib), ("Low Tide".to_string(), Some(other.to_string())));
+    edits::restore(&lib.conn, &[before]).unwrap();
+    assert_eq!((album(&lib), noted()), (typed, json!({"album": other})));
+
+    // as the file is read now
+    tone(&lib.file("a.flac"), 1, 100);
+    let mut words = edits::read_file(lib.file("a.flac").to_str().unwrap()).unwrap();
+    words.album = Some(SINGLE.into());
+    edits::take_file(&lib.conn, 1, Some(&words)).unwrap();
+    assert_eq!(album(&lib), film);
+}
+
+#[test]
+fn what_leaves_the_library_names_the_album_as_the_file_does() {
+    let lib = Library::new();
+    let server = servers::insert(&lib.conn, "subsonic", "Home", "http://h", "u").unwrap();
+    servers::upsert_songs(&lib.conn, server, &[film_song(SINGLE)]).unwrap();
+    lib.conn
+        .execute_batch(
+            "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'p', 'x', 'x');
+             INSERT INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (1, 1, 0, 'x');",
+        )
+        .unwrap();
+    queries::assign_tags(&lib.conn, 1, &["calm".to_string()]).unwrap();
+    let sent = || {
+        let exported = queries::get_playlist_for_export(&lib.conn, 1).unwrap().unwrap().1;
+        [
+            lyrics::song_lookup(&lib.conn, 1).unwrap().unwrap().album,
+            scrobble::song_snapshot(&lib.conn, 1).unwrap().unwrap().album,
+            tag_io::export_tags(&lib.conn).unwrap().songs[0].album.clone(),
+            exported[0]["album"].as_str().map(str::to_string),
+        ]
+    };
+    assert_eq!(sent(), [SINGLE; 4].map(|name| Some(name.to_string())));
+    lib.type_words(1, &["album"]);
+    assert_eq!(sent(), ["Typed Album"; 4].map(|name| Some(name.to_string())));
+}
+
+#[test]
+fn a_film_named_by_a_file_in_cloud_storage_keeps_the_files_word() {
+    let lib = Library::new();
+    let server = servers::insert(&lib.conn, "webdav", "Cloud", "http://h", "u").unwrap();
+    let path = r#"Mira Vale/Paper Lanterns (From "Harbor Lights")/01 Paper Lanterns.flac"#;
+    let file = servers::FileSong { path: path.into(), named: from_path(path).unwrap(), size: Some(1), stamp: 1.0 };
+    servers::upsert_files(&lib.conn, server, &[file]).unwrap();
+    let by_path = ("Harbor Lights".to_string(), Some(r#"Paper Lanterns (From "Harbor Lights")"#.to_string()));
+    assert_eq!(album(&lib), by_path);
+
+    servers::set_tags(&lib.conn, 1, Some(&FileTags::default())).unwrap();
+    assert_eq!(album(&lib), by_path, "a file without an album keeps what its path says");
+    servers::set_tags(&lib.conn, 1, Some(&FileTags { album: Some(SINGLE.into()), ..FileTags::default() })).unwrap();
+    assert_eq!(album(&lib), ("Harbor Lights".to_string(), Some(SINGLE.to_string())));
+    assert_eq!(servers::covers(&lib.conn, server).unwrap()[0].album.as_deref(), Some(SINGLE));
+}
+
+#[test]
+fn a_moved_song_of_a_server_is_known_by_the_servers_album() {
+    let lib = Library::new();
+    let server = servers::insert(&lib.conn, "subsonic", "Home", "http://h", "u").unwrap();
+    let look = |id: &str, name: &str| {
+        servers::upsert_songs(&lib.conn, server, &[RemoteSong { id: id.into(), ..film_song(name) }]).unwrap();
+        servers::mark_missing(&lib.conn, server, &[id.to_string()].into(), servers::Gone::Mark).unwrap();
+        let rows = "SELECT group_concat(id || ' ' || external_id, ', ') FROM (SELECT * FROM songs ORDER BY id)";
+        lib.conn.query_row(rows, [], |r| r.get::<_, String>(0)).unwrap()
+    };
+    assert_eq!(look("s1", SINGLE), "1 s1");
+    assert_eq!(look("s2", "Harbor Lights"), "1 s1, 2 s2", "the film's own album is another one");
+    assert_eq!(look("s3", SINGLE), "1 s3, 2 s2");
 }

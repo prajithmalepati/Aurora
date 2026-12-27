@@ -1,13 +1,21 @@
 //! One-off backfill of tag fields (year, genre, track, disc, album artist)
-//! for rows scanned before those columns existed (`metadata_version = 0`).
+//! for rows scanned before those columns existed (`metadata_version = 0`), and
+//! of the recording's ids for rows read before these were taken (1). A row of a
+//! file has 3 when all is read; 2 belongs to files in cloud storage.
 //!
 //! Tags-only read: no waveform decode, album art or colour work.
 
 use rusqlite::Connection;
 
-use super::read_tag_fields;
+use super::{TagFields, read_tag_fields};
 use crate::db::edits;
 
+/// `metadata_version` of a file's song whose tags are read in full.
+pub(crate) const ALL_READ: i64 = 3;
+const TO_READ: &str = "metadata_version IN (0, 1) AND file_path IS NOT NULL AND source NOT LIKE 'server:%'";
+/// Before old songs are read again only for their ids: the start comes first.
+const AFTER_START: std::time::Duration = std::time::Duration::from_secs(20);
+const LONGEST_REST: std::time::Duration = std::time::Duration::from_secs(1);
 const BATCH_SIZE: i64 = 100;
 const BUSY_RETRIES: u32 = 30;
 const BUSY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -16,7 +24,7 @@ const BUSY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 pub struct BackfillStats {
     pub filled: usize,
     pub unreadable: usize,
-    /// Files absent right now (offline drive); left at version 0 for later.
+    /// Files absent right now (offline drive); left as they are for later.
     pub absent: usize,
     pub batches: usize,
 }
@@ -28,22 +36,23 @@ fn is_busy(e: &rusqlite::Error) -> bool {
     )
 }
 
-/// Backfill rows at `metadata_version = 0`, 100 rows per transaction.
+/// Backfill rows not read in full, 100 rows per transaction.
 /// Rows whose tags were read, or whose file exists but cannot be parsed
-/// (fields stay NULL), are set to version 1. Rows whose file is absent are left
-/// at version 0 so a later run can fill them once the drive is back.
+/// (fields stay as they are), are set to `ALL_READ`. Rows whose file is absent are
+/// left alone so a later run can fill them once the drive is back.
 /// `max_batches` stops early after that many batches (None = run to the end).
 pub fn backfill_tag_fields(
     conn: &Connection,
     max_batches: Option<usize>,
 ) -> rusqlite::Result<BackfillStats> {
-    backfill_with_retry(conn, max_batches, BUSY_DELAY)
+    backfill_with_retry(conn, max_batches, BUSY_DELAY, false)
 }
 
 fn backfill_with_retry(
     conn: &Connection,
     max_batches: Option<usize>,
     busy_delay: std::time::Duration,
+    rest: bool,
 ) -> rusqlite::Result<BackfillStats> {
     let mut stats = BackfillStats::default();
     let mut last_id = 0i64;
@@ -51,6 +60,7 @@ fn backfill_with_retry(
         if max_batches.is_some_and(|m| stats.batches >= m) {
             break;
         }
+        let begun = std::time::Instant::now();
         let mut tries = 0;
         let batch = loop {
             match run_batch(conn, last_id) {
@@ -69,6 +79,10 @@ fn backfill_with_retry(
         stats.unreadable += unreadable;
         stats.absent += absent;
         stats.batches += 1;
+        // the disk belongs to the music half of the time
+        if rest {
+            std::thread::sleep(begun.elapsed().min(LONGEST_REST));
+        }
     }
     Ok(stats)
 }
@@ -79,15 +93,13 @@ fn run_batch(
     conn: &Connection,
     last_id: i64,
 ) -> rusqlite::Result<Option<(i64, usize, usize, usize)>> {
-    let rows: Vec<(i64, String)> = conn
-        .prepare(
-            "SELECT id, file_path FROM songs
-             WHERE metadata_version = 0 AND file_path IS NOT NULL AND id > ?1
-             ORDER BY id LIMIT ?2",
-        )?
-        .query_map([last_id, BATCH_SIZE], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(i64, String, i64)> = conn
+        .prepare(&format!(
+            "SELECT id, file_path, metadata_version FROM songs WHERE {TO_READ} AND id > ?1 ORDER BY id LIMIT ?2"
+        ))?
+        .query_map([last_id, BATCH_SIZE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let Some(&(new_last, _)) = rows.last() else {
+    let Some(&(new_last, _, _)) = rows.last() else {
         return Ok(None);
     };
 
@@ -95,13 +107,13 @@ fn run_batch(
     // Read tags before opening the write transaction.
     let read: Vec<_> = rows
         .iter()
-        .map(|(id, path)| {
+        .map(|(id, path, version)| {
             let exists = matches!(std::path::Path::new(path).try_exists(), Ok(true));
             let fields = exists.then(|| {
                 // A parser panic counts as an unreadable file.
                 std::panic::catch_unwind(|| read_tag_fields(path)).unwrap_or(None)
             });
-            (*id, fields)
+            (*id, *version, fields)
         })
         .collect();
 
@@ -116,36 +128,28 @@ fn run_batch(
         ];
         let sets: String = words.iter().map(|(c, v)| format!("{c}={}, ", edits::kept(c, v))).collect();
         let mut upd = tx.prepare(&format!(
-            "UPDATE songs SET {sets}user_edits={}, metadata_version=1
-             WHERE id=?6 AND metadata_version=0",
+            "UPDATE songs SET {sets}user_edits={} WHERE id=?6 AND metadata_version=0",
             edits::file_says(words)
         ))?;
-        for (id, fields) in &read {
+        // a scan may have read the file since: what it wrote stands
+        let mut done = tx.prepare(
+            "UPDATE songs SET isrc=?3, mbid=?4, metadata_version=?5 WHERE id=?1 AND metadata_version=?2",
+        )?;
+        for (id, version, fields) in &read {
+            let Some(fields) = fields else {
+                absent += 1;
+                continue;
+            };
             match fields {
-                None => absent += 1,
-                Some(Some(f)) => {
-                    upd.execute(rusqlite::params![
-                        f.year,
-                        f.genre,
-                        f.track_number,
-                        f.disc_number,
-                        f.album_artist,
-                        id
-                    ])?;
-                    filled += 1;
-                }
-                Some(None) => {
-                    upd.execute(rusqlite::params![
-                        None::<i64>,
-                        None::<String>,
-                        None::<i64>,
-                        None::<i64>,
-                        None::<String>,
-                        id
-                    ])?;
-                    unreadable += 1;
-                }
+                Some(_) => filled += 1,
+                None => unreadable += 1,
             }
+            let none = TagFields::default();
+            let f = fields.as_ref().unwrap_or(&none);
+            if *version == 0 {
+                upd.execute(rusqlite::params![f.year, f.genre, f.track_number, f.disc_number, f.album_artist, id])?;
+            }
+            done.execute(rusqlite::params![id, version, f.isrc, f.mbid, ALL_READ])?;
         }
     }
     tx.commit()?;
@@ -163,22 +167,28 @@ pub fn spawn_backfill(db_path: std::path::PathBuf) {
                 return;
             }
         };
-        let pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM songs WHERE metadata_version = 0 AND file_path IS NOT NULL",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
+        let count = |condition: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM songs WHERE {condition}"), [], |r| r.get(0)).unwrap_or(0)
+        };
+        let pending = count(TO_READ);
         if pending == 0 {
             return;
         }
+        let only_ids = count(&format!("{TO_READ} AND metadata_version = 0")) == 0;
+        if only_ids {
+            std::thread::sleep(AFTER_START);
+        }
         println!("Tag backfill: starting, {pending} songs pending");
-        match backfill_tag_fields(&conn, None) {
-            Ok(s) => println!(
-                "Tag backfill: done, {} filled, {} unreadable, {} absent, {} batches",
-                s.filled, s.unreadable, s.absent, s.batches
-            ),
+        match backfill_with_retry(&conn, None, BUSY_DELAY, only_ids) {
+            Ok(s) => {
+                println!(
+                    "Tag backfill: done, {} filled, {} unreadable, {} absent, {} batches",
+                    s.filled, s.unreadable, s.absent, s.batches
+                );
+                if s.filled > 0 {
+                    crate::db::waiting::settle_after_change(&conn);
+                }
+            }
             Err(e) => eprintln!("Tag backfill: stopped: {e}"),
         }
     });
@@ -237,18 +247,50 @@ mod tests {
         let junk = insert(&conn, junk_path.to_str(), 0);
         let gone = insert(&conn, Some("/nonexistent/x.flac"), 0);
         let no_path = insert(&conn, None, 0);
-        let done = insert(&conn, Some("/nonexistent/y.flac"), 1);
+        let done = insert(&conn, Some("/nonexistent/y.flac"), 3);
 
         let s = backfill_tag_fields(&conn, None).unwrap();
         assert_eq!((s.filled, s.unreadable, s.absent, s.batches), (1, 1, 1, 1));
-        assert_eq!(row(&conn, good), (Some(1999), Some("Jazz".into()), Some(2), 1));
-        assert_eq!(row(&conn, junk), (None, None, None, 1));
+        assert_eq!(row(&conn, good), (Some(1999), Some("Jazz".into()), Some(2), 3));
+        assert_eq!(row(&conn, junk), (None, None, None, 3));
         assert_eq!(row(&conn, gone), (None, None, None, 0), "offline file is retried later");
         assert_eq!(row(&conn, no_path).3, 0);
-        assert_eq!(row(&conn, done).3, 1);
+        assert_eq!(row(&conn, done).3, 3);
 
         let again = backfill_tag_fields(&conn, None).unwrap();
         assert_eq!((again.filled, again.unreadable), (0, 0));
+    }
+
+    #[test]
+    fn a_song_read_before_gets_its_ids_and_keeps_the_rest() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+        let conn = open_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        std::fs::write(&path, crate::scanner::db::create_minimal_wav()).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Isrc, "USABC1100001".into());
+        tag.insert_text(ItemKey::Genre, "Jazz".into());
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        let junk = dir.path().join("junk.flac");
+        std::fs::write(&junk, b"nope").unwrap();
+        for file in [&path, &junk] {
+            insert(&conn, file.to_str(), 1);
+        }
+        conn.execute_batch("UPDATE songs SET genre = 'Typed', user_edits = '{\"genre\":\"Rock\"}', updated_at = 'old'").unwrap();
+
+        assert_eq!(backfill_tag_fields(&conn, None).unwrap().filled, 1);
+        let rows: Vec<String> = conn
+            .prepare("SELECT genre || user_edits || updated_at || metadata_version || IFNULL(isrc, '-') FROM songs ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let kept = "Typed{\"genre\":\"Rock\"}old3";
+        assert_eq!(rows, [format!("{kept}USABC1100001"), format!("{kept}-")]);
+        assert_eq!(backfill_tag_fields(&conn, None).unwrap(), BackfillStats::default(), "read once");
     }
 
     #[test]
@@ -270,12 +312,12 @@ mod tests {
 
         let s = backfill_tag_fields(&conn, Some(1)).unwrap();
         assert_eq!((s.batches, s.filled), (1, 100));
-        assert_eq!(row(&conn, ids[99]).3, 1);
+        assert_eq!(row(&conn, ids[99]).3, 3);
         assert_eq!(row(&conn, ids[100]).3, 0);
 
         let s2 = backfill_tag_fields(&conn, None).unwrap();
         assert_eq!((s2.batches, s2.filled), (1, 50));
-        assert_eq!(row(&conn, ids[149]), (Some(1999), Some("Rock".into()), Some(2), 1));
+        assert_eq!(row(&conn, ids[149]), (Some(1999), Some("Rock".into()), Some(2), 3));
     }
 
     #[test]
@@ -289,7 +331,7 @@ mod tests {
         std::fs::write(&path, b"not audio").unwrap();
         let s = backfill_tag_fields(&conn, None).unwrap();
         assert_eq!(s.unreadable, 1);
-        assert_eq!(row(&conn, id).3, 1);
+        assert_eq!(row(&conn, id).3, 3);
     }
 
     #[test]
@@ -308,7 +350,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             locker.execute_batch("COMMIT;").unwrap();
         });
-        let s = backfill_with_retry(&conn, None, std::time::Duration::from_millis(50)).unwrap();
+        let s = backfill_with_retry(&conn, None, std::time::Duration::from_millis(50), false).unwrap();
         t.join().unwrap();
         assert_eq!(s.unreadable, 1);
     }

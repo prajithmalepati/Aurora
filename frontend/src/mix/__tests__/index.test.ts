@@ -171,6 +171,29 @@ describe("loadIndex", () => {
     expect([...index.duration]).toEqual([61])
   })
 
+  /** How often loading a library of one song pauses, when `step` ms pass with every look at the clock. */
+  const pauses = async (step: number) => {
+    const data = library([{ id: 9, artist: "A" }])
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data, message: "ok" }) }))
+    let time = 0
+    const pause = vi.fn(async () => {})
+    const index = await loadIndex(() => (time += step), pause)
+    vi.unstubAllGlobals()
+    expect(index.size).toBe(1)
+    return pause.mock.calls.length
+  }
+
+  it("takes no pause for a library that is quickly built", async () => {
+    expect(await pauses(0)).toBe(0)
+  })
+
+  it("pauses between the steps of one that takes long, and not before every 12 ms", async () => {
+    const often = await pauses(20)
+    expect(often).toBeGreaterThan(5)
+    expect(await pauses(5)).toBeGreaterThan(0)
+    expect(await pauses(5)).toBeLessThan(often)
+  })
+
   it("handles an empty library", () => {
     const index = buildIndex(library([]))
     expect(index.size).toBe(0)

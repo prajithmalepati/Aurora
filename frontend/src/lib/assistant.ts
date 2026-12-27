@@ -1,17 +1,18 @@
 /* An assistant on this computer, while the user lets one: the window keeps a stream open for its
    commands, does them with the same functions as the buttons, and says what is playing. */
 import { refresh } from "@/components/menu/actions"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api } from "@/lib/api"
+import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { errorMessage } from "@/lib/errorMessage"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
-import { requestSeek } from "@/lib/seekBridge"
+import { goBack, requestSeek } from "@/lib/seekBridge"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { toast } from "@/lib/toast"
 import { playMix } from "@/mix/play"
 import { libraryChanged } from "@/mix/stale"
 import { isPlayable, shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
-import { useSettingsStore } from "@/stores/settingsStore"
+import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import type { ApiResponse, PlaylistDetail, Song } from "@/types"
 
 export type Command = { id?: number } & (
@@ -25,12 +26,24 @@ export type Command = { id?: number } & (
       repeat?: "none" | "all" | "one"
       shuffle?: boolean
     }
-  | { do: "made"; playlist: number; name: string }
-  | { do: "changed"; added?: number; playlist?: string; tagged?: number }
+  | { do: "made"; playlist?: number; smart?: number; name: string }
+  | { do: "changed"; added?: number; playlist?: string }
+  | { do: "tagged"; on: boolean; tags: TagChange[] }
 )
+
+/** The songs that got a tag they did not have, or lost it. */
+type TagChange = { id: number; name: string; created_at: string; song_ids: number[]; made: boolean }
 
 const player = () => usePlayerStore.getState()
 const NOTHING = "No playable files"
+
+/** As long as the server waits for an answer. */
+const WAIT = 5000
+/** Whether the one who asked is still there: looked at again after every wait, before anything changes. */
+type Still = () => boolean
+const inTime = (still: Still) => {
+  if (!still()) throw new Error("Too late")
+}
 
 /** `playMix` goes on loading long after the music starts: the answer is due at the start. */
 async function playIds(ids: number[]): Promise<void> {
@@ -45,7 +58,7 @@ async function playIds(ids: number[]): Promise<void> {
 }
 
 /** A playlist is opened as its page opens it, so that its fades and trims go with it. */
-async function playList(command: Extract<Command, { do: "play" }>): Promise<void> {
+async function playList(command: Extract<Command, { do: "play" }>, still: Still): Promise<void> {
   const id = command.playlist ?? command.smart
   if (id === undefined) {
     const ids = command.ids ?? []
@@ -57,25 +70,25 @@ async function playList(command: Extract<Command, { do: "play" }>): Promise<void
       : buildSmartPlaylistQueue((await api.get<ApiResponse<Song[]>>(`/smart-playlists/${id}/songs`)).data)
   const queue = command.shuffle ? shuffleArray(songs) : songs
   if (!queue.length) throw new Error(NOTHING)
+  inTime(still)
   player().playSong(queue[0], queue, id)
 }
 
-async function queueSongs(ids: number[], where: "next" | "end"): Promise<void> {
+async function queueSongs(ids: number[], where: "next" | "end", still: Still): Promise<void> {
   const songs = (await api.post<{ data: Song[] }>("/songs/by-ids", { ids })).data.filter(isPlayable)
   if (!songs.length) throw new Error(NOTHING)
+  inTime(still)
   if (where === "next") player().playNext(songs)
   else player().addToQueue(songs)
 }
 
 /** As the transport's buttons do. */
 function act(action: "pause" | "resume" | "next" | "previous"): void {
-  const { currentSong, isPlaying, seek } = player()
+  const { currentSong, isPlaying } = player()
   if (!currentSong) throw new Error("Nothing to play")
   if (action === "next") player().skip()
-  else if (action === "previous") {
-    requestSeek(0)
-    if (seek <= 3) player().previous()
-  } else if (isPlaying === (action === "pause")) player().togglePlay()
+  else if (action === "previous") goBack()
+  else if (isPlaying === (action === "pause")) player().togglePlay()
 }
 
 function control(command: Extract<Command, { do: "control" }>): void {
@@ -89,34 +102,110 @@ function control(command: Extract<Command, { do: "control" }>): void {
   if (command.seek_seconds !== undefined) requestSeek(command.seek_seconds)
 }
 
-function sayMade(id: number, name: string): void {
-  toast.success(`Your assistant made the playlist "${name}"`, {
+function sayMade({ playlist, smart, name }: Extract<Command, { do: "made" }>): void {
+  const remove = async () => {
+    if (smart !== undefined) await useSmartPlaylistStore.getState().deleteSmartPlaylist(smart)
+    else if (playlist !== undefined) await usePlaylistStore.getState().deletePlaylist(playlist)
+  }
+  toast.success(`Your assistant made the ${smart === undefined ? "playlist" : "smart playlist"} "${name}"`, {
     duration: 10000,
-    action: { label: "Undo", onClick: () => void usePlaylistStore.getState().deletePlaylist(id).catch(() => {}) },
+    action: { label: "Undo", onClick: () => void remove().catch(() => {}) },
   })
 }
 
+const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+
 /** What it changed in the library, said quietly. */
-function sayChanged({ added, playlist, tagged }: Extract<Command, { do: "changed" }>): void {
-  const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+function sayChanged({ added, playlist }: Extract<Command, { do: "changed" }>): void {
   if (added) toast.message(`Your assistant added ${songs(added)} to ${playlist}`)
-  if (tagged) toast.message(`Your assistant tagged ${songs(tagged)}`)
 }
 
-export async function obey(command: Command): Promise<void> {
+/** Calls that follow this soon are one round, with one message and one Undo. */
+const ROUND = 10000
+
+type Round = {
+  toast: string
+  at: number
+  calls: number
+  ways: Set<boolean>
+  songs: Set<number>
+  /** By tag: which songs now have it that did not (true), or the other way round. */
+  tags: Map<number, { tag: TagChange; songs: Map<number, boolean> }>
+}
+
+let round: Round | undefined
+let rounds = 0
+
+async function undoTags({ tags }: Round): Promise<void> {
+  const those = (on: boolean) =>
+    [...tags.values()]
+      .map(({ tag, songs }) => ({ ...tag, song_ids: [...songs].filter(([, now]) => now === on).map(([id]) => id) }))
+      .filter((tag) => tag.song_ids.length || (on && tag.made))
+  const [put, taken] = [those(true), those(false)]
+  try {
+    if (put.length) await api.post("/tags/untag", { tags: put })
+    if (taken.length) await api.post("/tags/restore", { tags: taken })
+  } catch {
+    toast.error("The tags could not be put back")
+  }
+  await refresh()
+}
+
+function sayTagged({ on, tags }: Extract<Command, { do: "tagged" }>): void {
+  if (!tags.length) return
+  const now = Date.now()
+  if (!round || now - round.at > ROUND) {
+    round = { toast: `assistant-tags-${++rounds}`, at: now, calls: 0, ways: new Set(), songs: new Set(), tags: new Map() }
+  }
+  const mine = round
+  mine.at = now
+  mine.calls++
+  mine.ways.add(on)
+  for (const tag of tags) {
+    const known = mine.tags.get(tag.id) ?? { tag, songs: new Map<number, boolean>() }
+    mine.tags.set(tag.id, known)
+    for (const id of tag.song_ids) {
+      mine.songs.add(id)
+      // put on and taken off again in one round: as it was
+      if (known.songs.get(id) === !on) known.songs.delete(id)
+      else known.songs.set(id, on)
+    }
+  }
+  const count = songs(mine.songs.size)
+  const what = mine.ways.size > 1 ? `changed the tags of ${count}` : on ? `tagged ${count}` : `took tags off ${count}`
+  toast.message(`Your assistant ${what}`, {
+    id: mine.toast,
+    // sonner starts the time again only when it is another one
+    duration: ROUND + (mine.calls % 2),
+    action: {
+      label: "Undo",
+      onClick: () => {
+        if (round === mine) round = undefined
+        void undoTags(mine)
+      },
+    },
+  })
+}
+
+export async function obey(command: Command, still: Still = () => true): Promise<void> {
   switch (command.do) {
     case "play":
-      return playList(command)
+      return playList(command, still)
     case "queue":
-      return queueSongs(command.ids, command.where)
+      return queueSongs(command.ids, command.where, still)
     case "control":
       return control(command)
     case "made":
-      sayMade(command.playlist, command.name)
+      sayMade(command)
       libraryChanged()
+      if (command.smart !== undefined) await useSmartPlaylistStore.getState().fetchSmartPlaylists()
       return refresh()
     case "changed":
       sayChanged(command)
+      libraryChanged()
+      return refresh()
+    case "tagged":
+      sayTagged(command)
       libraryChanged()
       return refresh()
   }
@@ -173,24 +262,18 @@ function reporter(window: number) {
 
 /** One stream, from its opening to its end. */
 async function listen(signal: AbortSignal): Promise<void> {
-  const token = getAuroraToken()
-  const res = await fetch(`${getBaseUrl()}/api/assistant/window`, {
-    method: "POST",
-    headers: token ? { "X-Aurora-Token": token } : {},
-    signal,
-  })
-  if (!res.ok || !res.body) return
-  const reader = res.body.getReader()
-  signal.addEventListener("abort", () => void reader.cancel().catch(() => {}))
-  const decoder = new TextDecoder()
   let window = 0
   let report: ReturnType<typeof reporter> | undefined
   // one command after another, in the order they came
   let before = Promise.resolve()
-  const answer = async (command: Command) => {
+  let ended = false
+  const answer = async (command: Command, came: number) => {
+    const still = () => !ended && !signal.aborted && Date.now() - came < WAIT
+    // what has no number is news of something already done
+    if (command.id && !still()) return
     let error: string | undefined
     try {
-      await obey(command)
+      await obey(command, still)
     } catch (e) {
       error = errorMessage(e) ?? "That did not work"
     }
@@ -199,59 +282,26 @@ async function listen(signal: AbortSignal): Promise<void> {
     await api.post("/assistant/reply", { window, id: command.id, error }).catch(() => {})
   }
   try {
-    let rest = ""
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return
-      const lines = (rest + decoder.decode(value, { stream: true })).split("\n")
-      rest = lines.pop() ?? ""
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue
-        const message = JSON.parse(line.slice(6)) as Command & { window?: number }
-        if (message.window !== undefined) {
-          window = message.window
-          report = reporter(window)
-        } else before = before.then(() => answer(message))
+    await readDoor("/assistant/window", signal, (said) => {
+      const message = said as Command & { window?: number }
+      if (message.window !== undefined) {
+        window = message.window
+        report = reporter(window)
+      } else {
+        const came = Date.now()
+        before = before.then(() => answer(message, came))
       }
-    }
+    })
   } finally {
+    ended = true
     report?.stop()
   }
 }
 
-const AGAIN = 2000
-
 /** Lets an assistant in until the returned function is called. */
-export function openDoor(wanted: () => boolean = () => true): () => void {
-  const ended = new AbortController()
-  void (async () => {
-    while (!ended.signal.aborted && wanted()) {
-      // the server may be restarting: try again
-      await listen(ended.signal).catch(() => {})
-      if (!ended.signal.aborted) await new Promise((done) => setTimeout(done, AGAIN))
-    }
-  })()
-  return () => {
-    ended.abort()
-    void api.post("/assistant/off", {}).catch(() => {})
-  }
-}
+export const openDoor = (wanted?: () => boolean) => holdDoor(listen, "/assistant/off", wanted)
 
 /** Follows the setting. */
 export function installAssistant(): void {
-  let close: (() => void) | undefined
-  const follow = (on: boolean) => {
-    if (on === !!close) return
-    if (on) close = openDoor(() => localStorage.getItem("aurora-assistant") === "true")
-    else {
-      close?.()
-      close = undefined
-    }
-  }
-  follow(useSettingsStore.getState().assistant)
-  useSettingsStore.subscribe((s) => follow(s.assistant))
-  // switched in another window of the app
-  window.addEventListener("storage", (e) => {
-    if (e.key === "aurora-assistant") useSettingsStore.setState({ assistant: e.newValue === "true" })
-  })
+  followSetting("assistant", "aurora-assistant", openDoor)
 }

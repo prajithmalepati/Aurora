@@ -7,6 +7,8 @@
 .pl-cover > button:is(:hover, :focus-visible) > span { opacity: 1; }
 .pl-cover > div { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
 
+.pl-cover .cover-stack { --by: 4; width: auto; }
+
 .pl-fade { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }
 .pl-fade-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .pl-fade > p { margin-top: 8px; font-size: 13px; color: var(--text-2); }

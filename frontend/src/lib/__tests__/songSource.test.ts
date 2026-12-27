@@ -8,7 +8,7 @@ vi.mock("@/lib/api", () => ({
 const { coverAddress, coverSrc, sourceName, sourceOf, streamUrl } = await import("@/lib/songSource")
 
 const addons = [{ id: "org.example", name: "Example", base_url: "", version: null, enabled: true, fail_count: 0, last_ok_at: null }]
-const servers = [{ id: 3, kind: "navidrome", name: "Home", base_url: "", username: "", added_at: "", last_sync_at: null, last_error: null, song_count: 0, syncing: false, sign_in_again: false }]
+const servers = [{ id: 3, kind: "navidrome", name: "Home", base_url: "", second_url: null, username: "", added_at: "", last_sync_at: null, last_error: null, song_count: 0, present_count: 0, look_every: null, held_back: 0, syncing: false, sign_in_again: false }]
 
 describe("sourceOf", () => {
   it("tells a file, an add-on and a server apart", () => {
@@ -66,7 +66,7 @@ describe("streamUrl", () => {
 describe("an album of a server", () => {
   it("hands its cover on to the wall and the page", async () => {
     const { albumSong } = await import("@/components/albums/albumSong")
-    const album = { album_name: "A", album_artist: "B", song_count: 1, total_duration: 1, cover_art_path: null, dominant_color: null }
+    const album = { album_name: "A", album_artist: "B", song_count: 1, total_duration: 1, cover_art_path: null, dominant_color: null, year: null, added: null }
     const served = albumSong({ ...album, source: "server:3", artwork_url: "/api/servers/3/cover/al" })
     expect(coverSrc(served, 160)).toBe("http://127.0.0.1:8001/api/servers/3/cover/al?size=160&token=t")
     expect(coverSrc(albumSong(album), 160)).toBeUndefined()

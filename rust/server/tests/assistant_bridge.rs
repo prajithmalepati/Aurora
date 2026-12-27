@@ -87,7 +87,7 @@ fn the_handshake_of_both_eras_and_the_tools() {
     let listed = bridge.ask(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": meta(MODERN)}));
     assert_eq!(listed["result"]["resultType"], "complete");
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 11);
+    assert_eq!(names.len(), 13);
     assert!(!names.iter().any(|n| n.contains("delete") || n.contains("setting") || n.contains("scan")));
 
     assert_eq!(bridge.ask(json!({"jsonrpc": "2.0", "id": 6, "method": "resources/list"}))["error"]["code"], -32601);

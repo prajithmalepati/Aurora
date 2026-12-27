@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import { AlbumArt } from "@/components/songs/AlbumArt"
+import { Cover } from "@/night/Cover"
+import type { Song } from "@/types"
 import { CoverImage } from "../CoverImage"
 import { coverStateFor, showsFallback } from "../coverImageState"
 
@@ -28,4 +31,11 @@ describe("CoverImage", () => {
     expect(showsFallback(next)).toBe(false)
     expect(coverStateFor(next, "/a.jpg")).toEqual({ src: "/a.jpg", failed: false })
   })
+})
+
+// a browser has six lines to the server: a page full of new covers would hold up what a click asks for
+it("covers wait for everything else", () => {
+  const song = { id: 1, title: "One", artist: "A", album_art_path: "a.jpg" } as Song
+  for (const cover of [html("/a.jpg"), renderToStaticMarkup(<AlbumArt song={song} size="sm" />), renderToStaticMarkup(<Cover song={song} />)])
+    expect(cover).toMatch(/<img [^>]*fetchPriority="low"/i)
 })

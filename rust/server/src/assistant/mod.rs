@@ -19,9 +19,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use aurora_core::scrobble::secrets::write_private;
+use aurora_core::rusqlite::Connection;
 
 use crate::AppState;
+use crate::door_key::DoorKey;
 
 pub mod bridge;
 mod tools;
@@ -58,8 +59,6 @@ struct Window {
 
 #[derive(Default)]
 struct Inner {
-    /// `Some` while the door is open.
-    key: Option<String>,
     /// Oldest first: the last one that is still there counts.
     windows: Vec<Window>,
     last: u64,
@@ -73,15 +72,14 @@ impl Inner {
 }
 
 pub struct Door {
-    file: Option<PathBuf>,
-    port: u16,
+    pub(crate) key: DoorKey,
     wait: Duration,
     inner: Mutex<Inner>,
 }
 
 impl Door {
     pub fn new(db_path: Option<&Path>, port: u16) -> Self {
-        Door { file: db_path.map(file_for), port, wait: Duration::from_secs(5), inner: Mutex::default() }
+        Door { key: DoorKey::new(db_path.map(file_for), port), wait: Duration::from_secs(5), inner: Mutex::default() }
     }
 
     /// How long a command waits for the window.
@@ -98,39 +96,19 @@ impl Door {
     pub fn close(&self) {
         let mut inner = self.lock();
         *inner = Inner { last: inner.last, ..Inner::default() };
-        if let Some(file) = &self.file {
-            let _ = std::fs::remove_file(file);
-        }
+        self.key.close();
     }
 
     /// Take a window in, opening the door for the first one.
     fn join(&self) -> std::io::Result<(u64, mpsc::Receiver<Value>)> {
         let mut inner = self.lock();
-        if inner.key.is_none() {
-            let mut bytes = [0u8; 32];
-            getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
-            let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-            self.write(&key)?;
-            inner.key = Some(key);
-        }
+        self.key.open()?;
         inner.windows.retain(|w| !w.commands.is_closed());
         inner.last += 1;
         let id = inner.last;
         let (commands, received) = mpsc::channel(16);
         inner.windows.push(Window { id, commands, said: None });
         Ok((id, received))
-    }
-
-    fn write(&self, key: &str) -> std::io::Result<()> {
-        let file = self.file.as_ref().ok_or_else(|| std::io::Error::other("there is no data folder"))?;
-        let tmp = file.with_extension("json.tmp");
-        let _ = std::fs::remove_file(&tmp);
-        write_private(&tmp, json!({"port": self.port, "key": key}).to_string().as_bytes())?;
-        std::fs::rename(&tmp, file)
-    }
-
-    fn opens(&self, key: &str) -> bool {
-        self.lock().key.as_deref().is_some_and(|k| crate::constant_time_eq(k, key))
     }
 
     /// What the window that counts is doing.
@@ -180,6 +158,32 @@ impl Door {
         if let Some(window) = self.lock().newest() {
             let _ = window.commands.try_send(news);
         }
+    }
+}
+
+/// One call of the assistant's, good only while the door it came through is open.
+struct Visit<'a> {
+    door: &'a Door,
+    key: &'a str,
+}
+
+impl std::ops::Deref for Visit<'_> {
+    type Target = Door;
+    fn deref(&self) -> &Door {
+        self.door
+    }
+}
+
+impl Visit<'_> {
+    /// Closed and opened again, it is another door with another key.
+    fn still(&self) -> Result<(), String> {
+        if self.door.key.opens(self.key) { self.there() } else { Err(NOT_OPEN.into()) }
+    }
+
+    /// The library, if the door is still open when its turn comes.
+    async fn library<'s>(&self, state: &'s AppState) -> Result<tokio::sync::MutexGuard<'s, Connection>, String> {
+        let conn = state.conn.lock().await;
+        self.still().map(|()| conn)
     }
 }
 
@@ -288,18 +292,17 @@ async fn tool(
     headers: HeaderMap,
     Json(call): Json<Value>,
 ) -> Response {
-    // a browser says where a request comes from; the bridge is not one
-    if headers.contains_key(header::ORIGIN) {
-        return StatusCode::FORBIDDEN.into_response();
+    if let Some(status) = door.key.refuses(&headers, KEY_HEADER) {
+        return status.into_response();
     }
-    let key = headers.get(KEY_HEADER).and_then(|v| v.to_str().ok());
-    if !key.is_some_and(|k| door.opens(k)) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
+    let key = headers.get(KEY_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let visit = Visit { door: &door, key };
     let answer = match serde_json::from_value::<Call>(call) {
-        Ok(call) => tools::run(&state, &door, &call.tool, call.args).await,
+        Ok(call) => tools::run(&state, &visit, &call.tool, call.args).await,
         Err(_) => Err("That is not a tool call".into()),
     };
+    // it may have been closed meanwhile
+    let answer = visit.still().and(answer);
     Json(match answer {
         Ok(data) => json!({"data": data}),
         Err(error) => json!({"error": error}),

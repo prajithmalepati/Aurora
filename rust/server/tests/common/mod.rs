@@ -53,7 +53,7 @@ pub async fn fixture() -> Fixture {
         };
         servers::upsert_songs(&conn, id, &[song]).unwrap();
         secrets::update(&secrets::path_for(state.db_path.as_deref().unwrap()), |s| {
-            let secret = ServerSecret { base_url: server.uri(), api_key: false, secret: PASSWORD.into() };
+            let secret = ServerSecret { base_url: server.uri(), api_key: false, secret: PASSWORD.into(), ..ServerSecret::default() };
             s.servers.insert(id.to_string(), secret);
         })
         .unwrap();

@@ -8,6 +8,7 @@ import {
   BASE_URL,
   api,
 } from "@/lib/api"
+import { libraryVersion } from "@/mix/stale"
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -350,5 +351,20 @@ describe("api.postUpload", () => {
     const [, opts] = spy.mock.calls[0]
     expect(opts?.method).toBe("POST")
     expect(opts?.body).toBe(fd)
+  })
+})
+
+describe("an uploaded list", () => {
+  beforeEach(clearWindowGlobals)
+  afterEach(() => vi.restoreAllMocks())
+
+  it("makes the library index out of date, unless it is refused", async () => {
+    const before = libraryVersion()
+    stubFetch(jsonResponse({ detail: "not a list" }, 400))
+    await expect(api.postUpload("/playlists/import", new FormData())).rejects.toThrow()
+    expect(libraryVersion()).toBe(before)
+    stubFetch(jsonResponse({ data: {} }))
+    await api.postUpload("/playlists/import", new FormData())
+    expect(libraryVersion()).toBe(before + 1)
   })
 })

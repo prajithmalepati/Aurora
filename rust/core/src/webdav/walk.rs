@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use tokio::task::JoinSet;
 
-use super::{Client, Entry};
+use super::{Client, Entry, of_the_whole};
 use crate::subsonic::Error;
 
 /// Far above any real storage; a link that leads back to itself ends here.
 const MAX_FOLDERS: usize = 100_000;
 const MAX_DEPTH: usize = 32;
 const MAX_FILES: usize = 1_000_000;
+/// Folders in a row that cannot be read.
+const MAX_FAILURES: usize = 5;
 const ENDLESS: Error = Error::NotWebdav("its folders do not end");
 
 type Listed = (String, usize, Result<Vec<Entry>, Error>);
@@ -22,6 +24,7 @@ pub struct Walk {
     running: JoinSet<Listed>,
     seen: HashSet<String>,
     files: usize,
+    failed: usize,
     complete: bool,
 }
 
@@ -33,6 +36,7 @@ impl Walk {
             running: JoinSet::new(),
             seen: HashSet::from([String::new()]),
             files: 0,
+            failed: 0,
             complete: true,
         }
     }
@@ -56,9 +60,18 @@ impl Walk {
             let Some(done) = self.running.join_next().await else { return Ok(None) };
             let (folder, depth, listed) = done.map_err(|_| Error::NotWebdav("its answer cannot be read"))?;
             let entries = match listed {
-                Ok(entries) => entries,
+                Ok(entries) => {
+                    self.failed = 0;
+                    entries
+                }
                 // one folder that is closed or gone does not end the pass
                 Err(Error::NotFound | Error::Server(403)) if !folder.is_empty() => {
+                    self.complete = false;
+                    continue;
+                }
+                // nor does one that cannot be read today; when none can, the storage is gone
+                Err(e) if !folder.is_empty() && !of_the_whole(&e) && self.failed < MAX_FAILURES => {
+                    self.failed += 1;
                     self.complete = false;
                     continue;
                 }

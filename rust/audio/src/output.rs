@@ -1,12 +1,14 @@
 use crate::AudioError;
 use crate::engine::Command;
+use crate::mixdown::{Mean, STEREO};
 use crossbeam_channel::Sender;
 use rodio::mixer::{Mixer, mixer};
 use rodio::source::Zero;
+use rodio::{ChannelCount, SampleRate};
 use std::any::Any;
 use std::num::NonZero;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -14,26 +16,40 @@ use std::time::{Duration, Instant};
 const NULL_RATE: u32 = 48_000;
 const NULL_CHANNELS: u16 = 2;
 
-/// A sink for the mixed signal. `open` runs on the engine's control thread, so
-/// implementations may create thread-bound resources (an audio stream) there.
-pub trait Output: Send + 'static {
-    fn open(self: Box<Self>, errors: ErrorSink) -> Result<OpenOutput, AudioError>;
+/// Opens the sound device, again and again: devices come and go. Devices go by a name of the
+/// output's own choice.
+pub trait Output: Send + Sync + 'static {
+    /// The device new sound goes to; `None` when there is none at all.
+    fn default_device(&self) -> Option<String>;
+
+    /// Whether a device can still be heard, default or not.
+    fn is_there(&self, device: &str) -> bool {
+        self.default_device().as_deref() == Some(device)
+    }
+
+    /// Opens the default device. Runs on the engine's control thread.
+    fn open(&self, errors: ErrorSink) -> Result<OpenOutput, AudioError>;
 }
 
-/// Lets an output report a failure that happens after it opened (a device
-/// unplugged, a stream error). The engine then fails every playing voice.
+/// Lets an output say that it is over (a device unplugged, a stream that broke off). The engine
+/// then looks for a device to go on with.
 #[derive(Clone)]
 pub struct ErrorSink {
     tx: Sender<Command>,
+    /// Which opening this belongs to.
+    number: u64,
 }
 
 impl ErrorSink {
-    pub(crate) fn new(tx: Sender<Command>) -> Self {
-        Self { tx }
+    pub(crate) fn new(tx: Sender<Command>, number: u64) -> Self {
+        Self { tx, number }
     }
 
     pub fn report(&self, message: impl Into<String>) {
-        let _ = self.tx.send(Command::OutputFailed(message.into()));
+        let _ = self.tx.send(Command::OutputFailed {
+            number: self.number,
+            message: message.into(),
+        });
     }
 }
 
@@ -41,18 +57,47 @@ impl ErrorSink {
 /// alive for the output to keep running.
 pub struct OpenOutput {
     pub(crate) mixer: Mixer,
+    /// The mixer's own channels and sample rate, which it does not tell. Never one channel: a
+    /// device with one gets the mean of both sides.
+    pub(crate) channels: ChannelCount,
+    pub(crate) rate: SampleRate,
     pub(crate) name: &'static str,
-    pub(crate) _guard: Box<dyn Any>,
+    pub(crate) device: String,
+    pub(crate) _guard: Box<dyn Any + Send>,
 }
 
 impl OpenOutput {
-    pub fn new(mixer: Mixer, name: &'static str, guard: Box<dyn Any>) -> Self {
+    pub fn new(
+        mixer: Mixer,
+        channels: ChannelCount,
+        rate: SampleRate,
+        name: &'static str,
+        device: String,
+        guard: Box<dyn Any + Send>,
+    ) -> Self {
+        let (mixer, channels) = if channels.get() == 1 {
+            (both_sides(&mixer, rate), STEREO)
+        } else {
+            (mixer, channels)
+        };
         Self {
             mixer,
+            channels,
+            rate,
             name,
+            device,
             _guard: guard,
         }
     }
+}
+
+/// A stereo mixer in front of one with a single channel.
+fn both_sides(one: &Mixer, rate: SampleRate) -> Mixer {
+    let (stereo, mix) = mixer(STEREO, rate);
+    // Without a never-ending source the mix is over before the first song comes.
+    stereo.add(Zero::new(STEREO, rate));
+    one.add(Mean(mix));
+    stereo
 }
 
 impl dyn Output {
@@ -123,31 +168,146 @@ impl Meter {
     }
 }
 
+/// The pretended devices of a [`NullOutput`]. A test plugs them in and pulls them out.
+pub struct Devices {
+    desk: Mutex<Desk>,
+}
+
+struct Desk {
+    present: Vec<String>,
+    default: Option<String>,
+    /// Every device that was opened, in order.
+    opened: Vec<String>,
+    /// Streams say so when their device is pulled out.
+    tells: bool,
+    refuses: bool,
+    holds: bool,
+    /// Raised to end all streams of the moment.
+    breaks: u32,
+}
+
+/// What a pretended stream does next.
+enum Stream {
+    Runs,
+    StandsStill,
+    Ends,
+}
+
+impl Devices {
+    fn new() -> Self {
+        Self {
+            desk: Mutex::new(Desk {
+                present: vec!["null".into()],
+                default: Some("null".into()),
+                opened: Vec::new(),
+                tells: true,
+                refuses: false,
+                holds: false,
+                breaks: 0,
+            }),
+        }
+    }
+
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A new device is the default at once.
+    pub fn plug_in(&self, name: &str) {
+        let mut desk = self.desk();
+        desk.present.push(name.into());
+        desk.default = Some(name.into());
+    }
+
+    /// The device plugged in before it is the default again; its streams end with an error.
+    pub fn pull_out(&self, name: &str) {
+        self.remove(name, true);
+    }
+
+    /// The same, but its streams only stand still.
+    pub fn pull_out_without_a_word(&self, name: &str) {
+        self.remove(name, false);
+    }
+
+    /// The user chooses another device; the one before stays.
+    pub fn choose(&self, name: &str) {
+        self.desk().default = Some(name.into());
+    }
+
+    fn remove(&self, name: &str, tells: bool) {
+        let mut desk = self.desk();
+        desk.tells = tells;
+        desk.present.retain(|d| d != name);
+        desk.default = desk.present.last().cloned();
+    }
+
+    /// Ends the streams with an error; the devices stay, as after a sleep or a change of format.
+    pub fn break_off(&self) {
+        self.desk().breaks += 1;
+    }
+
+    /// Whether opening a device fails.
+    pub fn refuse(&self, refuses: bool) {
+        self.desk().refuses = refuses;
+    }
+
+    /// Whether streams stand still without a word.
+    pub fn hold(&self, holds: bool) {
+        self.desk().holds = holds;
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        self.desk().opened.clone()
+    }
+
+    /// Opens the default device: its name, and the number of breaks so far.
+    fn open(&self) -> Result<(String, u32), AudioError> {
+        let mut desk = self.desk();
+        let device = desk.default.clone().ok_or(AudioError::NoDevice)?;
+        if desk.refuses {
+            return Err(AudioError::Output("pretended refusal".into()));
+        }
+        desk.opened.push(device.clone());
+        Ok((device, desk.breaks))
+    }
+
+    fn stream(&self, device: &str, breaks: u32) -> Stream {
+        let desk = self.desk();
+        let present = desk.present.iter().any(|d| d == device);
+        if desk.breaks != breaks || (!present && desk.tells) {
+            Stream::Ends
+        } else if desk.holds || !present {
+            Stream::StandsStill
+        } else {
+            Stream::Runs
+        }
+    }
+}
+
 /// Drains the mixer on a thread and discards the samples. `speed` is the
 /// multiple of real time: 1.0 is real time, 50.0 plays a 1 s file in 20 ms,
 /// `f64::INFINITY` never sleeps and `0.0` never pulls (a stalled device).
 pub struct NullOutput {
     speed: f64,
     meter: Arc<Meter>,
-    fail: Arc<AtomicBool>,
+    devices: Arc<Devices>,
 }
 
 impl NullOutput {
-    /// Setting the returned flag simulates the device failing mid-playback.
-    pub fn failure_switch(&self) -> Arc<AtomicBool> {
-        self.fail.clone()
-    }
-
     pub fn new(speed: f64) -> Self {
         Self {
             speed,
             meter: Arc::new(Meter::default()),
-            fail: Arc::new(AtomicBool::new(false)),
+            devices: Arc::new(Devices::new()),
         }
     }
 
     pub fn meter(&self) -> Arc<Meter> {
         self.meter.clone()
+    }
+
+    pub fn devices(&self) -> Arc<Devices> {
+        self.devices.clone()
     }
 }
 
@@ -166,14 +326,24 @@ impl Drop for NullGuard {
 }
 
 impl Output for NullOutput {
-    fn open(self: Box<Self>, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
+    fn default_device(&self) -> Option<String> {
+        self.devices.desk().default.clone()
+    }
+
+    fn is_there(&self, device: &str) -> bool {
+        self.devices.desk().present.iter().any(|d| d == device)
+    }
+
+    fn open(&self, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
+        let (device, breaks) = self.devices.open()?;
         let channels = NonZero::new(NULL_CHANNELS).unwrap();
         let rate = NonZero::new(NULL_RATE).unwrap();
         let (handle, mut source) = mixer(channels, rate);
         // Without a never-ending source the mixer reports end-of-stream.
         handle.add(Zero::new(channels, rate));
         let stop = Arc::new(AtomicBool::new(false));
-        let (speed, meter, fail) = (self.speed, self.meter.clone(), self.fail.clone());
+        let (speed, meter, devices) = (self.speed, self.meter.clone(), self.devices.clone());
+        let name = device.clone();
         let flag = stop.clone();
         let join = thread::Builder::new()
             .name("aurora-null-output".into())
@@ -182,13 +352,16 @@ impl Output for NullOutput {
                 let chunk =
                     (f64::from(NULL_RATE) * CHUNK_SECS) as usize * usize::from(NULL_CHANNELS);
                 while !flag.load(Ordering::Relaxed) {
-                    if fail.load(Ordering::SeqCst) {
-                        errors.report("simulated device failure");
-                        break;
-                    }
-                    if speed <= 0.0 {
-                        thread::sleep(Duration::from_millis(5));
-                        continue;
+                    match devices.stream(&name, breaks) {
+                        Stream::Runs if speed > 0.0 => {}
+                        Stream::Runs | Stream::StandsStill => {
+                            thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Stream::Ends => {
+                            errors.report("pretended device failure");
+                            break;
+                        }
                     }
                     let started = Instant::now();
                     for _ in 0..chunk {
@@ -208,7 +381,10 @@ impl Output for NullOutput {
             .map_err(|e| AudioError::Output(e.to_string()))?;
         Ok(OpenOutput::new(
             handle,
+            channels,
+            rate,
             "null",
+            device,
             Box::new(NullGuard {
                 stop,
                 join: Some(join),
@@ -223,9 +399,25 @@ pub struct CpalOutput;
 
 #[cfg(feature = "device")]
 impl Output for CpalOutput {
-    fn open(self: Box<Self>, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
-        let on_error = errors.clone();
-        let builder = match current_device() {
+    /// On Windows the id of the device. Elsewhere always the same word for "the default": there
+    /// the sound server takes the stream along when another device becomes it.
+    fn default_device(&self) -> Option<String> {
+        default_id().map(|id| id.to_string())
+    }
+
+    fn is_there(&self, device: &str) -> bool {
+        use rodio::cpal::traits::{DeviceTrait, HostTrait};
+        rodio::cpal::default_host()
+            .devices()
+            .is_ok_and(|mut all| all.any(|d| d.id().is_ok_and(|id| id.to_string() == device)))
+    }
+
+    fn open(&self, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
+        use rodio::cpal::traits::HostTrait;
+        let id = default_id().ok_or(AudioError::NoDevice)?;
+        // A stream on "the default device" ends on Windows as soon as another one becomes the
+        // default (cpal 0.18); on a named device it goes on where it is until the engine moves it.
+        let builder = match rodio::cpal::default_host().device_by_id(&id) {
             Some(device) => rodio::DeviceSinkBuilder::from_device(device),
             None => rodio::DeviceSinkBuilder::from_default_device(),
         };
@@ -233,7 +425,7 @@ impl Output for CpalOutput {
             .map_err(|e| AudioError::Output(e.to_string()))?
             .with_error_callback(move |e: rodio::CpalError| {
                 if ends_the_stream(e.kind()) {
-                    on_error.report(e.to_string());
+                    errors.report(e.to_string());
                 }
             })
             .open_sink_or_fallback()
@@ -241,28 +433,31 @@ impl Output for CpalOutput {
         sink.log_on_drop(false);
         Ok(OpenOutput::new(
             sink.mixer().clone(),
+            sink.config().channel_count(),
+            sink.config().sample_rate(),
             "cpal",
+            id.to_string(),
             Box::new(sink),
         ))
     }
 }
 
-/// The device that is the default now, asked for by its own id. A stream on "the default device"
-/// ends on Windows as soon as another one becomes the default (cpal 0.18); on a named device it
-/// goes on where it is.
 #[cfg(feature = "device")]
-fn current_device() -> Option<rodio::cpal::Device> {
+fn default_id() -> Option<rodio::cpal::DeviceId> {
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
-    let host = rodio::cpal::default_host();
-    host.device_by_id(&host.default_output_device()?.id().ok()?)
+    rodio::cpal::default_host().default_output_device()?.id().ok()
 }
 
 /// cpal also reports what the stream lives through: a buffer that ran dry, no real-time
-/// scheduling, a new route.
+/// scheduling, a new route. On Linux it goes on after every error but the loss of the device.
 #[cfg(feature = "device")]
 fn ends_the_stream(kind: rodio::CpalErrorKind) -> bool {
     use rodio::CpalErrorKind as Kind;
-    !matches!(kind, Kind::Xrun | Kind::RealtimeDenied | Kind::DeviceChanged)
+    match kind {
+        Kind::Xrun | Kind::RealtimeDenied | Kind::DeviceChanged => false,
+        Kind::DeviceNotAvailable => true,
+        _ => cfg!(windows),
+    }
 }
 
 #[cfg(all(test, feature = "device"))]
@@ -275,8 +470,9 @@ mod tests {
         for kind in [Kind::Xrun, Kind::RealtimeDenied, Kind::DeviceChanged] {
             assert!(!ends_the_stream(kind), "{kind:?}");
         }
-        for kind in [Kind::DeviceNotAvailable, Kind::StreamInvalidated, Kind::BackendError] {
-            assert!(ends_the_stream(kind), "{kind:?}");
+        assert!(ends_the_stream(Kind::DeviceNotAvailable));
+        for kind in [Kind::StreamInvalidated, Kind::BackendError] {
+            assert_eq!(ends_the_stream(kind), cfg!(windows), "{kind:?}");
         }
     }
 }

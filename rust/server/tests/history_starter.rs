@@ -81,8 +81,9 @@ async fn history_newest_first_and_paginated() {
     assert_eq!(ids, vec![3, 2, 1]);
     assert_eq!(v["data"][0]["listened_ms"], 100_000);
     assert!(v["data"][0]["play_event_id"].is_i64());
-    // the song payload matches GET /api/songs/{id}
-    let (_, s) = call(&app, "GET", "/api/songs/3", None).await;
+    // the song payload matches GET /api/songs/{id}, but for the waveform, which no list carries
+    let (_, mut s) = call(&app, "GET", "/api/songs/3", None).await;
+    assert!(s["data"].as_object_mut().unwrap().remove("waveform_peaks").is_some());
     assert_eq!(v["data"][0]["song"], s["data"]);
 
     let (_, p1) = call(&app, "GET", "/api/history?limit=2", None).await;

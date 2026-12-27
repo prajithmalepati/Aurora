@@ -7,12 +7,16 @@ import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { ScanRequest } from "@/components/scanner/playlistMode"
-import type { ScanResult } from "@/types"
+import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */
 const REFRESH_MS = 2000
 /** After a stop the backend still writes the files it was reading. */
 const SETTLE_MS = 1500
+/** A long file takes longer. */
+const SETTLE_LONG_MS = 6000
+/** How often the window asks whether a watched folder brought something. */
+const ASK_MS = 5_000
 
 interface ImportState {
   running: boolean
@@ -41,10 +45,50 @@ interface ImportState {
 
 let abort: AbortController | null = null
 
-function showNewSongs() {
+export function showNewSongs() {
   libraryChanged()
   void useSongStore.getState().takeInNewSongs()
   void usePlaylistStore.getState().fetchPlaylists()
+}
+
+/** After a stop: what had been read by then is written a moment later. */
+export function showNewSongsLater() {
+  setTimeout(showNewSongs, SETTLE_MS)
+  setTimeout(showNewSongs, SETTLE_LONG_MS)
+}
+
+/** The number of changes the lists on screen have; the first answer is only where it stands. */
+let taken: number | undefined
+
+async function askForChanges() {
+  if (document.visibilityState !== "visible") return
+  try {
+    const { changes } = (await api.get<ApiResponse<{ changes: number }>>("/watch/changes")).data
+    if (changes === taken) return
+    if (taken !== undefined) {
+      // songs coming in would end a selection (its rows have boxes to tick), and do not come in beside
+      // another load: they wait for the next round
+      if (useSongStore.getState().loading || document.querySelector("[data-song-id] [role=checkbox]")) return
+      showNewSongs()
+    }
+    taken = changes
+  } catch {
+    // the next round asks again
+  }
+}
+
+/** Songs that came into a watched folder by themselves show up without a click. */
+export function followWatchedFolders(): void {
+  let timer: ReturnType<typeof setInterval> | undefined
+  // the clock stands still while nobody looks: a sleeping phone is not woken by it
+  const seen = () => {
+    clearInterval(timer)
+    if (document.visibilityState === "visible") timer = setInterval(() => void askForChanges(), ASK_MS)
+    void askForChanges()
+  }
+  seen()
+  document.addEventListener("visibilitychange", seen)
+  window.addEventListener("focus", () => void askForChanges())
 }
 
 /** The `data:` events of a server-sent stream. */
@@ -91,7 +135,11 @@ function together(a: ScanResult, b: ScanResult): ScanResult {
 
 function announce(result: ScanResult) {
   const parts: string[] = []
-  if (result.imported) parts.push(`${result.imported} new`)
+  const { imported, new_songs: added = imported, moved = 0 } = result
+  const updated = imported - added - moved
+  if (added) parts.push(`${added} new`)
+  if (moved) parts.push(`${moved} found again`)
+  if (updated > 0) parts.push(`${updated} updated`)
   if (result.replaced) parts.push(`${result.replaced} upgraded`)
   if (result.playlists_created) parts.push(result.playlists_created === 1 ? "1 playlist" : `${result.playlists_created} playlists`)
   toast.success(parts.length ? `Imported: ${parts.join(", ")}` : "Scan complete — nothing new")
@@ -122,8 +170,11 @@ export const useImportStore = create<ImportState>((set, get) => ({
     set({ running: true, folderPath: requests[0].folder_path, progress: null, result: null, error: null })
     if (get().welcoming) get().closeDialog()
     let refreshed = Date.now()
+    // from here on another import may run, whose state this one leaves alone
+    let ended = false
+    let all: ScanResult | null = null
     /** One folder, to its end. */
-    const read = async (request: ScanRequest): Promise<ScanResult> => {
+    const read = async (request: ScanRequest) => {
       const token = getAuroraToken()
       const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
         method: "POST",
@@ -135,7 +186,7 @@ export const useImportStore = create<ImportState>((set, get) => ({
         const err = await res.json().catch(() => ({ detail: "Unknown error" }))
         throw new Error(err.detail || res.statusText)
       }
-      let result: ScanResult | null = null
+      let told = false
       for await (const event of events(res)) {
         if (event.type === "total") {
           set({ progress: { done: 0, total: event.total as number, current: "" } })
@@ -147,30 +198,32 @@ export const useImportStore = create<ImportState>((set, get) => ({
             showNewSongs()
           }
         } else if (event.type === "done") {
-          result = event as unknown as ScanResult
+          told = true
+          const result = event as unknown as ScanResult
+          all = all ? together(all, result) : result
+          if (request !== requests.at(-1)) continue
+          ended = true
+          set({ running: false, progress: null, result: all })
+          showNewSongs()
+          announce(all)
+          if (watch) for (const one of requests) await watchFolder(one)
         } else if (event.type === "error") {
           throw new Error(event.message as string)
         }
       }
       // A stream that ends without saying how it went
-      if (!result) throw new Error("The scan was interrupted")
-      return result
+      if (!told) throw new Error("The scan was interrupted")
     }
     try {
-      let all: ScanResult | null = null
       for (const one of requests) {
         set({ folderPath: one.folder_path })
-        const result = await read(one)
-        all = all ? together(all, result) : result
+        await read(one)
       }
-      set({ running: false, progress: null, result: all })
-      showNewSongs()
-      announce(all!)
-      if (watch) for (const one of requests) await watchFolder(one)
     } catch (err: unknown) {
+      if (ended) return
       if (controller.signal.aborted) {
         set({ running: false, progress: null, error: "Scan cancelled." })
-        setTimeout(showNewSongs, SETTLE_MS)
+        showNewSongsLater()
       } else {
         const message = errorMessage(err) ?? "Failed to scan folder"
         set({ running: false, progress: null, error: message })

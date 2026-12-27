@@ -12,6 +12,8 @@ use crate::{SidecarState, gen_token};
 
 async fn serve(token: String, ready: Sender<u16>) -> anyhow::Result<()> {
     let db_path = aurora_core::paths::DB_PATH.clone();
+    // before anything can go online
+    aurora_core::proxy::load(&aurora_core::scrobble::secrets::path_for(&db_path));
     let conn = aurora_core::db::open_and_migrate(&db_path)?;
     // Android ends apps whenever it likes: that must not count against a file
     aurora_core::scanner::settle_last_exit(false);
@@ -25,11 +27,12 @@ async fn serve(token: String, ready: Sender<u16>) -> anyhow::Result<()> {
         watcher_handle: Some(watcher),
         aurora_token: Some(token),
     });
-    let router = aurora_server::build_router(state);
+    let router = aurora_server::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     ready.send(listener.local_addr()?.port())?;
     let _scrobbles =
         aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
+    aurora_server::kept::start(state);
     axum::serve(listener, router).await?;
     Ok(())
 }

@@ -6,7 +6,7 @@ import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { fetchContinuationSongs } from "@/lib/continuation"
 import { playsChanged } from "@/lib/playsChanged"
 import { toast } from "@/lib/toast"
-import { usePlayerStore } from "@/stores/playerStore"
+import { cutsAreUsed, isPreviewing, usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 
 /** One listen as the player wrote it down; it grows until `done`. */
@@ -73,8 +73,8 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
 
   function wanted() {
     const player = usePlayerStore.getState()
-    const { replaygainMode: gainMode, respectTrims } = useSettingsStore.getState()
-    const plan = planQueue(player, { base: getBaseUrl(), gainMode, respectTrims })
+    const gainMode = useSettingsStore.getState().replaygainMode
+    const plan = planQueue(player, { base: getBaseUrl(), gainMode, respectTrims: cutsAreUsed() })
     const timer = player.sleepTimer
     const rest = {
       repeat: player.repeatMode,
@@ -176,12 +176,12 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
     const last = isPlaying && repeatMode === "none" && queue.length > 0 && queueIndex >= queue.length - 1
     const mark = `${queueSeq}:${queue.length}`
     if (!last || mark === extendedFor || sleepTimer?.mode === "end-of-track") return
-    if (!useSettingsStore.getState().continuePlayback) return
+    if (!useSettingsStore.getState().continuePlayback || isPreviewing(usePlayerStore.getState())) return
     extendedFor = mark
-    void fetchContinuationSongs(queue.map((s) => s.id)).then((songs) => {
+    void fetchContinuationSongs(queue).then((songs) => {
       if (usePlayerStore.getState().queueSeq !== queueSeq || songs.length === 0) return
       usePlayerStore.getState().extendQueue([], songs)
-      toast(`Continuing with ${songs.length} songs from your library`, { duration: 3000 })
+      toast(`Continuing with ${songs.length} ${songs.length === 1 ? "song" : "songs"} from your library`, { duration: 3000 })
     })
   }
 

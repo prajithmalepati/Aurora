@@ -15,6 +15,7 @@ import {
   type RGB,
 } from "./palette"
 import { rgb } from "./ink"
+import type { Aurora } from "./shaders"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
@@ -37,9 +38,12 @@ export interface Look {
   brightness: number
   /** the room dims when nobody has moved for a while */
   dim: boolean
+  aurora: Aurora
+  /** the clear sky over still water stands behind lists with covers too */
+  around: boolean
 }
 
-export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true }
+export const DEFAULT_LOOK: Look = { pulse: "soft", bass: true, floor: true, brightness: 1, dim: true, aurora: "ribbons", around: false }
 
 export interface SceneCover {
   /** stable: the same album keeps the same id */
@@ -99,6 +103,18 @@ export interface QueueSpot {
   y: number
   size: number
   alpha: number
+  /** 0..1, how far it has come up into the hand */
+  up?: number
+}
+
+/** A cover of the queue in the hand: which one, the place it would stand in (counted from the current song), its middle
+ *  in the window, and how large it was when it was taken. */
+export interface Held {
+  index: number
+  place: number
+  x: number
+  y: number
+  size: number
 }
 
 /** Where a page's own covers stand: the middle of the one in front, the ground under it, and its size. */
@@ -118,7 +134,7 @@ export interface SceneFrame {
   lifted: number
   flying: boolean
   idle: boolean
-  /** the light of the current song as a CSS colour */
+  /** what the controls take their colour from for the current song, as a CSS colour: never silver */
   key: string
   /** the colours of the sky from left to right; the same array until they change */
   sky: RGB[]
@@ -264,6 +280,18 @@ const sleeve = (cover: SceneCover, i: number): Sleeve => ({
   tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false,
 })
 
+/** A cover that is in the hand, or on its way from there to its place. */
+interface Hand {
+  /** its song's index in the queue, and how many places that is from the current one */
+  i: number
+  d: number
+  held: boolean
+  x: Spring
+  y: Spring
+  size: Spring
+  up: Spring
+}
+
 interface KeyLight {
   p: [number, number]
   c: RGB
@@ -297,6 +325,10 @@ const FLOOR_AT_LEAST = 64
 /** places around the current song that are drawn standing */
 const BEHIND = 3
 const AHEAD = 5
+/** places from the current song that are in sight, and where a cover can be let go */
+const IN_REACH = [-2, -1, 1, 2, 3]
+/** how much larger a cover in the hand is */
+const IN_HAND = 0.08
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -317,11 +349,15 @@ interface View {
   k: number
   /** 1 above a list, 0 in the song page and wherever nothing stands */
   w: number
+  /** the same for the ground and the sky: with the sky all around they stay as in the song page */
+  far: { k: number; to: [number, number] }
 }
 
 export interface SceneOptions {
   covers: SceneCover[]
   onFrame?: (frame: SceneFrame) => void
+  /** the canvas, right after it was drawn: only then can its picture be read */
+  onPicture?: (canvas: HTMLCanvasElement) => void
   allowSoftware?: boolean
   host?: SceneHost
 }
@@ -330,6 +366,7 @@ export class Scene {
   private canvas: HTMLCanvasElement
   private host: SceneHost
   private onFrame: (frame: SceneFrame) => void
+  private onPicture: (canvas: HTMLCanvasElement) => void
   private allowSoftware: boolean
   private room: Room = NO_ROOM
   private capacity = 0
@@ -402,6 +439,9 @@ export class Scene {
   /** standing covers on their way after a song was moved in the queue, by the song's place in it: `d` counts from the
    *  current song */
   private moves = new Map<number, { d: number; off: Spring }>()
+  private hands: Hand[] = []
+  /** the song page's world as it was drawn last */
+  private view: View | null = null
   private place: ShelfPlace = { x: 0, foot: 0, size: 1 }
   /** the place as it is now: it follows the page's softly */
   private stands: ShelfPlace | null = null
@@ -450,6 +490,8 @@ export class Scene {
   private last = 0
   private idleAt = 0
   private rolledAt = -1e4
+  /** a frame somebody waits for */
+  private due = false
   private tilesShown = 0
   private awake = 0
   private still = false
@@ -462,6 +504,7 @@ export class Scene {
     this.canvas = canvas
     this.host = options.host ?? browserHost()
     this.onFrame = options.onFrame ?? (() => {})
+    this.onPicture = options.onPicture ?? (() => {})
     this.allowSoftware = options.allowSoftware ?? false
     this.idleAt = this.host.now() // whoever opened the page is here
     this.setCovers(options.covers)
@@ -470,6 +513,11 @@ export class Scene {
   /** false where the covers have to be shown as plain pictures */
   get gpu(): boolean {
     return this.room !== NO_ROOM
+  }
+
+  /** how many covers the graphics can hold, once a renderer is there */
+  get layers(): number {
+    return this.room.layers
   }
 
   // ---------- inputs ----------
@@ -572,15 +620,19 @@ export class Scene {
     const changed = queue[index]?.id !== this.queue[this.index]?.id
     const n = queue.length
     const move = n === this.queue.length ? oneMove(n, (i) => this.queue[i].id, (i) => queue[i].id) : null
-    // one song was moved: the current one stays where it is, and the others change places
-    if (move && move.from(index) === this.index) this.changePlaces(move, queue, index, loop)
-    else if (this.queue.length !== n || queue.some((s, i) => s.id !== this.queue[i].id)) this.moves.clear()
+    // one song was moved: the others change places around the current one, before another may become it
+    if (move) this.changePlaces(move, queue, move.to(this.index), loop)
+    else if (this.queue.length !== n || queue.some((s, i) => s.id !== this.queue[i].id)) {
+      this.moves.clear()
+      this.hands = []
+    }
+    let on = index - this.index
     // the same queue going past an end: carry the carousel on, not back through the whole queue
     if (loop && this.cueId !== null && n > 1 && n === this.queue.length && queue.every((s, i) => s.id === this.queue[i].id)) {
-      const on = (((index - this.index) % n) + n) % n
-      const step = on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
-      this.slide.v += index - this.index - step
+      on = this.placeOf(index, this.index, n, true)
+      this.slide.v += index - this.index - on
     }
+    if (on) this.goOn(on, index, n, loop)
     this.loop = loop
     this.queue = queue
     this.index = index
@@ -595,24 +647,70 @@ export class Scene {
     this.wake()
   }
 
+  /** how many places a song is from the current one; on repeat the shorter way round */
+  private placeOf(i: number, from: number, n: number, loop: boolean): number {
+    const on = (((i - from) % n) + n) % n
+    if (!loop || n < 2) return i - from
+    return on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
+  }
+
   private changePlaces(move: NonNullable<ReturnType<typeof oneMove>>, queue: SceneSong[], index: number, loop: boolean): void {
     const n = queue.length
-    const place = (i: number, from: number) => {
-      const on = (((i - from) % n) + n) % n
-      if (!loop || n < 2) return i - from
-      return on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
-    }
     const moves = new Map<number, { d: number; off: Spring }>()
     for (let i = 0; i < n; i++) {
       const was = move.from(i)
       const on = this.moves.get(was)
-      const from = on ? on.d + on.off.v : inSight(place(was, this.index))
-      const d = inSight(place(i, index))
+      const from = on ? on.d + on.off.v : inSight(this.placeOf(was, this.index, n, loop))
+      const d = inSight(this.placeOf(i, index, n, loop))
       if (Math.abs(from - d) > 1e-3) moves.set(i, { d, off: { ...changing(from - d), s: on?.off.s ?? 0 } })
     }
     this.moves = moves
+    for (const hand of this.hands) {
+      hand.i = move.to(hand.i)
+      hand.d = this.placeOf(hand.i, index, n, loop)
+    }
     this.slide.v += index - this.index
+    this.queue = queue
     this.index = index
+  }
+
+  /** Another song becomes the current one, `on` places further: covers still on their way go on from where they are. */
+  private goOn(on: number, index: number, n: number, loop: boolean): void {
+    for (const [i, move] of this.moves) {
+      const d = inSight(this.placeOf(i, index, n, loop))
+      move.off.v += move.d - on - d
+      move.d = d
+    }
+    for (const hand of this.hands) hand.d -= on
+  }
+
+  /** A cover of the queue is in the hand, or nothing any more: then it goes to its place from where it is. */
+  setHeld(held: Held | null): void {
+    let hand = this.hands.find((h) => h.held)
+    if (hand && !held) {
+      hand.held = false
+      hand.up.t = 0
+      this.moves.delete(hand.i)
+    } else if (held) {
+      const { index: i, place: d, x, y, size } = held
+      // taken again on its way back, it is still a little up
+      hand ??= this.hands.find((h) => h.i === i)
+      if (!hand) this.hands.push((hand = { i, d, held: true, x: spring(x, 0.34), y: spring(y, 0.34), size: spring(size, 0.34), up: spring(0, 0.24) }))
+      Object.assign(hand, { i, d, held: true })
+      Object.assign(hand.x, { v: x, t: x, s: 0 })
+      Object.assign(hand.y, { v: y, t: y, s: 0 })
+      hand.up.t = 1
+      this.moves.delete(i)
+    }
+    this.touch()
+  }
+
+  /** The place in sight, counted from the current song, that is nearest to x: never the current one's. */
+  placeAt(x: number): number {
+    const { view } = this
+    if (!view) return 1
+    const off = (d: number) => Math.abs(this.spotAt(d, view)[0] - x)
+    return IN_REACH.reduce((best, d) => (off(d) < off(best) ? d : best))
   }
 
   setPlaying(playing: boolean): void {
@@ -836,6 +934,12 @@ export class Scene {
     }
   }
 
+  /** Somebody needs the picture now: no frame is left out. */
+  redraw(): void {
+    this.due = true
+    this.wake()
+  }
+
   /** The page scrolls over the sky: on a plain page the sky gives way to it. */
   rolled(): void {
     this.rolledAt = this.host.now()
@@ -929,7 +1033,9 @@ export class Scene {
     // it may have left, or been given another picture, in the meantime
     if (this.byId.get(e.cover.id) !== e || e.cover.thumbUrl !== url) return
     thumb ??= this.host.picture(144, null, e.cover)
-    e.palette = palette ?? this.host.palette(thumb)
+    // a lettered sleeve is no cover: its light is in the room, the controls stay Aurora's own
+    const { lit, string } = PLACEHOLDER_PALETTE
+    e.palette = palette ?? { ...this.host.palette(thumb), lit, string }
     if (this.gpu) {
       this.room.thumb(e.i, thumb)
       this.uploaded.push(e)
@@ -1072,15 +1178,16 @@ export class Scene {
     if (this.disposed) return
     // nothing is moving but the light: half the frames look the same and cost half as much
     // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
-    if (this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
+    if (!this.due && this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
       this.schedule()
       return
     }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
-    if (quiet && (this.odd = !this.odd)) {
+    if (quiet && !this.due && (this.odd = !this.odd)) {
       this.schedule()
       return
     }
+    this.due = false
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)
     this.last = now
@@ -1099,7 +1206,7 @@ export class Scene {
     if (!this.playing && !still) this.t += Math.min(gap, 0.2) * 0.5
     if (this.playing) {
       this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
-      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * this.now.v
+      this.fly += dt * (still ? 0 : 26 + this.loud * 30) * clamp(Math.max(this.now.v, this.land.v))
     }
     this.listen(dt, pos, still)
     const idle = this.look.dim && this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
@@ -1264,7 +1371,10 @@ export class Scene {
     const open = smooth(0, 1, this.now.v)
     const w = smooth(0, 1, this.land.v) * (1 - open)
     const at = this.standsAt
-    return { size, from, k: lerp(lerp(1, fit, open), at.size / size, w), to: [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)], w: place.whole ? 0 : w }
+    const k = lerp(lerp(1, fit, open), at.size / size, w)
+    const to: [number, number] = [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)]
+    const far = this.look.around ? { k: lerp(1, fit, open), to: [from[0], lerp(from[1], this.clear, open)] as [number, number] } : { k, to }
+    return { size, from, k, to, w: place.whole ? 0 : w, far }
   }
 
   /** a cover on the ground, q places from the middle: its middle and size in the window */
@@ -1283,10 +1393,13 @@ export class Scene {
   }
 
   /** the covers that stand on the ground: this song, what came before, what comes next */
-  private standing(own: number, still: boolean, view: View): { sprites: Sprite[]; queue: QueueSpot[] } {
+  private standing(dt: number, own: number, still: boolean, view: View): { sprites: Sprite[]; queue: QueueSpot[]; moving: boolean } {
     const sprites: Sprite[] = []
     const queue: QueueSpot[] = []
-    if (own <= 0.015) return { sprites, queue }
+    let moving = false
+    const hands = this.hands
+    this.hands = hands.filter((h) => h.held)
+    if (own <= 0.015) return { sprites, queue, moving }
     const bar = this.mini
     const n = this.queue.length
     const loop = this.loop && n > 1
@@ -1327,12 +1440,36 @@ export class Scene {
       }
       // only the song itself stands beside its words
       alpha *= 1 - smooth(0, 0.42, this.aside.v) * smooth(0.15, 0.7, a)
+      const hand = hands.find((h) => h.i === i && h.d === d)
+      let up = 0
+      if (hand) {
+        const goes = this.carry(hand, x, y, size, dt)
+        moving = goes || moving
+        if (goes && !hand.held) this.hands.push(hand)
+        up = clamp(hand.up.v)
+        ;[x, y, size, alpha] = [hand.x.v, hand.y.v, hand.size.v * (1 + IN_HAND * up), lerp(alpha, 1, up)]
+      }
       const f = 1 - Math.min(1, a)
-      sprites.push(this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, depth(q, rest)))
-      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha })
+      const cover = this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, depth(q, rest))
+      // off the ground, in the light and before all others
+      sprites.push(up ? { ...cover, l: lerp(cover.l, 0.96, up), refl: cover.refl * (1 - up), z: lerp(cover.z, -1, up) } : cover)
+      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha, up })
     }
     sprites.sort((a, b) => b.z - a.z)
-    return { sprites, queue: own > 0.9 ? queue : [] }
+    return { sprites, queue: own > 0.9 ? queue : [], moving }
+  }
+
+  /** Bring a cover on: in the hand it is where the hand is and as large as its place, let go it goes to that place.
+   *  Returns whether it still moves. */
+  private carry(hand: Hand, x: number, y: number, size: number, dt: number): boolean {
+    if (!hand.held) [hand.x.t, hand.y.t] = [x, y]
+    hand.size.t = size
+    let moving = false
+    for (const p of [hand.x, hand.y, hand.size, hand.up]) {
+      if (this.reduced || this.mode === "off") Object.assign(p, { v: p.t, s: 0 })
+      else for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    }
+    return moving
   }
 
   /** One standing cover. `f` is 1 in the middle and 0 a place away, `up` how far it has come out. */
@@ -1441,7 +1578,10 @@ export class Scene {
     // how much of the ground has faded away, and how much is left of it for the light
     const gone = clamp(this.veil.v) * (1 - smooth(0, 0.35, own))
     const lit = np * (1 - gone)
-    const view = this.look3d(dt)
+    // the land under a list goes last and comes first, or the whole ground would shine through it on the way
+    const floorLeft = 1 - smooth(0, 0.6, gone)
+    const landLeft = 1 - smooth(0.4, 1, gone)
+    const view = (this.view = this.look3d(dt))
     const [k0, k1] = this.keys
     const song = this.queue[this.index]
     const onWall = current.tv && current.v > 0.3
@@ -1464,11 +1604,11 @@ export class Scene {
       this.earth = landOf(this.sky)
     }
     this.pal = this.pal.map((c, i) => mix3(c, this.sky[i], ease))
-    const far = (c: RGB, i: number) => {
+    const apart = (c: RGB, i: number) => {
       const to = this.sky[i]
       return Math.abs(c[0] - to[0]) + Math.abs(c[1] - to[1]) + Math.abs(c[2] - to[2]) > 0.01
     }
-    if (this.pal.some(far)) moving = true
+    if (this.pal.some(apart)) moving = true
     if (this.ring >= 0) {
       this.ring += dt
       if (this.ring > pulse.life) this.ring = -1
@@ -1491,7 +1631,7 @@ export class Scene {
         p[0] -= (g * this.aside.v * W * 0.2 * FOOT) / F
       }
     }
-    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * (1 - gone) : 0
+    const fieldFade = this.look.floor ? smooth(0.2, 0.72, np) * floorLeft : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0.003 && this.floor.filled
 
@@ -1499,7 +1639,8 @@ export class Scene {
     if (song && current !== this.nobody && this.gpu) this.hero(current.cover)
     // a cover someone rests on may be opened next: have it at full size by then
     if (this.gpu && this.hover && (this.press === this.hover || this.host.now() - this.hoverAt > 120)) this.hero(this.hover.cover)
-    const { sprites, queue } = this.standing(own, still, view)
+    const { sprites, queue, moving: carried } = this.standing(dt, own, still, view)
+    moving = carried || moving
     if (this.gpu && this.shelf.length && this.land.v > 0.02) moving = this.shelf.advance(dt, (c) => this.hero(c) >= 0, this.reduced || this.mode === "off") || moving
     const above = this.shelved(own, still, view)
     sprites.unshift(...above.sprites)
@@ -1516,19 +1657,25 @@ export class Scene {
     const lum = lerp(0.35, 1, this.power.v) * this.show.v
     const open = smooth(0.08, 0.72, np)
     // how much of the window is a page: below its covers lies the land its list stands on
-    const page = view.w
+    const { around } = this.look
+    const page = around ? 0 : view.w * (1 - gone)
+    const { far } = view
     const at = this.standsAt
     const ground = (at.size * GROUND) / STANDS
-    const shore = { x: at.left ?? 0, y: at.foot + ground, a: page * (1 - gone) }
+    const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w * landLeft }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
-    const hor = H - ((level - view.from[1]) * view.k + view.to[1])
+    const hor = H - ((level - view.from[1]) * far.k + far.to[1])
+    // a page without covers has the clear sky: in place of a ground that fades the sky opens down to its own horizon, and
+    // on the way to a wall the horizon travels with the ground
+    const clear = around ? 1 : Math.max(gone, 1 - open)
+    const horizon = lerp(hor, H - level, around ? 0 : gone)
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
           (0.075 + 0.045 * this.loud) *
           lum *
           this.look.brightness *
-          smooth(0.3, 0.9, np) *
+          (around ? 1 : smooth(0.3, 0.9, np)) *
           (1 - 0.5 * page) +
         0.006,
     )
@@ -1568,26 +1715,30 @@ export class Scene {
         uPal: this.pal.flat(),
         uHor: hz,
         uKeyI: [k0.i * amp * lerp(0.95, 0.72, lit), k1.i * amp * lerp(0.95, 0.72, lit)],
-        // for the sky of a page without covers, which the one that fades away goes over into
-        uPlain: gone,
-        uFlatKey: [...k0.p, ...k1.p],
+        uClear: clear,
+        uHeld: around ? Math.max(gone, 1 - smooth(0, 0.6, np)) : 1,
         uC: C,
         uTh: th,
         uF: F,
         uO: O,
         uNP: np,
         uStars: 0.8,
+        uSheer: around ? 1 : 0,
         // the horizon's haze on the ground comes in with the tilt: on a flat page it would stand there as bands
         uHaze: smooth(0.02, 0.3, np),
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
-        uOpen: open,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
-        uView: [view.k, view.to[0] - W / 2 - (view.from[0] - W / 2) * view.k, H / 2 - view.to[1] - (H / 2 - view.from[1]) * view.k],
-        uEnd: lerp(H * 3, view.to[1] + ground, page > 0.001 ? smooth(0, 0.6, page) : 0),
+        uView: [far.k, far.to[0] - W / 2 - (view.from[0] - W / 2) * far.k, H / 2 - far.to[1] - (H / 2 - view.from[1]) * far.k],
+        uEnd: H * 3,
       },
-      shore: [shore.x, shore.y - ground * 0.45, shore.y, shore.a],
-      land: this.earth.map((v) => v / 255) as RGB,
+      shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, around ? 0 : shore.a],
+      around,
+      aurora: this.look.aurora,
+      plain: gone,
+      skyLight: 0.62 * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v,
+      list: [at.foot, shore.y, around ? view.w * (1 - gone) : 0, this.place.left ?? 0],
+      land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
       // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
       sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
       env: this.envWindow,
@@ -1598,7 +1749,7 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: [lerp(0, hor, open), lerp(1, lerp(0.62, 0.62 * Math.sqrt(view.k), page), open)],
+      rim: [horizon, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
       glass: this.glass(np),
       hor,
@@ -1608,11 +1759,12 @@ export class Scene {
       tint,
     })
 
+    if (this.gpu) this.onPicture(this.canvas)
     this.onFrame({
       lifted: clamp(this.now.v, 0, 1.02),
       flying: this.now.v > 0.02,
       idle,
-      key: rgb(k1.c),
+      key: rgb(current.palette.lit),
       sky: this.sky,
       queue,
       shelf: own < 0.1 ? above.shelf : [],
