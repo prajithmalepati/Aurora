@@ -234,9 +234,9 @@ async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Fou
     }))
 }
 
-fn client() -> Option<reqwest::Client> {
+pub(super) fn client(longest: Duration) -> Option<reqwest::Client> {
     let builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
+        .timeout(longest)
         // what is asked goes to the address the user knows of, and nowhere else
         .redirect(reqwest::redirect::Policy::custom(|next| {
             let first = next.previous().first().map(reqwest::Url::origin);
@@ -305,7 +305,7 @@ fn best_hit(hits: &[Value], title: &str, artist: &str, duration: f64) -> Option<
 }
 
 async fn lrclib_lookup(base: &str, song: &SongLookup) -> Online {
-    let Some(client) = client() else {
+    let Some(client) = client(Duration::from_secs(8)) else {
         return Online::Failed(None);
     };
     let names = vec![("artist_name", song.artist.clone()), ("track_name", song.title.clone())];

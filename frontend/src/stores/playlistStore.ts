@@ -30,6 +30,8 @@ interface PlaylistState {
     crossfade_curve?: Playlist["crossfade_curve"]
   }) => Promise<void>
   deletePlaylist: (id: number) => Promise<void>
+  /** Without a word when it works. */
+  deletePlaylists: (ids: number[]) => Promise<void>
   addSongToPlaylist: (playlistId: number, songId: number) => Promise<void>
   /** With Undo, which puts them back where they were. */
   removeSongsFromPlaylist: (playlistId: number, songIds: number[]) => Promise<void>
@@ -185,18 +187,24 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
+  deletePlaylists: async (ids) => {
+    const gone: number[] = []
+    try {
+      for (const id of ids) {
+        await api.delete(`/playlists/${id}`)
+        gone.push(id)
+      }
+    } finally {
+      // Clear active if we deleted the one being viewed
+      if (gone.includes(get().activePlaylist?.id ?? -1)) set({ activePlaylist: null })
+      if (gone.includes(usePlayerStore.getState().queuePlaylistId ?? -1)) usePlayerStore.setState({ queuePlaylistId: null })
+      if (gone.length) await get().fetchPlaylists()
+    }
+  },
+
   deletePlaylist: async (id) => {
     try {
-      await api.delete(`/playlists/${id}`)
-      // Clear active if we deleted the one being viewed
-      if (get().activePlaylist?.id === id) {
-        set({ activePlaylist: null })
-      }
-      const playerState = usePlayerStore.getState()
-      if (playerState.queuePlaylistId === id) {
-        usePlayerStore.setState({ queuePlaylistId: null })
-      }
-      await get().fetchPlaylists()
+      await get().deletePlaylists([id])
       toast.success("Playlist deleted")
     } catch (e: unknown) {
       set({ error: errorMessage(e) })

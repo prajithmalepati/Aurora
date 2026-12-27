@@ -1,0 +1,107 @@
+/* Playlists from other players and services: a file comes in at once, a link or Spotify's download is looked at first. */
+import { api } from "@/lib/api"
+import { toast } from "@/lib/toast"
+import { broughtIn } from "@/lib/waiting"
+import { usePlaylistStore } from "@/stores/playlistStore"
+import type { ApiResponse } from "@/types"
+
+/** A playlist as the server found it elsewhere. Nothing of it is saved yet. */
+export interface FoundList {
+  name: string
+  songs: { title: string; artist: string; album: string | null; duration: number | null; isrc: string | null }[]
+  /** how many of them are in the library */
+  here: number
+  name_taken: boolean
+  /** the service shows only the first songs; `of` is the length of the whole list, if it says */
+  cut: { first: number; of: number | null } | null
+}
+
+export interface Found {
+  service: string
+  lists: FoundList[]
+}
+
+interface Imported {
+  playlist_id: number
+  name: string
+  matched_count: number
+  unmatched_paths?: string[]
+  unsure_count?: number
+}
+
+const count = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`
+export const songsSaid = (n: number) => count(n, "song")
+export const playlistsSaid = (n: number) => count(n, "playlist")
+
+export const lookAtLink = async (url: string) => (await api.post<ApiResponse<Found>>("/playlists/look/link", { url })).data
+
+export async function lookAtFiles(files: File[]): Promise<Found> {
+  const form = new FormData()
+  for (const file of files) form.append("file", file)
+  return (await api.postUpload<ApiResponse<Found>>("/playlists/look/files", form)).data
+}
+
+/** Whether a file is Spotify's download or out of it. */
+export const isFromSpotify = (name: string) => /\.zip$|^(playlist[ _]?\d+|yourlibrary)( ?\(\d+\))?\.json$/i.test(name)
+
+/** What to say when a service shows only the start of a list. */
+export function cutSaid(service: string, { first, of }: NonNullable<FoundList["cut"]>): string {
+  const file = service === "Spotify" ? "Spotify's download or a CSV file" : "a CSV file"
+  const shows = of
+    ? `${service} shows only the first ${first.toLocaleString()} of the ${songsSaid(of)} in this list.`
+    : `${service} shows only the first ${songsSaid(first)} of a list. This one may be longer.`
+  return `${shows} To get all of them, bring in ${file}.`
+}
+
+async function send(file: Blob, name: string): Promise<Imported> {
+  const form = new FormData()
+  form.append("file", file, name)
+  return (await api.postUpload<ApiResponse<Imported>>("/playlists/import", form)).data
+}
+
+const undo = (ids: number[]) => ({
+  label: "Undo",
+  onClick: () =>
+    void usePlaylistStore.getState().deletePlaylists(ids).catch(() => toast.error(`The ${ids.length === 1 ? "playlist" : "playlists"} could not be removed`)),
+})
+
+function sayOne({ playlist_id, name, matched_count, unmatched_paths, unsure_count }: Imported) {
+  const { said, more } = broughtIn(name, matched_count, unmatched_paths?.length ?? 0, unsure_count)
+  toast.success(said, { duration: 8000, action: undo([playlist_id]) })
+  if (more) toast(more, { duration: 8000 })
+}
+
+/** Makes a playlist of a file and says what became of it. */
+export async function bringInFile(file: File): Promise<void> {
+  sayOne(await send(file, file.name))
+  await usePlaylistStore.getState().fetchPlaylists()
+}
+
+/** Makes playlists of what was found, one after the other. When one fails, those before it stay. */
+export async function bringInLists(lists: FoundList[], onStep: (done: number) => void = () => {}): Promise<void> {
+  const made: Imported[] = []
+  let failed: unknown
+  for (const { name, songs } of lists) {
+    try {
+      made.push(await send(new Blob([JSON.stringify({ playlist: { name }, songs })], { type: "application/json" }), "list.json"))
+    } catch (e) {
+      failed = e
+      break
+    }
+    onStep(made.length)
+  }
+  if (made.length) await usePlaylistStore.getState().fetchPlaylists()
+  const ids = made.map((m) => m.playlist_id)
+  if (failed) {
+    const why = failed instanceof Error ? failed.message : "The playlists could not be saved"
+    if (made.length) toast.error(`${why}. ${made.length} of ${playlistsSaid(lists.length)} came in.`, { duration: 15000, action: undo(ids) })
+    else toast.error(why)
+  } else if (made.length === 1) {
+    sayOne(made[0])
+  } else {
+    const here = made.reduce((n, m) => n + m.matched_count, 0)
+    const waiting = made.reduce((n, m) => n + (m.unmatched_paths?.length ?? 0), 0)
+    const rest = waiting ? ` ${songsSaid(waiting)} wait as gray rows until they are in your library.` : ""
+    toast.success(`${playlistsSaid(made.length)} came in, with ${songsSaid(here)} of yours.${rest}`, { duration: 15000, action: undo(ids) })
+  }
+}

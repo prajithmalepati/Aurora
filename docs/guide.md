@@ -49,7 +49,15 @@ A smart playlist fills itself by a rule, so you never add songs to it by hand. P
 
 ## Bringing in a playlist
 
-**Settings, Folders, Bring in a playlist** reads M3U and M3U8 lists of other players, Aurora's own JSON, and tables (CSV) such as Exportify, Soundiiz and TuneMyMusic save them. A table needs a column with the titles; Aurora also uses the artist, album, length, ISRC and MusicBrainz ID if they are there.
+All of these are in **Settings, Folders, Playlists from elsewhere**. None needs an account or a password in Aurora.
+
+- **By its link.** Paste the link of a public playlist on Spotify, Deezer, Apple Music or YouTube. You see its name, how many songs it has and how many of them you have already; then press **Bring in this playlist**. Spotify and YouTube show only the first 100 songs of a list, and Aurora says so. A private playlist has to be made public first. Links from YouTube Music work too; there Aurora takes the artist from the name of the channel.
+- **All your Spotify playlists**, with your liked songs, in one go. On Spotify's website, open **Account**, **Account privacy**, and ask for your account data. After a few days Spotify sends you a ZIP file: choose it as it is. Tick what you want. The liked songs become a playlist named **Liked on Spotify**.
+- **From a file.**
+
+**Undo** in the message afterwards takes the new playlists away again.
+
+**Bring in a playlist** reads M3U and M3U8 lists of other players, Aurora's own JSON, and tables (CSV) such as Exportify, Soundiiz and TuneMyMusic save them. A table needs a column with the titles; Aurora also uses the artist, album, length, ISRC and MusicBrainz ID if they are there.
 
 - **Songs you have** take their place in the list.
 - **Songs you do not have** stand in the playlist as gray rows. They are not played or counted. When such a song comes into your library, from a folder or a server, it takes its place by itself.

@@ -14,7 +14,7 @@ export function onLibraryChange(listener: () => void): () => void {
   return () => void listeners.delete(listener)
 }
 
-/** Writes that change songs, tags or playlists. Asking for songs by id is only a read. */
-const WRITES = /^\/(songs(?!\/by-ids)|tags(?!\/import\?dry_run)|playlists|folders\/playlists|watch\/\d+\/scan|addons\/)/
+/** Writes that change songs, tags or playlists. Asking for songs by id, and looking at a list from elsewhere, are only reads. */
+const WRITES = /^\/(songs(?!\/by-ids)|tags(?!\/import\?dry_run)|playlists(?!\/look\/)|folders\/playlists|watch\/\d+\/scan|addons\/)/
 
 export const changesLibrary = (method: string, path: string) => method !== "GET" && WRITES.test(path)
