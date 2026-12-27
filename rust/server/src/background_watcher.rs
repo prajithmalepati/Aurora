@@ -413,13 +413,18 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         put_song(&music.path().join("album/b.wav"));
         comes_to(&db_path, SONGS, 2).await;
-        // what the writing itself still called for
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        let last: String = ask(&db_path, LAST_LOOK);
 
-        tokio::time::sleep(Duration::from_secs(5)).await;
-
-        assert_eq!(ask::<String>(&db_path, LAST_LOOK), last);
+        // the writing itself may call for one more; then twice the quiet window goes by without any
+        let (begun, mut since) = (Instant::now(), Instant::now());
+        let mut last: String = ask(&db_path, LAST_LOOK);
+        while since.elapsed() < Duration::from_secs(4) {
+            assert!(begun.elapsed() < Duration::from_secs(12), "one scan calls for the next");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now: String = ask(&db_path, LAST_LOOK);
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+        }
     }
 
     const NEVER: Duration = Duration::from_secs(3600);
