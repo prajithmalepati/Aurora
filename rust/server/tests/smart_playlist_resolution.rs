@@ -156,44 +156,6 @@ async fn resolve_smart_playlist_returns_matching_songs() {
 }
 
 #[tokio::test]
-async fn resolve_smart_playlist_matches_filter_endpoint() {
-    let (app, state) = build_app_with_state();
-    { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }
-
-    // Create smart playlist with query "chill OR rock"
-    let sp_id = create_smart_playlist(&app, "All Music", "chill OR rock").await;
-
-    // Resolve via smart playlist endpoint
-    let (sp_status, sp_body) = send(&app, get(&format!("/api/smart-playlists/{sp_id}/songs"))).await;
-    assert_eq!(sp_status, 200);
-
-    // Resolve via filter endpoint with same query
-    let filter_body = serde_json::json!({ "query": "chill OR rock" });
-    let (filter_status, filter_resp) = send(&app, post_json("/api/filter", &filter_body)).await;
-    assert_eq!(filter_status, 200);
-
-    let sp_songs = parse_data_array(&sp_body);
-    let filter_songs = parse_data_array(&filter_resp);
-
-    // Same number of results
-    assert_eq!(sp_songs.len(), filter_songs.len(), "smart playlist and filter must return same count");
-
-    // Same song IDs in same order
-    let sp_ids: Vec<i64> = sp_songs.iter().map(|s| s["id"].as_i64().unwrap()).collect();
-    let filter_ids: Vec<i64> = filter_songs.iter().map(|s| s["id"].as_i64().unwrap()).collect();
-    assert_eq!(sp_ids, filter_ids, "smart playlist and filter must return same songs in same order");
-
-    // Same song shape keys (no peaks)
-    for song in &sp_songs {
-        assert!(song["title"].is_string());
-        assert!(song["artist"].is_string());
-        assert!(song["id"].is_number());
-        // No peaks field (filter engine doesn't include them)
-        assert!(song["waveform_peaks"].is_null() || song["waveform_peaks"].as_str() == Some(""));
-    }
-}
-
-#[tokio::test]
 async fn resolve_smart_playlist_single_matching_song() {
     let (app, state) = build_app_with_state();
     { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }

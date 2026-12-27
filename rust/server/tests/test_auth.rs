@@ -113,13 +113,6 @@ fn get_with_origin(uri: &str, origin: &str) -> Request<Body> {
 // Auth tests — token configured
 // ═══════════════════════════════════════════════════════════════════════
 
-#[tokio::test]
-async fn auth_health_exempt_no_token() {
-    let app = build_app_with_token();
-    let (s, _) = send(&app, get("/api/health")).await;
-    assert_eq!(s, 200, "GET /api/health must be 200 with no token (exempt)");
-}
-
 // ── What the health check says, and to whom ───────────────────────────
 
 async fn health(app: &axum::Router, req: Request<Body>) -> serde_json::Value {

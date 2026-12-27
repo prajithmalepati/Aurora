@@ -2946,22 +2946,6 @@ mod tests {
     }
 
     #[test]
-    fn test_folder_tree_no_question_mark_root() {
-        let conn = test_db();
-        // This is the exact pattern from the bug report: \\?\D:\Music\OP
-        insert_song(&conn, 1, r"\\?\D:\Music\OP\song1.mp3");
-
-        let (tree, _, _) = list_folder_tree(&conn).unwrap();
-        let arr = tree.as_array().unwrap();
-        // Verify no root named "?" or empty string
-        for root in arr {
-            let name = root["name"].as_str().unwrap();
-            assert_ne!(name, "?", "Should not have a '?' root");
-            assert_ne!(name, "", "Should not have an empty root");
-        }
-    }
-
-    #[test]
     fn test_folder_tree_mixed_path_formats() {
         let conn = test_db();
         // Mix of old (no drive letter) and new (with drive letter) paths

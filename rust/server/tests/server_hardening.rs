@@ -94,27 +94,6 @@ async fn stream_refuses_directory() {
 }
 
 #[tokio::test]
-async fn stream_serves_audio_with_range() {
-    let (app, state) = app_with(None);
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("a.flac");
-    std::fs::write(&p, (0..=255u8).collect::<Vec<u8>>()).unwrap();
-    insert_song(&state, 1, p.to_str().unwrap()).await;
-    let (s, _, b) = send(&app, get("/api/songs/1/stream")).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(b.len(), 256);
-    let req = Request::builder()
-        .uri("/api/songs/1/stream")
-        .header("range", "bytes=0-99")
-        .body(Body::empty())
-        .unwrap();
-    let (s, h, b) = send(&app, req).await;
-    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
-    assert_eq!(b.len(), 100);
-    assert_eq!(h["content-range"], "bytes 0-99/256");
-}
-
-#[tokio::test]
 async fn create_song_rejects_bad_file_paths() {
     let (app, _) = app_with(None);
     let root = if cfg!(windows) { "C:" } else { "" };

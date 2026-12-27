@@ -1000,29 +1000,6 @@ mod tests {
         assert!(lm.ends_with(" GMT"), "Last-Modified must end with GMT: {}", lm);
     }
 
-    /// F4: Verify whole-second mtime renders as "X.0" (Python str() parity).
-    /// We test the formatting logic directly since setting arbitrary mtimes
-    /// requires platform-specific code not worth adding a dependency for.
-    #[test]
-    fn etag_mtime_format_whole_second() {
-        let mtime_epoch: f64 = 1783152000.0;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert_eq!(mtime_str, "1783152000.0");
-    }
-
-    #[test]
-    fn etag_mtime_format_fractional() {
-        let mtime_epoch: f64 = 1751513151.1234567;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert!(mtime_str.contains('.'), "fractional mtime must contain '.': {}", mtime_str);
-    }
-
     #[test]
     fn pruning_keeps_the_newest_bin_files_and_nothing_else_is_touched() {
         use std::time::{Duration, SystemTime};

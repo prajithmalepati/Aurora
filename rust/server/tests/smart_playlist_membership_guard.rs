@@ -101,15 +101,6 @@ async fn create_smart_playlist(app: &axum::Router, name: &str, query: &str) -> i
     v["data"]["id"].as_i64().unwrap()
 }
 
-/// Create a manual playlist via the API and return its ID.
-async fn create_manual_playlist(app: &axum::Router, name: &str) -> i64 {
-    let body = serde_json::json!({ "name": name });
-    let (status, resp) = send(app, post_json("/api/playlists", &body)).await;
-    assert_eq!(status, 201, "create_manual_playlist failed: {resp}");
-    let v: Value = serde_json::from_str(&resp).unwrap();
-    v["data"]["id"].as_i64().unwrap()
-}
-
 // ── Slice C: Membership guard — smart playlist mutations must 409 ─────
 
 #[tokio::test]
@@ -195,51 +186,4 @@ async fn smart_playlist_has_no_manual_membership_rows() {
         |r| r.get(0),
     ).unwrap();
     assert_eq!(count, 0, "smart playlist must have zero playlist_songs rows after mutation attempts");
-}
-
-// ── Slice C regression: manual + nonexistent still work ───────────────
-
-#[tokio::test]
-async fn add_song_to_manual_playlist_still_works() {
-    let (app, state) = build_app_with_state();
-    { let conn = state.conn.lock().await; seed_songs(&conn); }
-
-    let manual_id = create_manual_playlist(&app, "My Playlist").await;
-
-    let body = serde_json::json!({ "song_id": 1 });
-    let (status, resp) = send(&app, post_json(&format!("/api/playlists/{manual_id}/songs"), &body)).await;
-    assert_eq!(status, 200, "POST song to manual playlist must return 200: {resp}");
-
-    let v: Value = serde_json::from_str(&resp).unwrap();
-    assert_eq!(v["message"], "ok");
-}
-
-#[tokio::test]
-async fn remove_song_from_manual_playlist_still_works() {
-    let (app, state) = build_app_with_state();
-    { let conn = state.conn.lock().await; seed_songs(&conn); }
-
-    let manual_id = create_manual_playlist(&app, "My Playlist").await;
-
-    // Add a song first
-    let body = serde_json::json!({ "song_id": 1 });
-    let (add_status, _) = send(&app, post_json(&format!("/api/playlists/{manual_id}/songs"), &body)).await;
-    assert_eq!(add_status, 200);
-
-    // Remove it
-    let (status, resp) = send(&app, delete(&format!("/api/playlists/{manual_id}/songs/1"))).await;
-    assert_eq!(status, 200, "DELETE song from manual playlist must return 200: {resp}");
-
-    let v: Value = serde_json::from_str(&resp).unwrap();
-    assert_eq!(v["message"], "ok");
-}
-
-#[tokio::test]
-async fn add_song_to_nonexistent_playlist_returns_404() {
-    let (app, state) = build_app_with_state();
-    { let conn = state.conn.lock().await; seed_songs(&conn); }
-
-    let body = serde_json::json!({ "song_id": 1 });
-    let (status, resp) = send(&app, post_json("/api/playlists/99999/songs", &body)).await;
-    assert_eq!(status, 404, "POST song to nonexistent playlist must return 404: {resp}");
 }

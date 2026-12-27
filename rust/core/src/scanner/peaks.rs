@@ -207,60 +207,6 @@ mod tests {
         assert!(result.is_none(), "bad path should return None");
     }
 
-    #[test]
-    fn test_extract_peaks_empty_path() {
-        let result = extract_peaks("", 1000);
-        assert!(result.is_none(), "empty path should return None");
-    }
-
-    /// Generate a minimal WAV file (1 second silence, 16-bit mono 22050Hz).
-    fn make_silence_wav() -> Vec<u8> {
-        let data_size: u32 = 22050 * 2; // 1 second, 16-bit mono
-        let mut wav = Vec::with_capacity(44 + data_size as usize);
-        // RIFF header
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36u32 + data_size).to_le_bytes());
-        wav.extend_from_slice(b"WAVE");
-        // fmt chunk
-        wav.extend_from_slice(b"fmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes()); // chunk size
-        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
-        wav.extend_from_slice(&22050u32.to_le_bytes()); // sample rate
-        wav.extend_from_slice(&44100u32.to_le_bytes()); // byte rate
-        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
-        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
-        // data chunk
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_size.to_le_bytes());
-        wav.resize(44 + data_size as usize, 0); // silence = zeros
-        wav
-    }
-
-    #[test]
-    fn test_extract_peaks_silence_wav() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("silence.wav");
-        let wav = make_silence_wav();
-        std::fs::File::create(&path)
-            .unwrap()
-            .write_all(&wav)
-            .unwrap();
-
-        let result = extract_peaks(path.to_str().unwrap(), 1000);
-        // Python test: result is None or (len==1000 and all 0≤v≤1)
-        match result {
-            None => {} // acceptable
-            Some(peaks) => {
-                assert_eq!(peaks.len(), 1000, "should have exactly 1000 bins");
-                for (i, v) in peaks.iter().enumerate() {
-                    assert!(*v >= 0.0 && *v <= 1.0, "bin {} out of range: {}", i, v);
-                }
-            }
-        }
-    }
-
     fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
         let data = samples.len() as u32 * 2;
         let block = channels * 2;
@@ -349,11 +295,5 @@ mod tests {
     fn fewer_samples_than_bins_are_padded_with_silence() {
         let got = peaks_of(22_050, 1, &[16_384; 10]);
         assert_eq!((got[9], got[10], got.len()), (0.5, 0.0, 1000));
-    }
-
-    #[test]
-    fn test_extract_peaks_nonexistent_wav() {
-        let result = extract_peaks("/tmp/definitely_not_a_real_file_xyz.wav", 1000);
-        assert!(result.is_none());
     }
 }

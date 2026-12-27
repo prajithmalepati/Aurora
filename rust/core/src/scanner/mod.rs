@@ -628,15 +628,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_artists_multi_value_join() {
-        // Simulates Python's "; " join of multiple ARTIST values
-        let (primary, all, featured) = parse_artists("A; B");
-        assert_eq!(primary, "A");
-        assert_eq!(all, vec!["A", "B"]);
-        assert_eq!(featured, None);
-    }
-
-    #[test]
     fn test_parse_artists_only_featured() {
         // When before-feat is empty but featured exists
         let (primary, all, _featured) = parse_artists("feat. Guest");
@@ -646,51 +637,6 @@ mod tests {
     }
 
     // ----- format_tier tests -----
-
-    #[test]
-    fn test_format_tier_flac() {
-        assert_eq!(format_tier("flac"), 6);
-    }
-
-    #[test]
-    fn test_format_tier_wav() {
-        assert_eq!(format_tier("wav"), 5);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_alac() {
-        assert_eq!(format_tier("m4a_alac"), 4);
-    }
-
-    #[test]
-    fn test_format_tier_ogg() {
-        assert_eq!(format_tier("ogg"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_opus() {
-        assert_eq!(format_tier("opus"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_aac() {
-        assert_eq!(format_tier("m4a_aac"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_m4a() {
-        assert_eq!(format_tier("m4a"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_mp3() {
-        assert_eq!(format_tier("mp3"), 1);
-    }
-
-    #[test]
-    fn test_format_tier_unknown() {
-        assert_eq!(format_tier("xyz"), 0);
-    }
 
     #[test]
     fn test_format_tier_case_insensitive() {

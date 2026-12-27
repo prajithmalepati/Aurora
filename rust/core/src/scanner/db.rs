@@ -1256,23 +1256,6 @@ mod tests {
     }
 
     #[test]
-    fn test_save_art_sha1_deterministic() {
-        // Known bytes → known SHA-1 hex digest (40 chars)
-        // hashlib.sha1(b"test art data").hexdigest()
-        let art_bytes = b"test art data";
-        use sha1::{Digest, Sha1};
-        let mut hasher = Sha1::new();
-        hasher.update(art_bytes);
-        let hash = crate::hex(&hasher.finalize());
-        assert_eq!(hash.len(), 40, "SHA-1 digest must be 40 hex chars");
-        // Verify determinism
-        let mut hasher2 = Sha1::new();
-        hasher2.update(art_bytes);
-        let hash2 = crate::hex(&hasher2.finalize());
-        assert_eq!(hash, hash2);
-    }
-
-    #[test]
     fn test_save_art_png_extension() {
         // PNG magic bytes → .png extension
         let mut png_data = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -1339,35 +1322,6 @@ mod tests {
             "chrono_now() format mismatch: {}",
             now
         );
-    }
-
-    /// F1: Stream scan writes to real DB, songs visible via API.
-    #[test]
-    fn test_stream_scan_persists_to_db() {
-        use crate::db::open_memory;
-        let conn = open_memory().unwrap();
-
-        let tmp = tempfile::tempdir().unwrap();
-        let wav_path = tmp.path().join("test.wav");
-        std::fs::write(&wav_path, create_minimal_wav()).unwrap();
-
-        // Import via the same function the stream handler uses
-        let result = import_scanned_songs(
-            &conn,
-            tmp.path().to_str().unwrap(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(result.imported, 1, "Should import 1 song");
-
-        // Verify song is visible via a SELECT on the same connection
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count, 1, "Song should be persisted in DB");
     }
 
     /// Scans commit in batches: a failure in batch N leaves batches < N

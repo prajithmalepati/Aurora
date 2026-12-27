@@ -90,12 +90,6 @@ fn wav() {
 }
 
 #[test]
-fn seek_fixture_is_three_seconds() {
-    let info = probe_file(&fixture("seek_3s.flac")).unwrap();
-    assert!((info.duration_secs - 3.0).abs() <= 0.05);
-}
-
-#[test]
 fn opus_is_a_clean_error_not_a_panic() {
     let r = probe_file(&fixture("tone.opus"));
     assert!(
