@@ -58,14 +58,16 @@ export function useConnections(): DrawnSetting[] {
       const name = a.name ?? a.id
       return {
         id: `addon-${a.id}`, group: "connections", section: "Add-ons", name, words: "addon add-on source online streaming search provider",
-        line: <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
+        line: a.built_in ? "Music its makers share for free, on the page Discover. Asked only while you use it." : <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
         press: () => void toggleAddon(a.id, !a.enabled),
-        below: <AddonKeyForm addon={a} />,
+        below: a.built_in ? undefined : <AddonKeyForm addon={a} />,
         control: (
           <>
-            <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
-              <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
-            </button>
+            {!a.built_in && (
+              <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
+                <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              </button>
+            )}
             <Switch label={name} on={a.enabled} onChange={(on) => void toggleAddon(a.id, on)} />
           </>
         ),
@@ -73,7 +75,7 @@ export function useConnections(): DrawnSetting[] {
     }),
     {
       id: "addon-add", group: "connections", section: "Add-ons", name: "Add an add-on",
-      line: "Online sources you can search beside your own songs. Aurora brings none of its own.", words: "addon add-on source online streaming search provider url install",
+      line: "Online sources at an address you type. You can search them beside your own songs.", words: "addon add-on source online streaming search provider url install",
       below: <AddonAdd />,
     },
     ...places.filter((status) => status.available).map((status): DrawnSetting => ({

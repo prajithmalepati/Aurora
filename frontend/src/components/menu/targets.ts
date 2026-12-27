@@ -1,6 +1,7 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
+import { isGuest } from "@/lib/guestSongs"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
 import { keepingOf } from "@/stores/keptStore"
@@ -40,6 +41,7 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
+  ...(isGuest(song) && { guest: true }),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>

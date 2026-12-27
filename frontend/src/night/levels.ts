@@ -36,6 +36,8 @@ async function fetchLevels(songId: number): Promise<Levels | null> {
 
 /** The levels of a song, or null when there are none. Keeps the last 12 songs asked for. */
 export function loadLevels(songId: number): Promise<Levels | null> {
+  // not in the library, so there is nothing to have measured
+  if (songId < 0) return Promise.resolve(null)
   let entry = cache.get(songId)
   if (entry) {
     cache.delete(songId)

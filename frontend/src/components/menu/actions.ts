@@ -8,6 +8,7 @@ import { emptyState, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
+import { useDiscoverStore } from "@/stores/discoverStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
@@ -200,6 +201,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return playNext(t)
     case "queue":
       return addToQueue(t)
+    case "addToLibrary":
+      for (const song of await t.music.load()) await useDiscoverStore.getState().addToLibrary(song)
+      return
     case "album":
       if ("album" in t && t.album) {
         useMenu.setState({ visit: { album: t.album, by: t.albumBy } })

@@ -1,6 +1,7 @@
 /* Where a song comes from: a file, an add-on or a server of the user's. */
 import { addonName } from "@/lib/addonName"
 import { getBaseUrl, withToken } from "@/lib/api"
+import { isGuest } from "@/lib/guestSongs"
 import { artworkProxyUrl } from "@/lib/remoteArtwork"
 import type { Addon, Server } from "@/types"
 
@@ -37,8 +38,12 @@ export function coverSrc(song: { source?: string | null; artwork_url?: string | 
 }
 
 /** Where the sidecar serves the sound; null for an add-on song, whose address has to be asked for first. */
-export function streamUrl(song: { id: number | string; source?: string | null }): string | null {
-  const { kind } = sourceOf(song.source)
-  if (kind === "addon") return null
+export function streamUrl(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
+  const from = sourceOf(song.source)
+  const { kind } = from
+  if (from.kind === "addon") {
+    if (!isGuest(song) || !song.external_id) return null
+    return withToken(`${getBaseUrl()}/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}`)
+  }
   return withToken(`${getBaseUrl()}/api/songs/${song.id}/${kind === "server" ? "remote-stream" : "stream"}`)
 }

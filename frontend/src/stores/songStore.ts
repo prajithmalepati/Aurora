@@ -15,6 +15,7 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
+  | { kind: "discover" }
   | { kind: "folders" }
   | { kind: "settings" }
 

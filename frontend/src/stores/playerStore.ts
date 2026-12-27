@@ -2,6 +2,7 @@ import { sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
+import { isGuest, readGuests } from "@/lib/guestSongs"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
 import { store, stored } from "@/lib/storage"
@@ -28,6 +29,13 @@ interface QueuePersistShape {
   queueFrom?: PlayPlace
   /** Start and end, in milliseconds, of the songs a playlist plays only a part of, by song id. */
   cuts?: Record<string, [number, number]>
+  /** The songs that are not in the library, which the server could not give back. */
+  guests?: Song[]
+}
+
+function guestsOf(songs: Song[]): Song[] | undefined {
+  const guests = new Map(songs.filter(isGuest).map((s) => [s.id, s]))
+  return guests.size ? [...guests.values()] : undefined
 }
 
 function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
@@ -94,6 +102,7 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     queueByHand: s.queueByHand.length ? s.queueByHand : undefined,
     queueFrom: s.queueFrom ?? undefined,
     cuts: cutsOf(s.queue.concat(s.originalQueue)),
+    guests: guestsOf(s.queue.concat(s.originalQueue)),
   }
   try {
     localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
@@ -801,10 +810,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
       const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
-        .filter((id): id is number => typeof id === "number")
-      if (ids.length === 0) return
+        .filter((id): id is number => typeof id === "number" && !isGuest({ id }))
+      const guests = readGuests(data.guests)
+      if (ids.length + guests.length === 0) return
       try {
-        const songs: Song[] = []
+        const songs: Song[] = guests
         for (let start = 0; start < ids.length; start += RESTORE_BATCH) {
           const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(start, start + RESTORE_BATCH) })
           // Something started (or the saved data changed) while the request was in flight.
@@ -812,6 +822,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           if (stored(QUEUE_SAVE_KEY) !== raw) return
           for (const song of res.data) songs.push(song)
         }
+        if (get().currentSong !== null) return
         get().restoreQueue(songs, data as QueuePersistShape)
       } catch (e: unknown) {
         console.error("Queue restore failed:", e)

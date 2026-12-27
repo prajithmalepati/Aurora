@@ -6,6 +6,7 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
+  | { kind: "discover" }
   | { kind: "folders" }
   | { kind: "settings" }
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -14,6 +15,7 @@ import { useFilterStore } from "@/stores/filterStore"
 import { chooseSmartPlaylist, showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
+import { useDiscoverSource } from "@/stores/discoverStore"
 import { useServerStore } from "@/stores/serverStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
@@ -29,7 +31,7 @@ import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, History, Server, Hash } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, Compass, History, Server, Hash } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -53,7 +55,9 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const addons = useAddonStore((state) => state.addons)
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const sourceFilter = useSongStore((state) => state.sourceFilter)
-  const enabledAddons = addons.filter((a) => a.enabled)
+  // what comes with Aurora has a page of its own
+  const enabledAddons = addons.filter((a) => a.enabled && !a.built_in)
+  const discover = useDiscoverSource() !== null
   const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
@@ -160,6 +164,14 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             active={isActive({ kind: "albums" })}
             onClick={() => onViewChange({ kind: "albums" })}
           />
+          {discover && (
+            <NavItem
+              icon={<Compass className="h-4 w-4" strokeWidth={1.5} />}
+              label="Discover"
+              active={isActive({ kind: "discover" })}
+              onClick={() => onViewChange({ kind: "discover" })}
+            />
+          )}
         </nav>
 
         {/* Online section — visible only with an enabled add-on or a server */}
