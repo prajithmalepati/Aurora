@@ -2222,6 +2222,42 @@ pub fn insert_addon(
     Ok(())
 }
 
+/// The row of a source Aurora brings along: new, or as this version names it. Whether it is switched on stays.
+pub fn settle_source(
+    conn: &Connection,
+    id: &str,
+    base_url: &str,
+    name: &str,
+    version: &str,
+    manifest_json: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO addons (id, base_url, name, version, manifest_json, enabled, added_at, fail_count) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 0) \
+         ON CONFLICT DO UPDATE SET name = excluded.name, version = excluded.version, manifest_json = excluded.manifest_json \
+         WHERE addons.base_url = excluded.base_url",
+        rusqlite::params![id, base_url, name, version, manifest_json, chrono_now_z()],
+    )?;
+    Ok(())
+}
+
+/// Which of an add-on's tracks are in the library: song ids by the add-on's own.
+pub fn saved_tracks(
+    conn: &Connection,
+    addon_id: &str,
+    external_ids: &[&str],
+) -> Result<std::collections::HashMap<String, i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2")?;
+    let source = format!("addon:{addon_id}");
+    let mut saved = std::collections::HashMap::new();
+    for external_id in external_ids {
+        if let Some(id) = stmt.query_row([source.as_str(), *external_id], |row| row.get(0)).optional()? {
+            saved.insert(external_id.to_string(), id);
+        }
+    }
+    Ok(saved)
+}
+
 /// List all addons. Returns JSON array.
 pub fn list_addons(conn: &Connection) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(
