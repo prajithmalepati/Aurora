@@ -348,9 +348,9 @@ async function addonBar(ctx) {
 }
 
 /** A, A, B left alone: the second A plays from the start, counts, and B follows. */
-async function sameSongNaturalEnd(ctx, xfadeSec) {
+async function sameSongNaturalEnd(ctx, xfadeSec, file) {
   const { page, lib, plays } = ctx
-  const a = lib.get("tone_31s.flac")
+  const a = lib.get(file)
   const b = lib.get("tone_16_44.flac")
   await setRepeat(page, "none")
   await setCrossfade(page, xfadeSec)
@@ -367,7 +367,8 @@ async function sameSongNaturalEnd(ctx, xfadeSec) {
   check(`${tag}: B followed and the queue ended`,
     final.songId === b.id && final.queueIndex === 2 && !final.isPlaying && final.playingHowls === 0,
     JSON.stringify(final))
-  check(`${tag}: each copy counts as its own listen`,
+  // a shorter song counts by another rule, which the unit tests have
+  if (a.duration > 30) check(`${tag}: each copy counts as its own listen`,
     listensOf(plays, a.id).length === 2 && (await playCount(a.id)) === before + 2,
     `${JSON.stringify(listensOf(plays, a.id))}, ${before} → ${await playCount(a.id)}`)
   const maxHowls = Math.max(...samples.map((s) => s.playingHowls))
@@ -4288,8 +4289,8 @@ const SCENARIOS = {
   "mix": mix,
   "same-song-next-0": (ctx) => sameSongNext(ctx, 0),
   "same-song-next-3": (ctx) => sameSongNext(ctx, 3),
-  // without a crossfade: useAudioPlayerLoop.test.ts
-  "same-song-end": (ctx) => sameSongNaturalEnd(ctx, 3),
+  "same-song-end-0": (ctx) => sameSongNaturalEnd(ctx, 0, "tone_24_96.flac"),
+  "same-song-end-3": (ctx) => sameSongNaturalEnd(ctx, 3, "tone_31s.flac"),
   "same-song-sleep": sameSongSleep,
   "same-song-addon": sameSongAddon,
   "addon-bar": addonBar,
@@ -4332,7 +4333,7 @@ const SCENARIOS = {
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
-  "own-server": 71, "same-song-end": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
+  "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
   "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
