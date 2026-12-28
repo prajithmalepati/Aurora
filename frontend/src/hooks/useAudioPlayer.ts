@@ -21,6 +21,7 @@ import { useServerStore } from "@/stores/serverStore"
 import { firstSongs } from "@/mix/play"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
+import { stored } from "@/lib/storage"
 
 /** A listen is written down from here on, counted as a play or not. */
 const HEARD_MS = 3000
@@ -490,7 +491,7 @@ export function useAudioPlayer() {
           if (engineRef.current === engine) listen.tick(seekSec)
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
-          if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
+          if (stored("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
             console.log("[audio] heartbeat", {
               song: usePlayerStore.getState().currentSong?.id,
               pos: +seekSec.toFixed(1), dur: +engineRef.current.duration().toFixed(1),
@@ -727,7 +728,7 @@ export function useAudioPlayer() {
       // repeat-one crossfade fired first), this end event belongs to an old engine
       // and must no-op to prevent orphaned engines / double audio (WD-11 race).
       if (engineRef.current !== engine) {
-        if (localStorage.getItem("aurora-debug-audio")) {
+        if (stored("aurora-debug-audio")) {
           console.log("[audio] stale end ignored", { engine: songId, current: usePlayerStore.getState().currentSong?.id })
         }
         return
@@ -744,7 +745,7 @@ export function useAudioPlayer() {
         return
       }
       const { repeatMode, currentSong: song } = usePlayerStore.getState()
-      if (localStorage.getItem("aurora-debug-audio")) {
+      if (stored("aurora-debug-audio")) {
         console.log("[audio] natural end", { song: song?.id, repeat: repeatMode })
       }
       if (loopsCurrentSong(usePlayerStore.getState())) {
@@ -932,7 +933,7 @@ export function useAudioPlayer() {
     const crossfadeIn = enabled && !!prev && heardRef.current.has(prev) && prev.isPlaying()
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
-    if (localStorage.getItem("aurora-debug-audio")) {
+    if (stored("aurora-debug-audio")) {
       console.log("[audio] transition", {
         to: currentSong?.id, title: currentSong?.title, crossfadeIn, curve, fadeS: duration,
         prevPlaying: prev?.isPlaying() ?? false, targetVol: resolveVolume(),

@@ -1,6 +1,6 @@
 /* The running import. It lives here so that closing the scan dialog does not end it. */
 import { create } from "zustand"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, askServer } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
@@ -154,10 +154,9 @@ export const useImportStore = create<ImportState>((set, get) => ({
     // from here on another import may run, whose state this one leaves alone
     let ended = false
     try {
-      const token = getAuroraToken()
-      const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+      const res = await askServer("/scan/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
         signal: controller.signal,
       })

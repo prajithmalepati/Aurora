@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
-import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, ApiError, askServer } from "@/lib/api"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
 import { broughtIn } from "@/lib/waiting"
@@ -43,10 +43,9 @@ interface Looked {
 
 /** Reads a folder and tells how far it is. The same call the scan dialog makes. */
 export async function look(path: string, signal: AbortSignal, onStep: (step: Look) => void): Promise<Looked> {
-  const token = getAuroraToken()
-  const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+  const res = await askServer("/scan/stream", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ folder_path: path }),
     signal,
   })

@@ -236,8 +236,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   setShowTranslation: (on) => {
-    localStorage.setItem("aurora-translation", JSON.stringify(on))
     set({ showTranslation: on })
+    store("aurora-translation", JSON.stringify(on))
   },
 
   setLyricsOnlineLookup: (on) => {
@@ -252,7 +252,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   setTools: (tools) => {
-    localStorage.setItem("aurora-tools", JSON.stringify(tools))
+    // stored first, as for the assistant
+    store("aurora-tools", JSON.stringify(tools))
     set({ tools })
   },
 

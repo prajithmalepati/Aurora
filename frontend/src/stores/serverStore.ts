@@ -1,6 +1,6 @@
 /* The user's own music servers. A password or key passes through here to the sidecar and is not kept. */
 import { create } from "zustand"
-import { api, ApiError, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, ApiError, askServer } from "@/lib/api"
 import { sourceOf } from "@/lib/songSource"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
@@ -120,12 +120,7 @@ async function sync(
   markGone: boolean,
   on: { count: (done: number) => void; listed: () => void; tags: (read: number, of: number) => void },
 ): Promise<Pass> {
-  const token = getAuroraToken()
-  const res = await fetch(`${getBaseUrl()}/api/servers/${id}/sync${markGone ? "?mark_gone=true" : ""}`, {
-    method: "POST",
-    headers: token ? { "X-Aurora-Token": token } : {},
-    signal,
-  })
+  const res = await askServer(`/servers/${id}/sync${markGone ? "?mark_gone=true" : ""}`, { method: "POST", signal })
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let rest = ""

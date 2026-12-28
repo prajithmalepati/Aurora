@@ -1,13 +1,12 @@
-import { getBaseUrl, getAuroraToken, ApiError } from "@/lib/api"
+import { ApiError, askServer } from "@/lib/api"
 import type { ScrobbleProviderStatus } from "@/types/scrobble"
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const token = getAuroraToken()
   let res: Response
   try {
-    res = await fetch(`${getBaseUrl()}/api${path}`, {
+    res = await askServer(path, {
       method,
-      headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+      headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {

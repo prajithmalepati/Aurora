@@ -1,15 +1,11 @@
 /* What the doors for other programs share: a stream the window holds open while the setting is on. */
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, askServer } from "@/lib/api"
+import { stored } from "@/lib/storage"
 import { useSettingsStore } from "@/stores/settingsStore"
 
 /** One stream, from its opening to its end. */
 export async function readDoor(path: string, signal: AbortSignal, hear: (message: unknown) => void): Promise<void> {
-  const token = getAuroraToken()
-  const res = await fetch(`${getBaseUrl()}/api${path}`, {
-    method: "POST",
-    headers: token ? { "X-Aurora-Token": token } : {},
-    signal,
-  })
+  const res = await askServer(path, { method: "POST", signal })
   if (!res.ok || !res.body) return
   const reader = res.body.getReader()
   signal.addEventListener("abort", () => void reader.cancel().catch(() => {}))
@@ -47,7 +43,7 @@ export function followSetting(setting: "assistant" | "tools", kept: string, open
   let close: (() => void) | undefined
   const follow = (on: boolean) => {
     if (on === !!close) return
-    if (on) close = open(() => localStorage.getItem(kept) === "true")
+    if (on) close = open(() => stored(kept) === "true")
     else {
       close?.()
       close = undefined

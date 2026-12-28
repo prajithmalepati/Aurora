@@ -1,4 +1,4 @@
-import { BASE_URL, getAuroraToken } from "@/lib/api"
+import { askServer } from "@/lib/api"
 import type { TranslatorId } from "@/lib/lyricsLanguage"
 import type { IndicLanguage } from "./indic"
 
@@ -18,8 +18,7 @@ const FILES: Partial<Record<TranslatorId, string[]>> = { "zh-Hant": ["model", "l
 export const INDIC_KINDS = ["engine", "encoder", "encoder-data", "cross", "decoder", "decoder-data", "words-in", "words-out"]
 
 async function bytes(path: string): Promise<ArrayBuffer> {
-  const token = getAuroraToken()
-  const answer = await fetch(`${BASE_URL()}/translator/${path}`, { headers: token ? { "X-Aurora-Token": token } : {} })
+  const answer = await askServer(`/translator/${path}`)
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`)
   return answer.arrayBuffer()
 }

@@ -45,6 +45,10 @@ function authHeaders(): Record<string, string> {
   return {}
 }
 
+/** One request to Aurora's server, with the key it asks for. `api` below reads the answer too. */
+export const askServer = (path: string, init: RequestInit = {}): Promise<Response> =>
+  fetch(`${getBaseApiUrl()}${path}`, { ...init, headers: { ...authHeaders(), ...(init.headers as Record<string, string>) } })
+
 export class ApiError extends Error {
   status: number
   /** what else the answer held: a stable `code`, or the `data` behind a refusal */
@@ -60,10 +64,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`${getBaseApiUrl()}${path}`, {
-      headers: { "Content-Type": "application/json", ...authHeaders(), ...options.headers },
-      ...options,
-    })
+    res = await askServer(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers as Record<string, string>) } })
   } catch {
     throw new ApiError("Cannot reach server — check that the backend is running", 0)
   }
@@ -79,7 +80,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`${getBaseApiUrl()}${path}`, { method: "PUT", body: formData, headers: authHeaders() })
+    res = await askServer(path, { method: "PUT", body: formData })
   } catch {
     throw new ApiError("Cannot reach server — check that the backend is running", 0)
   }
@@ -94,7 +95,7 @@ async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
 async function postUploadRequest<T>(path: string, formData: FormData): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`${getBaseApiUrl()}${path}`, { method: "POST", body: formData, headers: authHeaders() })
+    res = await askServer(path, { method: "POST", body: formData })
   } catch {
     throw new ApiError("Cannot reach server — check that the backend is running", 0)
   }

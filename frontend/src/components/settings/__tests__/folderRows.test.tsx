@@ -15,8 +15,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   api: { get: h.get, post: h.post, delete: async () => ({}) },
   ApiError: class extends Error {},
-  getAuroraToken: () => undefined,
-  getBaseUrl: () => "http://sidecar",
+  askServer: (path: string, init: RequestInit) => fetch(`http://sidecar/api${path}`, init),
 }))
 vi.mock("@/lib/toast", () => ({ toast: h.toast }))
 vi.mock("@/mix/stale", () => ({ libraryChanged: vi.fn() }))
