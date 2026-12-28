@@ -188,7 +188,7 @@ describe("toggleAtom", () => {
     expect(result).toBe('"late night"')
   })
 
-  it("falls back to appendTerm behavior in custom mode", () => {
+  it("appends the atom with AND in custom mode", () => {
     // If the query contains OR/parens/unknown, it's custom — toggleAtom should
     // still work but produce a new query that may or may not be canonical.
     // The custom-mode flag is handled at the UI layer, not here.

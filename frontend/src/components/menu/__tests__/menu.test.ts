@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Song } from "@/types"
-import { folderOf } from "../folderOf"
+import { folderOf } from "@/lib/folderOf"
 import { headingFor, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
 import { albumTarget, queueTarget, songsTarget } from "../targets"
 import { usePlayerStore } from "@/stores/playerStore"
 import { wording } from "../wording"
 import { LONG_PRESS_MS, menuProps } from "../menuProps"
-import { closeMenu, openMenu, useMenu } from "../store"
-import type { Music, Target } from "../types"
+import { closeMenu, openMenu, useMenu } from "@/stores/menuStore"
+import type { Music, Target } from "@/lib/menuTarget"
 
 // the stores read what was kept as they are loaded
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))

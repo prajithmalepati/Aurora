@@ -1,8 +1,7 @@
 import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { Song, ApiResponse, Tag } from "@/types"
-import { useTagStore } from "@/stores/tagStore"
+import type { Song, ApiResponse } from "@/types"
 import { useFilterStore } from "@/stores/filterStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
@@ -65,7 +64,6 @@ interface SongState {
   deleteSong: (id: number, options?: { quiet?: boolean }) => Promise<void>
   assignTags: (songId: number, tagNames: string[], options?: { skipRefetch?: boolean }) => Promise<void>
   removeTag: (songId: number, tagId: number) => Promise<void>
-  removeTagByName: (songId: number, tagName: string) => Promise<void>
   setView: (view: View) => void
   setSourceFilter: (filter: string | null) => void
 }
@@ -275,35 +273,6 @@ export const useSongStore = create<SongState>((set, get) => ({
     }
   },
 
-  removeTagByName: async (songId, tagName) => {
-    const state = get()
-    const song = state.songs.find((s) => s.id === songId)
-    if (!song) {
-      throw new Error("Song not found")
-    }
-    const tag = song.tags.find((t) => t === tagName)
-    if (!tag) {
-      throw new Error("Tag not found on song")
-    }
-    const tagStore = useTagStore.getState()
-    await tagStore.fetchTags()
-    const tagStoreTags: Tag[] = tagStore.tags
-    const matchingTag = tagStoreTags.find((t) => t.name === tagName)
-    if (!matchingTag) {
-      throw new Error("Tag not found")
-    }
-    try {
-      await api.delete(`/songs/${songId}/tags/${matchingTag.id}`)
-      await get().refetchSongs()
-      const filterState = useFilterStore.getState()
-      if (filterState.query.trim()) await filterState.executeFilter()
-      toast.success("Tag removed")
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to remove tag")
-      throw e
-    }
-  },
-
   setView: (view) => {
     const current = get().view
     // Same-view re-click: signal scroll-to-top instead of re-setting view
@@ -317,7 +286,7 @@ export const useSongStore = create<SongState>((set, get) => ({
     set({ view })
     const readAnew = (how: Partial<SongState>) => {
       set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
-      get().fetchSongs()
+      void get().fetchSongs()
     }
     // Recently Added is the whole list, newest first: the search box and the sources are on All Songs only
     if (view.kind === "recently-added") {
@@ -338,6 +307,6 @@ export const useSongStore = create<SongState>((set, get) => ({
 
   setSourceFilter: (filter) => {
     set({ sourceFilter: filter })
-    get().fetchSongs(get().lastSearch)
+    void get().fetchSongs(get().lastSearch)
   },
 }))

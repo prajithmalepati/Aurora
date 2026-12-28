@@ -1,6 +1,6 @@
 /* "Show in list": goes to the list the playing song plays from, and says which row that list is to show. */
 import { create } from "zustand"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import type { ListPlace } from "@/lib/playPlace"
 import { stage } from "@/night/appStage"
 import { listOfPlaying } from "@/stores/playingList"

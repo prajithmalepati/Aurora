@@ -1,4 +1,5 @@
 import type { Song } from "@/types"
+import { FIXED_COLUMN_IDS, minWidthOf, type ColumnId } from "@/lib/columns"
 import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
@@ -6,13 +7,10 @@ import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { MoreButton } from "@/components/menu/MoreButton"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { TagList } from "@/components/tags/TagList"
 import type { SortField } from "./SongTable"
 import { formatRelativeTime, formatFullDate } from "@/lib/relativeTime"
-
-// ── Column ID type ──
-export type ColumnId = "index" | "title" | "type" | "duration" | "artist" | "album" | "year" | "genre" | "plays" | "last_played" | "tags"
 
 // ── Cell context — everything a cell render function needs ──
 export interface CellCtx {
@@ -29,23 +27,20 @@ export interface CellCtx {
 export interface ColumnDef {
   id: ColumnId
   label: string
-  fixed?: boolean
+  fixed: boolean
   sortable?: SortField
   defaultWidth?: number
-  minWidth?: number
+  minWidth: number
   headerClassName?: string
   cellClassName?: string
   render: (song: Song, ctx: CellCtx) => React.ReactNode
 }
 
-// ── Column registry ──
-export const COLUMN_REGISTRY: ColumnDef[] = [
-  {
-    id: "index",
+/** A new column in lib/columns.ts does not compile until it has a look here. */
+const LOOKS: Record<ColumnId, Omit<ColumnDef, "id" | "fixed" | "minWidth">> = {
+  index: {
     label: "#",
-    fixed: true,
     defaultWidth: 48,
-    minWidth: 40,
     headerClassName: "w-12 text-center",
     cellClassName: "px-4 py-2 w-12 text-center",
     render: (song, ctx) => (
@@ -72,13 +67,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "title",
+  title: {
     label: "Title",
-    fixed: true,
     sortable: "title",
     defaultWidth: 300,
-    minWidth: 240,
     cellClassName: "px-4 py-2",
     render: (song, ctx) => (
       <>
@@ -106,12 +98,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "type",
+  type: {
     label: "Type",
     sortable: "file_format",
     defaultWidth: 64,
-    minWidth: 48,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
@@ -130,12 +120,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "duration",
+  duration: {
     label: "Duration",
     sortable: "duration",
     defaultWidth: 96,
-    minWidth: 96,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (_song) => (
@@ -146,12 +134,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "artist",
+  artist: {
     label: "Artist",
     sortable: "artist",
     defaultWidth: 160,
-    minWidth: 100,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
@@ -162,12 +148,10 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "album",
+  album: {
     label: "Album",
     sortable: "album",
     defaultWidth: 160,
-    minWidth: 100,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
@@ -178,22 +162,18 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-  {
-    id: "year",
+  year: {
     label: "Year",
     defaultWidth: 64,
-    minWidth: 56,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
       <span className="relative z-10 tabular-nums whitespace-nowrap">{song.year || "—"}</span>
     ),
   },
-  {
-    id: "genre",
+  genre: {
     label: "Genre",
     defaultWidth: 120,
-    minWidth: 80,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px]",
     render: (song) => (
@@ -202,22 +182,18 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </span>
     ),
   },
-  {
-    id: "plays",
+  plays: {
     label: "Plays",
     defaultWidth: 64,
-    minWidth: 52,
     headerClassName: "",
     cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
       <span className="relative z-10 tabular-nums whitespace-nowrap">{song.play_count ?? 0}</span>
     ),
   },
-  {
-    id: "last_played",
+  last_played: {
     label: "Last played",
     defaultWidth: 104,
-    minWidth: 88,
     headerClassName: "whitespace-nowrap",
     cellClassName: "relative px-4 py-2 text-[13px] text-[var(--text-2)] tabular-nums",
     render: (song) => (
@@ -229,11 +205,9 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </span>
     ),
   },
-  {
-    id: "tags",
+  tags: {
     label: "Tags",
     defaultWidth: 200,
-    minWidth: 100,
     headerClassName: "max-w-[200px]",
     cellClassName: "relative px-4 py-2 max-w-[200px]",
     render: (song) => (
@@ -244,33 +218,6 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
       </>
     ),
   },
-]
-
-// ── Helpers ──
-
-const COLUMN_MAP = new Map(COLUMN_REGISTRY.map((c) => [c.id, c]))
-
-/** Get column definition by ID. Throws if not found. */
-export function getColumn(id: ColumnId): ColumnDef {
-  const col = COLUMN_MAP.get(id)
-  if (!col) throw new Error(`Unknown column: ${id}`)
-  return col
 }
 
-/** All column IDs in registry order. */
-export const ALL_COLUMN_IDS: ColumnId[] = COLUMN_REGISTRY.map((c) => c.id)
-
-/** Fixed column IDs (cannot hide or reorder). */
-export const FIXED_COLUMN_IDS: ColumnId[] = COLUMN_REGISTRY.filter((c) => c.fixed).map((c) => c.id)
-
-/** Toggleable column IDs (can hide/reorder). */
-export const TOGGLEABLE_COLUMN_IDS: ColumnId[] = COLUMN_REGISTRY.filter((c) => !c.fixed).map((c) => c.id)
-
-/** Default column order (all columns, registry order). */
-export const DEFAULT_ORDER: ColumnId[] = [...ALL_COLUMN_IDS]
-
-/** Optional columns: hidden until the user turns them on. */
-export const OPTIONAL_COLUMN_IDS: ColumnId[] = ["year", "genre", "plays", "last_played"]
-
-/** Default hidden columns (the optional ones). */
-export const DEFAULT_HIDDEN: ColumnId[] = [...OPTIONAL_COLUMN_IDS]
+export const getColumn = (id: ColumnId): ColumnDef => ({ id, ...LOOKS[id], fixed: FIXED_COLUMN_IDS.includes(id), minWidth: minWidthOf(id) })

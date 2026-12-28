@@ -70,7 +70,7 @@ export interface TargetBox extends Box {
 
 /** A box of the page that is drawn as glass. */
 export interface GlassBox {
-  key: "top" | "back" | "panel" | "bar" | "side" | "sheet"
+  key: "top" | "back" | "bar"
   x: number
   y: number
   w: number
@@ -145,8 +145,6 @@ export interface SceneFrame {
   land: string
   /** where that land begins: below `y` from `x` on; `a` is how much of it there is */
   shore: { x: number; y: number; a: number }
-  /** 0..1, how far the filter panel is open */
-  pop: number
   /** 0..1, how far the cover has stepped aside for the lyrics */
   aside: number
 }
@@ -431,7 +429,6 @@ export class Scene {
   private show = spring(1, 0.6)
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
-  private pop = spring(0, 0.22)
   private aside = spring(0, 0.62)
   /** 1 on a page whose songs stand on the ground above their list */
   private land = spring(0, 0.56)
@@ -901,12 +898,6 @@ export class Scene {
     this.touch()
   }
 
-  setPanel(open: boolean): void {
-    if (open && (!this.pop.t || this.pop.v < 0.5)) this.pop.v = Math.min(this.pop.v, 0.4)
-    this.pop.t = open ? 1 : 0
-    this.touch()
-  }
-
   setPointer({ x, y, overWall, hover, tilt }: Pointer): void {
     this.cursor = [x, y]
     this.hoverIn = overWall
@@ -1257,10 +1248,10 @@ export class Scene {
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.pop, this.aside, this.land, this.veil]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.aside, this.land, this.veil]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.pop || p === this.aside || p === this.land || p === this.veil)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.aside || p === this.land || p === this.veil)) {
         p.v = p.t
         p.s = 0
         continue
@@ -1548,7 +1539,6 @@ export class Scene {
 
   private glass(np: number): GlassPane[] {
     const own = clamp(this.now.v)
-    const v = clamp(this.pop.v)
     const out: GlassPane[] = []
     for (const g of this.glassBoxes) {
       if (!g.w) continue
@@ -1557,11 +1547,7 @@ export class Scene {
           ? 1 - smooth(0, 0.3, np)
           : g.key === "back"
             ? smooth(0.45, 0.9, own)
-            : g.key === "panel"
-              ? v * (1 - smooth(0, 0.3, np))
-              : g.key === "side"
-                ? 1 - smooth(0, 0.3, own)
-                : 1
+            : 1
       if (a > 0.01) {
         out.push({ x: g.x, y: g.y, w: g.w, h: g.h, ...bend(g.r, { width: g.w, height: g.h }), frost: g.frost, a })
       }
@@ -1777,7 +1763,6 @@ export class Scene {
       shelf: own < 0.1 ? above.shelf : [],
       land: rgbOf(this.earth),
       shore,
-      pop: clamp(this.pop.v),
       aside: clamp(this.aside.v),
     })
     return moving

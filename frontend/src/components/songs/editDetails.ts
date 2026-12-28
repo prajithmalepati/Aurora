@@ -1,5 +1,5 @@
 /* Saving what "Edit details" changed, showing it everywhere at once, and taking it back. */
-import { refresh } from "@/components/menu/actions"
+import { refresh } from "@/stores/refresh"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
@@ -32,7 +32,7 @@ const words = (s: Song): Partial<Song> => ({
 })
 
 /** New words wherever the player holds these songs. Ids stay, so what plays goes on. */
-export function showInPlayer(songs: Song[]) {
+function showInPlayer(songs: Song[]) {
   const fresh = new Map(songs.map((s) => [s.id, s]))
   const renew = (song: Song): Song => {
     const now = fresh.get(song.id)

@@ -3,7 +3,7 @@
 import { usePlayerStore } from "@/stores/playerStore"
 import { SmoothClock } from "./clock"
 
-export const playerClock = new SmoothClock()
+const playerClock = new SmoothClock()
 
 type State = ReturnType<typeof usePlayerStore.getState>
 

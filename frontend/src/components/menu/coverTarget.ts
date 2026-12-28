@@ -5,7 +5,7 @@ import type { Wall } from "@/mix/model"
 import { playMix } from "@/mix/play"
 import { coverSongOf } from "@/mix/wall"
 import { albumTarget, byIds } from "./targets"
-import type { Target } from "./types"
+import type { Target } from "@/lib/menuTarget"
 
 export function coverTarget(index: LibraryIndex, wall: Wall, at: number): Target {
   const from = wall.starts[at]

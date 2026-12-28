@@ -4,7 +4,7 @@ import type { Song } from "@/types"
 import { api } from "@/lib/api"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
-import { store, stored } from "@/lib/storage"
+import { forget, store, stored } from "@/lib/storage"
 import { toast } from "@/lib/toast"
 import { useSettingsStore } from "@/stores/settingsStore"
 
@@ -37,8 +37,8 @@ function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
 
 /** `song` with its saved cut, unless that makes no sense: the saved data is untrusted. */
 function withCut(song: Song, cuts: QueuePersistShape["cuts"]): Song {
-  const cut: unknown = cuts?.[song.id]
-  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms) => Number.isFinite(ms) && ms >= 0)) return song
+  const cut = cuts?.[song.id] as unknown
+  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms): ms is number => Number.isFinite(ms) && ms >= 0)) return song
   const [start_time_ms, end_time_ms] = cut
   return end_time_ms && end_time_ms <= start_time_ms ? song : { ...song, start_time_ms, end_time_ms }
 }
@@ -61,17 +61,14 @@ const isKept = (s: PlayerState) =>
     .every((field) => s[field] === kept?.[field])
 
 function savePlace(s: PlayerState, seek: number): void {
-  try {
-    localStorage.setItem(PLACE_SAVE_KEY, JSON.stringify({ songId: s.currentSong?.id, seek }))
-  } catch {
-    // the whole save says when there is no room
-  }
+  // without room the whole save says so
+  store(PLACE_SAVE_KEY, JSON.stringify({ songId: s.currentSong?.id, seek }))
 }
 
 /** The place written since the whole save, if it is of the same song. */
 function savedPlace(songId: number): number | undefined {
   try {
-    const place = JSON.parse(localStorage.getItem(PLACE_SAVE_KEY) ?? "null")
+    const place = JSON.parse(stored(PLACE_SAVE_KEY) ?? "null") as { songId?: number; seek?: number } | null
     return place?.songId === songId ? place.seek : undefined
   } catch {
     return undefined
@@ -95,15 +92,14 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
     queueFrom: s.queueFrom ?? undefined,
     cuts: cutsOf(s.queue.concat(s.originalQueue)),
   }
-  try {
-    localStorage.setItem(QUEUE_SAVE_KEY, JSON.stringify(shape))
-    localStorage.removeItem(PLACE_SAVE_KEY)
+  if (store(QUEUE_SAVE_KEY, JSON.stringify(shape))) {
+    forget(PLACE_SAVE_KEY)
     kept = s
     toldFull = false
-  } catch {
+  } else {
     // an older queue must not come back in place of this one
     kept = null
-    try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* no storage at all */ }
+    forget(QUEUE_SAVE_KEY)
     if (!toldFull) toast.error("This queue could not be saved for next time.")
     toldFull = true
   }
@@ -222,7 +218,7 @@ const songStartsAfter = (
   nextSong: Song,
 ) => (s.queue.length > 1 && s.currentSong?.id === nextSong.id ? s.songStarts + 1 : s.songStarts)
 
-export type SleepTimer =
+type SleepTimer =
   | { mode: "minutes"; endsAt: number }
   | { mode: "end-of-track" }
   | null
@@ -330,7 +326,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   preMuteVolume: _initVol > 0 ? _initVol : 0.7,
   seek: 0,
   duration: 0,
-  repeatMode: "none" as "none" | "all" | "one",
+  repeatMode: "none",
   isShuffled: false,
   originalQueue: [],
   queuePlaylistId: null,
@@ -590,7 +586,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })
     // Clear persisted queue on stop
     kept = null
-    try { localStorage.removeItem(QUEUE_SAVE_KEY) } catch { /* */ }
+    forget(QUEUE_SAVE_KEY)
   },
 
   setIsBuffering: (v) => set({ isBuffering: v }),
@@ -795,7 +791,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (!raw) return
       let data: Partial<QueuePersistShape> | null
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as typeof data
       } catch {
         return
       }
@@ -829,7 +825,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as QueuePersistShape
       } catch {
         return
       }

@@ -22,7 +22,7 @@ vi.mock("@/components/layout/PageSwap", () => ({ Page: ({ children }: { children
 vi.mock("@/components/layout/useShownView", () => ({ useShownView: (view: unknown) => ({ shown: view, leaving: false }) }))
 vi.mock("@/components/menu/AppMenu", () => ({ AppMenu: nothing }))
 vi.mock("@/components/scanner/ScanDialog", () => ({ ScanDialog: nothing }))
-vi.mock("@/components/ui/KeyboardShortcutsOverlay", () => ({ KeyboardShortcutsOverlay: nothing }))
+vi.mock("@/components/layout/KeyboardShortcutsOverlay", () => ({ KeyboardShortcutsOverlay: nothing }))
 vi.mock("@/components/ui/ToastClickDismiss", () => ({ ToastClickDismiss: nothing }))
 vi.mock("@/components/layout/Sidebar", () => ({ Sidebar: nothing }))
 vi.mock("@/components/layout/PlayerBar", () => ({ PlayerBar: nothing }))

@@ -151,14 +151,14 @@ describe("api GET requests", () => {
     vi.restoreAllMocks()
   })
 
-  it("sends GET with correct URL and JSON content-type", async () => {
+  it("sends GET with correct URL, and no type for a body it has not", async () => {
     const spy = stubFetch(jsonResponse({ ok: true }))
     const result = await api.get<{ ok: boolean }>("/songs")
 
     expect(spy).toHaveBeenCalledOnce()
     const [url, opts] = spy.mock.calls[0]
     expect(url).toContain("/api/songs")
-    expect((opts?.headers as Record<string, string>)["Content-Type"]).toBe("application/json")
+    expect((opts?.headers as Record<string, string>)["Content-Type"]).toBeUndefined()
     expect(result).toEqual({ ok: true })
   })
 

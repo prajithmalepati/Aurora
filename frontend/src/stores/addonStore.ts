@@ -6,7 +6,7 @@ import { useSongStore } from "@/stores/songStore"
 
 // ── Online search result, keyed per addon ───────────────────────────────
 
-export interface AddonSearchState {
+interface AddonSearchState {
   tracks: AddonSearchTrack[]
   loading: boolean
   error: string | null
@@ -28,7 +28,6 @@ export interface AddonKey {
 interface AddonState {
   // Installed addons
   addons: Addon[]
-  addonsLoading: boolean
 
   // Online search: results keyed by addon_id
   searchResults: Record<string, AddonSearchState>
@@ -60,19 +59,16 @@ let run = 0
 
 export const useAddonStore = create<AddonState>((set, get) => ({
   addons: [],
-  addonsLoading: false,
   searchResults: {},
 
   // ── Fetch installed addons ──────────────────────────────────────────
 
   fetchAddons: async () => {
-    set({ addonsLoading: true })
     try {
       const res = await api.get<ApiResponse<Addon[]>>("/addons")
-      set({ addons: res.data, addonsLoading: false })
+      set({ addons: res.data })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to load addons"
-      set({ addonsLoading: false })
       toast.error(msg)
     }
   },

@@ -7,9 +7,9 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
 import type { Song } from "@/types"
 import { addToPlaylist, newPlaylist, setTag } from "./actions"
-import { closeMenu } from "./store"
+import { closeMenu } from "@/stores/menuStore"
 import { byIds } from "./targets"
-import type { Target } from "./types"
+import type { Target } from "@/lib/menuTarget"
 
 type MusicTarget = Exclude<Target, { kind: "setting" }>
 

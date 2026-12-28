@@ -1,6 +1,6 @@
 import { MoreHorizontal } from "lucide-react"
-import { openMenu } from "./store"
-import type { Target } from "./types"
+import { openMenu } from "@/stores/menuStore"
+import type { Target } from "@/lib/menuTarget"
 
 /** The three dots on a row or cover, which open its menu. Put `has-more` on what it belongs to. */
 export function MoreButton({ target, label, className = "", style, tabIndex }: {

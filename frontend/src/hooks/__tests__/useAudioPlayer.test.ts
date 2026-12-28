@@ -1,21 +1,4 @@
-/**
- * useAudioPlayer — WD-11 stale-end-handler guard regression tests.
- *
- * The tick-triggered repeat-one crossfade race (WD-11) is a timing issue between
- * two async paths inside a React hook that depends on Howler.js, AudioContext, and
- * DOM timers. Full reproduction requires browser integration (Playwright) with real
- * audio playback — node-level Vitest cannot render the hook or drive audio events.
- *
- * What we CAN test at the store level:
- * - the store's next() still advances in repeat-one mode
- *
- * The stale-engine guard itself (`engineRef.current !== engine`) is a simple
- * identity check inside the end handler — verified by code review and the
- * debug logging enabled via localStorage.setItem("aurora-debug-audio", "1").
- *
- * For browser-level regression, use the Playwright repro scripts in /tmp/
- * (aurora-fadelock-*.mjs) which exercise the full crossfade pipeline.
- */
+/* What the player's store does at a song's end. The crossfades themselves are checked in a real browser: e2e/playback.mjs. */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
 // Mock localStorage for node environment

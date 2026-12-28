@@ -28,7 +28,6 @@ function world() {
     setPlaying: () => {},
     setPosition: () => {},
     setScroll: () => {},
-    setPanel: () => {},
     setPointer: () => {},
     setPress: () => {},
     setShelf: (songs) => void calls.ground.push(songs ? "songs" : "no songs"),
@@ -146,7 +145,7 @@ describe("Stage", () => {
     w.stage.lift(true)
     expect(useStage.getState().lifted).toBe(true)
     const seen: SceneFrame[] = []
-    const frame = { lifted: 1, flying: true, idle: false, key: "red", queue: [], shelf: [], pop: 0, sky: [], aside: 0, land: "", shore: { x: 0, y: 0, a: 0 } }
+    const frame = { lifted: 1, flying: true, idle: false, key: "red", queue: [], shelf: [], sky: [], aside: 0, land: "", shore: { x: 0, y: 0, a: 0 } }
     const off = w.stage.onFrame((f) => seen.push(f))
     w.stage.emit(frame)
     off()

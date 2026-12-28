@@ -40,7 +40,6 @@ interface PlaylistState {
   /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
   updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
-  clearActivePlaylist: () => void
 }
 
 /** The songs `ids` of a playlist back into it: at their places of `was`, with their trim. */
@@ -276,6 +275,4 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       },
     })
   },
-
-  clearActivePlaylist: () => set({ activePlaylist: null }),
 }))
