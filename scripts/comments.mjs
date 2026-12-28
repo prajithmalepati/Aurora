@@ -7,7 +7,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 
 const RULES = [
-  [/§\s?\d|\b(?:WD|AUR)-\d+\b|\bF\d+: |\b(?:Phase|Task) \d+(?:\.\d+)?\+?\b|\btask \d+\.\d+\b/, "a label of a plan that is not in this repository: say what the code guards against"],
+  [/(?<!\bRFC \d+ .*)§\s?\d|\b(?:WD|AUR)-\d+\b|\bF\d+: |\b(?:Phase|Task) \d+(?:\.\d+)?\+?\b|\btask \d+\.\d+\b/, "a label of a plan that is not in this repository: say what the code guards against"],
   [/\b(?:PR|pull request|issue) #?\d+\b|(?<![\w&/])#\d{1,4}\b(?!\w)/i, "a pull request or issue: say what it was about, the number is in `git blame`"],
   [/\b(?:Python|FastAPI|Starlette|SQLAlchemy|Pydantic|hashlib)\b/, "the backend that is gone: say what the code does today"],
 ]

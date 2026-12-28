@@ -68,6 +68,9 @@ A rule here is a check that fails, not a sentence to remember. Its message says 
 | Data from outside is `unknown` until it is looked at, a promise is waited for or marked `void`, a `switch` answers every case | typescript-eslint with types |
 | A column of the song list has a name, a width and a look | `COLUMNS` in `lib/columns.ts`: a column without a look does not compile |
 | A CSS variable that is used is set | `src/test/cssVariables.test.ts` |
+| A request to the internet goes through the listener's proxy, one to this computer never does | `aurora_core::proxy`, and `own_server()` in the desktop app; clippy refuses every other client (`clippy.toml`) |
+| A database is opened by `aurora_core::db`, which gives it Aurora's functions and settings | `clippy.toml` |
+| No `unwrap` in running code, a reason for every `unsafe` and every silenced lint, nothing public that need not be | `[workspace.lints]` in `rust/Cargo.toml`, the same list in `frontend/src-tauri/Cargo.toml` |
 | No file, export or package that nothing uses | `npm run unused` |
 | Comments say what is true of the code, without labels of plans, numbers of pull requests or its history | `scripts/comments.mjs` |
 

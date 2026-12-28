@@ -20,7 +20,7 @@ test("a block is read to its end, and code after it is not", () => {
 })
 
 test("code, colours, addresses and encodings are left alone", () => {
-  for (const line of ['const url = "http://a.b/#12"', "// white is #fff, black #000000", "/// UTF-8, or else Windows-1252", 'const python = "Python"', "// SHA-1 of the file"]) {
+  for (const line of ['const url = "http://a.b/#12"', "// white is #fff, black #000000", "/// UTF-8, or else Windows-1252", 'const python = "Python"', "// SHA-1 of the file", "//! Reading a `207 Multi-Status` answer (RFC 4918 §9.1, §13)."]) {
     assert.deepEqual(problems("a.ts", line), [], line)
   }
 })

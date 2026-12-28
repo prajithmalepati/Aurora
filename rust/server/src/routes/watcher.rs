@@ -256,7 +256,7 @@ pub async fn trigger_scan(
     State(state): State<Arc<AppState>>,
     Path(folder_id): Path<i64>,
 ) -> Response {
-    // Phase 1: Get folder path while holding the lock, then release
+    // the folder's path, with the lock held only that long
     let folder_path: String = {
         let conn = state.conn.lock().await;
         match aurora_core::db::queries::get_watched_folder_path(&conn, folder_id) {
@@ -273,7 +273,7 @@ pub async fn trigger_scan(
     };
     // Lock released — other routes can proceed
 
-    // Phase 2: Open dedicated scan connection and run scan on blocking thread
+    // the scan has a connection of its own, on a thread that may wait
     let db_path = match state.db_path.clone() {
         Some(p) => p,
         None => {

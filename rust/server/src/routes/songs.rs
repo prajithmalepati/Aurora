@@ -477,7 +477,7 @@ async fn song_audio_file(
 ///
 /// - No Range header → 200 full body with Content-Type, Content-Length, Accept-Ranges
 /// - Range: bytes=start-end → 206 Partial Content with Content-Range
-/// - Multi-range → 416 (documented exception — Starlette multipart is non-RFC)
+/// - Multi-range → 416 (no player asks for several)
 /// - Unsatisfiable range → 416 Range Not Satisfiable
 /// - Missing file/song → 404
 pub async fn stream_song(
