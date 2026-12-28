@@ -260,9 +260,11 @@ interface PlayerState {
   queueFrom: PlayPlace | null
   isBuffering: boolean
   isCrossfading: boolean
+  /** the next song is current, but silent until the old one is halfway out */
+  joinsLater: boolean
   crossfadeFromTitle: string | null
   setIsBuffering: (v: boolean) => void
-  setCrossfading: (crossfading: boolean, fromTitle?: string) => void
+  setCrossfading: (crossfading: boolean, fromTitle?: string, joinsLater?: boolean) => void
 
   /** `at` says which copy of `song` was pressed, as a place in `queue`. */
   playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number, from?: PlayPlace) => void
@@ -338,6 +340,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queueFrom: null,
   isBuffering: false,
   isCrossfading: false,
+  joinsLater: false,
   crossfadeFromTitle: null,
 
   playSong: (song, queue, playlistId = null, at, from) => {
@@ -595,8 +598,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setIsBuffering: (v) => set({ isBuffering: v }),
 
-  setCrossfading: (crossfading, fromTitle) => set({
+  setCrossfading: (crossfading, fromTitle, joinsLater = false) => set({
     isCrossfading: crossfading,
+    joinsLater: crossfading && joinsLater,
     crossfadeFromTitle: crossfading ? (fromTitle ?? null) : null,
   }),
 
