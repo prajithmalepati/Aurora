@@ -241,11 +241,13 @@ async fn golden_songs() {
     assert_eq!(s, 201);
     assert_body("songs_create_happy", &strip_ts(b), &load_golden("songs_create_happy"));
 
-    // Backfill file_format (mirrors Python init_db backfill that runs on each TestClient creation)
-    {
-        let conn = state.conn.lock().await;
-        aurora_core::db::queries::backfill_file_format(&conn).unwrap();
-    }
+    // the golden answers name the format of every song
+    state
+        .conn
+        .lock()
+        .await
+        .execute("UPDATE songs SET file_format = 'mp3' WHERE id = 4", [])
+        .unwrap();
 
     // create_409_duplicate
     let (s, b) = send(&app, post_json("/api/songs", &serde_json::json!({

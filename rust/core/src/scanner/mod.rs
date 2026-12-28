@@ -428,12 +428,7 @@ pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
 
     let tag_fields = tag_fields_from_tag(tag);
 
-    let (primary_artist, all_artists, featured_artists) = parse_artists(&raw_artist);
-    let artist = if primary_artist.is_empty() {
-        "Unknown Artist".to_string()
-    } else {
-        primary_artist
-    };
+    let (artist, all_artists, featured_artists) = parse_artists(&raw_artist);
 
     // File format
     let file_format = determine_format(path);

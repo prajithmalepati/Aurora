@@ -71,27 +71,6 @@ pub fn forbidden(detail: &str) -> (StatusCode, Json<Value>) {
 }
 
 /// 502 JSON response.
-#[allow(dead_code)]
 pub fn bad_gateway(detail: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"detail": detail})))
-}
-
-/// Generic error response — maps anyhow errors to 500.
-#[allow(dead_code)]
-pub struct AppError(pub anyhow::Error);
-
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let body = serde_json::json!({"detail": self.0.to_string()});
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
-    }
-}
-
-impl<E> From<E> for AppError
-where
-    E: Into<anyhow::Error>,
-{
-    fn from(err: E) -> Self {
-        Self(err.into())
-    }
 }

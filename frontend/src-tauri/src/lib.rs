@@ -724,7 +724,6 @@ pub fn run() {
             audio::audio_set_volume,
             audio::audio_fade,
             audio::audio_set_equalizer,
-            audio::audio_state,
             audio::audio_watch_device,
             media::media_show,
             sidecar_endpoint,

@@ -10,7 +10,6 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use image::ImageFormat;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::csv_list;
@@ -269,7 +268,7 @@ pub async fn delete_playlist(
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
         Ok(true) => {
             if let Some(file) = cover.as_deref().and_then(|url| url.rsplit('/').next()).filter(|f| !f.is_empty()) {
-                let _ = std::fs::remove_file(playlist_images_dir().join(file));
+                let _ = std::fs::remove_file(aurora_core::paths::playlist_images_dir().join(file));
             }
             envelope::ok(Value::Null, "Playlist deleted successfully").into_response()
         }
@@ -510,11 +509,6 @@ pub async fn update_song_timing(
 
 // ── Image ─────────────────────────────────────────────────────────────
 
-/// Helper to get the playlist images directory.
-fn playlist_images_dir() -> PathBuf {
-    aurora_core::paths::playlist_images_dir()
-}
-
 /// PUT /api/playlists/{id}/image — upload a cover image.
 ///
 /// Parity with Python (playlists.py:58-129):
@@ -621,7 +615,7 @@ fn store_cover(
     image_url: &str,
     (color, color_2): (Option<String>, Option<String>),
 ) -> anyhow::Result<bool> {
-    let dir = playlist_images_dir();
+    let dir = aurora_core::paths::playlist_images_dir();
     std::fs::create_dir_all(&dir)?;
     let part = dir.join(format!("{playlist_id}.part"));
     std::fs::write(&part, picture)?;
@@ -652,11 +646,6 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
 
     let mut buf = std::io::Cursor::new(Vec::new());
     match ext {
-        "jpg" => {
-            let rgb = img.to_rgb8();
-            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
-            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
-        }
         "png" => {
             let encoder = PngEncoder::new(&mut buf);
             let rgba = img.to_rgba8();
@@ -664,7 +653,11 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
         }
         "gif" => img.write_to(&mut buf, ImageFormat::Gif),
         "webp" => img.write_to(&mut buf, ImageFormat::WebP),
-        _ => img.write_to(&mut buf, ImageFormat::Jpeg),
+        _ => {
+            let rgb = img.to_rgb8();
+            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
+            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
+        }
     }
     .ok()?;
     Some(buf.into_inner()).filter(|bytes| !bytes.is_empty())
@@ -681,12 +674,10 @@ pub async fn delete_playlist_image(
             // Remove file if exists
             if let Some(ref url) = image_url_opt {
                 let filename = url.rsplit('/').next().unwrap_or("");
-                let filepath = playlist_images_dir().join(filename);
+                let filepath = aurora_core::paths::playlist_images_dir().join(filename);
                 std::fs::remove_file(filepath).ok();
             }
             // Clear in DB
-            drop(conn);
-            let conn = state.conn.lock().await;
             aurora_core::db::queries::update_playlist_image(&conn, playlist_id, None, None, None).ok();
             envelope::ok(Value::Null, "Image removed").into_response()
         }
@@ -703,7 +694,7 @@ pub async fn serve_playlist_image(
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or(&filename);
-    let filepath = playlist_images_dir().join(safe_name);
+    let filepath = aurora_core::paths::playlist_images_dir().join(safe_name);
     if !filepath.exists() {
         return envelope::not_found("Image not found").into_response();
     }

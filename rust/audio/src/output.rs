@@ -100,15 +100,8 @@ fn both_sides(one: &Mixer, rate: SampleRate) -> Mixer {
     stereo
 }
 
-impl dyn Output {
-    /// `AURORA_AUDIO_OUTPUT=null` selects [`NullOutput`] (real time); otherwise
-    /// the default device when the `device` feature is on, else the null output.
-    pub fn from_env() -> Box<dyn Output> {
-        from_env()
-    }
-}
-
-/// See [`Output::from_env`].
+/// `AURORA_AUDIO_OUTPUT=null` selects [`NullOutput`] (real time); otherwise
+/// the default device when the `device` feature is on, else the null output.
 pub fn from_env() -> Box<dyn Output> {
     let null = std::env::var("AURORA_AUDIO_OUTPUT").is_ok_and(|v| v.eq_ignore_ascii_case("null"));
     #[cfg(feature = "device")]

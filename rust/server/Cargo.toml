@@ -4,7 +4,6 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
-default-run = "aurora_server"
 
 [dependencies]
 aurora_core = { path = "../core" }
@@ -15,7 +14,6 @@ serde_json = "1"
 tower-http = { version = "0.7", features = ["cors"] }
 anyhow = "1"
 thiserror = "2"
-dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 async-stream = "0.3"
 rusqlite = { version = "0.44", features = ["bundled"] }

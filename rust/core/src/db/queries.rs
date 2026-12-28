@@ -199,22 +199,13 @@ fn list_filter(search: Option<&str>, source: Option<&str>) -> (String, SqlParams
     if let Some(src) = source {
         if src == "offline" {
             conditions.push("(s.source IN ('local_scan', 'manual'))".to_string());
-        } else if let Some(addon_id) = src.strip_prefix("addon:") {
-            conditions.push("s.source = ?".to_string());
-            params.push(Box::new(format!("addon:{}", addon_id)));
-        } else if src.starts_with("server:") {
+        } else if src.starts_with("addon:") || src.starts_with("server:") {
             conditions.push("s.source = ?".to_string());
             params.push(Box::new(src.to_string()));
         }
     }
 
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
-
-    (where_clause, params)
+    (format!(" WHERE {}", conditions.join(" AND ")), params)
 }
 
 /// The ids of the whole list `list_songs` pages through, in the same order.
@@ -350,48 +341,6 @@ pub fn get_song_file_path(conn: &Connection, song_id: i64) -> Result<Option<Opti
         None => Ok(None),
     }
 }
-
-/// Increment `play_count` and set `last_played_at = now()` for a song.
-/// Uses aurora_ext table (dual-track versioning).
-/// Returns `Ok(Some((song_json, play_count, last_played_at)))` if song exists, `Ok(None)` if not found.
-pub fn increment_play_count(
-    conn: &Connection,
-    song_id: i64,
-) -> Result<Option<(serde_json::Value, i64, Option<String>)>> {
-        // Verify song exists
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM songs WHERE id = ?1",
-                [song_id],
-                |r| r.get::<_, i64>(0),
-            )?
-            > 0;
-        if !exists {
-            return Ok(None);
-        }
-
-        let now = chrono_now();
-
-        // Upsert into aurora_ext
-        conn.execute(
-            "INSERT INTO aurora_ext (song_id, play_count, last_played_at) \
-             VALUES (?1, 1, ?2) \
-             ON CONFLICT(song_id) DO UPDATE SET \
-               play_count = play_count + 1, \
-               last_played_at = ?2",
-            rusqlite::params![song_id, now],
-        )?;
-
-        // Read back play fields
-        let (pc, lpa): (i64, Option<String>) = conn.query_row(
-            "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = ?1",
-            [song_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-
-        let song = get_song(conn, song_id)?;
-        Ok(song.map(|s| (s, pc, lpa)))
-    }
 
 /// Create a song. Returns `(id, song_json)`.
 pub fn create_song(
@@ -765,30 +714,6 @@ pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<V
     });
 
     Ok(results)
-}
-
-/// Backfill file_format from file_path extension.
-/// Mirrors Python init_db() backfill logic.
-pub fn backfill_file_format(conn: &Connection) -> Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT id, file_path FROM songs WHERE file_format IS NULL AND file_path IS NOT NULL",
-    )?;
-    let rows: Vec<(i64, String)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (id, path) in &rows {
-        if let Some(ext) = std::path::Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-        {
-            let ext_lower = ext.to_lowercase();
-            conn.execute(
-                "UPDATE songs SET file_format = ?1 WHERE id = ?2",
-                rusqlite::params![ext_lower, id],
-            )?;
-        }
-    }
-    Ok(())
 }
 
 // ── Playlist queries ────────────────────────────────────────────────────
@@ -1636,19 +1561,6 @@ pub fn import_playlist(
 
     tx.commit()?;
     Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure })
-}
-
-/// Get the playlist id + image_url for a given playlist.
-pub fn get_playlist_image_url(
-    conn: &Connection,
-    playlist_id: i64,
-) -> Result<Option<(Option<String>,)>> {
-    let mut stmt = conn.prepare("SELECT image_url FROM playlists WHERE id = ?1")?;
-    let mut rows = stmt.query_map([playlist_id], |row| Ok((row.get::<_, Option<String>>(0)?,)))?;
-    match rows.next() {
-        Some(r) => Ok(Some(r?)),
-        None => Ok(None),
-    }
 }
 
 /// Update only dominant_color + dominant_color_2 for a playlist (backfill helper).
@@ -3091,45 +3003,6 @@ mod tests {
         // Page 2: remaining 2 addon songs
         let (songs2, _) = list_songs(&conn, None, Some("addon:spotify"), "title", "asc", 3, 3).unwrap();
         assert_eq!(songs2.len(), 2);
-    }
-
-    // ── F2: frozen updated_at semantics ───────────────────────────────
-
-    #[test]
-    fn test_increment_play_count_preserves_updated_at() {
-        let conn = test_db();
-        conn.execute(
-            "INSERT INTO songs (id, title, artist, file_path, created_at, updated_at) \
-             VALUES (1, 'Frozen', 'Artist', '/music/frozen.mp3', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-
-        // Record the original updated_at
-        let before: String = conn
-            .query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-
-        // Play the song
-        let result = increment_play_count(&conn, 1).unwrap();
-        assert!(result.is_some(), "song must exist");
-
-        // Verify updated_at is UNCHANGED — plays are not metadata edits
-        let after: String = conn
-            .query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(before, after, "updated_at must not change on play");
-
-        // Verify play stats DID change
-        let (pc, lpa): (i64, Option<String>) = conn
-            .query_row(
-                "SELECT play_count, last_played_at FROM aurora_ext WHERE song_id = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(pc, 1, "play_count must be 1");
-        assert!(lpa.is_some(), "last_played_at must be set");
     }
 
     /// A server's song has no file. A row that names one all the same is still

@@ -181,15 +181,8 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
 /// Parity: structural — exactly 1000 bins, all in [0,1], None on bad input.
 /// Per-bin values will differ from Python (symphonia ≠ miniaudio resampler).
 pub fn extract_peaks(file_path: &str, num_bins: usize) -> Option<Vec<f32>> {
-    let path = Path::new(file_path);
-
-    // Pre-validate: can we read the file at all?
-    if !path.exists() {
-        return None;
-    }
-
     let mut envelope = Envelope::new(num_bins);
-    decode_into(path, &mut envelope)?;
+    decode_into(Path::new(file_path), &mut envelope)?;
     envelope.bins(num_bins)
 }
 

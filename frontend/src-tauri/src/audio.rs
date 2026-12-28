@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aurora_audio::{AudioError, BANDS, DeviceWatch, Engine, Event, Gains, MAX_GAIN, Reason};
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::SidecarState;
@@ -252,15 +251,6 @@ fn load_error(app: &AppHandle, voice: &str, reason: Reason, message: String) {
     );
 }
 
-#[derive(Serialize)]
-pub struct VoiceStateDto {
-    position: f64,
-    duration: f64,
-    volume: f32,
-    playing: bool,
-    loaded: bool,
-}
-
 #[tauri::command]
 pub async fn audio_load(
     app: AppHandle,
@@ -409,22 +399,6 @@ pub async fn audio_watch_device(app: AppHandle, audio: State<'_, AudioState>, on
         })
         .map(|_| ())
         .map_err(|e| format!("device watch: {e}"))
-}
-
-#[tauri::command]
-pub async fn audio_state(
-    audio: State<'_, AudioState>,
-    voice: String,
-) -> Result<VoiceStateDto, String> {
-    let engine = audio.current().ok_or_else(|| AudioError::Closed.to_string())?;
-    let s = engine.state(&voice);
-    Ok(VoiceStateDto {
-        position: s.position,
-        duration: s.duration,
-        volume: s.volume,
-        playing: s.playing,
-        loaded: s.loaded,
-    })
 }
 
 #[cfg(test)]

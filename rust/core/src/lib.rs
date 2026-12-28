@@ -10,7 +10,6 @@ pub mod home_address;
 pub mod jellyfin;
 pub mod lyrics;
 pub mod m3u;
-pub mod models;
 pub mod music;
 pub mod paths;
 pub mod proxy;

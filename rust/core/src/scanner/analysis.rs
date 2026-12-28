@@ -15,100 +15,81 @@ use image::{ColorType, DynamicImage, ImageEncoder};
 // Simple 2-color median-cut quantizer
 // ---------------------------------------------------------------------------
 
-/// A bucket of RGB pixels for median-cut subdivision.
-#[derive(Clone)]
-struct Bucket {
-    pixels: Vec<(u8, u8, u8)>,
+type Pixel = (u8, u8, u8);
+
+/// The channel (0=R, 1=G, 2=B) with the widest range.
+fn widest_channel(pixels: &[Pixel]) -> u8 {
+    let (mut r_min, mut r_max) = (255u8, 0u8);
+    let (mut g_min, mut g_max) = (255u8, 0u8);
+    let (mut b_min, mut b_max) = (255u8, 0u8);
+    for &(r, g, b) in pixels {
+        r_min = r_min.min(r);
+        r_max = r_max.max(r);
+        g_min = g_min.min(g);
+        g_max = g_max.max(g);
+        b_min = b_min.min(b);
+        b_max = b_max.max(b);
+    }
+    let r_range = r_max.wrapping_sub(r_min) as u16;
+    let g_range = g_max.wrapping_sub(g_min) as u16;
+    let b_range = b_max.wrapping_sub(b_min) as u16;
+    if r_range >= g_range && r_range >= b_range {
+        0
+    } else if g_range >= b_range {
+        1
+    } else {
+        2
+    }
 }
 
-impl Bucket {
-    fn new(pixels: Vec<(u8, u8, u8)>) -> Self {
-        Self { pixels }
+fn average(pixels: &[Pixel]) -> Pixel {
+    if pixels.is_empty() {
+        return (0, 0, 0);
     }
-
-    /// Find the channel (0=R, 1=G, 2=B) with the widest range.
-    fn widest_channel(&self) -> u8 {
-        let (mut r_min, mut r_max) = (255u8, 0u8);
-        let (mut g_min, mut g_max) = (255u8, 0u8);
-        let (mut b_min, mut b_max) = (255u8, 0u8);
-        for &(r, g, b) in &self.pixels {
-            r_min = r_min.min(r);
-            r_max = r_max.max(r);
-            g_min = g_min.min(g);
-            g_max = g_max.max(g);
-            b_min = b_min.min(b);
-            b_max = b_max.max(b);
-        }
-        let r_range = r_max.wrapping_sub(r_min) as u16;
-        let g_range = g_max.wrapping_sub(g_min) as u16;
-        let b_range = b_max.wrapping_sub(b_min) as u16;
-        if r_range >= g_range && r_range >= b_range {
-            0
-        } else if g_range >= b_range {
-            1
-        } else {
-            2
-        }
+    let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
+    for &(r, g, b) in pixels {
+        sr += r as u64;
+        sg += g as u64;
+        sb += b as u64;
     }
-
-    /// Average color of all pixels in this bucket.
-    fn average(&self) -> (u8, u8, u8) {
-        if self.pixels.is_empty() {
-            return (0, 0, 0);
-        }
-        let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
-        for &(r, g, b) in &self.pixels {
-            sr += r as u64;
-            sg += g as u64;
-            sb += b as u64;
-        }
-        let n = self.pixels.len() as u64;
-        ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8)
-    }
-
-    /// Split this bucket at the median of the given channel.
-    fn split_at_median(self, channel: u8) -> (Bucket, Bucket) {
-        let mut pixels = self.pixels;
-        pixels.sort_by_key(|p| match channel {
-            0 => p.0,
-            1 => p.1,
-            _ => p.2,
-        });
-        let mid = pixels.len() / 2;
-        let (left, right) = pixels.split_at(mid);
-        (Bucket::new(left.to_vec()), Bucket::new(right.to_vec()))
-    }
+    let n = pixels.len() as u64;
+    ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8)
 }
 
 /// Median-cut quantize: returns `count` dominant colors as (R, G, B).
-fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
+fn median_cut(pixels: Vec<Pixel>, count: usize) -> Vec<Pixel> {
     if pixels.is_empty() || count == 0 {
         return vec![];
     }
 
-    let mut buckets = vec![Bucket::new(pixels.to_vec())];
+    let mut buckets = vec![pixels];
 
     while buckets.len() < count {
         // Pick the bucket with the most pixels (widest range also valid)
         let idx = buckets
             .iter()
             .enumerate()
-            .max_by_key(|(_, b)| b.pixels.len())
+            .max_by_key(|(_, b)| b.len())
             .map(|(i, _)| i)
             .unwrap();
 
-        if buckets[idx].pixels.len() < 2 {
+        if buckets[idx].len() < 2 {
             break; // Can't split further
         }
 
-        let bucket = buckets.remove(idx);
-        let ch = bucket.widest_channel();
-        let (left, right) = bucket.split_at_median(ch);
+        let mut left = buckets.remove(idx);
+        let channel = widest_channel(&left);
+        left.sort_by_key(|p| match channel {
+            0 => p.0,
+            1 => p.1,
+            _ => p.2,
+        });
+        let right = left.split_off(left.len() / 2);
         buckets.push(left);
         buckets.push(right);
     }
 
-    buckets.iter().map(|b| b.average()).collect()
+    buckets.iter().map(|b| average(b)).collect()
 }
 
 /// What a cover lends the player: its two colors and its brightest spot.
@@ -155,9 +136,9 @@ fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
     let small = img.resize_exact(64, 64, FilterType::Lanczos3);
     let rgb = small.to_rgb8();
 
-    let pixels: Vec<(u8, u8, u8)> = rgb.pixels().map(|p| (p[0], p[1], p[2])).collect();
+    let pixels: Vec<Pixel> = rgb.pixels().map(|p| (p[0], p[1], p[2])).collect();
 
-    let colors = median_cut(&pixels, 2);
+    let colors = median_cut(pixels, 2);
     if colors.is_empty() {
         return (None, None);
     }
