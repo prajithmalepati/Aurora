@@ -127,7 +127,7 @@ fn albums(rng: &mut Rng, opts: &Options, artists: &[String]) -> Result<Vec<Album
         .collect()
 }
 
-fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String], peaks: &[f32]) -> ScannedMetadata {
+fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String]) -> ScannedMetadata {
     let artist = artists[album.artist].clone();
     // short titles repeat, so that ties are broken by id
     let title_words = 1 + rng.below(3);
@@ -158,7 +158,6 @@ fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String], peaks: 
         replaygain_album_gain: None,
         replaygain_album_peak: None,
         album_art_bytes: None,
-        waveform_peaks: Some(peaks.to_vec()),
         dominant_color: Some(album.color.clone()),
         dominant_color_2: Some(album.color.clone()),
         bleed_thumb: Some(vec![(at % 251) as u8; 2048]),
@@ -191,12 +190,13 @@ fn added_at(rng: &mut Rng) -> String {
 fn insert_songs(conn: &Connection, rng: &mut Rng, opts: &Options) -> Result<Vec<i64>> {
     let artists: Vec<String> = (0..(opts.songs / 40).max(1)).map(|i| format!("{} {i}", words(rng, 2))).collect();
     let albums = albums(rng, opts, &artists)?;
-    // peaks of seven digits, as a scanned row has them
-    let peaks: Vec<f32> = (0..opts.peaks).map(|_| rng.below(1_000_000) as f32 / 1_000_000.0).collect();
+    // peaks of three digits, as `scanner::waveforms` stores them
+    let peaks: Vec<f32> = (0..opts.peaks).map(|_| rng.below(1000) as f32 / 1000.0).collect();
+    let peaks = serde_json::to_string(&peaks)?;
     let mut ids = Vec::with_capacity(opts.songs);
     for at in 0..opts.songs {
         let album = &albums[rng.below(albums.len())];
-        let song = metadata(rng, at, album, &artists, &peaks);
+        let song = metadata(rng, at, album, &artists);
         let added = added_at(rng);
         conn.prepare_cached(
             "INSERT INTO songs (title, artist, source, created_at, updated_at) VALUES ('', '', 'local_scan', ?1, ?1)",
@@ -204,6 +204,7 @@ fn insert_songs(conn: &Connection, rng: &mut Rng, opts: &Options) -> Result<Vec<
         .execute([&added])?;
         let id = conn.last_insert_rowid();
         update_song_in_place(conn, id, &song, album.cover.as_deref(), &added)?;
+        conn.prepare_cached("UPDATE songs SET waveform_peaks = ?1 WHERE id = ?2")?.execute(params![peaks, id])?;
         ids.push(id);
     }
     Ok(ids)

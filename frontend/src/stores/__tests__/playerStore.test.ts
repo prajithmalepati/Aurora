@@ -92,30 +92,6 @@ describe("playerStore", () => {
     localStorageMock.removeItem.mockClear()
   })
 
-  // ── initial state ────────────────────────────────────────────────────────
-
-  describe("initial state", () => {
-    it("has no current song", () => {
-      expect(usePlayerStore.getState().currentSong).toBeNull()
-    })
-
-    it("has empty queue", () => {
-      expect(usePlayerStore.getState().queue).toEqual([])
-    })
-
-    it("is not playing", () => {
-      expect(usePlayerStore.getState().isPlaying).toBe(false)
-    })
-
-    it("defaults volume to 0.7", () => {
-      expect(usePlayerStore.getState().volume).toBe(0.7)
-    })
-
-    it("defaults repeatMode to none", () => {
-      expect(usePlayerStore.getState().repeatMode).toBe("none")
-    })
-  })
-
   // ── playSong ─────────────────────────────────────────────────────────────
 
   describe("playSong", () => {
@@ -413,25 +389,6 @@ describe("playerStore", () => {
       usePlayerStore.setState({ volume: 0, preMuteVolume: 0.9 })
       usePlayerStore.getState().toggleMute()
       expect(localStorageMock.setItem).toHaveBeenCalledWith("aurora-volume", "0.9")
-    })
-  })
-
-  // ── seek / duration ──────────────────────────────────────────────────────
-
-  describe("setSeek / setDuration / updateSeek", () => {
-    it("setSeek updates seek", () => {
-      usePlayerStore.getState().setSeek(42)
-      expect(usePlayerStore.getState().seek).toBe(42)
-    })
-
-    it("setDuration updates duration", () => {
-      usePlayerStore.getState().setDuration(300)
-      expect(usePlayerStore.getState().duration).toBe(300)
-    })
-
-    it("updateSeek updates seek", () => {
-      usePlayerStore.getState().updateSeek(99)
-      expect(usePlayerStore.getState().seek).toBe(99)
     })
   })
 
@@ -788,14 +745,9 @@ describe("playerStore", () => {
     })
   })
 
-  // ── buffering / crossfading ──────────────────────────────────────────────
+  // ── crossfading ──────────────────────────────────────────────────────────
 
-  describe("setIsBuffering / setCrossfading", () => {
-    it("setIsBuffering updates isBuffering", () => {
-      usePlayerStore.getState().setIsBuffering(true)
-      expect(usePlayerStore.getState().isBuffering).toBe(true)
-    })
-
+  describe("setCrossfading", () => {
     it("setCrossfading updates isCrossfading and crossfadeFromTitle", () => {
       usePlayerStore.getState().setCrossfading(true, "Old Song")
       expect(usePlayerStore.getState().isCrossfading).toBe(true)

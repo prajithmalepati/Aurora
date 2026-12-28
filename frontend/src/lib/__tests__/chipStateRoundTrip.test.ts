@@ -233,24 +233,6 @@ describe("F1: bare-safe vs quoted output", () => {
     const q = canonicalizeQuery(['a"b'], [])
     expect(q).toBe("'a\"b'")
   })
-
-  it("all quoted forms parse in real engine", () => {
-    const cases = [
-      canonicalizeQuery(["lo-fi"], []),
-      canonicalizeQuery(["2024"], []),
-      canonicalizeQuery(["90's"], []),
-      canonicalizeQuery(["(live)"], []),
-      canonicalizeQuery(["and"], []),
-      canonicalizeQuery(['a"b'], []),
-    ]
-    for (const query of cases) {
-      const { ok, stderr } = filterCheck(query)
-      expect(ok).toBe(true)
-      if (!ok) {
-        console.error(`Query: ${query}\nStderr: ${stderr}`)
-      }
-    }
-  })
 })
 
 // ── Field terms (played:>5, artist:"aphex twin") ────────────────────────

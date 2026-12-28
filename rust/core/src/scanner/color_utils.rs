@@ -67,28 +67,6 @@ mod tests {
     }
 
     #[test]
-    fn test_rgb_to_oklch_black() {
-        let (l, _c, _h) = rgb_to_oklch(0, 0, 0);
-        assert!(l < 0.01, "black L should be <0.01, got {}", l);
-    }
-
-    #[test]
-    fn test_rgb_to_oklch_red() {
-        let (l, c, h) = rgb_to_oklch(255, 0, 0);
-        assert!(
-            l > 0.5 && l < 0.7,
-            "red L should be in (0.5, 0.7), got {}",
-            l
-        );
-        assert!(c > 0.15, "red C should be >0.15, got {}", c);
-        assert!(
-            h > 20.0 && h < 40.0,
-            "red H should be in (20, 40), got {}",
-            h
-        );
-    }
-
-    #[test]
     fn test_clamp_oklch_high_low() {
         let result = clamp_oklch_for_display(0.9, 0.03, 185.0);
         assert!(

@@ -24,6 +24,7 @@ fn build_app_with_token() -> axum::Router {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: Some(TEST_TOKEN.to_string()),
@@ -38,6 +39,7 @@ fn build_app_no_token() -> axum::Router {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -110,13 +112,6 @@ fn get_with_origin(uri: &str, origin: &str) -> Request<Body> {
 // ═══════════════════════════════════════════════════════════════════════
 // Auth tests — token configured
 // ═══════════════════════════════════════════════════════════════════════
-
-#[tokio::test]
-async fn auth_health_exempt_no_token() {
-    let app = build_app_with_token();
-    let (s, _) = send(&app, get("/api/health")).await;
-    assert_eq!(s, 200, "GET /api/health must be 200 with no token (exempt)");
-}
 
 // ── What the health check says, and to whom ───────────────────────────
 

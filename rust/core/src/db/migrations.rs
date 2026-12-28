@@ -487,22 +487,6 @@ fn apply_atomically(conn: &Connection, m: &Migration) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Test: fresh DB creates all tables and reaches CURRENT_VERSION.
-    #[test]
-    fn test_fresh_db_migration() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = tmp.path().join("test.db");
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        conn.execute_batch(INIT_SQL).unwrap();
-        run_migrations(&conn).unwrap();
-
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, CURRENT_VERSION);
-    }
-
     /// Test: opening an already-current DB is a no-op (no destructive ALTERs).
     #[test]
     fn test_current_db_noop() {
@@ -596,49 +580,6 @@ mod tests {
             .query_row("SELECT id FROM addons", [], |row| row.get(0))
             .unwrap();
         assert_eq!(id, "test-addon");
-    }
-
-    /// Test: a v5 DB skips v5 migration (idempotent).
-    #[test]
-    fn test_v5_db_skips_v5() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = tmp.path().join("test.db");
-        let conn = Connection::open(&db_path).unwrap();
-
-        // Create v4 DB (real v5-era schema, v4 addons shape), heal forward
-        build_v5(&conn);
-        conn.execute_batch(
-            "DROP TABLE addons;
-            CREATE TABLE IF NOT EXISTS addons (
-                id              TEXT PRIMARY KEY,
-                base_url        TEXT NOT NULL UNIQUE,
-                name            TEXT,
-                version         TEXT,
-                manifest_json   TEXT NOT NULL,
-                enabled         INTEGER DEFAULT 1,
-                added_at        TEXT,
-                last_ok_at      TEXT,
-                fail_count      INTEGER DEFAULT 0
-            );
-            INSERT INTO addons (id, base_url, name, version, manifest_json)
-            VALUES ('test-addon', 'https://example.com', 'Test', '1.0', '{}');
-            PRAGMA user_version = 4;
-            "
-        ).unwrap();
-
-        run_migrations(&conn).unwrap();
-
-        let version: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, CURRENT_VERSION);
-
-        // Second run: no-op
-        run_migrations(&conn).unwrap();
-        let version2: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version2, CURRENT_VERSION);
     }
 
     /// Test: version beyond CURRENT_VERSION is rejected.

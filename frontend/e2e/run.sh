@@ -29,6 +29,8 @@ tone tone.wav 5 44100
 tone len_20s.flac 20 44100 -sample_fmt s16
 tone len_45s.flac 45 44100 -sample_fmt s16
 tone len_300s.flac 300 44100 -sample_fmt s16
+# just long enough to count as a listen, which takes 30 s
+tone tone_31s.flac 31 44100 -sample_fmt s16
 
 # lyrics are asked for at a stand-in the scenarios start themselves, never at the real LRCLIB
 export AURORA_LRCLIB_URL=http://127.0.0.1:8012

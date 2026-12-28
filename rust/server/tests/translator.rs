@@ -179,6 +179,7 @@ fn router(url: &str, table: &'static Table, dir: &tempfile::TempDir) -> axum::Ro
     aurora_server::build_router(Arc::new(AppState {
         conn: tokio::sync::Mutex::new(aurora_core::db::open_and_migrate(&db_path).unwrap()),
         db_path: Some(db_path),
+        readers: Default::default(),
         addon_state: Arc::new(AddonState::with_translator(Translator::new(url, table))),
         watcher_handle: None,
         aurora_token: None,

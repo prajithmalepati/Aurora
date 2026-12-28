@@ -81,38 +81,6 @@ describe("filterStore", () => {
     vi.mocked(api.post).mockReset()
   })
 
-  // ── initial state ────────────────────────────────────────────────────────
-
-  describe("initial state", () => {
-    it("has empty query", () => {
-      expect(useFilterStore.getState().query).toBe("")
-    })
-
-    it("has empty results", () => {
-      expect(useFilterStore.getState().results).toEqual([])
-    })
-
-    it("has resultsVersion 0", () => {
-      expect(useFilterStore.getState().resultsVersion).toBe(0)
-    })
-
-    it("is not loading", () => {
-      expect(useFilterStore.getState().loading).toBe(false)
-    })
-
-    it("has no error", () => {
-      expect(useFilterStore.getState().error).toBeNull()
-    })
-
-    it("is not quick-tag view", () => {
-      expect(useFilterStore.getState().isQuickTagView).toBe(false)
-    })
-
-    it("has quick-tag editor closed", () => {
-      expect(useFilterStore.getState().quickTagEditorOpen).toBe(false)
-    })
-  })
-
   // ── setQuery ─────────────────────────────────────────────────────────────
 
   describe("setQuery", () => {
@@ -188,7 +156,7 @@ describe("filterStore", () => {
     })
   })
 
-  // ── setIsQuickTagView / setQuickTagEditorOpen ────────────────────────────
+  // ── setIsQuickTagView ────────────────────────────────────────────────────
 
   describe("setIsQuickTagView", () => {
     it("sets isQuickTagView and resets quickTagEditorOpen", () => {
@@ -197,13 +165,6 @@ describe("filterStore", () => {
       const state = useFilterStore.getState()
       expect(state.isQuickTagView).toBe(true)
       expect(state.quickTagEditorOpen).toBe(false)
-    })
-  })
-
-  describe("setQuickTagEditorOpen", () => {
-    it("sets quickTagEditorOpen", () => {
-      useFilterStore.getState().setQuickTagEditorOpen(true)
-      expect(useFilterStore.getState().quickTagEditorOpen).toBe(true)
     })
   })
 

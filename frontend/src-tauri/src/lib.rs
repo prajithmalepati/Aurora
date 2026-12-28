@@ -293,7 +293,7 @@ fn format_startup_diagnostic(log_dir: &str, log_file: &str) -> String {
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(15);
 /// The first start after an update copies the whole library before it changes
 /// it: minutes for a large one on a slow disk.
-const FIRST_TIMEOUT: Duration = if cfg!(test) { HEALTH_TIMEOUT } else { Duration::from_secs(300) };
+const FIRST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 300 });
 
 /// Outcome of one spawn + health-gate cycle on a fresh port. The server that
 /// was started is in `SidecarState::child`.

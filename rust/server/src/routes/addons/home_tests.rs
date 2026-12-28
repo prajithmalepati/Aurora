@@ -44,6 +44,7 @@ async fn home() -> Home {
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_and_migrate(&db_path).unwrap()),
         db_path: Some(db_path),
+        readers: Default::default(),
         addon_state: Arc::new(addons),
         watcher_handle: None,
         aurora_token: None,

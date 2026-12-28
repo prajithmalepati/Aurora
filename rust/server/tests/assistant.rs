@@ -39,6 +39,7 @@ fn app() -> App {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: Some(TOKEN.into()),

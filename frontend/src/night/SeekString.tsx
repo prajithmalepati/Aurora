@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { formatDuration } from "@/lib/utils"
 import { stringInks } from "./ink"
 import { levelsAt, type Levels, type Levels4 } from "./levels"
-import { clamp } from "./math"
+import { clamp, TOO_SOON } from "./math"
 import { PLACEHOLDER_PALETTE, type Palette } from "./palette"
 import { keySeek, wheelSeek } from "./seek"
 import { spring, step } from "./spring"
@@ -59,6 +59,7 @@ class Painter {
   private second = -1
   private canvas: HTMLCanvasElement
   private bar: HTMLElement
+  private thumb: HTMLElement
   private input: HTMLInputElement
   private labels: [HTMLElement, HTMLElement]
   private live: () => Live
@@ -67,6 +68,7 @@ class Painter {
     elements: {
       canvas: HTMLCanvasElement
       bar: HTMLElement
+      thumb: HTMLElement
       input: HTMLInputElement
       labels: [HTMLElement, HTMLElement]
     },
@@ -74,6 +76,7 @@ class Painter {
   ) {
     this.canvas = elements.canvas
     this.bar = elements.bar
+    this.thumb = elements.thumb
     this.input = elements.input
     this.labels = elements.labels
     this.live = live
@@ -114,6 +117,10 @@ class Painter {
 
   private frame = (now: number) => {
     this.raf = 0
+    if (now - this.last < TOO_SOON && this.drag === null) {
+      this.raf = requestAnimationFrame(this.frame)
+      return
+    }
     const { playing, mode = "full", reduced, levels = null, duration } = this.live()
     const dt = Math.min(0.05, Math.max(0, now - this.last) / 1000 || 0.016)
     this.last = now
@@ -166,7 +173,8 @@ class Painter {
     const key = `${(progress * this.width).toFixed(1)} ${flow < 0.01 ? 0 : this.wave.phase} ${flow.toFixed(2)} ${this.grab.v.toFixed(2)} ${light < 0.01 ? 0 : this.lightAt.toFixed(0)} ${light.toFixed(2)} ${this.grown.v.toFixed(2)}`
     if (key === this.drawn) return
     this.drawn = key
-    this.bar.style.setProperty("--p", `${progress * 100}%`)
+    // moved, not placed: a new place would lay the page out again with every frame
+    this.thumb.style.translate = `${(progress * this.width).toFixed(1)}px`
     this.wave.draw(ctx, {
       width: this.width,
       progress,
@@ -191,6 +199,7 @@ export function SeekString(props: SeekStringProps) {
   const painter = useRef<Painter | null>(null)
   const bar = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const thumb = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const bubble = useRef<HTMLSpanElement>(null)
   const passed = useRef<HTMLSpanElement>(null)
@@ -199,7 +208,13 @@ export function SeekString(props: SeekStringProps) {
 
   useEffect(() => {
     const made = new Painter(
-      { canvas: canvas.current!, bar: bar.current!, input: input.current!, labels: [passed.current!, left.current!] },
+      {
+        canvas: canvas.current!,
+        bar: bar.current!,
+        thumb: thumb.current!,
+        input: input.current!,
+        labels: [passed.current!, left.current!],
+      },
       () => live.current,
     )
     painter.current = made
@@ -300,7 +315,7 @@ export function SeekString(props: SeekStringProps) {
         <canvas ref={canvas} aria-hidden="true" />
         {notch(trimStart)}
         {notch(trimEnd)}
-        <i className="night-seek-thumb" />
+        <i ref={thumb} className="night-seek-thumb" />
         <span className="night-seek-bubble" ref={bubble} aria-hidden="true" />
         <input
           ref={input}

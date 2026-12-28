@@ -237,6 +237,38 @@ describe("one song on repeat-all keeps looping", () => {
   }
 })
 
+describe("the same song twice in a row, then another, left alone", () => {
+  for (const [name, settings, fade] of [
+    ["crossfade off", {}, 0],
+    ["crossfade on", { crossfadeEnabled: true }, 5],
+  ] as const) {
+    it(`plays both copies whole and goes on: ${name}`, async () => {
+      const t = await setup(settings)
+      const [a, b] = [song(), song({ id: 2 })]
+      t.player().playSong(a, [a, a, b])
+      const heard = [[], [], []] as number[][]
+      let most = 0
+      for (let quarter = 0; quarter < (DURATION * 3 + 10) * 4; quarter++) {
+        await t.run(0.25)
+        const { queueIndex, seek, isPlaying } = t.player()
+        if (isPlaying) heard[queueIndex].push(seek)
+        most = Math.max(most, t.sounding().length)
+      }
+      expect(Math.min(...heard[1])).toBeLessThan(1)
+      expect(Math.max(...heard[1])).toBeGreaterThanOrEqual(DURATION - fade - 1)
+      expect(t.player().currentSong?.id).toBe(2)
+      expect(t.player().queueIndex).toBe(2)
+      expect(t.player().isPlaying).toBe(false)
+      expect(t.sounding()).toHaveLength(0)
+      expect(most).toBe(fade ? 2 : 1)
+      // each copy is a listen of its own
+      expect(t.listens()).toHaveLength(2)
+      expect(t.counted()).toHaveLength(2)
+      expect(t.counted(DURATION, 2)).toHaveLength(1)
+    })
+  }
+})
+
 describe("replaying the last song after the queue ended", () => {
   for (const [name, extra, replay] of [
     ["picking it again", {}, "playSong"],

@@ -90,7 +90,7 @@ fn is_the_song(conn: &Connection, song: &queries::SongBelow, file: &Path, size: 
         return Ok(true);
     }
     let path = file.to_string_lossy();
-    let Some(found) = std::panic::catch_unwind(|| super::read_metadata(&path, false)).ok().flatten() else {
+    let Some(found) = std::panic::catch_unwind(|| super::read_metadata(&path)).ok().flatten() else {
         return Ok(false);
     };
     let rows = namesakes(conn, &found.title, &found.artist)?;
