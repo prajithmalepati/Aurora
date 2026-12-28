@@ -1,4 +1,4 @@
-//! Albums router — ported from the Python backend.
+//! Albums router.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;

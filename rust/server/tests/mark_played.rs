@@ -1,4 +1,4 @@
-//! Integration tests for POST /api/songs/{id}/played (G3/A2).
+//! Integration tests for POST /api/songs/{id}/played.
 //!
 //! TDD: tests written before implementation.
 

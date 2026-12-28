@@ -1,4 +1,4 @@
-//! Integration tests for /api/smart-playlists (G3/B2).
+//! Integration tests for /api/smart-playlists.
 //!
 //! TDD: tests written before implementation.
 
@@ -244,7 +244,7 @@ async fn get_smart_playlist_nonexistent_returns_404() {
 #[tokio::test]
 async fn get_smart_playlist_manual_returns_404() {
     let app = build_app();
-    // Create a manual playlist via the legacy endpoint
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({"name": "Manual List"});
     let req = Request::builder()
         .method("POST")
@@ -374,7 +374,7 @@ async fn delete_smart_playlist_cascades() {
     let (status, _) = send(&app, get(&format!("/api/smart-playlists/{id}"))).await;
     assert_eq!(status, 404, "deleted smart playlist must return 404");
 
-    // Verify the backing playlist is also gone from legacy list
+    // Verify the backing playlist is also gone from the playlist list
     let (status, resp) = send(&app, get("/api/playlists")).await;
     assert_eq!(status, 200);
     let v: Value = serde_json::from_str(&resp).unwrap();
@@ -385,7 +385,7 @@ async fn delete_smart_playlist_cascades() {
 #[tokio::test]
 async fn delete_manual_playlist_returns_404() {
     let app = build_app();
-    // Create a manual playlist via legacy endpoint
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({"name": "Manual List"});
     let req = Request::builder()
         .method("POST")

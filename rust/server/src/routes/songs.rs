@@ -1,4 +1,4 @@
-//! Songs router — ported from the Python backend.
+//! Songs router.
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
@@ -414,7 +414,7 @@ fn audio_body(
 }
 
 /// Compute ETag and Last-Modified headers from file metadata.
-/// ETag mirrors Python/Starlette: `"{md5(str(st_mtime) + '-' + str(st_size))}"`.
+/// ETag: `"{md5(mtime + '-' + size)}"`.
 /// Last-Modified: RFC 1123 from file mtime.
 fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String) {
     let mtime = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
@@ -423,11 +423,8 @@ fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String)
         .unwrap_or_default()
         .as_secs_f64();
 
-    // ETag: md5(str(st_mtime) + "-" + str(st_size))
-    // Python str() on a float always includes at least one decimal digit
-    // (e.g. str(1783152000.0) → "1783152000.0", str(1783152000.5) → "1783152000.5").
-    // Rust's default f64 Display omits the decimal for whole numbers.
-    // Mirror Python's repr rule: if no '.' in the rendered string, append ".0".
+    // Whole seconds are written with ".0": another text is another ETag, and
+    // every song would be fetched again.
     let mut mtime_str = format!("{}", mtime_epoch);
     if !mtime_str.contains('.') {
         mtime_str.push_str(".0");
@@ -528,7 +525,7 @@ pub(super) async fn serve_audio(
     }
 
     // Helper: build a base Response::builder with common headers.
-    // 200/206 include ETag + Last-Modified; 416 omits them (Starlette parity).
+    // 200/206 include ETag + Last-Modified; 416 omits them.
     let base_headers = |status: StatusCode, content_len: u64, include_validators: bool| {
         let mut builder = Response::builder()
             .status(status)
@@ -553,9 +550,8 @@ pub(super) async fn serve_audio(
         let range_str = range_value.to_str().unwrap_or("");
 
         // Multi-range (contains comma after "bytes=") → 416
-        // Documented exception: Starlette multipart is non-RFC-7233;
-        // no real audio client sends multi-range.
-        // Starlette quirk: 416 Content-Range omits "bytes " prefix.
+        // No real audio client sends multi-range. The 416 Content-Range has
+        // no "bytes " prefix.
         #[allow(clippy::collapsible_if)]
         if let Some(spec) = range_str.strip_prefix("bytes=") {
             if spec.contains(',') {
@@ -584,7 +580,7 @@ pub(super) async fn serve_audio(
                 .body(body)
                 .unwrap();
         } else {
-            // Unsatisfiable range — Starlette quirk: no "bytes " prefix, no validators
+            // Unsatisfiable range — no "bytes " prefix, no validators
             return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
                 .header(header::CONTENT_RANGE, format!("*/{}", file_size))
                 .body(Body::empty())
@@ -852,7 +848,7 @@ pub async fn bleed_thumb(
 
 /// GET /api/album-art/{filename} — serve album art from disk.
 /// `?size=160|480` serves a smaller cached copy instead.
-/// Traversal guard: strips to file name (matches Python's Path(filename).name).
+/// Traversal guard: strips to file name.
 pub async fn album_art(
     Path(filename): Path<String>,
     Query(params): Query<HashMap<String, String>>,
@@ -867,7 +863,6 @@ pub async fn album_art(
         return envelope::not_found("Album art not found").into_response();
     }
 
-    // F3: Resolve art directory via central paths module (matches Python paths.py)
     let art_dir = aurora_core::paths::ALBUM_ART_DIR.clone();
 
     let art_path = art_dir.join(safe_name);
@@ -982,7 +977,7 @@ fn shrink_within(source: &[u8], size: u32, max_pixels: u64) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// F4: Verify etag_and_lm produces correct ETag format on a real file.
+    /// Verify etag_and_lm produces correct ETag format on a real file.
     #[test]
     fn etag_and_lm_format_real_file() {
         let tmp = tempfile::NamedTempFile::new().unwrap();

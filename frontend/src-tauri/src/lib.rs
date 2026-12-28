@@ -732,8 +732,7 @@ pub fn run() {
         .manage(SidecarState::default())
         .setup(|app| {
             // Logging: debug → stdout; release → file in the app log dir.
-            // Release builds previously logged nothing, which made the v0.1.1
-            // field debugging blind. The Rust side now records the sidecar
+            // The Rust side records the sidecar
             // narrative (spawn attempts, ports, health, exits, restarts) to
             // <app_log_dir>/aurora.log; backend stdout/stderr is teed to
             // backend.log in the same dir (see spawn_backend).

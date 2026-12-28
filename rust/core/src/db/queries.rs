@@ -1,4 +1,4 @@
-//! Database query functions — ported from Python routers + filter_engine.
+//! Database query functions.
 //!
 //! All functions take a `&Connection` and return typed results.
 //! No HTTP dependencies — pure DB access.
@@ -14,7 +14,6 @@ use crate::serializer;
 // ── Song queries ──────────────────────────────────────────────────────────
 
 /// Base SELECT for songs with GROUP_CONCAT tags + playlists.
-/// Mirrors Python `SONG_SELECT_QUERY` exactly.
 const SONG_SELECT: &str = r#"
 SELECT
     s.id, s.title, s.artist, s.album, s.duration,
@@ -100,7 +99,6 @@ mod col {
     pub const V21_FIELDS: usize = 29;
 }
 
-/// Serialize a rusqlite Row into the canonical song JSON.
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
 /// last nine columns of SONG_SELECT / PLAYLIST_SONG_SELECT from `first`.
 fn push_v21_fields(
@@ -128,6 +126,7 @@ fn push_v21_fields(
     Ok(song)
 }
 
+/// Serialize a rusqlite Row into the canonical song JSON.
 fn row_to_song(row: &rusqlite::Row, include_peaks: bool) -> rusqlite::Result<serde_json::Value> {
     let song = serializer::song_to_json(
         row.get(col::ID)?,
@@ -256,7 +255,7 @@ fn ids_in_order(
 /// Returns `(songs_json, total_count)`.
 ///
 /// `source` filter values:
-/// - `"offline"` => `source IN ('local_scan','manual') OR source IS NULL`
+/// - `"offline"` => `source IN ('local_scan','manual')`
 /// - `"addon:<id>"`, `"server:<id>"` => exact source match
 /// - `None` => no source filter (all songs)
 pub fn list_songs(
@@ -1761,7 +1760,7 @@ fn count_songs_under(conn: &Connection, folder: &str) -> rusqlite::Result<i64> {
 
 /// List songs within a specific folder path.
 /// Returns `(songs, total)`. Songs serialized WITHOUT peaks (list payload).
-/// The column is normalized so that backslash-stored and leading-slash-less paths match (Python parity).
+/// The column is normalized so that backslash-stored and leading-slash-less paths match.
 pub fn list_folder_songs(
     conn: &Connection,
     path: &str,
@@ -2028,8 +2027,7 @@ pub fn get_album_songs(
 
 /// Current UTC time in ISO format.
 /// Uses Howard Hinnant's `days_from_civil` inverse algorithm for correct
-/// year/month/day conversion from epoch days. Matches Python's
-/// `datetime.now(timezone.utc).isoformat()` shape.
+/// year/month/day conversion from epoch days.
 pub fn chrono_now() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2063,7 +2061,6 @@ pub fn chrono_now() -> String {
 }
 
 /// Addon-specific timestamp: second-precision with Z suffix.
-/// Matches Python's datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").
 /// Used by addon queries (insert_addon, update_addon_success/failure, expires_at).
 /// Do NOT use for song timestamps — those use chrono_now() (micros+offset).
 pub fn chrono_now_z() -> String {
@@ -2264,8 +2261,6 @@ pub fn save_addon_track(
     let expires_at = stream_url_expires_at
         .map(|s| s.to_string())
         .unwrap_or_else(|| {
-            // Parse stream_url_expires_at or use now + 3600s
-            // For simplicity, compute from now
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -2417,7 +2412,7 @@ pub fn insert_watched_folder(conn: &Connection, path: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-/// Check if a watched folder exists by ID.
+/// Whether the folders in a watched folder get playlists.
 pub fn set_watched_folder_playlists(conn: &Connection, folder_id: i64, wanted: bool) -> Result<()> {
     conn.execute(
         "UPDATE watched_folders SET folder_playlists = ?1 WHERE id = ?2",
@@ -2821,7 +2816,7 @@ mod tests {
     #[test]
     fn test_folder_tree_windows_backslash_paths() {
         let conn = test_db();
-        // Simulate paths stored with backslashes (old Python scanner format)
+        // Simulate paths stored with backslashes
         insert_song(&conn, 1, r"D:\music\rock\song1.mp3");
         insert_song(&conn, 2, r"D:\music\anime\song2.mp3");
 

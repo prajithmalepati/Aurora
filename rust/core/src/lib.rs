@@ -20,8 +20,6 @@ pub mod serializer;
 pub mod subsonic;
 pub mod webdav;
 
-// Re-export rusqlite so server can reference the Connection type
-// without adding rusqlite as a direct dependency.
 pub use rusqlite;
 
 /// Lower-case hexadecimal, two digits a byte.

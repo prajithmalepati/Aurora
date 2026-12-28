@@ -1,7 +1,4 @@
-//! AURORA_TOKEN auth parity tests (N42).
-//!
-//! Validates the Rust server enforces the same token auth contract as the
-//! Python backend did: opt-in by env, health/OPTIONS exempt,
+//! AURORA_TOKEN auth: opt-in by env, health/OPTIONS exempt,
 //! header-then-query, constant-time compare, 401 on mismatch.
 
 use axum::body::Body;

@@ -1,8 +1,6 @@
-//! File scanner — metadata extraction ported from Python `file_scanner.py`.
-//!
-//! Metadata half: tags, format, ReplayGain, artist parsing (N30).
-//! Analysis half: colors, bleed (N31); the peaks come later, see `waveforms`.
-//! DB half: scan_folder, import_scanned_songs, replace_song (N36).
+//! File scanner: what a file says about its song (here), the colors of its
+//! cover (`analysis`) and the way into the library (`db`). The peaks come
+//! later, see `waveforms`.
 
 pub mod backfill;
 pub mod analysis;
@@ -31,11 +29,9 @@ use crate::recording;
 // ---------------------------------------------------------------------------
 
 /// The metadata fields extracted from an audio file.
-/// N30: tags, format, ReplayGain, artist parsing.
-/// N31: dominant colors, bleed thumb.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScannedMetadata {
-    // --- N30 metadata fields ---
+    // --- metadata fields ---
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -54,7 +50,7 @@ pub struct ScannedMetadata {
     pub replaygain_album_gain: Option<f64>,
     pub replaygain_album_peak: Option<f64>,
     pub album_art_bytes: Option<Vec<u8>>,
-    // --- N31 analysis fields ---
+    // --- analysis fields ---
     pub dominant_color: Option<String>,
     pub dominant_color_2: Option<String>,
     pub bleed_thumb: Option<Vec<u8>>,
@@ -220,7 +216,7 @@ pub fn parse_artists(artist_string: &str) -> (String, Vec<String>, Option<Vec<St
     }
 }
 
-/// Quality rank table — matches Python `FORMAT_TIER` exactly.
+/// Quality rank of a format.
 pub fn format_tier(fmt: &str) -> i32 {
     match fmt.to_lowercase().as_str() {
         "flac" => 6,
@@ -385,8 +381,8 @@ pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
     // Duration in seconds (float → round to int)
     let duration = Some(properties.duration().as_secs() as i64);
 
-    // Bitrate (kbps) — prefer audio_bitrate() to match Python mutagen's
-    // audio-stream bitrate; overall_bitrate() includes tags/art overhead.
+    // Bitrate (kbps) — prefer audio_bitrate();
+    // overall_bitrate() includes tags/art overhead.
     let bitrate = properties
         .audio_bitrate()
         .map(|b| b as i64)
@@ -474,10 +470,6 @@ pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
         mbid: tag_fields.mbid,
     })
 }
-
-// ===========================================================================
-// Tests — T1 pure-function tests (ported from Python)
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

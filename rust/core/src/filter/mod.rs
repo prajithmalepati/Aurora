@@ -1,9 +1,7 @@
-//! Boolean filter engine — ported from Python `filter_engine.py`.
+//! Boolean filter engine.
 //!
 //! Pure logic: tokenizer + recursive-descent parser → AST → evaluator.
-//! No `boolean`-algebra crate; hand-rolled. Behavioral parity with the
-//! Python engine is the contract (same parses, same eval, same errors,
-//! same quirks).
+//! Saved filters depend on it: what a query means does not change.
 
 use std::collections::{HashMap, HashSet};
 
@@ -181,10 +179,8 @@ enum Token {
 
 /// Count identifier-pattern matches in the raw query string.
 ///
-/// Python quirk: this counts `[a-zA-Z_][a-zA-Z0-9_]*` on the raw string,
-/// which includes operator words (AND/OR/NOT) and words inside quotes.
-/// We must replicate this exact behavior for parity. Non-ASCII letters
-/// count as identifier chars, so Unicode terms also count toward the cap.
+/// Operator words (AND/OR/NOT) and words inside quotes count too, and so do
+/// words of non-ASCII letters.
 fn count_raw_identifiers(query: &str) -> usize {
     let mut count = 0;
     let mut chars = query.chars().peekable();
@@ -665,7 +661,7 @@ pub fn parse(query: &str) -> Result<(Expr, HashMap<String, String>), FilterError
         return Err(FilterError::EmptyQuery);
     }
 
-    // Complexity cap: count raw identifier tokens (the Python quirk)
+    // Complexity cap: count raw identifier tokens
     let atom_count = count_raw_identifiers(query);
     if atom_count > 50 {
         return Err(FilterError::TooComplex);
@@ -775,7 +771,7 @@ mod tests {
         parse(query).unwrap_err()
     }
 
-    // ── Basic matching (ported from test_filter_engine.py) ─────────────────
+    // ── Basic matching ─────────────────
 
     #[test]
     fn test_unquoted_tag_match() {
@@ -846,7 +842,7 @@ mod tests {
         ));
     }
 
-    // ── Edge cases (Python test suite) ─────────────────────────────────────
+    // ── Edge cases ─────────────────────────────────────
 
     #[test]
     fn test_empty_query_raises() {
@@ -875,7 +871,7 @@ mod tests {
         ));
     }
 
-    // ── Additional edge cases (parity with Python behavior) ────────────────
+    // ── Additional edge cases ────────────────
 
     #[test]
     fn test_mixed_operators() {
@@ -975,7 +971,7 @@ mod tests {
         assert!(matches!(parse_err("(a"), FilterError::SyntaxError(_)));
     }
 
-    // ── Bare NOT(group) — N29 regression guards ─────────────────────────
+    // ── Bare NOT(group) ─────────────────────────
 
     #[test]
     fn test_bare_not_or_group_matches() {
@@ -996,7 +992,7 @@ mod tests {
         assert!(!matches("NOT (\"gym\" AND \"anime\")", &["gym", "anime"]));
     }
 
-    // ── Unterminated quotes — N32 parity guards ─────────────────────────────
+    // ── Unterminated quotes ─────────────────────────────
 
     #[test]
     fn test_unterminated_double_quote_errors() {
@@ -1025,11 +1021,11 @@ mod tests {
         ));
     }
 
-    // ── Empty quotes — N32-FIX parity guards ─────────────────────────────────
+    // ── Empty quotes ─────────────────────────────────
 
     #[test]
     fn test_empty_double_quote_errors() {
-        // Zero-length inner span: "" must be rejected (Python parity)
+        // Zero-length inner span: "" must be rejected
         assert!(matches!(
             parse_err("\"\""),
             FilterError::SyntaxError(_)
@@ -1038,7 +1034,7 @@ mod tests {
 
     #[test]
     fn test_empty_single_quote_errors() {
-        // Zero-length inner span: '' must be rejected (Python parity)
+        // Zero-length inner span: '' must be rejected
         assert!(matches!(
             parse_err("''"),
             FilterError::SyntaxError(_)
@@ -1054,8 +1050,7 @@ mod tests {
 
     #[test]
     fn test_colon_in_ident_accepted() {
-        // Python's boolean.py accepts ':' inside identifiers (e.g. "id:1").
-        // Rust must match: tokenize to Ident("id:1") → no tag match → 200 empty.
+        // ':' may stand inside an identifier: tokenize to Ident("id:1") → no tag match → 200 empty.
         assert!(!matches("id:1", &[]));
         assert!(!matches("id:1", &["id"]));  // "id:1" ≠ "id"
         // Colon-containing tag should still match if the tag set has it

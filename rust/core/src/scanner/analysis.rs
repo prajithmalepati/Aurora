@@ -1,8 +1,5 @@
 //! Image analysis — dominant colors and bright region (bleed thumb).
 //!
-//! Ported from Python `file_scanner.py` (`extract_dominant_colors`) and
-//! `color_utils.py` (`extract_bright_region`, here `bright_region_of`).
-//!
 //! Uses the `image` crate for decode/resize/encode, custom oklch math
 //! from `color_utils`, and a simple median-cut quantizer.
 
@@ -121,10 +118,6 @@ pub(super) fn look_of(img: &DynamicImage) -> Look {
 ///
 /// Pipeline: decode → resize 64×64 → median-cut(2) → rgb_to_oklch → clamp.
 /// Returns `(Some(c1), Some(c2))` or `(None, None)` on failure.
-///
-/// Parity: structural — real image → two valid `oklch(...)` strings;
-/// garbage → `(None, None)`. Specific colors will differ from Python's
-/// MedianCut (different quantizer primitive).
 pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<String>) {
     match image::load_from_memory(art_data) {
         Ok(img) => dominant_colors_of(&img),
@@ -164,18 +157,14 @@ fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
 
 /// Find the brightest, most-saturated region of album art and crop a 64×64 PNG.
 ///
-/// Algorithm (faithful port of Python):
-///   1. Resize to 32×32 via box filter.
+/// Algorithm:
+///   1. Resize to 32×32 (nearest pixel).
 ///   2. Convert to HSV; score each pixel: (V/255) * (1 + 0.6 * S/255).
 ///   3. Argmax the score.
 ///   4. Map back to original coords, crop 64×64, encode PNG.
 ///   5. Uniform fallback: if (max - min) score < 0.08 → center crop.
 ///
 /// Returns `(Some(png_bytes), x, y, w, h)` or `(None, 0, 0, 0, 0)` on failure.
-///
-/// Parity: structural — real art → 64×64 PNG + in-bounds coords;
-/// garbage → (None, 0, 0, 0, 0). Exact bytes and coords will drift
-/// (image crate resize ≠ Pillow BOX).
 fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
     let orig_w = img.width() as i64;
     let orig_h = img.height() as i64;
@@ -187,7 +176,6 @@ fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64)
     const GRID: u32 = 32;
     const CROP: i64 = 64;
 
-    // Resize to 32×32 (nearest-neighbor acts like a box filter for downscale)
     let small = img.resize_exact(GRID, GRID, FilterType::Nearest);
     let rgb = small.to_rgb8();
 
@@ -269,10 +257,6 @@ fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64)
 
     (Some(buf), left, top, right - left, bottom - top)
 }
-
-// ===========================================================================
-// Tests — T2 structural (ported from Python test_scanner_color.py)
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

@@ -51,8 +51,7 @@ pub fn conflict(detail: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::CONFLICT, Json(serde_json::json!({"detail": detail})))
 }
 
-/// 422 JSON response — Rust's own validation format (not Pydantic's).
-/// Documented as a Gate-2 exception: status matches, body format differs.
+/// 422 JSON response.
 pub fn unprocessable(detail: &str) -> (StatusCode, Json<Value>) {
     (
         StatusCode::UNPROCESSABLE_ENTITY,

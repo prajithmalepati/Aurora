@@ -1,4 +1,4 @@
-//! Addons router — ported from the Python backend.
+//! Addons router.
 //!
 //! CRUD + proxy endpoints for music addon protocol.
 //! SSRF two-layer defense, rate limiter, circuit breaker.
@@ -87,7 +87,7 @@ async fn resolve_and_vet(host: &str) -> Result<Vec<SocketAddr>, String> {
 }
 
 /// reqwest DNS resolver that blocks private/resolved IPs.
-/// Implements the connect-time anti-rebinding defense (F2).
+/// Implements the connect-time anti-rebinding defense.
 struct SsrfResolver {
     /// Only set on the clients used for an addon's own loopback origin.
     allow_localhost: bool,
@@ -175,7 +175,7 @@ impl Clients {
     fn builder(allow_localhost: bool) -> reqwest::ClientBuilder {
         reqwest::Client::builder()
             .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
-            .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
+            .redirect(reqwest::redirect::Policy::none()) // followed by hand, each hop is checked
             .connect_timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(5)
     }
@@ -320,7 +320,6 @@ async fn check_hop(
 // ── Safe Fetch with Redirect + Size Cap ───────────────────────────────
 
 /// Read the response body with a running byte count, aborting past max_bytes.
-/// Mirrors Python's chunked read + abort (addons.py:140-147).
 pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,

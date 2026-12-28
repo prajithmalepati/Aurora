@@ -2,7 +2,7 @@
 //!
 //! Resolution order for the data directory:
 //!   1. `AURORA_DATA_DIR` environment variable (if set)
-//!   2. Platform-appropriate default matching Python's `platformdirs.user_data_dir("Aurora")`
+//!   2. Platform-appropriate default
 //!
 //! All persistent data (database, album art, playlist images) lives here,
 //! decoupled from the source tree for packaging compatibility.
@@ -41,19 +41,14 @@ fn default_data_dir() -> PathBuf {
 /// Resolve the Aurora data directory.
 ///
 /// 1. `AURORA_DATA_DIR` env var (if set and non-empty)
-/// 2. Platform default matching `platformdirs.user_data_dir("Aurora")`:
-///    - Linux/macOS: `$XDG_DATA_HOME/Aurora` or `~/.local/share/Aurora`
-///    - Windows: `%LOCALAPPDATA%\Aurora\Aurora` (platformdirs' appauthor
-///      defaults to appname when not specified, producing the double dir)
+/// 2. The platform's default, see `platform_data_dir`
 pub static DATA_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| env_path("AURORA_DATA_DIR").unwrap_or_else(default_data_dir));
 
 /// Album art directory: `DATA_DIR/album-art`.
-/// Matches Python `paths.py`: `ALBUM_ART_DIR = DATA_DIR / "album-art"`.
 pub static ALBUM_ART_DIR: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("album-art"));
 
 /// Database path: `DATA_DIR/aurora.db`.
-/// Matches Python `paths.py`: `DB_PATH = DATA_DIR / "aurora.db"`.
 pub static DB_PATH: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("aurora.db"));
 
 /// Playlist images directory: `DATA_DIR/playlist-images`.
@@ -67,20 +62,11 @@ pub fn playlist_images_dir() -> PathBuf {
     env_path("AURORA_PLAYLIST_IMAGES_DIR").unwrap_or_else(|| PLAYLIST_IMAGES_DIR.clone())
 }
 
-/// Platform-specific data directory matching Python's `platformdirs.user_data_dir("Aurora")`.
-///
-/// On Linux/macOS: `dirs::data_dir() / "Aurora"` (e.g. `~/.local/share/Aurora`).
-/// On Windows: `%LOCALAPPDATA%\Aurora\Aurora` — platformdirs' `user_data_dir("Aurora")`
-/// with default `appauthor=None` produces `<appauthor>\<appname>` which resolves to
-/// `Aurora\Aurora` when appauthor defaults to appname.
+/// Linux: `$XDG_DATA_HOME/Aurora` or `~/.local/share/Aurora`; macOS: `~/Library/Application Support/Aurora`;
+/// Windows: `%LOCALAPPDATA%\Aurora\Aurora`, author and name of the app.
 fn platform_data_dir() -> PathBuf {
-    // On Windows, platformdirs uses LOCALAPPDATA (not Roaming) for user_data_dir
-    // when app_version is not set, and appauthor defaults to appname.
-    // This produces: C:\Users\<user>\AppData\Local\Aurora\Aurora
     #[cfg(target_os = "windows")]
     {
-        // dirs::data_dir() returns Roaming on Windows, but platformdirs uses Local.
-        // Use std env var for LOCALAPPDATA to match Python exactly.
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             return PathBuf::from(local).join("Aurora").join("Aurora");
         }
@@ -90,8 +76,6 @@ fn platform_data_dir() -> PathBuf {
             .join("Aurora")
             .join("Aurora")
     }
-    // On Linux/macOS, dirs::data_dir() matches platformdirs exactly:
-    // Linux: ~/.local/share, macOS: ~/Library/Application Support
     #[cfg(not(target_os = "windows"))]
     {
         dirs::data_dir()

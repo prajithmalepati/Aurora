@@ -1,6 +1,6 @@
-//! Playlists router — ported from the Python backend.
+//! Playlists router.
 //!
-//! 15 endpoints: CRUD, songs in playlist, image, export/import.
+//! CRUD, songs in playlist, image, export/import.
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
@@ -33,7 +33,7 @@ pub async fn list_playlists(
         Ok(playlists) => playlists,
         Err(e) => return list_failed(e),
     };
-    // T4b — lazy backfill per playlist
+    // lazy backfill per playlist
     for pl in playlists.iter_mut() {
         backfill_dominant_color_from_json(&conn, pl);
     }
@@ -60,7 +60,7 @@ pub async fn get_playlist(
 ) -> Response {
     match state.read(move |conn| aurora_core::db::queries::playlist_written(conn, playlist_id)).await {
         Ok(Some((mut head, songs))) => {
-            // T4b — lazy backfill
+            // lazy backfill
             if head["image_url"].is_string() && head["dominant_color"].is_null() {
                 let mut pl = head.into();
                 backfill_dominant_color_from_json(&*state.conn.lock().await, &mut pl);
@@ -82,9 +82,9 @@ pub async fn playlist_covers(State(state): State<Arc<AppState>>, Path(playlist_i
     }
 }
 
-/// T4b — lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
+/// Lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
 /// read the stored file, extract colors, persist, and fill the JSON in-place.
-/// Errors are silently swallowed (matches Python behavior — :49).
+/// Errors are silently swallowed: the cover is shown without colors.
 fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, pl: &mut serde_json::Value) {
     // Only backfill if image_url exists and dominant_color is NULL
     let image_url = match pl.get("image_url").and_then(|v| v.as_str()) {
@@ -511,7 +511,6 @@ pub async fn update_song_timing(
 
 /// PUT /api/playlists/{id}/image — upload a cover image.
 ///
-/// Parity with Python (playlists.py:58-129):
 /// 1. content-type must start with `image/` → 400
 /// 2. body > 10 MB → 413
 /// 3. structure validation via image crate decode → 400
@@ -555,18 +554,18 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.1 — content-type must start with image/
+    // content-type must start with image/
     let ct = content_type.unwrap_or_default();
     if !ct.starts_with("image/") {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "File must be an image"}))).into_response();
     }
 
-    // T4.2 — body > 10 MB → 413
+    // body > 10 MB → 413
     if data.len() > 10 * 1024 * 1024 {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(serde_json::json!({"detail": "Image too large (max 10 MB)"}))).into_response();
     }
 
-    // T4.3 — structure validation: decode with image crate
+    // structure validation: decode with image crate
     let img = match image::load_from_memory(&data) {
         Ok(img) => img,
         Err(_) => {
@@ -574,7 +573,7 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.4 — extension from MIME map
+    // extension from MIME map
     let ext = match ct.as_str() {
         "image/png" => "png",
         "image/gif" => "gif",
@@ -582,18 +581,18 @@ pub async fn upload_playlist_image(
         _ => "jpg",
     };
 
-    // T4.5 — re-encode through decoder (polyglot defense)
+    // re-encode through decoder (polyglot defense)
     let Some(picture) = reencode_image(&img, ext) else {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save image");
     };
 
-    // T4.6 — dominant colors
+    // dominant colors
     let colors = aurora_core::scanner::analysis::extract_dominant_colors(&data);
 
     let filename = format!("{playlist_id}.{ext}");
     let image_url = format!("/api/playlist-images/{filename}");
 
-    // T4.7 — the file and its row
+    // the file and its row
     let conn = state.conn.lock().await;
     match store_cover(&conn, playlist_id, &filename, &picture, &image_url, colors) {
         Ok(true) => envelope::ok(serde_json::json!({"image_url": image_url}), "ok").into_response(),
@@ -761,7 +760,7 @@ pub async fn export_playlist(
                     .body(Body::from(body))
                     .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
             } else {
-                // M3U / M3U8 — return raw text (Python parity)
+                // M3U / M3U8 — return raw text
                 let mut lines = vec!["#EXTM3U".to_string()];
                 // a list of paths has no place for a song without a file: left out, and the window says how many
                 // a path with a line break would read back as two songs

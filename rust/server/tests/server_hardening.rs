@@ -1,4 +1,4 @@
-//! U12d server hardening tests.
+//! Server hardening tests.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

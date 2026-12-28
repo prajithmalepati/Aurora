@@ -1,4 +1,4 @@
-//! Canonical song serializer — ported from the Python backend.
+//! Canonical song serializer.
 //!
 //! Every endpoint that returns song data uses these functions.
 //! No HTTP dependencies — pure data transformation.
@@ -7,7 +7,7 @@ use serde_json::Value;
 
 /// Parse a comma-separated tag string into a deduplicated, ordered list.
 ///
-/// Preserves first-occurrence order (same as Python `dict.fromkeys`).
+/// Preserves first-occurrence order.
 pub fn parse_tags(tags_str: Option<&str>) -> Vec<String> {
     let csv = match tags_str {
         Some(s) => s,

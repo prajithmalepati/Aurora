@@ -1,4 +1,4 @@
-//! Integration tests for smart playlist membership guard (G3/W1).
+//! Integration tests for smart playlist membership guard.
 //!
 //! TDD: tests written before implementation.
 //!

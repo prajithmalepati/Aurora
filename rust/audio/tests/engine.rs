@@ -605,8 +605,6 @@ fn voices_are_independent() {
     assert!(h.engine.is_playing("a"), "unloading b leaves a alone");
 }
 
-// ------------------------------------------------- review-round tests
-
 /// Seconds of tone heard after seeking into `step_3s.flac` (2 s silence, then 1 s tone)
 /// and playing to the end: measured from decoded audio, not from `position()`.
 fn heard_after_seek(h: &H, target: f64) -> f64 {

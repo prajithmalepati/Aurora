@@ -1,10 +1,6 @@
-//! Golden parity test harness.
+//! The answers of the API, against the golden files.
 //!
-//! Seeds in-memory DBs identically to Python `conftest.py:seed_database()`,
-//! builds the axum router, and asserts every golden fixture matches.
-//!
-//! Each Python test module re-seeds the DB, so we replicate that with
-//! separate test functions that each get a fresh seeded DB.
+//! Each test function gets a freshly seeded in-memory DB.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -316,7 +312,7 @@ async fn golden_tags() {
     if let Some(data) = b.get_mut("data").and_then(|d| d.as_object_mut()) {
         data.remove("created_at");
     }
-    // Verify created_at was present (F3 parity)
+    // Verify created_at was present
     let (s2, b2) = send(&app, post_json("/api/tags", r#"{"name":"golden-test-tag-ts-check"}"#)).await;
     assert_eq!(s2, 201);
     assert!(b2.get("data").and_then(|d| d.get("created_at")).is_some(),
@@ -389,7 +385,7 @@ async fn golden_health() {
     // New fields: db_path and data_dir are environment-dependent
     assert!(b["db_path"].is_string(), "db_path should be a string");
     assert!(b["data_dir"].is_string(), "data_dir should be a string");
-    // Golden parity (strip environment-dependent fields first)
+    // Golden (strip environment-dependent fields first)
     let mut b_stripped = b.clone();
     b_stripped.as_object_mut().map(|o| { o.remove("db_path"); o.remove("data_dir") });
     assert_body("health_golden", &b_stripped, &load_golden("health_golden"));
@@ -775,9 +771,7 @@ async fn golden_playlists() {
     assert_eq!(s, 200);
     assert_body("playlists_delete_image_happy", &b, &load_golden("playlists_delete_image_happy"));
 
-    // ── Create and delete a dummy playlist to match Python's autoincrement counter ──
-    // Python's delete test creates "To Be Deleted" (id 5), then deletes it.
-    // We do this before export/import so import gets id 6.
+    // ── Create and delete a dummy playlist (id 5), so that import gets id 6 as in the golden file ──
     let (s, _) = send(&app, post_json("/api/playlists",
         r##"{"name":"To Be Deleted"}"##)).await;
     assert_eq!(s, 201);
@@ -797,12 +791,12 @@ async fn golden_playlists() {
     assert_body("playlists_export_json", &b, &load_golden("playlists_export_json"));
 
     // ── export_m3u8 (playlist 1 = Rock Classics Updated, has song 1) ──
-    // Raw text response (F2 parity: no JSON wrapper)
+    // Raw text response (no JSON wrapper)
     let (s, raw) = send_raw(&app, get("/api/playlists/1/export?format=m3u8")).await;
     assert_eq!(s, 200);
     let expected_m3u8 = "#EXTM3U\n#EXTINF:367,Deep Purple - Highway Star\n/music/rock/Deep Purple - Highway Star.mp3\n";
     assert_eq!(String::from_utf8_lossy(&raw), expected_m3u8,
-        "Golden mismatch for 'playlists_export_m3u8': raw text should match Python parity");
+        "Golden mismatch for 'playlists_export_m3u8': raw text should match the golden file");
 
     // ── export_404 ──
     let (s, b) = send(&app, get("/api/playlists/999/export?format=json")).await;
@@ -1003,7 +997,7 @@ async fn stream_range_tests() {
     assert_eq!(body_bytes.as_ref(), &test_data[206..]);
 
     // ── Unsatisfiable range (start >= file_size) → 416 ──
-    // Starlette parity: 416 omits ETag/Last-Modified, Content-Range has no "bytes " prefix.
+    // 416 omits ETag/Last-Modified, Content-Range has no "bytes " prefix.
     let req = Request::builder()
         .uri("/api/songs/100/stream")
         .header("range", "bytes=300-400")
@@ -1028,9 +1022,8 @@ async fn stream_range_tests() {
     assert_eq!(s, 404);
     assert_body("stream_404_no_file", &b, &load_golden("songs_stream_404_no_file"));
 
-    // ── T3: Multi-range → 416 (an exception on purpose) ──
-    // Starlette multipart is non-RFC-7233; no real audio client sends multi-range.
-    // Rust returns 416 for multi-range instead of replicating the bug.
+    // ── Multi-range → 416 ──
+    // No real audio client sends multi-range.
     let req = Request::builder()
         .uri("/api/songs/100/stream")
         .header("range", "bytes=0-99,200-299")
@@ -1045,7 +1038,7 @@ async fn stream_range_tests() {
     assert!(response.headers().get("etag").is_none(), "multi-range 416 must not include ETag");
     assert!(response.headers().get("last-modified").is_none(), "multi-range 416 must not include Last-Modified");
 
-    // ── T2: ETag + Last-Modified headers present on 200 ──
+    // ── ETag + Last-Modified headers present on 200 ──
     let req = Request::builder()
         .uri("/api/songs/100/stream")
         .body(Body::empty())
@@ -1058,7 +1051,7 @@ async fn stream_range_tests() {
     assert!(lm_200.ends_with(" GMT"), "Last-Modified must be RFC 1123: {}", lm_200);
     let _ = response.into_body().collect().await.unwrap();
 
-    // ── T2: ETag + Last-Modified headers present on 206 ──
+    // ── ETag + Last-Modified headers present on 206 ──
     let req = Request::builder()
         .uri("/api/songs/100/stream")
         .header("range", "bytes=0-99")
@@ -1072,7 +1065,7 @@ async fn stream_range_tests() {
     assert_eq!(lm_200, lm_206, "Last-Modified must be identical on 200 and 206");
     let _ = response.into_body().collect().await.unwrap();
 
-    // ── T2: ETag + Last-Modified headers ABSENT on 416 (Starlette parity) ──
+    // ── ETag + Last-Modified headers ABSENT on 416 ──
     let req = Request::builder()
         .uri("/api/songs/100/stream")
         .header("range", "bytes=300-400")
@@ -1322,7 +1315,7 @@ async fn golden_scanner() {
 // Helper for sharing test utilities
 use aurora_core::scanner::db::create_minimal_wav;
 
-// F3: ADDON integration tests -- mock addon server + CRUD + circuit breaker
+// ADDON integration tests -- mock addon server + CRUD + circuit breaker
 // =============================================================================
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1466,7 +1459,7 @@ async fn golden_addons_circuit_breaker() {
 }
 
 // =============================================================================
-// F3: WATCHER auto-import integration test
+// WATCHER auto-import integration test
 // =============================================================================
 
 #[tokio::test]
