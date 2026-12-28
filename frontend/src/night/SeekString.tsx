@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { formatDuration } from "@/lib/utils"
 import { stringInks } from "./ink"
 import { levelsAt, type Levels, type Levels4 } from "./levels"
-import { clamp, TOO_SOON } from "./math"
+import { clamp } from "./math"
 import { PLACEHOLDER_PALETTE, type Palette } from "./palette"
 import { keySeek, wheelSeek } from "./seek"
 import { spring, step } from "./spring"
@@ -117,10 +117,6 @@ class Painter {
 
   private frame = (now: number) => {
     this.raf = 0
-    if (now - this.last < TOO_SOON && this.drag === null) {
-      this.raf = requestAnimationFrame(this.frame)
-      return
-    }
     const { playing, mode = "full", reduced, levels = null, duration } = this.live()
     const dt = Math.min(0.05, Math.max(0, now - this.last) / 1000 || 0.016)
     this.last = now

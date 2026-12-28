@@ -53,7 +53,7 @@ export function shapeOf(levels: Levels | null, duration: number, width: number):
     for (let k = from; k < to; k++) sum += c[k]
     return levels ? (sum / (to - from)) * strength : 0.4
   })
-  const reach = Math.round(42 / STEP)
+  const reach = Math.round(18 / STEP)
   for (let pass = 0; pass < 3; pass++) {
     a = a.map((_, i) => {
       let sum = 0
@@ -92,7 +92,7 @@ export class Wave {
     this.heardAt = now
     if (!on) return
     this.gone += dt * SPEED * (slow ? 0.5 : 1)
-    const k = 1 - Math.exp(-dt / 0.3)
+    const k = 1 - Math.exp(-dt / 0.13)
     this.near += (levels[0] * 0.6 + levels[1] * 0.6 - this.near) * k
     this.nearer += (this.near - this.nearer) * k
     for (this.part += dt * PER_SECOND; this.part >= 1; this.part--) {
@@ -116,7 +116,7 @@ export class Wave {
     const whole = lerp(this.shape[i], this.shape[i + 1], at - i)
     const s = x1 - x
     const now = clamp(this.past(s)) * Math.exp(-s / 340)
-    return (2.8 + 8.4 * whole + 10 * now) * smooth(0, 52, s) * smooth(-6, 70, x)
+    return (1.6 + 9.6 * whole + 11 * now) * smooth(0, 52, s) * smooth(-6, 70, x)
   }
 
   /** The height of strand k at x, against the line. */

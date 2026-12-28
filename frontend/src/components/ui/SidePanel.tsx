@@ -80,7 +80,7 @@ export function SidePanel({ open, onClose, label, closeLabel, head, children }: 
     return echo(picture.current, () => {
       const well = element.parentElement!.getBoundingClientRect()
       return { x: well.x + element.offsetLeft, y: well.y + element.offsetTop, w: element.offsetWidth, h: element.offsetHeight }
-    }, { soft: 12, most: "rgb(116 114 122)", over: "rgb(19 21 29 / 0.62)" })
+    }, { soft: 28, most: "rgb(116 114 122)", over: "rgb(19 21 29 / 0.62)" })
   }, [mounted])
 
   // focus moves into the panel, and back to where it was

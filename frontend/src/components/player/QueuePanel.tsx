@@ -117,7 +117,7 @@ function SortableQueueItem({
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
         {formatDuration(song.duration)}
       </span>
 
@@ -334,7 +334,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                           {formatDuration(currentSong.duration)}
                         </span>
                         <MoreButton
@@ -441,7 +441,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   </p>
                                 </div>
 
-                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton

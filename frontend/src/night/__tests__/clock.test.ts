@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { SmoothClock, type ClockState } from "../clock"
 
 function world(initial: Partial<ClockState> = {}) {
@@ -18,6 +18,20 @@ describe("SmoothClock", () => {
     const w = world()
     w.wait(100)
     expect(w.clock.get()).toBeCloseTo(10.1)
+  })
+
+  it("stands at the start of a song that joins later, until it is heard", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] })
+    const { usePlayerStore } = await import("@/stores/playerStore")
+    const { playerPosition } = await import("../playerClock")
+    usePlayerStore.setState({ currentSong: { id: 7 } as never, seek: 0, isPlaying: true, isBuffering: false, duration: 200 })
+    usePlayerStore.getState().setCrossfading(true, "the one before", true)
+    vi.advanceTimersByTime(1200)
+    expect(playerPosition()).toBeCloseTo(0)
+    usePlayerStore.setState({ joinsLater: false })
+    vi.advanceTimersByTime(1200)
+    expect(playerPosition()).toBeCloseTo(1.2)
+    vi.useRealTimers()
   })
 
   it("stands still while paused or buffering", () => {

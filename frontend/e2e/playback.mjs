@@ -3290,7 +3290,7 @@ async function usabilityLooks({ page, lib }) {
   const rows = page.locator(".side-panel [data-queue-at]")
   await rows.first().waitFor()
   await sleep(400)
-  const ends = () => page.locator(".side-panel .tabular-nums.w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
+  const ends = () => page.locator(".side-panel .tabular-nums.min-w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
   const lengths = await ends()
   check("looks: the lengths in the queue end on one line", lengths.length === songs.length && new Set(lengths).size === 1, lengths.join())
   await rows.first().hover()

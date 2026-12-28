@@ -128,7 +128,7 @@ float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fr
 vec3 around(){ float x=gl_FragCoord.x/uRes.x,v=(gl_FragCoord.y-uHor2.x)/uRes.y/uHor2.y; vec3 c;
   if(v<0.) c=vec3(.0034,.0044,.0086)+rim(vec2(x,-v))+water(vec2(x,-v))*uAur;
   else { c=mix(vec3(.0060,.0075,.0135),vec3(.0020,.0026,.0058),smoothstep(0.,.9,v))+rim(vec2(x,v))+skyAbove(vec2(x,v),3.2*(1.-smoothstep(0.,.13,v)))*uAur;
-    vec2 g=vec2(x*2.-1.,v)*vec2(150.,66.),id=floor(g); float k=h2(id+3.1);
+    vec2 g=vec2(x*2.-1.,v*uHor2.y/.62)*vec2(150.,66.),id=floor(g); float k=h2(id+3.1);
     if(k>.986){vec2 off=vec2(h2(id+7.),h2(id+9.))-.5; c+=smoothstep(.15,.0,length(fract(g)-.5-off*.6))*(k-.986)*24.*smoothstep(.06,.3,v)*uStars;} }
   return mix(c,held(c*.72),uHeld); }
 void main(){ vec3 clear=uClear>0.?around():vec3(0.); if(uClear>=1.){ o=vec4(clear,1); return; }
@@ -208,18 +208,16 @@ precision highp float; out vec4 o; uniform vec2 uSize; uniform float uThr; ${SOF
 void main(){vec2 p=vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y)/uSize*uRes; vec3 w=soft(p,4.6); o=vec4(max(soft(p,2.6)-uThr,0.)*.24+max(w-uThr*.8,0.)*.32,dot(w,vec3(.33)));}`
 /* Under a page's covers their ground goes on to the bottom of the window. Where words stand it is dim: the pictures on it
    fade with every step toward the viewer. Nothing of what stands above is mirrored there: a cover made soft and drawn out
-   over a whole list is a smudge in its middle. Behind the player the ground comes up again, in the sky's light. uShore: where the change begins and where it is done, the player's top, how much of a
-   page there is. */
+   over a whole list is a smudge in its middle. uShore: where the change begins and
+   where it is done, and how much of a page there is. */
 export const FS_COMP = `#version 300 es
-precision highp float; out vec4 o; uniform sampler2D uS,uB; uniform float uHead,uNP,uBloom,uK; uniform vec4 uShore; uniform vec3 uLand; uniform vec4 uList; uniform vec2 uWater; ${SOFT}${HELD}
+precision highp float; out vec4 o; uniform sampler2D uS,uB; uniform float uNP,uBloom,uK; uniform vec3 uShore,uLand; uniform vec4 uList; uniform vec2 uWater,uRes; ${HELD}
 vec3 tone(vec3 c){c=c/(1.+max(c-.72,0.)*.85);return pow(max(c,0.),vec3(1./2.2));}
 void main(){ vec2 uv=gl_FragCoord.xy/uRes; float y=uRes.y-gl_FragCoord.y; vec3 c=textureLod(uS,uv,0.).rgb;
   c+=textureLod(uB,uv,0.).rgb*uBloom; c*=1.-uNP*.50*smoothstep(uRes.y*.66,uRes.y*.88,y);
-  float on=uShore.w*smoothstep(uShore.x,uShore.y,y);
-  if(on>.001){ float t=clamp((y-uShore.y)/(uRes.y-uShore.y),0.,1.),dock=smoothstep(uShore.z-24.*uK,uShore.z+40.*uK,y); dock*=dock;
-    vec3 g=uLand+c*mix(.10+.32*exp(-t*3.2),.70,smoothstep(uShore.z,uShore.z+50.*uK,y));
-    if(dock>0.) g+=soft(vec2(gl_FragCoord.x,uShore.y*.1),6.)*.62*dock;
-    float l=dot(g,vec3(.2126,.7152,.0722)),cap=mix(.0155,.11,dock); c=mix(c,g*cap/(cap+max(l-cap*.45,0.)),on); }
+  float on=uShore.z*smoothstep(uShore.x,uShore.y,y);
+  if(on>.001){ float t=clamp((y-uShore.y)/(uRes.y-uShore.y),0.,1.); vec3 g=uLand+c*(.10+.32*exp(-t*3.2));
+    float l=dot(g,vec3(.2126,.7152,.0722)); const float cap=.0155; c=mix(c,g*cap/(cap+max(l-cap*.45,0.)),on); }
   // with the sky all around, behind a list and the side bar the whole picture is a little darker, and never lighter than words can stand on
   float list=uList.z*max(smoothstep(uList.x,uList.y,y),1.-smoothstep(uList.w-30.*uK,uList.w+230.*uK,gl_FragCoord.x));
   // the covers on the ground are pictures under words: quieter than the sky's soft light
