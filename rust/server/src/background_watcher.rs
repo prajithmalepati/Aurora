@@ -411,6 +411,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         put_song(&music.path().join("album/b.wav"));
         comes_to(&db_path, SONGS, 2).await;
+        // the songs are there a moment before the time of the look
+        comes_to(&db_path, "SELECT COUNT(last_scan_at) FROM watched_folders", 1).await;
 
         // the writing itself may call for one more; then twice the quiet window goes by without any
         let (begun, mut since) = (Instant::now(), Instant::now());
