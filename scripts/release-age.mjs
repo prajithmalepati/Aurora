@@ -13,7 +13,9 @@ export const DAYS = 7
  * "npm:name@version" or "crate:name@version" -> why it may be younger. One from
  * outside the registry is named with its origin, as this script prints it.
  */
-export const EXCEPTIONS = {}
+export const EXCEPTIONS = {
+  "crate:zbus_macros@5.19.1": "zbus 5.19.1 needs it, the fix of RUSTSEC-2026-0724",
+}
 
 const NPM_LOCKS = ["frontend/package-lock.json"]
 const CARGO_LOCKS = ["rust/Cargo.lock", "frontend/src-tauri/Cargo.lock"]
