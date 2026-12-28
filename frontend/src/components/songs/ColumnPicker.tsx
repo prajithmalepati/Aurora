@@ -20,7 +20,8 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
-import { TOGGLEABLE_COLUMN_IDS, DEFAULT_ORDER, FIXED_COLUMN_IDS, getColumn, type ColumnId } from "./columns"
+import { TOGGLEABLE_COLUMN_IDS, DEFAULT_ORDER, FIXED_COLUMN_IDS, type ColumnId } from "@/lib/columns"
+import { getColumn } from "./columns"
 
 // ── Sortable item ──────────────────────────────────────────────────
 function SortableColumnItem({

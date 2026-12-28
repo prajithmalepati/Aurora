@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { ALL_COLUMN_IDS, FIXED_COLUMN_IDS } from "@/components/songs/columns"
+import { DEFAULT_ORDER, FIXED_COLUMN_IDS } from "@/lib/columns"
 
 const kept = vi.hoisted(() => {
   const kept = new Map<string, string>()
@@ -29,13 +29,13 @@ beforeEach(() => {
 describe("columns that are ticked", () => {
   for (const ctx of CONTEXTS) {
     it(`are drawn: ${ctx}`, () => {
-      for (const id of ALL_COLUMN_IDS.filter((id) => !FIXED_COLUMN_IDS.includes(id))) {
+      for (const id of DEFAULT_ORDER.filter((id) => !FIXED_COLUMN_IDS.includes(id))) {
         if (drawn(ctx).includes(id)) store().toggleVisible(ctx, id)
         expect(drawn(ctx), `${id} unticked`).not.toContain(id)
         store().toggleVisible(ctx, id)
         expect(drawn(ctx), `${id} ticked`).toContain(id)
       }
-      expect([...drawn(ctx)].sort()).toEqual([...ALL_COLUMN_IDS].sort())
+      expect([...drawn(ctx)].sort()).toEqual([...DEFAULT_ORDER].sort())
     })
   }
 

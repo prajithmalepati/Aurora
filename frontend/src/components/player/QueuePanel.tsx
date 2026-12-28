@@ -15,7 +15,7 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import {
   DndContext,
   closestCenter,

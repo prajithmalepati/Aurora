@@ -8,7 +8,7 @@ export interface Named {
 }
 
 /** `GET /api/library/index`: one entry per song in every column, ordered by id, null where unknown. */
-export interface SongColumns {
+interface SongColumns {
   id: number[]
   title: (string | null)[]
   artist: (string | null)[]
@@ -48,7 +48,7 @@ export interface FacetValue {
   total: number
 }
 
-export interface Facet {
+interface Facet {
   /** in the order a menu lists them */
   values: FacetValue[]
   /** song i has the values `codes[offsets[i]..offsets[i + 1]]` */

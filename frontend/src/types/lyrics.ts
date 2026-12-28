@@ -6,7 +6,7 @@ export interface LyricLine {
   latin?: string | null
 }
 
-export type LyricsSource = "lrc_file" | "embedded" | "lrclib"
+type LyricsSource = "lrc_file" | "embedded" | "lrclib"
 
 export interface Lyrics {
   source: LyricsSource | null

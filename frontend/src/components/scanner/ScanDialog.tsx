@@ -14,7 +14,7 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useImportStore } from "@/stores/importStore"
 import { api, ApiError } from "@/lib/api"
 import { PlaylistChoice } from "./PlaylistChoice"
-import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
+import { playlistMode, scanRequest, type PlaylistMode } from "@/lib/playlistMode"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 

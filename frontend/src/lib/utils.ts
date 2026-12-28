@@ -31,16 +31,6 @@ export function formatFileSize(bytes: number | null | undefined): string {
   return `${size.toFixed(decimals)} ${units[unitIndex]}`
 }
 
-/** Return a color tag for file format badge styling */
-export function formatColor(format: string | null | undefined): string {
-  if (!format) return "default"
-  const fmt = format.toLowerCase()
-  if (fmt === "flac" || fmt === "m4a_alac" || fmt === "wav") return "lossless"
-  if (fmt.includes("m4a") || fmt === "aac" || fmt === "ogg" || fmt === "opus") return "compressed"
-  if (fmt === "mp3") return "mp3"
-  return "default"
-}
-
 /** The name of a file format as people know it. */
 export function formatLabel(format: string): string {
   const fmt = format.toLowerCase()

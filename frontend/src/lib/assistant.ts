@@ -1,6 +1,6 @@
 /* An assistant on this computer, while the user lets one: the window keeps a stream open for its
    commands, does them with the same functions as the buttons, and says what is playing. */
-import { refresh } from "@/components/menu/actions"
+import { refresh } from "@/stores/refresh"
 import { api } from "@/lib/api"
 import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { errorMessage } from "@/lib/errorMessage"

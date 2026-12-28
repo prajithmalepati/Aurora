@@ -4,7 +4,7 @@ vi.hoisted(() => {
   Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } })
 })
 const refresh = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
-vi.mock("@/components/menu/actions", () => ({ refresh }))
+vi.mock("@/stores/refresh", () => ({ refresh }))
 
 import { api } from "@/lib/api"
 import { openToolDoor } from "@/lib/toolDoor"

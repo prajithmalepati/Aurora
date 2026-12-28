@@ -10,7 +10,7 @@ import { usePanelStore } from "@/stores/panelStore"
 const GAP = 12
 
 /** Where the panel's left edge comes to stand (see .side-well and .side-panel). */
-export const panelEdge = (width: number) => width - 16 - Math.min(384, Math.min(440, width) - 32)
+const panelEdge = (width: number) => width - 16 - Math.min(384, Math.min(440, width) - 32)
 
 /** How the panel moves. */
 const COMES: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }

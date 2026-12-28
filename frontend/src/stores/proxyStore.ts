@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
 
-export interface ProxyForm {
+interface ProxyForm {
   address: string
   username: string
   password: string

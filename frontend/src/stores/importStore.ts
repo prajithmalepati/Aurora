@@ -6,7 +6,7 @@ import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { ScanRequest } from "@/components/scanner/playlistMode"
+import type { ScanRequest } from "@/lib/playlistMode"
 import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */

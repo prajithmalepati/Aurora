@@ -1,6 +1,6 @@
 import { create } from "zustand"
 
-export type UpdateStatus = "idle" | "available" | "downloading" | "installed" | "error"
+type UpdateStatus = "idle" | "available" | "downloading" | "installed" | "error"
 
 /** The last look that found nothing newer. It is kept over a restart. */
 interface Newest {

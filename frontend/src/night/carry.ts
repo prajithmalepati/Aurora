@@ -28,7 +28,7 @@ export function indexAfter(i: number, { from, to }: Way): number {
   return to <= i && i < from ? i + 1 : i
 }
 
-export const back = ({ from, to }: Way): Way => ({ from: to, to: from })
+const back = ({ from, to }: Way): Way => ({ from: to, to: from })
 
 /** Where the song at `from` goes when its cover is let go `place` places from the current one, before it or after it.
  *  Where the queue has ended it goes to the end; with `loop` it has no ends, and the current song may stand there a

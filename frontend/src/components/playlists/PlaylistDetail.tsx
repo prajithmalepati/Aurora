@@ -45,7 +45,7 @@ import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { playlistTarget } from "@/components/menu/targets"
 
 interface PlaylistDetailProps {

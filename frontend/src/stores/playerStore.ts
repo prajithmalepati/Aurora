@@ -222,7 +222,7 @@ const songStartsAfter = (
   nextSong: Song,
 ) => (s.queue.length > 1 && s.currentSong?.id === nextSong.id ? s.songStarts + 1 : s.songStarts)
 
-export type SleepTimer =
+type SleepTimer =
   | { mode: "minutes"; endsAt: number }
   | { mode: "end-of-track" }
   | null

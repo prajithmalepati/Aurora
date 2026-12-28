@@ -18,7 +18,7 @@ vec3 keyLight(vec2 w){ vec3 L=vec3(0);
 float ringAt(vec2 w){ if(uRing<0.) return 0.; float d=length(w-uRingP),r=uRing*1700.; float q=(d-r)/((90.+uRing*120.)*uPulse.y); return uPulse.x*exp(-q*q)*exp(-uRing*uPulse.z); }
 vec3 aurLight(vec2 w){ float a=smoothstep(.40,.85,ns(w*vec2(.0013,.0026)+vec2(uT*.03,-uT*.02))); return pal(.1+.9*ns(w*vec2(.0009,.0016)+vec2(9.+uT*.012,3.)))*a*(.30+uLoud*.9); }
 `
-export const CAM = `
+const CAM = `
 uniform vec2 uRes; uniform vec3 uC,uView; uniform float uTh,uF; uniform vec2 uO; // uView: this world made smaller and moved, in px
 vec4 project(vec3 P){ vec3 q=P-uC; float s=sin(uTh),c=cos(uTh);
   float yc=q.y*c+q.z*s, zc=q.y*s-q.z*c; const float n=30.,f=16000.;
@@ -40,7 +40,7 @@ void main(){
 const BLEND = `
   o=vec4(mix(sum,texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb,uKeep),1.); }`
 /* The aurora seen from the ground: walk up each line of sight and add the winding ribbons it crosses. */
-export const FS_AUR = `${SKY}${VIEW} const float N=16.;
+const FS_AUR = `${SKY}${VIEW} const float N=16.;
   vec2 mid=r.xz/r.y*1.15*.34; vec2 wp=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85; float patchy=smoothstep(.20,.60,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
   float e=texture(uEnv,vec2(uv.x,.5)).r, k=.34/r.y; // k: how far the ground plane moves per unit of view
@@ -53,7 +53,7 @@ export const FS_AUR = `${SKY}${VIEW} const float N=16.;
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);${BLEND}`
 /* The same ribbons with a richer cloth: the field they lie in is bent a second time and more closely, the light climbs
    twice as high from a bright hem, and lies in pleats where a sheet is broad. */
-export const FS_SILK = `${SKY}${VIEW} const float N=18.;
+const FS_SILK = `${SKY}${VIEW} const float N=18.;
   vec2 over=r.xz/r.y*.37, mid=over*1.15; // where this pixel looks through the sky, at its hem and a little above
   vec2 bend=vec2(nf(mid*.62+vec2(uT*.016,3.)),nf(mid*.62+vec2(17.,-uT*.013)))-.5;
   vec2 fold=vec2(nf(mid*1.55+vec2(7.-uT*.020,uT*.011)),nf(mid*1.55+vec2(uT*.017,23.)))-.5;
@@ -75,7 +75,7 @@ export const FS_SILK = `${SKY}${VIEW} const float N=18.;
 /* As it is seen from the ground in the north: two sheets that hang upright, run off at an angle and fold back on
    themselves. Each is a line over the ground, walked in steps; a step lights the columns of pixels it stands in, the more
    the closer to edge on it is seen. */
-export const FS_CURTAIN = `${SKY}
+const FS_CURTAIN = `${SKY}
 // where a sheet hangs over the ground: x to the side, y away. k: where it begins, which way it runs, its own place in time
 vec2 hangs(float s,vec4 k){ float fold=s*1.65-uT*.045+k.w; vec2 along=vec2(k.z*.80,.60);
   float side=1.3*(.75+.45*sin(s*.41+uT*.017+k.w*2.))*sin(fold)+.7*sin(s*.33-uT*.011+k.w);
@@ -199,7 +199,7 @@ void main(){ float s=uBox.z,r=s*.065*${SUPER.reach}; vec2 q=abs(vL)-s*.5+r; floa
 export const FS_QUARTER = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uS; uniform vec2 uSize; void main(){ vec2 p=gl_FragCoord.xy/uSize,d=.25/uSize; vec3 c=vec3(0);
   for(int i=0;i<4;i++) c+=min(textureLod(uS,p+d*vec2(i&1,i>>1)*2.-d,0.).rgb,vec3(6.)); o=vec4(c*.25,1);}`
-export const SOFT = `
+const SOFT = `
 uniform sampler2D uH; uniform float uStart; uniform vec2 uRes; vec3 S(vec2 p,float l){return textureLod(uH,vec2(p.x,uRes.y-p.y)/uRes,l-uStart).rgb;}
 vec3 soft(vec2 p,float l){float e=exp2(l+1.)*.62;vec3 s=S(p,l)*4.;for(int i=0;i<4;i++){float a=float(i)*1.5708+.4;vec2 d=vec2(cos(a),sin(a))*e;s+=S(p+d,l)*2.+S(p+d.yx*vec2(1.5,-1.5),l);}return s/16.;}
 `

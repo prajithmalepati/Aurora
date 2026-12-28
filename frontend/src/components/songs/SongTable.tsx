@@ -11,7 +11,8 @@ import type { Song } from "@/types"
 import { rowsWith, type WaitingAt } from "@/lib/waiting"
 import { SongRow, type RowActions } from "./SongRow"
 import { WaitingRow, type WaitingActions } from "./WaitingRow"
-import { getColumn, type ColumnId, type ColumnDef, DEFAULT_ORDER } from "./columns"
+import { DEFAULT_ORDER, type ColumnId } from "@/lib/columns"
+import { getColumn, type ColumnDef } from "./columns"
 
 import { SortTool } from "@/components/ui/SortTool"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -310,7 +311,7 @@ export function SongTable({
   const [pull, setPull] = useState<{ id: ColumnId; moved: number; from: PullColumn[]; noRoom: string } | null>(null)
   const pulled = pull && pulledWidths(pull.from, pull.id, pull.moved)
   const widthOf = (col: ColumnDef) => {
-    if (col.id === "title") return col.minWidth ?? 200
+    if (col.id === "title") return col.minWidth
     return pulled?.[col.id] ?? columnConfig.widths[col.id] ?? col.defaultWidth ?? 100
   }
   const [listRef, listWidth] = useListWidth()
@@ -337,13 +338,13 @@ export function SongTable({
   // what the title has above its smallest; a line is pulled no further than there is room
   const free = listWidth === null ? 0 : Math.max(0, listWidth - tableMinWidth)
   const drawnNow = (): PullColumn[] =>
-    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth ?? 48 }))
+    visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth }))
   // none on a phone, where the list scrolls sideways
   const grip = listWidth === null ? undefined : (col: ColumnDef) => (
     <ColumnGrip
       label={col.label}
       width={widthOf(col)}
-      min={col.minWidth ?? 48}
+      min={col.minWidth}
       max={pulledWidths(drawnNow(), col.id, -listWidth)[col.id] ?? widthOf(col)}
       usual={col.defaultWidth ?? 100}
       held={pull?.id === col.id}

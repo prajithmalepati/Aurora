@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { columnsWithoutRoom } from "../columnFit"
-import type { ColumnId } from "../columns"
+import type { ColumnId } from "@/lib/columns"
 
 const WIDTHS: Record<ColumnId, number> = {
   index: 48, title: 240, type: 64, duration: 96, artist: 160, album: 160,

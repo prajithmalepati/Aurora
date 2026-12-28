@@ -3,7 +3,7 @@ import { FLAT, toEqualizer, type Equalizer } from "@/lib/equalizer"
 import { toKeys, type ChangedKeys } from "@/lib/shortcuts"
 import { store, stored } from "@/lib/storage"
 
-export type AudioEngine = "web" | "native"
+type AudioEngine = "web" | "native"
 export type CrossfadeCurve = "linear" | "equalpower" | "overlap" | "lagged"
 export type LightShow = "full" | "calm" | "off"
 /** what the northern lights look like */

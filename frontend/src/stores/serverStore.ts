@@ -111,7 +111,7 @@ export function passMessage({ added, updated, restored, missing }: Pass, name: s
   return parts.length ? parts.join(", ") : `Nothing new on ${name}`
 }
 
-export const heldMessage = (n: number, name: string) => `${songs(n)} on ${name} were not there. Aurora has kept them. You can decide in Settings.`
+const heldMessage = (n: number, name: string) => `${songs(n)} on ${name} were not there. Aurora has kept them. You can decide in Settings.`
 
 /** Reads a server's songs, telling how many it has come to. */
 async function sync(

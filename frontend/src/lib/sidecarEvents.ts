@@ -35,7 +35,7 @@ export async function waitForSidecar(everyMs = 50): Promise<void> {
   }
 }
 
-export function installSidecarEvents(): void {
+function installSidecarEvents(): void {
   if (!inShell()) return
   void (async () => {
     try {
