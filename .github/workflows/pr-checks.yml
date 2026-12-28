@@ -132,6 +132,9 @@ jobs:
       - name: Comments speak of the code as it is
         run: node --test scripts/tests/comments.test.mjs && node scripts/comments.mjs
 
+      - name: The same Rust lints everywhere
+        run: node --test scripts/tests/lints.test.mjs
+
       # Fails on a new package whose licence is not on the allow list, or has no text
       - name: Licences of what ships
         run: node --test scripts/tests/notices.test.mjs && node scripts/notices.mjs
