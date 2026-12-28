@@ -262,7 +262,7 @@ const STARTERS: [(&str, &str); 4] = [
 
 /// POST /api/smart-playlists/starter — create the starter smart playlists,
 /// skipping any whose name is already taken. Returns the created ones.
-pub async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
+pub(crate) async fn create_starter_smart_playlists(State(state): State<Arc<AppState>>) -> Response {
     let conn = state.conn.lock().await;
     let mut created = Vec::new();
     for (name, query) in STARTERS {

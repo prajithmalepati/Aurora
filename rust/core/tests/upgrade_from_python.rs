@@ -1,5 +1,6 @@
 //! Aurora up to 1.0.0 had a backend in Python. `fixtures/library-0.1.1.sql` is a
 //! library written by the one of 0.1.1: it must open with everything in it.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use aurora_core::db::open_and_migrate;
 use rusqlite::{Connection, types::Value};

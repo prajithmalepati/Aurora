@@ -349,7 +349,6 @@ const SCAN_BATCH_SIZE: usize = 50;
 /// failing batch is rolled back and the error is returned.
 ///
 /// Returns a detailed summary.
-#[allow(clippy::collapsible_if)]
 pub fn import_scanned_songs(
     conn: &Connection,
     folder_path: &str,
@@ -363,7 +362,6 @@ pub fn import_scanned_songs(
 
 /// Same as [`import_scanned_songs`], with [`ImportOptions`]. Folder playlists
 /// that exist, or that a watched folder asks for, are kept up either way.
-#[allow(clippy::collapsible_if)]
 pub fn import_scanned_songs_opts(
     conn: &Connection,
     folder_path: &str,
@@ -536,51 +534,51 @@ pub fn import_scanned_songs_opts(
 
     // Optional playlist creation/population
     let ordered_ids = dedup_preserve_order(&playlist_song_ids);
-    if let Some(pl_name) = playlist_name {
-        if !ordered_ids.is_empty() {
-            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            let existing_playlist = conn
-                .query_row(
-                    "SELECT id FROM playlists WHERE name = ?1",
-                    [pl_name],
+    if let Some(pl_name) = playlist_name
+        && !ordered_ids.is_empty()
+    {
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let existing_playlist = conn
+            .query_row(
+                "SELECT id FROM playlists WHERE name = ?1",
+                [pl_name],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+
+        let smart = match existing_playlist {
+            Some(pid) => {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
+                    [pid],
                     |row| row.get::<_, i64>(0),
-                )
-                .optional()?;
-
-            let smart = match existing_playlist {
-                Some(pid) => {
-                    conn.query_row(
-                        "SELECT COUNT(*) FROM smart_playlist_definitions WHERE playlist_id = ?1",
-                        [pid],
-                        |row| row.get::<_, i64>(0),
-                    )? > 0
-                }
-                None => false,
-            };
-            if smart {
-                println!("Scan: playlist '{pl_name}' is a smart playlist; not adding songs to it");
-                tx.commit()?;
-            } else {
-            let playlist_id = if let Some(pid) = existing_playlist {
-                pid
-            } else {
-                conn.execute(
-                    "INSERT INTO playlists (name, created_at, updated_at) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pl_name, now, now],
-                )?;
-                conn.last_insert_rowid()
-            };
-
-            let end = crate::db::waiting::end_of(conn, playlist_id)?;
-
-            for (i, song_id) in ordered_ids.iter().enumerate() {
-                conn.execute(
-                    "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![playlist_id, song_id, end + i as i64, now],
-                )?;
+                )? > 0
             }
+            None => false,
+        };
+        if smart {
+            println!("Scan: playlist '{pl_name}' is a smart playlist; not adding songs to it");
             tx.commit()?;
-            }
+        } else {
+        let playlist_id = if let Some(pid) = existing_playlist {
+            pid
+        } else {
+            conn.execute(
+                "INSERT INTO playlists (name, created_at, updated_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![pl_name, now, now],
+            )?;
+            conn.last_insert_rowid()
+        };
+
+        let end = crate::db::waiting::end_of(conn, playlist_id)?;
+
+        for (i, song_id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![playlist_id, song_id, end + i as i64, now],
+            )?;
+        }
+        tx.commit()?;
         }
     }
 
@@ -803,7 +801,6 @@ fn duplicate_of<'a>(rows: &'a [Namesake], file: &ScannedMetadata, scan_prefix: &
 /// Runs inside the caller's batch transaction. Returns whether the song is new
 /// to the file's folder: just added, or there by a better copy from now on.
 /// `art_path` is the name of the file's cover, saved already.
-#[allow(clippy::collapsible_if)]
 fn import_one(
     conn: &Connection,
     metadata: &ScannedMetadata,

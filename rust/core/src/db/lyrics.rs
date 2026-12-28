@@ -79,11 +79,6 @@ pub fn put_cached(conn: &Connection, song_id: i64, c: &CachedLyrics) -> Result<(
     Ok(())
 }
 
-pub fn delete_cached(conn: &Connection, song_id: i64) -> Result<()> {
-    conn.execute("DELETE FROM lyrics_cache WHERE song_id = ?1", params![song_id])?;
-    Ok(())
-}
-
 /// A song is called something else now: what was looked up under the old words
 /// is forgotten, so that it is asked for again. Words from the file, an .lrc or
 /// the user's server stay; only "asked, none with times" is taken off them.
@@ -127,7 +122,7 @@ mod tests {
         let c2 = CachedLyrics { source: SOURCE_NONE.into(), synced: None, plain: None, fetched_at: 20 };
         put_cached(&conn, 1, &c2).unwrap();
         assert_eq!(get_cached(&conn, 1).unwrap().unwrap(), c2);
-        delete_cached(&conn, 1).unwrap();
+        conn.execute("DELETE FROM lyrics_cache", []).unwrap();
         assert!(get_cached(&conn, 1).unwrap().is_none());
         assert_eq!(song_lookup(&conn, 1).unwrap().unwrap().title, "t");
         assert!(song_lookup(&conn, 2).unwrap().is_none());

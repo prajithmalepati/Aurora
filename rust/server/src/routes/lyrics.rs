@@ -36,7 +36,7 @@ const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const SAME_LENGTH_SECS: f64 = 2.0;
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     use axum::routing::get;
     axum::Router::new()
         .route("/api/songs/{song_id}/lyrics", get(get_lyrics))

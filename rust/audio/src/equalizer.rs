@@ -53,7 +53,7 @@ pub(crate) struct Equalizer {
 }
 
 impl Equalizer {
-    pub fn new(rate: SampleRate) -> Self {
+    pub(crate) fn new(rate: SampleRate) -> Self {
         Self {
             rate: rate.get(),
             version: AtomicU32::new(0),
@@ -64,7 +64,7 @@ impl Equalizer {
     }
 
     /// `None` is off. Values are held to the allowed range; what is not a number is 0 dB.
-    pub fn set(&self, gains: Option<Gains>) {
+    pub(crate) fn set(&self, gains: Option<Gains>) {
         let setting = gains.map_or(FLAT, |gains| {
             let lifts = gains.map(|db| {
                 let db = if db.is_finite() { db.clamp(-MAX_GAIN, MAX_GAIN) } else { 0.0 };
@@ -80,11 +80,11 @@ impl Equalizer {
         self.version.fetch_add(1, Ordering::Release);
     }
 
-    pub fn needs_limiter(&self) -> bool {
+    pub(crate) fn needs_limiter(&self) -> bool {
         self.needs_limiter.load(Ordering::Relaxed)
     }
 
-    pub fn set_limited(&self, limited: bool) {
+    pub(crate) fn set_limited(&self, limited: bool) {
         self.limited.store(limited, Ordering::Relaxed);
     }
 
@@ -227,7 +227,7 @@ pub(crate) struct Equalized<S> {
 }
 
 impl<S: Source> Equalized<S> {
-    pub fn new(src: S, shared: Arc<Equalizer>) -> Self {
+    pub(crate) fn new(src: S, shared: Arc<Equalizer>) -> Self {
         let (rate, channels) = (src.sample_rate().get(), usize::from(src.channels().get()));
         Self {
             src,

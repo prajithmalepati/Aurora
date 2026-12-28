@@ -20,7 +20,7 @@ use aurora_core::subsonic::Address;
 use super::{envelope, lyrics};
 use crate::AppState;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/proxy", get(show).put(set))
 }
 

@@ -1,5 +1,6 @@
 //! `aurora_server mcp`, as an assistant runs it: a real server, a stand-in
 //! window, and a conversation over stdin and stdout.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

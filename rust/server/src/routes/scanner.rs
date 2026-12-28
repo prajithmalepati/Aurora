@@ -189,7 +189,6 @@ pub async fn scan_folder_stream(
     }
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_clone = cancel.clone();
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
     let options = req.options();
@@ -219,7 +218,7 @@ pub async fn scan_folder_stream(
             },
         };
 
-        let cancel_for_cb = cancel_clone.clone();
+        let cancel_for_cb = cancel.clone();
         let tx_cb = tx.clone();
         let progress_cb = |evt: aurora_core::scanner::db::ScanProgress| {
             let json = serde_json::to_string(&evt).unwrap_or_default();
@@ -234,7 +233,7 @@ pub async fn scan_folder_stream(
             &conn,
             &folder_path,
             playlist_name.as_deref(),
-            Some(&cancel_clone),
+            Some(&cancel),
             Some(&progress_cb),
             options,
         );

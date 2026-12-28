@@ -23,7 +23,7 @@ const BUSY: Error = Error::Unreachable("it says it is too busy");
 
 /// Why a song did not come.
 #[derive(Debug)]
-pub enum Fault {
+pub(crate) enum Fault {
     Remote(Error),
     /// The file is not of the size the library knows: another one than at the last look.
     Changed,
@@ -47,7 +47,7 @@ impl From<io::Error> for Fault {
 }
 
 /// The largest song taken from a server, whether it is played or kept.
-pub fn largest(remote: &Remote) -> u64 {
+pub(crate) fn largest(remote: &Remote) -> u64 {
     match remote {
         Remote::Storage(s) => s.client.limits().stream_bytes,
         Remote::Music(client) => client.limits().stream_bytes,
@@ -97,7 +97,7 @@ fn half(folder: &Folder, song: &Song) -> Option<(u64, String)> {
 
 /// Fetch `song` into its `.part` and say how large it is. `room` is how large it may be. `key` names its server:
 /// what plays from there goes first.
-pub async fn fetch(
+pub(crate) async fn fetch(
     folder: &Folder,
     remote: &Remote,
     song: &Song,

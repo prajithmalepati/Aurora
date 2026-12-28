@@ -15,7 +15,7 @@ use crate::{SidecarState, lock};
 /// What the updater's own script makes an `Update` of.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Found {
+pub(crate) struct Found {
     rid: tauri::ResourceId,
     current_version: String,
     version: String,
@@ -97,7 +97,7 @@ fn through(builder: reqwest::ClientBuilder, file: &Path) -> reqwest::ClientBuild
 }
 
 #[tauri::command]
-pub async fn look_for_update(webview: tauri::Webview) -> Result<Option<Found>, String> {
+pub(crate) async fn look_for_update(webview: tauri::Webview) -> Result<Option<Found>, String> {
     let app = webview.app_handle().clone();
     let file = tauri::async_runtime::spawn_blocking(move || secrets_file(&app)).await.map_err(|e| e.to_string())?;
     let file = file.ok_or("whether there is a proxy is not known")?;

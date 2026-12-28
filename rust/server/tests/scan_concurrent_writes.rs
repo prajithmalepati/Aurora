@@ -1,5 +1,6 @@
 //! A long scan must not block other writers: the scan commits in batches and
 //! extracts metadata outside any write transaction.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

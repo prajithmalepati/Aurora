@@ -1,4 +1,5 @@
 //! The door for programs that bring new songs: its key, its three calls and what they refuse.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

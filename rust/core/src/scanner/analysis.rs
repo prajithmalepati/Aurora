@@ -63,14 +63,8 @@ fn median_cut(pixels: Vec<Pixel>, count: usize) -> Vec<Pixel> {
 
     while buckets.len() < count {
         // Pick the bucket with the most pixels (widest range also valid)
-        let idx = buckets
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, b)| b.len())
-            .map(|(i, _)| i)
-            .unwrap();
-
-        if buckets[idx].len() < 2 {
+        let Some((idx, most)) = buckets.iter().enumerate().max_by_key(|(_, b)| b.len()) else { break };
+        if most.len() < 2 {
             break; // Can't split further
         }
 

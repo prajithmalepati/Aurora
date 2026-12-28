@@ -1,5 +1,6 @@
 //! What Aurora does for an add-on beyond passing requests on: the header the
 //! user gave it, and a new link when one ends in the middle of a song.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

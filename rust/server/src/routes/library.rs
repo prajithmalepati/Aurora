@@ -40,6 +40,6 @@ async fn index(State(state): State<Arc<AppState>>) -> Response {
 }
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/library/index", get(index))
 }

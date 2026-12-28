@@ -1,4 +1,5 @@
 //! Sound devices that come, go, refuse and stand still. All of them are pretended.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use aurora_audio::{
     AudioError, DeviceWatch, Devices, Engine, ErrorSink, Event, Gains, Meter, NullOutput, OpenOutput, Output,

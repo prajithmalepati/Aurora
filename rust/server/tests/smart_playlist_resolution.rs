@@ -1,6 +1,7 @@
 //! Integration tests for GET /api/smart-playlists/{id}/songs.
 //!
 //! TDD: tests written before implementation.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

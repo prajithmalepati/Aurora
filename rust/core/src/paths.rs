@@ -160,6 +160,7 @@ mod tests {
             unsafe { std::env::set_var("AURORA_PROBE_DIR", &value) };
             assert_eq!(env_path("AURORA_PROBE_DIR"), taken.then_some(value));
         }
+        // SAFETY: as above
         unsafe { std::env::remove_var("AURORA_PROBE_DIR") };
     }
 
@@ -214,6 +215,7 @@ mod tests {
         // SAFETY: only this test reads or writes this variable
         unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", &tmp) };
         assert_eq!(super::playlist_images_dir(), tmp);
+        // SAFETY: as above
         unsafe { std::env::remove_var("AURORA_PLAYLIST_IMAGES_DIR") };
         assert_eq!(super::playlist_images_dir(), *super::PLAYLIST_IMAGES_DIR);
     }

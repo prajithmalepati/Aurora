@@ -1,5 +1,6 @@
 //! The door for an assistant: what its key may do, the file that holds it, and
 //! how a command reaches the window.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -16,7 +16,7 @@ use crate::AppState;
 const NEWEST: &str = "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest";
 const MOST_BYTES: u64 = 1024 * 1024;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/update/newest", get(newest))
 }
 

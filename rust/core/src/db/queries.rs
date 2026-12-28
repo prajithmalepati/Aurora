@@ -66,37 +66,37 @@ fn sort_column(sort: &str) -> &'static str {
 /// Row index constants for the SONG_SELECT columns.
 /// These MUST match the column order in SONG_SELECT exactly.
 mod col {
-    pub const ID: usize = 0;
-    pub const TITLE: usize = 1;
-    pub const ARTIST: usize = 2;
-    pub const ALBUM: usize = 3;
-    pub const DURATION: usize = 4;
-    pub const FILE_PATH: usize = 5;
-    pub const FILE_FORMAT: usize = 6;
-    pub const ALBUM_ART_PATH: usize = 7;
-    pub const SOURCE: usize = 8;
-    pub const BITRATE: usize = 9;
-    pub const SAMPLE_RATE: usize = 10;
-    pub const BIT_DEPTH: usize = 11;
-    pub const FILE_SIZE: usize = 12;
-    pub const WAVEFORM_PEAKS: usize = 13;
-    pub const DOMINANT_COLOR: usize = 14;
-    pub const DOMINANT_COLOR_2: usize = 15;
-    pub const REPLAYGAIN_TRACK_GAIN: usize = 16;
-    pub const REPLAYGAIN_TRACK_PEAK: usize = 17;
-    pub const REPLAYGAIN_ALBUM_GAIN: usize = 18;
-    pub const REPLAYGAIN_ALBUM_PEAK: usize = 19;
-    pub const ARTISTS: usize = 20;
-    pub const FEATURED_ARTISTS: usize = 21;
-    pub const STREAM_URL: usize = 22;
-    pub const STREAM_URL_EXPIRES_AT: usize = 23;
-    pub const ARTWORK_URL: usize = 24;
-    pub const TAGS: usize = 25;
-    pub const PLAYLISTS: usize = 26;
-    pub const CREATED_AT: usize = 27;
-    pub const UPDATED_AT: usize = 28;
+    pub(crate) const ID: usize = 0;
+    pub(crate) const TITLE: usize = 1;
+    pub(crate) const ARTIST: usize = 2;
+    pub(crate) const ALBUM: usize = 3;
+    pub(crate) const DURATION: usize = 4;
+    pub(crate) const FILE_PATH: usize = 5;
+    pub(crate) const FILE_FORMAT: usize = 6;
+    pub(crate) const ALBUM_ART_PATH: usize = 7;
+    pub(crate) const SOURCE: usize = 8;
+    pub(crate) const BITRATE: usize = 9;
+    pub(crate) const SAMPLE_RATE: usize = 10;
+    pub(crate) const BIT_DEPTH: usize = 11;
+    pub(crate) const FILE_SIZE: usize = 12;
+    pub(crate) const WAVEFORM_PEAKS: usize = 13;
+    pub(crate) const DOMINANT_COLOR: usize = 14;
+    pub(crate) const DOMINANT_COLOR_2: usize = 15;
+    pub(crate) const REPLAYGAIN_TRACK_GAIN: usize = 16;
+    pub(crate) const REPLAYGAIN_TRACK_PEAK: usize = 17;
+    pub(crate) const REPLAYGAIN_ALBUM_GAIN: usize = 18;
+    pub(crate) const REPLAYGAIN_ALBUM_PEAK: usize = 19;
+    pub(crate) const ARTISTS: usize = 20;
+    pub(crate) const FEATURED_ARTISTS: usize = 21;
+    pub(crate) const STREAM_URL: usize = 22;
+    pub(crate) const STREAM_URL_EXPIRES_AT: usize = 23;
+    pub(crate) const ARTWORK_URL: usize = 24;
+    pub(crate) const TAGS: usize = 25;
+    pub(crate) const PLAYLISTS: usize = 26;
+    pub(crate) const CREATED_AT: usize = 27;
+    pub(crate) const UPDATED_AT: usize = 28;
     /// First of the v2.1 fields appended by `push_v21_fields`.
-    pub const V21_FIELDS: usize = 29;
+    pub(crate) const V21_FIELDS: usize = 29;
 }
 
 /// Append the v2.1 song fields (tag metadata and play stats), selected as the
@@ -582,7 +582,7 @@ pub fn filter_songs_page(
         compiled.where_sql,
         sort_column(page.sort),
     );
-    let mut params = compiled.params.clone();
+    let mut params = compiled.params;
     params.push(rusqlite::types::Value::Integer(page.limit));
     params.push(rusqlite::types::Value::Integer(page.offset));
     let ids = conn
@@ -630,15 +630,7 @@ fn replace_with_sorted_tag_set(song: &mut serde_json::Value) {
     let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
     let mut sorted_tags: Vec<String> = tag_set.into_iter().collect();
     sorted_tags.sort();
-    song.as_object_mut().unwrap().insert(
-        "tags".into(),
-        serde_json::Value::Array(
-            sorted_tags
-                .into_iter()
-                .map(serde_json::Value::String)
-                .collect(),
-        ),
-    );
+    song["tags"] = sorted_tags.into();
 }
 
 /// The original in-memory filter path: every row is materialized and the AST
@@ -719,39 +711,39 @@ pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<V
 
 /// Row constants for PLAYLIST_SONG_SELECT columns.
 /// Must match the column order exactly.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "the whole row is named, not all of it is read by name")]
 mod pl_col {
-    pub const ID: usize = 0;
-    pub const TITLE: usize = 1;
-    pub const ARTIST: usize = 2;
-    pub const ALBUM: usize = 3;
-    pub const DURATION: usize = 4;
-    pub const FILE_PATH: usize = 5;
-    pub const FILE_FORMAT: usize = 6;
-    pub const ALBUM_ART_PATH: usize = 7;
-    pub const SOURCE: usize = 8;
-    pub const BITRATE: usize = 9;
-    pub const SAMPLE_RATE: usize = 10;
-    pub const BIT_DEPTH: usize = 11;
-    pub const FILE_SIZE: usize = 12;
-    pub const WAVEFORM_PEAKS: usize = 13;
-    pub const DOMINANT_COLOR: usize = 14;
-    pub const DOMINANT_COLOR_2: usize = 15;
-    pub const REPLAYGAIN_TRACK_GAIN: usize = 16;
-    pub const REPLAYGAIN_TRACK_PEAK: usize = 17;
-    pub const REPLAYGAIN_ALBUM_GAIN: usize = 18;
-    pub const REPLAYGAIN_ALBUM_PEAK: usize = 19;
-    pub const ARTISTS: usize = 20;
-    pub const FEATURED_ARTISTS: usize = 21;
-    pub const STREAM_URL: usize = 22;
-    pub const STREAM_URL_EXPIRES_AT: usize = 23;
-    pub const ARTWORK_URL: usize = 24;
-    pub const TAGS: usize = 25;
-    pub const START_TIME_MS: usize = 26;
-    pub const END_TIME_MS: usize = 27;
-    pub const POSITION: usize = 28;
+    pub(crate) const ID: usize = 0;
+    pub(crate) const TITLE: usize = 1;
+    pub(crate) const ARTIST: usize = 2;
+    pub(crate) const ALBUM: usize = 3;
+    pub(crate) const DURATION: usize = 4;
+    pub(crate) const FILE_PATH: usize = 5;
+    pub(crate) const FILE_FORMAT: usize = 6;
+    pub(crate) const ALBUM_ART_PATH: usize = 7;
+    pub(crate) const SOURCE: usize = 8;
+    pub(crate) const BITRATE: usize = 9;
+    pub(crate) const SAMPLE_RATE: usize = 10;
+    pub(crate) const BIT_DEPTH: usize = 11;
+    pub(crate) const FILE_SIZE: usize = 12;
+    pub(crate) const WAVEFORM_PEAKS: usize = 13;
+    pub(crate) const DOMINANT_COLOR: usize = 14;
+    pub(crate) const DOMINANT_COLOR_2: usize = 15;
+    pub(crate) const REPLAYGAIN_TRACK_GAIN: usize = 16;
+    pub(crate) const REPLAYGAIN_TRACK_PEAK: usize = 17;
+    pub(crate) const REPLAYGAIN_ALBUM_GAIN: usize = 18;
+    pub(crate) const REPLAYGAIN_ALBUM_PEAK: usize = 19;
+    pub(crate) const ARTISTS: usize = 20;
+    pub(crate) const FEATURED_ARTISTS: usize = 21;
+    pub(crate) const STREAM_URL: usize = 22;
+    pub(crate) const STREAM_URL_EXPIRES_AT: usize = 23;
+    pub(crate) const ARTWORK_URL: usize = 24;
+    pub(crate) const TAGS: usize = 25;
+    pub(crate) const START_TIME_MS: usize = 26;
+    pub(crate) const END_TIME_MS: usize = 27;
+    pub(crate) const POSITION: usize = 28;
     /// First of the v2.1 fields appended by `push_v21_fields`.
-    pub const V21_FIELDS: usize = 29;
+    pub(crate) const V21_FIELDS: usize = 29;
 }
 
 /// SELECT for songs within a playlist context.
@@ -998,7 +990,7 @@ pub fn create_playlist(
 }
 
 /// Update a playlist. Returns Ok(true) if updated, Ok(false) if not found.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn update_playlist(
     conn: &Connection,
     playlist_id: i64,
@@ -1483,7 +1475,7 @@ pub(super) fn fitting_trim((start, end): (i64, i64), duration: Option<i64>) -> (
 }
 
 /// Import: create a playlist with the songs its lines certainly mean. The other lines wait at their places.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn import_playlist(
     conn: &Connection,
     name: &str,
@@ -1607,9 +1599,7 @@ fn build_folder_json(
             na.cmp(&nb)
         });
         if !subs.is_empty() {
-            item.as_object_mut()
-                .unwrap()
-                .insert("subfolders".to_string(), serde_json::Value::Array(subs));
+            item["subfolders"] = subs.into();
         }
     }
 
@@ -2031,7 +2021,7 @@ pub fn get_album_songs(
 pub fn chrono_now() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
+        .expect("the clock is past 1970");
     let secs = now.as_secs();
     let days = (secs / 86400) as i64;
     let time_of_day = secs % 86400;
@@ -2066,7 +2056,7 @@ pub fn chrono_now() -> String {
 pub fn chrono_now_z() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
+        .expect("the clock is past 1970");
     let secs = now.as_secs();
     let days = (secs / 86400) as i64;
     let time_of_day = secs % 86400;
@@ -2231,7 +2221,7 @@ pub fn update_addon_failure(conn: &Connection, addon_id: &str) -> Result<()> {
 }
 
 /// Save an addon track as a song. Returns Ok(song_id) or Err on duplicate.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
 pub fn save_addon_track(
     conn: &Connection,
     addon_id: &str,
@@ -2263,7 +2253,7 @@ pub fn save_addon_track(
         .unwrap_or_else(|| {
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .expect("the clock is past 1970")
                 .as_secs()
                 + 3600;
             let days = (ts / 86400) as i64;
@@ -2310,7 +2300,7 @@ pub fn save_addon_track(
 
 /// Get song info needed for stream resolution.
 /// Returns (file_path, stream_url, stream_url_expires_at, source, external_id).
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "one for each column")]
 pub fn get_song_resolve_info(
     conn: &Connection,
     song_id: i64,

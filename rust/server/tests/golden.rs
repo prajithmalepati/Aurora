@@ -1,6 +1,7 @@
 //! The answers of the API, against the golden files.
 //!
 //! Each test function gets a freshly seeded in-memory DB.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -386,7 +387,7 @@ async fn golden_health() {
     assert!(b["db_path"].is_string(), "db_path should be a string");
     assert!(b["data_dir"].is_string(), "data_dir should be a string");
     // Golden (strip environment-dependent fields first)
-    let mut b_stripped = b.clone();
+    let mut b_stripped = b;
     b_stripped.as_object_mut().map(|o| { o.remove("db_path"); o.remove("data_dir") });
     assert_body("health_golden", &b_stripped, &load_golden("health_golden"));
 }
@@ -431,35 +432,6 @@ fn multipart_file_body(field_name: &str, filename: &str, content_type: &str, dat
     ).as_bytes());
     body.extend_from_slice(format!("Content-Type: {}\r\n\r\n", content_type).as_bytes());
     body.extend_from_slice(data);
-    body.extend_from_slice(b"\r\n");
-    body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
-    (boundary.to_string(), body)
-}
-
-/// Build a multipart body with file + text field.
-#[allow(dead_code)]
-fn multipart_file_and_text(
-    file_field: &str, filename: &str, content_type: &str, file_data: &[u8],
-    text_field: &str, text_value: &str,
-) -> (String, Vec<u8>) {
-    let boundary = "----TestBoundary123456";
-    let mut body = Vec::new();
-    // File part
-    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-    body.extend_from_slice(format!(
-        "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n",
-        file_field, filename
-    ).as_bytes());
-    body.extend_from_slice(format!("Content-Type: {}\r\n\r\n", content_type).as_bytes());
-    body.extend_from_slice(file_data);
-    body.extend_from_slice(b"\r\n");
-    // Text part
-    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-    body.extend_from_slice(format!(
-        "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
-        text_field
-    ).as_bytes());
-    body.extend_from_slice(text_value.as_bytes());
     body.extend_from_slice(b"\r\n");
     body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
     (boundary.to_string(), body)

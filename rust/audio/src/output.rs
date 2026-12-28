@@ -329,8 +329,8 @@ impl Output for NullOutput {
 
     fn open(&self, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
         let (device, breaks) = self.devices.open()?;
-        let channels = NonZero::new(NULL_CHANNELS).unwrap();
-        let rate = NonZero::new(NULL_RATE).unwrap();
+        let channels = NonZero::new(NULL_CHANNELS).expect("not zero");
+        let rate = NonZero::new(NULL_RATE).expect("not zero");
         let (handle, mut source) = mixer(channels, rate);
         // Without a never-ending source the mixer reports end-of-stream.
         handle.add(Zero::new(channels, rate));

@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 use aurora_audio::{AudioError, probe_file};
 use std::path::PathBuf;
 

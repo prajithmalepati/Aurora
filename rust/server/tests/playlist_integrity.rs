@@ -1,4 +1,5 @@
 //! Smart-playlist integrity and POST /api/songs/by-ids.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

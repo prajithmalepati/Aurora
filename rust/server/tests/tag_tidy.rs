@@ -1,4 +1,5 @@
 //! GET /api/tags/tidy, POST /api/tags/remove and /api/tags/restore; tags on many songs at once.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -173,7 +173,7 @@ async fn token_auth_middleware(
         _ => axum::response::Response::builder()
             .status(axum::http::StatusCode::UNAUTHORIZED)
             .body(axum::body::Body::from("Unauthorized"))
-            .unwrap(),
+            .expect("a fixed answer"),
     }
 }
 

@@ -1,4 +1,5 @@
 //! The cover of a playlist: a new one takes the place of the old one whole, or not at all.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

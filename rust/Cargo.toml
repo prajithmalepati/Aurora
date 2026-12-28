@@ -2,6 +2,21 @@
 members = ["core", "server", "audio"]
 resolver = "2"
 
+# The same list stands in frontend/src-tauri/Cargo.toml
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+redundant_clone = "warn"
+unused_async = "warn"
+let_underscore_future = "warn"
+
 [profile.release]
 strip = true
 lto = "thin"

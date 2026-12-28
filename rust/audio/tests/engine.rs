@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 use aurora_audio::{Engine, Event, Meter, NullOutput, Reason};
 use crossbeam_channel::Receiver;
 use std::path::PathBuf;

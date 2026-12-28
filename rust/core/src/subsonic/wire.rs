@@ -144,7 +144,7 @@ pub(crate) struct Wire {
 }
 
 impl Wire {
-    pub fn new(base_url: &str, limits: Limits) -> Result<Self, Error> {
+    pub(crate) fn new(base_url: &str, limits: Limits) -> Result<Self, Error> {
         let base = Address::parse(base_url)?;
         // Redirects are followed by hand, and there is no Referer and no proxy
         // but the listener's own: each could hand the address, token included,
@@ -183,32 +183,32 @@ impl Wire {
         Err(Error::Unreachable("it redirects too many times"))
     }
 
-    pub async fn get(&self, url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
+    pub(crate) async fn get(&self, url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
         self.send(&self.api, url, headers).await
     }
 
     /// GET for audio: it has to begin soon, and may then take as long as it needs.
-    pub async fn get_audio(&self, url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
+    pub(crate) async fn get_audio(&self, url: Url, headers: HeaderMap) -> Result<reqwest::Response, Error> {
         tokio::time::timeout(self.limits.first_byte, self.send(&self.audio, url, headers))
             .await
             .map_err(|_| Error::Unreachable(NO_ANSWER))?
     }
 
     /// POST, to this very address: a redirect is an answer like any other.
-    pub async fn post(&self, url: Url, headers: HeaderMap, body: &Value) -> Result<reqwest::Response, Error> {
+    pub(crate) async fn post(&self, url: Url, headers: HeaderMap, body: &Value) -> Result<reqwest::Response, Error> {
         self.api.now().map_err(|_| NO_CLIENT)?.post(url).headers(headers).json(body).send().await.map_err(|e| transport(&e))
     }
 
-    pub async fn json_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
+    pub(crate) async fn json_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
         read_capped(resp, self.limits.json_bytes).await
     }
 
-    pub async fn cover_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
+    pub(crate) async fn cover_body(&self, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
         read_capped(resp, self.limits.cover_bytes).await
     }
 
     /// `resp`, if it is not larger than any song.
-    pub fn within(&self, resp: reqwest::Response) -> Result<reqwest::Response, Error> {
+    pub(crate) fn within(&self, resp: reqwest::Response) -> Result<reqwest::Response, Error> {
         if resp.content_length().is_some_and(|n| n > self.limits.stream_bytes) {
             return Err(Error::NotSubsonic("the answer is too large"));
         }

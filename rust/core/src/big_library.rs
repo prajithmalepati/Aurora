@@ -140,7 +140,7 @@ fn metadata(rng: &mut Rng, at: usize, album: &Album, artists: &[String]) -> Scan
         None => artist.clone(),
     };
     ScannedMetadata {
-        artists: vec![artist.clone()],
+        artists: vec![artist],
         featured_artists: featured,
         duration: Some(90 + rng.below(330) as i64),
         file_path: format!("{}/{track:02} {title} {at}.{format}", album.folder),

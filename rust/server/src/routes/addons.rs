@@ -3,8 +3,6 @@
 //! CRUD + proxy endpoints for music addon protocol.
 //! SSRF two-layer defense, rate limiter, circuit breaker.
 
-#![allow(clippy::collapsible_if)]
-
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -392,15 +390,14 @@ async fn safe_get_ranged(
         let status = resp.status();
 
         // Check size via Content-Length header first
-        if let Some(cl) = resp.headers().get("content-length") {
-            if let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>() {
-                if size > max_body_bytes {
-                    return Err((
-                        StatusCode::BAD_GATEWAY,
-                        format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
-                    ));
-                }
-            }
+        if let Some(cl) = resp.headers().get("content-length")
+            && let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>()
+            && size > max_body_bytes
+        {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
+            ));
         }
 
         if status.is_redirection() {
@@ -679,7 +676,6 @@ pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id)
 
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
 
-#[allow(clippy::result_large_err)]
 fn get_addon_checked(
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
@@ -766,7 +762,6 @@ fn upstream_stream_path(external_id: &str) -> Result<String, (StatusCode, String
     Ok(out)
 }
 
-#[allow(clippy::result_large_err)]
 fn stream_path_or_response(external_id: &str) -> Result<String, Response> {
     upstream_stream_path(external_id)
         .map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())
@@ -1214,15 +1209,14 @@ pub async fn resolve_stream(
     }
 
     // 2. Fresh stream URL
-    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
-        if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
-            if exp > chrono::Utc::now() {
-                return Json(serde_json::json!({
-                    "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
-                    "message": "ok",
-                })).into_response();
-            }
-        }
+    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at)
+        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
+        && exp > chrono::Utc::now()
+    {
+        return Json(serde_json::json!({
+            "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
+            "message": "ok",
+        })).into_response();
     }
 
     // 3. Re-resolve via addon

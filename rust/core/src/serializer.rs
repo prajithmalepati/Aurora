@@ -8,7 +8,7 @@ use serde_json::Value;
 /// Parse a comma-separated tag string into a deduplicated, ordered list.
 ///
 /// Preserves first-occurrence order.
-pub fn parse_tags(tags_str: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_tags(tags_str: Option<&str>) -> Vec<String> {
     let csv = match tags_str {
         Some(s) => s,
         None => return Vec::new(),
@@ -27,7 +27,7 @@ pub fn parse_tags(tags_str: Option<&str>) -> Vec<String> {
 /// Parse a GROUP_CONCAT playlist string (`id:name,...`) into `[{id, name}]`.
 ///
 /// Preserves first-occurrence order, deduplicates by playlist id.
-pub fn parse_playlist_refs(playlists_str: Option<&str>) -> Vec<Value> {
+pub(crate) fn parse_playlist_refs(playlists_str: Option<&str>) -> Vec<Value> {
     let csv = match playlists_str {
         Some(s) => s,
         None => return Vec::new(),
@@ -35,16 +35,14 @@ pub fn parse_playlist_refs(playlists_str: Option<&str>) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut result = Vec::new();
     for item in csv.split(',') {
-        if let Some((id_part, name_part)) = item.split_once(':') {
-            #[allow(clippy::collapsible_if)]
-            if let Ok(pid) = id_part.trim().parse::<i64>() {
-                if seen.insert(pid) {
-                    result.push(serde_json::json!({
-                        "id": pid,
-                        "name": name_part.trim()
-                    }));
-                }
-            }
+        if let Some((id_part, name_part)) = item.split_once(':')
+            && let Ok(pid) = id_part.trim().parse::<i64>()
+            && seen.insert(pid)
+        {
+            result.push(serde_json::json!({
+                "id": pid,
+                "name": name_part.trim()
+            }));
         }
     }
     result
@@ -67,8 +65,8 @@ fn safe_json_loads(raw: Option<&str>) -> Option<Value> {
 ///
 /// # Parameters
 /// All values come directly from SQLite row columns.
-#[allow(clippy::too_many_arguments)]
-pub fn song_to_json(
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
+pub(crate) fn song_to_json(
     id: i64,
     title: &str,
     artist: &str,
@@ -147,8 +145,8 @@ fn json_opt_nullable_str(v: Option<&str>) -> Value {
 }
 
 /// Serialize a playlist for the list view (no songs array).
-#[allow(clippy::too_many_arguments)]
-pub fn playlist_to_json(
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
+pub(crate) fn playlist_to_json(
     id: i64,
     name: &str,
     color: Option<&str>,
@@ -191,8 +189,8 @@ pub fn playlist_to_json(
 /// - `playlists` is always `[]` (no playlist aggregation in playlist context)
 /// - `position`, `start_time_ms`, `end_time_ms` come from playlist_songs
 /// - No `waveform_peaks` field
-#[allow(clippy::too_many_arguments)]
-pub fn song_to_playlist_json(
+#[expect(clippy::too_many_arguments, reason = "one for each column")]
+pub(crate) fn song_to_playlist_json(
     id: i64,
     title: &str,
     artist: &str,

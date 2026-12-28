@@ -292,7 +292,7 @@ fn preprocess(
             result.push_str(&placeholder);
             i = next;
         } else {
-            let ch = query[i..].chars().next().unwrap();
+            let ch = query[i..].chars().next().expect("i is before the end");
             result.push(ch);
             i += ch.len_utf8();
         }
@@ -492,7 +492,7 @@ fn normalize_word_operators(input: &str) -> String {
             result.push(op_char);
             i += op_len;
         } else {
-            let ch = remaining.chars().next().unwrap();
+            let ch = remaining.chars().next().expect("i is before the end");
             result.push(ch);
             i += ch.len_utf8();
         }

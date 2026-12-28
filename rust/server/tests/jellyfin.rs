@@ -1,5 +1,6 @@
 //! A Jellyfin server of the user's, and a second address for any music server.
 //! Only local wiremock servers are contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

@@ -91,8 +91,7 @@ fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, p
         Some(u) if !u.is_empty() => u,
         _ => return,
     };
-    let dc = pl.get("dominant_color");
-    if dc.is_some() && !dc.unwrap().is_null() {
+    if pl.get("dominant_color").is_some_and(|color| !color.is_null()) {
         return; // already has color
     }
 
@@ -707,7 +706,7 @@ pub async fn serve_playlist_image(
                 .status(StatusCode::OK)
                 .header("content-type", mime)
                 .body(Body::from(data))
-                .unwrap()
+                .expect("fixed headers")
         }
         Err(_) => envelope::not_found("Image not found").into_response(),
     }

@@ -149,7 +149,7 @@ pub fn read_tag_fields(file_path: &str) -> Option<TagFields> {
 /// Regex: `\s*[;/\\,]\s*|\s*&\s*|\x00`
 fn split_on_delimiters(s: &str) -> Vec<String> {
     static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\s*[;/\\,]\s*|\s*&\s*|\x00"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"\s*[;/\\,]\s*|\s*&\s*|\x00"#).expect("a fixed pattern"));
     RE.split(s)
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
@@ -171,7 +171,7 @@ pub fn parse_artists(artist_string: &str) -> (String, Vec<String>, Option<Vec<St
 
     // Detect feat/ft sections: `(?:\s+|^)(?:feat\.|ft\.)\s+`
     static FEAT_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)(?:\s+|^)(?:feat\.|ft\.)\s+"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"(?i)(?:\s+|^)(?:feat\.|ft\.)\s+"#).expect("a fixed pattern"));
 
     let (before_feat, featured_raw) = if let Some(mat) = FEAT_RE.find(s) {
         let start = mat.start();

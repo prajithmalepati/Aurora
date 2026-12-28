@@ -62,7 +62,7 @@ fn build_scan_response(result: aurora_core::scanner::db::ScanResult) -> Value {
 }
 
 /// Signal the background watcher to reconfigure (if handle exists).
-async fn signal_reconfigure(state: &AppState) {
+fn signal_reconfigure(state: &AppState) {
     if let Some(ref handle) = state.watcher_handle {
         let _ = handle.reconfigure_tx.try_send(());
     }
@@ -135,7 +135,7 @@ pub async fn add_watched_folder(
     let added = put_on_watch_list(&*state.conn.lock().await, &path_str, req.folder_playlists);
     match added {
         Ok((id, message)) => {
-            signal_reconfigure(&state).await;
+            signal_reconfigure(&state);
             envelope::ok(
                 serde_json::json!({"id": id, "folder_path": path_str, "is_active": true}),
                 message,
@@ -201,7 +201,7 @@ pub async fn move_watched_folder(
 
     match moved {
         Ok(moved) => {
-            signal_reconfigure(&state).await;
+            signal_reconfigure(&state);
             envelope::ok(
                 serde_json::json!({"id": moved.id, "folder_path": new_path, "is_active": moved.is_active, "moved": moved.songs}),
                 "ok",
@@ -243,7 +243,7 @@ pub async fn remove_watched_folder(
         return failed(e);
     }
     drop(conn);
-    signal_reconfigure(&state).await;
+    signal_reconfigure(&state);
     envelope::ok(serde_json::json!({"id": folder_id}), "ok").into_response()
 }
 

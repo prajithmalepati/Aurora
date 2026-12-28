@@ -5,6 +5,9 @@ license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
 
+[lints]
+workspace = true
+
 [dependencies]
 aurora_core = { path = "../core" }
 axum = { version = "0.8", features = ["multipart"] }

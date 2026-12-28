@@ -53,7 +53,7 @@ fn persons(line: &str) -> String {
     out + rest
 }
 
-pub fn read(line: &str) -> Option<String> {
+pub(crate) fn read(line: &str) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     // the last word is a verb or adjective: what is added to it is written onto it
     let mut verbal = false;

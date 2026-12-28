@@ -1,4 +1,5 @@
 //! GET /api/songs/{id}/levels: contract shape, disk cache, 404s; and /waveform, which is made when first asked for.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

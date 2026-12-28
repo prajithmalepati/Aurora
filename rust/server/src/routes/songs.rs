@@ -214,17 +214,11 @@ pub async fn update_song(
     Json(body): Json<UpdateSong>,
 ) -> Response {
     // Validate non-empty if provided
-    #[allow(clippy::collapsible_if)]
-    if let Some(ref t) = body.title {
-        if t.is_empty() {
-            return envelope::unprocessable("String should have at least 1 character").into_response();
-        }
+    if body.title.as_deref() == Some("") {
+        return envelope::unprocessable("String should have at least 1 character").into_response();
     }
-    #[allow(clippy::collapsible_if)]
-    if let Some(ref a) = body.artist {
-        if a.is_empty() {
-            return envelope::unprocessable("String should have at least 1 character").into_response();
-        }
+    if body.artist.as_deref() == Some("") {
+        return envelope::unprocessable("String should have at least 1 character").into_response();
     }
 
     let conn = state.conn.lock().await;
@@ -413,6 +407,9 @@ fn audio_body(
     })
 }
 
+/// Why an answer with a song in it can be made.
+const HEADERS: &str = "numbers, a hash and a date are valid headers";
+
 /// Compute ETag and Last-Modified headers from file metadata.
 /// ETag: `"{md5(mtime + '-' + size)}"`.
 /// Last-Modified: RFC 1123 from file mtime.
@@ -450,7 +447,6 @@ fn internal_error(e: impl ToString) -> Response {
 }
 
 /// The song's local audio file and its metadata, or the 404 to send back.
-#[allow(clippy::result_large_err)]
 async fn song_audio_file(
     state: &AppState,
     song_id: i64,
@@ -552,14 +548,11 @@ pub(super) async fn serve_audio(
         // Multi-range (contains comma after "bytes=") → 416
         // No real audio client sends multi-range. The 416 Content-Range has
         // no "bytes " prefix.
-        #[allow(clippy::collapsible_if)]
-        if let Some(spec) = range_str.strip_prefix("bytes=") {
-            if spec.contains(',') {
-                return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
-                    .header(header::CONTENT_RANGE, format!("*/{}", file_size))
-                    .body(Body::empty())
-                    .unwrap();
-            }
+        if range_str.strip_prefix("bytes=").is_some_and(|spec| spec.contains(',')) {
+            return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
+                .header(header::CONTENT_RANGE, format!("*/{}", file_size))
+                .body(Body::empty())
+                .expect(HEADERS);
         }
 
         if let Some((start, end)) = parse_range(range_str, file_size) {
@@ -578,13 +571,13 @@ pub(super) async fn serve_audio(
             return base_headers(StatusCode::PARTIAL_CONTENT, len, true)
                 .header(header::CONTENT_RANGE, content_range)
                 .body(body)
-                .unwrap();
+                .expect(HEADERS);
         } else {
             // Unsatisfiable range — no "bytes " prefix, no validators
             return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
                 .header(header::CONTENT_RANGE, format!("*/{}", file_size))
                 .body(Body::empty())
-                .unwrap();
+                .expect(HEADERS);
         }
     }
 
@@ -594,7 +587,7 @@ pub(super) async fn serve_audio(
     }
     base_headers(StatusCode::OK, file_size, true)
         .body(audio_body(file, 0, fix.patches))
-        .unwrap()
+        .expect(HEADERS)
 }
 
 /// Newest cache files kept in `cache/levels`.

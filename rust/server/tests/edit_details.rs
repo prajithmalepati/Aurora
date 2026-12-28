@@ -1,4 +1,5 @@
 //! PUT /api/songs/details, its Undo, and POST /api/songs/{id}/details/file.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
