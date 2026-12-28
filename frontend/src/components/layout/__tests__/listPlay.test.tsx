@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { run } from "@/components/menu/actions"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { playList, pressPlay } from "../listPlay"
 import { ListPlayButton } from "../ListPlayButton"
 

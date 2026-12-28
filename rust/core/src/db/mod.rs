@@ -7,6 +7,7 @@
 //! that name is taken), which is the way back; a v6 file is copied to
 //! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
 //! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
+#![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
 pub mod edits;
 pub mod first_covers;
@@ -212,14 +213,9 @@ const MAPPED: &str = "PRAGMA mmap_size = 1073741824;";
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
 /// apply the migration ladder, and return the connection.
 ///
-/// Mirrors Python `init_db()` exactly: creates parent directories (Python
-/// `DATA_DIR.mkdir(parents=True, exist_ok=True)`), runs INIT_SQL
-/// (CREATE TABLE IF NOT EXISTS), then the forward migration ladder, then
-/// stamps user_version.
+/// INIT_SQL only creates what is not there; the ladder stamps user_version.
 pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
-    // Python mirror: DATA_DIR.mkdir(parents=True, exist_ok=True) runs before
-    // init_db().  Without this, a fresh install (or an uninstall that cleaned
-    // the data directory tree) fails — rusqlite's Connection::open does not
+    // A fresh install has no data directory, and Connection::open does not
     // create parent directories.
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)
@@ -230,7 +226,6 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open DB at {}", db_path.display()))?;
 
-    // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     wait_for_others(&mut conn)?;
     // Registered once per connection: redefining a function expires every

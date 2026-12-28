@@ -1,5 +1,6 @@
 //! The server settles the last run's scan entries at startup, as the desktop
 //! shell tells it to with `AURORA_LAST_EXIT`.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};

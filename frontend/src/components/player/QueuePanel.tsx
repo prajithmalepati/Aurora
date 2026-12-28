@@ -1,5 +1,5 @@
 import { Nothing } from "@/components/ui/Nothing"
-import { SidePanel } from "@/components/ui/SidePanel"
+import { SidePanel } from "@/components/layout/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
@@ -15,7 +15,7 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import {
   DndContext,
   closestCenter,

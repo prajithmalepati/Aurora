@@ -6,7 +6,7 @@ vi.hoisted(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} })
 })
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn(), undo: vi.fn() } }))
-vi.mock("@/components/ui/SidePanel", () => ({ SidePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
+vi.mock("@/components/layout/SidePanel", () => ({ SidePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/songs/AlbumArt", () => ({ AlbumArt: () => null }))
 vi.mock("motion/react-sync", () => ({
   motion: { div: ({ children }: { children: React.ReactNode }) => <div>{children}</div>, span: () => null },

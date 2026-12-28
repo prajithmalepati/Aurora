@@ -344,7 +344,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         insert(&conn, file.to_str(), 0);
 
-        let locker = Connection::open(&db).unwrap();
+        let locker = crate::db::open_and_migrate(&db).unwrap();
         locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
         let t = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));

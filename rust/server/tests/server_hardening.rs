@@ -1,4 +1,5 @@
-//! U12d server hardening tests.
+//! Server hardening tests.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

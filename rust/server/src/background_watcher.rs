@@ -1,8 +1,6 @@
 //! Background file watcher — auto-imports songs when files change in watched folders.
 //!
-//! Uses the `notify` crate (native inotify/FSEvents) with debouncing.
-//! Behavior-parity with Python's `FileWatcher` (auto-import on change),
-//! but uses native FS events instead of 30s polling.
+//! Uses the `notify` crate (the system's own file events) with debouncing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

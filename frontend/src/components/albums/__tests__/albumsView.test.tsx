@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 import { act, draw, takeDown, type Drawn } from "@/test/miniDom"
 import type { WallOf } from "@/components/wall/useCoverWall"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import type { AlbumInfo } from "@/types"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))

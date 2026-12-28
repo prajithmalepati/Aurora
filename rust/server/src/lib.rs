@@ -19,8 +19,8 @@ pub mod webdav;
 /// plus the DB file path (for opening scan-dedicated connections).
 ///
 /// Wrapped in `Arc<Mutex<>>` so axum handlers can share it.
-/// rusqlite's Connection is `!Send`, but `Mutex` makes it usable
-/// across async tasks (lock is held only during synchronous DB calls).
+/// A Connection may move between threads but not be used by two at once (it is
+/// not `Sync`), hence the `Mutex`, held only during synchronous DB calls.
 pub struct AppState {
     pub conn: Mutex<aurora_core::rusqlite::Connection>,
     /// Path to the SQLite DB file. None for in-memory test harness.
@@ -108,7 +108,7 @@ fn cors_layer(token_configured: bool) -> CorsLayer {
     }
 }
 
-/// Constant-time string comparison (matches Python `secrets.compare_digest`).
+/// Constant-time string comparison.
 /// XOR-accumulates bytes so timing does not leak which position mismatched.
 fn constant_time_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
@@ -173,7 +173,7 @@ async fn token_auth_middleware(
         _ => axum::response::Response::builder()
             .status(axum::http::StatusCode::UNAUTHORIZED)
             .body(axum::body::Body::from("Unauthorized"))
-            .unwrap(),
+            .expect("a fixed answer"),
     }
 }
 
@@ -351,7 +351,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/playlists/{playlist_id}/image",
             axum::routing::put(routes::upload_playlist_image)
                 .delete(routes::delete_playlist_image)
-                // F6: axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
+                // axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
                 // Handler's own 10MB → 413 check remains the enforcing boundary.
                 .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
@@ -431,7 +431,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/watch/{folder_id}/scan",
             axum::routing::post(routes::watcher::trigger_scan),
         )
-        // ── Addon routes (N37) ──
+        // ── Addon routes ──
         .route(
             "/api/addons",
             axum::routing::get(routes::addons::list_addons).post(routes::addons::add_addon),

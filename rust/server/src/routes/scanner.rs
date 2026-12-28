@@ -1,4 +1,4 @@
-//! Scanner router — ported from the Python backend.
+//! Scanner router.
 //!
 //! POST /scan — scan folder, import songs.
 //! POST /scan/stream — SSE streaming scan progress.
@@ -93,7 +93,7 @@ fn build_scan_envelope(result: aurora_core::scanner::db::ScanResult) -> (serde_j
 
 /// POST /api/scan — scan a folder for music files and import them.
 ///
-/// F1: Uses spawn_blocking so audio decode doesn't pin a tokio worker.
+/// Uses spawn_blocking so audio decode doesn't pin a tokio worker.
 /// Opens a dedicated DB connection inside the blocking task.
 pub async fn scan_folder_endpoint(
     State(state): State<Arc<AppState>>,
@@ -110,7 +110,7 @@ pub async fn scan_folder_endpoint(
         return envelope::not_found("folder_path does not exist or is not a directory").into_response();
     }
 
-    // F1: Open a dedicated scan connection so the main AppState.conn is not
+    // Open a dedicated scan connection so the main AppState.conn is not
     // held during audio decode. For in-memory test harness (db_path = None),
     // fall back to the shared connection.
     let db_path = match state.db_path.clone() {
@@ -125,7 +125,7 @@ pub async fn scan_folder_endpoint(
     let playlist_name = req.playlist_name.clone();
     let options = req.options();
 
-    // F1 req 2: AppState.conn mutex is NOT held — /api/health stays responsive
+    // AppState.conn mutex is NOT held — /api/health stays responsive
     let result = tokio::task::spawn_blocking(move || {
         let conn = aurora_core::db::open_and_migrate(&db_path)?;
         aurora_core::scanner::db::import_scanned_songs_opts(
@@ -189,7 +189,6 @@ pub async fn scan_folder_stream(
     }
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_clone = cancel.clone();
     let folder_path = req.folder_path.clone();
     let playlist_name = req.playlist_name.clone();
     let options = req.options();
@@ -200,7 +199,7 @@ pub async fn scan_folder_stream(
 
     // Spawn blocking task for the scan
     tokio::task::spawn_blocking(move || {
-        // F1: Open a dedicated connection to the real DB file.
+        // Open a dedicated connection to the real DB file.
         // Falls back to in-memory for test harness (no file path).
         let conn = match db_path {
             Some(ref path) => match aurora_core::db::open_and_migrate(path) {
@@ -219,12 +218,12 @@ pub async fn scan_folder_stream(
             },
         };
 
-        let cancel_for_cb = cancel_clone.clone();
+        let cancel_for_cb = cancel.clone();
         let tx_cb = tx.clone();
         let progress_cb = |evt: aurora_core::scanner::db::ScanProgress| {
             let json = serde_json::to_string(&evt).unwrap_or_default();
             let result = tx_cb.blocking_send(format!("data: {}\n\n", json));
-            // F8: If the receiver is gone (client disconnected), set cancel flag
+            // If the receiver is gone (client disconnected), set cancel flag
             if result.is_err() {
                 cancel_for_cb.store(true, Ordering::Relaxed);
             }
@@ -234,7 +233,7 @@ pub async fn scan_folder_stream(
             &conn,
             &folder_path,
             playlist_name.as_deref(),
-            Some(&cancel_clone),
+            Some(&cancel),
             Some(&progress_cb),
             options,
         );

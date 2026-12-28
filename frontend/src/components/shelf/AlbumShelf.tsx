@@ -21,8 +21,7 @@ export function AlbumShelf({ albums, at, onAlbum, onOpen }: AlbumsOf) {
   useEffect(() => {
     // the numbers of songs are positive: an album is never taken for one
     stage.setShelf({ length: albums.length, id: (i) => -1 - i, cover: (i) => toSceneCover(albumSong(albums[i])) }, at)
-    // the album on the page changes by turning, below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the album on the page changes by turning, below
   }, [albums])
   useEffect(() => stage.turnShelf(at), [at])
   useEffect(() => () => stage.setShelf(null), [])

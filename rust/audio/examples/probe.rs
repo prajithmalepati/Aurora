@@ -36,7 +36,7 @@ fn main() {
     let use_device = cfg!(feature = "device")
         && !std::env::var("AURORA_AUDIO_OUTPUT").is_ok_and(|v| v.eq_ignore_ascii_case("null"));
     let output: Box<dyn Output> = if use_device {
-        <dyn Output>::from_env()
+        aurora_audio::from_env()
     } else {
         Box::new(NullOutput::new(speed))
     };

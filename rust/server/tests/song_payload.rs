@@ -1,4 +1,5 @@
 //! v2.1 song payload: tag metadata and play stats appear on every song.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::sync::Arc;
 

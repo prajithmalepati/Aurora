@@ -1,5 +1,6 @@
 //! A library on disk with one server signed in. Only wiremock is contacted.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program uses a part of it")]
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::sync::Arc;
 
@@ -15,16 +16,16 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 use wiremock::{MockServer, ResponseTemplate};
 
-pub const PASSWORD: &str = "pw-SECRET-77";
+pub(crate) const PASSWORD: &str = "pw-SECRET-77";
 
-pub struct Fixture {
+pub(crate) struct Fixture {
     pub server: MockServer,
     pub app: axum::Router,
     pub state: Arc<AppState>,
     pub dir: tempfile::TempDir,
 }
 
-pub fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>, tempfile::TempDir) {
+pub(crate) fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");
     let state = Arc::new(AppState {
@@ -39,7 +40,7 @@ pub fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>, tempfile::
 }
 
 /// Server 1 with song 1, whose id on the server is `r1`.
-pub async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let server = MockServer::start().await;
     let (app, state, dir) = app_with(None);
     {
@@ -62,39 +63,39 @@ pub async fn fixture() -> Fixture {
     Fixture { server, app, state, dir }
 }
 
-pub fn ok(mut body: Value) -> ResponseTemplate {
+pub(crate) fn ok(mut body: Value) -> ResponseTemplate {
     let mut r = json!({"status": "ok", "version": "1.16.1", "type": "navidrome", "openSubsonic": true});
     r.as_object_mut().unwrap().append(body.as_object_mut().unwrap());
     ResponseTemplate::new(200).set_body_json(json!({"subsonic-response": r}))
 }
 
-pub struct Answer {
+pub(crate) struct Answer {
     pub status: StatusCode,
     pub headers: axum::http::HeaderMap,
     pub body: Vec<u8>,
 }
 
 impl Answer {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         format!("{:?} {}", self.headers, String::from_utf8_lossy(&self.body))
     }
 
-    pub fn header(&self, name: header::HeaderName) -> &str {
+    pub(crate) fn header(&self, name: header::HeaderName) -> &str {
         self.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
     }
 }
 
-pub async fn send(app: &axum::Router, req: Request<Body>) -> Answer {
+pub(crate) async fn send(app: &axum::Router, req: Request<Body>) -> Answer {
     let r = app.clone().oneshot(req).await.unwrap();
     let (status, headers) = (r.status(), r.headers().clone());
     let body = r.into_body().collect().await.unwrap().to_bytes().to_vec();
     Answer { status, headers, body }
 }
 
-pub async fn get(app: &axum::Router, uri: &str) -> Answer {
+pub(crate) async fn get(app: &axum::Router, uri: &str) -> Answer {
     send(app, Request::builder().uri(uri).body(Body::empty()).unwrap()).await
 }

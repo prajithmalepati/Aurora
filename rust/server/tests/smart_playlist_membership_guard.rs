@@ -1,9 +1,10 @@
-//! Integration tests for smart playlist membership guard (G3/W1).
+//! Integration tests for smart playlist membership guard.
 //!
 //! TDD: tests written before implementation.
 //!
 //! Smart playlists are dynamic-only — manual membership mutations must
 //! return 409 CONFLICT for smart playlist IDs.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -1,4 +1,4 @@
-//! Tags router — ported from the Python backend.
+//! Tags router.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

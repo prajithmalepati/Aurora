@@ -1,4 +1,5 @@
 //! HTTP tests for tag export / import (portable tags).
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -1,5 +1,5 @@
 import { Pause, Play } from "lucide-react"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { usePlayerStore } from "@/stores/playerStore"
 import { pressPlay } from "./listPlay"
 

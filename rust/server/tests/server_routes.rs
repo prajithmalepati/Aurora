@@ -1,4 +1,5 @@
 //! /api/servers: add, test, sync, remove.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

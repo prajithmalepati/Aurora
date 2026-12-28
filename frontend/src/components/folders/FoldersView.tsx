@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/errorMessage"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { folderTops, folderTrail } from "@/lib/folderTops"
@@ -10,7 +11,7 @@ import { shuffled } from "@/lib/shuffled"
 import { findSongs } from "@/lib/finder"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -79,8 +80,8 @@ export function FoldersView() {
         setCurrentPath((path) => path ?? tops[0].path)
         setExpandedPaths((prev) => new Set([...prev, tops[0].path]))
       })
-      .catch((err) => {
-        setTreeError(err.message)
+      .catch((err: unknown) => {
+        setTreeError(errorMessage(err))
         setTreeLoading(false)
       })
   }, [attempt])
@@ -336,7 +337,7 @@ export function FoldersView() {
         <div ref={branches} className="flex-1 overflow-y-auto min-h-0 px-1 md:pl-5 md:pr-1 pb-4">
           {treeLoading ? (
             <div className="space-y-1 px-2">
-              {[...Array(8)].map((_, i) => (
+              {Array.from({ length: 8 }, (_, i) => (
                 <Skeleton key={i} className="h-8 w-full rounded-md" />
               ))}
             </div>

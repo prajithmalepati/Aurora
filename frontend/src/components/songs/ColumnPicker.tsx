@@ -20,7 +20,8 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useColumnStore, type ColumnContext } from "@/stores/columnStore"
-import { TOGGLEABLE_COLUMN_IDS, DEFAULT_ORDER, FIXED_COLUMN_IDS, getColumn, type ColumnId } from "./columns"
+import { TOGGLEABLE_COLUMN_IDS, DEFAULT_ORDER, FIXED_COLUMN_IDS, type ColumnId } from "@/lib/columns"
+import { getColumn } from "./columns"
 
 // ── Sortable item ──────────────────────────────────────────────────
 function SortableColumnItem({
@@ -119,7 +120,7 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
 
   // Build ordered toggleable list: start from canonical set, order by config.order
   const orderedIds = useMemo(() => {
-    const inOrder = config.order.filter((id) => TOGGLEABLE_COLUMN_IDS.includes(id as ColumnId)) as ColumnId[]
+    const inOrder = config.order.filter((id) => TOGGLEABLE_COLUMN_IDS.includes(id))
     const missing = TOGGLEABLE_COLUMN_IDS.filter((id) => !inOrder.includes(id))
     return [...inOrder, ...missing]
   }, [config.order])
@@ -141,7 +142,7 @@ export function ColumnPicker({ columnContext, noRoom }: ColumnPickerProps) {
       let t = 0
       const fullOrder = DEFAULT_ORDER.map((id) =>
         FIXED_COLUMN_IDS.includes(id) ? id : newToggleable[t++]
-      ) as ColumnId[]
+      )
       setOrder(columnContext, fullOrder)
     },
     [orderedIds, columnContext, setOrder]

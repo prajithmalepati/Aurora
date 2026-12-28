@@ -4,7 +4,7 @@ import type { Song } from "@/types"
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
 vi.mock("@/night/appStage", () => ({ stage: { lift: vi.fn() } }))
 
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { showInList, useReveal } from "@/stores/revealStore"

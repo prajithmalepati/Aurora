@@ -15,13 +15,10 @@ fn main() {
     }
     let query = &args[1];
     match aurora_core::filter::parse(query) {
-        Ok(_) => {
+        Ok((_, quoted_tags)) => {
             // Print the quoted_tags map for inspection
-            let (_, quoted_tags) = aurora_core::filter::parse(query).unwrap();
-            if !quoted_tags.is_empty() {
-                for (k, v) in &quoted_tags {
-                    println!("{}={}", k, v);
-                }
+            for (k, v) in &quoted_tags {
+                println!("{}={}", k, v);
             }
             process::exit(0);
         }

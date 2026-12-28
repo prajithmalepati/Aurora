@@ -1,4 +1,5 @@
 //! GET /api/songs/{id}/levels: contract shape, disk cache, 404s; and /waveform, which is made when first asked for.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,7 @@ use aurora_server::AppState;
 // uses its own song id.
 static DATA: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     let dir = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: runs once, before any code in this binary reads the variable.
     unsafe { std::env::set_var("AURORA_DATA_DIR", dir.path()) };
     dir

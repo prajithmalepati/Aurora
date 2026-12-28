@@ -1,6 +1,7 @@
-//! Integration tests for GET /api/smart-playlists/{id}/songs (G3/W1).
+//! Integration tests for GET /api/smart-playlists/{id}/songs.
 //!
 //! TDD: tests written before implementation.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -197,7 +198,7 @@ async fn resolve_manual_playlist_returns_404() {
     let (app, state) = build_app_with_state();
     { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }
 
-    // Create a manual playlist via the legacy API
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({ "name": "My Manual Playlist" });
     let (create_status, create_resp) = send(&app, post_json("/api/playlists", &body)).await;
     assert_eq!(create_status, 201, "create manual playlist failed: {create_resp}");
@@ -249,7 +250,7 @@ async fn resolve_invalid_stored_query_returns_400() {
 
     let v: Value = serde_json::from_str(&body).unwrap();
     let detail = v["detail"].as_str().unwrap();
-    // F3: exact fixed string, no raw error leaking
+    // exact fixed string, no raw error leaking
     assert_eq!(detail, "Smart playlist query is invalid");
 }
 
@@ -282,7 +283,7 @@ async fn resolve_smart_playlist_db_error_returns_500() {
 
     let v: Value = serde_json::from_str(&body).unwrap();
     let detail = v["detail"].as_str().unwrap();
-    // F3: exact fixed string, no SQL/schema text leaking
+    // exact fixed string, no SQL/schema text leaking
     assert_eq!(detail, "Unable to resolve smart playlist");
     // Must NOT contain raw SQL or schema details
     assert!(!detail.contains("no such table"), "must not leak SQL error: {detail}");

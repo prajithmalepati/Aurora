@@ -14,7 +14,7 @@ use super::envelope;
 use crate::AppState;
 
 #[derive(Deserialize)]
-pub struct FacetParams {
+pub(crate) struct FacetParams {
     pub field: Option<String>,
 }
 
@@ -43,6 +43,6 @@ async fn facets(State(state): State<Arc<AppState>>, Query(params): Query<FacetPa
 }
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/facets", get(facets))
 }

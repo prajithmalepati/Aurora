@@ -204,6 +204,8 @@ async fn server_words(f: &Fixture, synced: bool) {
 #[tokio::test]
 async fn a_server_s_words_keep_their_place_among_the_others() {
     let lrclib = MockServer::start().await;
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
+    // SAFETY: Rust's reads of the environment are locked, and only this test sets the variable.
     unsafe { std::env::set_var("AURORA_LRCLIB_URL", lrclib.uri()) };
     let lyrics = async |f: &Fixture, query: &str| get(&f.app, &format!("/api/songs/1/lyrics{query}")).await.json()["data"].clone();
 

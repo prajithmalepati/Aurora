@@ -1,4 +1,5 @@
 //! Process-level tests against the staged sidecar binary (backend-bin/aurora_server).
+#![cfg_attr(not(unix), expect(dead_code, unused_imports, reason = "most of these tests need a Unix"))]
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

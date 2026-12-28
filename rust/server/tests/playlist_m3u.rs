@@ -1,4 +1,5 @@
 //! HTTP tests for bringing in playlists, and for the lines of them that wait for their song.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

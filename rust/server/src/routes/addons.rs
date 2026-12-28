@@ -1,9 +1,7 @@
-//! Addons router — ported from the Python backend.
+//! Addons router.
 //!
 //! CRUD + proxy endpoints for music addon protocol.
 //! SSRF two-layer defense, rate limiter, circuit breaker.
-
-#![allow(clippy::collapsible_if)]
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -87,7 +85,7 @@ async fn resolve_and_vet(host: &str) -> Result<Vec<SocketAddr>, String> {
 }
 
 /// reqwest DNS resolver that blocks private/resolved IPs.
-/// Implements the connect-time anti-rebinding defense (F2).
+/// Implements the connect-time anti-rebinding defense.
 struct SsrfResolver {
     /// Only set on the clients used for an addon's own loopback origin.
     allow_localhost: bool,
@@ -166,16 +164,16 @@ type Configure = fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder;
 impl Clients {
     fn new(configure: Configure) -> Self {
         Self {
-            remote: proxy::Client::new(move || configure(Self::builder(false))).expect(NO_CLIENT),
-            loopback: configure(Self::builder(true).no_proxy()).build().expect(NO_CLIENT),
-            home: configure(Self::builder(false).no_proxy()).build().expect(NO_CLIENT),
+            remote: proxy::Client::new(move |b| configure(Self::guarded(b, false))).expect(NO_CLIENT),
+            loopback: configure(Self::guarded(proxy::direct(), true)).build().expect(NO_CLIENT),
+            home: configure(Self::guarded(proxy::direct(), false)).build().expect(NO_CLIENT),
         }
     }
 
-    fn builder(allow_localhost: bool) -> reqwest::ClientBuilder {
-        reqwest::Client::builder()
+    fn guarded(builder: reqwest::ClientBuilder, allow_localhost: bool) -> reqwest::ClientBuilder {
+        builder
             .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
-            .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
+            .redirect(reqwest::redirect::Policy::none()) // followed by hand, each hop is checked
             .connect_timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(5)
     }
@@ -320,7 +318,6 @@ async fn check_hop(
 // ── Safe Fetch with Redirect + Size Cap ───────────────────────────────
 
 /// Read the response body with a running byte count, aborting past max_bytes.
-/// Mirrors Python's chunked read + abort (addons.py:140-147).
 pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
@@ -393,15 +390,14 @@ async fn safe_get_ranged(
         let status = resp.status();
 
         // Check size via Content-Length header first
-        if let Some(cl) = resp.headers().get("content-length") {
-            if let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>() {
-                if size > max_body_bytes {
-                    return Err((
-                        StatusCode::BAD_GATEWAY,
-                        format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
-                    ));
-                }
-            }
+        if let Some(cl) = resp.headers().get("content-length")
+            && let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>()
+            && size > max_body_bytes
+        {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
+            ));
         }
 
         if status.is_redirection() {
@@ -680,7 +676,6 @@ pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id)
 
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
 
-#[allow(clippy::result_large_err)]
 fn get_addon_checked(
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
@@ -767,7 +762,6 @@ fn upstream_stream_path(external_id: &str) -> Result<String, (StatusCode, String
     Ok(out)
 }
 
-#[allow(clippy::result_large_err)]
 fn stream_path_or_response(external_id: &str) -> Result<String, Response> {
     upstream_stream_path(external_id)
         .map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())
@@ -1215,15 +1209,14 @@ pub async fn resolve_stream(
     }
 
     // 2. Fresh stream URL
-    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
-        if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
-            if exp > chrono::Utc::now() {
-                return Json(serde_json::json!({
-                    "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
-                    "message": "ok",
-                })).into_response();
-            }
-        }
+    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at)
+        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
+        && exp > chrono::Utc::now()
+    {
+        return Json(serde_json::json!({
+            "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
+            "message": "ok",
+        })).into_response();
     }
 
     // 3. Re-resolve via addon

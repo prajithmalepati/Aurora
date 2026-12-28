@@ -17,7 +17,7 @@ import { useTagStore } from "@/stores/tagStore"
 import { ruleInWords } from "@/mix/words"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { smartTarget } from "@/components/menu/targets"
 
 // ── Pure reconciliation helper (exported for testing) ───────────────────

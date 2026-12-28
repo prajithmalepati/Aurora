@@ -1,4 +1,4 @@
-//! Waveform peak extraction — ported from Python `extract_peaks`.
+//! Waveform peak extraction.
 //!
 //! Decodes via symphonia, mixes to mono and keeps the max amplitude per bin, all
 //! as the file is read, so memory does not grow with its length.
@@ -177,25 +177,11 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
 ///
 /// Mixes to mono, computes `num_bins` bins of max-amplitude.
 /// Returns `None` on failure / empty / unreadable.
-///
-/// Parity: structural — exactly 1000 bins, all in [0,1], None on bad input.
-/// Per-bin values will differ from Python (symphonia ≠ miniaudio resampler).
 pub fn extract_peaks(file_path: &str, num_bins: usize) -> Option<Vec<f32>> {
-    let path = Path::new(file_path);
-
-    // Pre-validate: can we read the file at all?
-    if !path.exists() {
-        return None;
-    }
-
     let mut envelope = Envelope::new(num_bins);
-    decode_into(path, &mut envelope)?;
+    decode_into(Path::new(file_path), &mut envelope)?;
     envelope.bins(num_bins)
 }
-
-// ===========================================================================
-// Tests — T2 structural (ported from Python test_scanner_peaks.py)
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

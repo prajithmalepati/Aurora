@@ -34,7 +34,7 @@ export interface GlassPane {
   a: number
 }
 
-export type Uniform = number | number[]
+type Uniform = number | number[]
 
 export interface RoomFrame {
   u: Record<string, Uniform> & { uNP: number; uF: number }

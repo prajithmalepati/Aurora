@@ -32,11 +32,11 @@ impl<W: Write> Write for Out<W> {
     }
 }
 
-pub struct Unpacker<W: Write>(GzDecoder<Out<W>>);
+pub(crate) struct Unpacker<W: Write>(GzDecoder<Out<W>>);
 
 impl<W: Write> Unpacker<W> {
     /// `size` is that of the unpacked file; nothing past it is written.
-    pub fn new(file: W, size: u64) -> Self {
+    pub(crate) fn new(file: W, size: u64) -> Self {
         Self(GzDecoder::new(Out { file, hash: Sha256::new(), left: size, disk: None }))
     }
 
@@ -44,12 +44,12 @@ impl<W: Write> Unpacker<W> {
         self.0.get_ref().disk.unwrap_or(Reason::Damaged)
     }
 
-    pub fn push(&mut self, packed: &[u8]) -> Result<(), Reason> {
+    pub(crate) fn push(&mut self, packed: &[u8]) -> Result<(), Reason> {
         self.0.write_all(packed).map_err(|_| self.why())
     }
 
     /// The file, when all of it came and it has this hash.
-    pub fn finish(&mut self, sha256: &str) -> Result<&mut W, Reason> {
+    pub(crate) fn finish(&mut self, sha256: &str) -> Result<&mut W, Reason> {
         self.0.try_finish().map_err(|_| self.why())?;
         let out = self.0.get_mut();
         let same = out.left == 0 && aurora_core::hex(&out.hash.clone().finalize()) == sha256;

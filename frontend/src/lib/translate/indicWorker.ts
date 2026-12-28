@@ -29,7 +29,7 @@ let decoder: ort.InferenceSession
 /** A graph that waits for its data. */
 let graph: ArrayBuffer | undefined
 
-const words = (file: ArrayBuffer) => new Tokenizer(JSON.parse(new TextDecoder().decode(file)), MARKS)
+const words = (file: ArrayBuffer) => new Tokenizer(JSON.parse(new TextDecoder().decode(file)) as object, MARKS)
 
 function session(model: ArrayBuffer, path?: string, data?: ArrayBuffer) {
   const externalData = path && data ? [{ path, data: new Uint8Array(data) }] : undefined
@@ -100,7 +100,7 @@ async function translate(lines: string[], from: IndicLanguage): Promise<string[]
   const held: Record<string, ort.Tensor> = {}
   const hold = (got: ort.InferenceSession.OnnxValueMapType) => {
     for (const [name, value] of Object.entries(got))
-      if (name !== "logits") held[name.replace("present", "past_key_values")] = value as ort.Tensor
+      if (name !== "logits") held[name.replace("present", "past_key_values")] = value
   }
   hold(await cross.run({ encoder_hidden_states: last_hidden_state }))
   for (let layer = 0; layer < LAYERS; layer++)
@@ -115,7 +115,7 @@ async function translate(lines: string[], from: IndicLanguage): Promise<string[]
   for (let step = 0; step < most && done.includes(false); step++) {
     const got = await decoder.run({ input_ids: whole(next.map((id) => [id])), encoder_attention_mask: attention_mask, ...held })
     hold(got)
-    next = best(got.logits as ort.Tensor).map((id, line) => {
+    next = best(got.logits).map((id, line) => {
       if (done[line]) return PAD
       if (id === END) done[line] = true
       else said[line].push(id < WORDS_OUT ? id : UNKNOWN)

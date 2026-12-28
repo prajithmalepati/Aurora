@@ -90,7 +90,7 @@ export function EditSongDialog({ songs, onClose }: EditSongDialogProps) {
     return typeof fields === "string" || Object.keys(fields).length > 0
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SubmitEvent) => {
     e.preventDefault()
     const fields = typed()
     if (typeof fields === "string") return setError(fields)

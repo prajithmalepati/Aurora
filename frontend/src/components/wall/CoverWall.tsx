@@ -3,9 +3,10 @@ import { Play } from "lucide-react"
 import { Fragment, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
+import type { Label } from "@/mix/wall"
 import type { CoverSong } from "@/night/covers"
 import type { Box } from "@/night/layout"
 import { useStage } from "@/night/stage"
@@ -13,13 +14,6 @@ import { useSongStore } from "@/stores/songStore"
 import { SPACE, useCoverWall, type LayOut, type Memory, type WallOf } from "./useCoverWall"
 import "@/components/mix/mix.css"
 import "./wall.css"
-
-export interface Label {
-  /** what a screen reader says of the button */
-  action: string
-  name: string
-  detail: string
-}
 
 interface TipContent extends Label {
   x: number

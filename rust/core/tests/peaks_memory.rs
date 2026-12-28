@@ -1,5 +1,6 @@
 //! Waveform peaks must not hold the song in memory. This file has one test so
 //! that the counting allocator sees nothing else.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
@@ -12,15 +13,18 @@ static HIGH: AtomicUsize = AtomicUsize::new(0);
 
 struct Counting;
 
+// SAFETY: all is handed on to the system's allocator; only the sizes are counted.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
         HIGH.fetch_max(live, Ordering::Relaxed);
+        // SAFETY: the caller keeps the promises of this very call.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller keeps the promises of this very call.
         unsafe { System.dealloc(ptr, layout) }
     }
 }

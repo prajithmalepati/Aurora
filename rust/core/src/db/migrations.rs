@@ -14,10 +14,10 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 /// Current schema version — derived from the migration ladder length.
-pub const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64;
+pub(crate) const CURRENT_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// INIT_SQL — creates all tables and indexes.
-pub const INIT_SQL: &str = r#"
+pub(crate) const INIT_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 
@@ -415,7 +415,7 @@ const MIGRATIONS: &[Migration] = &[
 const FIRST_TRANSACTIONAL_VERSION: i64 = 6;
 
 /// Run the PRAGMA user_version migration ladder up to CURRENT_VERSION.
-pub fn run_migrations(conn: &Connection) -> Result<()> {
+pub(crate) fn run_migrations(conn: &Connection) -> Result<()> {
     run_migrations_to(conn, CURRENT_VERSION)
 }
 

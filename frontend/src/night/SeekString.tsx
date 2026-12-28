@@ -299,7 +299,7 @@ export function SeekString(props: SeekStringProps) {
           if (disabled || event.button || !p || duration <= 0) return
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
-          input.current!.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+          input.current!.focus({ preventScroll: true, focusVisible: false })
           p.drag = at(event.clientX) * duration
           setDragging(true)
           point(event.clientX)

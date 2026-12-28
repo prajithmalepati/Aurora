@@ -1,0 +1,372 @@
+{
+  "src/App.tsx": {
+    "aurora/no-new-effect": {
+      "count": 10
+    }
+  },
+  "src/components/albums/AlbumPage.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/albums/AlbumsView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 4
+    }
+  },
+  "src/components/filter/FieldChipRow.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/filter/QueryBuilder.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/filter/useFacetValues.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/folders/FoldersView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 7
+    }
+  },
+  "src/components/history/HistoryView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 4
+    }
+  },
+  "src/components/layout/AppShell.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/layout/KeyboardShortcutsOverlay.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/layout/PageSwap.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/layout/PlayerBar.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/layout/SidePanel.tsx": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/components/layout/Sidebar.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/layout/ViewHeader.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/layout/useMakeWay.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/layout/useShownView.ts": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/lyrics/LyricsButton.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/lyrics/LyricsOffer.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/lyrics/Translation.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/lyrics/useEnglish.ts": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/lyrics/useFollow.ts": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/lyrics/useSongLyrics.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/lyrics/useSteady.ts": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/menu/AppMenu.tsx": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/components/menu/Submenus.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/mix/FilterMenu.tsx": {
+    "aurora/no-new-effect": {
+      "count": 4
+    }
+  },
+  "src/components/mix/MixHeader.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/mix/MixView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/player/NowPlaying.tsx": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/components/player/PlayerSeek.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/player/QueuePanel.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/player/SkyLyrics.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/player/WaveformTrimEditor.tsx": {
+    "aurora/no-new-effect": {
+      "count": 6
+    }
+  },
+  "src/components/playlists/CoverStack.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/playlists/PlaylistDetail.tsx": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/components/scanner/ScanDialog.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/AssistantPaste.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/FadePicture.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/settings/ServerRows.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/SettingsView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/settings/SkyChoice.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/groups/useApp.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/groups/useConnections.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/settings/groups/useFolders.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/groups/useLyrics.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/groups/useMusicServer.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/settings/groups/useProxy.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/shelf/AlbumShelf.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/shelf/CoverShelf.tsx": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/components/shelf/FlatOver.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/shelf/ShelfRoom.tsx": {
+    "aurora/no-new-effect": {
+      "count": 4
+    }
+  },
+  "src/components/smart-playlists/SmartPlaylistView.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/songs/AlbumArt.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/songs/ColumnGrip.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/songs/OnlineResults.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/songs/SongTable.tsx": {
+    "aurora/no-new-effect": {
+      "count": 8
+    }
+  },
+  "src/components/songs/useListWidth.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/songs/useShownRow.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/tags/TagList.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/ui/ToastClickDismiss.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/components/wall/CoverWall.tsx": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/components/wall/useCoverWall.ts": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/welcome/WelcomeOverlay.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/components/welcome/useSleeves.ts": {
+    "aurora/no-new-effect": {
+      "count": 4
+    }
+  },
+  "src/hooks/useAudioPlayer.ts": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/hooks/useKeyboardShortcuts.ts": {
+    "aurora/no-new-effect": {
+      "count": 2
+    }
+  },
+  "src/hooks/useMediaSession.ts": {
+    "aurora/no-new-effect": {
+      "count": 5
+    }
+  },
+  "src/lib/listWindow.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/lib/useSlow.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/night/DevPage.tsx": {
+    "aurora/no-new-effect": {
+      "count": 6
+    }
+  },
+  "src/night/NightStage.tsx": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  },
+  "src/night/SeekString.tsx": {
+    "aurora/no-new-effect": {
+      "count": 3
+    }
+  },
+  "src/night/useTop.ts": {
+    "aurora/no-new-effect": {
+      "count": 1
+    }
+  }
+}

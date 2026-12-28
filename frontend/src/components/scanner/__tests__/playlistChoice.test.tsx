@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { PlaylistChoice } from "../PlaylistChoice"
-import { playlistMode, scanRequest } from "../playlistMode"
+import { playlistMode, scanRequest } from "@/lib/playlistMode"
 
 describe("playlistMode", () => {
   it.each([

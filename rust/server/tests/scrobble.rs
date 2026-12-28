@@ -1,5 +1,6 @@
 //! Scrobbling: connect, enqueue, sender outcomes, now-playing, disconnect.
 //! Every provider call goes to a local wiremock server.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::path::PathBuf;
 use std::sync::Arc;

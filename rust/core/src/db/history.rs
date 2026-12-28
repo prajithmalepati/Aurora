@@ -280,6 +280,8 @@ mod tests {
         let crossing = record_play(&conn, 1, t, 22_500, None, Some("x")).unwrap();
         assert!(crossing.counted && crossing.play_event_id.is_some() && crossing.play_count == 1);
         assert!(crossing.last_played_at.is_some());
+        let changed: String = conn.query_row("SELECT updated_at FROM songs WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(changed, "2025-01-01T00:00:00Z", "a play changes nothing about the song itself");
 
         // the end of the listen, and the two earlier posts arriving again
         for ms in [44_000, 22_500, 3_000] {
