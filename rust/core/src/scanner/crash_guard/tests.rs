@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::scanner::db::{ScanProgress, import_scanned_songs, walk_audio_files};
+use crate::scanner::db::{ScanProgress, import_scanned_songs};
 
 const CHILD: &str = "scanner::crash_guard::tests::child_scan";
 
@@ -120,7 +120,7 @@ impl Library {
         for name in ["a.wav", "b.wav", "c.wav"] {
             fs::write(music.join(name), wav(800)).unwrap();
         }
-        let bad = walk_audio_files(music.to_str().unwrap()).unwrap().remove(0);
+        let bad = PathBuf::from(crate::scanner::stored_path(&music.join("a.wav")));
         Self { root, bad }
     }
 
