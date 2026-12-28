@@ -44,12 +44,32 @@ cargo build -p aurora_core --bin filter_check   # once, the frontend tests use i
 cd ../frontend
 npm test
 npm run lint
+npm run unused
+node ../scripts/comments.mjs
 e2e/run.sh ../rust/target/debug/aurora_server   # after cargo build -p aurora_server
 ```
 
 `filter_check '<query>'` tells whether the real parser accepts a query; the frontend tests check every query the window can build against it.
 
 `e2e/run.sh` drives a real browser against a server with scratch data, and needs ffmpeg. Names after the server run only those checks: `e2e/run.sh <server> gapless-0 repeat-one-3`. `npm run test:e2e` runs the same checks against a server and window that are already running, and reads `AURORA_E2E_API` (`http://127.0.0.1:8011`), `AURORA_E2E_APP` (`http://localhost:5173`), `AURORA_E2E_TOKEN` and `AURORA_E2E_AUDIO`, a folder with audio files.
+
+## What the checks hold
+
+A rule here is a check that fails, not a sentence to remember. Its message says what to do instead. When the same mistake happens twice, it gets a check: first try to make it impossible with a type, then a lint rule, then a test.
+
+| Rule | Held by |
+|---|---|
+| Layers: `lib`, `stores`, `mix`, `hooks` and `night` do not know the interface, `night` does not know the Mix, `types` needs nothing, `components/ui` knows no store | `no-restricted-imports` in `frontend/eslint.config.js` |
+| Aurora's server is asked through `lib/api.ts`, which adds the key and the address | `aurora/one-door` |
+| What the window keeps goes through `lib/storage.ts`, because storage can be full | `aurora/one-storage` |
+| Only `howlerEngine.ts` knows Howler, the player knows `PlaybackEngine` | `@typescript-eslint/no-restricted-imports` |
+| No new `useEffect`, unless it ties React to something outside | `aurora/no-new-effect`. Those that were there are counted in `eslint-suppressions.json`; after removing one run `npx eslint . --prune-suppressions` |
+| A disabled rule is named and has a reason | `aurora/reason` |
+| Data from outside is `unknown` until it is looked at, a promise is waited for or marked `void`, a `switch` answers every case | typescript-eslint with types |
+| A column of the song list has a name, a width and a look | `COLUMNS` in `lib/columns.ts`: a column without a look does not compile |
+| A CSS variable that is used is set | `src/test/cssVariables.test.ts` |
+| No file, export or package that nothing uses | `npm run unused` |
+| Comments say what is true of the code, without labels of plans, numbers of pull requests or its history | `scripts/comments.mjs` |
 
 ## Installers
 

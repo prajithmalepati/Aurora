@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/night/dev.tsx",
+    "e2e/{playback,big-library-*}.mjs",
+    "capture-screenshots.mjs"
+  ],
+  "ignoreBinaries": ["ffmpeg"],
+  "ignore": ["public/translator/**"]
+}
