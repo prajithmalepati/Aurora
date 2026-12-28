@@ -26,7 +26,7 @@ describe("the queue's history", () => {
     const page = await draw(<QueuePanel open onClose={() => {}} />)
     await act(async () => (page.button("History · 1")!.onClick as () => void)())
 
-    const lengths = page.all((props) => String(props.className).includes("tabular-nums flex-shrink-0 w-10"))
+    const lengths = page.all((props) => String(props.className).includes("tabular-nums flex-shrink-0 min-w-10"))
     expect(lengths).toHaveLength(2)
     for (const length of lengths) expect(length.className).toContain("group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible")
     for (const id of [1, 2]) expect(page.button(`More for T${id}`)!.className).toContain("absolute right-1")

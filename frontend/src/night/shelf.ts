@@ -12,7 +12,7 @@ export interface ShelfSongs {
 }
 
 /** places to each side of the middle that can be seen */
-const BEHIND = 4
+const BEHIND = 5
 const AHEAD = 5
 const FURTHEST = 3
 /** how large the front cover is, in heights of the room above the list */

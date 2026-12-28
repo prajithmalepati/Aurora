@@ -2,7 +2,7 @@
    hands the renderer one description per frame. It knows nothing about React, the stores or the page. */
 import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
-import { clamp, lerp, smooth, TOO_SOON } from "./math"
+import { clamp, lerp, smooth } from "./math"
 import {
   landOf,
   loadCover,
@@ -306,6 +306,8 @@ interface HeroLayer {
   tint: RGB
 }
 
+/** ms between two frames that are too many: under 45 a second */
+const LATE = 22.5
 /** while pictures arrive one by one, their mipmaps are made at most this often */
 const MIP_EVERY = 100
 
@@ -320,13 +322,16 @@ const PULSES = {
 }
 /** pictures the floor waits for while others are still loading */
 const FLOOR_AT_LEAST = 64
-/** places around the current song that are drawn standing */
-const BEHIND = 3
+/** places to each side of the current song that are drawn standing */
+const BEHIND = 5
 const AHEAD = 5
 /** places from the current song that are in sight, and where a cover can be let go */
-const IN_REACH = [-2, -1, 1, 2, 3]
+const IN_REACH = [-3, -2, -1, 1, 2, 3]
 /** how much larger a cover in the hand is */
 const IN_HAND = 0.08
+/** With the sky all around, how much lower the horizon stands on a page, in windows: near it the light runs together
+ *  into streaks, and a list is to have the same clear sky behind it as its head */
+const LOW = 0.34
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -480,6 +485,13 @@ export class Scene {
   private sky: RGB[] = OWN_PALETTE.pal
   private q = 1
   private slowN = 0
+  /** ms the picture stays smaller before the full one is tried again; longer after every time that did not last */
+  private patience = 8000
+  private smallerAt = 0
+  /** when the page last asked for a frame, drawn or not, and how many of them came late in one scroll */
+  private askedAt = 0
+  private late = 0
+  private strainedAt = -1e6
   private tickN = 0
   private envWindow = new Uint8Array(64)
   private t = 0
@@ -493,6 +505,8 @@ export class Scene {
   private awake = 0
   private still = false
   private rested = false
+  /** frames were left out on purpose since the last one: how long that took says nothing about the machine */
+  private skipped = false
   private raf = 0
   private slow = 0
   private lv: Levels4 = [0, 0, 0, 0]
@@ -1167,21 +1181,23 @@ export class Scene {
   private frame(now: number): void {
     this.raf = 0
     if (this.disposed) return
-    // a browser puts the whole page together again for every new sky, so a scrolling list gets most of the frames
-    if (!this.due && this.still && !this.tilesShown && this.now.v < 0.02 && this.rolling && now - this.last < 62) {
+    const rolling = this.rolling
+    if (now - this.askedAt < 200) this.late = !rolling ? 0 : now - this.askedAt > LATE ? this.late + 1 : this.late
+    this.askedAt = now
+    if (this.late >= 4) this.strainedAt = now
+    // a browser puts the whole page together again for every new sky: where that makes a scrolling list late, the list
+    // gets most of the frames
+    const givesWay = rolling && now - this.strainedAt < 20_000
+    if (!this.due && this.still && !this.tilesShown && this.now.v < 0.02 && givesWay && now - this.last < 62) {
+      this.skipped = true
       this.schedule()
       return
     }
     const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
-    // nothing is moving but the light: about thirty frames a second look the same and cost half as much, on a fast
-    // screen an eighth. Never two in a row, so that a slow machine gets its rest too
-    if (!this.due && this.still && now - this.last < (quiet ? 24 : TOO_SOON)) {
-      this.rested = true
-      this.schedule()
-      return
-    }
+    // nothing is moving but the light and the ground: every other frame. Not fewer on a fast screen: beside everything
+    // else that moves at its rate, sixty a second are seen as a stutter
     if (quiet && !this.due && !this.rested) {
-      this.rested = true
+      this.rested = this.skipped = true
       this.schedule()
       return
     }
@@ -1190,14 +1206,8 @@ export class Scene {
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)
     this.last = now
-    // a slow machine gets a smaller picture, not a slower one
-    if (!quiet && gap < 0.2 && (this.playing || !this.still)) {
-      this.slowN = clamp(this.slowN + (gap > 0.0225 ? 1 : -1), 0, 45)
-      if (this.slowN === 45 && this.q > 0.6) {
-        this.q -= 0.2
-        this.slowN = 0
-      }
-    }
+    if (!this.skipped && gap < 0.2 && (this.playing || !this.still)) this.pace(gap, now)
+    this.skipped = false
     const off = this.mode === "off"
     const still = this.mode === "calm" || off || this.reduced
     const calmed = this.mode === "calm" || this.reduced
@@ -1214,7 +1224,7 @@ export class Scene {
     const [count, coversMoving] = this.moveCovers(dt, current)
     this.tilesShown = count
     moving = coversMoving || moving
-    moving = this.draw(dt, pos, current, count, still, idle) || moving
+    moving = this.draw(dt, pos, current, count, still, idle, givesWay) || moving
     this.still = !moving
 
     if ((this.playing && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
@@ -1226,6 +1236,17 @@ export class Scene {
         this.schedule()
       }, this.playing ? 250 : 50)
     }
+  }
+
+  /** A slow machine gets a smaller picture, not a slower one, and the full one again when it can. */
+  private pace(gap: number, now: number): void {
+    this.slowN = clamp(this.slowN + (gap * 1000 > LATE ? 1 : -1), 0, 45)
+    if (this.slowN === 45 && this.q > 0.4) {
+      if (this.q === 1 && this.smallerAt) this.patience = Math.min(this.patience * 4, 600_000)
+      this.q = Math.round(this.q * 10 - 2) / 10
+      this.slowN = 0
+      this.smallerAt = now
+    } else if (this.q < 1 && !this.slowN && now - this.smallerAt > this.patience) this.q = 1
   }
 
   private listen(dt: number, pos: number, still: boolean): void {
@@ -1371,7 +1392,7 @@ export class Scene {
     const at = this.standsAt
     const k = lerp(lerp(1, fit, open), at.size / size, w)
     const to: [number, number] = [lerp(from[0], at.x, w), lerp(lerp(from[1], this.clear, open), at.foot, w)]
-    const far = this.look.around ? { k: lerp(1, fit, open), to: [from[0], lerp(from[1], this.clear, open)] as [number, number] } : { k, to }
+    const far = this.look.around ? { k: lerp(1, fit, open), to: [from[0], lerp(from[1] + H * LOW, this.clear, open)] as [number, number] } : { k, to }
     return { size, from, k, to, w: place.whole ? 0 : w, far }
   }
 
@@ -1414,7 +1435,7 @@ export class Scene {
     for (const { d, i, off } of places) {
       const rest = this.index + d - this.slide.v
       const q = rest + off
-      if (q < -2.6 || q > 5.4) continue
+      if (Math.abs(q) > 5.4) continue
       const e = this.sleeveAt(i)
       if (e === this.nobody) continue
       const layer = this.hero(e.cover)
@@ -1426,7 +1447,7 @@ export class Scene {
       let x = sx
       let y = sy
       let size = s
-      let alpha = rise * (1 - smooth(4.2, 5.2, q)) * (1 - smooth(1.8, 2.6, -q))
+      let alpha = rise * (1 - smooth(4.2, 5.2, a))
       if (d === 0 && !this.walks) {
         const t = smooth(0, 0.82, own)
         x = lerp(bar.x + bar.width / 2, x, t)
@@ -1499,7 +1520,7 @@ export class Scene {
       if (layer < 0) continue
       const a = Math.abs(place)
       let [x, y, size] = this.spotAt(place, view)
-      let seen = there * alpha * (1 - smooth(4, 5, place)) * (1 - smooth(1.8, 2.6, -place))
+      let seen = there * alpha * (1 - smooth(4, 5, a))
       let wide = view.k
       const tint = this.layerOf(cover).tint
       if (a < 0.5 && this.walks === "front" && own > 0.015) continue // the song page has it now
@@ -1563,6 +1584,7 @@ export class Scene {
     count: number,
     still: boolean,
     idle: boolean,
+    givesWay: boolean,
   ): boolean {
     const W = this.width
     const H = this.height
@@ -1662,6 +1684,8 @@ export class Scene {
     // on the way to a wall the horizon travels with the ground
     const clear = around ? 1 : Math.max(gone, 1 - open)
     const horizon = lerp(hor, H - level, around ? 0 : gone)
+    // a lower horizon has the more sky above it, not another part of it
+    const taller = around ? (H - hor) / (H - hor - H * LOW * (1 - smooth(0, 1, this.now.v))) : 1
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
@@ -1725,15 +1749,15 @@ export class Scene {
         uView: [far.k, far.to[0] - W / 2 - (view.from[0] - W / 2) * far.k, H / 2 - far.to[1] - (H / 2 - view.from[1]) * far.k],
         uEnd: H * 3,
       },
-      shore: [shore.y - ground * 0.45, shore.y, this.glassBoxes.find((g) => g.key === "bar")?.y ?? H, around ? 0 : shore.a],
+      shore: [shore.y - ground * 0.45, shore.y, around ? 0 : shore.a],
       around,
       aurora: this.look.aurora,
       plain: gone,
       skyLight: 0.62 * lerp(0.45, 1, this.power.v) * this.look.brightness * this.show.v,
       list: [at.foot, shore.y, around ? view.w * (1 - gone) : 0, this.place.left ?? 0],
       land: this.earth.map((v) => (v / 255) ** 2.2) as RGB,
-      // drawn seldom while a page scrolls: the browser needs the time, and nobody watches the sky then
-      sky: this.rolling ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
+      // drawn seldom where a scrolling page needs the time
+      sky: givesWay ? !(this.tickN++ & 7) : !this.playing || !(this.tickN++ & 1),
       env: this.envWindow,
       tiles: this.tiles,
       count,
@@ -1742,7 +1766,7 @@ export class Scene {
       wallFade: 1 - smooth(0.12, 0.62, np),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: [horizon, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
+      rim: [horizon, lerp(0.62, 0.62 * Math.sqrt(view.k), page) * taller],
       sprites,
       glass: this.glass(np),
       hor,

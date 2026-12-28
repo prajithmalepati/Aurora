@@ -570,6 +570,17 @@ describe.each(["linear", "equalpower", "overlap", "lagged"])("a skip with a %s c
     expect(engines()[1].getVolume()).toBe(t.player().volume)
   })
 
+  it("says that the next song is still silent only until it is heard", async () => {
+    const t = await start()
+    await t.run(5)
+    t.player().skip()
+    await t.run(0.3)
+    expect(t.player().joinsLater).toBe(crossfadeCurve === "lagged")
+    await t.run(6)
+    expect(engines()[1].isPlaying()).toBe(true)
+    expect(t.player().joinsLater).toBe(false)
+  })
+
   it("fades out of a song that was heard, paused and gone on", async () => {
     const t = await start()
     await t.run(5)

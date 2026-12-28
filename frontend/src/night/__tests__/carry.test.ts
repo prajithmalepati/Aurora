@@ -64,7 +64,7 @@ describe("a cover carried to another place in the queue", () => {
     expect(keyLanding(9, 3, 4, 1, 1, false)).toBe(5)
     // from right after the current song to right before it
     expect(keyLanding(9, 3, 4, 1, -1, false)).toBe(3)
-    expect(keyLanding(9, 3, 1, -2, -1, false)).toBeNull()
+    expect(keyLanding(12, 6, 2, -4, -1, false)).toBeNull()
     expect(keyLanding(9, 3, 7, 4, 1, false)).toBeNull()
     // the end of the queue
     expect(keyLanding(5, 3, 4, 1, 1, false)).toBeNull()
@@ -73,8 +73,9 @@ describe("a cover carried to another place in the queue", () => {
 })
 
 describe("the songs that have a cover on the song page", () => {
-  it("are those around the current one, each with its place", () => {
-    expect([...standingPlaces(20, 10, false, null)].sort((a, b) => a[0] - b[0])).toEqual([[8, -2], [9, -1], [10, 0], [11, 1], [12, 2], [13, 3], [14, 4], [15, 5]])
+  it("are those around the current one, as many before it as after it", () => {
+    const places = [...standingPlaces(20, 10, false, null)].sort((a, b) => a[0] - b[0])
+    expect(places).toEqual([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map((d) => [10 + d, d]))
   })
 
   it("end with the queue, and go round it on repeat", () => {

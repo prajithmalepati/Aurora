@@ -10,7 +10,7 @@ interface Place {
 }
 
 export interface Pane {
-  /** px that become one: the picture is seen as through frosted glass */
+  /** px over which the picture runs together, as through frosted glass */
   soft: number
   /** no part of the picture is lighter than this, or words over a white cover could not be read */
   most: string
@@ -18,10 +18,31 @@ export interface Pane {
   over: string
 }
 
+/** The picture of `from`, run together: made small in steps and large again in steps. In one step each its pixels would be
+ *  seen as squares, that jump when a cover passes behind them. */
+function frost(sheets: HTMLCanvasElement[], from: HTMLCanvasElement, [x, y, w, h]: number[], place: Place, soft: number): HTMLCanvasElement {
+  const steps = [4, 2, 1, 2]
+  let last = from
+  let cut = [x, y, w, h]
+  steps.forEach((finer, i) => {
+    const sheet = (sheets[i] ??= document.createElement("canvas"))
+    const [wide, high] = [place.w, place.h].map((v) => Math.max(1, Math.ceil((v / soft) * finer)))
+    if (sheet.width !== wide) sheet.width = wide
+    if (sheet.height !== high) sheet.height = high
+    const paint = sheet.getContext("2d", { alpha: false })!
+    paint.imageSmoothingQuality = "high"
+    paint.drawImage(last, cut[0], cut[1], cut[2], cut[3], 0, 0, wide, high)
+    last = sheet
+    cut = [0, 0, wide, high]
+  })
+  return last
+}
+
 /** Keeps `canvas` the picture of what lies at `place()` of the window; null while it is not needed. */
 export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?: Pane): () => void {
   const paint = canvas.getContext("2d", { alpha: false })
   let shown = false
+  const sheets: HTMLCanvasElement[] = []
   // the scene's picture can only be read in the frame that drew it
   const off = stage.onPicture((scene) => {
     const at = paint && place()
@@ -29,14 +50,14 @@ export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?
     if (!at || !at.w || !at.h) return
     const k = scene.width / window.innerWidth
     const [x, y, w, h] = [at.x, at.y, at.w, at.h].map((v) => Math.round(v * k))
-    const [wide, high] = pane ? [at.w, at.h].map((v) => Math.ceil(v / pane.soft)) : [w, h]
+    const [wide, high] = pane ? [at.w, at.h].map((v) => Math.ceil((v / pane.soft) * 4)) : [w, h]
     if (canvas.width !== wide) canvas.width = wide
     if (canvas.height !== high) canvas.height = high
-    // a pane is the picture made small; the rest is taken as it is, pixel for pixel
+    // a pane is the picture run together; the rest is taken as it is, pixel for pixel
     paint.imageSmoothingEnabled = !!pane
-    paint.imageSmoothingQuality = "high"
-    paint.drawImage(scene, x, y, w, h, 0, 0, wide, high)
-    if (!pane) return
+    if (!pane) return paint.drawImage(scene, x, y, w, h, 0, 0, wide, high)
+    const soft = frost(sheets, scene, [x, y, w, h], at, pane.soft)
+    paint.drawImage(soft, 0, 0, soft.width, soft.height, 0, 0, wide, high)
     paint.globalCompositeOperation = "darken"
     paint.fillStyle = pane.most
     paint.fillRect(0, 0, wide, high)

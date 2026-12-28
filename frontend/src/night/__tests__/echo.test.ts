@@ -55,12 +55,18 @@ describe("echo", () => {
     off()
   })
 
-  it("is small, never light and covered as a frosted pane", () => {
+  it("runs together in steps, never light and covered, as a frosted pane", () => {
+    const steps: ReturnType<typeof sheet>[] = []
+    vi.stubGlobal("document", { createElement: () => (steps.push(sheet()), steps.at(-1)!.canvas) })
     const { canvas, done } = sheet()
-    const off = echo(canvas, () => ({ x: 0, y: 16, w: 384, h: 600 }), { soft: 12, most: "gray", over: "red" })
+    const off = echo(canvas, () => ({ x: 0, y: 16, w: 384, h: 600 }), { soft: 24, most: "gray", over: "red" })
     stage.picture(scene)
-    expect([canvas.width, canvas.height]).toEqual([32, 50])
-    expect(done).toEqual([["draw", 0, 32, 768, 1200, 0, 0, 32, 50], ["fill", "darken", "gray", 0, 0, 32, 50], ["fill", "source-over", "red", 0, 0, 32, 50]])
+    stage.picture(scene)
+    // never more than twice as large at once: a pixel would be seen as a square
+    expect(steps.map((s) => s.canvas.width)).toEqual([64, 32, 16, 32])
+    expect(steps[0].done[0]).toEqual(["draw", 0, 32, 768, 1200, 0, 0, 64, 100])
+    expect([canvas.width, canvas.height]).toEqual([64, 100])
+    expect(done.slice(0, 3)).toEqual([["draw", 0, 0, 32, 50, 0, 0, 64, 100], ["fill", "darken", "gray", 0, 0, 64, 100], ["fill", "source-over", "red", 0, 0, 64, 100]])
     off()
   })
 

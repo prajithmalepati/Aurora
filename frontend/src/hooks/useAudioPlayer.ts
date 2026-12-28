@@ -466,6 +466,7 @@ export function useAudioPlayer() {
 
     engine.on("play", () => {
       heardRef.current.add(engine)
+      if (engineRef.current === engine && usePlayerStore.getState().joinsLater) usePlayerStore.setState({ joinsLater: false })
       heardFrom(songId, engine.fromShell?.() ?? false)
       serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
@@ -653,7 +654,7 @@ export function useAudioPlayer() {
                       newEngine.play()
                     }, fadeDurationMs / 2)
                     oldEngine.fade(oldEngine.getVolume(), 0, fadeDurationMs)
-                    usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
+                    usePlayerStore.getState().setCrossfading(true, song.title ?? undefined, true)
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
@@ -1162,7 +1163,7 @@ export function useAudioPlayer() {
               }
               engine.play()
             }, fadeDurationMs / 2)
-            usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined)
+            usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined, true)
           } else {
             // Linear: engine-native fade, deferred to the play event (see Howler
             // trap note above — fade() during _playLock is silently dropped)
