@@ -37,8 +37,8 @@ function cutsOf(songs: Song[]): QueuePersistShape["cuts"] {
 
 /** `song` with its saved cut, unless that makes no sense: the saved data is untrusted. */
 function withCut(song: Song, cuts: QueuePersistShape["cuts"]): Song {
-  const cut: unknown = cuts?.[song.id]
-  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms) => Number.isFinite(ms) && ms >= 0)) return song
+  const cut = cuts?.[song.id] as unknown
+  if (!Array.isArray(cut) || cut.length !== 2 || !cut.every((ms): ms is number => Number.isFinite(ms) && ms >= 0)) return song
   const [start_time_ms, end_time_ms] = cut
   return end_time_ms && end_time_ms <= start_time_ms ? song : { ...song, start_time_ms, end_time_ms }
 }
@@ -326,7 +326,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   preMuteVolume: _initVol > 0 ? _initVol : 0.7,
   seek: 0,
   duration: 0,
-  repeatMode: "none" as "none" | "all" | "one",
+  repeatMode: "none",
   isShuffled: false,
   originalQueue: [],
   queuePlaylistId: null,
@@ -791,7 +791,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (!raw) return
       let data: Partial<QueuePersistShape> | null
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as typeof data
       } catch {
         return
       }
@@ -825,7 +825,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const raw = stored(QUEUE_SAVE_KEY)
       if (!raw) return
       try {
-        data = JSON.parse(raw)
+        data = JSON.parse(raw) as QueuePersistShape
       } catch {
         return
       }

@@ -167,7 +167,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
-  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower)
+  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i]] : []), asIs, byCount, lower)
   yield
   const playlist = linked("playlist", songs.playlists, data.playlists)
   yield
@@ -176,7 +176,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   const length = facet(
     "length",
     size,
-    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i] as number)]),
+    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i])]),
     (v) => LENGTHS[v],
     byLength,
   )

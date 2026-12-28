@@ -25,7 +25,7 @@ export { getBaseApiUrl as BASE_URL }
 /** Get the sidecar auth token injected by Tauri, or undefined in dev mode. */
 export function getAuroraToken(): string | undefined {
   if (typeof window !== "undefined" && (window as AuroraWindow).__AURORA_TOKEN__) {
-    return (window as AuroraWindow).__AURORA_TOKEN__ as string
+    return (window as AuroraWindow).__AURORA_TOKEN__
   }
   return undefined
 }
@@ -61,51 +61,26 @@ export class ApiError extends Error {
   }
 }
 
+/** What the server said when it refused: its `detail`, with the rest of the answer. */
+export async function refusal(res: Response): Promise<ApiError> {
+  const body = (await res.json().catch(() => ({ detail: "Unknown error" }))) as ApiError["body"] & { detail?: string }
+  return new ApiError(body.detail || res.statusText, res.status, body)
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  let res: Response
-  try {
-    res = await askServer(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers as Record<string, string>) } })
-  } catch {
+  const res = await askServer(path, options).catch(() => {
     throw new ApiError("Cannot reach server — check that the backend is running", 0)
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-    throw new ApiError(err.detail || res.statusText, res.status, err)
-  }
+  })
+  if (!res.ok) throw await refusal(res)
   if (changesLibrary(options.method ?? "GET", path)) libraryChanged()
-  return res.json()
+  return (await res.json()) as T
 }
 
-// Multipart upload — lets the browser set Content-Type with the boundary
-async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
-  let res: Response
-  try {
-    res = await askServer(path, { method: "PUT", body: formData })
-  } catch {
-    throw new ApiError("Cannot reach server — check that the backend is running", 0)
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-    throw new ApiError(err.detail || res.statusText, res.status)
-  }
-  return res.json()
-}
-
-// POST multipart upload — for file imports (the existing upload helper uses PUT)
-async function postUploadRequest<T>(path: string, formData: FormData): Promise<T> {
-  let res: Response
-  try {
-    res = await askServer(path, { method: "POST", body: formData })
-  } catch {
-    throw new ApiError("Cannot reach server — check that the backend is running", 0)
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-    throw new ApiError(err.detail || res.statusText, res.status)
-  }
-  if (changesLibrary("POST", path)) libraryChanged()
-  return res.json()
-}
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+})
 
 /** Convert a data-URL to a Blob without fetch() (avoids CSP connect-src restriction in Tauri). */
 export function dataUrlToBlob(dataUrl: string): Blob {
@@ -121,10 +96,10 @@ export function dataUrlToBlob(dataUrl: string): Blob {
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
-  post: <T>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) }),
-  put: <T>(path: string, body: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(body) }),
-  patch: <T>(path: string, body: unknown) => request<T>(path, { method: "PATCH", body: JSON.stringify(body) }),
+  post: <T>(path: string, body: unknown) => request<T>(path, json("POST", body)),
+  put: <T>(path: string, body: unknown) => request<T>(path, json("PUT", body)),
+  patch: <T>(path: string, body: unknown) => request<T>(path, json("PATCH", body)),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
-  upload: <T>(path: string, formData: FormData) => uploadRequest<T>(path, formData),
-  postUpload: <T>(path: string, formData: FormData) => postUploadRequest<T>(path, formData),
+  upload: <T>(path: string, formData: FormData) => request<T>(path, { method: "PUT", body: formData }),
+  postUpload: <T>(path: string, formData: FormData) => request<T>(path, { method: "POST", body: formData }),
 }

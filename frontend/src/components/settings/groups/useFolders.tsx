@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
-import { api, ApiError, askServer } from "@/lib/api"
+import { api, ApiError, askServer, refusal } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
 import { broughtIn } from "@/lib/waiting"
@@ -41,6 +42,12 @@ interface Looked {
   playlists: number
 }
 
+interface LookStep {
+  type: string; done?: number; total?: number; message?: string
+  imported?: number; new_songs?: number; moved?: number; replaced?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
+  playlists_created?: number; pictures?: number
+}
+
 /** Reads a folder and tells how far it is. The same call the scan dialog makes. */
 export async function look(path: string, signal: AbortSignal, onStep: (step: Look) => void): Promise<Looked> {
   const res = await askServer("/scan/stream", {
@@ -49,40 +56,25 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
     body: JSON.stringify({ folder_path: path }),
     signal,
   })
-  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
-  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
-  let rest = ""
+  if (!res.ok) throw await refusal(res)
   let result: Looked | undefined
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) {
-      if (!result) throw new Error("The scan was interrupted")
-      return result
+  for await (const step of eventsOf(res) as AsyncGenerator<LookStep>) {
+    if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
+    if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
+    if (step.type === "done") result = {
+      imported: step.imported ?? 0,
+      newSongs: step.new_songs ?? 0,
+      moved: step.moved ?? 0,
+      copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
+      known: step.skipped_exact ?? 0,
+      covers: step.pictures ?? 0,
+      replaced: step.replaced ?? 0,
+      playlists: step.playlists_created ?? 0,
     }
-    const lines = (rest + value).split("\n")
-    rest = lines.pop() ?? ""
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      const step = JSON.parse(line.slice(6)) as {
-        type: string; done?: number; total?: number; message?: string
-        imported?: number; new_songs?: number; moved?: number; replaced?: number; skipped_exact?: number; skipped_same_format?: number; skipped_lower_quality?: number
-        playlists_created?: number; pictures?: number
-      }
-      if (step.type === "total") onStep({ done: 0, total: step.total ?? 0 })
-      if (step.type === "progress") onStep({ done: step.done ?? 0, total: step.total ?? 0 })
-      if (step.type === "done") result = {
-        imported: step.imported ?? 0,
-        newSongs: step.new_songs ?? 0,
-        moved: step.moved ?? 0,
-        copies: (step.skipped_same_format ?? 0) + (step.skipped_lower_quality ?? 0),
-        known: step.skipped_exact ?? 0,
-        covers: step.pictures ?? 0,
-        replaced: step.replaced ?? 0,
-        playlists: step.playlists_created ?? 0,
-      }
-      if (step.type === "error") throw new Error(step.message)
-    }
+    if (step.type === "error") throw new Error(step.message)
   }
+  if (!result) throw new Error("The scan was interrupted")
+  return result
 }
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
@@ -205,7 +197,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     if (path === undefined) {
       if (!("__TAURI_INTERNALS__" in window)) return setChoosing(old.id)
       const { open } = await import("@tauri-apps/plugin-dialog")
-      path = ((await open({ directory: true })) as string | null) ?? undefined
+      path = (await open({ directory: true })) ?? undefined
     }
     if (!path?.trim() || moving.current) return
     moving.current = true

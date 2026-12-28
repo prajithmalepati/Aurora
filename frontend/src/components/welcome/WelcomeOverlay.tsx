@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
 import { FolderPlus } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
-import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
 import { useImportStore } from "@/stores/importStore"

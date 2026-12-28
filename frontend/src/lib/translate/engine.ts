@@ -99,7 +99,7 @@ export async function translateAll(
     stopEngine()
     running = new Running(id)
   }
-  const mine = running!
+  const mine = running
   mine.songs++
   try {
     await mine.loaded

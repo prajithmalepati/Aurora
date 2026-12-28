@@ -240,9 +240,13 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "delete":
     case "deleteSongs":
       return remove(t)
+    // these two open a list of their own, and `run` has answered the third
+    case "playlists":
+    case "tags":
+    case "reset":
+      return
   }
 }
-
 
 export function run(id: ItemId, t: Target): void {
   closeMenu()

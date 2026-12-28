@@ -263,7 +263,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const snapped = snapZoom(level)
     set({ zoomLevel: snapped })
     store("aurora-zoom", JSON.stringify(snapped))
-    applyWebviewZoom(snapped)
+    void applyWebviewZoom(snapped)
   },
 
   zoomIn: () => {
@@ -271,7 +271,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const next = snapZoom(current + 10)
     set({ zoomLevel: next })
     store("aurora-zoom", JSON.stringify(next))
-    applyWebviewZoom(next)
+    void applyWebviewZoom(next)
   },
 
   zoomOut: () => {
@@ -279,17 +279,17 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const next = snapZoom(current - 10)
     set({ zoomLevel: next })
     store("aurora-zoom", JSON.stringify(next))
-    applyWebviewZoom(next)
+    void applyWebviewZoom(next)
   },
 
   zoomReset: () => {
     set({ zoomLevel: 100 })
     store("aurora-zoom", JSON.stringify(100))
-    applyWebviewZoom(100)
+    void applyWebviewZoom(100)
   },
 
   applyZoom: () => {
     const level = useSettingsStore.getState().zoomLevel
-    applyWebviewZoom(level)
+    void applyWebviewZoom(level)
   },
 }))

@@ -134,6 +134,7 @@ async function reportFailure(
   const fmt = failure.format ?? song?.file_format ?? "unknown"
   let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed, failure.reason)
   if (song?.file_path) {
+    // eslint-disable-next-line aurora/one-door -- the song may come from an addon, and its address says all that is needed
     const res = await fetch(streamSource(songId, song.file_path).url, {
       headers: { Range: "bytes=0-0" },
     }).catch(() => null)
@@ -577,11 +578,11 @@ export function useAudioPlayer() {
                   const newEngine = createPlaybackEngine()
                   const targetVol = resolveVolume()
                   const fadeDurationMs = xDuration * 1000
-                  const oldEngine = engineRef.current!
+                  const oldEngine = engineRef.current
 
                   listen.finish()
 
-                  // --- WD-11 race fix: neutralize old engine BEFORE handoff ---
+                  // The old engine is silenced before the handoff.
                   // Strip all event handlers from the old engine so its natural
                   // `end` event cannot trigger the repeat-one preload promotion
                   // path (which would create a second orphaned engine).
@@ -726,7 +727,7 @@ export function useAudioPlayer() {
     engine.on("end", () => {
       // Stale-engine guard: if a newer engine has taken over (e.g. tick-triggered
       // repeat-one crossfade fired first), this end event belongs to an old engine
-      // and must no-op to prevent orphaned engines / double audio (WD-11 race).
+      // and must no-op to prevent a song that is heard twice.
       if (engineRef.current !== engine) {
         if (stored("aurora-debug-audio")) {
           console.log("[audio] stale end ignored", { engine: songId, current: usePlayerStore.getState().currentSong?.id })
@@ -1009,7 +1010,7 @@ export function useAudioPlayer() {
         engineRef.current = engine
         goOnWhereItWas(engine, songId)
       } else {
-        // Addon resolve-then-load (§2b: guarded async inside the effect)
+        // The addon is asked for the address first.
         // load() emits buffering:true via the bound handler — reuse it for the resolve gap
         usePlayerStore.getState().setIsBuffering(true)
         engineRef.current = engine
@@ -1034,14 +1035,14 @@ export function useAudioPlayer() {
             const res = await api.get<{ data: { type: string; url: string; expires_at?: string } }>(
               `/songs/${songId}/resolve`
             )
-            // Staleness guard (§0.5): rapid skip during resolve must not start a ghost engine
+            // skipped while the addon was asked: nothing may start
             if (superseded()) return
             const { url, type } = res.data
             if (type === "local") {
               // Backend returned a local file path — use the stream endpoint
               engine.load(streamSource(songId, url))
             } else {
-              // Stream URL from addon — pass format hint for extensionless URLs (§2b)
+              // Stream URL from addon — with the format, as the address may have no ending
               const format = currentSong.file_format ?? undefined
               engine.load({ url, format })
             }
@@ -1050,7 +1051,6 @@ export function useAudioPlayer() {
             startPlayback(engine)
           } catch (err) {
             console.error(`Addon resolve failed for song ${songId}:`, err)
-            // Re-check staleness before showing error (§0.5)
             if (superseded()) return
             const song = usePlayerStore.getState().currentSong
             toast.error(`Failed to resolve stream for "${song?.title ?? "Unknown"}"`)
@@ -1062,7 +1062,7 @@ export function useAudioPlayer() {
             }, 1500)
           }
         }
-        doResolve()
+        void doResolve()
       }
     }
 
@@ -1082,7 +1082,7 @@ export function useAudioPlayer() {
 
         if (crossfadeIn) {
           // crossfadeIn guarantees prev is non-null (derived from prev?.isPlaying())
-          const outgoing = prev!
+          const outgoing = prev
           const fadeDurationMs = duration * 1000
           const targetVol = resolveVolume()
           fadingOutRef.current = outgoing
@@ -1241,7 +1241,7 @@ export function useAudioPlayer() {
       // a fade under way breaks off here: stopped, skipped, replaced, or its song did not load
       endCrossfade()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only another song or another start of it may start a player
   }, [currentSong?.id, songStarts])
 
   // Pause / resume

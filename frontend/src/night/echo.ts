@@ -33,16 +33,16 @@ export function echo(canvas: HTMLCanvasElement, place: () => Place | null, pane?
     if (canvas.width !== wide) canvas.width = wide
     if (canvas.height !== high) canvas.height = high
     // a pane is the picture made small; the rest is taken as it is, pixel for pixel
-    paint!.imageSmoothingEnabled = !!pane
-    paint!.imageSmoothingQuality = "high"
-    paint!.drawImage(scene, x, y, w, h, 0, 0, wide, high)
+    paint.imageSmoothingEnabled = !!pane
+    paint.imageSmoothingQuality = "high"
+    paint.drawImage(scene, x, y, w, h, 0, 0, wide, high)
     if (!pane) return
-    paint!.globalCompositeOperation = "darken"
-    paint!.fillStyle = pane.most
-    paint!.fillRect(0, 0, wide, high)
-    paint!.globalCompositeOperation = "source-over"
-    paint!.fillStyle = pane.over
-    paint!.fillRect(0, 0, wide, high)
+    paint.globalCompositeOperation = "darken"
+    paint.fillStyle = pane.most
+    paint.fillRect(0, 0, wide, high)
+    paint.globalCompositeOperation = "source-over"
+    paint.fillStyle = pane.over
+    paint.fillRect(0, 0, wide, high)
   })
   return () => {
     off()

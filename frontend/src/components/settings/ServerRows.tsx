@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type SubmitEvent } from "react"
 import { flushSync } from "react-dom"
 import { X } from "lucide-react"
 import {
@@ -36,7 +36,7 @@ function SignInForm({ server, storage = server?.kind === "webdav", onDone }: { s
   // an address cannot be corrected when signing in again, so all of it shows under the secret
   const under = (field: Problem["field"]) => (problem && (server ? "secret" : problem.field) === field ? problem.message : null)
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: SubmitEvent) => {
     e.preventDefault()
     if (!ready) return
     setProblem(null)
@@ -199,7 +199,7 @@ function SecondAddress({ server: { id, name, username, second_url } }: { server:
     if (wrong) return setProblem(wrong.message)
     close()
   }
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent) => {
     e.preventDefault()
     if (ready) void keep({ url: url.trim(), ...(username ? { password: secret } : { api_key: secret }) })
   }

@@ -109,8 +109,8 @@ export function ScanDialog() {
   const handleDone = () => {
     const { clear, closeDialog, onDone } = useImportStore.getState()
     clear()
-    refetchSongs()
-    fetchPlaylists()
+    void refetchSongs()
+    void fetchPlaylists()
     onDone?.()
     closeDialog()
     setState(INITIAL_STATE)
@@ -128,7 +128,7 @@ export function ScanDialog() {
     const { open } = await import("@tauri-apps/plugin-dialog")
     const selected = await open({ directory: true })
     if (selected) {
-      setState((s) => ({ ...s, folderPath: selected as string, folders: null, error: null }))
+      setState((s) => ({ ...s, folderPath: selected, folders: null, error: null }))
     }
   }
 

@@ -488,9 +488,9 @@ export function SongTable({
       onSortChange(field)
     } else if (field === (askedSort?.field ?? sortField)) {
       // a second press before the answer is about the order asked for
-      sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
+      void sortSongs(field, (askedSort?.order ?? sortOrder) === "asc" ? "desc" : "asc")
     } else {
-      sortSongs(field, "asc")
+      void sortSongs(field, "asc")
     }
   }
 
@@ -501,7 +501,7 @@ export function SongTable({
     if (onSortChange) {
       onSortChange(field, order)
     } else if (field !== "position") {
-      sortSongs(field as SortField, order)
+      void sortSongs(field as SortField, order)
     }
   }
 
@@ -513,8 +513,7 @@ export function SongTable({
   // the place for the tools in the page's head
   const [head, setHead] = useState<Element | null>(null)
   useLayoutEffect(() => {
-    // known only once the page stands, and before it is painted
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- known only once the page stands, and before it is painted
     setHead(document.querySelector("[data-scroll-main] [data-head-tools]"))
   }, [])
 
@@ -617,7 +616,7 @@ export function SongTable({
         // once for a list: a page that failed is not asked for again by itself, Load more does that
         if (entry.isIntersecting && hasMore && !loading && askedFor.current !== list) {
           askedFor.current = list
-          fetchMore()
+          void fetchMore()
         }
       },
       { root: scroller, rootMargin: "0px 0px 600px 0px" },
@@ -673,7 +672,7 @@ export function SongTable({
           />
           <tbody>
             {/* in the shape of the rows to come: the cover and the lines beside it, a short line elsewhere */}
-            {[...Array(6)].map((_, i) => (
+            {Array.from({ length: 6 }, (_, i) => (
               <tr key={i} className="h-14">
                 {isDraggable && <td />}
                 {visibleColumns.map((col) => (

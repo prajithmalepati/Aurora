@@ -1,5 +1,6 @@
 /* What the doors for other programs share: a stream the window holds open while the setting is on. */
 import { api, askServer } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { stored } from "@/lib/storage"
 import { useSettingsStore } from "@/stores/settingsStore"
 
@@ -7,17 +8,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 export async function readDoor(path: string, signal: AbortSignal, hear: (message: unknown) => void): Promise<void> {
   const res = await askServer(path, { method: "POST", signal })
   if (!res.ok || !res.body) return
-  const reader = res.body.getReader()
-  signal.addEventListener("abort", () => void reader.cancel().catch(() => {}))
-  const decoder = new TextDecoder()
-  let rest = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return
-    const lines = (rest + decoder.decode(value, { stream: true })).split("\n")
-    rest = lines.pop() ?? ""
-    for (const line of lines) if (line.startsWith("data: ")) hear(JSON.parse(line.slice(6)))
-  }
+  for await (const message of eventsOf(res, signal)) hear(message)
 }
 
 const AGAIN = 2000

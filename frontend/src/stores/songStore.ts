@@ -286,7 +286,7 @@ export const useSongStore = create<SongState>((set, get) => ({
     set({ view })
     const readAnew = (how: Partial<SongState>) => {
       set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
-      get().fetchSongs()
+      void get().fetchSongs()
     }
     // Recently Added is the whole list, newest first: the search box and the sources are on All Songs only
     if (view.kind === "recently-added") {
@@ -307,6 +307,6 @@ export const useSongStore = create<SongState>((set, get) => ({
 
   setSourceFilter: (filter) => {
     set({ sourceFilter: filter })
-    get().fetchSongs(get().lastSearch)
+    void get().fetchSongs(get().lastSearch)
   },
 }))

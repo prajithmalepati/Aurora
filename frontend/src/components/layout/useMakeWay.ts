@@ -149,7 +149,6 @@ export function useMakeWay(head: RefObject<HTMLElement | null>, changes: unknown
       observer.disconnect()
       news?.disconnect()
     }
-    // the head is laid out again when what it holds changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the head is laid out again when what it holds changes
   }, [out, ...changes])
 }

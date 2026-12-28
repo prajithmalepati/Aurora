@@ -28,7 +28,7 @@ export function ScrobbleRow({ status, busy, error, onConnect, onDisconnect }: Ro
   const open = !connected && (asked || rejected || error !== null)
   const ready = !busy && a.trim() !== "" && (!lastfm || b !== "")
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     if (!ready || !(await onConnect(status.provider, a, b))) return
     setA("")

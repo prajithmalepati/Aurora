@@ -1,6 +1,7 @@
 /* The user's own music servers. A password or key passes through here to the sidecar and is not kept. */
 import { create } from "zustand"
-import { api, ApiError, askServer } from "@/lib/api"
+import { api, ApiError, askServer, refusal } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { sourceOf } from "@/lib/songSource"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
@@ -121,26 +122,18 @@ async function sync(
   on: { count: (done: number) => void; listed: () => void; tags: (read: number, of: number) => void },
 ): Promise<Pass> {
   const res = await askServer(`/servers/${id}/sync${markGone ? "?mark_gone=true" : ""}`, { method: "POST", signal })
-  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { detail?: string }).detail ?? res.statusText)
-  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
-  let rest = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) throw new Error("The reading broke off")
-    const lines = (rest + value).split("\n")
-    rest = lines.pop() ?? ""
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      const step = JSON.parse(line.slice(6)) as Pass & { type: string; done?: number; read?: number; of?: number; message?: string; code?: string }
-      if (step.type === "progress") {
-        if (step.of === undefined) on.count(step.done ?? 0)
-        else on.tags(step.read ?? 0, step.of)
-      }
-      if (step.type === "listed") on.listed()
-      if (step.type === "done") return step
-      if (step.type === "error") throw new ApiError(step.message ?? "could not be read", res.status, { code: step.code })
+  if (!res.ok) throw await refusal(res)
+  type Step = Pass & { type: string; done?: number; read?: number; of?: number; message?: string; code?: string }
+  for await (const step of eventsOf(res) as AsyncGenerator<Step>) {
+    if (step.type === "progress") {
+      if (step.of === undefined) on.count(step.done ?? 0)
+      else on.tags(step.read ?? 0, step.of)
     }
+    if (step.type === "listed") on.listed()
+    if (step.type === "done") return step
+    if (step.type === "error") throw new ApiError(step.message ?? "could not be read", res.status, { code: step.code })
   }
+  throw new Error("The reading broke off")
 }
 
 /** Everything that shows songs, tags or playlists is read again. */

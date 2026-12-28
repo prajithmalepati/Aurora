@@ -1,5 +1,5 @@
 import { Nothing } from "@/components/ui/Nothing"
-import { SidePanel } from "@/components/ui/SidePanel"
+import { SidePanel } from "@/components/layout/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"

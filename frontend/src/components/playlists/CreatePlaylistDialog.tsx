@@ -25,7 +25,7 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
 
   const createPlaylist = usePlaylistStore((state) => state.createPlaylist)
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     setError(null)
 

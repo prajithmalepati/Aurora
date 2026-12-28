@@ -40,7 +40,7 @@ export function OnlineResults({ searchQuery, source }: OnlineResultsProps) {
       clearTimeout(timer)
       leaveSearch()
     }
-  }, [searchQuery, asked]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [searchQuery, asked]) // eslint-disable-line react-hooks/exhaustive-deps -- `asked` stands for the addons, whose list is a new one with every drawing
 
   const handleSave = async (addonId: string, track: AddonSearchTrack) => {
     const key = `${addonId}:${track.id}`
