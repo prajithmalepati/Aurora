@@ -153,14 +153,17 @@ fn first_place(room: &PhysicalRect<i32, u32>, scale: f64) -> Option<(LogicalPosi
     Some((at.to_logical(scale), LogicalSize::new(size.width - FRAME.width, size.height - FRAME.height)))
 }
 
+/// The one way to ask Aurora's own server. The token stays on this computer,
+/// whatever proxy the system has.
+#[expect(clippy::disallowed_methods, reason = "the door itself")]
+pub(crate) fn own_server() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder().no_proxy()
+}
+
 /// Switch the doors for an assistant and for tools off, so that their keys' files
 /// do not outlive the app: the server is killed, not asked to end.
 fn close_doors(port: u16, token: &str) {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .no_proxy()
-        .build();
-    if let Ok(client) = client {
+    if let Ok(client) = own_server().timeout(Duration::from_secs(1)).build() {
         for door in ["assistant", "tools"] {
             let url = format!("http://127.0.0.1:{port}/api/{door}/off");
             let _ = client.post(url).header("X-Aurora-Token", token).send();
@@ -317,11 +320,7 @@ fn gen_token() -> String {
 /// yet, so one question must not wait for that. On this machine a server that
 /// listens is connected to in well under a millisecond.
 fn health_client() -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_millis(100))
-        .timeout(Duration::from_secs(5))
-        .no_proxy()
-        .build()
+    own_server().connect_timeout(Duration::from_millis(100)).timeout(Duration::from_secs(5)).build()
 }
 
 /// How long to wait before the health is asked again: often at first, so that a

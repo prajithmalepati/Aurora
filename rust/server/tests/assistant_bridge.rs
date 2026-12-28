@@ -121,7 +121,7 @@ async fn a_conversation_with_a_running_app() {
             .unwrap(),
     );
     let base = format!("http://127.0.0.1:{port}/api");
-    let http = reqwest::Client::new();
+    let http = aurora_core::proxy::direct().build().unwrap();
     let mut up = false;
     for _ in 0..100 {
         up = http.get(format!("{base}/health")).send().await.is_ok();

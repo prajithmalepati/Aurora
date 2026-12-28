@@ -32,6 +32,7 @@ fn columns(conn: &Connection, table: &str) -> String {
 fn a_library_of_the_python_version_keeps_songs_tags_and_playlists() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("aurora.db");
+    #[expect(clippy::disallowed_methods, reason = "this one is written as the old version wrote it")]
     let old = Connection::open(&path).unwrap();
     old.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
     old.execute_batch(include_str!("fixtures/library-0.1.1.sql")).unwrap();

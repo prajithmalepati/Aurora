@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{SidecarState, lock};
+use crate::{SidecarState, lock, own_server};
 use playing::{Button, Fault, NowPlaying, Press, Shown, System};
 
 const EVENT_NAME: &str = "aurora-media";
@@ -83,7 +83,7 @@ fn cover(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
     }
     let sidecar = app.state::<SidecarState>();
     let (port, token) = (*lock(&sidecar.port), lock(&sidecar.token).clone());
-    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(5)).no_proxy().build().ok()?;
+    let client = own_server().timeout(Duration::from_secs(5)).build().ok()?;
     let answer = client
         .get(format!("http://127.0.0.1:{port}{path}"))
         .header("X-Aurora-Token", token)

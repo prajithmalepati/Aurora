@@ -16,6 +16,7 @@ use aurora_server::AppState;
 // uses its own song id.
 static DATA: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     let dir = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: runs once, before any code in this binary reads the variable.
     unsafe { std::env::set_var("AURORA_DATA_DIR", dir.path()) };
     dir

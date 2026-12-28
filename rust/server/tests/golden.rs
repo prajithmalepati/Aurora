@@ -494,6 +494,7 @@ fn strip_playlist_detail_ts(mut body: Value) -> Value {
 async fn golden_playlists() {
     // Set temp dir for playlist images
     let tmp = tempfile::tempdir().unwrap();
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: single-threaded test, no concurrent env access
     unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", tmp.path().to_str().unwrap()); }
 

@@ -149,8 +149,8 @@ impl Wire {
         // Redirects are followed by hand, and there is no Referer and no proxy
         // but the listener's own: each could hand the address, token included,
         // to another host.
-        let builder = move || {
-            reqwest::Client::builder()
+        let settings = move |builder: reqwest::ClientBuilder| {
+            builder
                 .redirect(reqwest::redirect::Policy::none())
                 .referer(false)
                 .no_proxy()
@@ -160,8 +160,8 @@ impl Wire {
         Ok(Self {
             base,
             limits,
-            api: proxy::Client::new(move || builder().timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
-            audio: proxy::Client::new(move || builder().read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
+            api: proxy::Client::new(move |b| settings(b).timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
+            audio: proxy::Client::new(move |b| settings(b).read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
         })
     }
 

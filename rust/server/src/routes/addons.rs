@@ -164,14 +164,14 @@ type Configure = fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder;
 impl Clients {
     fn new(configure: Configure) -> Self {
         Self {
-            remote: proxy::Client::new(move || configure(Self::builder(false))).expect(NO_CLIENT),
-            loopback: configure(Self::builder(true).no_proxy()).build().expect(NO_CLIENT),
-            home: configure(Self::builder(false).no_proxy()).build().expect(NO_CLIENT),
+            remote: proxy::Client::new(move |b| configure(Self::guarded(b, false))).expect(NO_CLIENT),
+            loopback: configure(Self::guarded(proxy::direct(), true)).build().expect(NO_CLIENT),
+            home: configure(Self::guarded(proxy::direct(), false)).build().expect(NO_CLIENT),
         }
     }
 
-    fn builder(allow_localhost: bool) -> reqwest::ClientBuilder {
-        reqwest::Client::builder()
+    fn guarded(builder: reqwest::ClientBuilder, allow_localhost: bool) -> reqwest::ClientBuilder {
+        builder
             .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
             .redirect(reqwest::redirect::Policy::none()) // followed by hand, each hop is checked
             .connect_timeout(Duration::from_secs(10))

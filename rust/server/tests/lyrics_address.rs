@@ -102,6 +102,7 @@ async fn the_environment_wins() {
     let (own, given) = (MockServer::start().await, MockServer::start().await);
     words_at(&given).await;
     put(&app, json!(own.uri())).await;
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: Rust's reads of the environment are locked, and `ENV_LOCK` is held.
     unsafe { std::env::set_var("AURORA_LRCLIB_URL", format!("{}/own", given.uri())) };
     let found = get(&app, "/api/songs/1/lyrics?online=1").await.json();

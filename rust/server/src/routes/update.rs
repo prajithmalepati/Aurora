@@ -28,8 +28,8 @@ async fn newest() -> Response {
 }
 
 async fn ask() -> Option<Value> {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent(lyrics::USER_AGENT);
-    let answer = proxy::on(builder).build().ok()?.get(NEWEST).send().await.ok()?;
+    let client = proxy::internet(|b| b.timeout(Duration::from_secs(20)).user_agent(lyrics::USER_AGENT)).ok()?;
+    let answer = client.get(NEWEST).send().await.ok()?;
     if !answer.status().is_success() {
         return None;
     }

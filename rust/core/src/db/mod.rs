@@ -7,6 +7,7 @@
 //! that name is taken), which is the way back; a v6 file is copied to
 //! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
 //! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
+#![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
 pub mod edits;
 pub mod first_covers;

@@ -19,6 +19,7 @@ static ENV_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// Only with `ENV_LOCK` held.
 fn lrclib_at(server: &MockServer) {
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
     // SAFETY: Rust's reads of the environment are locked, and one test at a time sets this variable.
     unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
 }

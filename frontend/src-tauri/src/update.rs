@@ -10,7 +10,7 @@ use serde_json::Value;
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::{SidecarState, lock};
+use crate::{SidecarState, lock, own_server};
 
 /// What the updater's own script makes an `Update` of.
 #[derive(Serialize)]
@@ -28,7 +28,7 @@ fn secrets_file(app: &tauri::AppHandle) -> Option<PathBuf> {
     let state = app.state::<SidecarState>();
     let (port, token) = (*lock(&state.port), lock(&state.token).clone());
     let ask = || -> Option<PathBuf> {
-        let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(5)).no_proxy().build().ok()?;
+        let client = own_server().timeout(Duration::from_secs(5)).build().ok()?;
         let url = format!("http://127.0.0.1:{port}/api/health");
         let answer = client.get(url).header("X-Aurora-Token", token).send().ok()?.text().ok()?;
         let health: Value = serde_json::from_str(&answer).ok()?;
@@ -153,6 +153,12 @@ mod tests {
         }
     }
 
+    /// What the updater hands to `through`.
+    #[expect(clippy::disallowed_methods, reason = "the updater makes its client itself")]
+    fn updaters() -> reqwest::ClientBuilder {
+        reqwest::ClientBuilder::new()
+    }
+
     /// Asks for an update's address by way of the file; what the proxy heard first.
     fn asked(dir: &Dir, scheme: &str) -> Vec<u8> {
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -168,7 +174,7 @@ mod tests {
             }
             bytes[..n].to_vec()
         });
-        let client = through(reqwest::ClientBuilder::new(), &file).build().unwrap();
+        let client = through(updaters(), &file).build().unwrap();
         let answer = tauri::async_runtime::block_on(client.get("https://updates.example/latest.json").send());
         assert!(answer.is_err());
         heard.join().unwrap()
@@ -187,7 +193,7 @@ mod tests {
         let dir = Dir::new("nowhere");
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
-        let client = through(reqwest::ClientBuilder::new(), &dir.file("{ not json")).build().unwrap();
+        let client = through(updaters(), &dir.file("{ not json")).build().unwrap();
         let url = format!("http://{}/latest.json", target.local_addr().unwrap());
         assert!(tauri::async_runtime::block_on(client.get(url).send()).is_err());
         assert!(target.accept().is_err(), "somebody came");

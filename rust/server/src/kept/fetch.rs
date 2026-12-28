@@ -234,7 +234,7 @@ mod tests {
             .mount(&server)
             .await;
         let key = (PathBuf::from("no such library"), 1);
-        let answer = async || reqwest::Client::builder().no_proxy().build().unwrap().get(server.uri()).send().await.unwrap();
+        let answer = async || aurora_core::proxy::direct().build().unwrap().get(server.uri()).send().await.unwrap();
         let full = pour(answer().await, &mut Full(40), 100, &key).await;
         assert!(matches!(&full, Err(Fault::Disk(e)) if e.kind() == io::ErrorKind::StorageFull), "{full:?}");
         for wrong in [99, 101] {

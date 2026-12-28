@@ -84,11 +84,10 @@ async fn set(State(state): State<Arc<AppState>>, form: Result<Json<Form>, JsonRe
 async fn works(lyrics_at: &str) -> bool {
     let outside = Address::parse(lyrics_at).is_ok_and(|a| a.host().is_some_and(|h| !home_address::is_at_home(&h)));
     let address = if outside { lyrics_at } else { lyrics::DEFAULT_LRCLIB_URL };
-    let builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(lyrics::USER_AGENT);
-    let Ok(client) = proxy::on(builder).build() else { return false };
+    let client = proxy::internet(|b| {
+        b.timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).user_agent(lyrics::USER_AGENT)
+    });
+    let Ok(client) = client else { return false };
     // over http the proxy itself says so when it gets nowhere
     client.get(address).send().await.is_ok_and(|answer| !matches!(answer.status().as_u16(), 407 | 502..=504))
 }

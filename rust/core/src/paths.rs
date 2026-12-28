@@ -156,6 +156,7 @@ mod tests {
             (PathBuf::from("/home/someone/.local/share/Aurora"), false),
             (temp.join("../home/someone"), false),
         ] {
+            #[expect(clippy::disallowed_methods, reason = "what is tested is the environment")]
             // SAFETY: only this test reads or writes this variable
             unsafe { std::env::set_var("AURORA_PROBE_DIR", &value) };
             assert_eq!(env_path("AURORA_PROBE_DIR"), taken.then_some(value));
@@ -212,6 +213,7 @@ mod tests {
     #[test]
     fn playlist_images_dir_honours_the_override() {
         let tmp = std::env::temp_dir().join("aurora-images-override-test");
+        #[expect(clippy::disallowed_methods, reason = "what is tested is the environment")]
         // SAFETY: only this test reads or writes this variable
         unsafe { std::env::set_var("AURORA_PLAYLIST_IMAGES_DIR", &tmp) };
         assert_eq!(super::playlist_images_dir(), tmp);

@@ -152,10 +152,8 @@ pub(crate) fn parse_song_path(body: &str) -> Result<PathBuf, String> {
 
 /// Asks the sidecar for `/api/{path}`.
 fn ask(port: u16, token: &str, path: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::own_server()
         .timeout(Duration::from_secs(10))
-        // the token stays on this computer, whatever proxy the system has
-        .no_proxy()
         .build()
         .map_err(|_| "http client".to_string())?;
     let resp = client

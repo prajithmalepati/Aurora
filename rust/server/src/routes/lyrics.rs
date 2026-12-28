@@ -235,18 +235,15 @@ async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Fou
 }
 
 fn client() -> Option<reqwest::Client> {
-    let builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        // what is asked goes to the address the user knows of, and nowhere else
-        .redirect(reqwest::redirect::Policy::custom(|next| {
-            let first = next.previous().first().map(reqwest::Url::origin);
-            if next.previous().len() > 3 || first != Some(next.url().origin()) {
-                return next.error("it redirects to another address");
-            }
-            next.follow()
-        }))
-        .user_agent(USER_AGENT);
-    proxy::on(builder).build().ok()
+    // what is asked goes to the address the user knows of, and nowhere else
+    let stay = reqwest::redirect::Policy::custom(|next| {
+        let first = next.previous().first().map(reqwest::Url::origin);
+        if next.previous().len() > 3 || first != Some(next.url().origin()) {
+            return next.error("it redirects to another address");
+        }
+        next.follow()
+    });
+    proxy::internet(|b| b.timeout(Duration::from_secs(8)).redirect(stay).user_agent(USER_AGENT)).ok()
 }
 
 /// One GET. `Ok(None)` is LRCLIB's "no such track".
