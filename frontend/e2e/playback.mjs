@@ -4380,6 +4380,14 @@ async function phoneTouch({ lib }) {
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
     check("phone: a switch keeps its shape", Math.round(box.width) === 40 && Math.round(box.height) === 24, JSON.stringify(box))
 
+    await library("Discover")
+    const line = page.getByRole("group", { name: "Genre" })
+    await line.getByRole("button", { name: "Country", exact: true }).tap()
+    await library("Folders")
+    await library("Discover")
+    const [genres, chosen] = [await line.boundingBox(), await line.locator('[aria-pressed="true"]').boundingBox()]
+    check("phone: the genres are one line, open at the chosen one", genres.height < 60 && chosen.x > 0 && chosen.x + chosen.width <= 412, JSON.stringify([genres, chosen]))
+
     await library("Albums")
     await page.locator('.night-main [aria-label^="Open "]').first().tap()
     await page.getByRole("button", { name: "Back to Albums" }).waitFor()

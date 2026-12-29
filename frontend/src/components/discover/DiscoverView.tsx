@@ -20,6 +20,12 @@ import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import type { Song } from "@/types"
 
+/** On a phone the genres are one line that is swiped: it opens where the chosen one is. */
+function startAtChosen(line: HTMLElement | null) {
+  const chosen = line?.querySelector<HTMLElement>('[aria-pressed="true"]')
+  if (line && chosen) line.scrollLeft = chosen.offsetLeft - (line.clientWidth - chosen.offsetWidth) / 2
+}
+
 export function DiscoverView() {
   const source = useDiscoverSource()
   const { genre, query, songs, status, choose, setQuery, load } = useDiscoverPage()
@@ -49,7 +55,7 @@ export function DiscoverView() {
       />
       <div className="px-4 md:px-6">
         {source && (
-          <div className="mb-4 flex flex-wrap items-center gap-2 px-2" role="group" aria-label="Genre">
+          <div ref={startAtChosen} className="genres mb-4 flex flex-wrap items-center gap-2 px-2" role="group" aria-label="Genre">
             {[null, ...(source.genres ?? [])].map((g) => (
               <button key={g ?? ""} type="button" className="chip" aria-pressed={!words && genre === g} onClick={() => choose(g)}>
                 {g ?? "Popular now"}
