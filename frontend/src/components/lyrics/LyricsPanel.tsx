@@ -1,4 +1,4 @@
-import { SidePanel } from "@/components/ui/SidePanel"
+import { SidePanel } from "@/components/layout/SidePanel"
 import { useMemo, useRef } from "react"
 import { MicVocal } from "lucide-react"
 import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"

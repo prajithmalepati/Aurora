@@ -5,37 +5,11 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import { stage } from "./appStage"
-import { litCss, rgb } from "./ink"
-import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
+import { paintPage } from "./paintPage"
+import { Scene, type Ground, type Look } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
-
-/** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
-function paintPage() {
-  let key = ""
-  let aside = ""
-  let land = ""
-  let sky: SceneFrame["sky"] | null = null
-  return (frame: SceneFrame) => {
-    const root = document.documentElement
-    if (frame.key !== key) {
-      key = frame.key
-      root.style.setProperty("--night-key", key)
-      root.style.setProperty("--night-lit", litCss(key))
-    }
-    if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
-    if (frame.sky !== sky) {
-      sky = frame.sky
-      sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
-    }
-    root.toggleAttribute("data-night-flying", frame.flying)
-    // the song page takes the ground over and gives it back; without 3D graphics there is none
-    if (!frame.flying) root.toggleAttribute("data-ground", stage.gpu && frame.shore.a > 0.5)
-    const next = frame.aside.toFixed(3)
-    if (next !== aside) root.style.setProperty("--aside", (aside = next))
-  }
-}
 
 /** The window: its size, whether anyone is looking or here, and how much motion they asked for. */
 function followWindow(scene: Scene): () => void {

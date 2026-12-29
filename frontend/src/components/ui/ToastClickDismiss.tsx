@@ -8,7 +8,7 @@ export function ToastClickDismiss() {
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      const toastEl = (e.target as HTMLElement).closest("[data-sonner-toast]") as HTMLElement | null
+      const toastEl = (e.target as HTMLElement).closest<HTMLElement>("[data-sonner-toast]")
       if (!toastEl) return
       if ((e.target as HTMLElement).closest("button, a, [data-button], [data-cancel]")) return
 

@@ -16,7 +16,7 @@ use crate::AppState;
 const NEWEST: &str = "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest";
 const MOST_BYTES: u64 = 1024 * 1024;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/update/newest", get(newest))
 }
 
@@ -28,8 +28,8 @@ async fn newest() -> Response {
 }
 
 async fn ask() -> Option<Value> {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent(lyrics::USER_AGENT);
-    let answer = proxy::on(builder).build().ok()?.get(NEWEST).send().await.ok()?;
+    let client = proxy::internet(|b| b.timeout(Duration::from_secs(20)).user_agent(lyrics::USER_AGENT)).ok()?;
+    let answer = client.get(NEWEST).send().await.ok()?;
     if !answer.status().is_success() {
         return None;
     }

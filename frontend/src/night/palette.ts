@@ -282,14 +282,31 @@ export function rememberPalette(url: string, palette: Promise<Palette>): void {
 
 /** Load a cover (the 160 px one) with CORS, so that it can be read back and used as a texture. */
 export function loadCover(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image()
     image.crossOrigin = "anonymous"
     image.fetchPriority = "low"
     image.onload = () => resolve(image)
     image.onerror = () => reject(new Error("cover failed to load"))
     image.src = url
+  }).then(async (image) => {
+    await ownTurn()
+    return image
   })
+}
+
+let turns: Promise<unknown> = Promise.resolve()
+/** Covers arrive several at a time, and each is read for its colours: one after the other, so that a frame can be drawn
+ *  in between. */
+function ownTurn(): Promise<unknown> {
+  return (turns = turns.then(() => new Promise((go) => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      go(null)
+    }
+    port2.postMessage(null)
+  })))
 }
 
 /** The palette of the cover at `url`, cached by url. Rejects if it cannot be loaded, and may be retried. */

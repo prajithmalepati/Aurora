@@ -1,6 +1,6 @@
-//! Playlists router — ported from the Python backend.
+//! Playlists router.
 //!
-//! 15 endpoints: CRUD, songs in playlist, image, export/import.
+//! CRUD, songs in playlist, image, export/import.
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
@@ -10,7 +10,6 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use image::ImageFormat;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::csv_list;
@@ -34,7 +33,7 @@ pub async fn list_playlists(
         Ok(playlists) => playlists,
         Err(e) => return list_failed(e),
     };
-    // T4b — lazy backfill per playlist
+    // lazy backfill per playlist
     for pl in playlists.iter_mut() {
         backfill_dominant_color_from_json(&conn, pl);
     }
@@ -59,29 +58,40 @@ pub async fn get_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-        Ok(Some(mut pl)) => {
-            // T4b — lazy backfill
-            backfill_dominant_color_from_json(&conn, &mut pl);
-            envelope::ok(pl, "ok").into_response()
+    match state.read(move |conn| aurora_core::db::queries::playlist_written(conn, playlist_id)).await {
+        Ok(Some((mut head, songs))) => {
+            // lazy backfill
+            if head["image_url"].is_string() && head["dominant_color"].is_null() {
+                let mut pl = head.into();
+                backfill_dominant_color_from_json(&*state.conn.lock().await, &mut pl);
+                head = std::mem::take(pl.as_object_mut().expect("it was one"));
+            }
+            envelope::written(&songs.within(&head), None)
         }
         Ok(None) => envelope::not_found("Playlist not found").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
 }
 
-/// T4b — lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
+/// GET /api/playlists/{id}/covers — the first songs whose covers differ, for its picture in the side bar.
+pub async fn playlist_covers(State(state): State<Arc<AppState>>, Path(playlist_id): Path<i64>) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::first_covers::of_playlist(&conn, playlist_id) {
+        Ok(covers) => envelope::ok(covers.into(), "ok").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+/// Lazy backfill: if a playlist JSON has image_url but NULL dominant_color,
 /// read the stored file, extract colors, persist, and fill the JSON in-place.
-/// Errors are silently swallowed (matches Python behavior — :49).
+/// Errors are silently swallowed: the cover is shown without colors.
 fn backfill_dominant_color_from_json(conn: &aurora_core::rusqlite::Connection, pl: &mut serde_json::Value) {
     // Only backfill if image_url exists and dominant_color is NULL
     let image_url = match pl.get("image_url").and_then(|v| v.as_str()) {
         Some(u) if !u.is_empty() => u,
         _ => return,
     };
-    let dc = pl.get("dominant_color");
-    if dc.is_some() && !dc.unwrap().is_null() {
+    if pl.get("dominant_color").is_some_and(|color| !color.is_null()) {
         return; // already has color
     }
 
@@ -226,22 +236,14 @@ pub async fn update_playlist(
         curve,
     ) {
         Ok(true) => {
-            // Fetch updated playlist with song_count
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(_)) => {
-                    // Use the list query to get song_count correctly
-                    let playlists = match aurora_core::db::queries::list_playlists(&conn) {
-                        Ok(playlists) => playlists,
-                        Err(e) => return list_failed(e),
-                    };
-                    if let Some(pl) = playlists.into_iter().find(|p| p.get("id").and_then(|v| v.as_i64()) == Some(playlist_id)) {
-                        envelope::ok(pl, "ok").into_response()
-                    } else {
-                        envelope::not_found("Playlist not found").into_response()
-                    }
-                }
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+            // the list query gives song_count
+            let playlists = match aurora_core::db::queries::list_playlists(&conn) {
+                Ok(playlists) => playlists,
+                Err(e) => return list_failed(e),
+            };
+            match playlists.into_iter().find(|p| p["id"] == playlist_id) {
+                Some(pl) => envelope::ok(pl, "ok").into_response(),
+                None => envelope::not_found("Playlist not found").into_response(),
             }
         }
         Ok(false) => envelope::not_found("Playlist not found").into_response(),
@@ -265,7 +267,7 @@ pub async fn delete_playlist(
     match aurora_core::db::queries::delete_playlist(&conn, playlist_id) {
         Ok(true) => {
             if let Some(file) = cover.as_deref().and_then(|url| url.rsplit('/').next()).filter(|f| !f.is_empty()) {
-                let _ = std::fs::remove_file(playlist_images_dir().join(file));
+                let _ = std::fs::remove_file(aurora_core::paths::playlist_images_dir().join(file));
             }
             envelope::ok(Value::Null, "Playlist deleted successfully").into_response()
         }
@@ -282,6 +284,15 @@ pub struct AddSong {
     pub song_id: i64,
 }
 
+/// The playlist with its songs, as `get_playlist` gives it.
+fn whole(conn: &aurora_core::rusqlite::Connection, playlist_id: i64) -> Response {
+    match aurora_core::db::queries::playlist_written(conn, playlist_id) {
+        Ok(Some((head, songs))) => envelope::written(&songs.within(&head), None),
+        Ok(None) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
 /// POST /api/playlists/{id}/songs — add a song to a playlist.
 pub async fn add_song_to_playlist(
     State(state): State<Arc<AppState>>,
@@ -290,14 +301,7 @@ pub async fn add_song_to_playlist(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::add_song_to_playlist(&conn, playlist_id, body.song_id) {
-        Ok(_) => {
-            // Return full playlist detail
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -309,7 +313,7 @@ pub async fn add_song_to_playlist(
 }
 
 #[derive(Deserialize)]
-pub struct AddSongs {
+pub struct SongIds {
     pub song_ids: Vec<i64>,
 }
 
@@ -317,11 +321,28 @@ pub struct AddSongs {
 pub async fn add_songs_to_playlist(
     State(state): State<Arc<AppState>>,
     Path(playlist_id): Path<i64>,
-    Json(body): Json<AddSongs>,
+    Json(body): Json<SongIds>,
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::add_songs_to_playlist(&conn, playlist_id, &body.song_ids) {
         Ok(done) => envelope::ok(serde_json::json!(done), "ok").into_response(),
+        Err(PlaylistError::IsSmart) => {
+            envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
+        }
+        Err(PlaylistError::NotFound) => envelope::not_found("Playlist not found").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+    }
+}
+
+/// POST /api/playlists/{id}/songs/remove — remove many songs in one go; answers with the ids of those that were in it.
+pub async fn remove_songs_from_playlist(
+    State(state): State<Arc<AppState>>,
+    Path(playlist_id): Path<i64>,
+    Json(body): Json<SongIds>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    match aurora_core::db::queries::remove_songs_from_playlist(&conn, playlist_id, &body.song_ids) {
+        Ok(removed) => envelope::ok(serde_json::json!({ "removed": removed }), "ok").into_response(),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -337,13 +358,7 @@ pub async fn remove_song_from_playlist(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::remove_song_from_playlist(&conn, playlist_id, song_id) {
-        Ok(_) => {
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -370,13 +385,7 @@ pub async fn reorder_playlist_songs(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::reorder_playlist_songs(&conn, playlist_id, &body.song_ids, &body.waiting) {
-        Ok(_) => {
-            match aurora_core::db::queries::get_playlist(&conn, playlist_id) {
-                Ok(Some(pl)) => envelope::ok(pl, "ok").into_response(),
-                Ok(None) => envelope::not_found("Playlist not found").into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-            }
-        }
+        Ok(_) => whole(&conn, playlist_id),
         Err(PlaylistError::IsSmart) => {
             envelope::conflict("Cannot manually modify a smart playlist's songs").into_response()
         }
@@ -499,14 +508,8 @@ pub async fn update_song_timing(
 
 // ── Image ─────────────────────────────────────────────────────────────
 
-/// Helper to get the playlist images directory.
-fn playlist_images_dir() -> PathBuf {
-    aurora_core::paths::playlist_images_dir()
-}
-
 /// PUT /api/playlists/{id}/image — upload a cover image.
 ///
-/// Parity with Python (playlists.py:58-129):
 /// 1. content-type must start with `image/` → 400
 /// 2. body > 10 MB → 413
 /// 3. structure validation via image crate decode → 400
@@ -550,18 +553,18 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.1 — content-type must start with image/
+    // content-type must start with image/
     let ct = content_type.unwrap_or_default();
     if !ct.starts_with("image/") {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "File must be an image"}))).into_response();
     }
 
-    // T4.2 — body > 10 MB → 413
+    // body > 10 MB → 413
     if data.len() > 10 * 1024 * 1024 {
         return (StatusCode::PAYLOAD_TOO_LARGE, Json(serde_json::json!({"detail": "Image too large (max 10 MB)"}))).into_response();
     }
 
-    // T4.3 — structure validation: decode with image crate
+    // structure validation: decode with image crate
     let img = match image::load_from_memory(&data) {
         Ok(img) => img,
         Err(_) => {
@@ -569,7 +572,7 @@ pub async fn upload_playlist_image(
         }
     };
 
-    // T4.4 — extension from MIME map
+    // extension from MIME map
     let ext = match ct.as_str() {
         "image/png" => "png",
         "image/gif" => "gif",
@@ -577,18 +580,18 @@ pub async fn upload_playlist_image(
         _ => "jpg",
     };
 
-    // T4.5 — re-encode through decoder (polyglot defense)
+    // re-encode through decoder (polyglot defense)
     let Some(picture) = reencode_image(&img, ext) else {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save image");
     };
 
-    // T4.6 — dominant colors
+    // dominant colors
     let colors = aurora_core::scanner::analysis::extract_dominant_colors(&data);
 
     let filename = format!("{playlist_id}.{ext}");
     let image_url = format!("/api/playlist-images/{filename}");
 
-    // T4.7 — the file and its row
+    // the file and its row
     let conn = state.conn.lock().await;
     match store_cover(&conn, playlist_id, &filename, &picture, &image_url, colors) {
         Ok(true) => envelope::ok(serde_json::json!({"image_url": image_url}), "ok").into_response(),
@@ -610,7 +613,7 @@ fn store_cover(
     image_url: &str,
     (color, color_2): (Option<String>, Option<String>),
 ) -> anyhow::Result<bool> {
-    let dir = playlist_images_dir();
+    let dir = aurora_core::paths::playlist_images_dir();
     std::fs::create_dir_all(&dir)?;
     let part = dir.join(format!("{playlist_id}.part"));
     std::fs::write(&part, picture)?;
@@ -641,11 +644,6 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
 
     let mut buf = std::io::Cursor::new(Vec::new());
     match ext {
-        "jpg" => {
-            let rgb = img.to_rgb8();
-            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
-            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
-        }
         "png" => {
             let encoder = PngEncoder::new(&mut buf);
             let rgba = img.to_rgba8();
@@ -653,7 +651,11 @@ fn reencode_image(img: &image::DynamicImage, ext: &str) -> Option<Vec<u8>> {
         }
         "gif" => img.write_to(&mut buf, ImageFormat::Gif),
         "webp" => img.write_to(&mut buf, ImageFormat::WebP),
-        _ => img.write_to(&mut buf, ImageFormat::Jpeg),
+        _ => {
+            let rgb = img.to_rgb8();
+            let encoder = JpegEncoder::new_with_quality(&mut buf, 90);
+            encoder.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
+        }
     }
     .ok()?;
     Some(buf.into_inner()).filter(|bytes| !bytes.is_empty())
@@ -670,12 +672,10 @@ pub async fn delete_playlist_image(
             // Remove file if exists
             if let Some(ref url) = image_url_opt {
                 let filename = url.rsplit('/').next().unwrap_or("");
-                let filepath = playlist_images_dir().join(filename);
+                let filepath = aurora_core::paths::playlist_images_dir().join(filename);
                 std::fs::remove_file(filepath).ok();
             }
             // Clear in DB
-            drop(conn);
-            let conn = state.conn.lock().await;
             aurora_core::db::queries::update_playlist_image(&conn, playlist_id, None, None, None).ok();
             envelope::ok(Value::Null, "Image removed").into_response()
         }
@@ -692,7 +692,7 @@ pub async fn serve_playlist_image(
         .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or(&filename);
-    let filepath = playlist_images_dir().join(safe_name);
+    let filepath = aurora_core::paths::playlist_images_dir().join(safe_name);
     if !filepath.exists() {
         return envelope::not_found("Image not found").into_response();
     }
@@ -706,7 +706,7 @@ pub async fn serve_playlist_image(
                 .status(StatusCode::OK)
                 .header("content-type", mime)
                 .body(Body::from(data))
-                .unwrap()
+                .expect("fixed headers")
         }
         Err(_) => envelope::not_found("Image not found").into_response(),
     }
@@ -759,7 +759,7 @@ pub async fn export_playlist(
                     .body(Body::from(body))
                     .unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).expect("fallback"))
             } else {
-                // M3U / M3U8 — return raw text (Python parity)
+                // M3U / M3U8 — return raw text
                 let mut lines = vec!["#EXTM3U".to_string()];
                 // a list of paths has no place for a song without a file: left out, and the window says how many
                 // a path with a line break would read back as two songs

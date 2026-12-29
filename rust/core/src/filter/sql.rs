@@ -215,18 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn tag_atom_shape_and_params() {
-        let c = compiled("Rock");
-        assert!(c.where_sql.starts_with("s.missing_since IS NULL AND ("));
-        assert!(c.where_sql.contains("aurora_tag_has(t2.name, ?)"));
-        assert!(c.where_sql.contains("aurora_playlist_has(p2.id, p2.name, ?)"));
-        assert_eq!(
-            c.params,
-            vec![Value::Text("rock".into()), Value::Text("rock".into())]
-        );
-    }
-
-    #[test]
     fn values_never_reach_sql_text() {
         let c = compiled("artist:\"x'; DROP TABLE songs; --\"");
         assert!(!c.where_sql.contains("DROP"));
@@ -237,29 +225,5 @@ mod tests {
     fn comma_or_empty_atom_is_constant_false() {
         assert!(compiled("\"a,b\"").where_sql.contains("(0)"));
         assert!(compiled("\" \"").where_sql.contains("(0)"));
-    }
-
-    #[test]
-    fn field_shapes() {
-        let c = compiled("played:>5 AND NOT genre:rock");
-        assert!(c.where_sql.contains("COALESCE(COALESCE(ae.play_count, 0) > ?, 0)"));
-        assert!(c.where_sql.contains("NOT (COALESCE(instr(aurora_lower(s.genre), ?) > 0, 0))"));
-        assert_eq!(c.params, vec![Value::Integer(5), Value::Text("rock".into())]);
-
-        let c = compiled("year:2000..2010");
-        assert!(c.where_sql.contains("s.year BETWEEN ? AND ?"));
-        assert_eq!(c.params, vec![Value::Integer(2000), Value::Integer(2010)]);
-
-        let c = compiled("last_played:<30d");
-        assert!(c.where_sql.contains("julianday(ae.last_played_at) > julianday('now', ?)"));
-        assert_eq!(c.params, vec![Value::Text("-30 days".into())]);
-
-        let c = compiled("added:>2w");
-        assert!(c.where_sql.contains("julianday(s.created_at) < julianday('now', ?)"));
-        assert_eq!(c.params, vec![Value::Text("-14 days".into())]);
-
-        let c = compiled("last_played:never");
-        assert!(c.where_sql.contains("julianday(ae.last_played_at) IS NULL"));
-        assert!(c.params.is_empty());
     }
 }

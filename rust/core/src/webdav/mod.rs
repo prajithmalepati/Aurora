@@ -167,8 +167,8 @@ impl Client {
     pub fn with_limits(base_url: &str, username: &str, password: &str, limits: Limits) -> Result<Self, Error> {
         let base = Address::parse(base_url)?;
         // Redirects are followed by hand: each one decides whether the login goes along.
-        let builder = move || {
-            reqwest::Client::builder()
+        let settings = move |builder: reqwest::ClientBuilder| {
+            builder
                 .redirect(reqwest::redirect::Policy::none())
                 .referer(false)
                 .no_proxy()
@@ -179,8 +179,8 @@ impl Client {
             base,
             username: username.to_string(),
             password: password.to_string(),
-            api: proxy::Client::new(move || builder().timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
-            audio: proxy::Client::new(move || builder().read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
+            api: proxy::Client::new(move |b| settings(b).timeout(limits.timeout)).map_err(|_| NO_CLIENT)?,
+            audio: proxy::Client::new(move |b| settings(b).read_timeout(limits.idle)).map_err(|_| NO_CLIENT)?,
             limits,
             pace: Pace { slots: Semaphore::new(limits.at_once), next: Mutex::new(Instant::now()) },
         })

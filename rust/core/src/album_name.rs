@@ -3,7 +3,7 @@
 /// A song released from a film stands under its film: `Paper Lanterns (From "Harbor Lights") - Single` is on
 /// "Harbor Lights". The bracket at the end begins with From, Music from or Songs from and ends with the one name it has
 /// in quotes. Any other name stays as it is.
-pub fn shown(name: &str) -> &str {
+pub(crate) fn shown(name: &str) -> &str {
     of_film(name).unwrap_or(name)
 }
 

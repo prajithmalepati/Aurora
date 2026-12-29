@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 use aurora_audio::{Engine, Event, Meter, NullOutput, Reason};
 use crossbeam_channel::Receiver;
 use std::path::PathBuf;
@@ -604,8 +606,6 @@ fn voices_are_independent() {
     h.engine.unload("b");
     assert!(h.engine.is_playing("a"), "unloading b leaves a alone");
 }
-
-// ------------------------------------------------- review-round tests
 
 /// Seconds of tone heard after seeking into `step_3s.flac` (2 s silence, then 1 s tone)
 /// and playing to the end: measured from decoded audio, not from `position()`.

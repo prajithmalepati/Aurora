@@ -5,6 +5,9 @@ license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.100"
 
+[lints]
+workspace = true
+
 [dependencies]
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }
@@ -34,6 +37,10 @@ any_ascii = "0.3"
 rustls = { version = "0.23", default-features = false }
 rustls-native-certs = "0.8"
 webpki-root-certs = "1"
+windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
 
 [features]
 test-utils = []

@@ -6,7 +6,7 @@ vi.hoisted(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
 })
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
-vi.mock("@/components/menu/actions", () => ({ refresh: vi.fn() }))
+vi.mock("@/stores/refresh", () => ({ refresh: vi.fn() }))
 vi.mock("@/lib/toast", () => ({ toast: { undo: vi.fn(), error: vi.fn() } }))
 // the dialog's frame draws in a portal, which a render to text does not have
 vi.mock("@/components/ui/dialog", () => {

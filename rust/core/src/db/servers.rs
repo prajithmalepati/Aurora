@@ -12,6 +12,7 @@ use rusqlite::{
 
 use super::queries::{ImportSong, chrono_now};
 use super::{edits, kept, waiting};
+use crate::scanner::analysis::Look;
 use crate::scanner::remote::{Art, FileTags};
 use crate::subsonic::RemoteSong;
 use crate::webdav::names::Named;
@@ -387,11 +388,11 @@ pub fn without_art(conn: &Connection, server_id: i64) -> Result<Vec<Unread>> {
 }
 
 pub fn set_art(conn: &Connection, song_id: i64, art: &Art) -> Result<()> {
-    let (x, y, w, h) = art.region;
+    let Look { color, color_2, thumb, region: (x, y, w, h) } = &art.look;
     conn.execute(
         "UPDATE songs SET album_art_path = ?2, dominant_color = ?3, dominant_color_2 = ?4, bleed_thumb = ?5, \
          bleed_region_x = ?6, bleed_region_y = ?7, bleed_region_w = ?8, bleed_region_h = ?9 WHERE id = ?1",
-        params![song_id, art.file, art.color, art.color_2, art.thumb, x, y, w, h],
+        params![song_id, art.file, color, color_2, thumb, x, y, w, h],
     )?;
     Ok(())
 }

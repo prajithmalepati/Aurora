@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
 import type { ApiResponse } from "@/types"
 
-export interface FacetValue { value: string | number; count: number }
+interface FacetValue { value: string | number; count: number }
 
 export type FacetState =
   | { status: "idle" | "loading"; values: FacetValue[] }

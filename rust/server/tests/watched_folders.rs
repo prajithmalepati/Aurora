@@ -1,4 +1,5 @@
 //! What `GET /api/watch` says about each folder.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,7 @@ fn app() -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -130,6 +132,7 @@ async fn the_number_of_changes_is_the_watchers_own() {
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: Some(aurora_server::background_watcher::WatcherHandle {
             reconfigure_tx: tx,

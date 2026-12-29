@@ -19,12 +19,13 @@ pub mod webdav;
 /// plus the DB file path (for opening scan-dedicated connections).
 ///
 /// Wrapped in `Arc<Mutex<>>` so axum handlers can share it.
-/// rusqlite's Connection is `!Send`, but `Mutex` makes it usable
-/// across async tasks (lock is held only during synchronous DB calls).
+/// A Connection may move between threads but not be used by two at once (it is
+/// not `Sync`), hence the `Mutex`, held only during synchronous DB calls.
 pub struct AppState {
     pub conn: Mutex<aurora_core::rusqlite::Connection>,
     /// Path to the SQLite DB file. None for in-memory test harness.
     pub db_path: Option<PathBuf>,
+    pub readers: Readers,
     /// Addon proxy state (HTTP client, rate limiters), and the translator, which uses the same client.
     pub addon_state: Arc<routes::addons::AddonState>,
     /// Background file watcher handle — endpoints signal reconfiguration.
@@ -33,6 +34,53 @@ pub struct AppState {
     /// `/api/health` require a matching `X-Aurora-Token` header or `?token=`
     /// query parameter. When `None`, auth is fully disabled (web-dev mode).
     pub aurora_token: Option<String>,
+}
+
+/// Connections that only read, kept for the next one who needs it: a new one has to bring the whole file into memory
+/// anew, which takes longer than most reads.
+#[derive(Default)]
+pub struct Readers(std::sync::Mutex<Vec<aurora_core::rusqlite::Connection>>);
+
+impl Readers {
+    /// More than this are open only while they are needed.
+    const KEPT: usize = 4;
+
+    fn take(&self, db_path: &std::path::Path) -> anyhow::Result<aurora_core::rusqlite::Connection> {
+        let kept = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
+        kept.map_or_else(|| aurora_core::db::open_readonly(db_path), Ok)
+    }
+
+    fn give_back(&self, conn: aurora_core::rusqlite::Connection) {
+        let mut kept = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if kept.len() < Self::KEPT {
+            kept.push(conn);
+        }
+    }
+}
+
+impl AppState {
+    /// Run a long read on a thread and a connection of its own, and make its answer there: whatever else the window
+    /// asks for meanwhile does not wait for it. It sees all that was written before.
+    pub async fn read<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&aurora_core::rusqlite::Connection) -> T + Send + 'static,
+    ) -> T {
+        let Some(path) = self.db_path.clone() else { return work(&*self.conn.lock().await) };
+        let state = Arc::clone(self);
+        let done = tokio::task::spawn_blocking(move || match state.readers.take(&path) {
+            Ok(conn) => {
+                let answer = work(&conn);
+                state.readers.give_back(conn);
+                Ok(answer)
+            }
+            Err(_) => Err(work),
+        });
+        match done.await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(work)) => work(&*self.conn.lock().await),
+            Err(broken) => std::panic::resume_unwind(broken.into_panic()),
+        }
+    }
 }
 
 /// Origins allowed when no token is configured: local dev servers and the
@@ -60,7 +108,7 @@ fn cors_layer(token_configured: bool) -> CorsLayer {
     }
 }
 
-/// Constant-time string comparison (matches Python `secrets.compare_digest`).
+/// Constant-time string comparison.
 /// XOR-accumulates bytes so timing does not leak which position mismatched.
 fn constant_time_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
@@ -125,7 +173,7 @@ async fn token_auth_middleware(
         _ => axum::response::Response::builder()
             .status(axum::http::StatusCode::UNAUTHORIZED)
             .body(axum::body::Body::from("Unauthorized"))
-            .unwrap(),
+            .expect("a fixed answer"),
     }
 }
 
@@ -198,6 +246,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::song_levels),
         )
         .route(
+            "/api/songs/{song_id}/waveform",
+            axum::routing::get(routes::song_waveform),
+        )
+        .route(
             "/api/songs/{song_id}/bleed-thumb",
             axum::routing::get(routes::bleed_thumb),
         )
@@ -255,6 +307,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
                 .delete(routes::delete_playlist),
         )
         .route(
+            "/api/playlists/{playlist_id}/covers",
+            axum::routing::get(routes::playlist_covers),
+        )
+        .route(
             "/api/playlists/{playlist_id}/waiting",
             axum::routing::post(routes::restore_waiting)
                 // whatever line the import took can come back
@@ -275,6 +331,11 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
                 .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
+            "/api/playlists/{playlist_id}/songs/remove",
+            axum::routing::post(routes::remove_songs_from_playlist)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
             "/api/playlists/{playlist_id}/songs/reorder",
             axum::routing::put(routes::reorder_playlist_songs),
         )
@@ -290,7 +351,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/playlists/{playlist_id}/image",
             axum::routing::put(routes::upload_playlist_image)
                 .delete(routes::delete_playlist_image)
-                // F6: axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
+                // axum default is 2MB; raise to 12MB (10MB payload + multipart overhead).
                 // Handler's own 10MB → 413 check remains the enforcing boundary.
                 .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
         )
@@ -313,6 +374,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::get_smart_playlist)
                 .put(routes::update_smart_playlist)
                 .delete(routes::delete_smart_playlist),
+        )
+        .route(
+            "/api/smart-playlists/{playlist_id}/covers",
+            axum::routing::get(routes::smart_playlist_covers),
         )
         .route(
             "/api/smart-playlists/{playlist_id}/songs",
@@ -366,7 +431,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/watch/{folder_id}/scan",
             axum::routing::post(routes::watcher::trigger_scan),
         )
-        // ── Addon routes (N37) ──
+        // ── Addon routes ──
         .route(
             "/api/addons",
             axum::routing::get(routes::addons::list_addons).post(routes::addons::add_addon),

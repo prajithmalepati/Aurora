@@ -1,4 +1,5 @@
 //! GET /api/songs: what search looks at, and the ids-only form of the list.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -28,6 +29,7 @@ fn app() -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

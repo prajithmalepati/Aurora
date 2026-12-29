@@ -118,7 +118,10 @@ fn the_long_playlist_is_as_before() {
     let old: Vec<Value> =
         stmt.query_map([id], row_to_playlist_song).unwrap().collect::<rusqlite::Result<_>>().unwrap();
     assert_eq!(old.len(), 400);
-    assert!(get_playlist(&conn, id).unwrap().unwrap()["songs"] == Value::Array(old));
+    let whole = get_playlist(&conn, id).unwrap().unwrap();
+    assert!(whole["songs"] == Value::Array(old));
+    let (head, songs) = playlist_written(&conn, id).unwrap().unwrap();
+    assert!(serde_json::from_slice::<Value>(&songs.within(&head)).unwrap() == whole);
 }
 
 #[test]
@@ -139,6 +142,24 @@ fn a_filter_is_as_before() {
         assert!(!old.is_empty(), "{query}");
         assert!(filter_songs(&conn, query).unwrap() == old, "{query}");
     }
+}
+
+#[test]
+fn songs_by_id_are_written_as_before() {
+    let conn = library(2000);
+    conn.execute_batch(
+        "UPDATE songs SET artists = '[\"broken', album_art_path = '', title = 'a \"quoted\" \\ line' || char(10, 1, 233) WHERE id = 5;
+         UPDATE songs SET user_edits = '{}', featured_artists = '[]', replaygain_track_gain = 1e300 WHERE id = 6;
+         INSERT INTO tags (name, created_at) VALUES (' spaced ', '2025');
+         INSERT INTO song_tags (song_id, tag_id) SELECT 5, id FROM tags WHERE id NOT IN (SELECT tag_id FROM song_tags WHERE song_id = 5);",
+    )
+    .unwrap();
+    // one that is not there, and one asked for twice
+    let ids: Vec<i64> = (1..=2000).rev().chain([5, 99_999, 5]).collect();
+    let new = songs_by_ids_written(&conn, &ids).unwrap();
+    let old = get_songs_by_ids(&conn, &ids).unwrap();
+    assert_eq!((new.count, old.len()), (2002, 2002));
+    assert!(serde_json::from_slice::<Vec<Value>>(&new.json).unwrap() == old);
 }
 
 /// What the songs of one page cost, in SQLite's own steps: (rows walked over without an index, instructions).

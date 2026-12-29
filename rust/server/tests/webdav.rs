@@ -1,5 +1,6 @@
 //! Cloud storage over WebDAV: adding it, reading it and playing from it, against
 //! a small WebDAV server of our own.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 #[path = "common/cut.rs"]
@@ -298,8 +299,10 @@ async fn folders() -> (MockServer, Arc<AppState>, Cloud, tempfile::TempDir) {
     (server, state, from, dir)
 }
 
+/// Asked without a pause between the requests: no test that uses it looks at the pace.
 fn cloud(address: &str, state: &AppState) -> Cloud {
-    let client = aurora_core::webdav::Client::new(address, "demo", PASS).unwrap();
+    let quick = aurora_core::webdav::Limits { gap: Duration::from_millis(1), ..Default::default() };
+    let client = aurora_core::webdav::Client::with_limits(address, "demo", PASS, quick).unwrap();
     Cloud {
         client: Arc::new(client),
         addons: state.addon_state.clone(),
@@ -413,9 +416,7 @@ async fn files_that_cannot_be_read_do_not_cost_the_others() {
 
     let (_, state, _dir) = app_with(None);
     servers::insert(&*state.conn.lock().await, "webdav", "Cloud", &server.uri(), "demo").unwrap();
-    let quick = aurora_core::webdav::Limits { gap: Duration::from_millis(1), ..Default::default() };
-    let client = aurora_core::webdav::Client::with_limits(&server.uri(), "demo", PASS, quick).unwrap();
-    let from = Cloud { client: Arc::new(client), addons: state.addon_state.clone(), key: (state.db_path.clone().unwrap(), 1) };
+    let from = cloud(&server.uri(), &state);
     run(&state.conn, &from, Gone::HoldBack, |_| {}, std::future::pending()).await.unwrap();
 
     let mut left = unread(&state).await;

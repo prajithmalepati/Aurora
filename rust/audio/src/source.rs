@@ -19,7 +19,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new(gain: f32, paused: bool, start: f64, ring: Arc<Ring>) -> Self {
+    pub(crate) fn new(gain: f32, paused: bool, start: f64, ring: Arc<Ring>) -> Self {
         Self {
             gain: AtomicU64::new(gain.to_bits().into()),
             paused: AtomicBool::new(paused),
@@ -29,20 +29,20 @@ impl Shared {
     }
 
     /// The next step of a fade: heard as it is.
-    pub fn step_gain(&self, g: f32) {
+    pub(crate) fn step_gain(&self, g: f32) {
         let jumps = self.gain.load(Ordering::Relaxed) >> 32;
         self.gain.store((jumps << 32) | u64::from(g.to_bits()), Ordering::Relaxed);
     }
 
     /// Another volume at once: heard as a short way there.
-    pub fn jump_gain(&self, g: f32) {
+    pub(crate) fn jump_gain(&self, g: f32) {
         let jumps = (self.gain.load(Ordering::Relaxed) >> 32) as u32;
         let next = u64::from(jumps.wrapping_add(1));
         self.gain.store((next << 32) | u64::from(g.to_bits()), Ordering::Relaxed);
     }
 
     /// The place that is heard, not the one that is decoded.
-    pub fn position_secs(&self) -> f64 {
+    pub(crate) fn position_secs(&self) -> f64 {
         self.start + self.ring.heard_secs()
     }
 }
@@ -136,7 +136,7 @@ pub(crate) struct VoiceSource {
 }
 
 impl VoiceSource {
-    pub fn new(shared: Arc<Shared>) -> Self {
+    pub(crate) fn new(shared: Arc<Shared>) -> Self {
         let edge = ((EDGE_SECS * f64::from(shared.ring.rate.get())) as u32).max(1);
         let mut gain = Gain { seen: 0, now: 0.0, to: 0.0, left: 0 };
         gain.take(shared.gain.load(Ordering::Relaxed));

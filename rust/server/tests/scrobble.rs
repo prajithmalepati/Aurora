@@ -1,5 +1,6 @@
 //! Scrobbling: connect, enqueue, sender outcomes, now-playing, disconnect.
 //! Every provider call goes to a local wiremock server.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +52,7 @@ async fn setup() -> Env {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

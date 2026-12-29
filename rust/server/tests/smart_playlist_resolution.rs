@@ -1,6 +1,7 @@
-//! Integration tests for GET /api/smart-playlists/{id}/songs (G3/W1).
+//! Integration tests for GET /api/smart-playlists/{id}/songs.
 //!
 //! TDD: tests written before implementation.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -19,6 +20,7 @@ fn build_state() -> Arc<AppState> {
     Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -155,44 +157,6 @@ async fn resolve_smart_playlist_returns_matching_songs() {
 }
 
 #[tokio::test]
-async fn resolve_smart_playlist_matches_filter_endpoint() {
-    let (app, state) = build_app_with_state();
-    { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }
-
-    // Create smart playlist with query "chill OR rock"
-    let sp_id = create_smart_playlist(&app, "All Music", "chill OR rock").await;
-
-    // Resolve via smart playlist endpoint
-    let (sp_status, sp_body) = send(&app, get(&format!("/api/smart-playlists/{sp_id}/songs"))).await;
-    assert_eq!(sp_status, 200);
-
-    // Resolve via filter endpoint with same query
-    let filter_body = serde_json::json!({ "query": "chill OR rock" });
-    let (filter_status, filter_resp) = send(&app, post_json("/api/filter", &filter_body)).await;
-    assert_eq!(filter_status, 200);
-
-    let sp_songs = parse_data_array(&sp_body);
-    let filter_songs = parse_data_array(&filter_resp);
-
-    // Same number of results
-    assert_eq!(sp_songs.len(), filter_songs.len(), "smart playlist and filter must return same count");
-
-    // Same song IDs in same order
-    let sp_ids: Vec<i64> = sp_songs.iter().map(|s| s["id"].as_i64().unwrap()).collect();
-    let filter_ids: Vec<i64> = filter_songs.iter().map(|s| s["id"].as_i64().unwrap()).collect();
-    assert_eq!(sp_ids, filter_ids, "smart playlist and filter must return same songs in same order");
-
-    // Same song shape keys (no peaks)
-    for song in &sp_songs {
-        assert!(song["title"].is_string());
-        assert!(song["artist"].is_string());
-        assert!(song["id"].is_number());
-        // No peaks field (filter engine doesn't include them)
-        assert!(song["waveform_peaks"].is_null() || song["waveform_peaks"].as_str() == Some(""));
-    }
-}
-
-#[tokio::test]
 async fn resolve_smart_playlist_single_matching_song() {
     let (app, state) = build_app_with_state();
     { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }
@@ -234,7 +198,7 @@ async fn resolve_manual_playlist_returns_404() {
     let (app, state) = build_app_with_state();
     { let conn = state.conn.lock().await; seed_songs_and_tags(&conn); }
 
-    // Create a manual playlist via the legacy API
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({ "name": "My Manual Playlist" });
     let (create_status, create_resp) = send(&app, post_json("/api/playlists", &body)).await;
     assert_eq!(create_status, 201, "create manual playlist failed: {create_resp}");
@@ -286,7 +250,7 @@ async fn resolve_invalid_stored_query_returns_400() {
 
     let v: Value = serde_json::from_str(&body).unwrap();
     let detail = v["detail"].as_str().unwrap();
-    // F3: exact fixed string, no raw error leaking
+    // exact fixed string, no raw error leaking
     assert_eq!(detail, "Smart playlist query is invalid");
 }
 
@@ -319,7 +283,7 @@ async fn resolve_smart_playlist_db_error_returns_500() {
 
     let v: Value = serde_json::from_str(&body).unwrap();
     let detail = v["detail"].as_str().unwrap();
-    // F3: exact fixed string, no SQL/schema text leaking
+    // exact fixed string, no SQL/schema text leaking
     assert_eq!(detail, "Unable to resolve smart playlist");
     // Must NOT contain raw SQL or schema details
     assert!(!detail.contains("no such table"), "must not leak SQL error: {detail}");

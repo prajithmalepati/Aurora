@@ -1,6 +1,7 @@
 //! What web engines refuse in a FLAC is left out of the stream, not out of the
 //! file: an ID3v2 tag in front, and PICTURE blocks (an empty mime type in one
 //! makes Chromium call the whole file unsupported).
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode, header};
@@ -33,7 +34,7 @@ fn flac() -> Vec<u8> {
 }
 
 /// A router over a library with one song, the file `name` holding `bytes`.
-async fn app_with(dir: &Path, name: &str, bytes: &[u8]) -> axum::Router {
+fn app_with(dir: &Path, name: &str, bytes: &[u8]) -> axum::Router {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
     let file = std::fs::File::options().write(true).open(&path).unwrap();
@@ -48,6 +49,7 @@ async fn app_with(dir: &Path, name: &str, bytes: &[u8]) -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -72,13 +74,13 @@ fn value(response: &Response<()>, name: header::HeaderName) -> &str {
 #[tokio::test]
 async fn the_tag_in_front_of_a_flac_is_left_out() {
     let dir = tempfile::tempdir().unwrap();
-    let plain = app_with(dir.path(), "plain.flac", &flac()).await;
+    let plain = app_with(dir.path(), "plain.flac", &flac());
     let etag = value(&get(&plain, None).await.0, header::ETAG).to_string();
 
     // one big tag (what browsers choke on), a footer, two tags in a row
     let two = [id3(20, false), id3(30, false)].concat();
     for tag in [id3(3_000_000, false), id3(100, true), two] {
-        let app = app_with(dir.path(), "tagged.flac", &[tag, flac()].concat()).await;
+        let app = app_with(dir.path(), "tagged.flac", &[tag, flac()].concat());
 
         let (response, body) = get(&app, None).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -109,7 +111,7 @@ async fn other_files_with_a_tag_are_sent_whole() {
     let not_flac = [id3(50, false), b"junk".to_vec()].concat();
     let cut_off = id3(50, false)[..8].to_vec();
     for (name, bytes) in [("a.mp3", mp3), ("b.flac", not_flac), ("c.flac", cut_off)] {
-        let app = app_with(dir.path(), name, &bytes).await;
+        let app = app_with(dir.path(), name, &bytes);
         assert_eq!(get(&app, None).await.1, bytes, "{name}");
     }
 }
@@ -144,7 +146,7 @@ fn padded() -> Vec<u8> {
 async fn picture_blocks_are_sent_as_padding() {
     let dir = tempfile::tempdir().unwrap();
     let file = with_blocks(&PICTURED);
-    let app = app_with(dir.path(), "a.flac", &file).await;
+    let app = app_with(dir.path(), "a.flac", &file);
     let (second, last) = (42, 42 + 4 + 100_000 + 44);
     assert_eq!((file[second], file[last]), (0x06, 0x86));
 
@@ -161,7 +163,7 @@ async fn picture_blocks_are_sent_as_padding() {
     }
 
     // a cached copy of the file as it is must not be taken for this one
-    let whole = app_with(dir.path(), "b.flac", &padded()).await;
+    let whole = app_with(dir.path(), "b.flac", &padded());
     let (as_on_disk, _) = get(&whole, None).await;
     assert_ne!(value(&response, header::ETAG), value(&as_on_disk, header::ETAG));
     assert_eq!(std::fs::read(dir.path().join("a.flac")).unwrap(), file, "the file is never written");
@@ -171,7 +173,7 @@ async fn picture_blocks_are_sent_as_padding() {
 async fn pictures_behind_a_tag_are_found_too() {
     let dir = tempfile::tempdir().unwrap();
     let bytes = [id3(500, false), with_blocks(&PICTURED)].concat();
-    let app = app_with(dir.path(), "a.flac", &bytes).await;
+    let app = app_with(dir.path(), "a.flac", &bytes);
     assert_eq!(get(&app, None).await.1, padded());
     let (_, body) = get(&app, Some("bytes=42-43")).await;
     assert_eq!(body, &padded()[42..=43]);
@@ -188,7 +190,7 @@ async fn damaged_block_lengths_end_the_walk() {
     let mut endless = b"fLaC".to_vec();
     endless.resize(4 + 4 * 100_000, 0);
     for (name, bytes) in [("a.flac", overlong), ("b.flac", cut_off), ("c.flac", endless)] {
-        let app = app_with(dir.path(), name, &bytes).await;
+        let app = app_with(dir.path(), name, &bytes);
         assert_eq!(get(&app, None).await.1, bytes, "{name}");
     }
 }

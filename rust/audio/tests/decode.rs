@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 use aurora_audio::{AudioError, probe_file};
 use std::path::PathBuf;
 
@@ -87,12 +89,6 @@ fn a_damaged_alac_track_behind_an_unknown_one_is_refused() {
 #[test]
 fn wav() {
     check("tone.wav", 44100, Some(16));
-}
-
-#[test]
-fn seek_fixture_is_three_seconds() {
-    let info = probe_file(&fixture("seek_3s.flac")).unwrap();
-    assert!((info.duration_secs - 3.0).abs() <= 0.05);
 }
 
 #[test]

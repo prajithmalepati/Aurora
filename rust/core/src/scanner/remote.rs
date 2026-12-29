@@ -8,7 +8,8 @@ use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
 
-use super::{analysis, parse_artists, raw_artist, replaygain_of, tag_fields_from_tag};
+use super::analysis::{Look, look_at};
+use super::{parse_artists, raw_artist, replaygain_of, tag_fields_from_tag};
 
 /// What a file says about itself; `None` where it says nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -94,10 +95,7 @@ pub fn read_tags<R: Read + Seek>(reader: &mut R, ext: &str, cover: bool) -> Opti
 #[derive(Debug, Clone)]
 pub struct Art {
     pub file: String,
-    pub color: Option<String>,
-    pub color_2: Option<String>,
-    pub thumb: Option<Vec<u8>>,
-    pub region: (i64, i64, i64, i64),
+    pub look: Look,
 }
 
 /// Keeps a PNG or JPEG; anything else is no cover.
@@ -106,7 +104,5 @@ pub fn keep_art(bytes: &[u8]) -> Option<Art> {
         return None;
     }
     let file = super::db::save_art(Some(bytes))?;
-    let (color, color_2) = analysis::extract_dominant_colors(bytes);
-    let (thumb, x, y, w, h) = analysis::extract_bright_region(bytes);
-    Some(Art { file, color, color_2, thumb, region: (x, y, w, h) })
+    Some(Art { file, look: look_at(bytes) })
 }

@@ -4,7 +4,8 @@
 
 use rusqlite::{Connection, TransactionBehavior};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// Row-path prefix (folder plus separator) for a scanned folder.
 pub fn folder_prefix(folder_path: &str) -> String {
@@ -85,10 +86,12 @@ pub fn has_songs_below(conn: &Connection, folder: &Path) -> rusqlite::Result<boo
 /// Flag rows under `folder_path` whose file is gone, and clear the flag
 /// on rows whose file exists again. Returns how many rows that changed.
 /// Songs of the user's server are marked by its sync only.
+/// `seen` are files a scan has just come across: the disk is not asked about them again.
 /// Opens its own short IMMEDIATE transaction; call it outside one.
-pub fn mark_missing_under(
+pub(super) fn mark_missing_under(
     conn: &Connection,
     folder_path: &str,
+    seen: &[PathBuf],
     now: &str,
 ) -> rusqlite::Result<usize> {
     let prefix = folder_prefix(folder_path);
@@ -103,6 +106,7 @@ pub fn mark_missing_under(
         .collect::<rusqlite::Result<_>>()?;
 
     let below = Below::new(conn, &prefix)?;
+    let seen: HashSet<&Path> = seen.iter().map(PathBuf::as_path).collect();
 
     // Filesystem checks first, with no write lock held; the short write
     // transaction below only applies the outcome.
@@ -110,7 +114,7 @@ pub fn mark_missing_under(
     let mut to_clear: Vec<i64> = Vec::new();
     for (id, path, missing_since, added) in rows {
         let p = Path::new(&path);
-        match p.try_exists() {
+        match if seen.contains(p) { Ok(true) } else { p.try_exists() } {
             Ok(true) => {
                 if missing_since.is_some() {
                     to_clear.push(id);
@@ -226,7 +230,7 @@ mod tests {
         }
 
         fn mark(&self) -> Vec<String> {
-            mark_missing_under(&self.conn, &self.prefix, "now").unwrap();
+            mark_missing_under(&self.conn, &self.prefix, &[], "now").unwrap();
             self.conn
                 .prepare("SELECT title FROM songs WHERE missing_since IS NOT NULL ORDER BY title")
                 .unwrap()
@@ -402,7 +406,7 @@ mod tests {
         let returned = ins("junk.wav", Some("2020"));
         let deleted = ins("deleted.wav", None);
 
-        mark_missing_under(&conn, folder, "now").unwrap();
+        mark_missing_under(&conn, folder, &[], "now").unwrap();
         let m = |id: i64| -> Option<String> {
             conn.query_row("SELECT missing_since FROM songs WHERE id=?1", [id], |r| r.get(0)).unwrap()
         };
@@ -428,7 +432,7 @@ mod tests {
             .unwrap();
         }
 
-        assert_eq!(mark_missing_under(&conn, dir.path().to_str().unwrap(), "now").unwrap(), 0);
+        assert_eq!(mark_missing_under(&conn, dir.path().to_str().unwrap(), &[], "now").unwrap(), 0);
 
         let marks: Vec<Option<String>> = conn
             .prepare("SELECT missing_since FROM songs ORDER BY id")

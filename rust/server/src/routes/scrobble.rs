@@ -16,7 +16,7 @@ use super::envelope;
 use crate::AppState;
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     use axum::routing::{delete, get, post};
     axum::Router::new()
         .route("/api/scrobble/status", get(get_status))
@@ -37,7 +37,7 @@ fn no_db() -> Response {
 /// Called by `mark_played` after a play row was inserted: one queue row per
 /// connected provider, then wake the sender. Runs outside `record_play`'s
 /// transaction; a failure here never fails the play.
-pub fn on_play_recorded(state: &AppState, conn: &aurora_core::rusqlite::Connection, play_event_id: Option<i64>) {
+pub(crate) fn on_play_recorded(state: &AppState, conn: &aurora_core::rusqlite::Connection, play_event_id: Option<i64>) {
     let (Some(id), Some(rt)) = (play_event_id, runtime(state)) else { return };
     let accounts = rt.accounts();
     let queues: Vec<&str> = accounts.iter().map(|a| a.queue.as_str()).collect();

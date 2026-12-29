@@ -9,8 +9,8 @@ import { headingFor, itemsFor } from "./items"
 import { place, step } from "./keys"
 import { MenuDialogs } from "./MenuDialogs"
 import { PlaylistList, TagList } from "./Submenus"
-import { closeMenu, useMenu, type OpenMenu } from "./store"
-import type { Item, ItemId } from "./types"
+import { closeMenu, useMenu, type OpenMenu } from "@/stores/menuStore"
+import type { Item, ItemId } from "@/lib/menuTarget"
 import "./menu.css"
 
 const ICONS: Partial<Record<ItemId, LucideIcon>> = {

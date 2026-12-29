@@ -1,4 +1,5 @@
 //! What a person typed in "Edit details" stays, whatever the file or the music server says later.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::path::Path;
 use std::process::Command;

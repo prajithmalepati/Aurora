@@ -1,5 +1,6 @@
 //! GET /api/songs/{id}/lyrics: local sources, cache, and the opt-in LRCLIB lookup.
 //! Only a local wiremock server is ever contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,13 @@ use aurora_server::AppState;
 
 // AURORA_LRCLIB_URL is process-global; tests that set it run one at a time.
 static ENV_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// Only with `ENV_LOCK` held.
+fn lrclib_at(server: &MockServer) {
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
+    // SAFETY: Rust's reads of the environment are locked, and one test at a time sets this variable.
+    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+}
 
 struct Fixture {
     app: axum::Router,
@@ -36,6 +44,7 @@ fn fixture() -> Fixture {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -116,7 +125,7 @@ async fn online_flag_off_never_calls_lrclib() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics").await;
     assert_eq!(v["data"]["source"], Value::Null);
@@ -142,7 +151,7 @@ async fn online_found_synced_then_served_from_cache() {
         .expect(1)
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
     assert_eq!(v["data"]["source"], "lrclib");
@@ -167,7 +176,7 @@ async fn online_found_plain_only() {
         })))
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
     assert_eq!(v["data"]["source"], "lrclib");
@@ -183,7 +192,7 @@ async fn online_404_cached_negative_for_seven_days() {
         .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({"name":"TrackNotFound"})))
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     for _ in 0..2 {
         let (st, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -210,7 +219,7 @@ async fn online_5xx_is_not_cached() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(503)).expect(2).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     for _ in 0..2 {
         let (st, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -228,7 +237,7 @@ async fn local_lrc_beats_online() {
     let _g = ENV_LOCK.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     std::fs::write(f.dir.path().join("song.lrc"), "[00:01.00]local\n").unwrap();
     let (_, v) = get(&f.app, "/api/songs/1/lyrics?online=1").await;
@@ -248,7 +257,7 @@ async fn song_without_file_path_is_ok_offline_and_online_hits_lrclib_once() {
         .expect(1)
         .mount(&server)
         .await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     let f = fixture();
     {
         let conn = f.state.conn.lock().await;
@@ -274,7 +283,7 @@ const TIMED: &str = "[00:01.00]paper boats\n[00:02.00]go by";
 
 async fn lrclib() -> MockServer {
     let server = MockServer::start().await;
-    unsafe { std::env::set_var("AURORA_LRCLIB_URL", server.uri()) };
+    lrclib_at(&server);
     server
 }
 

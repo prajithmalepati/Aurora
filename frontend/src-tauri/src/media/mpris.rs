@@ -16,7 +16,7 @@ const PATH: &str = "/org/mpris/MediaPlayer2";
 /// A place this far from where players expect it is a jump they have to hear of.
 const JUMP: Duration = Duration::from_secs(1);
 
-pub struct Controls {
+pub(crate) struct Controls {
     bus: Connection,
     /// Where the cover lies for the desktop to read, as MPRIS takes only an address.
     covers: PathBuf,
@@ -26,7 +26,7 @@ pub struct Controls {
 
 impl Controls {
     /// The name is only taken once a song is shown. `covers` is a directory of this program alone.
-    pub fn new(bus: Builder<'_>, press: Press, covers: PathBuf) -> zbus::Result<Self> {
+    pub(crate) fn new(bus: Builder<'_>, press: Press, covers: PathBuf) -> zbus::Result<Self> {
         let player = Player { press: press.clone(), shown: Shown::new(NowPlaying::default()), cover: None };
         let bus = bus.serve_at(PATH, App { press })?.serve_at(PATH, player)?.build()?;
         let _ = std::fs::remove_dir_all(&covers);

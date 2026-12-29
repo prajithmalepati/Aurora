@@ -415,11 +415,7 @@ fn differential_on_real_library_copy() {
         eprintln!("AURORA_DIFF_DB not set; skipping");
         return;
     };
-    let c = Connection::open_with_flags(
-        &path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .unwrap();
+    let c = crate::db::open_readonly(&path).unwrap();
     // Derive queries from the real data so they actually hit.
     let mut qs: Vec<String> = BATTERY.iter().map(|s| s.to_string()).collect();
     let mut names: Vec<String> = Vec::new();

@@ -305,6 +305,34 @@ describe("Scene", () => {
     expect(w.drawn.length - before).toBeLessThanOrEqual(31)
   })
 
+  it("draws the light as evenly on a fast screen: every other picture, every one while someone moves", async () => {
+    for (const hertz of [75, 120, 144, 240]) {
+      const w = world()
+      w.scene.setPlaying(true)
+      await w.run(3)
+      const before = w.drawn.length
+      await w.run(1, 1000 / hertz)
+      const light = w.drawn.length - before
+      expect(Math.abs(light - hertz / 2), `${hertz} Hz`).toBeLessThanOrEqual(2)
+      const skies = w.drawn.slice(before).filter((f) => f.sky).length
+      expect(Math.abs(skies - hertz / 4), `${hertz} Hz`).toBeLessThanOrEqual(2)
+      w.scene.touch()
+      await w.run(0.8, 1000 / hertz)
+      expect((w.drawn.length - before - light) / 0.8, `${hertz} Hz`).toBeGreaterThanOrEqual(hertz * 0.97)
+    }
+  })
+
+  it("moves covers with every picture of a fast screen", async () => {
+    const w = world()
+    w.scene.setSong(queue, 10)
+    w.scene.setPlaying(true)
+    await w.run(3)
+    const before = w.drawn.length
+    w.scene.lift(true)
+    await w.run(0.2, 1000 / 240)
+    expect(w.drawn.length - before).toBeGreaterThanOrEqual(46)
+  })
+
   it("drops to four frames a second when the light show is off", async () => {
     const w = world()
     w.scene.setMode("off")
@@ -325,7 +353,7 @@ describe("Scene", () => {
     expect(frame.lifted).toBeCloseTo(1, 2)
     expect(frame.flying).toBe(true)
     expect(w.last().wallFade).toBe(0)
-    expect(frame.queue.map((q) => q.index).sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13, 14, 15])
+    expect(frame.queue.map((q) => q.index).sort((a, b) => a - b)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
     const front = frame.queue.find((q) => q.index === 10)!
     expect(front.x).toBeCloseTo(720, 0)
   })
@@ -455,7 +483,7 @@ describe("Scene", () => {
     await w.run(3)
     expect(Math.max(...w.heroLayers)).toBeLessThan(12)
     const indices = w.seen[w.seen.length - 1].queue.map((q) => q.index).sort((a, b) => a - b)
-    expect(indices).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
+    expect(indices).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
     for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
   })
@@ -486,8 +514,25 @@ describe("Scene", () => {
     await w.run(3, 30)
     expect(w.scales[w.scales.length - 1]).toBeLessThan(1)
     await w.run(8, 30)
-    // as in the prototype: 1 - .2 - .2 is a hair above .6, so it takes one more step
     expect(w.scales[w.scales.length - 1]).toBeCloseTo(0.4)
+  })
+
+  it("has the full picture again once the machine can draw it, and tries less often where it cannot", async () => {
+    const w = world()
+    w.scene.setPlaying(true)
+    w.scene.lift(true)
+    await w.run(3, 30)
+    expect(w.scales.at(-1)).toBeLessThan(1)
+    await w.run(12)
+    expect(w.scales.at(-1)).toBe(1)
+    // slow whenever the picture is whole
+    let back = 0
+    for (let i = 0; i < 60; i++) {
+      const was = w.scales.at(-1)
+      await w.run(1, was === 1 ? 30 : 1000 / 60)
+      if (was !== 1 && w.scales.at(-1) === 1) back++
+    }
+    expect(back).toBeLessThanOrEqual(2)
   })
 
   it("has its renderer even before the library has loaded", async () => {
@@ -768,7 +813,7 @@ describe("Scene", () => {
       for (const d of [-2, -1, 1, 2, 3]) expect(w.scene.placeAt(now(w, AT + d).x + 4)).toBe(d)
       expect(w.scene.placeAt(719)).toBe(-1)
       expect(w.scene.placeAt(721)).toBe(1)
-      expect(w.scene.placeAt(-400)).toBe(-2)
+      expect(w.scene.placeAt(-400)).toBe(-3)
       expect(w.scene.placeAt(4000)).toBe(3)
     })
   })
@@ -975,7 +1020,7 @@ describe("Scene", () => {
         w.scene.setShelf(ground === "covers" ? { length: queue.length, id: (i) => queue[i].id, cover: (i) => covers.find((c) => c.id === queue[i].coverId)! } : null)
         await w.run(3)
         // how much of the ground's covers shines past the land that lies over them under a list
-        const bare = w.drawn.map((f) => f.fieldFade * (1 - f.shore[3]))
+        const bare = w.drawn.map((f) => f.fieldFade * (1 - f.shore[2]))
         expect(Math.max(...bare)).toBeLessThan(0.05)
         expect(w.last().fieldFade).toBe(ground === "none" ? 0 : 1)
       }
@@ -1014,16 +1059,27 @@ describe("Scene", () => {
       await w.run(1)
       expect(w.last()).toMatchObject({ around: true, aurora: "silk" })
       expect(w.last().u.uClear).toBe(1)
+      // the horizon, where the light runs into streaks, lies behind the player and not behind the list; what is at the
+      // top of the window stays there
+      const [low, tall] = w.last().rim
+      expect(low).toBeLessThan(900 * 0.2)
+      expect((900 - low) / 900 / tall).toBeCloseTo(0.9, 0)
+      // the song page has it where its covers stand
+      w.scene.setSong(queue, 10)
+      w.scene.lift(true)
+      await w.run(3)
+      expect(w.last().rim[0]).toBeGreaterThan(900 * 0.3)
+      expect(w.last().rim[1]).toBeCloseTo(0.62)
     })
 
-    it("stand on a ground that goes on to the bottom of the window, and comes up again behind the player", async () => {
+    it("stand on a ground that goes on to the bottom of the window, behind the player as above it", async () => {
       const w = await shelved()
       w.scene.setChrome({ head: 0, mini: { x: 0, y: 0, width: 48, height: 48 }, glass: [{ key: "bar", x: 20, y: 800, w: 1400, h: 80, r: 40, frost: 3 }] })
       await w.run(1)
-      const [begins, whole, player, much] = w.last().shore
+      const [begins, whole, much] = w.last().shore
       expect(begins).toBeLessThan(whole)
       expect(whole).toBeLessThan(400)
-      expect([player, much]).toEqual([800, 1])
+      expect(much).toBe(1)
       // no cover on the ground is left out for the list
       expect(w.last().u.uEnd).toBeGreaterThan(900)
     })
@@ -1041,6 +1097,40 @@ describe("Scene", () => {
       w.scene.setMode("calm")
       await w.run(0.1)
       expect(await rolled()).toBe(0)
+    })
+
+    it("go on in full while the page scrolls, and keep their sharpness", async () => {
+      const w = await shelved()
+      w.scene.setPlaying(true)
+      await w.run(2)
+      const before = w.drawn.length
+      for (let i = 0; i < 80; i++) {
+        w.scene.rolled()
+        w.scene.touch()
+        await w.run(0.1)
+      }
+      expect((w.drawn.length - before) / 8).toBeGreaterThanOrEqual(55)
+      expect(w.scales.at(-1)).toBe(1)
+    })
+
+    it("give way to a page that scrolls late, and lose no sharpness by it", async () => {
+      const w = await shelved()
+      w.scene.setPlaying(true)
+      await w.run(2)
+      const scroll = async (tenths: number, ms: number) => {
+        const before = w.drawn.length
+        for (let i = 0; i < tenths; i++) {
+          w.scene.rolled()
+          w.scene.touch()
+          await w.run(0.1, ms)
+        }
+        return (w.drawn.length - before) / (tenths / 10)
+      }
+      await scroll(5, 34)
+      // what still moved comes to rest
+      await scroll(30, 1000 / 60)
+      expect(await scroll(70, 1000 / 60)).toBeLessThanOrEqual(18)
+      expect(w.scales.at(-1)).toBe(1)
     })
 
     it("are drawn in the next frame when somebody waits for their picture, also while the page scrolls", async () => {

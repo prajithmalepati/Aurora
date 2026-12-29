@@ -100,15 +100,8 @@ fn both_sides(one: &Mixer, rate: SampleRate) -> Mixer {
     stereo
 }
 
-impl dyn Output {
-    /// `AURORA_AUDIO_OUTPUT=null` selects [`NullOutput`] (real time); otherwise
-    /// the default device when the `device` feature is on, else the null output.
-    pub fn from_env() -> Box<dyn Output> {
-        from_env()
-    }
-}
-
-/// See [`Output::from_env`].
+/// `AURORA_AUDIO_OUTPUT=null` selects [`NullOutput`] (real time); otherwise
+/// the default device when the `device` feature is on, else the null output.
 pub fn from_env() -> Box<dyn Output> {
     let null = std::env::var("AURORA_AUDIO_OUTPUT").is_ok_and(|v| v.eq_ignore_ascii_case("null"));
     #[cfg(feature = "device")]
@@ -336,8 +329,8 @@ impl Output for NullOutput {
 
     fn open(&self, errors: ErrorSink) -> Result<OpenOutput, AudioError> {
         let (device, breaks) = self.devices.open()?;
-        let channels = NonZero::new(NULL_CHANNELS).unwrap();
-        let rate = NonZero::new(NULL_RATE).unwrap();
+        let channels = NonZero::new(NULL_CHANNELS).expect("not zero");
+        let rate = NonZero::new(NULL_RATE).expect("not zero");
         let (handle, mut source) = mixer(channels, rate);
         // Without a never-ending source the mixer reports end-of-stream.
         handle.add(Zero::new(channels, rate));

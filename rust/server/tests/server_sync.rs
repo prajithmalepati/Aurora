@@ -1,4 +1,5 @@
 //! Syncing a user's server. Only a local wiremock server is contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 #[path = "common/cut.rs"]
 mod cut;

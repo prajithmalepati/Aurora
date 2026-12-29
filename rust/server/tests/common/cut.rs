@@ -1,11 +1,12 @@
 //! A server whose connection breaks off, which wiremock cannot do.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 /// Answers the first request with `first`, and every later one with the start of
 /// an answer. `sized`: the broken one says how long it would have been.
-pub async fn cutting(status: &'static str, first: String, then: &'static str, sized: bool) -> String {
+pub(crate) async fn cutting(status: &'static str, first: String, then: &'static str, sized: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {

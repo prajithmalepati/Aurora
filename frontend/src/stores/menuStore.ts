@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { SmartPlaylistDefinition, Song } from "@/types"
-import type { Target } from "./types"
+import type { Target } from "@/lib/menuTarget"
 
 export interface OpenMenu {
   target: Target
@@ -25,7 +25,7 @@ export type MenuDialog =
   | { kind: "rename-smart" }
 
 /** A place the menu sends a view to, which the view takes once it is there. */
-export type Visit = { album: string; by?: string | null } | { folder: string } | { editPlaylist: number }
+type Visit = { album: string; by?: string | null } | { folder: string } | { editPlaylist: number }
 
 interface MenuState {
   menu: OpenMenu | null

@@ -1,4 +1,4 @@
-import type { ColumnId } from "./columns"
+import type { ColumnId } from "@/lib/columns"
 
 export interface PullColumn {
   id: ColumnId

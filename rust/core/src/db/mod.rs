@@ -7,8 +7,10 @@
 //! that name is taken), which is the way back; a v6 file is copied to
 //! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
 //! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
+#![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
 pub mod edits;
+pub mod first_covers;
 pub mod history;
 pub mod kept;
 pub mod library_index;
@@ -203,17 +205,17 @@ fn clear_leftovers(db_path: &Path) {
     }
 }
 
+/// A scanned song carries ten kilobytes of peaks, and every search walks past them. Mapped, those pages are not
+/// copied: at 20,000 songs a word is found in 24 ms instead of 141. The price: a read error of the disk ends the
+/// server instead of one request, and the app starts it again. 1 GiB; what lies beyond is read as before.
+const MAPPED: &str = "PRAGMA mmap_size = 1073741824;";
+
 /// Open (or create) the Aurora database at `db_path`, run the INIT_SQL,
 /// apply the migration ladder, and return the connection.
 ///
-/// Mirrors Python `init_db()` exactly: creates parent directories (Python
-/// `DATA_DIR.mkdir(parents=True, exist_ok=True)`), runs INIT_SQL
-/// (CREATE TABLE IF NOT EXISTS), then the forward migration ladder, then
-/// stamps user_version.
+/// INIT_SQL only creates what is not there; the ladder stamps user_version.
 pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
-    // Python mirror: DATA_DIR.mkdir(parents=True, exist_ok=True) runs before
-    // init_db().  Without this, a fresh install (or an uninstall that cleaned
-    // the data directory tree) fails — rusqlite's Connection::open does not
+    // A fresh install has no data directory, and Connection::open does not
     // create parent directories.
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)
@@ -224,16 +226,12 @@ pub fn open_and_migrate(db_path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open DB at {}", db_path.display()))?;
 
-    // Pragmas — must match Python get_db()
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     wait_for_others(&mut conn)?;
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;
-    // A scanned song carries ten kilobytes of peaks, and every search walks past them. Mapped, those pages are not
-    // copied: at 20,000 songs a word is found in 24 ms instead of 141. The price: a read error of the disk ends the
-    // server instead of one request, and the app starts it again. 1 GiB; what lies beyond is read as before.
-    conn.execute_batch("PRAGMA mmap_size = 1073741824;")?;
+    conn.execute_batch(MAPPED)?;
 
     // Back up an older database before INIT_SQL (which already writes to it)
     if existed {
@@ -282,6 +280,7 @@ pub fn open_readonly(db_path: &Path) -> Result<Connection> {
 
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    conn.execute_batch(MAPPED)?;
     // Registered once per connection: redefining a function expires every
     // prepared statement on it.
     crate::filter::sql::register_functions(&conn)?;

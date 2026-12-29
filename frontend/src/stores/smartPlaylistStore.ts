@@ -44,11 +44,6 @@ interface SmartPlaylistState {
  */
 let _fetchGeneration = 0
 
-/** Expose for tests only. */
-export function _getFetchGeneration(): number {
-  return _fetchGeneration
-}
-
 export const useSmartPlaylistStore = create<SmartPlaylistState>((set) => ({
   smartPlaylists: [],
   loading: false,

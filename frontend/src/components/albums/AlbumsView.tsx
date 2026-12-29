@@ -2,7 +2,7 @@
    songs, and back to its place on the wall. */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { albumTarget } from "@/components/menu/targets"
 import { CoverWall } from "@/components/wall/CoverWall"
 import type { WallOf } from "@/components/wall/useCoverWall"

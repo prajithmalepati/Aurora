@@ -1,4 +1,5 @@
 //! Smart-playlist integrity and POST /api/songs/by-ids.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,7 @@ fn build_state(token: Option<&str>) -> Arc<AppState> {
     Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: token.map(|t| t.to_string()),
@@ -248,4 +250,63 @@ async fn rename_manual_playlist_to_existing_name_returns_409() {
     assert!(!lower.contains("unique") && !lower.contains("constraint"), "{r}");
     assert_eq!(serde_json::from_str::<Value>(&r).unwrap()["detail"], "playlist with this name already exists");
     create_manual(&app, "After Conflict").await;
+}
+
+// ── Many songs at once ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn many_songs_leave_a_playlist_at_once() {
+    let (app, state) = build_app();
+    seed_songs(&*state.conn.lock().await, 6);
+    let id = create_manual(&app, "Long").await;
+    let uri = |what: &str| format!("/api/playlists/{id}/songs/{what}");
+    send(&app, json_req("POST", &uri("batch"), &serde_json::json!({ "song_ids": [1, 2, 3, 4, 5] }))).await;
+
+    // one that is not in it is passed over
+    let (s, r) = send(&app, json_req("POST", &uri("remove"), &serde_json::json!({ "song_ids": [4, 6, 1, 99] }))).await;
+    assert_eq!(s, 200, "{r}");
+    assert_eq!(serde_json::from_str::<Value>(&r).unwrap()["data"]["removed"], serde_json::json!([1, 4]));
+    let (_, r) = send(&app, plain("GET", &format!("/api/playlists/{id}"))).await;
+    let left = serde_json::from_str::<Value>(&r).unwrap()["data"]["songs"].clone();
+    let places: Vec<_> = left.as_array().unwrap().iter().map(|s| (s["id"].as_i64(), s["position"].as_i64())).collect();
+    assert_eq!(places, [(Some(2), Some(0)), (Some(3), Some(1)), (Some(5), Some(2))]);
+
+    let smart = create_smart(&app, "Smart").await;
+    let body = serde_json::json!({ "song_ids": [2] });
+    assert_eq!(send(&app, json_req("POST", &format!("/api/playlists/{smart}/songs/remove"), &body)).await.0, 409);
+    assert_eq!(send(&app, json_req("POST", "/api/playlists/999/songs/remove", &body)).await.0, 404);
+}
+
+// ── The covers for the side bar ───────────────────────────────────────
+
+#[tokio::test]
+async fn covers_are_the_first_that_differ() {
+    let (app, state) = build_app();
+    {
+        let conn = state.conn.lock().await;
+        seed_songs(&conn, 6);
+        // titles in the other direction than ids; two of one album, one without a cover
+        conn.execute_batch(
+            "UPDATE songs SET title = 'T' || (9 - id), album = 'Album ' || id, album_art_path = id || '.jpg';
+             UPDATE songs SET album = 'Album 1' WHERE id = 2;
+             UPDATE songs SET album_art_path = NULL WHERE id = 3;",
+        )
+        .unwrap();
+    }
+    let ids = |r: &str| -> Vec<i64> {
+        let answer: Value = serde_json::from_str(r).unwrap();
+        answer["data"].as_array().unwrap().iter().map(|s| s["id"].as_i64().unwrap()).collect()
+    };
+    let id = create_manual(&app, "By hand").await;
+    let all = serde_json::json!({ "song_ids": [2, 1, 3, 5, 4] });
+    send(&app, json_req("POST", &format!("/api/playlists/{id}/songs/batch"), &all)).await;
+    let (s, r) = send(&app, plain("GET", &format!("/api/playlists/{id}/covers"))).await;
+    assert_eq!((s, ids(&r)), (StatusCode::OK, vec![2, 5, 4]));
+
+    let rule = serde_json::json!({ "name": "By rule", "query": "added:>1d" });
+    let (_, r) = send(&app, json_req("POST", "/api/smart-playlists", &rule)).await;
+    let id = serde_json::from_str::<Value>(&r).unwrap()["data"]["id"].as_i64().unwrap();
+    let (s, r) = send(&app, plain("GET", &format!("/api/smart-playlists/{id}/covers"))).await;
+    assert_eq!((s, ids(&r)), (StatusCode::OK, vec![6, 5, 4, 2]));
+    assert_eq!(send(&app, plain("GET", "/api/smart-playlists/999/covers")).await.0, 404);
 }

@@ -1,4 +1,5 @@
 //! Process-level tests against the staged sidecar binary (backend-bin/aurora_server).
+#![cfg_attr(not(unix), expect(dead_code, unused_imports, reason = "most of these tests need a Unix"))]
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -312,7 +313,7 @@ fn every_failed_first_start_is_told_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Alive but never answering: the window is let go ahead, then told (15 s).
+/// Alive but never answering: the window is let go ahead, then told (`FIRST_TIMEOUT`).
 #[test]
 #[cfg(unix)]
 fn a_server_that_never_answers_is_published_and_then_called_unhealthy() {

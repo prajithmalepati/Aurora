@@ -11,7 +11,7 @@ export const rgb = (c: RGB) => `rgb(${bytes(c).join(" ")})`
 export const litCss = (key: string) => `rgb(${litOf(key.match(/\d+/g)!.map(Number) as RGB).join(" ")})`
 
 /** `percent` of the colour, the rest white, mixed in OKLab. */
-export const whitened = (c: RGB, percent: number) => `color-mix(in oklab, ${rgb(c)} ${percent}%, white)`
+const whitened = (c: RGB, percent: number) => `color-mix(in oklab, ${rgb(c)} ${percent}%, white)`
 
 /** What the seek string is drawn with: the played line in the buttons' own colour, and a gradient for each of the two
  *  strands around it. */

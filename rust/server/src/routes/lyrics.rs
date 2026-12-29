@@ -36,7 +36,7 @@ const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const SAME_LENGTH_SECS: f64 = 2.0;
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     use axum::routing::get;
     axum::Router::new()
         .route("/api/songs/{song_id}/lyrics", get(get_lyrics))
@@ -235,18 +235,15 @@ async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Fou
 }
 
 pub(super) fn client(longest: Duration) -> Option<reqwest::Client> {
-    let builder = reqwest::Client::builder()
-        .timeout(longest)
-        // what is asked goes to the address the user knows of, and nowhere else
-        .redirect(reqwest::redirect::Policy::custom(|next| {
-            let first = next.previous().first().map(reqwest::Url::origin);
-            if next.previous().len() > 3 || first != Some(next.url().origin()) {
-                return next.error("it redirects to another address");
-            }
-            next.follow()
-        }))
-        .user_agent(USER_AGENT);
-    proxy::on(builder).build().ok()
+    // what is asked goes to the address the user knows of, and nowhere else
+    let stay = reqwest::redirect::Policy::custom(|next| {
+        let first = next.previous().first().map(reqwest::Url::origin);
+        if next.previous().len() > 3 || first != Some(next.url().origin()) {
+            return next.error("it redirects to another address");
+        }
+        next.follow()
+    });
+    proxy::internet(|b| b.timeout(longest).redirect(stay).user_agent(USER_AGENT)).ok()
 }
 
 /// One GET. `Ok(None)` is LRCLIB's "no such track".

@@ -112,7 +112,7 @@ pub(super) struct Owner {
 }
 
 impl Owner {
-    pub fn new(base_url: &str, home: bool, key: Option<(HeaderName, HeaderValue)>) -> Option<Self> {
+    pub(crate) fn new(base_url: &str, home: bool, key: Option<(HeaderName, HeaderValue)>) -> Option<Self> {
         let url = url::Url::parse(base_url).ok()?;
         Some(Owner { origin: url.origin(), loopback: loopback_origin(&url), home, key })
     }
@@ -122,17 +122,17 @@ impl Owner {
         self.origin.is_tuple() && self.origin == url.origin()
     }
 
-    pub fn owns_loopback(&self, url: &url::Url) -> bool {
+    pub(crate) fn owns_loopback(&self, url: &url::Url) -> bool {
         self.loopback.is_some() && loopback_origin(url) == self.loopback
     }
 
-    pub fn owns_at_home(&self, url: &url::Url) -> bool {
+    pub(crate) fn owns_at_home(&self, url: &url::Url) -> bool {
         self.home && self.has(url) && home_address(url).is_some()
     }
 
     /// The user's header, for the add-on's own address only, and no more once a
     /// request has been elsewhere: `own` goes with it from redirect to redirect.
-    pub fn key_for(&self, url: &str, own: &mut bool) -> Option<&(HeaderName, HeaderValue)> {
+    pub(crate) fn key_for(&self, url: &str, own: &mut bool) -> Option<&(HeaderName, HeaderValue)> {
         *own = *own && url::Url::parse(url).is_ok_and(|url| self.has(&url));
         self.key.as_ref().filter(|_| *own)
     }

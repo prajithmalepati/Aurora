@@ -4,13 +4,13 @@ use std::time::Duration;
 
 /// Exit code `aurora_server` uses when it cannot open or migrate its database
 /// (EX_CONFIG). Retrying cannot help, so the shell treats it as fatal.
-pub const EXIT_FATAL_STARTUP: i32 = 78;
+pub(crate) const EXIT_FATAL_STARTUP: i32 = 78;
 
 /// Failed health-gated starts tolerated before the shell gives up.
-pub const MAX_ATTEMPTS: u32 = 3;
+pub(crate) const MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Try again (after `backoff`).
     Retry,
     /// Stop retrying; the server reported a startup error that a retry cannot fix.
@@ -21,7 +21,7 @@ pub enum Action {
 
 /// Decide what to do after the `failed`-th failed start (1-based) that ended
 /// with `exit_code` (None: killed by a signal, or alive but never healthy).
-pub fn next_action(failed: u32, exit_code: Option<i32>) -> Action {
+pub(crate) fn next_action(failed: u32, exit_code: Option<i32>) -> Action {
     if exit_code == Some(EXIT_FATAL_STARTUP) {
         Action::Fatal
     } else if failed >= MAX_ATTEMPTS {
@@ -32,13 +32,13 @@ pub fn next_action(failed: u32, exit_code: Option<i32>) -> Action {
 }
 
 /// Delay before the `attempt`-th (1-based) restart: 1 s, 2 s, 3 s.
-pub fn backoff(attempt: u32) -> Duration {
+pub(crate) fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(u64::from(attempt.max(1)))
 }
 
 /// Replace the home directory (and any other `/home/<user>`, `/Users/<user>`,
 /// `C:\Users\<user>` prefix) with `~`.
-pub fn strip_home(text: &str, home: Option<&str>) -> String {
+pub(crate) fn strip_home(text: &str, home: Option<&str>) -> String {
     let mut out = text.to_string();
     if let Some(h) = home.filter(|h| h.len() > 1) {
         out = out.replace(h.trim_end_matches(['/', '\\']), "~");
@@ -54,7 +54,7 @@ pub fn strip_home(text: &str, home: Option<&str>) -> String {
 }
 
 /// Last `Error:` line of a server log (anyhow prints `Error: <message>` to stderr).
-pub fn last_error_line(log: &str) -> Option<String> {
+pub(crate) fn last_error_line(log: &str) -> Option<String> {
     log.lines()
         .rev()
         .find_map(|l| l.trim().strip_prefix("Error:").map(|m| m.trim().to_string()))
@@ -62,7 +62,7 @@ pub fn last_error_line(log: &str) -> Option<String> {
 }
 
 /// Dialog text for a fatal startup error. Never contains the token or the port.
-pub fn format_fatal_diagnostic(
+pub(crate) fn format_fatal_diagnostic(
     error_line: Option<&str>,
     log_dir: &str,
     log_file: &str,
@@ -77,7 +77,7 @@ pub fn format_fatal_diagnostic(
 }
 
 /// Dialog text after repeated failed restarts.
-pub fn format_giveup_diagnostic(log_dir: &str, log_file: &str, home: Option<&str>, token: &str) -> String {
+pub(crate) fn format_giveup_diagnostic(log_dir: &str, log_file: &str, home: Option<&str>, token: &str) -> String {
     let text = format!(
         "Aurora's server stopped and could not be started again after {MAX_ATTEMPTS} attempts.\n\n\
          Please restart Aurora. Details are in the log:\n  {log_dir}/{log_file}",

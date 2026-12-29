@@ -49,7 +49,7 @@ fn meet(last: usize, onset: usize, vowel: usize) -> (&'static str, &'static str)
     }
 }
 
-pub fn read(line: &str) -> String {
+pub(crate) fn read(line: &str) -> String {
     let mut out = String::new();
     // the final of the syllable before, not yet written
     let mut last: Option<usize> = None;

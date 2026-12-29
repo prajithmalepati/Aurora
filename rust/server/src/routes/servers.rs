@@ -100,7 +100,7 @@ fn connected(key: &(PathBuf, i64), place: servers::Place, secret: &ServerSecret)
     Ok(client)
 }
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/servers", get(list).post(add))
         .route("/api/servers/test", post(test))
@@ -130,7 +130,6 @@ fn broken() -> Response {
 }
 
 /// The database file, next to which sign-ins and covers are kept.
-#[allow(clippy::result_large_err)]
 fn db_path(state: &AppState) -> Result<PathBuf, Response> {
     state
         .db_path
@@ -200,7 +199,6 @@ fn filled(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.is_empty())
 }
 
-#[allow(clippy::result_large_err)]
 fn read_form(body: Form) -> Result<SignIn, Response> {
     body.map(|Json(form)| form)
         .map_err(|_| envelope::bad_request("The request body is not what this expects").into_response())
@@ -1008,6 +1006,7 @@ mod tests {
         let state = AppState {
             conn: tokio::sync::Mutex::new(conn),
             db_path: Some(db_path.clone()),
+            readers: Default::default(),
             addon_state: Arc::new(crate::routes::addons::AddonState::new()),
             watcher_handle: None,
             aurora_token: None,

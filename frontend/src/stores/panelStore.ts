@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { useStage } from "@/night/stage"
 
-export type Panel = "queue" | "lyrics"
+type Panel = "queue" | "lyrics"
 
 interface PanelState {
   open: Panel | null

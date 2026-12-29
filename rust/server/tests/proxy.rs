@@ -1,5 +1,6 @@
 //! The listener's proxy: everything that leaves the home goes through it, or nowhere.
 //! The proxies are small ones on this machine; the names in `.example` belong to nobody.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 
@@ -41,11 +42,14 @@ async fn alone() -> Alone {
 impl Drop for Alone {
     fn drop(&mut self) {
         proxy::load(&self.dir.path().join("none.json"));
+        // SAFETY: as in `lyrics_at`
         unsafe { std::env::remove_var("AURORA_LRCLIB_URL") };
     }
 }
 
 fn lyrics_at(address: &str) {
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
+    // SAFETY: Rust's reads of the environment are locked, and `Alone` lets one test at a time set this variable.
     unsafe { std::env::set_var("AURORA_LRCLIB_URL", address) };
 }
 
@@ -252,6 +256,7 @@ async fn every_way_out_asks_it() {
     let state = Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_and_migrate(&db_path).unwrap()),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(AddonState::with_translator(Translator::new("https://models.example/", &TABLE))),
         watcher_handle: None,
         aurora_token: None,

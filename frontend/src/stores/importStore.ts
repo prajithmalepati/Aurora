@@ -1,12 +1,13 @@
 /* The running import. It lives here so that closing the scan dialog does not end it. */
 import { create } from "zustand"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, askServer, refusal } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { ScanRequest } from "@/components/scanner/playlistMode"
+import type { ScanRequest } from "@/lib/playlistMode"
 import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */
@@ -84,28 +85,6 @@ export function followWatchedFolders(): void {
   window.addEventListener("focus", () => void askForChanges())
 }
 
-/** The `data:` events of a server-sent stream. */
-async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {
-  const reader = res.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      try {
-        yield JSON.parse(line.slice(6))
-      } catch {
-        // a line that is not ours
-      }
-    }
-  }
-}
-
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
@@ -154,18 +133,14 @@ export const useImportStore = create<ImportState>((set, get) => ({
     // from here on another import may run, whose state this one leaves alone
     let ended = false
     try {
-      const token = getAuroraToken()
-      const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+      const res = await askServer("/scan/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
         signal: controller.signal,
       })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-        throw new Error(err.detail || res.statusText)
-      }
-      for await (const event of events(res)) {
+      if (!res.ok) throw await refusal(res)
+      for await (const event of eventsOf(res) as AsyncGenerator<Record<string, unknown>>) {
         if (event.type === "total") {
           set({ progress: { done: 0, total: event.total as number, current: "" } })
         } else if (event.type === "progress") {

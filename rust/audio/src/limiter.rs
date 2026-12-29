@@ -41,7 +41,7 @@ pub(crate) struct Limited<S> {
 }
 
 impl<S: Source> Limited<S> {
-    pub fn new(src: S, shared: Arc<Equalizer>) -> Self {
+    pub(crate) fn new(src: S, shared: Arc<Equalizer>) -> Self {
         let rate = f64::from(src.sample_rate().get());
         let channels = usize::from(src.channels().get());
         let ahead = (LOOK_AHEAD * rate).ceil() as usize;
