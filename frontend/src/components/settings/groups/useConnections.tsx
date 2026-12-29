@@ -58,7 +58,7 @@ export function useConnections(): DrawnSetting[] {
       const name = a.name ?? a.id
       return {
         id: `addon-${a.id}`, group: "connections", section: "Add-ons", name, words: "addon add-on source online streaming search provider",
-        line: a.built_in ? "Music its makers share for free, on the page Discover. Asked only while you use it." : <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
+        line: a.built_in ? "An online source with a page of its own in the side bar. Asked only while you use it." : <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
         press: () => void toggleAddon(a.id, !a.enabled),
         below: a.built_in ? undefined : <AddonKeyForm addon={a} />,
         control: (

@@ -11,7 +11,6 @@ import {
   sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR, keepServers,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
-import { fakeAudius } from "./fakeAudius.mjs"
 import { fakeWebdav } from "./fakeWebdav.mjs"
 import { startBridge } from "./bridge.mjs"
 
@@ -4426,110 +4425,6 @@ async function phoneTouch({ lib }) {
   }
 }
 
-/** Without a file of one's own: from the first start to a playing song in two presses, and all the player does for a
- *  song that comes from elsewhere. */
-async function discover({ page }) {
-  const audius = await fakeAudius(8013)
-  const url = /\/api\/songs\?/
-  let saved = null
-  const main = page.locator("[data-scroll-main]")
-  const row = (title) => main.locator(`[data-at][aria-label^="Play ${title} by"]`)
-  const stop = () => page.evaluate(() => window.__auroraTest.player.getState().stop())
-  const title = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
-  const played = async (name) => {
-    for (let i = 0; i < 100 && !((await title()) === name && (await readState(page)).seek > 0.3); i++) await sleep(100)
-    return (await title()) === name && (await readState(page)).playingHowls >= 1
-  }
-  try {
-    // a library with nothing in it, opened for the first time
-    await page.route(url, (route) => route.fulfill({ json: { data: [], meta: { total: 0 } } }))
-    await page.addInitScript(() => {
-      if (sessionStorage.getItem("e2e-first-run")) localStorage.removeItem("aurora-welcome-dismissed")
-    })
-    await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
-    await page.reload()
-    await page.getByRole("button", { name: /from Discover/ }).waitFor()
-    check("discover: nobody is asked before it is opened", audius.state.asked.length === 0, audius.state.asked.join())
-    const from = Date.now()
-    await page.getByRole("button", { name: /from Discover/ }).click()
-    await row("Slow Harbour").click()
-    check("discover: two presses from the first start to a playing song", await played("Slow Harbour"), `${Date.now() - from} ms`)
-    await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
-    await page.unroute(url)
-    await setCrossfade(page, 0)
-    await setRepeat(page, "none")
-
-    check("discover: a song kept for another app is not offered", (await row("Only Elsewhere").count()) === 0 && (await row("Undertow").count()) === 1)
-    const lost = row("Paper Lanterns").locator("img")
-    await lost.waitFor()
-    await page.waitForFunction((img) => img.naturalWidth > 0, await lost.elementHandle(), { timeout: 8000 }).catch(() => {})
-    check("discover: a cover its first host has lost comes from the second", (await lost.evaluate((img) => img.naturalWidth)) > 0)
-    check("discover: the source's own terms are at hand", (await main.getByRole("link").evaluateAll((all) => all.map((a) => a.host))).join() === "audius.co,audius.co")
-
-    await main.getByRole("button", { name: "Folk", exact: true }).click()
-    await row("Slow Harbour").waitFor({ state: "detached" })
-    check("discover: a genre shows its own songs", (await main.locator("[data-at] p:first-child").allInnerTexts()).join() === "Salt on the Window,Leaving Kestrel Road")
-    await main.locator(".view-search input").fill("marlo")
-    await row("Undertow").waitFor()
-    check("discover: the search finds a maker's songs", (await main.locator("[data-at]").count()) === 2)
-    await main.locator(".view-search input").fill("")
-    await main.getByRole("button", { name: "Popular now", exact: true }).click()
-
-    await main.getByRole("button", { name: "Add Night Bus Home to library" }).click()
-    await main.getByRole("button", { name: "Night Bus Home is in your library" }).waitFor()
-    saved = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.source === "addon:aurora.audius")
-    check("discover: only what was added is in the library", saved.map((s) => s.title).join() === "Night Bus Home", saved.map((s) => s.title).join())
-
-    await stop()
-    await row("Night Bus Home").click()
-    check("discover: a song that was added plays", await played("Night Bus Home"))
-    const chained = await sample(page, 7000)
-    const heard = [...new Set(chained.map((s) => s.queueIndex))]
-    check("discover: the next one follows without a gap", heard.join() === "2,3" && longestFreeze(chained) < 1000, chained.map((s) => `${s.queueIndex}:${s.seek.toFixed(1)}`).join(" "))
-
-    await stop()
-    await setCrossfade(page, 3)
-    await row("Paper Lanterns").click()
-    await played("Paper Lanterns")
-    await skipAhead(page, 3)
-    const faded = await sample(page, 5000, 100)
-    check("discover: two songs fade into each other", faded.some((s) => s.playingHowls === 2 && s.queueIndex === 2), faded.map((s) => `${s.queueIndex}:${s.playingHowls}`).join(" "))
-    await setCrossfade(page, 0)
-
-    await stop()
-    audius.state.cut = true
-    await row("Second Floor").click()
-    const through = await sample(page, 12_000)
-    check("discover: a song that breaks off goes on where it was", through.at(-1).seek > 9 && through.every((s, i) => !i || s.seek >= through[i - 1].seek - 1), `at ${through.at(-1).seek.toFixed(1)} s`)
-
-    await stop()
-    audius.state.gone.add(4)
-    await row("Copper Sky").click()
-    check("discover: a song that is gone is passed over", await played("Second Floor"))
-    check("discover: and says so", (await page.getByText(/^Could not play "Copper Sky" from Audius/).count()) === 1)
-
-    await stop()
-    await audius.gone()
-    await main.getByRole("button", { name: "Jazz", exact: true }).click()
-    await main.getByText("Audius cannot be reached.").waitFor()
-    await audius.back()
-    audius.state.mode = "nonsense"
-    await main.getByRole("button", { name: "Try again" }).click()
-    await sleep(600)
-    check("discover: an answer that makes no sense counts as none", (await main.getByText("Audius cannot be reached.").count()) === 1)
-    audius.state.mode = "ok"
-    await main.getByRole("button", { name: "Try again" }).click()
-    await row("Rain Check").waitFor()
-    check("discover: and it is there again once Audius is", true)
-  } finally {
-    await stop().catch(() => {})
-    await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
-    await page.unroute(url)
-    for (const song of saved ?? []) await apiCall("DELETE", `/songs/${song.id}`)
-    await audius.end()
-  }
-}
-
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4603,14 +4498,13 @@ const SCENARIOS = {
   "watched-folder": watchedFolder,
   "page-heads": pageHeads,
   "phone-touch": phoneTouch,
-  "discover": discover,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "discover": 48, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

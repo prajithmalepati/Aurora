@@ -59,7 +59,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const sourceFilter = useSongStore((state) => state.sourceFilter)
   // what comes with Aurora has a page of its own
   const enabledAddons = addons.filter((a) => a.enabled && !a.built_in)
-  const discover = useDiscoverSource() !== null
+  const discover = useDiscoverSource()
   const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
@@ -170,7 +170,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           {discover && (
             <NavItem
               icon={<Compass className="h-4 w-4" strokeWidth={1.5} />}
-              label="Discover"
+              label={discover.name ?? discover.id}
               active={isActive({ kind: "discover" })}
               onClick={() => onViewChange({ kind: "discover" })}
             />

@@ -18,18 +18,16 @@ const { DiscoverView } = await import("../DiscoverView")
 const { useAddonStore } = await import("@/stores/addonStore")
 const { useDiscoverStore } = await import("@/stores/discoverStore")
 const { usePlayerStore } = await import("@/stores/playerStore")
-const { useSongStore } = await import("@/stores/songStore")
 const { Sidebar } = await import("@/components/layout/Sidebar")
-const { SongTable } = await import("@/components/songs/SongTable")
 const { useMenu } = await import("@/stores/menuStore")
 const { libraryChanged } = await import("@/mix/stale")
 
-const audius: Addon = {
-  id: "aurora.audius", name: "Audius", version: "1", base_url: "builtin:aurora.audius", enabled: true, fail_count: 0,
-  last_ok_at: null, built_in: true, genres: ["Jazz", "R&B/Soul"],
+const shelf: Addon = {
+  id: "aurora.shelf", name: "Shelf", version: "1", base_url: "builtin:aurora.shelf", enabled: true, fail_count: 0,
+  last_ok_at: null, built_in: true,
 }
 const track = (id: string, more: Partial<AddonSearchTrack> = {}): AddonSearchTrack => ({ id, title: `Song ${id}`, artist: "A Maker", duration: 60, ...more })
-const saved = (id: number, title: string) => ({ id, title, artist: "A Maker", file_path: null, source: "addon:aurora.audius", tags: [], playlists: [] }) as unknown as Song
+const saved = (id: number, title: string) => ({ id, title, artist: "A Maker", file_path: null, source: "addon:aurora.shelf", tags: [], playlists: [] }) as unknown as Song
 
 /** What the source answers, by a part of the question. */
 let answers: Record<string, () => Promise<AddonSearchTrack[]> | AddonSearchTrack[]>
@@ -40,9 +38,11 @@ const type = (page: Drawn, value: string) =>
 const pressRow = (page: Drawn, name: string) =>
   act(async () => (page.all((props) => props.role === "button" && props["aria-label"] === name)[0].onClick as () => void)())
 
-async function open() {
+/** The page as it opens, and with `words` typed into it. */
+async function open(words = "songs") {
   const page = await draw(<DiscoverView />)
-  await wait()
+  if (words) await type(page, words)
+  await wait(500)
   return page
 }
 
@@ -51,15 +51,15 @@ beforeEach(() => {
   vi.clearAllMocks()
   online.onLine = true
   libraryChanged()
-  answers = { "/popular?limit=50": () => [track("one"), track("two"), track("three")] }
+  answers = { "q=songs": () => [track("one"), track("two"), track("three")] }
   api.get.mockImplementation(async (path: string) => {
     if (!path.startsWith("/addons/")) return { data: [], meta: { total: 0 } }
     const answer = Object.entries(answers).filter(([part]) => path.endsWith(part)).at(-1)
     if (!answer) throw new Error("no answer")
     return { data: { tracks: await answer[1]() } }
   })
-  useAddonStore.setState({ addons: [audius] })
-  useDiscoverStore.setState({ genre: null, query: "", songs: [], status: "loading" })
+  useAddonStore.setState({ addons: [shelf] })
+  useDiscoverStore.getState().setQuery("")
   usePlayerStore.setState({ currentSong: null, queue: [], queueIndex: 0 })
 })
 afterEach(async () => {
@@ -67,7 +67,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-describe("Discover", () => {
+describe("the search in a source that comes with Aurora", () => {
   it("plays the pressed song at once with the others in the queue, and saves nothing", async () => {
     const page = await open()
     await pressRow(page, "Play Song two by A Maker")
@@ -77,55 +77,60 @@ describe("Discover", () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it("asks for a genre, and for what is typed after a pause", async () => {
-    answers["genre=R%26B%2FSoul"] = () => [track("soul")]
-    answers["search?limit=50&q=boats"] = () => [track("boat")]
-    const page = await open()
-    await page.press("R&B/Soul")
-    await wait()
-    expect(page.text()).toContain("Song soul")
-    expect(page.text()).toContain("From Audius")
+  it("asks nobody before something is typed, and then once after a pause", async () => {
+    answers["q=boats"] = () => [track("boat")]
+    const page = await open("")
+    expect(page.text()).toContain("Search Shelf for a song or an artist.")
+    await type(page, "b")
+    await wait(500)
+    expect(asked()).toEqual([])
     await type(page, "bo")
     await wait(100)
     await type(page, "boats")
     await wait(500)
     expect(page.text()).toContain("Song boat")
-    expect(asked()).toHaveLength(3)
+    expect(asked()).toEqual(["/addons/aurora.shelf/search?limit=20&q=boats"])
   })
 
   it("says that nothing was found of the words it looked for only", async () => {
-    answers["search?limit=50&q=zz"] = () => []
-    const page = await open()
-    await type(page, "zz")
-    await wait(500)
-    expect(page.text()).toContain("zz")
-    expect(page.all((props) => props.className === "nothing ")).toHaveLength(1)
-    await type(page, "zz ")
-    expect(page.all((props) => props.className === "nothing ")).toHaveLength(1)
-    await type(page, "")
+    answers["q=zz"] = () => []
+    const page = await open("zz")
+    expect(page.text()).toContain("Nothing matches “zz”.")
+    await type(page, "songs")
     expect(page.all((props) => props.className === "nothing ")).toHaveLength(0)
-    await wait()
+    await wait(500)
     expect(page.text()).toContain("Song one")
+    await type(page, "")
+    expect(page.text()).toContain("Search Shelf for")
+    expect(page.text()).not.toContain("Song one")
   })
 
   it("drops a late answer to an older question", async () => {
     let late: (tracks: AddonSearchTrack[]) => void = () => {}
-    answers["genre=Jazz"] = () => new Promise((done) => (late = done))
-    const page = await open()
-    await page.press("Jazz")
-    await wait()
-    await page.press("Popular now")
-    await wait()
+    answers["q=jazz"] = () => new Promise((done) => (late = done))
+    const page = await open("jazz")
+    await type(page, "songs")
+    await wait(500)
     late([track("jazz")])
     await wait()
     expect(page.text()).toContain("Song one")
     expect(page.text()).not.toContain("Song jazz")
   })
 
+  it("shows nothing any more of a question whose words were taken away", async () => {
+    let late: (tracks: AddonSearchTrack[]) => void = () => {}
+    answers["q=jazz"] = () => new Promise((done) => (late = done))
+    const page = await open("jazz")
+    await type(page, "")
+    late([track("jazz")])
+    await wait()
+    expect(page.text()).not.toContain("Song jazz")
+  })
+
   it("says so without a connection, asks nobody, and asks again by itself on a press", async () => {
     online.onLine = false
     const page = await open()
-    expect(page.text()).toContain("Audius cannot be reached.")
+    expect(page.text()).toContain("Shelf cannot be reached.")
     expect(asked()).toEqual([])
     online.onLine = true
     await page.press("Try again")
@@ -134,12 +139,12 @@ describe("Discover", () => {
   })
 
   it("gives up on a source that never answers", async () => {
-    answers["/popular?limit=50"] = () => new Promise(() => {})
+    answers["q=songs"] = () => new Promise(() => {})
     const page = await open()
     await wait(14_000)
     expect(page.text()).not.toContain("cannot be reached")
     await wait(2_000)
-    expect(page.text()).toContain("Audius cannot be reached.")
+    expect(page.text()).toContain("Shelf cannot be reached.")
   })
 
   it("adds a song to the library, here and in the queue, but leaves the one that plays alone", async () => {
@@ -149,7 +154,7 @@ describe("Discover", () => {
     const playing = usePlayerStore.getState().currentSong!.id
     await page.press("Add Song three to library")
     await page.press("Add Song one to library")
-    expect(api.post.mock.calls[0]).toEqual(["/addons/aurora.audius/save", expect.objectContaining({ external_id: "three", title: "Song three" })])
+    expect(api.post.mock.calls[0]).toEqual(["/addons/aurora.shelf/save", expect.objectContaining({ external_id: "three", title: "Song three" })])
     expect(page.button("Song three is in your library")).toMatchObject({ disabled: true })
     expect(useDiscoverStore.getState().songs.map((s) => s.id > 0)).toEqual([true, false, true])
     const { queue, currentSong } = usePlayerStore.getState()
@@ -157,15 +162,15 @@ describe("Discover", () => {
   })
 
   it("shows a song that is in the library already as the library's own", async () => {
-    answers["/popular?limit=50"] = () => [track("one", { song_id: 9 }), track("two")]
+    answers["q=songs"] = () => [track("one", { song_id: 9 }), track("two")]
     api.post.mockResolvedValue({ data: [saved(9, "My name for it")] })
     const page = await open()
     expect(page.text()).toContain("My name for it")
     // and as a guest again once it was deleted there
-    answers["/popular?limit=50"] = () => [track("one"), track("two")]
+    answers["q=songs"] = () => [track("one"), track("two")]
     libraryChanged()
     await act(async () => useMenu.setState((s) => ({ revision: s.revision + 1 })))
-    await wait()
+    await wait(500)
     expect(page.button("Add Song one to library")).toBeDefined()
   })
 
@@ -180,26 +185,17 @@ describe("Discover", () => {
   })
 
   it("is off when its source is", async () => {
-    useAddonStore.setState({ addons: [{ ...audius, enabled: false }] })
-    const page = await open()
-    expect(page.text()).toContain("Discover is switched off.")
+    useAddonStore.setState({ addons: [{ ...shelf, enabled: false }] })
+    const page = await open("")
+    expect(page.text()).toContain("This source is switched off.")
     expect(asked()).toEqual([])
   })
 
   it("is in the side bar while its source is on; the source is not listed with the add-ons", async () => {
     const bar = await draw(<Sidebar currentView={{ kind: "all-songs" }} onViewChange={() => {}} />)
-    expect(bar.button("Discover")).toBeDefined()
-    expect(bar.text()).not.toContain("Audius")
-    await act(async () => useAddonStore.setState({ addons: [{ ...audius, enabled: false }] }))
-    expect(bar.button("Discover")).toBeUndefined()
-  })
-
-  it("is offered where the library is empty", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} })
-    const place = await draw(<SongTable songs={[]} onNothing={() => {}} />)
-    await place.press("Play free music from Discover")
-    expect(useSongStore.getState().view).toEqual({ kind: "discover" })
-    await place.again(<SongTable songs={[]} nothing={{ kind: "playlist" }} />)
-    expect(place.text()).not.toContain("Discover")
+    expect(bar.button("Shelf")).toBeDefined()
+    expect(bar.text()).not.toContain("Online")
+    await act(async () => useAddonStore.setState({ addons: [{ ...shelf, enabled: false }] }))
+    expect(bar.button("Shelf")).toBeUndefined()
   })
 })

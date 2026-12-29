@@ -2174,6 +2174,16 @@ pub fn settle_source(
     Ok(())
 }
 
+/// Takes the sources out of the list that are not among `places`; `begins` is how the place of every source begins.
+pub fn keep_sources(conn: &Connection, begins: &str, places: &[String]) -> Result<()> {
+    let places = serde_json::to_string(places)?;
+    conn.execute(
+        "DELETE FROM addons WHERE substr(base_url, 1, length(?1)) = ?1 AND base_url NOT IN (SELECT value FROM json_each(?2))",
+        [begins, &places],
+    )?;
+    Ok(())
+}
+
 /// Which of an add-on's tracks are in the library: song ids by the add-on's own.
 pub fn saved_tracks(
     conn: &Connection,

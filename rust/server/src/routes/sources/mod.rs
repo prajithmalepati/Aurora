@@ -11,18 +11,12 @@ use serde_json::Value;
 
 use super::addons::AddonState;
 
-mod audius;
-
-pub use audius::Audius;
-
 /// What stands before a source's id where an add-on has its address. No add-on can be added with it: it is no web address.
 const PLACE: &str = "builtin:";
 
 /// What Aurora asks a source or an add-on for.
 pub enum Call<'a> {
     Search { q: &'a str, limit: u32 },
-    /// What is heard most now, in one genre or in all. Add-ons are not asked for this.
-    Popular { genre: Option<&'a str>, limit: u32 },
     Stream(&'a str),
     Lyrics { artist: &'a str, title: &'a str },
 }
@@ -34,22 +28,13 @@ pub type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send
 pub trait Source: Send + Sync {
     /// As an add-on's manifest; its `id` is what songs of this source are saved under.
     fn manifest(&self) -> Value;
-    /// The genres `Call::Popular` knows.
-    fn genres(&self) -> &'static [&'static str];
-    /// What the service wants its listeners to be shown: a name and an address each.
-    fn links(&self) -> &'static [(&'static str, &'static str)];
     /// The address all requests of this source begin with.
     fn base(&self) -> &str;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
 }
 
+#[derive(Default)]
 pub struct Sources(Vec<Box<dyn Source>>);
-
-impl Default for Sources {
-    fn default() -> Self {
-        Self::new(vec![Box::new(Audius::default())])
-    }
-}
 
 impl Sources {
     pub fn new(all: Vec<Box<dyn Source>>) -> Self {
@@ -62,8 +47,10 @@ impl Sources {
         self.0.iter().find(|s| s.manifest()["id"] == id).map(|s| &**s)
     }
 
-    /// Lists every source among the add-ons. One that was switched off stays off.
+    /// Lists every source among the add-ons, and none that Aurora does not bring along. One that was switched off stays off.
     pub fn settle(&self, conn: &Connection) -> anyhow::Result<()> {
+        let places: Vec<String> = self.0.iter().map(|s| format!("{PLACE}{}", s.manifest()["id"].as_str().unwrap_or_default())).collect();
+        aurora_core::db::queries::keep_sources(conn, PLACE, &places)?;
         for source in &self.0 {
             let manifest = source.manifest();
             let text = |key: &str| manifest[key].as_str().unwrap_or_default();

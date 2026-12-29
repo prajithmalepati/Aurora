@@ -34,8 +34,6 @@ tone tone_31s.flac 31 44100 -sample_fmt s16
 
 # lyrics are asked for at a stand-in the scenarios start themselves, never at the real LRCLIB
 export AURORA_LRCLIB_URL=http://127.0.0.1:8012
-# and so is music for Discover, never at the real Audius
-export AURORA_AUDIUS_URL=http://127.0.0.1:8013/v1
 export AURORA_E2E_SERVER=$server
 export AURORA_E2E_API=http://127.0.0.1:8011 AURORA_E2E_APP=http://localhost:5181 AURORA_E2E_AUDIO=$work/audio
 # whoever already answers on these ports would be tested, and written to, in their place

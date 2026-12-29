@@ -47,13 +47,12 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
 <tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
-<tr><td><b>Discover</b></td><td>No music files yet? Play free music from <a href="https://audius.co">Audius</a>: what is popular now, by genre, or what you search for</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
 </table>
 
 ## Install
 
-Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open Aurora and choose your music folder. That is the whole setup. Without music files, press **Play free music from Discover**.
+Get the file for your system from the [latest release](https://github.com/prajithmalepati/Aurora/releases/latest), open Aurora and choose your music folder. That is the whole setup.
 
 | System | File | Good to know |
 |---|---|---|
@@ -71,7 +70,6 @@ Playing music from your computer never needs a connection. This is everything th
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
-| Discover | Only while you use it or play its songs | What you search for, the genre you choose and the songs you play, to Audius and the computers that hold its songs and covers. No name and no account |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
 | Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |
 | Your cloud storage | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its files, to that storage |

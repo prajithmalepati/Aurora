@@ -48,7 +48,7 @@ describe("restoreQueueFromServer", () => {
 
   it("keeps nothing of songs that are not in the library, and brings back the others", async () => {
     const { guestOf } = await import("@/lib/guestSongs")
-    const guest = guestOf("aurora.audius", { id: "aB1", title: "First", artist: "A Maker", duration: 190 })
+    const guest = guestOf("aurora.shelf", { id: "aB1", title: "First", artist: "A Maker", duration: 190 })
     serverKnows(() => true)
     const { usePlayerStore } = await import("@/stores/playerStore")
     usePlayerStore.getState().playSong(guest, [guest, makeSong(7) as never])

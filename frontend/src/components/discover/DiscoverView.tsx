@@ -1,4 +1,5 @@
-/* Discover: songs that play right away without a file of one's own. Nothing goes into the library until it is asked to. */
+/* A search in the source that comes with Aurora. What it finds plays right away; nothing goes into the library until it is
+   asked to. */
 import { Check, Plus } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { menuProps } from "@/components/menu/menuProps"
@@ -14,38 +15,25 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { useSlow } from "@/lib/useSlow"
 import { formatDuration } from "@/lib/utils"
 import { newLoad } from "@/mix/play"
-import { useAddonStore } from "@/stores/addonStore"
-import { useDiscoverPage, useDiscoverSource, useDiscoverStore, wordsOf } from "@/stores/discoverStore"
+import { useDiscoverPage, useDiscoverSource, useDiscoverStore } from "@/stores/discoverStore"
 import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import type { Song } from "@/types"
 
-/** On a phone the genres are one line that is swiped: it opens where the chosen one is. */
-function startAtChosen(line: HTMLElement | null) {
-  const chosen = line?.querySelector<HTMLElement>('[aria-pressed="true"]')
-  if (line && chosen) line.scrollLeft = chosen.offsetLeft - (line.clientWidth - chosen.offsetWidth) / 2
-}
-
 export function DiscoverView() {
   const source = useDiscoverSource()
-  const { genre, query, songs, status, choose, setQuery, load } = useDiscoverPage()
-  const words = wordsOf(query)
-  const sourceId = source?.id
-
-  const reading = useAddonStore((s) => s.reading)
-  // the list of sources itself could not be read
-  const unread = source === undefined && !reading
-  const waits = source !== null && !unread && status === "loading"
+  const { query, songs, status, setQuery, load } = useDiscoverPage()
+  const waits = source !== null && status === "loading"
   const slow = useSlow(waits, 400)
   const play = (list: Song[], at?: number) => newLoad().play(list[at ?? 0], list, null, undefined, at)
   const some = songs.length > 0
-  const name = source?.name ?? "Audius"
+  const name = source?.name ?? "This source"
 
   return (
     <div className="pb-4">
       <ViewHeader
-        title="Discover"
-        count={source ? `From ${name}` : "\u00a0"}
+        title={name}
+        count={some ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : "\u00a0"}
         onPlay={some ? () => play(songs) : undefined}
         onShuffle={some ? () => play(shuffleArray(songs)) : undefined}
         search={source ? { value: query, onChange: setQuery, placeholder: `Search ${name}...` } : undefined}
@@ -54,23 +42,14 @@ export function DiscoverView() {
         roomy
       />
       <div className="px-4 md:px-6">
-        {source && (
-          <div ref={startAtChosen} className="genres mb-4 flex flex-wrap items-center gap-2 px-2" role="group" aria-label="Genre">
-            {[null, ...(source.genres ?? [])].map((g) => (
-              <button key={g ?? ""} type="button" className="chip" aria-pressed={!words && genre === g} onClick={() => choose(g)}>
-                {g ?? "Popular now"}
-              </button>
-            ))}
-          </div>
-        )}
         {source === null ? (
-          <Nothing place={{ kind: "discover-off" }} onAction={() => openSettings("connections")} />
-        ) : unread ? (
-          <Nothing place={{ kind: "unreadable", what: "sources" }} onAction={() => void useAddonStore.getState().fetchAddons()} />
+          <Nothing place={{ kind: "source-off", name }} onAction={() => openSettings("connections")} />
+        ) : status === "idle" ? (
+          <Nothing place={{ kind: "to-search", name }} />
         ) : status === "unreachable" ? (
-          <Nothing place={{ kind: "offline", name }} onAction={() => sourceId && void load(sourceId, { again: true })} />
+          <Nothing place={{ kind: "offline", name }} onAction={() => void load(source.id, { again: true })} />
         ) : status === "here" && !some ? (
-          words ? <Nothing place={{ kind: "search", query }} onAction={() => setQuery("")} /> : <Nothing place={{ kind: "genre" }} onAction={() => choose(null)} />
+          <Nothing place={{ kind: "search", query }} onAction={() => setQuery("")} />
         ) : (
           <div data-waiting={waits || undefined}>
             {songs.map((song, at) => (
@@ -78,16 +57,6 @@ export function DiscoverView() {
             ))}
             {slow && <GraySongs />}
           </div>
-        )}
-        {source?.links && (
-          <p className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-[13px] text-[var(--text-3)]">
-            {`Music from ${name}, shared by its makers`}
-            {source.links.map(({ name: to, url }) => (
-              <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-[var(--text-2)] hover:underline">
-                {to}
-              </a>
-            ))}
-          </p>
         )}
       </div>
     </div>

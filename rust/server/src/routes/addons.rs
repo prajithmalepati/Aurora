@@ -788,7 +788,6 @@ fn upstream(call: &Call) -> Result<(String, Params), (StatusCode, String)> {
         Call::Lyrics { artist, title } => {
             ("/lyrics".to_string(), vec![("artist", artist.to_string()), ("title", title.to_string())])
         }
-        Call::Popular { .. } => return Err((StatusCode::NOT_FOUND, "Add-ons have no list of what is popular".to_string())),
     })
 }
 
@@ -839,16 +838,6 @@ async fn proxy_request(
         };
     }
     result.map_err(|(s, m)| Box::new(detail(s, m)))
-}
-
-/// What a source Aurora brings along asks its own service, under the rules for an add-on at `base`.
-pub(super) async fn ask_json(
-    addons: &AddonState,
-    base: &str,
-    path: &str,
-    params: &[(&str, &str)],
-) -> Result<Value, (StatusCode, String)> {
-    fetch_json(&addons.http, Owner::new(base, false, None).as_ref(), &format!("{base}{path}"), Some(params)).await
 }
 
 async fn fetch_json(
@@ -1012,12 +1001,10 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
             for addon in &mut addons {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
-                let source = state.addon_state.sources.at(base_url).map(|s| (s.genres(), s.links()));
+                let built_in = state.addon_state.sources.at(base_url).is_some();
                 addon["has_key"] = has_key.into();
-                if let Some((genres, links)) = source {
+                if built_in {
                     addon["built_in"] = true.into();
-                    addon["links"] = links.iter().map(|(name, url)| serde_json::json!({"name": name, "url": url})).collect();
-                    addon["genres"] = genres.into();
                 }
             }
             envelope::ok(Value::Array(addons), "ok").into_response()
@@ -1106,32 +1093,6 @@ async fn found_tracks(state: &AppState, raw: &Value, addon_id: &str) -> Response
         }
     }
     Json(answer).into_response()
-}
-
-#[derive(Deserialize)]
-pub struct PopularParams {
-    pub genre: Option<String>,
-    pub limit: Option<u32>,
-}
-
-/// GET /api/addons/{addon_id}/popular — what is heard most now at a source Aurora brings along.
-pub async fn addon_popular(
-    State(state): State<Arc<AppState>>,
-    Path(addon_id): Path<String>,
-    Query(params): Query<PopularParams>,
-) -> Response {
-    let conn = state.conn.lock().await;
-    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    drop(conn);
-
-    let call = Call::Popular { genre: params.genre.as_deref(), limit: params.limit.unwrap_or(50) };
-    match proxy_request(&state, &addon, &manifest, call).await {
-        Ok(raw) => found_tracks(&state, &raw, &addon_id).await,
-        Err(resp) => *resp,
-    }
 }
 
 /// GET /api/addons/{addon_id}/stream/{external_id} — resolve stream URL.
@@ -1570,17 +1531,6 @@ pub struct ArtworkParams {
     pub addon: Option<String>,
 }
 
-/// How long the first place of a cover may take when there is another one to ask.
-const _COVER_PATIENCE: Duration = Duration::from_secs(4);
-
-/// Where a cover lies: its address, then the same path at each of the hosts a source of ours names after `#`.
-fn cover_places(url: &str) -> Vec<String> {
-    let (first, hosts) = url.split_once('#').unwrap_or((url, ""));
-    let path = url::Url::parse(first).map(|u| u.path().to_string()).unwrap_or_default();
-    let others = hosts.split(',').filter(|h| !h.is_empty()).take(3).map(|h| format!("{}{path}", h.trim_end_matches('/')));
-    std::iter::once(first.to_string()).chain(others).collect()
-}
-
 /// A cover's kind and bytes.
 async fn fetch_cover(addons: &AddonState, owner: Option<&Owner>, url: &str) -> Result<(String, Vec<u8>), (StatusCode, String)> {
     let resp = safe_get(&addons.http, owner, url, None, _MAX_ARTWORK_BYTES).await?;
@@ -1607,26 +1557,9 @@ pub async fn addon_artwork(
         Some(id) => enabled_owner(&state, &*state.conn.lock().await, id),
         None => None,
     };
-    let places = cover_places(&params.url);
-    let mut last = (StatusCode::BAD_GATEWAY, "No answer".to_string());
-    let mut found = None;
-    for (at, place) in places.iter().enumerate() {
-        let cover = fetch_cover(&state.addon_state, owner.as_ref(), place);
-        let answer = if at + 1 < places.len() {
-            tokio::time::timeout(_COVER_PATIENCE, cover).await.unwrap_or_else(|_| Err(last.clone()))
-        } else {
-            cover.await
-        };
-        match answer {
-            Ok(cover) => {
-                found = Some(cover);
-                break;
-            }
-            Err(e) => last = e,
-        }
-    }
-    let Some((ct, body)) = found else {
-        return detail(last.0, last.1);
+    let (ct, body) = match fetch_cover(&state.addon_state, owner.as_ref(), &params.url).await {
+        Ok(cover) => cover,
+        Err((status, message)) => return detail(status, message),
     };
     let mut out = Response::new(Body::from(body));
     let h = out.headers_mut();
