@@ -40,7 +40,6 @@ interface PlaylistState {
   /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
   updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
-  clearActivePlaylist: () => void
 }
 
 /** The songs `ids` of a playlist back into it: at their places of `was`, with their trim. */
@@ -48,8 +47,8 @@ async function putSongsBack(playlistId: number, was: Line[], ids: number[]): Pro
   const songs = `/playlists/${playlistId}/songs`
   let untrimmed: unknown
   try {
+    await api.post(`${songs}/batch`, { song_ids: ids })
     for (const id of ids) {
-      await api.post(songs, { song_id: id })
       const { start_time_ms = 0, end_time_ms = 0 } = was.find((s) => !isWaiting(s) && s.id === id) as Partial<PlaylistDetail["songs"][number]> ?? {}
       if (!start_time_ms && !end_time_ms) continue
       // the song comes back all the same, and those after it too
@@ -223,25 +222,20 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   removeSongsFromPlaylist: async (playlistId, songIds) => {
     const shown = () => (get().activePlaylist?.id === playlistId ? linesOf(get().activePlaylist!) : [])
     const was = shown()
-    const gone: number[] = []
+    let gone: number[]
     try {
-      for (const songId of songIds) {
-        await api.delete(`/playlists/${playlistId}/songs/${songId}`)
-        gone.push(songId)
-      }
+      const body = { song_ids: songIds }
+      gone = (await api.post<ApiResponse<{ removed: number[] }>>(`/playlists/${playlistId}/songs/remove`, body)).data.removed
     } catch (e: unknown) {
       set({ error: errorMessage(e) })
       toast.error(errorMessage(e) ?? "Failed to remove song from playlist")
       throw e
-    } finally {
-      // what did go is shown, and can be brought back
-      if (gone.length) {
-        await get().fetchPlaylists()
-        if (stillOpen(playlistId)) await get().fetchPlaylistDetail(playlistId)
-        const said = gone.length === 1 ? "Song removed from playlist" : `${gone.length} songs removed from playlist`
-        toast.undo(said, () => putSongsBack(playlistId, was, gone))
-      }
     }
+    await get().fetchPlaylists()
+    if (stillOpen(playlistId)) await get().fetchPlaylistDetail(playlistId)
+    if (!gone.length) return
+    const said = gone.length === 1 ? "Song removed from playlist" : `${gone.length} songs removed from playlist`
+    toast.undo(said, () => putSongsBack(playlistId, was, gone))
   },
 
   answerWaiting: async (playlistId, row, songId, same) => {
@@ -281,6 +275,4 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
       },
     })
   },
-
-  clearActivePlaylist: () => set({ activePlaylist: null }),
 }))

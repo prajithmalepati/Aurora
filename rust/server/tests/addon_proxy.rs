@@ -1,4 +1,5 @@
 //! What add-ons answer and how it is taken. Only stand-ins on this machine are contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-pub type Fault = Box<dyn Error>;
-pub type Done = Result<(), Fault>;
+pub(crate) type Fault = Box<dyn Error>;
+pub(crate) type Done = Result<(), Fault>;
 
 /// A song as the page tells it (`NowPlaying` in `frontend/src/lib/shellMedia.ts`).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub struct NowPlaying {
+pub(crate) struct NowPlaying {
     pub id: u64,
     pub title: String,
     pub artist: String,
@@ -25,23 +25,23 @@ pub struct NowPlaying {
 }
 
 #[derive(Clone, Debug)]
-pub struct Shown {
+pub(crate) struct Shown {
     pub song: NowPlaying,
     since: Instant,
 }
 
 impl Shown {
-    pub fn new(song: NowPlaying) -> Self {
+    pub(crate) fn new(song: NowPlaying) -> Self {
         Self { song, since: Instant::now() }
     }
 
     /// Zero when it is not known.
-    pub fn length(&self) -> Duration {
+    pub(crate) fn length(&self) -> Duration {
         seconds(self.song.duration)
     }
 
     /// Where the song is by now.
-    pub fn place(&self) -> Duration {
+    pub(crate) fn place(&self) -> Duration {
         self.place_at(Instant::now())
     }
 
@@ -58,10 +58,10 @@ fn seconds(s: f64) -> Duration {
     Duration::try_from_secs_f64(s).unwrap_or_default()
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux has them all"))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
-pub enum Button {
+pub(crate) enum Button {
     Play,
     Pause,
     Toggle,
@@ -72,10 +72,10 @@ pub enum Button {
     Raise,
 }
 
-pub type Press = Arc<dyn Fn(Button) + Send + Sync>;
+pub(crate) type Press = Arc<dyn Fn(Button) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Picture<'a> {
+pub(crate) enum Picture<'a> {
     /// The one that is there, or none if none is.
     Same,
     None,
@@ -83,7 +83,7 @@ pub enum Picture<'a> {
 }
 
 /// The system's side: it shows a song until it is told otherwise.
-pub trait System {
+pub(crate) trait System {
     fn show(&mut self, shown: &Shown, picture: Picture) -> Done;
     /// Every few seconds while a song plays, for a system that does not count along.
     fn place(&mut self, _shown: &Shown) -> Done {
@@ -100,7 +100,7 @@ fn note(done: Done) {
 
 /// Tells the system what the page tells, until the page's end of `told` is gone. A system without such a service is
 /// asked once and then left alone.
-pub fn run(
+pub(crate) fn run(
     told: &Receiver<Option<Shown>>,
     every: Duration,
     start: impl FnOnce() -> Result<Box<dyn System>, Fault>,
@@ -195,8 +195,7 @@ mod tests {
         tell(&|now| page.send(now.map(Shown::new)).unwrap(), &log);
         drop(page);
         runner.join().unwrap();
-        let log = log.lock().unwrap().clone();
-        log
+        log.lock().unwrap().clone()
     }
 
     /// Waits until `count` things were told.
@@ -280,7 +279,7 @@ mod tests {
         assert_eq!(endless.place_at(later(500)), Duration::from_secs(510));
         let paused = Shown { song: NowPlaying { playing: false, ..shown.song.clone() }, ..shown.clone() };
         assert_eq!(paused.place_at(later(500)), Duration::from_secs(10));
-        let odd = Shown { song: NowPlaying { position: -1.0, ..paused.song.clone() }, ..paused.clone() };
+        let odd = Shown { song: NowPlaying { position: -1.0, ..paused.song.clone() }, ..paused };
         assert_eq!(odd.place_at(later(0)), Duration::ZERO);
     }
 

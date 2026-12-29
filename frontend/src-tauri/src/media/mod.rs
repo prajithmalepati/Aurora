@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{SidecarState, lock};
+use crate::{SidecarState, lock, own_server};
 use playing::{Button, Fault, NowPlaying, Press, Shown, System};
 
 const EVENT_NAME: &str = "aurora-media";
@@ -21,16 +21,16 @@ const EVENT_NAME: &str = "aurora-media";
 /// How often the place of a playing song is told again, for a system that does not count along.
 const EVERY: Duration = Duration::from_secs(5);
 
-pub struct MediaState(mpsc::Sender<Option<Shown>>);
+pub(crate) struct MediaState(mpsc::Sender<Option<Shown>>);
 
 /// What plays now; none when nothing does, or the page shows it itself.
 #[tauri::command]
-pub fn media_show(media: State<'_, MediaState>, now: Option<NowPlaying>) {
+pub(crate) fn media_show(media: State<'_, MediaState>, now: Option<NowPlaying>) {
     let _ = media.0.send(now.map(Shown::new));
 }
 
 /// To be called before there is a window. The system is not asked for anything until a song plays.
-pub fn start(app: &AppHandle) {
+pub(crate) fn start(app: &AppHandle) {
     #[cfg(windows)]
     smtc::name_program(&app.config().identifier);
     let (tell, told) = mpsc::channel();
@@ -83,7 +83,7 @@ fn cover(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
     }
     let sidecar = app.state::<SidecarState>();
     let (port, token) = (*lock(&sidecar.port), lock(&sidecar.token).clone());
-    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(5)).no_proxy().build().ok()?;
+    let client = own_server().timeout(Duration::from_secs(5)).build().ok()?;
     let answer = client
         .get(format!("http://127.0.0.1:{port}{path}"))
         .header("X-Aurora-Token", token)

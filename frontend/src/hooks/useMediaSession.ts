@@ -49,6 +49,7 @@ export function useMediaSession(): void {
     let objectUrl: string | null = null
     let cancelled = false
     const token = getAuroraToken()
+    // eslint-disable-next-line aurora/one-door -- a cover may lie on another site
     fetch(artUrl, {
       headers: token ? { "X-Aurora-Token": token } : {},
     })

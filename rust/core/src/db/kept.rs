@@ -390,7 +390,7 @@ mod tests {
         let song = served(&conn, &[1]).unwrap().remove(0);
         let made = Copy { song_id: 1, name: "n".into(), stamp: song.stamp, size: 10 };
         set_copy(&conn, &made).unwrap();
-        assert_eq!(copy(&conn, 1).unwrap(), Some((made.clone(), true)));
+        assert_eq!(copy(&conn, 1).unwrap(), Some((made, true)));
         conn.execute("UPDATE songs SET title = 'typed', genre = 'x' WHERE id = 1", []).unwrap();
         assert!(copy(&conn, 1).unwrap().unwrap().1, "words are not the file");
         conn.execute("UPDATE songs SET file_size = 11 WHERE id = 1", []).unwrap();

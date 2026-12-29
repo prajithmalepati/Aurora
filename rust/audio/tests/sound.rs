@@ -1,4 +1,5 @@
 //! What comes out of the engine, measured sample by sample.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use aurora_audio::{AudioError, BANDS, Engine, ErrorSink, Event, Gains, OpenOutput, Output};
 use crossbeam_channel::Receiver;

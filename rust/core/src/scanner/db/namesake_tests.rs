@@ -64,7 +64,6 @@ impl Library {
             replaygain_album_gain: None,
             replaygain_album_peak: None,
             album_art_bytes: None,
-            waveform_peaks: None,
             dominant_color: None,
             dominant_color_2: None,
             bleed_thumb: None,
@@ -531,7 +530,7 @@ fn a_cover_is_on_disk_and_out_of_memory_before_its_song_is_written() {
     let path = dir.path().join("s.flac");
     let png = with_cover(&path, [200, 30, 30]);
 
-    let read = read_file(&mut ReadGuard::begin(scanning_dir()), &path);
+    let read = read_file(&mut ReadGuard::begin(scanning_dir()), &Covers::default(), &path);
 
     let Read::Song(metadata, cover) = read else { panic!("not read") };
     assert!(metadata.album_art_bytes.is_none());

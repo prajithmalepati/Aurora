@@ -125,7 +125,7 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
   const [fade, setFade] = useState(was.fade)
   const [saving, setSaving] = useState(false)
 
-  const save = async (e: React.FormEvent) => {
+  const save = async (e: React.SubmitEvent) => {
     e.preventDefault()
     if (!name.trim()) return void toast.error("Name is required")
     setSaving(true)

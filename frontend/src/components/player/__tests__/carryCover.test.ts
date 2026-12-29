@@ -124,7 +124,7 @@ describe("Alt and an arrow on a cover", () => {
 
   it("keeps the browser from going back, also at the end, and leaves other keys alone", () => {
     const end = key("ArrowLeft")
-    moveCover(end.press, 1, -2)
+    moveCover(end.press, 0, -4)
     expect(end.event.preventDefault).toHaveBeenCalled()
     const plain = key("ArrowLeft", false)
     moveCover(plain.press, 4, 1)

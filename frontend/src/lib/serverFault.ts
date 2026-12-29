@@ -7,6 +7,7 @@ const WAIT_MS = 5000
 export async function serverFault(url: string, name: string, waitMs = WAIT_MS): Promise<string | null> {
   const unreachable = `Cannot reach "${name}"`
   const signal = AbortSignal.timeout(waitMs)
+  // eslint-disable-next-line aurora/one-door -- asks for the very address the player could not play
   const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal }).catch(() => null)
   if (!res) return signal.aborted ? unreachable : null
   if (res.ok) {

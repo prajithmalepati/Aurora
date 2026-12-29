@@ -6,7 +6,7 @@ use std::process::{Child, Command};
 
 /// Linux: ask the kernel to SIGTERM the child when the spawning thread's
 /// process dies. No-op elsewhere.
-pub fn configure_parent_death(cmd: &mut Command) {
+pub(crate) fn configure_parent_death(cmd: &mut Command) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -26,7 +26,7 @@ pub fn configure_parent_death(cmd: &mut Command) {
 
 /// Windows: put the child in a job object that kills it when the shell's last
 /// handle to the job closes (i.e. when the shell dies). No-op elsewhere.
-pub fn adopt_child(child: &Child) {
+pub(crate) fn adopt_child(child: &Child) {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
@@ -39,6 +39,7 @@ pub fn adopt_child(child: &Child) {
         };
 
         static JOB: OnceLock<isize> = OnceLock::new();
+        // SAFETY: the structure is plain numbers, for which zero is valid, and outlives the call that reads it.
         let job = *JOB.get_or_init(|| unsafe {
             let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if h.is_null() {

@@ -212,7 +212,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <div className="px-3 pb-1">
             {playlistsLoading ? (
               <div className="space-y-1 px-1 py-1">
-                {[...Array(4)].map((_, i) => (
+                {Array.from({ length: 4 }, (_, i) => (
                   <Skeleton key={i} className="h-8 w-full rounded-md" />
                 ))}
               </div>
@@ -271,7 +271,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
           <div className="px-3 pb-2">
             {tagsLoading ? (
               <div className="space-y-1 px-1 py-1">
-                {[...Array(3)].map((_, i) => (
+                {Array.from({ length: 3 }, (_, i) => (
                   <Skeleton key={i} className="h-7 w-full rounded-md" />
                 ))}
               </div>

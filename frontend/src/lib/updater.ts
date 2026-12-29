@@ -146,6 +146,6 @@ export function scheduleStartupUpdateCheck(): void {
   if (startupCheckDone) return
   startupCheckDone = true
   setTimeout(() => {
-    checkForUpdates(false)
+    void checkForUpdates(false)
   }, 4_000)
 }

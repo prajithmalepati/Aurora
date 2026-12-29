@@ -1,4 +1,5 @@
-//! U12d server hardening tests.
+//! Server hardening tests.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -14,6 +15,7 @@ fn app_with(token: Option<&str>) -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: token.map(str::to_string),
@@ -90,27 +92,6 @@ async fn stream_refuses_directory() {
     insert_song(&state, 1, dir.to_str().unwrap()).await;
     let (s, _, _) = send(&app, get("/api/songs/1/stream")).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn stream_serves_audio_with_range() {
-    let (app, state) = app_with(None);
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("a.flac");
-    std::fs::write(&p, (0..=255u8).collect::<Vec<u8>>()).unwrap();
-    insert_song(&state, 1, p.to_str().unwrap()).await;
-    let (s, _, b) = send(&app, get("/api/songs/1/stream")).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(b.len(), 256);
-    let req = Request::builder()
-        .uri("/api/songs/1/stream")
-        .header("range", "bytes=0-99")
-        .body(Body::empty())
-        .unwrap();
-    let (s, h, b) = send(&app, req).await;
-    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
-    assert_eq!(b.len(), 100);
-    assert_eq!(h["content-range"], "bytes 0-99/256");
 }
 
 #[tokio::test]

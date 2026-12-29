@@ -57,7 +57,7 @@ async fn get_history(
 }
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/history", axum::routing::get(get_history))
         .route(

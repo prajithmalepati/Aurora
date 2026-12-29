@@ -1,7 +1,7 @@
 /* What a song is doing over time: bass, middle and treble, precomputed by the server (GET /songs/{id}/levels).
  * No live analyser: createMediaElementSource takes the sound away from the <audio> element for good, and cost
  * silence on first play and skip. */
-import { BASE_URL, getAuroraToken } from "@/lib/api"
+import { askServer } from "@/lib/api"
 import { clamp, lerp } from "./math"
 
 export interface Levels {
@@ -24,10 +24,7 @@ const CACHE_CAP = 12
 const cache = new Map<number, Promise<Levels | null>>()
 
 async function fetchLevels(songId: number): Promise<Levels | null> {
-  const token = getAuroraToken()
-  const res = await fetch(`${BASE_URL()}/songs/${songId}/levels`, {
-    headers: token ? { "X-Aurora-Token": token } : {},
-  })
+  const res = await askServer(`/songs/${songId}/levels`)
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`levels: ${res.status}`)
   const { data } = (await res.json()) as { data: { hz: number; frames: number; levels: string } }

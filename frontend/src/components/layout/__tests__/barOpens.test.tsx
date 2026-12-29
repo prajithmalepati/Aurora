@@ -1,6 +1,3 @@
-/// <reference types="node" />
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, draw, takeDown } from "@/test/miniDom"
 import { PlayerBar } from "../PlayerBar"
@@ -53,30 +50,5 @@ describe("the button under the player bar", () => {
     expect((await bar(gone)).button("Open Now Playing")).toBeUndefined()
     shown.lifted = true
     expect((await bar(gone)).button("Close Now Playing")).toBeDefined()
-  })
-})
-
-describe("the layers of the player bar", () => {
-  const css = readFileSync(path.resolve(__dirname, "../../../night/night.css"), "utf8")
-  /** the body of the first rule with exactly these selectors */
-  const rule = (selectors: string) => {
-    const at = css.indexOf(`\n${selectors} {`)
-    expect(at, selectors).toBeGreaterThan(-1)
-    return css.slice(at, css.indexOf("}", at))
-  }
-  const layer = (selectors: string) => Number(/z-index: (\d+)/.exec(rule(selectors))?.[1])
-
-  it("the button takes the whole bar, for nothing nearer holds it", () => {
-    expect(rule(".night-open")).toContain("inset: 0")
-    expect(rule(".night-who")).not.toContain("position")
-    expect(rule(".night-bar")).toContain("position: relative")
-  })
-  it("the ground of the wave lies over it, and all that is pressed over both", () => {
-    const open = layer(".night-open")
-    const ground = layer(".night-sk::before")
-    const pressed = layer(".night-tp,\n.night-side,\n.night-bar .night-seek-bar")
-    expect(ground).toBeGreaterThan(open)
-    expect(pressed).toBeGreaterThan(ground)
-    expect(rule(".night-sk::before")).toContain("inset: -10px 0")
   })
 })

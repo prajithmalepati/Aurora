@@ -195,7 +195,7 @@ pub fn run_pass(conn: &Connection, rt: &Runtime, now: i64, st: &mut PassState) -
                         Reply::Whole(Outcome::RateLimited(s)) => (*s as i64).max(HOLD_S),
                         _ => HOLD_S,
                     };
-                    st.hold_until.insert(queue.clone(), now + wait);
+                    st.hold_until.insert(queue, now + wait);
                     break;
                 }
             }

@@ -21,12 +21,7 @@ struct Envelope {
 /// GET /api/library/index
 /// Every song that is not missing, as columns, plus tag and playlist names.
 async fn index(State(state): State<Arc<AppState>>) -> Response {
-    // The lock covers the reads only: the JSON is written after it is released.
-    let read = {
-        let conn = state.conn.lock().await;
-        library_index(&conn)
-    };
-    match read {
+    state.read(|conn| match library_index(conn) {
         Ok(data) => Json(Envelope {
             data,
             message: "ok",
@@ -40,10 +35,11 @@ async fn index(State(state): State<Arc<AppState>>) -> Response {
             )
                 .into_response()
         }
-    }
+    })
+    .await
 }
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new().route("/api/library/index", get(index))
 }

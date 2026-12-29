@@ -20,7 +20,7 @@ use crate::AppState;
 const IMPORT_BODY_LIMIT: usize = 20 * 1024 * 1024;
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/tags/export", get(export_tags))
         .route(

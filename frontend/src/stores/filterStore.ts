@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { FilterResult, ApiResponse, Song } from "@/types"
+import type { ApiResponse, Song } from "@/types"
 import { isPlayable } from "@/stores/playerStore"
 import { newLoad } from "@/mix/play"
 import { shuffled } from "@/lib/shuffled"
@@ -16,7 +16,7 @@ import {
 
 interface FilterState {
   query: string
-  results: FilterResult[]
+  results: Song[]
   resultsVersion: number
   loading: boolean
   error: string | null
@@ -31,27 +31,18 @@ interface FilterState {
   setTyping: (v: boolean) => void
   setQuery: (query: string) => void
   appendToQuery: (text: string) => void
-  appendTerm: (term: string) => void
   toggleAtom: (name: string, shiftHeld?: boolean) => void
   /** Field chips: add a built term, cycle include -> exclude -> remove, or remove outright. */
   addFieldTerm: (term: string) => void
   cycleFieldTerm: (term: string) => void
   removeFieldTerm: (term: string) => void
   executeFilter: () => Promise<void>
-  shuffleFilter: () => Promise<void>
   /** `sort` puts the songs in the order the page shows them in. */
-  jamFilter: (sort?: (songs: FilterResult[]) => FilterResult[]) => Promise<void>
+  jamFilter: (sort?: (songs: Song[]) => Song[]) => Promise<void>
   shuffleAndJamFilter: () => Promise<void>
   clearResults: () => void
   setIsQuickTagView: (v: boolean) => void
   setQuickTagEditorOpen: (v: boolean) => void
-}
-
-function filterResultToSong(r: FilterResult): Song {
-  return {
-    ...r,
-    playlists: r.playlists,
-  }
 }
 
 function friendlyFilterError(query: string, raw: string): string {
@@ -84,17 +75,17 @@ function getKnownAtoms(): string[] {
 /** raised by every question and by clearing: only the answer to the newest is shown */
 let question = 0
 
-type Order = (rows: FilterResult[]) => FilterResult[]
+type Order = (rows: Song[]) => Song[]
 
 /** The songs of `query`, in `order`; shown unless something newer was asked for. Nothing when they cannot be read. */
-async function ask(query: string, order: Order = (rows) => rows): Promise<FilterResult[] | undefined> {
+async function ask(query: string, order: Order = (rows) => rows): Promise<Song[] | undefined> {
   const mine = ++question
   useFilterStore.setState({ loading: true, error: null })
   const show = (now: Partial<FilterState>) => {
     if (mine === question) useFilterStore.setState((s) => ({ ...now, loading: false, resultsVersion: s.resultsVersion + 1 }))
   }
   try {
-    const results = order((await api.post<ApiResponse<FilterResult[]>>("/filter", { query })).data)
+    const results = order((await api.post<ApiResponse<Song[]>>("/filter", { query })).data)
     show({ results })
     return results
   } catch (e: unknown) {
@@ -108,7 +99,7 @@ async function jam(query: string, said: string, order: Order, sort: Order = (row
   const load = newLoad()
   const results = await ask(query, order)
   if (!results || load.stale()) return
-  const queue = sort(results).filter(isPlayable).map(filterResultToSong)
+  const queue = sort(results).filter(isPlayable)
   if (!queue.length) {
     toast.error("No playable songs in this mix")
     return
@@ -138,21 +129,6 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     set({ query: current + separator + text })
   },
 
-  appendTerm: (term) => {
-    const current = get().query.trim()
-    if (!current) {
-      set({ query: term })
-      return
-    }
-    const lastToken = current.split(/\s+/).pop()?.toUpperCase() ?? ""
-    const isLastOperatorOrOpen = ["AND", "OR", "NOT", "("].includes(lastToken)
-    if (isLastOperatorOrOpen) {
-      set({ query: current + " " + term })
-    } else {
-      set({ query: current + " AND " + term })
-    }
-  },
-
   toggleAtom: (name, shiftHeld) => {
     const knownAtoms = getKnownAtoms()
     const newQuery = _toggleAtom(get().query, name, knownAtoms, shiftHeld)
@@ -175,11 +151,6 @@ export const useFilterStore = create<FilterState>((set, get) => ({
   executeFilter: async () => {
     const query = get().query.trim()
     if (query) await ask(query)
-  },
-
-  shuffleFilter: async () => {
-    const query = get().query.trim()
-    if (query) await ask(query, shuffled)
   },
 
   jamFilter: async (sort = (songs) => songs) => {

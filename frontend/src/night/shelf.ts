@@ -12,8 +12,8 @@ export interface ShelfSongs {
 }
 
 /** places to each side of the middle that can be seen */
-export const BEHIND = 4
-export const AHEAD = 5
+const BEHIND = 5
+const AHEAD = 5
 const FURTHEST = 3
 /** how large the front cover is, in heights of the room above the list */
 export const STANDS = 0.58
@@ -177,12 +177,6 @@ export class Shelf {
     this.slide.t += clamp(index - this.middle, -FURTHEST, FURTHEST)
     this.middle = index
     this.deal()
-  }
-
-  /** Stand exactly as another carousel does whose middle is `off` places from its target. */
-  match(off: number, speed: number): void {
-    this.slide.v = this.slide.t + off
-    this.slide.s = speed
   }
 
   /** Returns whether anything still moves. `ready` says whether a cover's picture can be drawn. */

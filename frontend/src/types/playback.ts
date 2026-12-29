@@ -1,5 +1,5 @@
 /**
- * playback.ts — the PlaybackEngine contract (Phase 0, task 0.8).
+ * playback.ts — the PlaybackEngine contract.
  *
  * This is the boundary between Aurora's playback orchestration
  * (useAudioPlayer: queue, crossfade curves, gapless preload, trim
@@ -10,10 +10,7 @@
  * multiple instances and mixes by driving their volumes. Engines never
  * construct API paths; they receive fully resolved URLs.
  *
- * Implementations:
- *   - HowlerEngine (`@/lib/engines/howlerEngine`) — web/desktop today
- *   - NativeAudioEngine — Phase 3, tauri-plugin-native-audio
- *   - Rust engine (symphonia + cpal) — Phase 4
+ * The engines are in `@/lib/engines`.
  */
 
 export interface PlaybackSource {
@@ -68,8 +65,7 @@ export interface PlaybackEventPayloads {
   /**
    * Buffering state changed. `true` when the engine starts fetching/decoding
    * and playback cannot proceed; `false` once playback starts or fails
-   * terminally. Addon streaming (Phase 2) relies on engines emitting
-   * mid-track `true` on network stalls; local-file engines may never stall.
+   * terminally.
    */
   buffering: boolean
 }

@@ -21,7 +21,7 @@ const { usePlayerStore } = await import("@/stores/playerStore")
 const { useSongStore } = await import("@/stores/songStore")
 const { Sidebar } = await import("@/components/layout/Sidebar")
 const { Nothing } = await import("@/components/ui/Nothing")
-const { useMenu } = await import("@/components/menu/store")
+const { useMenu } = await import("@/stores/menuStore")
 const { libraryChanged } = await import("@/mix/stale")
 
 const audius: Addon = {

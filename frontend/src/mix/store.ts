@@ -21,6 +21,12 @@ interface MixStore {
   change(next: (state: MixState) => MixState): void
 }
 
+/** While changes keep coming, as during an import, the index is read again only after a rest of so many times what the
+ *  last reading took. The first change after a while is shown at once. */
+const REST = 8
+let rested = 0
+let waiting = 0
+
 export const useMix = create<MixStore>()((set, get) => ({
   index: null,
   version: -1,
@@ -33,6 +39,14 @@ export const useMix = create<MixStore>()((set, get) => ({
   load: async () => {
     const version = libraryVersion()
     if (get().loading || get().version === version) return
+    const began = performance.now()
+    if (get().index && began < rested) {
+      waiting ||= window.setTimeout(() => {
+        waiting = 0
+        void get().load()
+      }, rested - began)
+      return
+    }
     set({ loading: true, failed: false })
     try {
       const index = await loadIndex()
@@ -42,6 +56,8 @@ export const useMix = create<MixStore>()((set, get) => ({
       })
       set({ index, version, loading: false, state: prune(get().state, index) })
       stage.renamed()
+      const now = performance.now()
+      rested = now + (now - began) * REST
       // something changed while it was on its way
       if (libraryVersion() !== version) void get().load()
     } catch (error) {

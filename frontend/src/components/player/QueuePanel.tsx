@@ -1,5 +1,5 @@
 import { Nothing } from "@/components/ui/Nothing"
-import { SidePanel } from "@/components/ui/SidePanel"
+import { SidePanel } from "@/components/layout/SidePanel"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
@@ -15,7 +15,7 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import {
   DndContext,
   closestCenter,
@@ -117,7 +117,7 @@ function SortableQueueItem({
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
         {formatDuration(song.duration)}
       </span>
 
@@ -334,7 +334,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                           {formatDuration(currentSong.duration)}
                         </span>
                         <MoreButton
@@ -441,7 +441,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   </p>
                                 </div>
 
-                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton

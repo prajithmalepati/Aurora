@@ -8,7 +8,7 @@ export interface Named {
 }
 
 /** `GET /api/library/index`: one entry per song in every column, ordered by id, null where unknown. */
-export interface SongColumns {
+interface SongColumns {
   id: number[]
   title: (string | null)[]
   artist: (string | null)[]
@@ -48,7 +48,7 @@ export interface FacetValue {
   total: number
 }
 
-export interface Facet {
+interface Facet {
   /** in the order a menu lists them */
   values: FacetValue[]
   /** song i has the values `codes[offsets[i]..offsets[i + 1]]` */
@@ -167,7 +167,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
-  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i] as string] : []), asIs, byCount, lower)
+  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i]] : []), asIs, byCount, lower)
   yield
   const playlist = linked("playlist", songs.playlists, data.playlists)
   yield
@@ -176,7 +176,7 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   const length = facet(
     "length",
     size,
-    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i] as number)]),
+    (i) => (songs.duration[i] === null ? [] : [lengthOf(songs.duration[i])]),
     (v) => LENGTHS[v],
     byLength,
   )

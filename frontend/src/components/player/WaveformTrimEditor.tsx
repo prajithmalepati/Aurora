@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react"
-import type { ApiResponse, PlaylistSong, Song } from "@/types"
+import type { ApiResponse, PlaylistSong } from "@/types"
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
 import { displayArtist } from "@/lib/displayArtist"
@@ -105,7 +105,7 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     const give = (peaks: number[]) => {
       if (!gone) setFound({ id: song.id, peaks })
     }
-    api.get<ApiResponse<Song>>(`/songs/${song.id}`).then((r) => give(r.data.waveform_peaks ?? []), () => give([]))
+    api.get<ApiResponse<number[]>>(`/songs/${song.id}/waveform`).then((r) => give(r.data), () => give([]))
     return () => {
       gone = true
     }

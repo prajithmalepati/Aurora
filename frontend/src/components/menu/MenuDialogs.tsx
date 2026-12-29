@@ -16,8 +16,8 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
-import { refresh } from "./actions"
-import { useMenu } from "./store"
+import { refresh } from "@/stores/refresh"
+import { useMenu } from "@/stores/menuStore"
 import { wording, type Question } from "./wording"
 
 const close = () => useMenu.setState({ dialog: null })

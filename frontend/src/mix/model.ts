@@ -127,7 +127,7 @@ export interface Evaluation {
   counts: Record<GroupId, Int32Array>
 }
 
-export function evaluate(index: LibraryIndex, state: MixState): Evaluation {
+function evaluate(index: LibraryIndex, state: MixState): Evaluation {
   const words = fold(state.q).split(/\s+/).filter(Boolean)
   const tests = GROUPS.map((g) => prepare(index, state, g.id))
   const matched = new Uint8Array(index.size)

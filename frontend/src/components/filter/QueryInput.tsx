@@ -216,7 +216,7 @@ export function QueryInput({ onDropdownChange }: QueryInputProps) {
         return
       }
     }
-    if (e.key === "Enter") executeFilter()
+    if (e.key === "Enter") void executeFilter()
   }
 
   function handleBlur() {

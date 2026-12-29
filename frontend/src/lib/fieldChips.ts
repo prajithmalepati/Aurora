@@ -7,7 +7,7 @@
  * emitted here is verified against it in chipStateRoundTrip.test.ts.
  */
 
-export type FieldKind = "number" | "date" | "string"
+type FieldKind = "number" | "date" | "string"
 
 export type FieldId =
   | "played" | "last_played" | "added" | "duration" | "bitrate" | "samplerate" | "bitdepth"
@@ -50,9 +50,9 @@ export function fieldMeta(id: FieldId): FieldMeta {
   return FIELD_BY_ID.get(id) as FieldMeta
 }
 
-export type NumOp = "gt" | "gte" | "lt" | "lte" | "eq" | "between"
-export type DateOp = "within" | "older" | "never"
-export type StringOp = "contains"
+type NumOp = "gt" | "gte" | "lt" | "lte" | "eq" | "between"
+type DateOp = "within" | "older" | "never"
+type StringOp = "contains"
 export type FieldOp = NumOp | DateOp | StringOp
 export type AgoUnit = "d" | "w" | "m" | "y"
 
@@ -207,7 +207,7 @@ const UNIT_WORDS: Record<AgoUnit, [string, string]> = {
 }
 
 /** 360 -> "6:00", 95 -> "1:35". */
-export function formatSeconds(total: number): string {
+function formatSeconds(total: number): string {
   const m = Math.floor(total / 60)
   const s = total % 60
   return `${m}:${String(s).padStart(2, "0")}`

@@ -36,6 +36,8 @@ pub trait Source: Send + Sync {
     fn manifest(&self) -> Value;
     /// The genres `Call::Popular` knows.
     fn genres(&self) -> &'static [&'static str];
+    /// What the service wants its listeners to be shown: a name and an address each.
+    fn links(&self) -> &'static [(&'static str, &'static str)];
     /// The address all requests of this source begin with.
     fn base(&self) -> &str;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;

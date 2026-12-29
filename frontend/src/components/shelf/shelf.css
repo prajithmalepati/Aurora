@@ -6,7 +6,6 @@
   --head: 68px;
   /* what the page keeps free above its content */
   --stage-pad: 0px;
-  --stage-left: 252px;
 }
 .shelf-room {
   position: sticky;

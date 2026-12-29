@@ -64,7 +64,7 @@ export interface Playlist {
   updated_at: string
 }
 
-export interface PlaylistRef {
+interface PlaylistRef {
   id: number
   name: string
 }
@@ -138,34 +138,6 @@ export interface Tag {
   created_at: string
 }
 
-export interface FilterResult {
-  id: number
-  title: string
-  artist: string
-  album: string | null
-  duration: number | null
-  file_path: string | null
-  file_format?: string | null
-  album_art_path?: string | null
-  source: string
-  artists?: string[] | null
-  featured_artists?: string[] | null
-  tags: string[]
-  playlists: PlaylistRef[]
-  created_at: string
-  updated_at: string
-  bitrate?: number | null
-  sample_rate?: number | null
-  bit_depth?: number | null
-  file_size?: number | null
-  waveform_peaks?: number[] | null
-  dominant_color?: string | null
-  dominant_color_2?: string | null
-  replaygain_track_gain?: number | null
-  replaygain_track_peak?: number | null
-  replaygain_album_gain?: number | null
-  replaygain_album_peak?: number | null
-}
 export interface ScanResult {
   scanned: number
   /** new, found again and read again */

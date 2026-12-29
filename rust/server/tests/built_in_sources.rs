@@ -1,5 +1,7 @@
 //! The sources Aurora brings along, asked of a small server that answers as Audius does.
 
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
 mod common;
 
 use std::sync::Arc;
@@ -35,6 +37,7 @@ async fn fixture() -> Fixture {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path),
+        readers: Default::default(),
         addon_state: Arc::new(addon_state),
         watcher_handle: None,
         aurora_token: None,
@@ -80,6 +83,8 @@ async fn it_is_listed_can_be_switched_off_and_stays() {
     assert_eq!((&row["id"], &row["name"], &row["built_in"], &row["enabled"]), (&json!(ID), &json!("Audius"), &json!(true), &json!(true)));
     assert!(row["genres"].as_array().unwrap().contains(&json!("Hip-Hop/Rap")));
 
+    assert_eq!(row["links"][0], json!({"name": "Privacy policy", "url": "https://audius.co/legal/privacy-policy"}));
+
     let uri = format!("/api/addons/{ID}");
     assert_eq!(send(&f.app, request("DELETE", &uri, json!({}))).await.status, StatusCode::FORBIDDEN);
     assert_eq!(send(&f.app, request("PATCH", &uri, json!({"enabled": false}))).await.status, StatusCode::OK);
@@ -97,10 +102,12 @@ async fn it_is_listed_can_be_switched_off_and_stays() {
 #[tokio::test]
 async fn search_gives_songs_as_an_add_on_does_without_those_not_everybody_may_hear() {
     let f = fixture().await;
+    let mut reserved = song("aB4", "For another app", true);
+    reserved["allowed_api_keys"] = json!(["its key"]);
     Mock::given(path("/tracks/search"))
         .and(query_param("query", "eleven & more"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
-            song("aB1", " First ", true), song("aB2", "Paid", false), {"id": "aB3", "title": "No maker"},
+            song("aB1", " First ", true), song("aB2", "Paid", false), reserved, {"id": "aB3", "title": "No maker"},
         ]})))
         .mount(&f.audius)
         .await;
@@ -109,7 +116,7 @@ async fn search_gives_songs_as_an_add_on_does_without_those_not_everybody_may_he
     assert_eq!(answer.json()["meta"]["addon_id"], ID);
     assert_eq!(tracks(&answer), [json!({
         "id": "aB1", "title": "First", "artist": "A Maker", "album": "Of Eleven Leaves", "duration": 190,
-        "artworkURL": "https://node.example/content/c1/480x480.jpg", "format": "mp3", "isrc": null,
+        "artworkURL": "https://node.example/content/c1/480x480.jpg#https://other.example", "format": "mp3", "isrc": null,
     })]);
 }
 
@@ -201,4 +208,21 @@ async fn a_saved_song_is_one_like_any_other_and_found_again() {
     assert_eq!(get(&f.app, &format!("/api/songs/{id}/remote-stream")).await.body, b"abcde");
     let popular = tracks(&get(&f.app, &format!("/api/addons/{ID}/popular")).await);
     assert_eq!((&popular[0]["song_id"], popular[1].get("song_id")), (&id, None));
+}
+
+#[tokio::test]
+async fn a_cover_comes_from_the_next_host_that_has_it() {
+    let f = fixture().await;
+    let png = || ResponseTemplate::new(200).set_body_raw(b"picture".to_vec(), "image/png");
+    Mock::given(path("/content/c1.png")).respond_with(ResponseTemplate::new(502)).mount(&f.audius).await;
+    Mock::given(path("/slow/c2.png")).respond_with(png().set_delay(std::time::Duration::from_secs(20))).mount(&f.audius).await;
+    Mock::given(path("/second/content/c1.png")).respond_with(png()).mount(&f.audius).await;
+    Mock::given(path("/second/slow/c2.png")).respond_with(png()).mount(&f.audius).await;
+    let base = f.audius.uri();
+    let ask = |file: &str| format!("/api/addons/artwork?addon={ID}&url={base}/{file}%23{base}/none,{base}/second");
+    for file in ["content/c1.png", "slow/c2.png"] {
+        let answer = get(&f.app, &ask(file)).await;
+        assert_eq!((answer.status, answer.body.as_slice()), (StatusCode::OK, b"picture".as_slice()), "{file}");
+    }
+    assert_eq!(get(&f.app, &format!("/api/addons/artwork?addon={ID}&url={base}/content/c1.png")).await.status, StatusCode::BAD_GATEWAY);
 }

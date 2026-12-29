@@ -58,7 +58,7 @@ pub(super) fn asked_range(range: &str) -> Option<(u64, Option<u64>)> {
 pub(super) struct Heard(Mutex<VecDeque<(i64, SameFile)>>);
 
 impl Heard {
-    pub fn keep(&self, song_id: i64, file: SameFile) {
+    pub(crate) fn keep(&self, song_id: i64, file: SameFile) {
         let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         heard.retain(|(id, _)| *id != song_id);
         heard.push_back((song_id, file));
@@ -67,7 +67,7 @@ impl Heard {
         }
     }
 
-    pub fn of(&self, song_id: i64) -> Option<SameFile> {
+    pub(crate) fn of(&self, song_id: i64) -> Option<SameFile> {
         let heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         heard.iter().find(|(id, _)| *id == song_id).map(|(_, file)| file.clone())
     }
@@ -84,7 +84,7 @@ pub(super) struct Renewal {
 
 impl Renewal {
     /// The bytes `from..end` of `file` under a new link; `None` when it is not surely the same file.
-    pub async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
+    pub(crate) async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
         let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id).await.ok()?;
         let owner = enabled_owner(&self.state, &*self.state.conn.lock().await, &self.addon_id);
         let addons: &AddonState = &self.state.addon_state;

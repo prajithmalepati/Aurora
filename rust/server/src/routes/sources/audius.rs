@@ -11,13 +11,20 @@ const GENRES: &[&str] = &[
     "Lo-Fi", "Jazz", "Classical", "Folk", "Metal", "Latin", "World", "Funk", "Reggae", "Country",
 ];
 
+/// Its terms for apps ask that listeners are given both.
+const LINKS: &[(&str, &str)] = &[
+    ("Privacy policy", "https://audius.co/legal/privacy-policy"),
+    ("Terms", "https://audius.co/legal/api-terms"),
+];
+
 pub struct Audius {
     base: String,
 }
 
 impl Default for Audius {
     fn default() -> Self {
-        Self::at("https://api.audius.co/v1")
+        // another place for tests, which never ask the real one
+        Self::at(&std::env::var("AURORA_AUDIUS_URL").unwrap_or_else(|_| "https://api.audius.co/v1".into()))
     }
 }
 
@@ -58,6 +65,10 @@ impl Source for Audius {
         GENRES
     }
 
+    fn links(&self) -> &'static [(&'static str, &'static str)] {
+        LINKS
+    }
+
     fn base(&self) -> &str {
         &self.base
     }
@@ -83,7 +94,13 @@ impl Source for Audius {
 
 /// A song as an add-on gives it; `None` for one that not everybody may hear.
 fn track(song: &Value) -> Option<Value> {
-    if song["access"]["stream"] == false || song["is_delete"] == true {
+    let kept_for_some = |key: &str| song[key].as_array().is_some_and(|names| !names.is_empty());
+    if song["access"]["stream"] == false
+        || song["is_delete"] == true
+        || song["is_available"] == false
+        || kept_for_some("allowed_api_keys")
+        || kept_for_some("access_authorities")
+    {
         return None;
     }
     let text = |value: &Value| value.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
@@ -93,8 +110,15 @@ fn track(song: &Value) -> Option<Value> {
         "artist": text(&song["user"]["name"])?,
         "album": text(&song["album_backlink"]["playlist_name"]),
         "duration": song["duration"],
-        "artworkURL": text(&song["artwork"]["480x480"]),
+        "artworkURL": cover(&song["artwork"]),
         "format": "mp3",
         "isrc": text(&song["isrc"]),
     }))
+}
+
+/// A cover's address with the other hosts that have it after `#`: one in twenty does not come from the first.
+fn cover(artwork: &Value) -> Option<String> {
+    let first = artwork["480x480"].as_str().filter(|s| !s.is_empty())?;
+    let hosts: Vec<&str> = artwork["mirrors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    Some(if hosts.is_empty() { first.to_string() } else { format!("{first}#{}", hosts.join(",")) })
 }

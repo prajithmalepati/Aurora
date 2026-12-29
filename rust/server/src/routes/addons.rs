@@ -1,9 +1,7 @@
-//! Addons router — ported from the Python backend.
+//! Addons router.
 //!
 //! CRUD + proxy endpoints for music addon protocol.
 //! SSRF two-layer defense, rate limiter, circuit breaker.
-
-#![allow(clippy::collapsible_if)]
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -88,7 +86,7 @@ async fn resolve_and_vet(host: &str) -> Result<Vec<SocketAddr>, String> {
 }
 
 /// reqwest DNS resolver that blocks private/resolved IPs.
-/// Implements the connect-time anti-rebinding defense (F2).
+/// Implements the connect-time anti-rebinding defense.
 struct SsrfResolver {
     /// Only set on the clients used for an addon's own loopback origin.
     allow_localhost: bool,
@@ -167,16 +165,16 @@ type Configure = fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder;
 impl Clients {
     fn new(configure: Configure) -> Self {
         Self {
-            remote: proxy::Client::new(move || configure(Self::builder(false))).expect(NO_CLIENT),
-            loopback: configure(Self::builder(true).no_proxy()).build().expect(NO_CLIENT),
-            home: configure(Self::builder(false).no_proxy()).build().expect(NO_CLIENT),
+            remote: proxy::Client::new(move |b| configure(Self::guarded(b, false))).expect(NO_CLIENT),
+            loopback: configure(Self::guarded(proxy::direct(), true)).build().expect(NO_CLIENT),
+            home: configure(Self::guarded(proxy::direct(), false)).build().expect(NO_CLIENT),
         }
     }
 
-    fn builder(allow_localhost: bool) -> reqwest::ClientBuilder {
-        reqwest::Client::builder()
+    fn guarded(builder: reqwest::ClientBuilder, allow_localhost: bool) -> reqwest::ClientBuilder {
+        builder
             .dns_resolver(Arc::new(SsrfResolver { allow_localhost }))
-            .redirect(reqwest::redirect::Policy::none()) // F1: manual redirect loop
+            .redirect(reqwest::redirect::Policy::none()) // followed by hand, each hop is checked
             .connect_timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(5)
     }
@@ -324,7 +322,6 @@ async fn check_hop(
 // ── Safe Fetch with Redirect + Size Cap ───────────────────────────────
 
 /// Read the response body with a running byte count, aborting past max_bytes.
-/// Mirrors Python's chunked read + abort (addons.py:140-147).
 pub(super) async fn read_body_capped(
     mut resp: reqwest::Response,
     max_bytes: u64,
@@ -397,15 +394,14 @@ async fn safe_get_ranged(
         let status = resp.status();
 
         // Check size via Content-Length header first
-        if let Some(cl) = resp.headers().get("content-length") {
-            if let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>() {
-                if size > max_body_bytes {
-                    return Err((
-                        StatusCode::BAD_GATEWAY,
-                        format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
-                    ));
-                }
-            }
+        if let Some(cl) = resp.headers().get("content-length")
+            && let Ok(size) = cl.to_str().unwrap_or("0").parse::<u64>()
+            && size > max_body_bytes
+        {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Addon response too large ({} bytes, max {})", size, max_body_bytes),
+            ));
         }
 
         if status.is_redirection() {
@@ -687,7 +683,6 @@ pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id)
 
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
 
-#[allow(clippy::result_large_err)]
 fn get_addon_checked(
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
@@ -1008,10 +1003,11 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
             for addon in &mut addons {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
-                let source = state.addon_state.sources.at(base_url).map(|s| s.genres());
+                let source = state.addon_state.sources.at(base_url).map(|s| (s.genres(), s.links()));
                 addon["has_key"] = has_key.into();
-                if let Some(genres) = source {
+                if let Some((genres, links)) = source {
                     addon["built_in"] = true.into();
+                    addon["links"] = links.iter().map(|(name, url)| serde_json::json!({"name": name, "url": url})).collect();
                     addon["genres"] = genres.into();
                 }
             }
@@ -1285,15 +1281,14 @@ pub async fn resolve_stream(
     }
 
     // 2. Fresh stream URL
-    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at) {
-        if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires) {
-            if exp > chrono::Utc::now() {
-                return Json(serde_json::json!({
-                    "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
-                    "message": "ok",
-                })).into_response();
-            }
-        }
+    if let (Some(_), Some(expires)) = (&stream_url, &stream_url_expires_at)
+        && let Ok(exp) = chrono::DateTime::parse_from_rfc3339(expires)
+        && exp > chrono::Utc::now()
+    {
+        return Json(serde_json::json!({
+            "data": {"type": "stream", "url": sidecar_stream_url(&state, &req_headers, song_id), "expires_at": expires},
+            "message": "ok",
+        })).into_response();
     }
 
     // 3. Re-resolve via addon
@@ -1566,6 +1561,31 @@ pub struct ArtworkParams {
     pub addon: Option<String>,
 }
 
+/// How long the first place of a cover may take when there is another one to ask.
+const _COVER_PATIENCE: Duration = Duration::from_secs(4);
+
+/// Where a cover lies: its address, then the same path at each of the hosts a source of ours names after `#`.
+fn cover_places(url: &str) -> Vec<String> {
+    let (first, hosts) = url.split_once('#').unwrap_or((url, ""));
+    let path = url::Url::parse(first).map(|u| u.path().to_string()).unwrap_or_default();
+    let others = hosts.split(',').filter(|h| !h.is_empty()).take(3).map(|h| format!("{}{path}", h.trim_end_matches('/')));
+    std::iter::once(first.to_string()).chain(others).collect()
+}
+
+/// A cover's kind and bytes.
+async fn fetch_cover(addons: &AddonState, owner: Option<&Owner>, url: &str) -> Result<(String, Vec<u8>), (StatusCode, String)> {
+    let resp = safe_get(&addons.http, owner, url, None, _MAX_ARTWORK_BYTES).await?;
+    if !resp.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("Upstream returned {}", resp.status().as_u16())));
+    }
+    let ct = content_type(&resp).split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    // SVG can carry script, so only raster image types are proxied.
+    if !ct.starts_with("image/") || ct.starts_with("image/svg") {
+        return Err((StatusCode::BAD_GATEWAY, "Upstream is not a supported image".to_string()));
+    }
+    Ok((ct, read_body_capped(resp, _MAX_ARTWORK_BYTES).await?))
+}
+
 /// GET /api/addons/artwork?url=<encoded>&addon=<id> — fetch addon artwork (http/https,
 /// SSRF-checked, image/* only, 5 MB cap) so the webview never loads it directly.
 pub async fn addon_artwork(
@@ -1578,30 +1598,26 @@ pub async fn addon_artwork(
         Some(id) => enabled_owner(&state, &*state.conn.lock().await, id),
         None => None,
     };
-    let resp = match safe_get(&state.addon_state.http, owner.as_ref(), &params.url, None, _MAX_ARTWORK_BYTES).await {
-        Ok(r) => r,
-        Err((s, m)) => return detail(s, m),
-    };
-    if !resp.status().is_success() {
-        return detail(StatusCode::BAD_GATEWAY, format!("Upstream returned {}", resp.status().as_u16()));
+    let places = cover_places(&params.url);
+    let mut last = (StatusCode::BAD_GATEWAY, "No answer".to_string());
+    let mut found = None;
+    for (at, place) in places.iter().enumerate() {
+        let cover = fetch_cover(&state.addon_state, owner.as_ref(), place);
+        let answer = if at + 1 < places.len() {
+            tokio::time::timeout(_COVER_PATIENCE, cover).await.unwrap_or_else(|_| Err(last.clone()))
+        } else {
+            cover.await
+        };
+        match answer {
+            Ok(cover) => {
+                found = Some(cover);
+                break;
+            }
+            Err(e) => last = e,
+        }
     }
-    let ct = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    // SVG can carry script, so only raster image types are proxied.
-    if !ct.starts_with("image/") || ct.starts_with("image/svg") {
-        return detail(StatusCode::BAD_GATEWAY, "Upstream is not a supported image");
-    }
-    let body = match read_body_capped(resp, _MAX_ARTWORK_BYTES).await {
-        Ok(b) => b,
-        Err((s, m)) => return detail(s, m),
+    let Some((ct, body)) = found else {
+        return detail(last.0, last.1);
     };
     let mut out = Response::new(Body::from(body));
     let h = out.headers_mut();

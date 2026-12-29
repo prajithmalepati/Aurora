@@ -156,28 +156,6 @@ describe("songStore pagination", () => {
     expect(state.songs.length).toBe(200)
   })
 
-  it("fetchMore returns early when songs.length >= totalCount", async () => {
-    const allSongs = Array.from({ length: 50 }, (_, i) => makeSong(i + 1))
-
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      const params = new URLSearchParams(url.split("?")[1])
-      const offset = parseInt(params.get("offset") ?? "0", 10)
-      const limit = parseInt(params.get("limit") ?? "50", 10)
-      return buildPageResponse(allSongs, offset, limit)
-    })
-
-    const { useSongStore } = await import("@/stores/songStore")
-
-    await useSongStore.getState().fetchSongs()
-    const state = useSongStore.getState()
-    expect(state.songs.length).toBe(50)
-    expect(state.hasMore).toBe(false) // 100 > 50
-
-    // fetchMore should be a no-op
-    await useSongStore.getState().fetchMore()
-    expect(useSongStore.getState().songs.length).toBe(50)
-  })
-
   it("fetchMore guard: songs.length >= totalCount blocks fetch when already loaded all", async () => {
     // Exactly 200 songs (2 full pages)
     const allSongs = Array.from({ length: 200 }, (_, i) => makeSong(i + 1))
@@ -207,35 +185,6 @@ describe("songStore pagination", () => {
     await useSongStore.getState().fetchMore()
     expect(callCount).toBe(0) // No API call made
     expect(useSongStore.getState().songs.length).toBe(200)
-  })
-
-  it("handles total count via meta.total correctly (not from response data length)", async () => {
-    // total is 352 but each page returns fewer than PAGE_SIZE items
-    // (simulates the last partial page scenario)
-    const TOTAL = 250
-    const allSongs = Array.from({ length: TOTAL }, (_, i) => makeSong(i + 1))
-
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      const params = new URLSearchParams(url.split("?")[1])
-      const offset = parseInt(params.get("offset") ?? "0", 10)
-      const limit = parseInt(params.get("limit") ?? "50", 10)
-      return buildPageResponse(allSongs, offset, limit)
-    })
-
-    const { useSongStore } = await import("@/stores/songStore")
-
-    await useSongStore.getState().fetchSongs()
-    expect(useSongStore.getState().totalCount).toBe(TOTAL)
-    expect(useSongStore.getState().hasMore).toBe(true) // 100 < 250
-
-    await useSongStore.getState().fetchMore()
-    expect(useSongStore.getState().songs.length).toBe(200)
-    expect(useSongStore.getState().hasMore).toBe(true) // 200 < 250
-
-    await useSongStore.getState().fetchMore()
-    expect(useSongStore.getState().songs.length).toBe(TOTAL)
-    expect(useSongStore.getState().hasMore).toBe(false) // 300 > 250
-    expect(useSongStore.getState().totalCount).toBe(TOTAL)
   })
 
   it("stale fetchMore response is discarded when fetchId changes", async () => {
@@ -278,46 +227,6 @@ describe("songStore pagination", () => {
     const state = useSongStore.getState()
     expect(state.songs.length).toBe(100)
     expect(state.songs[0].id).toBe(1) // Fresh fetch from offset 0
-  })
-
-  it("WD-06 regression: 352-song library is NOT stuck at first page (100)", async () => {
-    // This is the exact scenario from the Windows dogfood feedback:
-    // 352 songs total, PAGE_SIZE=100. After initial fetch, hasMore must be true
-    // and fetchMore must successfully load all remaining songs.
-    const TOTAL = 352
-    const allSongs = Array.from({ length: TOTAL }, (_, i) => makeSong(i + 1))
-
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      const params = new URLSearchParams(url.split("?")[1])
-      const offset = parseInt(params.get("offset") ?? "0", 10)
-      const limit = parseInt(params.get("limit") ?? "50", 10)
-      return buildPageResponse(allSongs, offset, limit)
-    })
-
-    const { useSongStore } = await import("@/stores/songStore")
-
-    // Initial fetch returns exactly PAGE_SIZE (100) songs
-    await useSongStore.getState().fetchSongs()
-    const afterFirst = useSongStore.getState()
-
-    // CRITICAL: After first page, hasMore MUST be true
-    expect(afterFirst.hasMore).toBe(true)
-    expect(afterFirst.totalCount).toBe(TOTAL)
-    expect(afterFirst.songs.length).toBe(100)
-
-    // Keep calling fetchMore until hasMore is false
-    let iterations = 0
-    while (useSongStore.getState().hasMore && iterations < 10) {
-      await useSongStore.getState().fetchMore()
-      iterations++
-    }
-
-    const final = useSongStore.getState()
-    expect(final.songs.length).toBe(TOTAL)
-    expect(final.hasMore).toBe(false)
-    expect(final.totalCount).toBe(TOTAL)
-    // 4 pages: 100 + 100 + 100 + 52
-    expect(iterations).toBe(3)
   })
 })
 

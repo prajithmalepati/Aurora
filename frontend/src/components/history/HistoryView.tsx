@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
 

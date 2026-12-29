@@ -1,4 +1,5 @@
 //! GET /api/tags/tidy, POST /api/tags/remove and /api/tags/restore; tags on many songs at once.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -35,6 +36,7 @@ async fn tidy_remove_and_undo() {
     let app = aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -76,6 +78,7 @@ async fn many_songs_are_tagged_and_undone_exactly() {
     let app = aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

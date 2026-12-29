@@ -189,17 +189,18 @@ pub(crate) fn unix_now() -> i64 {
 }
 
 pub(crate) fn http_client() -> Result<reqwest::blocking::Client, String> {
-    build_client(reqwest::blocking::Client::builder())
+    client(|b| b)
 }
 
 /// For a token that belongs to one address: a redirect is not followed.
 pub(crate) fn staying_client() -> Result<reqwest::blocking::Client, String> {
-    build_client(reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()))
+    client(|b| b.redirect(reqwest::redirect::Policy::none()))
 }
 
-fn build_client(builder: reqwest::blocking::ClientBuilder) -> Result<reqwest::blocking::Client, String> {
-    crate::proxy::on_blocking(builder.timeout(std::time::Duration::from_secs(15)).user_agent("Aurora"))
-        .build()
+fn client(
+    settings: fn(reqwest::blocking::ClientBuilder) -> reqwest::blocking::ClientBuilder,
+) -> Result<reqwest::blocking::Client, String> {
+    crate::proxy::internet_blocking(|b| settings(b).timeout(std::time::Duration::from_secs(15)).user_agent("Aurora"))
         .map_err(|e| e.to_string())
 }
 

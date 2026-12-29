@@ -23,8 +23,13 @@ beforeEach(async () => {
   undos.length = 0
   songs = [song(1), song(2, 1500), song(3), song(4)]
   vi.mocked(api.get).mockImplementation(async (path) => ({ data: path === "/playlists" ? [] : { id: 5, songs: [...songs] } }))
-  vi.mocked(api.delete).mockImplementation(async (path) => void (songs = songs.filter((s) => s.id !== idOf(path))))
-  vi.mocked(api.post).mockImplementation(async (_, body) => void songs.push(song((body as { song_id: number }).song_id)))
+  vi.mocked(api.post).mockImplementation(async (path, body) => {
+    const { song_ids } = body as { song_ids: number[] }
+    if (path === "/playlists/5/songs/batch") return void songs.push(...song_ids.map((id) => song(id)))
+    expect(path).toBe("/playlists/5/songs/remove")
+    songs = songs.filter((s) => !song_ids.includes(s.id))
+    return { data: { removed: song_ids } }
+  })
   vi.mocked(api.put).mockImplementation(async (_, body) => {
     songs = (body as { song_ids: number[] }).song_ids.map((id) => songs.find((s) => s.id === id)!)
   })

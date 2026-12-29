@@ -24,9 +24,12 @@ jobs:
           TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
 
       - name: Install system dependencies
+        timeout-minutes: 12
+        # It takes half a minute, and once hung for 25: after five it is ended and tried once more
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf libfuse2 xdg-utils
+          packages="libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf libfuse2 xdg-utils"
+          get() { sudo timeout -k 10 5m sh -c "apt-get update && apt-get install -y $packages"; }
+          get || { sudo dpkg --configure -a; get; }
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

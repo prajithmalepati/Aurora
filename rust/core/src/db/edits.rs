@@ -345,7 +345,7 @@ pub fn restore(conn: &Connection, before: &[Before]) -> Result<Vec<i64>, EditErr
 
 /// Read a file's words for [`take_file`]: tags only, no audio decoded.
 pub fn read_file(path: &str) -> Option<ScannedMetadata> {
-    crate::scanner::read_metadata(path, false)
+    crate::scanner::read_metadata(path)
 }
 
 /// Forget what was typed. The words of `file` take the place of the typed ones;

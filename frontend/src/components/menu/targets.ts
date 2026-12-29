@@ -9,7 +9,7 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
-import type { About, Music, Target } from "./types"
+import type { About, Music, Target } from "@/lib/menuTarget"
 
 const BATCH = 5000
 /** For lists that are shown and played whole. */

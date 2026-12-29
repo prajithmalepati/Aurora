@@ -82,7 +82,7 @@ export class CompositeEngine implements PlaybackEngine {
       engine.on(event, ((payload: unknown) => {
         if (engine !== this.inner || this.dead) return
         this.onInner(event, payload)
-      }) as PlaybackEventHandler<typeof event>)
+      }))
     }
   }
 

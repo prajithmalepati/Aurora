@@ -20,12 +20,12 @@ pub(crate) struct DoorKey {
 }
 
 impl DoorKey {
-    pub fn new(file: Option<PathBuf>, port: u16) -> Self {
+    pub(crate) fn new(file: Option<PathBuf>, port: u16) -> Self {
         DoorKey { file, port, key: Mutex::default() }
     }
 
     /// The key of another door, in a file beside this one's.
-    pub fn beside(&self, name: &str) -> Self {
+    pub(crate) fn beside(&self, name: &str) -> Self {
         Self::new(self.file.as_ref().map(|f| f.with_file_name(name)), self.port)
     }
 
@@ -34,7 +34,7 @@ impl DoorKey {
     }
 
     /// A door that is open already keeps its key.
-    pub fn open(&self) -> std::io::Result<()> {
+    pub(crate) fn open(&self) -> std::io::Result<()> {
         let mut held = self.lock();
         if held.is_none() {
             let mut bytes = [0u8; 32];
@@ -47,7 +47,7 @@ impl DoorKey {
     }
 
     /// The file goes and the key is forgotten.
-    pub fn close(&self) {
+    pub(crate) fn close(&self) {
         let mut held = self.lock();
         *held = None;
         if let Some(file) = &self.file {
@@ -64,7 +64,7 @@ impl DoorKey {
     }
 
     /// Why a request may not come in, if it may not. Its key stands in the header `name`.
-    pub fn refuses(&self, headers: &HeaderMap, name: &str) -> Option<StatusCode> {
+    pub(crate) fn refuses(&self, headers: &HeaderMap, name: &str) -> Option<StatusCode> {
         // a browser says where a request comes from; a program has no reason to
         if headers.contains_key(header::ORIGIN) {
             return Some(StatusCode::FORBIDDEN);
@@ -79,7 +79,7 @@ impl DoorKey {
     }
 
     /// Whether this is the key of the door as it is open now.
-    pub fn opens(&self, key: &str) -> bool {
+    pub(crate) fn opens(&self, key: &str) -> bool {
         self.lock().as_deref().is_some_and(|ours| crate::constant_time_eq(ours, key))
     }
 }

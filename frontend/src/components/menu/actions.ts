@@ -12,44 +12,21 @@ import { useDiscoverStore } from "@/stores/discoverStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { refresh } from "@/stores/refresh"
 import { showInList } from "@/stores/revealStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
-import type { ApiResponse, PlaylistDetail, Song } from "@/types"
-import { folderOf } from "./folderOf"
-import { closeMenu, useMenu } from "./store"
+import type { ApiResponse, Song } from "@/types"
+import { folderOf } from "@/lib/folderOf"
+import { closeMenu, useMenu } from "@/stores/menuStore"
 import { byIds } from "./targets"
-import type { ItemId, Target } from "./types"
+import type { ItemId, Target } from "@/lib/menuTarget"
 
 type MusicTarget = Exclude<Target, { kind: "setting" }>
 
 const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
-
-/** After a change: read again what is on screen, where it stands. */
-export async function refresh(): Promise<void> {
-  const playlists = usePlaylistStore.getState()
-  const open = playlists.activePlaylist?.id
-  await Promise.all([
-    useSongStore.getState().takeInNewSongs(),
-    useTagStore.getState().fetchTags(),
-    playlists.fetchPlaylists(),
-    // quietly: fetchPlaylistDetail would swap the list for placeholders
-    open === undefined
-      ? null
-      : api.get<ApiResponse<PlaylistDetail>>(`/playlists/${open}`).then(
-          (res) => {
-            if (usePlaylistStore.getState().activePlaylist?.id === open) {
-              usePlaylistStore.setState({ activePlaylist: res.data })
-            }
-          },
-          () => {},
-        ),
-  ])
-  useMenu.setState((s) => ({ revision: s.revision + 1 }))
-  if (useFilterStore.getState().query.trim()) void useFilterStore.getState().executeFilter()
-}
 
 async function playable(t: MusicTarget): Promise<Song[] | null> {
   const list = (t.music.known ?? (await t.music.load())).filter(isPlayable)
@@ -146,7 +123,7 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
   return now
 }
 
-export function goToArtist(name: string) {
+function goToArtist(name: string) {
   const { change } = useMix.getState()
   change((s) => setPick({ ...emptyState(), arrange: s.arrange }, `artist:${name.toLowerCase()}`, 1))
   useMix.setState({ scroll: 0 })
@@ -267,9 +244,13 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "delete":
     case "deleteSongs":
       return remove(t)
+    // these two open a list of their own, and `run` has answered the third
+    case "playlists":
+    case "tags":
+    case "reset":
+      return
   }
 }
-
 
 export function run(id: ItemId, t: Target): void {
   closeMenu()

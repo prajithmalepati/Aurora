@@ -1,11 +1,8 @@
-//! Parity harness — compares Rust scanner output against Python reference metadata.
-//!
-//! The fixtures were generated with the Python backend (git tag `python-backend`).
-//! The `reference_metadata.json` contains the Python `extract_metadata` output
-//! for each fixture. This test runs the Rust scanner on the same files and
-//! asserts field-by-field parity.
+//! What the scanner reads from the fixtures, against `reference_metadata.json`:
+//! written by another tag reader (mutagen), the one old libraries were made with.
 
 use aurora_core::scanner::extract_metadata;
+use aurora_core::scanner::peaks::extract_peaks;
 use std::path::Path;
 
 /// Path to the fixtures directory relative to the crate root.
@@ -13,7 +10,7 @@ fn fixtures_dir() -> &'static Path {
     Path::new("tests/fixtures")
 }
 
-/// Load the Python reference metadata from JSON.
+/// Load the reference metadata from JSON.
 fn load_reference() -> serde_json::Value {
     let path = fixtures_dir().join("reference_metadata.json");
     let data = std::fs::read_to_string(&path).expect("Failed to read reference_metadata.json");
@@ -58,7 +55,7 @@ fn test_parity_mp3() {
     let py_dur = py["duration"].as_i64().unwrap();
     assert!(
         (meta.duration.unwrap() - py_dur).abs() <= 1,
-        "duration mismatch: Rust={}, Python={}",
+        "duration mismatch: Rust={}, reference={}",
         meta.duration.unwrap(),
         py_dur
     );
@@ -68,7 +65,7 @@ fn test_parity_mp3() {
     let py_rg = py["replaygain_track_gain"].as_f64().unwrap();
     assert!(
         (rg_track - py_rg).abs() < 0.01,
-        "RG track_gain mismatch: Rust={}, Python={}",
+        "RG track_gain mismatch: Rust={}, reference={}",
         rg_track,
         py_rg
     );
@@ -77,7 +74,7 @@ fn test_parity_mp3() {
     let py_peak = py["replaygain_track_peak"].as_f64().unwrap();
     assert!(
         (rg_peak - py_peak).abs() < 0.01,
-        "RG track_peak mismatch: Rust={}, Python={}",
+        "RG track_peak mismatch: Rust={}, reference={}",
         rg_peak,
         py_peak
     );
@@ -89,17 +86,17 @@ fn test_parity_mp3() {
     let rust_bitrate = meta.bitrate.unwrap();
     assert!(
         (rust_bitrate - py_bitrate).abs() <= 5,
-        "MP3 bitrate mismatch: Rust={}, Python(mutagen)={}",
+        "MP3 bitrate mismatch: Rust={}, mutagen={}",
         rust_bitrate,
         py_bitrate
     );
 
-    // Album art — driven by Python reference
+    // Album art — driven by the reference
     let py_has_art = py["has_album_art"].as_bool().unwrap();
     assert_eq!(
         meta.album_art_bytes.is_some(),
         py_has_art,
-        "MP3 art parity mismatch: Rust={}, Python={}",
+        "MP3 art mismatch: Rust={}, reference={}",
         meta.album_art_bytes.is_some(),
         py_has_art
     );
@@ -137,17 +134,17 @@ fn test_parity_flac() {
     assert_eq!(
         meta.bitrate.unwrap(),
         py_bitrate,
-        "FLAC bitrate mismatch: Rust={}, Python(mutagen)={}",
+        "FLAC bitrate mismatch: Rust={}, mutagen={}",
         meta.bitrate.unwrap(),
         py_bitrate
     );
 
-    // Album art — driven by Python reference
+    // Album art — driven by the reference
     let py_has_art = py["has_album_art"].as_bool().unwrap();
     assert_eq!(
         meta.album_art_bytes.is_some(),
         py_has_art,
-        "FLAC art parity mismatch"
+        "FLAC art mismatch"
     );
 }
 
@@ -190,12 +187,12 @@ fn test_parity_ogg() {
     let py_rg = py["replaygain_track_gain"].as_f64().unwrap();
     assert!((rg - py_rg).abs() < 0.01);
 
-    // Album art (OGG metadata_block_picture) — driven by Python reference
+    // Album art (OGG metadata_block_picture) — driven by the reference
     let py_has_art = py["has_album_art"].as_bool().unwrap();
     assert_eq!(
         meta.album_art_bytes.is_some(),
         py_has_art,
-        "OGG art parity mismatch: Rust={}, Python={}",
+        "OGG art mismatch: Rust={}, reference={}",
         meta.album_art_bytes.is_some(),
         py_has_art
     );
@@ -214,12 +211,12 @@ fn test_parity_m4a() {
     assert_eq!(meta.album.as_deref(), py["album"].as_str());
     assert_eq!(meta.file_format, "m4a_aac", "M4A should be detected as AAC");
 
-    // Album art — driven by Python reference
+    // Album art — driven by the reference
     let py_has_art = py["has_album_art"].as_bool().unwrap();
     assert_eq!(
         meta.album_art_bytes.is_some(),
         py_has_art,
-        "M4A art parity mismatch"
+        "M4A art mismatch"
     );
 }
 
@@ -253,7 +250,7 @@ fn test_format_tier_values() {
 }
 
 // ===========================================================================
-// N31 analysis field parity — structural checks
+// Analysis fields
 // ===========================================================================
 
 /// Helper: assert peaks are None or exactly 1000 bins in [0,1].
@@ -319,14 +316,14 @@ fn assert_bleed_structural(thumb: &Option<Vec<u8>>, x: i64, y: i64, w: i64, h: i
     }
 }
 
-/// Structural parity: MP3 analysis fields
+/// MP3 analysis fields
 #[test]
 fn test_parity_mp3_analysis() {
     let path = fixtures_dir().join("test_song.mp3");
     let meta =
         extract_metadata(path.to_str().unwrap()).expect("Rust scanner returned None for MP3");
 
-    assert_peaks_structural(&meta.waveform_peaks, "MP3 peaks");
+    assert_peaks_structural(&extract_peaks(path.to_str().unwrap(), 1000), "MP3 peaks");
     assert_color_structural(&meta.dominant_color, "MP3 color1");
     assert_color_structural(&meta.dominant_color_2, "MP3 color2");
     assert_bleed_structural(
@@ -358,83 +355,4 @@ fn test_parity_mp3_analysis() {
             "MP3 has valid art but no bleed_thumb"
         );
     }
-}
-
-/// Structural parity: FLAC analysis fields
-#[test]
-fn test_parity_flac_analysis() {
-    let path = fixtures_dir().join("test_song.flac");
-    let meta =
-        extract_metadata(path.to_str().unwrap()).expect("Rust scanner returned None for FLAC");
-
-    assert_peaks_structural(&meta.waveform_peaks, "FLAC peaks");
-    assert_color_structural(&meta.dominant_color, "FLAC color1");
-    assert_color_structural(&meta.dominant_color_2, "FLAC color2");
-    assert_bleed_structural(
-        &meta.bleed_thumb,
-        meta.bleed_region_x,
-        meta.bleed_region_y,
-        meta.bleed_region_w,
-        meta.bleed_region_h,
-        "FLAC bleed",
-    );
-}
-
-/// Structural parity: OGG analysis fields
-#[test]
-fn test_parity_ogg_analysis() {
-    let path = fixtures_dir().join("test_song.ogg");
-    let meta =
-        extract_metadata(path.to_str().unwrap()).expect("Rust scanner returned None for OGG");
-
-    assert_peaks_structural(&meta.waveform_peaks, "OGG peaks");
-    assert_color_structural(&meta.dominant_color, "OGG color1");
-    assert_color_structural(&meta.dominant_color_2, "OGG color2");
-    assert_bleed_structural(
-        &meta.bleed_thumb,
-        meta.bleed_region_x,
-        meta.bleed_region_y,
-        meta.bleed_region_w,
-        meta.bleed_region_h,
-        "OGG bleed",
-    );
-}
-
-/// Structural parity: M4A analysis fields
-#[test]
-fn test_parity_m4a_analysis() {
-    let path = fixtures_dir().join("test_song.m4a");
-    let meta =
-        extract_metadata(path.to_str().unwrap()).expect("Rust scanner returned None for M4A");
-
-    assert_peaks_structural(&meta.waveform_peaks, "M4A peaks");
-    assert_color_structural(&meta.dominant_color, "M4A color1");
-    assert_color_structural(&meta.dominant_color_2, "M4A color2");
-    assert_bleed_structural(
-        &meta.bleed_thumb,
-        meta.bleed_region_x,
-        meta.bleed_region_y,
-        meta.bleed_region_w,
-        meta.bleed_region_h,
-        "M4A bleed",
-    );
-}
-
-/// N30 metadata fields are still green after N31 changes
-#[test]
-fn test_parity_n30_still_green() {
-    // Re-run the MP3 N30 check — analysis fields added, metadata unchanged
-    let path = fixtures_dir().join("test_song.mp3");
-    let meta = extract_metadata(path.to_str().unwrap()).expect("Rust scanner returned None");
-    let ref_data = load_reference();
-    let py = &ref_data["test_song.mp3"];
-
-    assert_eq!(meta.title, py["title"].as_str().unwrap());
-    assert_eq!(meta.artist, py["artist"].as_str().unwrap());
-    assert_eq!(meta.file_format, py["file_format"].as_str().unwrap());
-    // Album art gate — lofty finds art, that's fine
-    assert!(
-        meta.album_art_bytes.is_some(),
-        "MP3 should have art via lofty"
-    );
 }

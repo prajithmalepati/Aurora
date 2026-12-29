@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Cover } from "@/night/Cover"
 import type { CoverSong } from "@/night/covers"
+import { onPlaysChanged, playsVersion } from "@/lib/playsChanged"
 import { libraryVersion, onLibraryChange } from "@/mix/stale"
-import { coversOf } from "./firstCovers"
+import { asksForPlays, coversOf } from "./firstCovers"
 import "./coverStack.css"
 
 /** many songs changed one after the other are one change */
@@ -21,7 +22,9 @@ interface CoverStackProps {
 export function CoverStack({ kind, id, rule, children }: CoverStackProps) {
   const box = useRef<HTMLSpanElement>(null)
   const [covers, setCovers] = useState<CoverSong[]>([])
-  const version = useSyncExternalStore(onLibraryChange, libraryVersion, libraryVersion)
+  const library = useSyncExternalStore(onLibraryChange, libraryVersion, libraryVersion)
+  const plays = useSyncExternalStore(onPlaysChanged, playsVersion, playsVersion)
+  const version = asksForPlays(rule) ? `${library} ${plays}` : `${library}`
   const read = useRef(false)
   useEffect(() => {
     let over = false
