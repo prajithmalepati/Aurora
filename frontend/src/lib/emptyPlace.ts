@@ -4,6 +4,7 @@ export type Place =
   | { kind: "folder"; /** songs lie in folders inside it */ inside: boolean }
   | { kind: "unreadable"; what: string }
   | { kind: "offline"; /** the source that does not answer */ name: string }
+  | { kind: "yt-dlp"; /** what is wrong with it */ said: string; missing: boolean }
   | { kind: "source-off" | "to-search"; name: string }
   | { kind: "source" | "library" | "recent" | "playlist" | "smart" | "no-folders" | "history" | "albums" | "queue" | "mix" | "query" }
 
@@ -50,7 +51,9 @@ export function emptyPlace(place: Place): Words {
     case "offline":
       return { title: `${place.name} cannot be reached.`, hint: "Check your internet connection, or try again in a moment. Your own songs play without it.", action: "Try again" }
     case "source-off":
-      return { title: `${place.name} is switched off.`, hint: "Switch it on under Connections, Add-ons.", action: "Open Settings" }
+      return { title: `${place.name} is switched off.`, hint: "Switch it on in Settings, under Connections.", action: "Open Settings" }
+    case "yt-dlp":
+      return { title: place.said, hint: place.missing ? "Install it again, or switch YouTube off in Settings, under Connections." : "Update it the way you installed it, then try again.", action: "Try again" }
     case "unreadable":
       return { title: `Your ${place.what} could not be read.`, hint: "Check that Aurora is still running.", action: "Try again" }
   }

@@ -29,8 +29,20 @@ impl Source for Shelf {
         json!({"id": ID, "name": "Shelf", "version": "1.0.0", "resources": ["search", "stream"]})
     }
 
-    fn base(&self) -> &str {
-        &self.base
+    fn files(&self) -> Option<&str> {
+        Some(&self.base)
+    }
+
+    fn has_song(&self, id: &str) -> bool {
+        id.starts_with("aB")
+    }
+
+    fn is_ready(&self) -> bool {
+        true
+    }
+
+    fn refused(&self) -> sources::Refusal {
+        (StatusCode::FAILED_DEPENDENCY, "The shelf is locked".to_string())
     }
 
     fn answer<'a>(&'a self, call: Call<'a>, _: &'a AddonState) -> sources::Answer<'a> {
@@ -39,7 +51,7 @@ impl Source for Shelf {
             match call {
                 Call::Search { q: "nothing", .. } => Err((StatusCode::BAD_GATEWAY, "The shelf is empty".to_string())),
                 Call::Search { .. } => Ok(json!({"tracks": [song("aB1", "First"), song("aB2", "Second")]})),
-                Call::Stream(id) => Ok(json!({"url": format!("{}/file/{id}", self.base), "format": "mp3"})),
+                Call::Stream { id, .. } => Ok(json!({"url": format!("{}/file/{id}", self.base), "format": "mp3"})),
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
             }
         })
@@ -61,6 +73,7 @@ async fn fixture() -> Fixture {
     let mut addon_state = AddonState::new();
     addon_state.sources = Sources::new(vec![Box::new(Shelf { base: files.uri() })]);
     addon_state.sources.settle(&conn).unwrap();
+    aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path),

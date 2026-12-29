@@ -163,6 +163,17 @@ The events are `{"event": "look_started"}`, `{"event": "look_done", "new": 3, "c
 
 Aurora does one of these at a time; a second call is answered with 409 until the first is done. A folder outside your library is refused with 403. No call gives titles or paths, plays anything or changes a file.
 
+## YouTube
+
+Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-dlp/yt-dlp), if you have installed that program yourself. Aurora does not contain it, install it or update it. Switch it on under **Settings, Connections, Play from YouTube**; **YouTube** is then in the side bar. It is not there on Android.
+
+This uses a program of your own. YouTube's terms and the law of your country are yours to keep.
+
+- **Add to library:** the plus on a song's row, or its menu. Until then nothing of it is in your library: it has no tags, no playlists and no history, and it is not in the queue any more when you open Aurora again. An added song still comes from YouTube each time it plays.
+- **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, WinGet, Chocolatey, Homebrew, pipx and uv put programs.
+- **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it.
+- **What YouTube learns:** what you search for and the songs you play, as well as the address your connection comes from. It is asked only while you use the page or play its songs, without an account and without cookies. If you have set a proxy, yt-dlp is told to use it.
+
 ## Add-ons
 
 An add-on is an online source someone runs at an address of its own. Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.

@@ -55,21 +55,21 @@ pub(super) fn asked_range(range: &str) -> Option<(u64, Option<u64>)> {
 
 /// The files of the songs played last, by song.
 #[derive(Default)]
-pub(super) struct Heard(Mutex<VecDeque<(i64, SameFile)>>);
+pub(super) struct Heard(Mutex<VecDeque<(String, SameFile)>>);
 
 impl Heard {
-    pub(crate) fn keep(&self, song_id: i64, file: SameFile) {
+    pub(crate) fn keep(&self, song: String, file: SameFile) {
         let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        heard.retain(|(id, _)| *id != song_id);
-        heard.push_back((song_id, file));
+        heard.retain(|(id, _)| *id != song);
+        heard.push_back((song, file));
         if heard.len() > 32 {
             heard.pop_front();
         }
     }
 
-    pub(crate) fn of(&self, song_id: i64) -> Option<SameFile> {
+    pub(crate) fn of(&self, song: &str) -> Option<SameFile> {
         let heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        heard.iter().find(|(id, _)| *id == song_id).map(|(_, file)| file.clone())
+        heard.iter().find(|(id, _)| id == song).map(|(_, file)| file.clone())
     }
 }
 
@@ -80,12 +80,14 @@ pub(super) struct Renewal {
     pub song_id: Option<i64>,
     pub addon_id: String,
     pub external_id: String,
+    /// The link that broke off.
+    pub ended: String,
 }
 
 impl Renewal {
     /// The bytes `from..end` of `file` under a new link; `None` when it is not surely the same file.
     pub(crate) async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
-        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id).await.ok()?;
+        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id, Some(&self.ended)).await.ok()?;
         let owner = enabled_owner(&self.state, &*self.state.conn.lock().await, &self.addon_id);
         let addons: &AddonState = &self.state.addon_state;
         let range = format!("bytes={from}-{}", end.checked_sub(1)?);

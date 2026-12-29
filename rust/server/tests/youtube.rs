@@ -1,0 +1,210 @@
+//! YouTube through a stand-in for the listener's yt-dlp.
+
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use common::yt_dlp::{Fixture, ID, entry, fixture};
+use common::{Answer, get, send};
+use serde_json::{Value, json};
+use wiremock::matchers::path;
+use wiremock::{Mock, ResponseTemplate};
+
+const ONE: &str = "aaaaaaaaaa1";
+
+async fn search(f: &Fixture, words: &str) -> Answer {
+    let words: String = url::form_urlencoded::byte_serialize(words.as_bytes()).collect();
+    get(&f.app, &format!("/api/addons/{ID}/search?q={words}")).await
+}
+
+async fn listen(f: &Fixture, id: &str, range: Option<&str>) -> Answer {
+    let mut ask = Request::builder().uri(format!("/api/addons/{ID}/listen/{id}"));
+    if let Some(range) = range {
+        ask = ask.header("range", range);
+    }
+    send(&f.app, ask.body(Body::empty()).unwrap()).await
+}
+
+async fn post(f: &Fixture, uri: &str, body: Value) -> Answer {
+    let ask = Request::builder().method("POST").uri(uri).header("content-type", "application/json");
+    send(&f.app, ask.body(Body::from(body.to_string())).unwrap()).await
+}
+
+/// `abcde`, as a host gives it that is asked for all of it by a range.
+fn sound() -> ResponseTemplate {
+    ResponseTemplate::new(206).insert_header("content-range", "bytes 0-4/5").set_body_raw(b"abcde".to_vec(), "audio/mp4")
+}
+
+async fn with_one_song() -> Fixture {
+    let f = fixture(None).await;
+    f.songs(&[entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200)]);
+    f
+}
+
+fn is(answer: &Answer, status: u16, words: &str) {
+    assert_eq!((answer.status.as_u16(), answer.json()["detail"].as_str().unwrap_or_default()), (status, words));
+}
+
+#[tokio::test]
+async fn it_is_off_until_it_is_switched_on_and_starts_nothing_before() {
+    let f = with_one_song().await;
+    let conn = f.state.conn.lock().await;
+    aurora_core::db::queries::delete_addon(&conn, ID).unwrap();
+    f.state.addon_state.sources.settle(&conn).unwrap();
+    drop(conn);
+    let row = &get(&f.app, "/api/addons").await.json()["data"][0];
+    assert_eq!((&row["name"], &row["enabled"], &row["ready"]), (&json!("YouTube"), &json!(false), &json!(true)));
+    assert_eq!(search(&f, "boats").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(listen(&f, ONE, None).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(post(&f, &format!("/api/addons/{ID}/ahead/{ONE}"), json!({})).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(f.asked(), [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn without_yt_dlp_it_says_so_and_finds_it_once_it_is_there() {
+    let f = with_one_song().await;
+    let program = f.dir.path().join(format!("stand_in_yt_dlp{}", std::env::consts::EXE_SUFFIX));
+    let away = f.dir.path().join("away");
+    std::fs::rename(&program, &away).unwrap();
+    assert_eq!(get(&f.app, "/api/addons").await.json()["data"][0]["ready"], false);
+    is(&search(&f, "boats").await, 501, "yt-dlp was not found on this computer.");
+    std::fs::rename(&away, &program).unwrap();
+    assert_eq!(get(&f.app, "/api/addons").await.json()["data"][0]["ready"], true);
+    assert_eq!(search(&f, "boats").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn songs_of_checked_and_artists_channels_come_first_and_no_streams() {
+    let f = fixture(None).await;
+    let song = |id: &str, title: &str, channel: &str, seconds| entry(&f.files, id, title, channel, seconds);
+    let mut checked = song("aaaaaaaaaa3", "Mira Vale - Boats", "Mira Vale", 201);
+    checked["channel_is_verified"] = json!(true);
+    let mut live = song("aaaaaaaaaa5", "Boats all day", "Mira Vale - Topic", 100);
+    live["live_status"] = json!("is_live");
+    f.songs(&[
+        song("aaaaaaaaaa1", "Boats by somebody", "Some Fan", 199),
+        song("aaaaaaaaaa2", "An hour of boats", "Some Fan", 3600),
+        checked,
+        song("aaaaaaaaaa4", "Boats", "Mira Vale - Topic", 200),
+        live,
+    ]);
+    let answer = search(&f, "boats").await.json();
+    let tracks = answer["data"]["tracks"].as_array().unwrap();
+    let named: Vec<_> = tracks.iter().map(|t| [&t["id"], &t["title"], &t["artist"]].map(|v| v.as_str().unwrap())).collect();
+    assert_eq!(named, [
+        ["aaaaaaaaaa3", "Boats", "Mira Vale"],
+        ["aaaaaaaaaa4", "Boats", "Mira Vale"],
+        ["aaaaaaaaaa1", "Boats by somebody", "Some Fan"],
+    ]);
+    assert_eq!(tracks[0]["artworkURL"], format!("{}/large.jpg", f.files.uri()));
+    assert_eq!(tracks[0]["duration"], 201);
+}
+
+#[tokio::test]
+async fn what_is_typed_is_one_part_of_one_argument() {
+    let f = fixture(None).await;
+    for words in ["--exec calc", "a\nb\" & echo %PATH% $(id) `id`", "ytsearch99:x"] {
+        assert_eq!(search(&f, words).await.status, StatusCode::OK, "{words}");
+    }
+    let asked = f.asked();
+    let last: Vec<&Value> = asked.iter().map(|a| a["args"].as_array().unwrap().last().unwrap()).collect();
+    assert_eq!(last, ["ytsearch20:--exec calc", "ytsearch20:a b\" & echo %PATH% $(id) `id`", "ytsearch20:ytsearch99:x"]);
+    let args = asked[0]["args"].as_array().unwrap();
+    assert_eq!(args[..args.len() - 1], ["--ignore-config", "--no-exec", "--socket-timeout", "10", "--flat-playlist", "-J", "--"]);
+    assert_eq!(asked[0]["secrets"], 0);
+
+    for id in ["--exec%20calc", "aaaaaaaaaa", "..%2F..%2Fabcde", "aaaaaaaaaaaa"] {
+        assert_eq!(listen(&f, id, None).await.status, StatusCode::BAD_REQUEST, "{id}");
+        let save = json!({"title": "T", "artist": "A", "external_id": id});
+        assert_eq!(post(&f, &format!("/api/addons/{ID}/save"), save).await.status, StatusCode::BAD_REQUEST, "{id}");
+    }
+    assert_eq!(f.asked().len(), 3);
+}
+
+#[tokio::test]
+async fn a_song_plays_and_its_address_is_asked_for_once() {
+    let f = with_one_song().await;
+    Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
+    assert_eq!(post(&f, &format!("/api/addons/{ID}/ahead/{ONE}"), json!({})).await.status, StatusCode::OK);
+    assert!(f.files.received_requests().await.unwrap().is_empty());
+
+    let heard = listen(&f, ONE, None).await;
+    assert_eq!((heard.status, heard.body.as_slice()), (StatusCode::OK, b"abcde".as_slice()));
+    assert!(!heard.headers.contains_key(header::CONTENT_RANGE));
+    // a host that is asked for a file without a range sends it slower than it plays
+    assert_eq!(f.files.received_requests().await.unwrap()[0].headers["range"], "bytes=0-");
+    assert_eq!(listen(&f, ONE, Some("bytes=0-")).await.status, StatusCode::PARTIAL_CONTENT);
+
+    let save = json!({"title": "Paper Boats", "artist": "Mira Vale", "external_id": ONE});
+    let id = post(&f, &format!("/api/addons/{ID}/save"), save).await.json()["data"]["id"].clone();
+    assert_eq!(get(&f.app, &format!("/api/songs/{id}/resolve")).await.json()["data"]["type"], "stream");
+    assert_eq!(get(&f.app, &format!("/api/songs/{id}/remote-stream")).await.body, b"abcde");
+    let asked = f.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["args"].as_array().unwrap().last().unwrap(), &format!("https://www.youtube.com/watch?v={ONE}"));
+}
+
+#[tokio::test]
+async fn an_address_that_has_ended_is_asked_for_anew_once() {
+    let f = with_one_song().await;
+    let file = || Mock::given(path(format!("/file/{ONE}")));
+    file().respond_with(ResponseTemplate::new(403)).up_to_n_times(1).with_priority(1).mount(&f.files).await;
+    file().respond_with(sound()).mount(&f.files).await;
+    assert_eq!(listen(&f, ONE, None).await.body, b"abcde");
+    assert_eq!(f.asked().len(), 2);
+
+    f.files.reset().await;
+    file().respond_with(ResponseTemplate::new(403)).mount(&f.files).await;
+    is(&listen(&f, ONE, None).await, 424, "YouTube refused yt-dlp, which probably has to be updated.");
+    assert_eq!(f.asked().len(), 3);
+}
+
+#[tokio::test]
+async fn why_it_does_not_play_is_said_and_not_asked_again_at_once() {
+    let f = with_one_song().await;
+    f.mode("offline");
+    is(&search(&f, "boats").await, 502, "YouTube cannot be reached.");
+    f.mode("old");
+    is(&search(&f, "boats").await, 424, "YouTube refused yt-dlp, which probably has to be updated.");
+    f.mode("");
+    for _ in 0..2 {
+        is(&listen(&f, "bbbbbbbbbbb", None).await, 404, "YouTube does not have this song any more, or not here.");
+    }
+    assert_eq!(f.asked().len(), 3);
+}
+
+#[tokio::test]
+async fn after_the_time_limit_yt_dlp_and_what_it_started_are_ended() {
+    let f = fixture(Some(Duration::from_secs(2))).await;
+    f.mode("stuck");
+    is(&search(&f, "boats").await, 504, "YouTube took too long to answer.");
+    let alive = || std::fs::metadata(f.dir.path().join("alive")).unwrap().len();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let then = alive();
+    assert!(then > 0);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(alive(), then);
+}
+
+#[tokio::test]
+async fn an_answer_without_an_end_is_not_read_to_its_end() {
+    let f = fixture(Some(Duration::from_secs(20))).await;
+    f.mode("long");
+    let from = Instant::now();
+    assert_eq!(search(&f, "boats").await.status, StatusCode::FAILED_DEPENDENCY);
+    assert!(from.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test]
+async fn no_more_than_two_run_at_once() {
+    let f = with_one_song().await;
+    f.mode("slow");
+    let from = Instant::now();
+    let (a, b, c) = tokio::join!(search(&f, "a"), search(&f, "b"), search(&f, "c"));
+    assert_eq!([a.status, b.status, c.status], [StatusCode::OK; 3]);
+    assert!(from.elapsed() >= Duration::from_secs(2), "{:?}", from.elapsed());
+}

@@ -1,4 +1,4 @@
-/* What a search in the source that comes with Aurora finds. A song that is in the library already is shown, played and
+/* What a search on YouTube finds, through the yt-dlp the listener has installed. A song that is in the library already is shown, played and
    changed as the library's own. */
 import { useSyncExternalStore } from "react"
 import { create } from "zustand"
@@ -14,19 +14,21 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Addon, AddonSearchResponse, ApiResponse, Song } from "@/types"
 
-/** A source that does not answer within this counts as out of reach. */
-const PATIENCE_MS = 15_000
+/** yt-dlp is given half a minute by the server. */
+const PATIENCE_MS = 35_000
 /** The same search is asked again after this, when the page is opened. */
 const FRESH_MS = 10 * 60_000
 const MOST = 20
 /** What is typed waits for a pause. */
 const TYPING_MS = 400
 
-interface DiscoverState {
+interface YouTubeState {
   query: string
   songs: Song[]
   /** idle: nothing is searched for */
   status: "idle" | "loading" | "here" | "unreachable"
+  /** what is wrong with yt-dlp, when that is why there is no answer */
+  fault: { said: string; missing: boolean } | null
   /** ids of the guests on their way into the library */
   adding: ReadonlySet<number>
   setQuery: (query: string) => void
@@ -53,10 +55,10 @@ const wordsOf = (query: string) => (query.trim().length < 2 ? "" : query.trim())
 
 /** The source behind the page; `null` when there is none or it is switched off. */
 const sourceIn = (addons: Addon[]): Addon | null => addons.find((a) => a.built_in && a.enabled) ?? null
-export const useDiscoverSource = () => useAddonStore((s) => sourceIn(s.addons))
+export const useYouTubeSource = () => useAddonStore((s) => sourceIn(s.addons))
 
 /** Another question: that the last one found nothing says nothing about it. */
-function turnTo(s: DiscoverState, query: string): Partial<DiscoverState> {
+function turnTo(s: YouTubeState, query: string): Partial<YouTubeState> {
   const words = wordsOf(query)
   if (words === wordsOf(s.query)) return { query }
   return words ? { query, ...(!s.songs.length && { status: "loading" }) } : { query, songs: [], status: "idle" }
@@ -95,10 +97,11 @@ function showInPlayer(guest: Song, song: Song): void {
   })
 }
 
-export const useDiscoverStore = create<DiscoverState>((set, get) => ({
+export const useYouTubeStore = create<YouTubeState>((set, get) => ({
   query: "",
   songs: [],
   status: "idle",
+  fault: null,
   adding: new Set(),
 
   setQuery: (query) => {
@@ -129,10 +132,12 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       if (mine !== run) return
       answered = { question, songs, at: Date.now(), version }
       set({ songs, status: "here" })
-    } catch {
+    } catch (e) {
       if (mine !== run) return
       answered = null
-      set({ songs: [], status: "unreachable" })
+      const status = (e as { status?: number })?.status
+      const missing = status === 501
+      set({ songs: [], status: "unreachable", fault: missing || status === 424 ? { said: errorMessage(e), missing } : null })
     } finally {
       if (mine === run) asking = null
     }
@@ -176,20 +181,20 @@ function attend(changed: () => void): () => void {
   let last = ""
   const look = () => {
     const sourceId = sourceIn(useAddonStore.getState().addons)?.id
-    const words = wordsOf(useDiscoverStore.getState().query)
+    const words = wordsOf(useYouTubeStore.getState().query)
     // the menu may have changed songs of the library
     const now = JSON.stringify([sourceId, words, useMenu.getState().revision])
     if (now === last) return
     last = now
     clearTimeout(timer)
-    if (sourceId && words) timer = setTimeout(() => void useDiscoverStore.getState().load(sourceId), TYPING_MS)
+    if (sourceId && words) timer = setTimeout(() => void useYouTubeStore.getState().load(sourceId), TYPING_MS)
   }
   const online = () => {
     const sourceId = sourceIn(useAddonStore.getState().addons)?.id
-    const { status, load } = useDiscoverStore.getState()
+    const { status, load } = useYouTubeStore.getState()
     if (sourceId && status === "unreachable") void load(sourceId, { again: true })
   }
-  const stops = [useDiscoverStore.subscribe(() => { changed(); look() }), useAddonStore.subscribe(look), useMenu.subscribe(look)]
+  const stops = [useYouTubeStore.subscribe(() => { changed(); look() }), useAddonStore.subscribe(look), useMenu.subscribe(look)]
   window.addEventListener("online", online)
   look()
   return () => {
@@ -200,4 +205,4 @@ function attend(changed: () => void): () => void {
 }
 
 /** What the page shows. The source is asked only while a page uses this. */
-export const useDiscoverPage = () => useSyncExternalStore(attend, useDiscoverStore.getState, useDiscoverStore.getState)
+export const useYouTubePage = () => useSyncExternalStore(attend, useYouTubeStore.getState, useYouTubeStore.getState)

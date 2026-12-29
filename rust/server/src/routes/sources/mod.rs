@@ -11,13 +11,20 @@ use serde_json::Value;
 
 use super::addons::AddonState;
 
+mod youtube;
+mod yt_dlp;
+
+pub use youtube::YouTube;
+
 /// What stands before a source's id where an add-on has its address. No add-on can be added with it: it is no web address.
 const PLACE: &str = "builtin:";
 
 /// What Aurora asks a source or an add-on for.
 pub enum Call<'a> {
     Search { q: &'a str, limit: u32 },
-    Stream(&'a str),
+    /// The address of a song's sound. `ended`: one that was given before and does not work any more. `ahead`: for a song
+    /// that comes later.
+    Stream { id: &'a str, ended: Option<&'a str>, ahead: bool },
     Lyrics { artist: &'a str, title: &'a str },
 }
 
@@ -28,13 +35,25 @@ pub type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send
 pub trait Source: Send + Sync {
     /// As an add-on's manifest; its `id` is what songs of this source are saved under.
     fn manifest(&self) -> Value;
-    /// The address all requests of this source begin with.
-    fn base(&self) -> &str;
+    /// A place on this computer its songs and covers may be at. There is none outside of tests.
+    fn files(&self) -> Option<&str>;
+    /// Whether an id could be one of its songs.
+    fn has_song(&self, id: &str) -> bool;
+    /// Whether what it needs is on this computer.
+    fn is_ready(&self) -> bool;
+    /// What to say when an address it has just given does not work.
+    fn refused(&self) -> Refusal;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
 }
 
-#[derive(Default)]
 pub struct Sources(Vec<Box<dyn Source>>);
+
+impl Default for Sources {
+    fn default() -> Self {
+        // no app may start another one's program on Android
+        Self::new(if cfg!(target_os = "android") { vec![] } else { vec![Box::new(YouTube::default())] })
+    }
+}
 
 impl Sources {
     pub fn new(all: Vec<Box<dyn Source>>) -> Self {
@@ -47,7 +66,8 @@ impl Sources {
         self.0.iter().find(|s| s.manifest()["id"] == id).map(|s| &**s)
     }
 
-    /// Lists every source among the add-ons, and none that Aurora does not bring along. One that was switched off stays off.
+    /// Lists every source among the add-ons, and none that Aurora does not bring along. A new one is off until
+    /// it is switched on.
     pub fn settle(&self, conn: &Connection) -> anyhow::Result<()> {
         let places: Vec<String> = self.0.iter().map(|s| format!("{PLACE}{}", s.manifest()["id"].as_str().unwrap_or_default())).collect();
         aurora_core::db::queries::keep_sources(conn, PLACE, &places)?;

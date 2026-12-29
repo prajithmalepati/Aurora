@@ -1,0 +1,81 @@
+//! A library whose YouTube asks a stand-in for yt-dlp, with the sound on a small server.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use aurora_server::AppState;
+use aurora_server::routes::addons::AddonState;
+use aurora_server::routes::sources::{Sources, YouTube};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use wiremock::MockServer;
+
+pub(crate) const ID: &str = "aurora.youtube";
+
+pub(crate) struct Fixture {
+    pub files: MockServer,
+    pub app: axum::Router,
+    pub state: Arc<AppState>,
+    pub dir: tempfile::TempDir,
+}
+
+fn stand_in(dir: &Path) -> PathBuf {
+    let built = Path::new(env!("CARGO_BIN_EXE_aurora_server")).with_file_name("examples");
+    let name = format!("stand_in_yt_dlp{}", std::env::consts::EXE_SUFFIX);
+    let program = dir.join(&name);
+    std::fs::copy(built.join(name), &program).expect("cargo build -p aurora_server --examples makes the stand-in");
+    program
+}
+
+/// A song as yt-dlp lists it; its sound is at `/file/<id>`.
+pub(crate) fn entry(files: &MockServer, id: &str, title: &str, channel: &str, seconds: i64) -> Value {
+    json!({
+        "id": id, "title": title, "channel": channel, "duration": seconds, "channel_is_verified": null, "live_status": null,
+        "thumbnails": [
+            {"url": format!("{}/small.jpg", files.uri()), "width": 360},
+            {"url": format!("{}/large.jpg", files.uri()), "width": 720},
+        ],
+        "url": format!("{}/file/{id}", files.uri()),
+    })
+}
+
+/// Switched on, with the stand-in and no songs. `patience` as [`YouTube::with`] takes it.
+pub(crate) async fn fixture(patience: Option<Duration>) -> Fixture {
+    let files = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("aurora.db");
+    let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
+    let mut addon_state = AddonState::new();
+    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(files.uri()), patience);
+    addon_state.sources = Sources::new(vec![Box::new(youtube)]);
+    addon_state.sources.settle(&conn).unwrap();
+    aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: Some(db_path),
+        readers: Default::default(),
+        addon_state: Arc::new(addon_state),
+        watcher_handle: None,
+        aurora_token: None,
+    });
+    let f = Fixture { files, app: aurora_server::build_router(state.clone()), state, dir };
+    f.songs(&[]);
+    f
+}
+
+impl Fixture {
+    pub(crate) fn songs(&self, songs: &[Value]) {
+        std::fs::write(self.dir.path().join("songs.json"), json!(songs).to_string()).unwrap();
+    }
+
+    pub(crate) fn mode(&self, mode: &str) {
+        std::fs::write(self.dir.path().join("mode"), mode).unwrap();
+    }
+
+    /// Every time yt-dlp was started.
+    pub(crate) fn asked(&self) -> Vec<Value> {
+        let asked = std::fs::read_to_string(self.dir.path().join("asked")).unwrap_or_default();
+        asked.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+}

@@ -461,6 +461,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::addons::listen),
         )
         .route(
+            "/api/addons/{addon_id}/ahead/{external_id}",
+            axum::routing::post(routes::addons::ahead),
+        )
+        .route(
             "/api/addons/{addon_id}/stream/{external_id}",
             axum::routing::get(routes::addons::addon_stream),
         )

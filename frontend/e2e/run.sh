@@ -34,6 +34,13 @@ tone tone_31s.flac 31 44100 -sample_fmt s16
 
 # lyrics are asked for at a stand-in the scenarios start themselves, never at the real LRCLIB
 export AURORA_LRCLIB_URL=http://127.0.0.1:8012
+# and YouTube at a stand-in for yt-dlp in a folder of its own, never through the one installed here
+stand_in=stand_in_yt_dlp
+[[ $server != *.exe ]] || stand_in+=.exe
+export AURORA_E2E_YTDLP=$work/yt-dlp AURORA_YTDLP=$work/yt-dlp/$stand_in AURORA_YTDLP_FILES=http://127.0.0.1:8013
+mkdir -p "$AURORA_E2E_YTDLP"
+cp "$(dirname "$server")/examples/$stand_in" "$AURORA_YTDLP" ||
+  { echo "cargo build -p aurora_server --examples makes the stand-in for yt-dlp" >&2; exit 1; }
 export AURORA_E2E_SERVER=$server
 export AURORA_E2E_API=http://127.0.0.1:8011 AURORA_E2E_APP=http://localhost:5181 AURORA_E2E_AUDIO=$work/audio
 # whoever already answers on these ports would be tested, and written to, in their place

@@ -128,6 +128,12 @@ export function loopsCurrentSong(s: { repeatMode: "none" | "all" | "one"; queue:
   return s.repeatMode === "one" || (s.repeatMode === "all" && s.queue.length === 1)
 }
 
+/** The song that plays once this one has ended; `null` when the queue ends with it. */
+export function songAfter(s: Pick<PlayerState, "repeatMode" | "queue" | "queueIndex" | "currentSong">): Song | null {
+  if (loopsCurrentSong(s) && s.currentSong) return s.currentSong
+  return s.queue[s.queueIndex + 1] ?? (s.repeatMode === "all" ? s.queue[0] : null) ?? null
+}
+
 /** Where the song last played stands: the nearest copy before `from`, else the nearest after it, else -1. */
 function nearestCopy(queue: Song[], id: number, from: number): number {
   for (let i = Math.min(from, queue.length) - 1; i >= 0; i--) if (queue[i].id === id) return i

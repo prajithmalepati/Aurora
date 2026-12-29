@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react"
 import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong } from "@/stores/playerStore"
+import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong, songAfter } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -14,7 +14,8 @@ import { playsChanged } from "@/lib/playsChanged"
 import { fetchContinuationSongs } from "@/lib/continuation"
 import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
-import { serverFault } from "@/lib/serverFault"
+import { serverFault, sourceFault } from "@/lib/serverFault"
+import { askAhead } from "@/lib/askAhead"
 import { heardFrom } from "@/lib/shellMedia"
 import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
@@ -29,6 +30,8 @@ import { stored } from "@/lib/storage"
 const HEARD_MS = 3000
 /** A server's song that broke off is asked for again after this. */
 const RETRY_MS = 5000
+/** A song that plays this long is not just being skipped past. */
+const SETTLED_S = 2
 /** It gets another such try once it has played this far past the last one. */
 const RETRY_PAST_S = 10
 
@@ -157,8 +160,9 @@ async function reportServerFailure(songId: string, song: Song, failure: EngineFa
   if (comesWithAurora(song.source)) {
     const { id } = sourceOf(song.source) as { id: string }
     const off = useAddonStore.getState().addons.some((a) => a.id === id && !a.enabled)
+    const why = off ? null : await sourceFault(streamUrl(song)!)
     toast.error(
-      off ? `${name} is switched off in Settings, Connections` : `Could not play "${song.title}" from ${name}. It may be gone, or your connection is down.`,
+      off ? `${name} is switched off in Settings, Connections` : `Could not play "${song.title}". ${why ?? "It may be gone, or your connection is down."}`,
       { id: "server-fault" },
     )
     return
@@ -701,6 +705,7 @@ function useWindowPlayer() {
             }
           }
 
+          if (engineRef.current === engine && seekSec >= SETTLED_S) askAhead(songAfter(usePlayerStore.getState()))
           // Pre-buffer next song when within 5 seconds of end (B4 fix)
           preloadNextIfNeeded(seekSec)
         }
@@ -822,19 +827,7 @@ function useWindowPlayer() {
     const preloadWindow = Math.min(5, effectiveEnd * 0.8)
     if (currentSeekSec < effectiveEnd - preloadWindow) return
 
-    const state = usePlayerStore.getState()
-    const { queue, queueIndex, repeatMode, currentSong } = state
-    let nextSong = null
-    const loops = loopsCurrentSong(state)
-    if (loops && currentSong) {
-      // Repeat-one: preload the same song for gapless self-loop
-      nextSong = currentSong
-    } else if (queueIndex < queue.length - 1) {
-      nextSong = queue[queueIndex + 1]
-    } else if (repeatMode === 'all' && queue.length > 0) {
-      nextSong = queue[0]
-    }
-
+    const nextSong = songAfter(usePlayerStore.getState())
     const source = nextSong && readySource(String(nextSong.id), nextSong, true)
     if (!nextSong || !source) {
       // No next song — destroy any existing preload

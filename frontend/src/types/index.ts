@@ -244,6 +244,8 @@ export interface Addon {
   has_key?: boolean
   /** comes with Aurora: it can be switched off, not removed */
   built_in?: boolean
+  /** of a built-in one: whether the program it needs is on this computer */
+  ready?: boolean
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */

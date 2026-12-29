@@ -2155,7 +2155,7 @@ pub fn insert_addon(
     Ok(())
 }
 
-/// The row of a source Aurora brings along: new, or as this version names it. Whether it is switched on stays.
+/// The row of a source Aurora brings along: new and switched off, or as this version names it.
 pub fn settle_source(
     conn: &Connection,
     id: &str,
@@ -2166,7 +2166,7 @@ pub fn settle_source(
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO addons (id, base_url, name, version, manifest_json, enabled, added_at, fail_count) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 0) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, 0) \
          ON CONFLICT DO UPDATE SET name = excluded.name, version = excluded.version, manifest_json = excluded.manifest_json \
          WHERE addons.base_url = excluded.base_url",
         rusqlite::params![id, base_url, name, version, manifest_json, chrono_now_z()],

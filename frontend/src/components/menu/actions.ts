@@ -8,7 +8,7 @@ import { emptyState, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
-import { useDiscoverStore } from "@/stores/discoverStore"
+import { useYouTubeStore } from "@/stores/youtubeStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
@@ -179,7 +179,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "queue":
       return addToQueue(t)
     case "addToLibrary":
-      for (const song of await t.music.load()) await useDiscoverStore.getState().addToLibrary(song)
+      for (const song of await t.music.load()) await useYouTubeStore.getState().addToLibrary(song)
       return
     case "album":
       if ("album" in t && t.album) {

@@ -1,4 +1,4 @@
-/* A search in the source that comes with Aurora. What it finds plays right away; nothing goes into the library until it is
+/* A search on YouTube, for listeners who have yt-dlp and have switched it on. What it finds plays right away; nothing goes into the library until it is
    asked to. */
 import { Check, Plus } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
@@ -15,19 +15,19 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { useSlow } from "@/lib/useSlow"
 import { formatDuration } from "@/lib/utils"
 import { newLoad } from "@/mix/play"
-import { useDiscoverPage, useDiscoverSource, useDiscoverStore } from "@/stores/discoverStore"
+import { useYouTubePage, useYouTubeSource, useYouTubeStore } from "@/stores/youtubeStore"
 import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import type { Song } from "@/types"
 
-export function DiscoverView() {
-  const source = useDiscoverSource()
-  const { query, songs, status, setQuery, load } = useDiscoverPage()
+export function YouTubeView() {
+  const source = useYouTubeSource()
+  const { query, songs, status, fault, setQuery, load } = useYouTubePage()
   const waits = source !== null && status === "loading"
   const slow = useSlow(waits, 400)
   const play = (list: Song[], at?: number) => newLoad().play(list[at ?? 0], list, null, undefined, at)
   const some = songs.length > 0
-  const name = source?.name ?? "This source"
+  const name = "YouTube"
 
   return (
     <div className="pb-4">
@@ -47,13 +47,13 @@ export function DiscoverView() {
         ) : status === "idle" ? (
           <Nothing place={{ kind: "to-search", name }} />
         ) : status === "unreachable" ? (
-          <Nothing place={{ kind: "offline", name }} onAction={() => void load(source.id, { again: true })} />
+          <Nothing place={fault ? { kind: "yt-dlp", ...fault } : { kind: "offline", name }} onAction={() => void load(source.id, { again: true })} />
         ) : status === "here" && !some ? (
           <Nothing place={{ kind: "search", query }} onAction={() => setQuery("")} />
         ) : (
           <div data-waiting={waits || undefined}>
             {songs.map((song, at) => (
-              <DiscoverRow key={song.id} song={song} at={at} onPlay={() => play(songs, at)} />
+              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(songs, at)} />
             ))}
             {slow && <GraySongs />}
           </div>
@@ -82,10 +82,10 @@ function GraySongs() {
 }
 
 /** Looks as a row of the history does, with what puts the song into the library. */
-function DiscoverRow({ song, at, onPlay }: { song: Song; at: number; onPlay: () => void }) {
+function FoundRow({ song, at, onPlay }: { song: Song; at: number; onPlay: () => void }) {
   const playing = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
-  const adding = useDiscoverStore((s) => s.adding.has(song.id))
-  const add = useDiscoverStore((s) => s.addToLibrary)
+  const adding = useYouTubeStore((s) => s.adding.has(song.id))
+  const add = useYouTubeStore((s) => s.addToLibrary)
   const here = !isGuest(song)
   const target = () => songsTarget([song], { play: onPlay })
   const menu = menuProps(target)

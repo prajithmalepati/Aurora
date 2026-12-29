@@ -14,20 +14,20 @@ vi.mock("@/night/appStage", () => ({ stage: { expect: () => {} } }))
 vi.mock("@/components/shelf/CoverShelf", () => ({ CoverShelf: () => null }))
 vi.mock("@/components/shelf/FlatOver", () => ({ FlatOver: () => null }))
 
-const { DiscoverView } = await import("../DiscoverView")
+const { YouTubeView } = await import("../YouTubeView")
 const { useAddonStore } = await import("@/stores/addonStore")
-const { useDiscoverStore } = await import("@/stores/discoverStore")
+const { useYouTubeStore } = await import("@/stores/youtubeStore")
 const { usePlayerStore } = await import("@/stores/playerStore")
 const { Sidebar } = await import("@/components/layout/Sidebar")
 const { useMenu } = await import("@/stores/menuStore")
 const { libraryChanged } = await import("@/mix/stale")
 
-const shelf: Addon = {
-  id: "aurora.shelf", name: "Shelf", version: "1", base_url: "builtin:aurora.shelf", enabled: true, fail_count: 0,
+const youtube: Addon = {
+  id: "aurora.youtube", name: "YouTube", version: "1", base_url: "builtin:aurora.youtube", enabled: true, fail_count: 0,
   last_ok_at: null, built_in: true,
 }
 const track = (id: string, more: Partial<AddonSearchTrack> = {}): AddonSearchTrack => ({ id, title: `Song ${id}`, artist: "A Maker", duration: 60, ...more })
-const saved = (id: number, title: string) => ({ id, title, artist: "A Maker", file_path: null, source: "addon:aurora.shelf", tags: [], playlists: [] }) as unknown as Song
+const saved = (id: number, title: string) => ({ id, title, artist: "A Maker", file_path: null, source: "addon:aurora.youtube", tags: [], playlists: [] }) as unknown as Song
 
 /** What the source answers, by a part of the question. */
 let answers: Record<string, () => Promise<AddonSearchTrack[]> | AddonSearchTrack[]>
@@ -40,7 +40,7 @@ const pressRow = (page: Drawn, name: string) =>
 
 /** The page as it opens, and with `words` typed into it. */
 async function open(words = "songs") {
-  const page = await draw(<DiscoverView />)
+  const page = await draw(<YouTubeView />)
   if (words) await type(page, words)
   await wait(500)
   return page
@@ -58,8 +58,8 @@ beforeEach(() => {
     if (!answer) throw new Error("no answer")
     return { data: { tracks: await answer[1]() } }
   })
-  useAddonStore.setState({ addons: [shelf] })
-  useDiscoverStore.getState().setQuery("")
+  useAddonStore.setState({ addons: [youtube] })
+  useYouTubeStore.getState().setQuery("")
   usePlayerStore.setState({ currentSong: null, queue: [], queueIndex: 0 })
 })
 afterEach(async () => {
@@ -67,7 +67,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-describe("the search in a source that comes with Aurora", () => {
+describe("the page YouTube", () => {
   it("plays the pressed song at once with the others in the queue, and saves nothing", async () => {
     const page = await open()
     await pressRow(page, "Play Song two by A Maker")
@@ -80,7 +80,7 @@ describe("the search in a source that comes with Aurora", () => {
   it("asks nobody before something is typed, and then once after a pause", async () => {
     answers["q=boats"] = () => [track("boat")]
     const page = await open("")
-    expect(page.text()).toContain("Search Shelf for a song or an artist.")
+    expect(page.text()).toContain("Search YouTube for a song or an artist.")
     await type(page, "b")
     await wait(500)
     expect(asked()).toEqual([])
@@ -89,7 +89,7 @@ describe("the search in a source that comes with Aurora", () => {
     await type(page, "boats")
     await wait(500)
     expect(page.text()).toContain("Song boat")
-    expect(asked()).toEqual(["/addons/aurora.shelf/search?limit=20&q=boats"])
+    expect(asked()).toEqual(["/addons/aurora.youtube/search?limit=20&q=boats"])
   })
 
   it("says that nothing was found of the words it looked for only", async () => {
@@ -101,7 +101,7 @@ describe("the search in a source that comes with Aurora", () => {
     await wait(500)
     expect(page.text()).toContain("Song one")
     await type(page, "")
-    expect(page.text()).toContain("Search Shelf for")
+    expect(page.text()).toContain("Search YouTube for")
     expect(page.text()).not.toContain("Song one")
   })
 
@@ -130,7 +130,7 @@ describe("the search in a source that comes with Aurora", () => {
   it("says so without a connection, asks nobody, and asks again by itself on a press", async () => {
     online.onLine = false
     const page = await open()
-    expect(page.text()).toContain("Shelf cannot be reached.")
+    expect(page.text()).toContain("YouTube cannot be reached.")
     expect(asked()).toEqual([])
     online.onLine = true
     await page.press("Try again")
@@ -138,13 +138,24 @@ describe("the search in a source that comes with Aurora", () => {
     expect(page.text()).toContain("Song one")
   })
 
+  it("names yt-dlp when that is what does not work", async () => {
+    answers["q=songs"] = () => Promise.reject(Object.assign(new Error("yt-dlp was not found on this computer."), { status: 501 }))
+    const page = await open()
+    expect(page.text()).toContain("yt-dlp was not found on this computer.")
+    answers["q=songs"] = () => Promise.reject(Object.assign(new Error("YouTube cannot be reached."), { status: 502 }))
+    await page.press("Try again")
+    await wait()
+    expect(page.text()).toContain("YouTube cannot be reached.")
+    expect(page.text()).not.toContain("yt-dlp")
+  })
+
   it("gives up on a source that never answers", async () => {
     answers["q=songs"] = () => new Promise(() => {})
     const page = await open()
-    await wait(14_000)
+    await wait(34_000)
     expect(page.text()).not.toContain("cannot be reached")
     await wait(2_000)
-    expect(page.text()).toContain("Shelf cannot be reached.")
+    expect(page.text()).toContain("YouTube cannot be reached.")
   })
 
   it("adds a song to the library, here and in the queue, but leaves the one that plays alone", async () => {
@@ -154,9 +165,9 @@ describe("the search in a source that comes with Aurora", () => {
     const playing = usePlayerStore.getState().currentSong!.id
     await page.press("Add Song three to library")
     await page.press("Add Song one to library")
-    expect(api.post.mock.calls[0]).toEqual(["/addons/aurora.shelf/save", expect.objectContaining({ external_id: "three", title: "Song three" })])
+    expect(api.post.mock.calls[0]).toEqual(["/addons/aurora.youtube/save", expect.objectContaining({ external_id: "three", title: "Song three" })])
     expect(page.button("Song three is in your library")).toMatchObject({ disabled: true })
-    expect(useDiscoverStore.getState().songs.map((s) => s.id > 0)).toEqual([true, false, true])
+    expect(useYouTubeStore.getState().songs.map((s) => s.id > 0)).toEqual([true, false, true])
     const { queue, currentSong } = usePlayerStore.getState()
     expect([currentSong!.id, queue[0].id, queue[2].id]).toEqual([playing, playing, 3])
   })
@@ -185,17 +196,17 @@ describe("the search in a source that comes with Aurora", () => {
   })
 
   it("is off when its source is", async () => {
-    useAddonStore.setState({ addons: [{ ...shelf, enabled: false }] })
+    useAddonStore.setState({ addons: [{ ...youtube, enabled: false }] })
     const page = await open("")
-    expect(page.text()).toContain("This source is switched off.")
+    expect(page.text()).toContain("YouTube is switched off.")
     expect(asked()).toEqual([])
   })
 
   it("is in the side bar while its source is on; the source is not listed with the add-ons", async () => {
     const bar = await draw(<Sidebar currentView={{ kind: "all-songs" }} onViewChange={() => {}} />)
-    expect(bar.button("Shelf")).toBeDefined()
+    expect(bar.button("YouTube")).toBeDefined()
     expect(bar.text()).not.toContain("Online")
-    await act(async () => useAddonStore.setState({ addons: [{ ...shelf, enabled: false }] }))
-    expect(bar.button("Shelf")).toBeUndefined()
+    await act(async () => useAddonStore.setState({ addons: [{ ...youtube, enabled: false }] }))
+    expect(bar.button("YouTube")).toBeUndefined()
   })
 })

@@ -18,6 +18,7 @@ const ALL: Place[] = [
   { kind: "query" },
   { kind: "offline", name: "Shelf" },
   { kind: "source-off", name: "Shelf" },
+  { kind: "yt-dlp", said: "yt-dlp was not found on this computer.", missing: true },
   { kind: "unreadable", what: "history" },
 ]
 
