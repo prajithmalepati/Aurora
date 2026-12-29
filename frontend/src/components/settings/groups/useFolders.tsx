@@ -15,7 +15,7 @@ import { useSongStore } from "@/stores/songStore"
 import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
 import { Action, Switch } from "../controls"
 import type { Setting } from "../setting"
-import { commonRoot, folderFacts, slashed, type Watched } from "../folderFacts"
+import { commonRoot, folderFacts, slashed, within, type Watched } from "../folderFacts"
 import { useMoveIn } from "../useMoveIn"
 import { useTagFile } from "../useTagFile"
 import { useTidyTags } from "../useTidyTags"
@@ -284,7 +284,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   // without the server's counts nobody can tell which songs lie outside the watched folders
   const watched = folders?.every((f) => f.song_count !== undefined) ? folders.reduce((n, f) => n + f.song_count!, 0) : all
   const root = commonRoot(tree)
-  if (folders && root && all > watched && !folders.some((f) => root.startsWith(f.folder_path))) {
+  if (folders && root && all > watched && !folders.some((f) => within(root, f.folder_path))) {
     rows.push({
       id: "folder-once",
       group: "folders",
