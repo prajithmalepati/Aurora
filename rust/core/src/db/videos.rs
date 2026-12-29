@@ -260,6 +260,68 @@ pub fn film_words(line: &ImportSong) -> Option<String> {
     Some(format!("{} {film}", loose(&without_language(&without_film(&title).0))))
 }
 
+/// A song in a collection of lyrics.
+pub struct Sung<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub seconds: f64,
+}
+
+/// Seconds between a song and words that are to follow it.
+const IN_TIME_S: f64 = 2.0;
+
+/// What a song from YouTube is called without what is only said of the video: its title, and its film or whoever sings.
+/// `line` has the names a playlist gave it, or the title of the video with its channel as the artist.
+pub fn lyric_names(line: &ImportSong) -> Option<(String, String)> {
+    const OF_VIDEO: [&str; 8] = ["video", "audio", "lyrical", "lyric", "lyrics", "official", "4k", "hd"];
+    let title = strict(&line.title);
+    let artist = artist_keys(&line.artist).into_iter().next();
+    let is_video = title.contains('|') || title.contains(" ll ") || words(&title).iter().any(|w| OF_VIDEO.contains(&w.as_str()));
+    if !is_video {
+        let film = albums_of(&title, line.album.as_deref()).pop();
+        return Some((loose(&without_language(&without_film(&title).0)), film.or(artist)?));
+    }
+    let (bare, film) = without_film(&title);
+    let mut names = parts(&bare).into_iter().map(words).filter_map(|part| {
+        let from = part.iter().position(|w| !is_note(w))?;
+        let to = part.iter().rposition(|w| !is_note(w))?;
+        Some(part[from..=to].join(" "))
+    });
+    Some((names.next()?, film.or_else(|| names.next()).or(artist)?))
+}
+
+/// The one of `found` that surely has the words of this song, its names as in [`lyric_names`].
+pub fn by_words(line: &ImportSong, found: &[Sung]) -> Option<usize> {
+    let wanted = Wanted::of(line);
+    let written: Vec<String> = found.iter().map(|s| format!("{} | {} | {}", s.title, s.album, s.artist)).collect();
+    let videos: Vec<Video> = found
+        .iter()
+        .zip(&written)
+        .map(|(s, title)| Video { title, channel: s.artist, seconds: s.seconds, official: true })
+        .collect();
+    let near = |video: &Video| apart(wanted.seconds, Some(video.seconds)).is_some_and(|s| s <= IN_TIME_S);
+    let direct = wanted.best(&videos, |video| wanted.fits(video).filter(|_| near(video)));
+    // the title of a video names the song somewhere in it
+    direct.or_else(|| {
+        let video = Video { title: &line.title, channel: &line.artist, seconds: wanted.seconds?, official: false };
+        let is_named = |s: &Sung| {
+            let song = ImportSong {
+                title: s.title.into(),
+                artist: s.artist.into(),
+                album: Some(s.album.into()),
+                duration: Some(s.seconds),
+                ..ImportSong::default()
+            };
+            Wanted::of(&song).fits(&video).is_some()
+        };
+        wanted.best(&videos, |sung| {
+            let at = videos.iter().position(|v| std::ptr::eq(v, sung))?;
+            (near(sung) && is_named(&found[at])).then_some(Fit::Sure)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +448,44 @@ mod tests {
             let boats = line("Paper Boats", "Mira Vale", "Harbor", unknown);
             assert_eq!(by_names(&boats, &[of_film(200.0, false), of_film(300.0, true)], true), Some(1));
         }
+    }
+
+    #[test]
+    fn lyrics_are_asked_for_with_the_names_of_the_song_and_not_of_the_video() {
+        for (title, artist, album, names) in [
+            (r#"Paper Boats (From "Glass Harbor")"#, "Mira Vale", "Hits", ("paper boats", "glass harbor")),
+            ("Paper Boats - Telugu", "Mira Vale", "Glass Harbor (Telugu)", ("paper boats", "glass harbor")),
+            ("Low - High Song", "Mira Vale, Ines", "", ("low high song", "mira vale")),
+            ("Paper Boats Full Video Song | Glass Harbor | Ines", "Tide Music", "", ("paper boats", "glass harbor")),
+            ("Paper Boats (Official Video)", "Mira Vale", "", ("paper boats", "mira vale")),
+            (r#"Paper Boats - Lyrical (From "Glass Harbor")"#, "Tide Music", "", ("paper boats", "glass harbor")),
+        ] {
+            let (title, other) = lyric_names(&line(title, artist, album, None)).unwrap();
+            assert_eq!((title.as_str(), other.as_str()), names);
+        }
+        assert_eq!(lyric_names(&line("Paper Boats", "", "", None)), None);
+        assert_eq!(lyric_names(&line("Official Video", "Mira Vale", "", None)), None);
+    }
+
+    #[test]
+    fn words_are_taken_only_from_the_song_itself() {
+        let sung = |title, artist, album, seconds| Sung { title, artist, album, seconds };
+        let row = line(r#"Paper Boats (From "Glass Harbor")"#, "Ines", "Hits", Some(200.0));
+        let video = line("Glass Harbor Songs | Paper Boats Full Video Song | Ines, Fen Harker", "Tide Music", "", Some(200.0));
+        for asked in [&row, &video] {
+            let fits = |s| by_words(asked, &[s]).is_some();
+            assert!(fits(sung("Paper Boats", "Somebody Else", "Glass Harbor", 201.0)), "{}", asked.title);
+            assert!(fits(sung("Paper Boats", "Mira Vale & Ines", "Best", 198.0)), "{}", asked.title);
+            assert!(!fits(sung("Paper Boats", "Somebody Else", "Other Harbor", 200.0)), "{}", asked.title);
+            assert!(!fits(sung("Paper Planes", "Ines", "Glass Harbor", 200.0)), "{}", asked.title);
+            assert!(!fits(sung("Paper Boats", "Ines", "Glass Harbor", 203.0)), "{}", asked.title);
+            assert!(!fits(sung("Paper Boats (Live)", "Ines", "Glass Harbor", 200.0)), "{}", asked.title);
+        }
+        let dubbed = line("Paper Boats [TELUGU]", "Ines", "Glass Harbor", Some(200.0));
+        let hits = [sung("Paper Boats [Hindi]", "Ines", "Glass Harbor", 200.0), sung("Paper Boats", "Ines", "Glass Harbor", 201.0)];
+        assert_eq!(by_words(&dubbed, &hits), Some(1));
+        assert_eq!(by_words(&line("Paper Boats", "Ines", "", Some(200.0)), &hits), Some(1), "one without a language first");
+        assert_eq!(by_words(&line("Paper Boats", "Ines", "Glass Harbor", None), &hits), None);
     }
 
     #[test]

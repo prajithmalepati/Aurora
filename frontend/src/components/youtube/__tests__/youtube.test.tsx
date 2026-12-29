@@ -7,7 +7,7 @@ vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, remo
 vi.stubGlobal("Element", class {})
 const online = { onLine: true, userAgent: "", platform: "" }
 vi.stubGlobal("navigator", online)
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
 vi.mock("@/lib/api", () => ({ api, getBaseUrl: () => "", withToken: (u: string) => u, BASE_URL: () => "" }))
 vi.mock("@/lib/toast", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn(), undo: vi.fn() }) }))
 vi.mock("@/night/appStage", () => ({ stage: { expect: () => {} } }))
@@ -19,6 +19,8 @@ const { useAddonStore } = await import("@/stores/addonStore")
 const { useYouTubeStore } = await import("@/stores/youtubeStore")
 const { usePlayerStore } = await import("@/stores/playerStore")
 const { Sidebar } = await import("@/components/layout/Sidebar")
+const { useSongStore } = await import("@/stores/songStore")
+const { chooseOnYouTube } = await import("@/stores/youtubeStore")
 const { useMenu } = await import("@/stores/menuStore")
 const { libraryChanged } = await import("@/mix/stale")
 
@@ -147,6 +149,28 @@ describe("the page YouTube", () => {
     await wait()
     expect(page.text()).toContain("YouTube cannot be reached.")
     expect(page.text()).not.toContain("yt-dlp")
+  })
+
+  it("does not blame yt-dlp when YouTube refuses for a while", async () => {
+    answers["q=songs"] = () => Promise.reject(Object.assign(new Error("YouTube refuses more requests from here for now."), { status: 429 }))
+    const page = await open()
+    expect(page.text()).toContain("YouTube refuses more requests from here for now.")
+    expect(page.text()).toContain("Try again in an hour or so.")
+  })
+
+  it("asks which song a waiting row is, keeps the answer with the row and goes back to the playlist", async () => {
+    const row = { id: 7, position: 0, title: 'Paper Boats (From "Harbor")', artist: "Mira Vale", album: "Harbor (Telugu)", duration: 200, maybe: null }
+    answers["q=Paper+Boats+Harbor"] = () => [track("one", { artworkURL: "https://c.example/1.jpg" }), track("two")]
+    api.put.mockResolvedValue({ data: { id: 3, songs: [], waiting: [] } })
+    chooseOnYouTube(3, row)
+    const page = await open("")
+    expect(page.text()).toContain("Which one is “Paper Boats (From \"Harbor\")” by Mira Vale?")
+    await page.press("Use this one: Song one")
+    expect(api.put).toHaveBeenCalledWith("/playlists/3/waiting/7/outside", { addon_id: "aurora.youtube", id: "one", cover: "https://c.example/1.jpg" })
+    expect(useSongStore.getState().view).toEqual({ kind: "playlist", playlistId: 3 })
+    useSongStore.getState().setView({ kind: "youtube" })
+    await wait()
+    expect(page.text()).not.toContain("Use this one")
   })
 
   it("gives up on a source that never answers", async () => {

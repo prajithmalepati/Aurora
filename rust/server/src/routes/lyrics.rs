@@ -15,14 +15,19 @@ use serde_json::{json, Value};
 use aurora_core::db::lyrics::{
     self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
+use aurora_core::db::queries::ImportSong;
+use aurora_core::db::videos::{self, Sung};
+use aurora_core::db::waiting;
 use aurora_core::home_address;
 use aurora_core::lyrics::latin::latin_lines;
 use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
 use aurora_core::proxy;
+use aurora_core::scanner::parse_artists;
 use aurora_core::scrobble::secrets;
 
 use super::envelope;
+use super::sources::YOUTUBE_SONG;
 use crate::AppState;
 
 pub(super) const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
@@ -41,6 +46,7 @@ pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/songs/{song_id}/lyrics", get(get_lyrics))
         .route("/api/lyrics/address", get(get_address).put(set_address))
+        .route("/api/lyrics/outside", get(get_outside))
 }
 
 fn address_body(own: Option<&str>) -> Value {
@@ -95,6 +101,7 @@ async fn set_address(State(state): State<Arc<AppState>>, Json(body): Json<Addres
 }
 
 /// One lyrics result before it is stored or serialised.
+#[derive(Clone)]
 struct Found {
     source: String,
     synced: Option<Vec<SyncedLine>>,
@@ -301,6 +308,11 @@ fn best_hit(hits: &[Value], title: &str, artist: &str, duration: f64) -> Option<
         .map(|(_, found)| found)
 }
 
+fn names_of(song: &SongLookup) -> ImportSong {
+    let SongLookup { title, artist, album, duration, .. } = song.clone();
+    ImportSong { title, artist, album, duration, ..ImportSong::default() }
+}
+
 async fn lrclib_lookup(base: &str, song: &SongLookup) -> Online {
     let Some(client) = client(Duration::from_secs(8)) else {
         return Online::Failed(None);
@@ -334,6 +346,122 @@ async fn lrclib_lookup(base: &str, song: &SongLookup) -> Online {
             .and_then(|hits| best_hit(hits, &title, &artist, duration))
             .map_or(Online::Untimed(exact), Online::Timed),
         Err(()) => Online::Failed(exact),
+    }
+}
+
+/// The words of a song from YouTube, whose names are a playlist's or the video's.
+async fn video_lookup(base: &str, song: &ImportSong) -> Online {
+    let Some((title, other)) = videos::lyric_names(song).filter(|_| song.duration.is_some_and(|d| d >= 1.0)) else {
+        return Online::Untimed(None);
+    };
+    let Some(client) = client(Duration::from_secs(8)) else {
+        return Online::Failed(None);
+    };
+    let mut ways = vec![vec![("q", format!("{title} {other}"))]];
+    let artist = parse_artists(&song.artist).0;
+    if !song.artist.trim().is_empty() && !artist.eq_ignore_ascii_case(&other) {
+        ways.push(vec![("track_name", title), ("artist_name", artist)]);
+    }
+    let mut untimed = None;
+    for way in ways {
+        let Ok(hits) = ask(&client, base, "/api/search", &way).await else { return Online::Failed(untimed) };
+        let mut hits: Vec<Value> = hits.and_then(|hits| hits.as_array().cloned()).unwrap_or_default();
+        while let Some(at) = videos::by_words(song, &hits.iter().map(sung).collect::<Vec<_>>()) {
+            match words_of(&hits.remove(at)) {
+                Some(found) if found.synced.is_some() => return Online::Timed(found),
+                found => untimed = untimed.or(found),
+            }
+        }
+    }
+    Online::Untimed(untimed)
+}
+
+fn sung(hit: &Value) -> Sung<'_> {
+    let text = |key: &str| hit[key].as_str().unwrap_or_default();
+    // one without a length is of no song
+    let seconds = hit["duration"].as_f64().unwrap_or(f64::MAX);
+    Sung { title: text("trackName"), artist: text("artistName"), album: text("albumName"), seconds }
+}
+
+/// Answers about songs that are not in the library, for as long as Aurora runs.
+#[derive(Default)]
+pub(crate) struct Remembered(std::sync::Mutex<HashMap<String, Option<Found>>>);
+
+const MOST_REMEMBERED: usize = 200;
+
+impl Remembered {
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<Found>>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Outside {
+    /// What its source calls it, or the waiting row of a playlist.
+    external_id: String,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration: Option<f64>,
+    online: Option<String>,
+}
+
+/// GET /api/lyrics/outside: the words of a song from YouTube that is not in the library. It has no file to look into.
+async fn get_outside(State(state): State<Arc<AppState>>, Query(asked): Query<Outside>) -> Response {
+    let mut song = ImportSong {
+        title: asked.title,
+        artist: asked.artist,
+        album: asked.album,
+        duration: asked.duration,
+        ..ImportSong::default()
+    };
+    if let Some(row) = super::addons::waiting_row(&asked.external_id) {
+        match waiting::wanted(&*state.conn.lock().await, row) {
+            Ok(Some((wanted, _))) => song = wanted,
+            // it has been removed; what the player knows of it will do
+            Ok(None) => {}
+            Err(e) => return internal(e),
+        }
+    }
+    if asked.online.as_deref() != Some("1") {
+        return reply(None).await;
+    }
+    let remembered = &state.addon_state.words;
+    let base = lookup_address(&state);
+    let key = format!("{base}\n{}\n{}\n{:?}\n{:?}", song.title, song.artist, song.album, song.duration);
+    let known = remembered.all().get(&key).cloned();
+    if let Some(known) = known {
+        return reply(known).await;
+    }
+    match video_lookup(&base, &song).await {
+        Online::Timed(found) => {
+            remember(remembered, key, Some(found.clone()));
+            reply(Some(found)).await
+        }
+        Online::Untimed(found) => {
+            remember(remembered, key, found.clone());
+            reply(found).await
+        }
+        Online::Failed(found) => reply_failed(found).await,
+    }
+}
+
+fn remember(remembered: &Remembered, key: String, found: Option<Found>) {
+    let mut all = remembered.all();
+    if all.len() >= MOST_REMEMBERED {
+        all.clear();
+    }
+    all.insert(key, found);
+}
+
+/// What there is, though the lookup did not work.
+async fn reply_failed(found: Option<Found>) -> Response {
+    match body(found).await {
+        Ok(mut data) => {
+            data["failed"] = json!(true);
+            envelope::ok(data, "ok").into_response()
+        }
+        Err(e) => e,
     }
 }
 
@@ -424,7 +552,13 @@ async fn get_lyrics(
         return reply(own.or(earlier)).await;
     }
 
-    match lrclib_lookup(&lookup_address(&state), &song).await {
+    let base = lookup_address(&state);
+    let looked_up = if song.source.as_deref() == Some(YOUTUBE_SONG) {
+        video_lookup(&base, &names_of(&song)).await
+    } else {
+        lrclib_lookup(&base, &song).await
+    };
+    match looked_up {
         Online::Timed(found) => {
             keep(&state, song_id, Some(&found), true).await;
             reply(Some(found)).await
@@ -437,15 +571,7 @@ async fn get_lyrics(
             }
             reply(found).await
         }
-        Online::Failed(theirs) => {
-            match body(own.or(theirs).or(earlier)).await {
-                Ok(mut data) => {
-                    data["failed"] = json!(true);
-                    envelope::ok(data, "ok").into_response()
-                }
-                Err(e) => e,
-            }
-        }
+        Online::Failed(theirs) => reply_failed(own.or(theirs).or(earlier)).await,
     }
 }
 

@@ -8,13 +8,13 @@ import { isPlayable } from "@/stores/playerStore"
 export const playlistSongToSong = (s: PlaylistSong): Song => ({ ...s, playlists: [], created_at: "", updated_at: "" })
 
 /** The song from YouTube that plays for a gray row. `absent`: YouTube was asked and does not have it. Null for a row that
-    has a question to answer or names no artist, and while `youTube`, the id of the source, is not there. */
+    has a question to answer or names neither artist nor album, and while `youTube`, the id of the source, is not there. */
 export function standIn(row: WaitingSong, youTube: string | null): Song | "absent" | null {
-  const named = row.artist.trim() || row.title.includes(" - ")
+  const named = row.artist.trim() || row.album?.trim() || row.title.includes(" - ") || row.outside
   if (!youTube || row.maybe || !named) return null
   const song = guestOfRow(youTube, row)
   const known = useOutside.getState().known.get(song.id)
-  if (known === null) return "absent"
+  if (known === null || (!known && !row.outside && row.not_found_at)) return "absent"
   return known?.cover ? { ...song, artwork_url: known.cover } : song
 }
 

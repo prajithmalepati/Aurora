@@ -41,6 +41,8 @@ export type Target =
       play?: () => void
       removeFromPlaylist?: (songs: Song[]) => void
       trim?: () => void
+      /** opens YouTube to say which song a waiting row is; with no songs where nothing plays for it */
+      choose?: () => void
       /** after the songs were added to a playlist, removed or deleted */
       done?: () => void
     } & About)
@@ -58,6 +60,7 @@ export type ItemId =
   | "next"
   | "queue"
   | "addToLibrary"
+  | "choose"
   | "playlists"
   | "tags"
   | "album"

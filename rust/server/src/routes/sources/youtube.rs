@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::super::addons::AddonState;
 use super::yt_dlp::{YtDlp, no, out_of_date};
-use super::{Answer, Call, Refusal, Source};
+use super::{Answer, Call, Refusal, Source, When};
 
 /// Longer than this it is an album, a mix or a talk.
 const LONGEST_SONG: i64 = 20 * 60;
@@ -86,10 +86,17 @@ impl YouTube {
         Self { program: YtDlp::new(program, patience), files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
     }
 
-    async fn search(&self, words: &str, limit: u32, ahead: bool) -> Result<Vec<Video>, Refusal> {
+    /// With another pause between the searches of [`When::Sometime`].
+    #[must_use]
+    pub fn pausing(mut self, pause: Duration) -> Self {
+        self.program.pause = pause;
+        self
+    }
+
+    async fn search(&self, words: &str, limit: u32, when: When) -> Result<Vec<Video>, Refusal> {
         let words: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LONGEST_SEARCH).collect();
         let what = format!("ytsearch{}:{}", limit.clamp(1, MOST_FOUND), words.trim());
-        let answer = self.program.ask(&["--flat-playlist", "-J"], &what, ahead).await?;
+        let answer = self.program.ask(&["--flat-playlist", "-J"], &what, when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         let found = answer["entries"].as_array().ok_or_else(out_of_date)?;
         let mut songs: Vec<Video> = found.iter().filter_map(Video::read).collect();
@@ -98,29 +105,29 @@ impl YouTube {
     }
 
     /// By the code of the recording, which a label gives YouTube with the song, then by its names, then by its film.
-    async fn look_for(&self, wanted: &ImportSong, names: &str, ahead: bool) -> Result<Outside, Refusal> {
+    async fn look_for(&self, wanted: &ImportSong, names: &str, when: When) -> Result<Outside, Refusal> {
         let judge = |found: &[Video], by: fn(&ImportSong, &[videos::Video]) -> Option<usize>| {
             let read: Vec<videos::Video> = found.iter().map(Video::to_judge).collect();
-            by(wanted, &read).map(|at| Outside { id: found[at].id.clone(), cover: found[at].cover.clone() })
+            by(wanted, &read).map(|at| Outside { id: found[at].id.clone(), cover: found[at].cover.clone(), chosen: false })
         };
         if let Some(code) = &wanted.isrc {
-            let found = self.search(&format!("\"{code}\""), MOST_BY_CODE, ahead).await?;
+            let found = self.search(&format!("\"{code}\""), MOST_BY_CODE, when).await?;
             if let Some(song) = judge(&found, videos::by_code) {
                 return Ok(song);
             }
         }
-        let mut found = self.search(names, LOOKED_AT, ahead).await?;
+        let mut found = self.search(names, LOOKED_AT, when).await?;
         if let Some(song) = judge(&found, |line, videos| videos::by_names(line, videos, false)) {
             return Ok(song);
         }
         if let Some(words) = videos::film_words(wanted) {
-            found.extend(self.search(&words, LOOKED_AT, ahead).await?);
+            found.extend(self.search(&words, LOOKED_AT, when).await?);
         }
         judge(&found, |line, videos| videos::by_names(line, videos, true)).ok_or_else(not_there)
     }
 
     /// The address of a song's sound, asked for once however many wait for it. `ended`: one that does not work any more.
-    async fn address(&self, id: &str, ended: Option<&str>, ahead: bool) -> Result<Address, Refusal> {
+    async fn address(&self, id: &str, ended: Option<&str>, when: When) -> Result<Address, Refusal> {
         let place = self.known.place(id);
         let mut known = place.lock().await;
         match &*known {
@@ -128,7 +135,7 @@ impl YouTube {
             Some(Known::Refused(refusal, when)) if when.elapsed() < REFUSED_FOR => return Err(refusal.clone()),
             _ => {}
         }
-        let answer = self.ask_address(id, ahead).await;
+        let answer = self.ask_address(id, when).await;
         *known = Some(match &answer {
             Ok(at) => Known::At(at.clone()),
             Err(refusal) => Known::Refused(refusal.clone(), Instant::now()),
@@ -136,9 +143,9 @@ impl YouTube {
         answer
     }
 
-    async fn ask_address(&self, id: &str, ahead: bool) -> Result<Address, Refusal> {
+    async fn ask_address(&self, id: &str, when: When) -> Result<Address, Refusal> {
         let options = ["-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(.{url,ext,live_status})j"];
-        let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), ahead).await?;
+        let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         if answer["live_status"] == "is_live" {
             return Err(no(StatusCode::NOT_FOUND, "This is a live stream, not a song."));
@@ -178,12 +185,13 @@ impl Source for YouTube {
             match call {
                 Call::Search { q, .. } if q.trim().is_empty() => Ok(json!({"tracks": []})),
                 Call::Search { q, limit } => {
-                    let found = self.search(q, limit, false).await?;
+                    let found = self.search(q, limit, When::Now).await?;
                     Ok(json!({"tracks": found.iter().map(Video::track).collect::<Vec<_>>()}))
                 }
                 Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
                 Call::Stream { id, ended, ahead } => {
-                    let at = self.address(id, ended, ahead).await?;
+                    let when = if ahead { When::Ahead } else { When::Now };
+                    let at = self.address(id, ended, when).await?;
                     Ok(json!({"url": at.url, "format": at.format, "expiresAt": at.ends}))
                 }
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
@@ -191,13 +199,16 @@ impl Source for YouTube {
         })
     }
 
-    fn find<'a>(&'a self, wanted: &'a ImportSong, ahead: bool) -> Answer<'a, Outside> {
+    fn find<'a>(&'a self, wanted: &'a ImportSong, when: When) -> Answer<'a, Outside> {
         Box::pin(async move {
             let wanted = &with_artist(wanted);
             if wanted.title.trim().is_empty() || (wanted.artist.trim().is_empty() && videos::film_words(wanted).is_none()) {
                 return Err(not_there());
             }
             let words = format!("{} {}", wanted.artist, wanted.title).trim().to_string();
+            if when == When::Sometime {
+                return self.look_for(wanted, &words, when).await;
+            }
             let place = self.found.place(&format!("{words}\n{:?}\n{:?}\n{:?}", wanted.album, wanted.duration, wanted.isrc));
             let mut found = place.lock().await;
             if let Some((answer, when)) = &*found {
@@ -206,7 +217,7 @@ impl Source for YouTube {
                     return answer.clone();
                 }
             }
-            let answer = self.look_for(wanted, &words, ahead).await;
+            let answer = self.look_for(wanted, &words, when).await;
             *found = Some((answer.clone(), Instant::now()));
             answer
         })

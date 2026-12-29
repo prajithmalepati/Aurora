@@ -15,6 +15,7 @@ const SONGS = [
   ["Seven Quiet Rooms with a Very Long Name That Does Not Fit Its Line on Any Window", "A Maker of the Tide with Quite a Long Name - Topic", 45],
   ["Undertow", "Marlo Finch - Topic", 45], ["Somebody hums the tide in a kitchen", "Fen Harker", 45],
   ["One Hour of Tide", "Fen Harker", 3600],
+  ["Low Lantern Full Video Song | Salt Harbor | Ines", "Harbor Music", 45, true],
 ]
 const id = (at) => `song0000${String(at).padStart(3, "0")}`
 
@@ -62,7 +63,7 @@ export async function fakeYouTube(port) {
   write("asked", "")
   return {
     state,
-    /** `offline`, `old`, `slow`, or nothing for one that works. */
+    /** `offline`, `old`, `refused`, `slow`, or nothing for one that works. */
     mode: (mode) => write("mode", mode),
     /** These songs are found, but have no sound any more. */
     gone: tell,

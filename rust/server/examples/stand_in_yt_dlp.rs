@@ -2,7 +2,7 @@
 //!
 //! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound and, if a label gave it, the
 //! `isrc` it is found by. `mode`, if it is there:
-//! `offline`, `old`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
+//! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
 
 use std::io::{Read, Write};
@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
     match mode.trim() {
         "offline" => fail("Unable to download API page: Failed to resolve 'www.youtube.com' (caused by TransportError)"),
         "old" => fail("[youtube] Unable to extract the player; please report this issue. Confirm you are on the latest version"),
+        "refused" => fail("[youtube:search] Unable to download API page: HTTP Error 429: Too Many Requests"),
         "slow" => std::thread::sleep(Duration::from_secs(1)),
         "long" => loop {
             std::io::stdout().write_all(&[b' '; 65536])?;

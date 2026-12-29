@@ -41,8 +41,9 @@ export function guestOf(addonId: string, track: AddonSearchTrack): Song {
 /** What stands before a waiting row's id, as the sidecar knows it: which song it is there, the source has to find first. */
 const ROW = "row:"
 
-export const guestOfRow = (addonId: string, row: WaitingSong) =>
-  guestOf(addonId, { id: `${ROW}${row.id}`, title: row.title, artist: row.artist, album: row.album, duration: row.duration, artworkURL: row.outside?.cover })
+/** One the listener chose for the row is that song and no other: nothing kept of another one's sound is played for it. */
+export const guestOfRow = (addonId: string, { id, title, artist, album, duration, outside }: WaitingSong) =>
+  guestOf(addonId, { id: outside?.chosen ? outside.id : `${ROW}${id}`, title, artist, album, duration, artworkURL: outside?.cover })
 
 export const isOfRow = (song: Song) => isGuest(song) && !!song.external_id?.startsWith(ROW)
 

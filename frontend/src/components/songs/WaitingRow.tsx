@@ -19,6 +19,8 @@ export interface WaitingActions {
   /** The song from YouTube that plays for the row; `absent` when YouTube does not have it, null when it is not asked. */
   standIn: (row: WaitingSong) => Song | "absent" | null
   play: (song: Song) => void
+  /** Opens YouTube to say which song it is; null while it is not asked. */
+  choose: ((row: WaitingSong) => void) | null
 }
 
 interface WaitingRowProps {
@@ -45,7 +47,8 @@ export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actio
   const song = stand === "absent" ? null : stand
   const current = usePlayerStore((s) => !!song && s.currentSong?.id === song.id)
   const playing = usePlayerStore((s) => s.isPlaying && !!song && s.currentSong?.id === song.id)
-  const target = song && (() => songsTarget([song], { play: () => actions.play(song) }))
+  const choose = maybe || !actions.choose ? undefined : () => actions.choose?.(row)
+  const target = (song || choose) && (() => songsTarget(song ? [song] : [], { play: song ? () => actions.play(song) : undefined, choose, guest: true }))
   const found = maybe && facts(maybe.title, maybe.artist, maybe.album, !!maybe.duration && formatDuration(maybe.duration))
   return (
     <tr
@@ -94,7 +97,7 @@ export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actio
               {song ? "From YouTube" : stand === "absent" ? "Not found on YouTube" : "Not in your library"}
             </span>
           )}
-          {target ? <MoreButton target={target} label={`More for ${row.title}`} /> : stand && <span className="w-7 flex-none" />}
+          {target ? <MoreButton target={target} label={`More for ${row.title}`} /> : actions.choose && <span className="w-7 flex-none" />}
           <button
             type="button"
             className="btn-quiet btn-icon flex-none"

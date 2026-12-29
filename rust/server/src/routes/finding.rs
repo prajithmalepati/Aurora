@@ -1,0 +1,270 @@
+//! All songs a playlist waits for, looked for one after the other in a source Aurora brings along. The server does it by
+//! itself: the window only asks how far it is. And the listener's own choice for one of them.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use aurora_core::db::queries::get_playlist;
+use aurora_core::db::waiting::{self, Outside};
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::addons::get_addon_checked;
+use super::sources::{Refusal, When};
+use super::{envelope, playlists};
+use crate::AppState;
+
+/// After the source refused to answer.
+const REST: Duration = Duration::from_secs(60 * 60);
+/// So many failures one after the other are not the songs' fault.
+const MOST_FAILED: usize = 3;
+
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
+    use axum::routing::{get, post, put};
+    axum::Router::new()
+        .route("/api/playlists/finding", get(how_far).delete(stop))
+        .route("/api/playlists/{playlist_id}/finding", post(start))
+        .route("/api/playlists/{playlist_id}/waiting/{row}/outside", put(choose))
+}
+
+#[derive(Default)]
+pub(crate) struct Finding(Mutex<(u64, Option<Search>)>);
+
+/// The last search for all songs of a playlist.
+struct Search {
+    playlist_id: i64,
+    /// Rows the playlist waits for, and how many of them were found or asked for.
+    total: usize,
+    done: usize,
+    found: usize,
+    stage: Stage,
+    /// Each row that was asked for, with what was found, as the window takes them over.
+    news: Vec<(i64, Option<Outside>)>,
+}
+
+enum Stage {
+    Running,
+    /// Until this time in seconds: the source refuses to answer.
+    Resting(i64),
+    Stopped,
+    /// With what is wrong, if it is not because all were asked for.
+    Ended(Option<String>),
+}
+
+impl Search {
+    fn is_on(&self) -> bool {
+        matches!(self.stage, Stage::Running | Stage::Resting(_))
+    }
+
+    fn as_json(&self, since: usize) -> Value {
+        let (stage, until, said) = match &self.stage {
+            Stage::Running => ("running", None, None),
+            Stage::Resting(until) => ("resting", Some(until), None),
+            Stage::Stopped => ("stopped", None, None),
+            Stage::Ended(said) => ("ended", None, said.as_ref()),
+        };
+        let news = self.news.iter().skip(since).map(|(row, outside)| json!({"row": row, "outside": outside}));
+        json!({
+            "playlist_id": self.playlist_id, "total": self.total, "done": self.done, "found": self.found,
+            "stage": stage, "until": until, "said": said, "news": news.collect::<Vec<_>>(), "next": self.news.len(),
+        })
+    }
+}
+
+impl Finding {
+    fn now(&self) -> MutexGuard<'_, (u64, Option<Search>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the search `run`. False when it was stopped, or another one has begun.
+    fn change(&self, run: u64, change: impl FnOnce(&mut Search)) -> bool {
+        let mut now = self.now();
+        match &mut *now {
+            (current, Some(search)) if *current == run && search.is_on() => {
+                change(search);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn as_json(&self, since: usize) -> Value {
+        let now = self.now();
+        let (run, search) = &*now;
+        search.as_ref().map_or(Value::Null, |search| {
+            let mut answer = search.as_json(since);
+            answer["run"] = json!(run);
+            answer
+        })
+    }
+}
+
+fn failed(e: impl std::fmt::Display) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": e.to_string()}))).into_response()
+}
+
+#[derive(Deserialize)]
+struct From {
+    /// The source that is asked.
+    addon_id: String,
+}
+
+/// POST /api/playlists/{id}/finding: looks for all its waiting songs that nothing is known for.
+async fn start(State(state): State<Arc<AppState>>, Path(playlist_id): Path<i64>, Json(from): Json<From>) -> Response {
+    let conn = state.conn.lock().await;
+    let addon = match get_addon_checked(&conn, &from.addon_id) {
+        Ok((addon, _)) => addon,
+        Err(answer) => return answer,
+    };
+    let finding = &state.addon_state.finding;
+    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or_default()).is_none() {
+        return envelope::not_found("An add-on does not look for songs").into_response();
+    }
+    let (total, rows) = match waiting::to_find(&conn, playlist_id) {
+        Ok(found) => found,
+        Err(e) => return failed(e),
+    };
+    let run = {
+        let mut now = finding.now();
+        if let Some(other) = now.1.as_ref().filter(|search| search.is_on()) {
+            if other.playlist_id != playlist_id {
+                let name = get_playlist(&conn, other.playlist_id).ok().flatten().and_then(|p| p["name"].as_str().map(str::to_string));
+                let of = name.map_or("another playlist".into(), |name| format!("“{name}”"));
+                return envelope::conflict(&format!("Aurora is still looking for the songs of {of}. Stop that first.")).into_response();
+            }
+            if matches!(other.stage, Stage::Running) {
+                drop(now);
+                return envelope::ok(finding.as_json(0), "ok").into_response();
+            }
+        }
+        let known = total - rows.len();
+        let search = Search { playlist_id, total, done: known, found: known, stage: Stage::Running, news: Vec::new() };
+        now.0 += 1;
+        now.1 = Some(search);
+        now.0
+    };
+    drop(conn);
+    let answer = finding.as_json(0);
+    tokio::spawn(look_for_all(state.clone(), run, from.addon_id, rows.into()));
+    envelope::ok(answer, "ok").into_response()
+}
+
+async fn look_for_all(state: Arc<AppState>, run: u64, addon_id: String, mut rows: VecDeque<i64>) {
+    let finding = &state.addon_state.finding;
+    let mut failures = 0;
+    while let Some(row) = rows.pop_front() {
+        if !finding.change(run, |search| search.stage = Stage::Running) {
+            return;
+        }
+        match look_for(&state, &addon_id, row).await {
+            Ok(outside) => {
+                failures = 0;
+                finding.change(run, |search| {
+                    search.done += 1;
+                    search.found += usize::from(outside.is_some());
+                    search.news.push((row, outside));
+                });
+            }
+            Err((StatusCode::TOO_MANY_REQUESTS, _)) => {
+                rows.push_front(row);
+                let until = Utc::now().timestamp() + REST.as_secs() as i64;
+                finding.change(run, |search| search.stage = Stage::Resting(until));
+                tokio::time::sleep(REST).await;
+            }
+            Err((status, words)) => {
+                failures += 1;
+                if failures >= MOST_FAILED || status == StatusCode::NOT_IMPLEMENTED || status == StatusCode::FORBIDDEN {
+                    finding.change(run, |search| search.stage = Stage::Ended(Some(words)));
+                    return;
+                }
+                // once more after the others
+                rows.push_back(row);
+            }
+        }
+    }
+    finding.change(run, |search| search.stage = Stage::Ended(None));
+}
+
+/// What there is for a row, kept with it. `None` when nothing is, or nobody waits for it any more.
+async fn look_for(state: &AppState, addon_id: &str, row: i64) -> Result<Option<Outside>, Refusal> {
+    let broken = |e: anyhow::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let conn = state.conn.lock().await;
+    let off = || (StatusCode::FORBIDDEN, "YouTube is switched off.".to_string());
+    let (addon, _) = get_addon_checked(&conn, addon_id).map_err(|answer| match answer.status() {
+        StatusCode::FORBIDDEN => off(),
+        // too many of its songs did not play lately
+        status => (status, "YouTube does not work right now.".to_string()),
+    })?;
+    let waits = waiting::wanted(&conn, row).map_err(broken)?;
+    drop(conn);
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or_default()).ok_or_else(off)?;
+    let wanted = match waits {
+        None => return Ok(None),
+        Some((_, Some(known))) => return Ok(Some(known)),
+        Some((wanted, None)) => wanted,
+    };
+    let found = match source.find(&wanted, When::Sometime).await {
+        Ok(song) => Some(song),
+        Err((StatusCode::NOT_FOUND, _)) => None,
+        Err(refusal) => return Err(refusal),
+    };
+    let conn = state.conn.lock().await;
+    waiting::keep_found(&conn, row, found.as_ref()).map_err(broken)?;
+    // the listener may have chosen one meanwhile
+    Ok(waiting::wanted(&conn, row).map_err(broken)?.and_then(|(_, kept)| kept))
+}
+
+#[derive(Deserialize)]
+struct Since {
+    #[serde(default)]
+    since: usize,
+}
+
+/// GET /api/playlists/finding: how far the last search is, with the rows after the first `since`.
+async fn how_far(State(state): State<Arc<AppState>>, Query(Since { since }): Query<Since>) -> Response {
+    envelope::ok(state.addon_state.finding.as_json(since), "ok").into_response()
+}
+
+/// DELETE /api/playlists/finding
+async fn stop(State(state): State<Arc<AppState>>) -> Response {
+    let finding = &state.addon_state.finding;
+    if let Some(search) = finding.now().1.as_mut().filter(|search| search.is_on()) {
+        search.stage = Stage::Stopped;
+    }
+    envelope::ok(finding.as_json(0), "ok").into_response()
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    addon_id: String,
+    id: String,
+    cover: Option<String>,
+}
+
+/// PUT /api/playlists/{id}/waiting/{row}/outside: the listener says which song of a source it is.
+async fn choose(
+    State(state): State<Arc<AppState>>,
+    Path((playlist_id, row)): Path<(i64, i64)>,
+    Json(Choice { addon_id, id, cover }): Json<Choice>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let addon = match get_addon_checked(&conn, &addon_id) {
+        Ok((addon, _)) => addon,
+        Err(answer) => return answer,
+    };
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or_default());
+    if !source.is_some_and(|source| source.has_song(&id)) {
+        return envelope::bad_request("Invalid external id").into_response();
+    }
+    match waiting::choose(&conn, playlist_id, row, Outside { id, cover, chosen: true }) {
+        Ok(true) => playlists::with_playlist(&conn, playlist_id, json!({})),
+        Ok(false) => envelope::not_found("This row is no longer in the playlist").into_response(),
+        Err(e) => failed(e),
+    }
+}
