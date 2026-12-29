@@ -21,6 +21,8 @@ export interface About {
   local?: boolean
   /** of the user's server, which decides whether its songs stay */
   server?: boolean
+  /** plays without being in the library */
+  guest?: boolean
 }
 
 /** Whether the list can be kept on this computer, or is. */
@@ -53,6 +55,7 @@ export type ItemId =
   | "play"
   | "next"
   | "queue"
+  | "addToLibrary"
   | "playlists"
   | "tags"
   | "album"

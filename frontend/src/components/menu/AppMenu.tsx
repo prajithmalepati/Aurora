@@ -2,7 +2,7 @@
    focus back when it closes. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Tag, type LucideIcon } from "lucide-react"
+import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Plus, Tag, type LucideIcon } from "lucide-react"
 import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
 import { headingFor, itemsFor } from "./items"
@@ -18,6 +18,7 @@ const ICONS: Partial<Record<ItemId, LucideIcon>> = {
   next: ListStart,
   queue: ListEnd,
   playlists: ListMusic,
+  addToLibrary: Plus,
   tags: Tag,
 }
 

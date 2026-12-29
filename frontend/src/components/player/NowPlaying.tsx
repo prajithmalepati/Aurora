@@ -4,6 +4,7 @@ import { phoneShape } from "@/lib/phone"
 import { useEffect, useRef } from "react"
 import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
+import { isGuest } from "@/lib/guestSongs"
 import { moveCover, pressCover } from "@/components/player/carryCover"
 import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { Choice } from "@/components/settings/controls"
@@ -128,7 +129,7 @@ function Title({ song }: { song: Song }) {
     <div className="night-title has-more" ref={words} {...menuProps(target)}>
       <h2 data-size={size}>{song.title || "Untitled"}</h2>
       <p className="relative">
-        <span {...menuProps(() => artistTarget(song.artist))}>{displayArtist(song)}</span>
+        <span {...menuProps(() => (isGuest(song) ? null : artistTarget(song.artist)))}>{displayArtist(song)}</span>
         {[album, song.year].filter(Boolean).map((part) => `, ${part}`)}
         <MoreButton target={target} label={`More for ${song.title}`} className="!absolute -top-0.5 left-full ml-1" />
       </p>

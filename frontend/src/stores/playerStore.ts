@@ -2,6 +2,7 @@ import { sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
+import { isGuest } from "@/lib/guestSongs"
 import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
 import { forget, store, stored } from "@/lib/storage"
@@ -801,7 +802,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       if (!data || !Array.isArray(data.queueIds) || !Array.isArray(data.originalQueueIds)) return
       const ids = [...new Set([data.currentSongId, ...data.queueIds, ...data.originalQueueIds])]
-        .filter((id): id is number => typeof id === "number")
+        // what its source lends is for one run of the app
+        .filter((id): id is number => typeof id === "number" && !isGuest({ id }))
       if (ids.length === 0) return
       try {
         const songs: Song[] = []

@@ -28,6 +28,8 @@ export interface AddonKey {
 interface AddonState {
   // Installed addons
   addons: Addon[]
+  /** The list has not been answered yet. */
+  reading: boolean
 
   // Online search: results keyed by addon_id
   searchResults: Record<string, AddonSearchState>
@@ -59,17 +61,21 @@ let run = 0
 
 export const useAddonStore = create<AddonState>((set, get) => ({
   addons: [],
+  reading: true,
   searchResults: {},
 
   // ── Fetch installed addons ──────────────────────────────────────────
 
   fetchAddons: async () => {
+    set({ reading: true })
     try {
       const res = await api.get<ApiResponse<Addon[]>>("/addons")
       set({ addons: res.data })
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to load addons"
       toast.error(msg)
+    } finally {
+      set({ reading: false })
     }
   },
 

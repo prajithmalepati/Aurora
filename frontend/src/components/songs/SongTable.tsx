@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { createPortal } from "react-dom"
 import { bringIn, useListWindow } from "@/lib/listWindow"
+import { useDiscoverOffer } from "@/stores/discoverStore"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
@@ -245,6 +246,7 @@ export function SongTable({
   isDraggable, onReorder,
   sortField: externalSortField, sortOrder: externalSortOrder, onSortChange,
 }: SongTableProps) {
+  const discover = useDiscoverOffer()
   const storeSortField = useSongStore((state) => state.sortField)
   const storeSortOrder = useSongStore((state) => state.sortOrder)
   const sortSongs = useSongStore((state) => state.sortSongs)
@@ -713,7 +715,7 @@ export function SongTable({
         {error ? (
           <Nothing place={{ kind: "unreadable", what: "songs" }} onAction={onRetry ?? (() => void useSongStore.getState().refetchSongs())} />
         ) : (
-          <Nothing place={nothing} onAction={onNothing} />
+          <Nothing place={nothing} onAction={onNothing} other={nothing.kind === "library" ? discover : null} />
         )}
       </div>
     )

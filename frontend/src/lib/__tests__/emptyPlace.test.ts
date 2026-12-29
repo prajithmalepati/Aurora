@@ -16,6 +16,9 @@ const ALL: Place[] = [
   { kind: "queue" },
   { kind: "mix" },
   { kind: "query" },
+  { kind: "genre" },
+  { kind: "offline", name: "Audius" },
+  { kind: "discover-off" },
   { kind: "unreadable", what: "history" },
 ]
 

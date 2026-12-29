@@ -10,6 +10,6 @@ describe("the pages in the side bar", () => {
     const html = renderToStaticMarkup(<Sidebar currentView={{ kind: "all-songs" }} onViewChange={() => {}} />)
     const nav = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"))
     const names = [...nav.matchAll(/<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1])
-    expect(names).toEqual(["All Songs", "Recently Added", "History", "Folders", "Mix", "Albums"])
+    expect(names).toEqual(["All Songs", "Recently Added", "History", "Folders", "Mix", "Albums", "Discover"])
   })
 })

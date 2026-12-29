@@ -82,6 +82,16 @@ describe("which add-ons are asked", () => {
     expect(asked()).toEqual(ids.map((id) => `/addons/${id}/search?q=boats&limit=20`))
   })
 
+  it("asks a source that comes with Aurora only when it is chosen", async () => {
+    useAddonStore.setState({ addons: [addon("one"), { ...addon("ours"), built_in: true }] })
+    draw("boats", null)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(asked()).toEqual(["/addons/one/search?q=boats&limit=20"])
+    draw("boats", "addon:ours")
+    await vi.advanceTimersByTimeAsync(500)
+    expect(asked().at(-1)).toBe("/addons/ours/search?q=boats&limit=20")
+  })
+
   it("asks nobody once Offline is chosen while the search waits", async () => {
     draw("boats", null)
     await vi.advanceTimersByTimeAsync(200)

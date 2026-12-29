@@ -9,6 +9,7 @@ import { useSlow } from "@/lib/useSlow"
 import { libraryVersion, onLibraryChange } from "@/mix/stale"
 import { useMix } from "@/mix/store"
 import { useStage } from "@/night/stage"
+import { useDiscoverOffer } from "@/stores/discoverStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useImportStore } from "@/stores/importStore"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -34,6 +35,7 @@ function writeQuery(query: string) {
 }
 
 export function MixView() {
+  const discover = useDiscoverOffer()
   const index = useMix((s) => s.index)
   const state = useMix((s) => s.state)
   const loading = useMix((s) => s.loading)
@@ -139,6 +141,7 @@ export function MixView() {
           className="mix-nothing"
           style={{ top: headHeight }}
           place={{ kind: "library" }}
+          other={discover}
           onAction={() => useImportStore.getState().openDialog(() => void useSongStore.getState().refetchSongs())}
         />
       )}

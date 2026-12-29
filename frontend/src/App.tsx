@@ -53,6 +53,7 @@ const PlaylistDetail = page(() => import("@/components/playlists/PlaylistDetail"
 const MixScreen = page(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
 const SettingsView = page(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
 const AlbumsView = page(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
+const DiscoverView = page(() => import("@/components/discover/DiscoverView").then(m => ({ default: m.DiscoverView })))
 const FoldersView = page(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
 const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
@@ -218,7 +219,7 @@ function App() {
           />
           <div className="px-4 md:px-4">
           {/* Source filter chips — visible when there is another source or a filter is active */}
-          {(addons.length > 0 || servers.length > 0 || sourceFilter !== null) && (
+          {(addons.some((a) => !a.built_in) || servers.length > 0 || sourceFilter !== null) && (
             <div className="flex items-center gap-2 px-4 mb-4 flex-wrap">
               <SourceFilterChip
                 label="All Sources"
@@ -293,6 +294,8 @@ function App() {
       content = <FoldersView />
     } else if (shown.kind === "albums") {
       content = <AlbumsView />
+    } else if (shown.kind === "discover") {
+      content = <DiscoverView />
     } else {
       content = <SettingsView />
     }

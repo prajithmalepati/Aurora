@@ -16,9 +16,10 @@ import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
-import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
 import { isHere } from "@/stores/keptStore"
+import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
@@ -49,7 +50,8 @@ export function createPlayReport(
   let sent = 0
   return {
     report(songId: string, body: PlayReportBody) {
-      if (body.listened_ms <= sent) return
+      // the history is one of songs in the library
+      if (body.listened_ms <= sent || Number(songId) < 0) return
       sent = body.listened_ms
       post(`/songs/${songId}/played`, body).then(playsChanged).catch(() => {})
     },
@@ -110,10 +112,15 @@ function streamSource(
   }
 }
 
-/** A song whose address is known without asking: a file, or a song of the user's server. */
+/** Its sound comes through the sidecar from elsewhere, at an address that is known: a song of the user's server, or
+ *  of a source that comes with Aurora. */
+const isStreamed = (song: Song) => sourceOf(song.source).kind === "server" || comesWithAurora(song.source)
+
+/** A song whose address is known without asking: a file, or a streamed one. */
 function readySource(songId: string, song: Song, gapless = false): PlaybackSource | null {
   if (song.file_path) return streamSource(songId, song.file_path, gapless)
-  if (sourceOf(song.source).kind !== "server") return null
+  if (comesWithAurora(song.source)) return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
+  if (!isStreamed(song)) return null
   // the address has no ending, so the engine is told the format; it reads the real one from the answer
   return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless, songId, local: isHere(song.id) }
 }
@@ -146,7 +153,16 @@ async function reportFailure(
 
 /** A server that does not answer is named, in one message however many of its songs fail. */
 async function reportServerFailure(songId: string, song: Song, failure: EngineFailure, context: "load" | "play") {
-  const name = sourceName(song.source, [], useServerStore.getState().servers)!
+  const name = sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)!
+  if (comesWithAurora(song.source)) {
+    const { id } = sourceOf(song.source) as { id: string }
+    const off = useAddonStore.getState().addons.some((a) => a.id === id && !a.enabled)
+    toast.error(
+      off ? `${name} is switched off in Settings, Connections` : `Could not play "${song.title}" from ${name}. It may be gone, or your connection is down.`,
+      { id: "server-fault" },
+    )
+    return
+  }
   const fault = await serverFault(streamUrl(song)!, name)
   if (fault) toast.error(fault, { id: "server-fault" })
   else void reportFailure(songId, song, failure, context)
@@ -345,7 +361,7 @@ function useWindowPlayer() {
     player.setIsBuffering(false)
     // a song brought back at the start, or one failing while paused, is no news
     if (!player.isPlaying) return
-    const served = sourceOf(song.source).kind === "server"
+    const served = isStreamed(song)
     void (served ? reportServerFailure : reportFailure)(String(song.id), song, failure, context)
     // Two that fail in a row stop the playing: a server that is gone would otherwise run through the queue
     if (served && ++serverFailsRef.current >= 2) {
@@ -464,7 +480,7 @@ function useWindowPlayer() {
         listen.startedAt = Math.floor(Date.now() / 1000)
         // Fire-and-forget "now playing" for connected scrobblers (no-op otherwise)
         if (engineRef.current === engine) {
-          api.post("/playback/now-playing", { song_id: Number(songId) }).catch(() => {})
+          if (Number(songId) > 0) api.post("/playback/now-playing", { song_id: Number(songId) }).catch(() => {})
         }
       }
       listen.tracker.onPlay(Date.now())
@@ -783,7 +799,7 @@ function useWindowPlayer() {
         console.error(`[Aurora] ${event} song ${songId}:`, failure)
         const song = usePlayerStore.getState().currentSong
         if (!song || String(song.id) !== songId || engineRef.current !== engine || deadEngineRef.current === engine) return
-        const served = sourceOf(song.source).kind === "server"
+        const served = isStreamed(song)
         if (served && heardRef.current.has(engine) && askOnceMore(engine, songId, song, listen)) return
         songFailed(engine, song, failure, context)
       })
@@ -849,7 +865,7 @@ function useWindowPlayer() {
       const diag = error as { code: number | null; name: string; format?: string }
       console.error(`[Aurora] gapless preload failed song ${preId}: code=${diag.code} (${diag.name}) fmt=${diag.format ?? "unknown"}`)
       // a server is not asked again with every tick: the unready engine stays until the song is due
-      if (sourceOf(nextSong.source).kind === "server") {
+      if (isStreamed(nextSong)) {
         if (nextEngineRef.current?.engine === preEngine) preloadReadyRef.current = false
         return
       }

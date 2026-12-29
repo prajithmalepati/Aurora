@@ -76,7 +76,8 @@ impl Heard {
 /// The right to ask a song's add-on for one new link.
 pub(super) struct Renewal {
     pub state: Arc<AppState>,
-    pub song_id: i64,
+    /// The song that keeps the new link; none for one that is not in the library.
+    pub song_id: Option<i64>,
     pub addon_id: String,
     pub external_id: String,
 }
@@ -93,8 +94,10 @@ impl Renewal {
         if part != (Part { file: file.clone(), start: from, end }) {
             return None;
         }
-        let conn = self.state.conn.lock().await;
-        let _ = aurora_core::db::queries::update_song_stream_url(&conn, self.song_id, &url, &expires);
+        if let Some(song_id) = self.song_id {
+            let conn = self.state.conn.lock().await;
+            let _ = aurora_core::db::queries::update_song_stream_url(&conn, song_id, &url, &expires);
+        }
         Some(answer)
     }
 }

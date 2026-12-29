@@ -242,6 +242,12 @@ export interface Addon {
   at_home?: boolean
   /** a header is kept for it; which one is never told */
   has_key?: boolean
+  /** comes with Aurora: it can be switched off, not removed */
+  built_in?: boolean
+  /** of a built-in one: what its popular songs can be narrowed to */
+  genres?: string[]
+  /** of a built-in one: what it asks its listeners to be shown */
+  links?: { name: string; url: string }[]
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
@@ -278,6 +284,8 @@ export interface AddonSearchTrack {
   duration?: number | null
   artworkURL?: string | null
   streamURL?: string | null
+  /** set when it is in the library already */
+  song_id?: number
   format?: string | null
   isrc?: string | null
 }
