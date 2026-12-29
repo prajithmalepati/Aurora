@@ -49,19 +49,19 @@ A smart playlist fills itself by a rule, so you never add songs to it by hand. P
 
 ## Bringing in a playlist
 
-All of these are in **Settings, Folders, Playlists from elsewhere**. None needs an account or a password in Aurora.
+Press the plus beside **Playlists**, then **Bring in from elsewhere**. The same is in **Settings, Music folders, Playlists from elsewhere**. None of it needs an account or a password in Aurora.
 
 - **By its link.** Paste the link of a public playlist on Spotify, Deezer, Apple Music or YouTube. You see its name, how many songs it has and how many of them you have already; then press **Bring in this playlist**. Spotify and YouTube show only the first 100 songs of a list, and Aurora says so. A private playlist has to be made public first. Links from YouTube Music work too; there Aurora takes the artist from the name of the channel.
 - **All your Spotify playlists**, with your liked songs, in one go. On Spotify's website, open **Account**, **Account privacy**, and ask for your account data. After a few days Spotify sends you a ZIP file: choose it as it is. Tick what you want. The liked songs become a playlist named **Liked on Spotify**.
-- **From a file.**
+- **From a file.** **Bring in a playlist file** reads M3U and M3U8 lists of other players, Aurora's own JSON, and tables (CSV) such as Exportify, Soundiiz and TuneMyMusic save them. A table needs a column with the titles; Aurora also uses the artist, album, length, ISRC and MusicBrainz ID if they are there.
 
-**Undo** in the message afterwards takes the new playlists away again.
-
-**Bring in a playlist** reads M3U and M3U8 lists of other players, Aurora's own JSON, and tables (CSV) such as Exportify, Soundiiz and TuneMyMusic save them. A table needs a column with the titles; Aurora also uses the artist, album, length, ISRC and MusicBrainz ID if they are there.
+**Undo** in the message afterwards takes the new playlists away again. One that you have changed in the meantime stays.
 
 - **Songs you have** take their place in the list.
 - **Songs you do not have** stand in the playlist as gray rows. They are not played or counted. When such a song comes into your library, from a folder or a server, it takes its place by itself.
 - **When Aurora is not sure**, the row shows a song of yours and asks **Is it this one?** After **No**, that song is not offered again.
+
+A song is recognised by its ISRC or MusicBrainz ID. Without one, title and first artist have to be the same, and the length within 3 seconds where the list tells it. If only an addition such as “Remastered 2011” or “feat.” differs, the length is up to 15 seconds off, or one of the two is from a concert album, Aurora asks. A title marked as live is never taken for the studio recording. Names in another script are not guessed.
 
 To take the rest elsewhere, right-click the playlist and choose **Save missing songs as a list**. This is a table with title, artist, album, length, ISRC and MusicBrainz ID.
 

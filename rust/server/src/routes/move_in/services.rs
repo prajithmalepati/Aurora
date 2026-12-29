@@ -15,7 +15,7 @@ const PAGE: usize = 100;
 const DEEZER_STEP: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Service {
+pub(super) enum Service {
     Spotify,
     Deezer,
     Apple,
@@ -23,7 +23,7 @@ pub enum Service {
 }
 
 impl Service {
-    pub fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Service::Spotify => "Spotify",
             Service::Deezer => "Deezer",
@@ -33,7 +33,7 @@ impl Service {
     }
 
     /// The only address that is asked for its lists.
-    pub fn address(self) -> &'static str {
+    pub(super) fn address(self) -> &'static str {
         match self {
             Service::Spotify => "https://open.spotify.com",
             Service::Deezer => "https://api.deezer.com",
@@ -57,8 +57,8 @@ impl Service {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Link {
-    pub service: Service,
+pub(super) struct Link {
+    pub(super) service: Service,
     /// Where the list is under the service's address.
     path: String,
 }
@@ -104,8 +104,9 @@ impl Link {
             "music.youtube.com" | "www.youtube.com" | "m.youtube.com" | "youtube.com" | "youtu.be" => {
                 let id = url.query_pairs().find(|(key, _)| key == "list").map(|(_, id)| id.into_owned());
                 let id = id.filter(|id| is_id(id)).ok_or_else(unknown)?;
-                // liked songs, "watch later" and mixes made for one person
-                if matches!(&id[..], "LM" | "LL" | "WL") || id.starts_with("RD") {
+                // liked songs, "watch later" and mixes made for one person; those of YouTube Music's editors are for all
+                let mix = id.starts_with("RD") && !id.starts_with("RDCLAK5uy_");
+                if mix || matches!(&id[..], "LM" | "LL" | "WL") {
                     return Err(no("Only you can see this list. On YouTube, put its songs into a playlist that is public or unlisted."));
                 }
                 (Service::YouTube, format!("/playlist?list={id}"))
@@ -367,7 +368,7 @@ mod tests {
     async fn answered(text: &str, status: u16, body: &str) -> Result<Found, Refusal> {
         let server = MockServer::start().await;
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(status).set_body_string(body)).mount(&server).await;
-        fetch(&reqwest::Client::new(), &server.uri(), &link(text)).await
+        fetch(&aurora_core::proxy::direct().build().unwrap(), &server.uri(), &link(text)).await
     }
 
     const SPOTIFY: &str = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc";
@@ -387,6 +388,7 @@ mod tests {
             ("https://music.apple.com/playlist/pl.abc", Service::Apple, "/us/playlist/pl.abc"),
             (YOUTUBE, Service::YouTube, "/playlist?list=PLabc_-1"),
             ("https://www.youtube.com/watch?v=x&list=PLabc", Service::YouTube, "/playlist?list=PLabc"),
+            ("https://music.youtube.com/playlist?list=RDCLAK5uy_x", Service::YouTube, "/playlist?list=RDCLAK5uy_x"),
         ] {
             assert_eq!(link(text), Link { service, path: path.into() }, "{text}");
         }
@@ -418,6 +420,7 @@ mod tests {
             ("https://link.deezer.com/s/abc", "short link"),
             ("https://music.apple.com/library/playlist/p.abc", "your own library"),
             ("https://music.youtube.com/playlist?list=LM", "Only you can see"),
+            ("https://www.youtube.com/watch?v=x&list=RDx", "Only you can see"),
         ] {
             assert!(Link::read(text).unwrap_err().1.contains(why), "{text}");
         }
@@ -533,7 +536,7 @@ mod tests {
                 .mount(&server)
                 .await;
         }
-        let found = fetch(&reqwest::Client::new(), &server.uri(), &link(DEEZER)).await.unwrap();
+        let found = fetch(&aurora_core::proxy::direct().build().unwrap(), &server.uri(), &link(DEEZER)).await.unwrap();
         assert_eq!((&found.name[..], found.songs.len(), found.cut), ("En mode 60", 3000, None));
         let last = Entry { isrc: Some("GBUM71505902".into()), ..song("Song 2999", "Mira Vale", Some("Harbor"), Some(429.0)) };
         assert_eq!(found.songs[2999], last);

@@ -7,12 +7,12 @@ import type { Setting } from "./setting"
 
 const saying = (e: unknown) => (e instanceof Error ? e.message : "The list could not be read")
 
-/** Playlists from elsewhere: by a link, from Spotify's download, or from a file. */
-export function useMoveIn(): { settings: Setting[]; dialogs: React.ReactNode } {
+/** Playlists from elsewhere: by a link, from Spotify's download, or from a file. `onDone` is told when some came in. */
+export function useMoveIn(onDone?: () => void): { settings: Setting[]; dialogs: React.ReactNode; found: boolean } {
   const file = useRef<HTMLInputElement>(null)
   const download = useRef<HTMLInputElement>(null)
   const [linkOpen, setLinkOpen] = useState(false)
-  const [busy, setBusy] = useState<"link" | "file" | null>(null)
+  const [busy, setBusy] = useState<"link" | "spotify" | "file" | null>(null)
   /** why the link did not work */
   const [wrong, setWrong] = useState("")
   const [found, setFound] = useState<Found | null>(null)
@@ -35,10 +35,13 @@ export function useMoveIn(): { settings: Setting[]; dialogs: React.ReactNode } {
     const files = [...(e.target.files ?? [])]
     e.target.value = ""
     if (!files.length) return
-    setBusy("file")
+    setBusy(spotify ? "spotify" : "file")
     try {
       if (spotify || isFromSpotify(files[0].name)) setFound(await lookAtFiles(files))
-      else await bringInFile(files[0])
+      else {
+        await bringInFile(files[0])
+        onDone?.()
+      }
     } catch (err) {
       toast.error(saying(err))
     } finally {
@@ -52,6 +55,7 @@ export function useMoveIn(): { settings: Setting[]; dialogs: React.ReactNode } {
   }
   const section = "Playlists from elsewhere"
   return {
+    found: found !== null,
     settings: [
       {
         id: "list-link", group: "folders", section, name: "Bring in a playlist by its link",
@@ -70,10 +74,10 @@ export function useMoveIn(): { settings: Setting[]; dialogs: React.ReactNode } {
         id: "list-spotify", group: "folders", section, name: "All your Spotify playlists",
         line: "With your liked songs. On Spotify's website, open Account, Account privacy, and ask for your account data. Spotify sends you a ZIP file after a few days.",
         words: "import move download data zip liked songs library yourlibrary json",
-        control: <Action busy={busy !== null} onClick={() => download.current?.click()}>Choose the file</Action>, press: () => download.current?.click(),
+        control: <Action busy={busy !== null} onClick={() => download.current?.click()}>{busy === "spotify" ? "Reading…" : "Choose the file"}</Action>, press: () => download.current?.click(),
       },
       {
-        id: "list-add", group: "folders", section, name: "Bring in a playlist", line: "From another player or service: an M3U, M3U8, CSV or JSON file.",
+        id: "list-add", group: "folders", section, name: "Bring in a playlist file", line: "From another player or service: an M3U, M3U8, CSV or JSON file.",
         words: "import m3u csv json", control: <Action busy={busy !== null} onClick={() => file.current?.click()}>{busy === "file" ? "Reading…" : "Choose a file"}</Action>,
         press: () => file.current?.click(),
       },
@@ -82,7 +86,7 @@ export function useMoveIn(): { settings: Setting[]; dialogs: React.ReactNode } {
       <>
         <input ref={file} type="file" accept=".m3u,.m3u8,.csv,.tsv,.json,.zip" className="hidden" onChange={(e) => void readFiles(e, false)} />
         <input ref={download} type="file" multiple accept=".zip,.json" className="hidden" onChange={(e) => void readFiles(e, true)} />
-        {found && <MoveInDialog found={found} onClose={() => setFound(null)} />}
+        {found && <MoveInDialog found={found} onClose={() => setFound(null)} onDone={() => { setFound(null); onDone?.() }} />}
       </>
     ),
   }

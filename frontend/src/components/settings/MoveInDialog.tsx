@@ -6,7 +6,7 @@ import { bringInLists, cutSaid, playlistsSaid, songsSaid, type Found, type Found
 
 const facts = ({ songs, here }: FoundList) => `${songsSaid(songs.length)}, ${here ? here.toLocaleString() : "none"} in your library`
 
-export function MoveInDialog({ found: { service, lists }, onClose }: { found: Found; onClose: () => void }) {
+export function MoveInDialog({ found: { service, lists }, onClose, onDone }: { found: Found; onClose: () => void; onDone: () => void }) {
   // by place: two lists may have one name
   const [ticked, setTicked] = useState(() => new Set(lists.keys()))
   const [done, setDone] = useState<number | null>(null)
@@ -20,7 +20,7 @@ export function MoveInDialog({ found: { service, lists }, onClose }: { found: Fo
   const bringIn = async () => {
     setDone(0)
     await bringInLists(lists.filter((_, at) => ticked.has(at)), setDone)
-    onClose()
+    onDone()
   }
 
   return (
@@ -36,6 +36,15 @@ export function MoveInDialog({ found: { service, lists }, onClose }: { found: Fo
         {only?.name_taken && <p className="text-[13px] text-[var(--text-2)]">You have a playlist with this name. The new one gets a number.</p>}
         {!only && (
           <ul aria-label="Playlists" className="set-tags">
+            <li>
+              <label>
+                <input
+                  type="checkbox" checked={ticked.size === lists.length} disabled={done !== null}
+                  onChange={() => setTicked(new Set(ticked.size === lists.length ? [] : lists.keys()))}
+                />
+                <span>All of them</span>
+              </label>
+            </li>
             {lists.map((list, at) => (
               <li key={at}>
                 <label>

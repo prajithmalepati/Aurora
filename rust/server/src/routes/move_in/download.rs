@@ -5,6 +5,7 @@ use std::io::Read;
 
 use aurora_core::csv_list::Entry;
 use axum::http::StatusCode;
+use flate2::Crc;
 use flate2::read::DeflateDecoder;
 use serde_json::Value;
 
@@ -127,6 +128,7 @@ fn unzipped(zip: &[u8], left: &mut usize) -> Result<Vec<(u32, Vec<u8>)>, Refusal
             return Err(damaged());
         }
         let (flags, method, packed, start) = (field(8, 2)?, field(10, 2)?, field(20, 4)?, field(42, 4)?);
+        let sum = field(16, 4)?;
         let (name, extra, comment) = (field(28, 2)?, field(30, 2)?, field(32, 2)?);
         let name_bytes = zip.get(at + 46..at + 46 + name).ok_or_else(damaged)?;
         at += 46 + name + extra + comment;
@@ -147,6 +149,11 @@ fn unzipped(zip: &[u8], left: &mut usize) -> Result<Vec<(u32, Vec<u8>)>, Refusal
         };
         read.map_err(|_| damaged())?;
         *left = left.checked_sub(file.len()).ok_or_else(|| no("The files in this ZIP are too large to read."))?;
+        let mut crc = Crc::new();
+        crc.update(&file);
+        if crc.sum() as usize != sum {
+            return Err(damaged());
+        }
         found.push((place, file));
     }
     Ok(found)
@@ -160,7 +167,7 @@ pub(super) mod tests {
     use std::io::Write;
 
     /// A ZIP as the usual programs write it; every second file is stored as it is.
-    pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(in crate::routes::move_in) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let (mut out, mut directory) = (Vec::<u8>::new(), Vec::<u8>::new());
         for (n, (name, bytes)) in files.iter().enumerate() {
             let (method, packed) = if n % 2 == 1 {
@@ -174,7 +181,10 @@ pub(super) mod tests {
             let mut about = Vec::<u8>::new();
             about.extend([20u8, 0, 0, 0]);
             about.extend(method.to_le_bytes());
-            about.extend([0u8; 8]);
+            about.extend([0u8; 4]);
+            let mut sum = Crc::new();
+            sum.update(bytes);
+            about.extend(sum.sum().to_le_bytes());
             about.extend((packed.len() as u32).to_le_bytes());
             about.extend((bytes.len() as u32).to_le_bytes());
             about.extend((name.len() as u16).to_le_bytes());
@@ -273,6 +283,11 @@ pub(super) mod tests {
             let refusal = read(files).unwrap_err();
             assert!(refusal.1.contains(why), "{why}: {}", refusal.1);
         }
+        // a letter that is another one now
+        let mut other = zip(&[("Userdata.json", b"{}"), ("Playlist1.json", &playlists("One", json!([track("A")])))]);
+        let at = other.windows(6).position(|six| six == b"Harbor").unwrap();
+        other[at] = b'B';
+        assert_eq!(read(vec![("x.zip".into(), other)]).unwrap_err(), damaged());
         // any byte of it may be wrong: an answer, never a crash
         for at in 0..good.len() {
             let mut bad = good.clone();

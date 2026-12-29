@@ -1476,6 +1476,8 @@ pub struct Imported {
     pub unmatched: Vec<String>,
     /// How many of them have a song that may be theirs.
     pub unsure: usize,
+    /// What [`super::brought_in::take_back`] knows the playlist by, as long as nobody changes it.
+    pub stamp: String,
 }
 
 /// The trim as this song can be played with it, or none: a playlist file may
@@ -1580,8 +1582,9 @@ pub fn import_playlist(
         }
     }
 
+    let stamp = super::brought_in::stamp(&tx, playlist_id)?;
     tx.commit()?;
-    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure })
+    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure, stamp })
 }
 
 /// Update only dominant_color + dominant_color_2 for a playlist (backfill helper).

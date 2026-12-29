@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { crc32 } from "node:zlib"
 import {
   openApp, scanAudio, songsByFile, setCrossfade, setRepeat, playQueue, next,
   sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR, keepServers,
@@ -2733,6 +2734,99 @@ async function waitingRows({ page }) {
   }
 }
 
+/** A ZIP of files as they are, not packed. */
+function zipOf(files) {
+  const parts = []
+  const directory = []
+  let at = 0
+  for (const [name, text] of files) {
+    const [title, bytes] = [Buffer.from(name), Buffer.from(text)]
+    const about = Buffer.alloc(26)
+    about.writeUInt16LE(20, 0)
+    about.writeUInt32LE(crc32(bytes), 10)
+    about.writeUInt32LE(bytes.length, 14)
+    about.writeUInt32LE(bytes.length, 18)
+    about.writeUInt16LE(title.length, 22)
+    const place = Buffer.alloc(14)
+    place.writeUInt32LE(at, 10)
+    parts.push(Buffer.from("PK\x03\x04"), about, title, bytes)
+    directory.push(Buffer.from("PK\x01\x02\x14\x00"), about, place, title)
+    at += 30 + title.length + bytes.length
+  }
+  const list = Buffer.concat(directory)
+  const end = Buffer.alloc(22)
+  end.write("PK\x05\x06")
+  end.writeUInt16LE(files.length, 8)
+  end.writeUInt16LE(files.length, 10)
+  end.writeUInt32LE(list.length, 12)
+  end.writeUInt32LE(at, 16)
+  return Buffer.concat([...parts, list, end])
+}
+
+/** Playlists of other services: from the plus beside Playlists, by a link and from Spotify's download, and Undo.
+ *  What the services show is a stand-in; the download is read by the server itself. */
+async function moveIn({ page }) {
+  const { data: [song] } = await apiCall("GET", "/songs?limit=1&sort=title")
+  const run = Date.now()
+  const lists = async () => (await apiCall("GET", "/playlists")).data.filter((l) => l.name.includes(String(run)))
+  const mine = await apiCall("POST", "/playlists", { name: `Mine ${run}` })
+  const dialog = page.getByRole("dialog")
+  const undo = page.getByRole("button", { name: "Undo", exact: true })
+  const open = async () => {
+    await page.getByRole("button", { name: "New playlist", exact: true }).click()
+    await page.getByRole("button", { name: "Bring in from elsewhere" }).click()
+    await dialog.getByText("Playlists from elsewhere").waitFor()
+  }
+  try {
+    await page.reload()
+    await open()
+    let answer = { status: 404, json: { detail: "Spotify shows no playlist at this link." } }
+    await page.route("**/api/playlists/look/link", (route) => route.fulfill(answer))
+    await dialog.getByRole("button", { name: "Paste a link" }).click()
+    const link = dialog.getByRole("textbox", { name: "Link to a playlist" })
+    await link.fill("https://open.spotify.com/playlist/abc")
+    await link.press("Enter")
+    await dialog.getByRole("alert").waitFor()
+    check("move-in: a wrong link says why, and stays to be mended", (await link.inputValue()).endsWith("/abc"))
+    const row = ({ title, artist }) => ({ title, artist, album: null, duration: null, isrc: null })
+    const songs = [row(song), row({ title: "Nowhere To Be Found", artist: "Nobody" })]
+    const name = `Linked ${run}`
+    answer = { json: { data: { service: "Spotify", lists: [{ name, songs, here: 1, name_taken: false, cut: { first: 100, of: null } }] }, message: "ok" } }
+    await link.press("Enter")
+    await dialog.getByText("2 songs, 1 in your library").waitFor()
+    check("move-in: it says that a service shows only the first songs", await dialog.getByText("Spotify shows only the first 100 songs of a list").isVisible())
+    check("move-in: nothing is made before the button", (await lists()).length === 1)
+    await dialog.getByRole("button", { name: "Bring in this playlist" }).click()
+    await dialog.waitFor({ state: "hidden" })
+    const linked = (await lists()).find((l) => l.name === name)
+    const { data: held } = await apiCall("GET", `/playlists/${linked?.id}`)
+    check("move-in: a link becomes a playlist with a gray row for what is not there", held.songs[0]?.id === song.id && held.waiting?.length === 1, JSON.stringify(held.waiting))
+    await undo.click()
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).waitFor({ state: "detached" })
+    check("move-in: Undo takes it away and leaves the others", (await lists()).map((l) => l.id).join() === String(mine.data.id))
+
+    const track = ({ title, artist }) => ({ track: { trackName: title, artistName: artist, albumName: "" }, episode: null, localTrack: null })
+    const playlists = ["A", "B", "C"].map((letter) => ({ name: `${letter} ${run}`, items: songs.map(track) }))
+    const buffer = zipOf([["Spotify Account Data/Playlist1.json", JSON.stringify({ playlists })], ["Spotify Account Data/Userdata.json", "{}"]])
+    await open()
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), dialog.getByRole("button", { name: "Choose the file" }).click()])
+    await chooser.setFiles({ name: "my_spotify_data.zip", mimeType: "application/zip", buffer })
+    await dialog.getByText("3 playlists from Spotify").waitFor()
+    await dialog.getByRole("checkbox", { name: `B ${run}` }).uncheck()
+    await dialog.getByRole("button", { name: "Bring in 2 playlists" }).click()
+    await dialog.waitFor({ state: "hidden" })
+    const came = (await lists()).filter((l) => l.id !== mine.data.id)
+    check("move-in: of Spotify's download only what is ticked comes in", came.map((l) => l.name[0]).sort().join("") === "AC", JSON.stringify(came.map((l) => l.name)))
+    await apiCall("PUT", `/playlists/${came.find((l) => l.name[0] === "C").id}`, { name: `Changed ${run}` })
+    await undo.click()
+    await page.getByText(`“Changed ${run}” was changed since, so it stays`).waitFor()
+    check("move-in: Undo leaves a playlist that was changed since", (await lists()).map((l) => l.name[0]).sort().join("") === "CM")
+  } finally {
+    await page.unroute("**/api/playlists/look/link")
+    for (const { id } of await lists()) await apiCall("DELETE", `/playlists/${id}`)
+  }
+}
+
 /** With Aurora's own engine a kept song is opened by the shell; one whose copy is gone by then is streamed. The shell and
  *  its engine are a stand-in here. */
 async function keptInOwnEngine(page, songs) {
@@ -4322,6 +4416,7 @@ const SCENARIOS = {
   "playlist-to-playlist": playlistToPlaylist,
   "keep-offline": keepOffline,
   "waiting-rows": waitingRows,
+  "move-in": moveIn,
   "dropdowns": dropdowns,
   "column-list": columnList,
   "own-keys": ownKeys,

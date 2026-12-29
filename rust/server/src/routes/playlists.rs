@@ -956,6 +956,7 @@ pub async fn import_playlist(
                 "name": done.name,
                 "matched_count": done.matched,
                 "unmatched_paths": done.unmatched,
+                "stamp": done.stamp,
             });
             if done.unsure > 0 {
                 data["unsure_count"] = done.unsure.into();

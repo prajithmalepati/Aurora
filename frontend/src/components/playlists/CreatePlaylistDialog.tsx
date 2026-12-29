@@ -16,9 +16,11 @@ import { toast } from "@/lib/toast"
 interface CreatePlaylistDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** to the playlists of other services */
+  onElsewhere: () => void
 }
 
-export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialogProps) {
+export function CreatePlaylistDialog({ open, onOpenChange, onElsewhere }: CreatePlaylistDialogProps) {
   const [name, setName] = useState("")
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -109,6 +111,9 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
           </div>
 
           <DialogFooter className="pt-5">
+            <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onElsewhere}>
+              Bring in from elsewhere
+            </Button>
             <Button
               type="button"
               variant="ghost"

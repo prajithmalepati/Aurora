@@ -68,8 +68,12 @@ it("brings in only the ticked ones of many", async () => {
   const lists = [list, { ...list, name: "B" }, { ...list, name: "B" }]
   h.look.mockResolvedValue({ service: "Spotify", lists } satisfies Found)
   const view = await paste()
-  const boxes = view.all((props) => props.type === "checkbox")
-  await act(async () => (boxes[1].onChange as () => void)())
+  const flip = (at: number) => act(async () => (view.all((props) => props.type === "checkbox")[at].onChange as () => void)())
+  // the first box is for all of them
+  await flip(0)
+  expect(view.text()).toContain("Nothing ticked")
+  await flip(0)
+  await flip(2)
   await view.press("Bring in 2 playlists")
   expect((h.bringInLists.mock.calls as unknown[][])[0][0]).toEqual([lists[0], lists[2]])
 })

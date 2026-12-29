@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aurora_core::csv_list::Entry;
+use aurora_core::db::brought_in;
 use aurora_core::db::queries::{self, ImportSong};
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
@@ -22,7 +23,7 @@ use super::{envelope, lyrics};
 use crate::AppState;
 
 /// Routes owned by this module, merged into the API router.
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/playlists/look/link", post(look_link))
         .route(
@@ -30,6 +31,7 @@ pub fn router() -> axum::Router<Arc<AppState>> {
             // Spotify's account data, a year of listening included
             post(look_files).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
+        .route("/api/playlists/import/undo", post(undo))
 }
 
 /// What to answer instead of a list, in words for the window.
@@ -116,6 +118,31 @@ async fn look_files(State(state): State<Arc<AppState>>, mut multipart: Multipart
     }
 }
 
+#[derive(Deserialize)]
+struct BroughtIn {
+    lists: Vec<Made>,
+}
+
+/// A playlist and the stamp the import answered with.
+#[derive(Deserialize)]
+struct Made {
+    id: i64,
+    stamp: String,
+}
+
+/// POST /api/playlists/import/undo: takes away the playlists that still are as they came in.
+async fn undo(State(state): State<Arc<AppState>>, form: Result<Json<BroughtIn>, JsonRejection>) -> Response {
+    let Ok(Json(form)) = form else {
+        return envelope::bad_request("The request body is not what this expects").into_response();
+    };
+    let lists: Vec<(i64, String)> = form.lists.into_iter().map(|made| (made.id, made.stamp)).collect();
+    let conn = state.conn.lock().await;
+    match brought_in::take_back(&conn, &lists) {
+        Ok(done) => envelope::ok(json!(done), "ok").into_response(),
+        Err(e) => Refusal(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 /// The lists, and how much of each the library has already.
 async fn shown(state: &AppState, service: &str, lists: Vec<Found>) -> Response {
     let wanted: Vec<Vec<ImportSong>> =
@@ -178,6 +205,7 @@ mod tests {
             addon_state: Arc::new(crate::routes::addons::AddonState::new()),
             watcher_handle: None,
             aurora_token: None,
+            readers: Default::default(),
         }))
     }
 
@@ -223,6 +251,13 @@ mod tests {
             assert_eq!(done["data"]["unmatched_paths"], json!(["Mira Vale - Paper Boats"]));
         }
         assert_eq!(look().await["name_taken"], true);
+
+        let (_, done) = send(&app, "/api/playlists/import", "list.json", file.as_bytes()).await;
+        let made = json!({"lists": [{"id": done["data"]["playlist_id"], "stamp": done["data"]["stamp"]}]}).to_string();
+        let (status, undone) = call(&app, "POST", "/api/playlists/import/undo", "application/json", made.into_bytes()).await;
+        assert_eq!((status, &undone["data"]), (StatusCode::OK, &json!({"removed": [done["data"]["playlist_id"]], "kept": []})));
+        let (_, left) = call(&app, "GET", "/api/playlists", "application/json", Vec::new()).await;
+        assert_eq!(left["data"].as_array().map(Vec::len), Some(2));
     }
 
     #[tokio::test]

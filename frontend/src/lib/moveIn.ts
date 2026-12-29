@@ -27,6 +27,8 @@ interface Imported {
   matched_count: number
   unmatched_paths?: string[]
   unsure_count?: number
+  /** what Undo knows it by, until somebody changes it */
+  stamp: string
 }
 
 const count = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`
@@ -59,16 +61,23 @@ async function send(file: Blob, name: string): Promise<Imported> {
   return (await api.postUpload<ApiResponse<Imported>>("/playlists/import", form)).data
 }
 
-const undo = (ids: number[]) => ({
-  label: "Undo",
-  onClick: () =>
-    void usePlaylistStore.getState().deletePlaylists(ids).catch(() => toast.error(`The ${ids.length === 1 ? "playlist" : "playlists"} could not be removed`)),
-})
+async function takeBack(made: Imported[]) {
+  try {
+    const kept = await usePlaylistStore.getState().takeBack(made.map(({ playlist_id, stamp }) => ({ id: playlist_id, stamp })))
+    if (kept.length === 1) toast(`“${kept[0]}” was changed since, so it stays`)
+    else if (kept.length) toast(`${playlistsSaid(kept.length)} were changed since, so they stay`)
+  } catch {
+    toast.error(`The ${made.length === 1 ? "playlist" : "playlists"} could not be removed`)
+  }
+}
 
-function sayOne({ playlist_id, name, matched_count, unmatched_paths, unsure_count }: Imported) {
+const undo = (made: Imported[]) => ({ label: "Undo", onClick: () => void takeBack(made) })
+
+/** In one message: a second one would cover Undo. */
+function sayOne(made: Imported) {
+  const { name, matched_count, unmatched_paths, unsure_count } = made
   const { said, more } = broughtIn(name, matched_count, unmatched_paths?.length ?? 0, unsure_count)
-  toast.success(said, { duration: 8000, action: undo([playlist_id]) })
-  if (more) toast(more, { duration: 8000 })
+  toast.success(more ? `${said}. ${more}` : said, { duration: 15000, action: undo([made]) })
 }
 
 /** Makes a playlist of a file and says what became of it. */
@@ -91,17 +100,20 @@ export async function bringInLists(lists: FoundList[], onStep: (done: number) =>
     onStep(made.length)
   }
   if (made.length) await usePlaylistStore.getState().fetchPlaylists()
-  const ids = made.map((m) => m.playlist_id)
   if (failed) {
     const why = failed instanceof Error ? failed.message : "The playlists could not be saved"
-    if (made.length) toast.error(`${why}. ${made.length} of ${playlistsSaid(lists.length)} came in.`, { duration: 15000, action: undo(ids) })
+    if (made.length) toast.error(`${why}. ${made.length} of ${playlistsSaid(lists.length)} came in.`, { duration: 15000, action: undo(made) })
     else toast.error(why)
   } else if (made.length === 1) {
     sayOne(made[0])
   } else {
     const here = made.reduce((n, m) => n + m.matched_count, 0)
-    const waiting = made.reduce((n, m) => n + (m.unmatched_paths?.length ?? 0), 0)
-    const rest = waiting ? ` ${songsSaid(waiting)} wait as gray rows until they are in your library.` : ""
-    toast.success(`${playlistsSaid(made.length)} came in, with ${songsSaid(here)} of yours.${rest}`, { duration: 15000, action: undo(ids) })
+    const unsure = made.reduce((n, m) => n + (m.unsure_count ?? 0), 0)
+    const missing = made.reduce((n, m) => n + (m.unmatched_paths?.length ?? 0), 0) - unsure
+    const rest = [
+      missing && ` ${songsSaid(missing)} ${missing === 1 ? "waits as a gray row until it is" : "wait as gray rows until they are"} in your library.`,
+      unsure && ` Aurora is not sure about ${songsSaid(unsure)}. Open the playlists to answer.`,
+    ].filter(Boolean).join("")
+    toast.success(`${playlistsSaid(made.length)} came in, with ${songsSaid(here)} of yours.${rest}`, { duration: 15000, action: undo(made) })
   }
 }

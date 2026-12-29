@@ -30,8 +30,8 @@ interface PlaylistState {
     crossfade_curve?: Playlist["crossfade_curve"]
   }) => Promise<void>
   deletePlaylist: (id: number) => Promise<void>
-  /** Without a word when it works. */
-  deletePlaylists: (ids: number[]) => Promise<void>
+  /** Takes playlists away that were just brought in, by their stamps. Returns the names of those changed since, which stay. */
+  takeBack: (lists: { id: number; stamp: string }[]) => Promise<string[]>
   addSongToPlaylist: (playlistId: number, songId: number) => Promise<void>
   /** With Undo, which puts them back where they were. */
   removeSongsFromPlaylist: (playlistId: number, songIds: number[]) => Promise<void>
@@ -116,6 +116,13 @@ function waitingBack(playlistId: number, row: RemovedWaiting): () => Promise<voi
   }
 }
 
+/** Nothing shows or plays from these playlists any more. */
+function forget(ids: number[]) {
+  const has = (id: number | null | undefined) => id != null && ids.includes(id)
+  if (has(usePlaylistStore.getState().activePlaylist?.id)) usePlaylistStore.setState({ activePlaylist: null })
+  if (has(usePlayerStore.getState().queuePlaylistId)) usePlayerStore.setState({ queuePlaylistId: null })
+}
+
 export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   playlists: [],
   activePlaylist: null,
@@ -186,24 +193,18 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
-  deletePlaylists: async (ids) => {
-    const gone: number[] = []
-    try {
-      for (const id of ids) {
-        await api.delete(`/playlists/${id}`)
-        gone.push(id)
-      }
-    } finally {
-      // Clear active if we deleted the one being viewed
-      if (gone.includes(get().activePlaylist?.id ?? -1)) set({ activePlaylist: null })
-      if (gone.includes(usePlayerStore.getState().queuePlaylistId ?? -1)) usePlayerStore.setState({ queuePlaylistId: null })
-      if (gone.length) await get().fetchPlaylists()
-    }
+  takeBack: async (lists) => {
+    const { removed, kept } = (await api.post<ApiResponse<{ removed: number[]; kept: string[] }>>("/playlists/import/undo", { lists })).data
+    forget(removed)
+    await get().fetchPlaylists()
+    return kept
   },
 
   deletePlaylist: async (id) => {
     try {
-      await get().deletePlaylists([id])
+      await api.delete(`/playlists/${id}`)
+      forget([id])
+      await get().fetchPlaylists()
       toast.success("Playlist deleted")
     } catch (e: unknown) {
       set({ error: errorMessage(e) })
