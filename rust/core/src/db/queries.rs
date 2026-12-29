@@ -2155,7 +2155,7 @@ pub fn insert_addon(
     Ok(())
 }
 
-/// The row of a source Aurora brings along: new, or as this version names it. Whether it is switched on stays.
+/// The row of a source Aurora brings along: new and switched off, or as this version names it.
 pub fn settle_source(
     conn: &Connection,
     id: &str,
@@ -2166,10 +2166,20 @@ pub fn settle_source(
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO addons (id, base_url, name, version, manifest_json, enabled, added_at, fail_count) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 0) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, 0) \
          ON CONFLICT DO UPDATE SET name = excluded.name, version = excluded.version, manifest_json = excluded.manifest_json \
          WHERE addons.base_url = excluded.base_url",
         rusqlite::params![id, base_url, name, version, manifest_json, chrono_now_z()],
+    )?;
+    Ok(())
+}
+
+/// Takes the sources out of the list that are not among `places`; `begins` is how the place of every source begins.
+pub fn keep_sources(conn: &Connection, begins: &str, places: &[String]) -> Result<()> {
+    let places = serde_json::to_string(places)?;
+    conn.execute(
+        "DELETE FROM addons WHERE substr(base_url, 1, length(?1)) = ?1 AND base_url NOT IN (SELECT value FROM json_each(?2))",
+        [begins, &places],
     )?;
     Ok(())
 }

@@ -5,6 +5,8 @@ import type { SmartPlaylistDefinition, Song } from "@/types"
 export interface Music {
   known?: Song[]
   load(): Promise<Song[]>
+  /** what plays, where that is more than the songs of the library */
+  toPlay?(): Promise<Song[]>
   /** the playlist that playing them belongs to */
   playlistId?: number
   /** the list, where `playlistId` does not say it */

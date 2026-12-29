@@ -13,6 +13,8 @@ use crate::scanner::parse_artists;
 const SAME_S: f64 = 3.0;
 /// Up to here it may be another edition of it.
 const CLOSE_S: f64 = 15.0;
+/// Seconds between a line and a recording found outside of the library.
+const OUTSIDE_S: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Found {
@@ -169,6 +171,18 @@ fn words_fit(line: &ImportSong, song: &Candidate) -> Option<bool> {
     // a title with " - " in it and no artist reads like both
     let whole = || loose(&strict(&format!("{} - {}", line.artist, line.title))) == song.loose;
     Some((named || whole()) && within(line.duration, song.duration, SAME_S))
+}
+
+/// Whether a recording found outside of the library is surely the line's. Without an artist nothing is.
+pub fn is_surely(line: &ImportSong, title: &str, artist: &str, duration: Option<f64>) -> bool {
+    let (wanted, found) = (strict(&line.title), strict(title));
+    let by = artist_key(&line.artist);
+    !wanted.is_empty()
+        && !by.is_empty()
+        && by == artist_key(artist)
+        && loose(&wanted) == loose(&found)
+        && is_live(&wanted, line.album.as_deref()) == is_live(&found, None)
+        && within(line.duration, duration, OUTSIDE_S)
 }
 
 /// The best of songs that are all the same to the line: there, on its album, a file where it had one, the closest length.
@@ -496,6 +510,29 @@ mod tests {
         let new_list = |l: ImportSong| Matcher::new(&conn, std::slice::from_ref(&l)).unwrap().find(&l, &[], &HashSet::new(), true);
         assert_eq!(new_list(at("7.flac", "")), Found::Certain(7));
         assert_eq!(new_list(at("7.flac", "Another Song")), Found::Unsure(7));
+    }
+
+    #[test]
+    fn a_recording_from_outside_has_to_fit_in_title_artist_and_length() {
+        let wanted = line("Paper Boats", "Mira Vale, Oro Lind", None, Some(200.0));
+        for (title, artist, seconds, surely) in [
+            ("paper boats", "Mira Vale", Some(205.0), true),
+            ("Paper Boats (Remastered 2011) [feat. Oro Lind]", "mira vale", Some(195.0), true),
+            ("Paper Boats", "Mira Vale", None, true),
+            ("Paper Boats", "Mira Vale", Some(206.0), false),
+            ("Paper Boats", "Oro Lind", Some(200.0), false),
+            ("Paper Boats", "", Some(200.0), false),
+            ("Paper Boats (Live)", "Mira Vale", Some(200.0), false),
+            ("Paper Boats (Cover)", "Mira Vale", Some(200.0), false),
+            ("Paper Planes", "Mira Vale", Some(200.0), false),
+        ] {
+            assert_eq!(is_surely(&wanted, title, artist, seconds), surely, "{title} by {artist}, {seconds:?}");
+        }
+        let concert = line("Paper Boats", "Mira Vale", Some("Live at the Harbor"), Some(200.0));
+        assert!(!is_surely(&concert, "Paper Boats", "Mira Vale", Some(200.0)));
+        for (title, artist) in [("Paper Boats", ""), ("", "Mira Vale")] {
+            assert!(!is_surely(&line(title, artist, None, None), title, artist, None), "{title} by {artist}");
+        }
     }
 
     #[test]

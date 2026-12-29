@@ -11,7 +11,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { buildPlaylistQueue, playlistSongToSong } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, playlistSongToSong, standIn } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
@@ -43,7 +43,9 @@ import { savePlaylist } from "@/lib/savePlaylist"
 import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
 import { SongTable } from "@/components/songs/SongTable"
 import type { WaitingActions } from "@/components/songs/WaitingRow"
+import { useOutside } from "@/stores/outsideStore"
 import { useReveal } from "@/stores/revealStore"
+import { useRowSource } from "@/stores/youtubeStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
 import { useMenu } from "@/stores/menuStore"
@@ -234,16 +236,21 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }, [activePlaylist, isDragEnabled, reorderSongs, fetchPlaylistDetail])
 
+  const youTube = useRowSource()
+  const known = useOutside((s) => s.known)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- what YouTube turned out not to have is left out
+  const playable = useMemo(() => buildPlaylistQueue(lines, youTube), [lines, youTube, known])
+
   const waitingActions = useMemo<WaitingActions>(() => ({
     answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
     remove: (row) => void removeWaiting(playlistId, row.id),
-  }), [playlistId, answerWaiting, removeWaiting])
+    standIn: (row) => standIn(row, youTube),
+    play: (song) => playSong(song, playable, playlistId),
+  }), [playlistId, answerWaiting, removeWaiting, youTube, playSong, playable])
 
   const handlePlaySong = (song: PlaylistSong) => {
     if (!isPlayable(song) || !activePlaylist) return
-    const queue = buildPlaylistQueue(sortedSongs)
-    const asSong = { ...song, playlists: [], created_at: "", updated_at: "" }
-    playSong(asSong, queue, activePlaylist.id)
+    playSong(playlistSongToSong(song), playable, activePlaylist.id)
   }
 
   // until it has been asked for, what is in the store is the playlist seen before
@@ -319,7 +326,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     </div>
   )
 
-  const playable = buildPlaylistQueue(sortedSongs)
   // without songs it has the color it has in the side bar
   const ground = activePlaylist.songs.length ? "var(--panel)" : playlistThumbnail(activePlaylist.name)
   const heroFallback = showArtGrid ? (

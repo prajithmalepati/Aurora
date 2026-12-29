@@ -40,13 +40,14 @@ The first build of the server downloads the Japanese dictionary (IPADIC), ready 
 cd rust
 cargo test --workspace
 cargo build -p aurora_core --bin filter_check   # once, the frontend tests use it
+cargo build -p aurora_server --bins --examples  # with a stand-in for yt-dlp, for the browser checks
 
 cd ../frontend
 npm test
 npm run lint
 npm run unused
 node ../scripts/comments.mjs
-e2e/run.sh ../rust/target/debug/aurora_server   # after cargo build -p aurora_server
+e2e/run.sh ../rust/target/debug/aurora_server
 ```
 
 `filter_check '<query>'` tells whether the real parser accepts a query; the frontend tests check every query the window can build against it.

@@ -1,0 +1,30 @@
+/* A song from YouTube takes a few seconds to find. It is asked for while the one before it plays, so that it follows
+   without a pause; one that turns out not to be there leaves the queue before its turn. */
+import { api } from "@/lib/api"
+import { isGuest, isOfRow } from "@/lib/guestSongs"
+import { comesWithAurora, sourceOf } from "@/lib/songSource"
+import { learn } from "@/stores/outsideStore"
+import { usePlayerStore } from "@/stores/playerStore"
+import type { ApiResponse, Song } from "@/types"
+
+/** What is found is good for some hours. */
+const GOOD_MS = 60 * 60_000
+
+const asked = new Map<number, number>()
+
+/** To be called as often as one likes with the song that comes next, or with one that plays and has no cover yet.
+    `again`: it has just turned out not to play. */
+export function askAhead(song: Song | null, { again = false } = {}) {
+  if (!song?.external_id || !comesWithAurora(song.source)) return
+  if (!again && Date.now() - (asked.get(song.id) ?? -Infinity) < GOOD_MS) return
+  asked.set(song.id, Date.now())
+  const from = sourceOf(song.source) as { id: string }
+  const answer = api.post<ApiResponse<{ cover: string | null }>>(`/addons/${encodeURIComponent(from.id)}/ahead/${encodeURIComponent(song.external_id)}`, {})
+  answer.then(({ data }) => isOfRow(song) && learn(song, data)).catch((e: unknown) => {
+    if ((e as { status?: number })?.status !== 404 || !isGuest(song)) return
+    if (isOfRow(song)) learn(song, null)
+    const { queue, queueIndex, removeFromQueue } = usePlayerStore.getState()
+    const at = queue.findIndex((s, i) => s.id === song.id && i !== queueIndex)
+    if (at >= 0) removeFromQueue(at, { quiet: true })
+  })
+}

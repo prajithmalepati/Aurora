@@ -88,6 +88,8 @@ export interface WaitingSong {
   file_path?: null
   /** a song that may be the one */
   maybe: Pick<PlaylistSong, "id" | "title" | "artist" | "album" | "duration"> | null
+  /** what YouTube was found to have for it */
+  outside?: { id: string; cover: string | null } | null
 }
 
 export interface PlaylistSong {
@@ -244,10 +246,8 @@ export interface Addon {
   has_key?: boolean
   /** comes with Aurora: it can be switched off, not removed */
   built_in?: boolean
-  /** of a built-in one: what its popular songs can be narrowed to */
-  genres?: string[]
-  /** of a built-in one: what it asks its listeners to be shown */
-  links?: { name: string; url: string }[]
+  /** of a built-in one: whether the program it needs is on this computer */
+  ready?: boolean
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */

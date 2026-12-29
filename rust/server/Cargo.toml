@@ -32,6 +32,13 @@ getrandom = "0.4"
 notify = "9"
 notify-debouncer-mini = "0.8"
 
+# what ends the program that was started together with those it started: see `Family` in routes/sources/yt_dlp.rs
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 aurora_core = { path = "../core", features = ["test-utils"] }
 tower = { version = "0.5", features = ["util"] }

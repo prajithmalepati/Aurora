@@ -2,7 +2,6 @@
 // folder of Download and on a card: the folders as the phone lists them, a moved folder, a playlist file, the words on
 // screen, what comes from the internet, no backup, and a tablet.
 import { writeFileSync } from "node:fs"
-import { fakeAudius } from "../../frontend/e2e/fakeAudius.mjs"
 import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
 
 const [songsDir, dir, apk] = process.argv.slice(2)
@@ -207,9 +206,6 @@ async function playlist() {
 /** What the server inside the app says to an add-on at this address. */
 const asks = (address) =>
   page(`const r = await fetch(window.__AURORA_BASE_URL__ + "/api/addons", { method: "POST", headers: { "Content-Type": "application/json", "X-Aurora-Token": window.__AURORA_TOKEN__ }, body: ${q(q({ base_url: address }))} }); return (await r.json()).detail`)
-const playing = () =>
-  page(`const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); const p = window.__auroraAndroid.player.getState()
-    return { song: p.currentSong?.title ?? null, at: Math.round(p.seek), player: Math.round(s.positionMs / 1000), playing: s.playing }`)
 
 async function online() {
   log("── the internet")
@@ -217,35 +213,6 @@ async function online() {
   const [good, wrong] = [await asks("https://example.com"), await asks("https://wrong.host.badssl.com")]
   check(`a secure connection stands (${good})`, /returned \d+/.test(good))
   check(`one with another's certificate does not (${wrong})`, /unreachable/.test(wrong))
-
-  const audius = await fakeAudius(8013)
-  try {
-    log("the stand-in for Audius:", adb("reverse", "tcp:8013", "tcp:8013"))
-    await library("Discover")
-    await until("songs in Discover", `return document.querySelectorAll(".night-main [data-at]").length > 5`, 20)
-    await words("Discover")
-    await picture("53-discover")
-    await tap('.night-main [aria-label^="Play Slow Harbour"]', "", 8)
-    let now = await playing()
-    check(`Android's player plays a song from Discover (${q(now)})`, now.song === "Slow Harbour" && now.playing && now.player >= 2)
-    key("KEYCODE_SLEEP")
-    await sleep(3)
-    key("KEYCODE_WAKEUP")
-    await sleep(3)
-    shot("54-discover-lock-screen")
-    key("KEYCODE_SLEEP")
-    await sleep(38)
-    key("KEYCODE_WAKEUP")
-    sh("wm dismiss-keyguard")
-    await sleep(6)
-    now = await playing()
-    check(`and the next one after it in the dark (${q(now)})`, now.song === "Paper Lanterns" && Math.abs(now.at - now.player) <= 3)
-    await page(`window.__auroraAndroid.player.getState().stop(); return true`)
-    const kept = (await call("/songs")) ?? []
-    check(`nothing of it is in the library (${kept.length} songs)`, kept.length > 0 && kept.every((s) => !s.source?.startsWith("addon:")))
-  } finally {
-    await audius.end()
-  }
 }
 
 function backup() {

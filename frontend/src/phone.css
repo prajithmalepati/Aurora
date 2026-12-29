@@ -462,19 +462,6 @@ html[data-phone] .chip {
   min-height: 44px;
   padding: 0 16px;
 }
-/* one line from edge to edge, swiped sideways: in rows they would hide the songs */
-html[data-phone] .genres {
-  position: relative;
-  flex-wrap: nowrap;
-  margin-inline: -16px;
-  padding-inline: 24px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-html[data-phone] .genres .chip {
-  flex: none;
-}
 html[data-phone] .menu-item {
   min-height: 48px;
 }

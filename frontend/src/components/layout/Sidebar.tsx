@@ -6,7 +6,7 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
-  | { kind: "discover" }
+  | { kind: "youtube" }
   | { kind: "folders" }
   | { kind: "settings" }
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -15,7 +15,7 @@ import { useFilterStore } from "@/stores/filterStore"
 import { chooseSmartPlaylist, showCovers } from "@/mix/showCovers"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useAddonStore } from "@/stores/addonStore"
-import { useDiscoverSource } from "@/stores/discoverStore"
+import { useYouTubeSource } from "@/stores/youtubeStore"
 import { useServerStore } from "@/stores/serverStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
@@ -32,7 +32,7 @@ import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect, useRef, useState } from "react"
-import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, Compass, History, Server, Hash } from "lucide-react"
+import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, SquarePlay, History, Server, Hash } from "lucide-react"
 
 interface SidebarProps {
   currentView: View
@@ -59,7 +59,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const sourceFilter = useSongStore((state) => state.sourceFilter)
   // what comes with Aurora has a page of its own
   const enabledAddons = addons.filter((a) => a.enabled && !a.built_in)
-  const discover = useDiscoverSource() !== null
+  const youtube = useYouTubeSource()
   const servers = useServerStore((state) => state.servers)
   const smartPlaylists = useSmartPlaylistStore((state) => state.smartPlaylists)
   const smartListReady = useSmartPlaylistStore((state) => state.listReady === "ready")
@@ -167,12 +167,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             active={isActive({ kind: "albums" })}
             onClick={() => onViewChange({ kind: "albums" })}
           />
-          {discover && (
+          {youtube && (
             <NavItem
-              icon={<Compass className="h-4 w-4" strokeWidth={1.5} />}
-              label="Discover"
-              active={isActive({ kind: "discover" })}
-              onClick={() => onViewChange({ kind: "discover" })}
+              icon={<SquarePlay className="h-4 w-4" strokeWidth={1.5} />}
+              label="YouTube"
+              active={isActive({ kind: "youtube" })}
+              onClick={() => onViewChange({ kind: "youtube" })}
             />
           )}
         </nav>

@@ -53,7 +53,7 @@ const PlaylistDetail = page(() => import("@/components/playlists/PlaylistDetail"
 const MixScreen = page(() => import("@/components/mix/MixScreen").then(m => ({ default: m.MixScreen })))
 const SettingsView = page(() => import("@/components/settings/SettingsView").then(m => ({ default: m.SettingsView })))
 const AlbumsView = page(() => import("@/components/albums/AlbumsView").then(m => ({ default: m.AlbumsView })))
-const DiscoverView = page(() => import("@/components/discover/DiscoverView").then(m => ({ default: m.DiscoverView })))
+const YouTubeView = page(() => import("@/components/youtube/YouTubeView").then(m => ({ default: m.YouTubeView })))
 const FoldersView = page(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
 const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
@@ -294,8 +294,8 @@ function App() {
       content = <FoldersView />
     } else if (shown.kind === "albums") {
       content = <AlbumsView />
-    } else if (shown.kind === "discover") {
-      content = <DiscoverView />
+    } else if (shown.kind === "youtube") {
+      content = <YouTubeView />
     } else {
       content = <SettingsView />
     }

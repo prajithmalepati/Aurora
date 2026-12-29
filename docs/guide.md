@@ -58,7 +58,7 @@ Press the plus beside **Playlists**, then **Bring in from elsewhere**. The same 
 **Undo** in the message afterwards takes the new playlists away again. One that you have changed in the meantime stays.
 
 - **Songs you have** take their place in the list.
-- **Songs you do not have** stand in the playlist as gray rows. They are not played or counted. When such a song comes into your library, from a folder or a server, it takes its place by itself.
+- **Songs you do not have** stand in the playlist as gray rows. They are not counted, and not played unless [YouTube](#youtube) is switched on. When such a song comes into your library, from a folder or a server, it takes its place by itself.
 - **When Aurora is not sure**, the row shows a song of yours and asks **Is it this one?** After **No**, that song is not offered again.
 
 A song is recognised by its ISRC or MusicBrainz ID. Without one, title and first artist have to be the same, and the length within 3 seconds where the list tells it. If only an addition such as “Remastered 2011” or “feat.” differs, the length is up to 15 seconds off, or one of the two is from a concert album, Aurora asks. A title marked as live is never taken for the studio recording. Names in another script are not guessed.
@@ -163,17 +163,21 @@ The events are `{"event": "look_started"}`, `{"event": "look_done", "new": 3, "c
 
 Aurora does one of these at a time; a second call is answered with 409 until the first is done. A folder outside your library is refused with 403. No call gives titles or paths, plays anything or changes a file.
 
-## Discover
+## YouTube
 
-**Discover** in the side bar plays free music from [Audius](https://audius.co), where makers put their own songs online. It needs the internet, but no account and no files of yours. See what is popular now, choose a genre, or search. A press on a song plays it, and the others on the page follow.
+Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-dlp/yt-dlp), if you have installed that program yourself. Aurora does not contain it, install it or update it. Switch it on under **Settings, Connections, Play from YouTube**; **YouTube** is then in the side bar. It is not there on Android.
 
-- **Add to library:** the plus on a song's row, or its menu. Until then nothing of it is in your library: it has no tags, no playlists and no history, and it is not in the queue any more when you open Aurora again. An added song still comes from Audius each time it plays, so it needs the internet, and it is gone when its maker takes it down.
-- **What Audius learns:** what you search for, the genre you choose and the songs you play, as well as the address your connection comes from. It is asked only while you use Discover or play its songs. Its [privacy policy](https://audius.co/legal/privacy-policy) and [terms](https://audius.co/legal/api-terms) apply. Songs that Audius keeps for buyers or for other apps are not shown.
-- **Switching it off:** the switch beside **Audius** under **Settings, Connections, Add-ons**. The page goes from the side bar, and songs you added stay in the library but do not play.
+This uses a program of your own. YouTube's terms and the law of your country are yours to keep.
+
+- **Add to library:** the plus on a song's row, or its menu. Until then nothing of it is in your library: it has no tags, no playlists and no history, and it is not in the queue any more when you open Aurora again. An added song still comes from YouTube each time it plays.
+- **Gray rows of your playlists** play from YouTube while it is switched on. Aurora takes a song only if title and artist fit and the length is within 5 seconds; without a length, only one from a verified or an artist's channel. Otherwise the row says **Not found on YouTube** and is passed over. What was found is kept with the row, and a song in your library always takes its place.
+- **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, WinGet, Chocolatey, Homebrew, pipx and uv put programs.
+- **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it.
+- **What YouTube learns:** what you search for and the songs you play, as well as the address your connection comes from. It is asked only while you use the page or play its songs, without an account and without cookies. If you have set a proxy, yt-dlp is told to use it.
 
 ## Add-ons
 
-An add-on is an online source someone runs at an address of its own. Apart from Audius for Discover, Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.
+An add-on is an online source someone runs at an address of its own. Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.
 
 - **On your home network:** when the address starts with `http://` and belongs to another device at home, Aurora asks first. With your yes it reaches exactly that address and port for this add-on, and nothing else on your network. If you typed a name, Aurora keeps the number it stands for, so give that device a fixed address.
 - **With a key:** if the add-on asks for one, press **It needs a key**, or **Key for this add-on** in its row, and type the header's name and value. The key is kept in `secrets.json` in the data folder, sent to that add-on's own address only, and never shown again. Over `http://` it travels unprotected on your network. Removing the add-on erases it.

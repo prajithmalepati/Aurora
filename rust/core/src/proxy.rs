@@ -84,6 +84,11 @@ impl Proxy {
         &self.shown
     }
 
+    /// With the sign-in, for a program that goes online for Aurora. Not to be put where others can read it.
+    pub fn for_program(&self) -> &str {
+        &self.address
+    }
+
     pub fn signs_in(&self) -> bool {
         self.signs_in
     }

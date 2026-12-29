@@ -375,6 +375,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "image",
+ "libc",
  "md-5",
  "notify",
  "notify-debouncer-mini",
@@ -388,6 +389,7 @@ dependencies = [
  "tokio-util",
  "tower-http 0.7.1",
  "url",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

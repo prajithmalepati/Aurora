@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { X } from "lucide-react"
 import { scrobbleApi } from "@/lib/scrobbleApi"
 import { useAddonStore } from "@/stores/addonStore"
+import type { Addon } from "@/types"
 import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
 import { AddonAdd, AddonKeyForm } from "../AddonForms"
@@ -47,27 +48,46 @@ function useScrobbling() {
   return { places, busy, errors, connect, disconnect }
 }
 
+/** YouTube plays through a program that only the listener can install. */
+function youTube(source: Addon, toggle: (id: string, on: boolean) => Promise<void>): DrawnSetting {
+  const { id, enabled, ready } = source
+  const about = <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">yt-dlp</a>
+  return {
+    id: "youtube", group: "connections", section: "YouTube", name: "Play from YouTube", words: "yt-dlp video online source streaming search",
+    line: ready
+      ? <>Through {about}, which is installed on this computer. YouTube is then in the side bar, and is asked only while you use it.</>
+      : <>Aurora can play from YouTube when {about} is installed on this computer.</>,
+    press: ready || enabled ? () => void toggle(id, !enabled) : undefined,
+    control: <Switch label="Play from YouTube" on={enabled} busy={!ready && !enabled} onChange={(on) => void toggle(id, on)} />,
+  }
+}
+
 export function useConnections(): DrawnSetting[] {
   const { addons, fetchAddons, toggleAddon, removeAddon } = useAddonStore()
   const { places, busy, errors, connect, disconnect } = useScrobbling()
-  useEffect(() => void fetchAddons(), [fetchAddons])
+  useEffect(() => {
+    const look = () => void fetchAddons()
+    look()
+    // back from installing yt-dlp
+    window.addEventListener("focus", look)
+    return () => window.removeEventListener("focus", look)
+  }, [fetchAddons])
   const proxy = useProxy()
 
   return [
-    ...addons.map((a): DrawnSetting => {
+    ...addons.filter((a) => a.built_in).map((a) => youTube(a, toggleAddon)),
+    ...addons.filter((a) => !a.built_in).map((a): DrawnSetting => {
       const name = a.name ?? a.id
       return {
         id: `addon-${a.id}`, group: "connections", section: "Add-ons", name, words: "addon add-on source online streaming search provider",
-        line: a.built_in ? "Music its makers share for free, on the page Discover. Asked only while you use it." : <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
+        line: <>{a.version ? `Version ${a.version}` : "Version not known"}{a.fail_count > 0 && <>. <span className="set-warn">Did not answer {a.fail_count === 1 ? "once" : `${a.fail_count} times`}.</span></>}</>,
         press: () => void toggleAddon(a.id, !a.enabled),
-        below: a.built_in ? undefined : <AddonKeyForm addon={a} />,
+        below: <AddonKeyForm addon={a} />,
         control: (
           <>
-            {!a.built_in && (
-              <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
-                <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              </button>
-            )}
+            <button type="button" className="btn-quiet btn-icon" aria-label={`Remove ${name}`} title="Remove" onClick={() => void removeAddon(a.id)}>
+              <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            </button>
             <Switch label={name} on={a.enabled} onChange={(on) => void toggleAddon(a.id, on)} />
           </>
         ),

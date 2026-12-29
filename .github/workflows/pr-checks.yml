@@ -228,7 +228,7 @@ jobs:
           save-if: false
 
       - name: Build the server
-        run: cargo build --locked -p aurora_server
+        run: cargo build --locked -p aurora_server --bins --examples
         working-directory: rust
 
       - name: Scenarios

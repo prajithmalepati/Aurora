@@ -16,6 +16,8 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 use wiremock::{MockServer, ResponseTemplate};
 
+pub(crate) mod yt_dlp;
+
 pub(crate) const PASSWORD: &str = "pw-SECRET-77";
 
 pub(crate) struct Fixture {

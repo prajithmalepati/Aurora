@@ -1,5 +1,6 @@
 // Real-browser playback checks for the audio orchestrator.
 // Usage: node e2e/playback.mjs [scenario ... | --shard=1/8]   (no args = all). "mix" needs ffmpeg.
+import { fakeYouTube } from "./fakeYouTube.mjs"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -11,7 +12,6 @@ import {
   sample, maxSeekBySong, readState, sleep, apiCall, API, APP, TOKEN, AUDIO_DIR, keepServers,
 } from "./harness.mjs"
 import { fakeSubsonic } from "./fakeSubsonic.mjs"
-import { fakeAudius } from "./fakeAudius.mjs"
 import { fakeWebdav } from "./fakeWebdav.mjs"
 import { startBridge } from "./bridge.mjs"
 
@@ -1076,7 +1076,7 @@ async function smallHelps({ page, lib }) {
   const made = { songs: [], playlists: [] }
   try {
     const pages = (await side.locator("nav button").allInnerTexts()).join()
-    check("small helps: the pages stand in their order", pages === "All Songs,Recently Added,History,Folders,Mix,Albums,Discover", pages)
+    check("small helps: the pages stand in their order", pages === "All Songs,Recently Added,History,Folders,Mix,Albums", pages)
 
     check("small helps: the heading says what smart playlists are",
       (await side.getByTitle("Fill themselves by a rule, such as added this month").count()) === 1)
@@ -4380,14 +4380,6 @@ async function phoneTouch({ lib }) {
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
     check("phone: a switch keeps its shape", Math.round(box.width) === 40 && Math.round(box.height) === 24, JSON.stringify(box))
 
-    await library("Discover")
-    const line = page.getByRole("group", { name: "Genre" })
-    await line.getByRole("button", { name: "Country", exact: true }).tap()
-    await library("Folders")
-    await library("Discover")
-    const [genres, chosen] = [await line.boundingBox(), await line.locator('[aria-pressed="true"]').boundingBox()]
-    check("phone: the genres are one line, open at the chosen one", genres.height < 60 && chosen.x > 0 && chosen.x + chosen.width <= 412, JSON.stringify([genres, chosen]))
-
     await library("Albums")
     await page.locator('.night-main [aria-label^="Open "]').first().tap()
     await page.getByRole("button", { name: "Back to Albums" }).waitFor()
@@ -4426,13 +4418,28 @@ async function phoneTouch({ lib }) {
   }
 }
 
-/** Without a file of one's own: from the first start to a playing song in two presses, and all the player does for a
- *  song that comes from elsewhere. */
-async function discover({ page }) {
-  const audius = await fakeAudius(8013)
-  const url = /\/api\/songs\?/
-  let saved = null
+const shot = async (page, name) => {
+  if (!process.env.AURORA_E2E_SHOTS) return
+  await sleep(900)
+  await page.screenshot({ path: `${process.env.AURORA_E2E_SHOTS}/${name}.png` })
+}
+
+/** Switches YouTube on or off as the listener does, once yt-dlp is there. */
+async function youTubeSwitch(page, on) {
+  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+  const button = page.locator('[data-setting="youtube"]').getByRole("switch")
+  await button.waitFor()
+  if ((await button.getAttribute("aria-checked")) !== String(on)) await button.click()
+  await page.waitForFunction(([el, want]) => el.getAttribute("aria-checked") === want, [await button.elementHandle(), String(on)])
+}
+
+/** YouTube through a stand-in for yt-dlp: off until it is switched on, and all the player does for a song from there. */
+async function youTube({ page }) {
+  const youtube = await fakeYouTube(8013)
+  let saved = []
   const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar").getByRole("button", { name: "YouTube", exact: true })
   const row = (title) => main.locator(`[data-at][aria-label^="Play ${title} by"]`)
   const stop = () => page.evaluate(() => window.__auroraTest.player.getState().stop())
   const title = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
@@ -4440,93 +4447,185 @@ async function discover({ page }) {
     for (let i = 0; i < 100 && !((await title()) === name && (await readState(page)).seek > 0.3); i++) await sleep(100)
     return (await title()) === name && (await readState(page)).playingHowls >= 1
   }
+  const type = (words) => main.locator(".view-search input").fill(words)
   try {
-    // a library with nothing in it, opened for the first time
-    await page.route(url, (route) => route.fulfill({ json: { data: [], meta: { total: 0 } } }))
-    await page.addInitScript(() => {
-      if (sessionStorage.getItem("e2e-first-run")) localStorage.removeItem("aurora-welcome-dismissed")
-    })
-    await page.evaluate(() => sessionStorage.setItem("e2e-first-run", "1"))
-    await page.reload()
-    await page.getByRole("button", { name: /from Discover/ }).waitFor()
-    check("discover: nobody is asked before it is opened", audius.state.asked.length === 0, audius.state.asked.join())
-    const from = Date.now()
-    await page.getByRole("button", { name: /from Discover/ }).click()
-    await row("Slow Harbour").click()
-    check("discover: two presses from the first start to a playing song", await played("Slow Harbour"), `${Date.now() - from} ms`)
-    await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
-    await page.unroute(url)
+    youtube.installed(false)
+    await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
+    const setting = page.locator('[data-setting="youtube"]')
+    await setting.getByText("when yt-dlp is installed").waitFor()
+    check("youtube: without yt-dlp it cannot be switched on, and is not in the side bar", (await setting.getByRole("switch").isDisabled()) && (await side.count()) === 0)
+    await setting.scrollIntoViewIfNeeded()
+    await shot(page, "01-settings-without-yt-dlp")
+    youtube.installed(true)
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await youTubeSwitch(page, true)
+    check("youtube: back from installing it, it can be", true)
+    await shot(page, "02-settings-with-yt-dlp")
+
+    await side.click()
+    await main.getByText("Search YouTube for a song or an artist.").waitFor()
+    check("youtube: yt-dlp is not started before something is searched for", youtube.asked().length === 0, youtube.asked().join())
+    await shot(page, "03-empty")
+    await type("tide")
+    await row("Night Bus Home").waitFor()
+    const found = await main.locator("[data-at] p:first-child").allInnerTexts()
+    check("youtube: songs of checked channels first, and none that lasts an hour", found.length === 9 && found[0] === "Paper Lanterns Tide" && found.at(-1).startsWith("Somebody hums"), found.join(" | "))
+    await shot(page, "04-results")
+
     await setCrossfade(page, 0)
     await setRepeat(page, "none")
-
-    check("discover: a song kept for another app is not offered", (await row("Only Elsewhere").count()) === 0 && (await row("Undertow").count()) === 1)
-    const lost = row("Paper Lanterns").locator("img")
-    await lost.waitFor()
-    await page.waitForFunction((img) => img.naturalWidth > 0, await lost.elementHandle(), { timeout: 8000 }).catch(() => {})
-    check("discover: a cover its first host has lost comes from the second", (await lost.evaluate((img) => img.naturalWidth)) > 0)
-    check("discover: the source's own terms are at hand", (await main.getByRole("link").evaluateAll((all) => all.map((a) => a.host))).join() === "audius.co,audius.co")
-
-    await main.getByRole("button", { name: "Folk", exact: true }).click()
-    await row("Slow Harbour").waitFor({ state: "detached" })
-    check("discover: a genre shows its own songs", (await main.locator("[data-at] p:first-child").allInnerTexts()).join() === "Salt on the Window,Leaving Kestrel Road")
-    await main.locator(".view-search input").fill("marlo")
-    await row("Undertow").waitFor()
-    check("discover: the search finds a maker's songs", (await main.locator("[data-at]").count()) === 2)
-    await main.locator(".view-search input").fill("")
-    await main.getByRole("button", { name: "Popular now", exact: true }).click()
+    await row("Paper Lanterns Tide").click()
+    check("youtube: a song plays", await played("Paper Lanterns Tide"))
+    for (let i = 0; i < 40 && !youtube.asked().at(-1).endsWith(youtube.id(2)); i++) await sleep(100)
+    check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(youtube.id(2)) && !youtube.state.heard.includes(2), youtube.asked().join())
+    await shot(page, "05-playing")
+    const before = youtube.asked().length
+    await skipAhead(page, 1)
+    await sleep(800)
+    check("youtube: a jump asks for no new address", youtube.asked().length === before && (await readState(page)).seek > 4, `${(await readState(page)).seek}`)
 
     await main.getByRole("button", { name: "Add Night Bus Home to library" }).click()
     await main.getByRole("button", { name: "Night Bus Home is in your library" }).waitFor()
-    saved = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.source === "addon:aurora.audius")
-    check("discover: only what was added is in the library", saved.map((s) => s.title).join() === "Night Bus Home", saved.map((s) => s.title).join())
-
+    saved = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.source === "addon:aurora.youtube")
+    check("youtube: only what was added is in the library", saved.map((s) => s.title).join() === "Night Bus Home", saved.map((s) => s.title).join())
     await stop()
     await row("Night Bus Home").click()
-    check("discover: a song that was added plays", await played("Night Bus Home"))
+    check("youtube: a song that was added plays", await played("Night Bus Home"))
     const chained = await sample(page, 7000)
     const heard = [...new Set(chained.map((s) => s.queueIndex))]
-    check("discover: the next one follows without a gap", heard.join() === "2,3" && longestFreeze(chained) < 1000, chained.map((s) => `${s.queueIndex}:${s.seek.toFixed(1)}`).join(" "))
+    check("youtube: the next one follows without a gap", heard.join() === "1,2" && longestFreeze(chained) < 1000, chained.map((s) => `${s.queueIndex}:${s.seek.toFixed(1)}`).join(" "))
 
     await stop()
     await setCrossfade(page, 3)
-    await row("Paper Lanterns").click()
-    await played("Paper Lanterns")
+    await row("Second Floor").click()
+    await played("Second Floor")
     await skipAhead(page, 3)
     const faded = await sample(page, 5000, 100)
-    check("discover: two songs fade into each other", faded.some((s) => s.playingHowls === 2 && s.queueIndex === 2), faded.map((s) => `${s.queueIndex}:${s.playingHowls}`).join(" "))
+    check("youtube: two songs fade into each other", faded.some((s) => s.playingHowls === 2), faded.map((s) => `${s.queueIndex}:${s.playingHowls}`).join(" "))
     await setCrossfade(page, 0)
 
     await stop()
-    audius.state.cut = true
+    youtube.state.cut = true
     await row("Second Floor").click()
     const through = await sample(page, 12_000)
-    check("discover: a song that breaks off goes on where it was", through.at(-1).seek > 9 && through.every((s, i) => !i || s.seek >= through[i - 1].seek - 1), `at ${through.at(-1).seek.toFixed(1)} s`)
+    check("youtube: a song that breaks off goes on where it was", through.at(-1).seek > 9 && through.every((s, i) => !i || s.seek >= through[i - 1].seek - 1), `at ${through.at(-1).seek.toFixed(1)} s`)
 
     await stop()
-    audius.state.gone.add(4)
-    await row("Copper Sky").click()
-    check("discover: a song that is gone is passed over", await played("Second Floor"))
-    check("discover: and says so", (await page.getByText(/^Could not play "Copper Sky" from Audius/).count()) === 1)
+    youtube.state.ended.add(5)
+    await row("Second Floor").click()
+    check("youtube: an address that has run out is asked for anew", await played("Second Floor"))
 
     await stop()
-    await audius.gone()
-    await main.getByRole("button", { name: "Jazz", exact: true }).click()
-    await main.getByText("Audius cannot be reached.").waitFor()
-    await audius.back()
-    audius.state.mode = "nonsense"
+    youtube.gone([10, 7])
+    // its address may have been asked for while the song before it played, and would still work
+    youtube.state.ended.add(7)
+    await type("tide ")
+    await row("Glasshouse").click()
+    check("youtube: a song that is gone is passed over", await played("Seven Quiet Rooms with a Very Long Name That Does Not Fit Its Line on Any Window"))
+    check("youtube: and says so", (await page.getByText('Could not play "Glasshouse". YouTube does not have this song any more, or not here.').count()) === 1)
+    const queued = () => page.evaluate(() => window.__auroraTest.player.getState().queue.at(-1).title)
+    for (let i = 0; i < 50 && (await queued()).startsWith("Somebody"); i++) await sleep(100)
+    check("youtube: one that is gone and comes next leaves the queue in time", !(await queued()).startsWith("Somebody"), await queued())
+
+    await stop()
+    youtube.mode("offline")
+    await type("lamps")
+    await main.getByText("YouTube cannot be reached.").waitFor()
+    await shot(page, "06-offline")
+    youtube.mode("old")
+    await main.getByRole("button", { name: "Try again" }).click()
+    await main.getByText("YouTube refused yt-dlp, which probably has to be updated.").waitFor()
+    await shot(page, "07-out-of-date")
+    youtube.mode("slow")
     await main.getByRole("button", { name: "Try again" }).click()
     await sleep(600)
-    check("discover: an answer that makes no sense counts as none", (await main.getByText("Audius cannot be reached.").count()) === 1)
-    audius.state.mode = "ok"
-    await main.getByRole("button", { name: "Try again" }).click()
-    await row("Rain Check").waitFor()
-    check("discover: and it is there again once Audius is", true)
+    await shot(page, "08-slow")
+    await row("Copper Sky Tide").waitFor()
+    check("youtube: and it is there again once yt-dlp works", true)
+    youtube.mode("")
+
+    await youTubeSwitch(page, false)
+    check("youtube: switched off, it leaves the side bar", (await side.count()) === 0)
   } finally {
     await stop().catch(() => {})
-    await page.evaluate(() => sessionStorage.removeItem("e2e-first-run"))
-    await page.unroute(url)
-    for (const song of saved ?? []) await apiCall("DELETE", `/songs/${song.id}`)
-    await audius.end()
+    for (const song of saved) await apiCall("DELETE", `/songs/${song.id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
+  }
+}
+
+/** Gray rows of a playlist play from YouTube while it is on; one that is not there is passed over. */
+async function grayRows({ page, lib }) {
+  const youtube = await fakeYouTube(8013)
+  const [song, other] = [lib.get("len_20s.flac"), lib.get("len_300s.flac")]
+  const name = `e2e gray ${Date.now()}`
+  const form = new FormData()
+  const table = ["Title,Artist,Duration (ms)", `"Salt on the Window","Tessa Tide",5000`, `"Nowhere To Be Found","Nobody",200000`,
+    `"Second Floor","Tide Parade",20000`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000}`, `"${other.title} (Remastered 2011)","${other.artist}"`, `"Undertow","Somebody else",45000`].join("\n")
+  form.append("file", new Blob([table]), `${name}.csv`)
+  const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
+  const state = () => page.evaluate(() => {
+    const { currentSong, queue } = window.__auroraTest.player.getState()
+    return { title: currentSong?.title, cover: currentSong?.artwork_url, queue: queue.map((s) => s.title) }
+  })
+  const row = (title) => page.locator("[data-scroll-main] tr", { has: page.getByText(title, { exact: true }) })
+  const until = async (done) => {
+    for (let i = 0; i < 100 && !(await done()); i++) await sleep(100)
+    return done()
+  }
+  let saved = []
+  try {
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    await page.reload()
+    await setCrossfade(page, 0)
+    await setRepeat(page, "none")
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await row("Salt on the Window").getByText("From YouTube").waitFor()
+    check("gray-rows: yt-dlp is not started before a row plays", youtube.asked().length === 0, youtube.asked().join())
+    await shot(page, "09-gray-rows")
+
+    await row("Salt on the Window").click()
+    check("gray-rows: a gray row plays", await until(async () => (await state()).title === "Salt on the Window" && (await readState(page)).seek > 0.3))
+    check("gray-rows: with the songs around it, but not the one that has a question", (await state()).queue.join() === `Salt on the Window,Nowhere To Be Found,Second Floor,${song.title},Undertow`, (await state()).queue.join())
+    check("gray-rows: its cover comes while it plays", await until(async () => !!(await state()).cover) && (await row("Salt on the Window").locator("img").count()) === 1)
+    await row("Nowhere To Be Found").getByText("Not found on YouTube").waitFor()
+    const heard = await sample(page, 6500)
+    const titles = (await state()).title
+    check("gray-rows: one that is not there is passed over without a word or a gap", titles === "Second Floor" && longestFreeze(heard) < 1500 && (await page.getByText("Could not play").count()) === 0, `${titles}, ${longestFreeze(heard)} ms`)
+    await shot(page, "10-gray-rows-playing")
+
+    const before = youtube.asked().length
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Salt on the Window").click()
+    await until(async () => (await readState(page)).seek > 0.3)
+    check("gray-rows: what was found is not searched for again", !youtube.asked().slice(before).some((what) => what.startsWith("ytsearch") && what.includes("Salt")), youtube.asked().slice(before).join())
+
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Undertow").click()
+    await page.getByText('Could not play "Undertow". YouTube has nothing that surely is this song.').waitFor()
+    check("gray-rows: another artist's song of that name is not taken", true)
+
+    await row("Second Floor").click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Add to library" }).click()
+    await row("Second Floor").and(page.locator("[data-song-id]")).waitFor()
+    saved = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.source === "addon:aurora.youtube")
+    check("gray-rows: added to the library, it takes the row's place", saved.length === 1 && (await row("Second Floor").count()) === 1, saved.map((s) => s.title).join())
+
+    await youTubeSwitch(page, false)
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await row("Salt on the Window").getByText("Not in your library").waitFor()
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Salt on the Window").click()
+    await sleep(300)
+    check("gray-rows: switched off, a gray row is not played", !(await state()).title, (await state()).title)
+  } finally {
+    await page.evaluate(() => window.__auroraTest.player.getState().stop()).catch(() => {})
+    for (const { id } of saved) await apiCall("DELETE", `/songs/${id}`)
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
   }
 }
 
@@ -4603,14 +4702,15 @@ const SCENARIOS = {
   "watched-folder": watchedFolder,
   "page-heads": pageHeads,
   "phone-touch": phoneTouch,
-  "discover": discover,
+  "youtube": youTube,
+  "gray-rows": grayRows,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "discover": 48, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "gray-rows": 25, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

@@ -51,11 +51,11 @@ describe("planQueue", () => {
     expect(plan.index).toBe(1)
   })
 
-  it("knows the address of a song from Discover, in the library or not, and its cover", () => {
-    const lent = { file_path: null, source: "addon:aurora.audius", external_id: "aB3", artwork_url: "https://covers.example/a.jpg" }
+  it("knows the address of a song of a source that comes with Aurora, in the library or not, and its cover", () => {
+    const lent = { file_path: null, source: "addon:aurora.shelf", external_id: "aB3", artwork_url: "https://covers.example/a.jpg" }
     const { items } = planQueue(at([song(-5, lent), song(4, lent)], 0), plain)
-    expect(items.map((i) => i.url)).toEqual(["http://127.0.0.1:5/api/addons/aurora.audius/listen/aB3", "http://127.0.0.1:5/api/songs/4/remote-stream"])
-    expect(items[0].art).toContain("/api/addons/artwork?url=https%3A%2F%2Fcovers.example%2Fa.jpg&addon=aurora.audius")
+    expect(items.map((i) => i.url)).toEqual(["http://127.0.0.1:5/api/addons/aurora.shelf/listen/aB3", "http://127.0.0.1:5/api/songs/4/remote-stream"])
+    expect(items[0].art).toContain("/api/addons/artwork?url=https%3A%2F%2Fcovers.example%2Fa.jpg&addon=aurora.shelf")
     expect(items[0].art).not.toContain("token")
   })
 
