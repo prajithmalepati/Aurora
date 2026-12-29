@@ -30,6 +30,7 @@ struct Candidate {
     album: String,
     duration: Option<f64>,
     has_file: bool,
+    live: bool,
     gone: bool,
 }
 
@@ -126,6 +127,18 @@ fn album_key(name: Option<&str>) -> String {
     letters_only(&name[..cut])
 }
 
+/// Whether the title or the album says that it was played before people: a recording of its own, though its title may be the same.
+fn is_live(title: &str, album: Option<&str>) -> bool {
+    [title, &strict(album.unwrap_or_default())].iter().any(|text| {
+        let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        // "Live Through This" and "Live and Let Die" are names
+        words.contains(&"unplugged")
+            || (words.len() > 1 && words.last() == Some(&"live"))
+            || words.windows(2).any(|w| w[0] == "live" && matches!(w[1], "at" | "in" | "from" | "on" | "session" | "sessions" | "version"))
+            || ["(live", "[live"].iter().any(|mark| text.contains(mark))
+    })
+}
+
 fn known(duration: Option<f64>) -> Option<f64> {
     duration.filter(|d| *d > 0.0)
 }
@@ -203,12 +216,14 @@ impl Matcher {
             for code in own_codes {
                 found.by_code.entry(code).or_default().push(id);
             }
+            let album = r.get::<_, Option<String>>(3)?;
             let song = Candidate {
                 id,
+                live: is_live(&title, album.as_deref()),
                 title,
                 loose,
                 artist: artist_key(&r.get::<_, Option<String>>(2)?.unwrap_or_default()),
-                album: album_key(r.get::<_, Option<String>>(3)?.as_deref()),
+                album: album_key(album.as_deref()),
                 duration: r.get(4)?,
                 has_file: path.is_some(),
                 gone: r.get(8)?,
@@ -295,6 +310,8 @@ impl Matcher {
         if !album.is_empty() && same.iter().any(|c| c.album == album) {
             same.retain(|c| c.album == album);
         }
+        let live = is_live(&title, line.album.as_deref());
+        same.retain(|c| c.live == live || (!album.is_empty() && c.album == album));
         let measured = known(line.duration).is_some();
         // an album's "Intro" is not that of another album, unless the length or the album speaks for it
         let clear = same.len() == 1 || (measured && same.windows(2).all(|w| w[0].album == w[1].album));
@@ -400,6 +417,48 @@ mod tests {
         ] {
             assert_eq!(found(&conn, &wanted), Found::Nothing, "{wanted:?}");
         }
+    }
+
+    #[test]
+    fn a_concert_is_not_the_song_of_the_studio() {
+        let studio = (1, "Paper Boats", "Mira Vale", HARBOR, 215);
+        let concert = (2, "Paper Boats", "Mira Vale", "Live in Oslo", 216);
+        let conn = library(&[concert]);
+        for wanted in [
+            line("Paper Boats", "Mira Vale", None, Some(215.0)),
+            line("Paper Boats", "Mira Vale", Some(HARBOR), None),
+        ] {
+            assert_eq!(found(&conn, &wanted), Found::Unsure(2), "{wanted:?}");
+        }
+        assert_eq!(found(&conn, &line("Paper Boats", "Mira Vale", Some("Live in Oslo"), None)), Found::Certain(2));
+        assert_eq!(found(&conn, &line("Paper Boats", "Mira Vale", Some("Unplugged"), Some(215.0))), Found::Certain(2));
+        assert_eq!(found(&library(&[studio]), &line("Paper Boats", "Mira Vale", Some("Unplugged"), None)), Found::Unsure(1));
+        assert_eq!(found(&library(&[studio]), &line("Paper Boats - Live", "Mira Vale", None, None)), Found::Nothing);
+        assert_eq!(found(&library(&[studio, concert]), &line("Paper Boats", "Mira Vale", None, Some(215.0))), Found::Certain(1));
+        for name in ["Live Through This", "Live and Let Die", "Live", "Alive", "The Lives of Others"] {
+            assert!(!is_live("x", Some(name)), "{name}");
+        }
+        for name in ["Harbor (Live)", "Harbor [Live 2011]", "Harbor - Live", "MTV Unplugged", "Tides Live at the Pier"] {
+            assert!(is_live("x", Some(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn one_title_by_two_artists_and_words_in_other_scripts() {
+        let conn = library(&[
+            (1, "夜の港", "ミラ・ヴェイル", "港", 200),
+            (2, "Ночной порт", "Мира", "Порт", 201),
+            (3, "夜の港", "灯台", "灯", 200),
+            (4, "Été (feat. Ondine)", "Mira Vale", HARBOR, 180),
+        ]);
+        assert_eq!(found(&conn, &line("夜の港", "ミラ・ヴェイル", None, Some(200.0))), Found::Certain(1));
+        assert_eq!(found(&conn, &line("夜の港", "灯台", None, None)), Found::Certain(3));
+        assert_eq!(found(&conn, &line("夜の港", "だれか", None, Some(200.0))), Found::Nothing);
+        assert_eq!(found(&conn, &line("夜の港 - Live", "灯台", None, None)), Found::Nothing);
+        assert_eq!(found(&conn, &line("НОЧНОЙ ПОРТ", "мира", None, Some(200.0))), Found::Certain(2));
+        assert_eq!(found(&conn, &line("été", "Mira Vale, Ondine", None, Some(180.0))), Found::Unsure(4));
+        // letters of another script are never guessed
+        assert_eq!(found(&conn, &line("Yoru no Minato", "Mira Vale", None, Some(200.0))), Found::Nothing);
     }
 
     #[test]

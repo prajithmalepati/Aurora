@@ -63,6 +63,7 @@ class Element extends Node {
   setAttribute(name: string, value: unknown) { this.attributes.set(name, String(value)) }
   getAttribute(name: string) { return this.attributes.get(name) ?? null }
   removeAttribute(name: string) { this.attributes.delete(name) }
+  focus() {}
   // no styles, so no selectors
   closest() { return null }
   querySelector() { return null }

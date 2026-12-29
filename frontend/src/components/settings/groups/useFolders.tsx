@@ -6,15 +6,14 @@ import { api, ApiError, askServer, refusal } from "@/lib/api"
 import { eventsOf } from "@/lib/events"
 import { musicFolderExample } from "@/lib/musicFolder"
 import { toast } from "@/lib/toast"
-import { broughtIn } from "@/lib/waiting"
 import { libraryChanged } from "@/mix/stale"
 import { showNewSongs, showNewSongsLater, useImportStore } from "@/stores/importStore"
-import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
 import { Action, Switch } from "../controls"
 import type { Setting } from "../setting"
 import { commonRoot, folderFacts, slashed, type Watched } from "../folderFacts"
+import { useMoveIn } from "../useMoveIn"
 import { useTagFile } from "../useTagFile"
 import { useTidyTags } from "../useTidyTags"
 
@@ -102,10 +101,9 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   /** the folders whose playlist switch is on its way */
   const [turning, setTurning] = useState<number[]>([])
   const [songOpen, setSongOpen] = useState(false)
-  const [importing, setImporting] = useState(false)
   const stops = useRef(new Map<number, AbortController>())
   const moving = useRef(false)
-  const listFile = useRef<HTMLInputElement>(null)
+  const moveIn = useMoveIn()
   const tagFile = useTagFile()
   const tidy = useTidyTags()
 
@@ -226,26 +224,6 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     void lookNow(now.id, now.folder_path, now.moved)
   }
 
-  const importList = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ""
-    if (!file) return
-    setImporting(true)
-    try {
-      const form = new FormData()
-      form.append("file", file)
-      const { data } = await api.postUpload<{ data: { name: string; matched_count: number; unmatched_paths?: string[]; unsure_count?: number } }>("/playlists/import", form)
-      const { said, more } = broughtIn(data.name, data.matched_count, data.unmatched_paths?.length ?? 0, data.unsure_count)
-      toast.success(said)
-      if (more) toast(more, { duration: 8000 })
-      await usePlaylistStore.getState().fetchPlaylists()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "The list could not be read")
-    } finally {
-      setImporting(false)
-    }
-  }
-
   const rows: Setting[] = (folders ?? []).flatMap((folder) => {
     const { id, folder_path: path } = folder
     const step = looks[id]
@@ -312,7 +290,6 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   }
 
   const addFolder = () => useImportStore.getState().openDialog(() => void refresh())
-  // a list, not rows.push: a ref's reader may stand in it, but may not be handed to a function while drawing
   const always: Setting[] = [
     {
       id: "folder-add", group: "folders", section: "Your folders", name: "Add a folder",
@@ -323,11 +300,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       id: "song-add", group: "folders", section: "One at a time", name: "Add one song", line: "A single file from anywhere on this computer.",
       words: "import file", control: <Action onClick={() => setSongOpen(true)}>Choose a file</Action>, press: () => setSongOpen(true),
     },
-    {
-      id: "list-add", group: "folders", section: "One at a time", name: "Bring in a playlist", line: "From another player or service: an M3U, M3U8, CSV or JSON file.",
-      words: "import m3u csv json", control: <Action busy={importing} onClick={() => listFile.current?.click()}>{importing ? "Reading…" : "Choose a file"}</Action>,
-      press: () => listFile.current?.click(),
-    },
+    ...moveIn.settings,
     ...tagFile.settings,
     ...tidy.settings,
   ]
@@ -336,8 +309,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
     settings: [...rows, ...always],
     dialogs: (
       <>
-        <input ref={listFile} type="file" accept=".m3u,.m3u8,.csv,.tsv,.json" className="hidden" onChange={importList} />
         <AddSongDialog open={songOpen} onOpenChange={setSongOpen} />
+        {moveIn.dialogs}
         {tagFile.dialogs}
         {tidy.dialogs}
       </>

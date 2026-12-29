@@ -31,7 +31,7 @@ describe("a new playlist whose picture is refused", () => {
   it("is there all the same: said once, and the dialog closes", async () => {
     vi.mocked(api.upload).mockRejectedValue(new Error("too large"))
     const onOpenChange = vi.fn()
-    const dialog = await draw(<CreatePlaylistDialog open onOpenChange={onOpenChange} />)
+    const dialog = await draw(<CreatePlaylistDialog open onOpenChange={onOpenChange} onElsewhere={() => {}} />)
     await dialog.press("name it")
     await dialog.press("picture")
     const form = dialog.all((_, el) => el.tagName === "FORM")[0]

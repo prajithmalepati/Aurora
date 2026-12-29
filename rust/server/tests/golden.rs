@@ -790,8 +790,10 @@ async fn golden_playlists() {
     });
     let json_bytes = serde_json::to_vec(&import_json).unwrap();
     let (boundary, body) = multipart_file_body("file", "playlist.json", "application/json", &json_bytes);
-    let (s, b) = send(&app, post_multipart("/api/playlists/import", &boundary, body)).await;
+    let (s, mut b) = send(&app, post_multipart("/api/playlists/import", &boundary, body)).await;
     assert_eq!(s, 200);
+    let stamp = b["data"].as_object_mut().and_then(|data| data.remove("stamp"));
+    assert!(stamp.is_some_and(|s| s.is_string()), "Undo needs it");
     assert_body("playlists_import_json_happy", &b, &load_golden("playlists_import_json_happy"));
 
     // ── import_400 (invalid JSON) ──

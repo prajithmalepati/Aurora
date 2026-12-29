@@ -9,6 +9,7 @@
 //! v9 file to `<db>.pre-v10.bak`, and a v10 file to `<db>.pre-v11.bak`.
 #![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
+pub mod brought_in;
 pub mod edits;
 pub mod first_covers;
 pub mod history;

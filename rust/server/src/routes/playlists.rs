@@ -840,16 +840,7 @@ fn from_csv(data: &[u8], filename: &str) -> Result<ListFile, String> {
     let songs = csv_list::read(data)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|e| ImportSong {
-            file_path: None,
-            title: e.title,
-            artist: e.artist,
-            album: e.album,
-            duration: e.duration,
-            isrc: e.isrc,
-            mbid: e.mbid,
-            ..Default::default()
-        })
+        .map(ImportSong::from)
         .collect();
     Ok(ListFile { name: name_from(filename), songs, ..Default::default() })
 }
@@ -965,6 +956,7 @@ pub async fn import_playlist(
                 "name": done.name,
                 "matched_count": done.matched,
                 "unmatched_paths": done.unmatched,
+                "stamp": done.stamp,
             });
             if done.unsure > 0 {
                 data["unsure_count"] = done.unsure.into();

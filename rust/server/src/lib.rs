@@ -472,6 +472,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/songs/{song_id}/resolve",
             axum::routing::get(routes::addons::resolve_stream),
         )
+        .merge(routes::move_in::router())
         .merge(routes::history::router())
         .merge(routes::scrobble::router())
         .merge(routes::lyrics::router())
