@@ -774,8 +774,10 @@ fn upstream_stream_path(external_id: &str) -> Result<String, (StatusCode, String
     Ok(out)
 }
 
+type Params = Vec<(&'static str, String)>;
+
 /// The path and the parameters an add-on is asked with.
-fn upstream(call: &Call) -> Result<(String, Vec<(&'static str, String)>), (StatusCode, String)> {
+fn upstream(call: &Call) -> Result<(String, Params), (StatusCode, String)> {
     Ok(match call {
         Call::Search { q, limit } => ("/search".to_string(), vec![("q", q.to_string()), ("limit", limit.to_string())]),
         Call::Stream(external_id) => (upstream_stream_path(external_id)?, vec![]),

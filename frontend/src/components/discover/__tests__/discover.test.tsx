@@ -4,6 +4,7 @@ import type { Addon, AddonSearchTrack, Song } from "@/types"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
 vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+vi.stubGlobal("Element", class {})
 const online = { onLine: true, userAgent: "", platform: "" }
 vi.stubGlobal("navigator", online)
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
