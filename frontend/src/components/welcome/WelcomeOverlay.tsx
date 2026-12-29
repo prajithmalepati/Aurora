@@ -98,7 +98,7 @@ function useDrop(): { over: boolean; handlers: Record<string, (event: DragEvent)
   }
 }
 
-const standOn = (foot: number) => stage.setShelfPlace({ x: 0, foot, size: 1, whole: true })
+const standOn = (foot: number) => stage.standWhole(foot)
 
 export function WelcomeOverlay() {
   const under = useRef<HTMLDivElement>(null)
@@ -116,6 +116,7 @@ export function WelcomeOverlay() {
     document.documentElement.toggleAttribute("data-first-start", true)
     useImportStore.getState().welcome(true)
     return () => {
+      stage.standWhole(null)
       document.documentElement.toggleAttribute("data-first-start", false)
       useImportStore.getState().welcome(false)
     }

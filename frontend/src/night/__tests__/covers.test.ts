@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { coverUrls, pickCovers, toSceneCover, type CoverSong } from "../covers"
+import { coverUrls, distinct, toSceneCover, type CoverSong } from "../covers"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -48,28 +48,10 @@ describe("coverUrls", () => {
   })
 })
 
-describe("pickCovers", () => {
-  const queue = (n: number) =>
-    Array.from({ length: n }, (_, i) => song({ id: i + 1, album: `al${i}`, album_art_path: `${i}.jpg` }))
-
-  it("takes each album of the queue once, with a picture if any of its songs has one", () => {
-    const songs = [song({ id: 1, album_art_path: null }), song({ id: 2 }), song({ id: 3, album: "Other" })]
-    const covers = pickCovers(songs, 0, [])
+describe("distinct", () => {
+  it("takes each album once, with a picture if any of its songs has one", () => {
+    const covers = distinct([song({ id: 1, album_art_path: null }), song({ id: 2 }), song({ id: 3, album: "Other" })])
     expect(covers).toHaveLength(2)
     expect(covers[0].thumbUrl).not.toBeNull()
-  })
-
-  it("takes at most 600, the current song's surroundings among them", () => {
-    const covers = pickCovers(queue(2000), 1500, [])
-    expect(covers).toHaveLength(600)
-    const ids = new Set(covers.map((c) => c.id))
-    for (let i = 1497; i <= 1506; i++) expect(ids.has(coverUrls(queue(2000)[i]).id)).toBe(true)
-  })
-
-  it("keeps the set it had while the current song's surroundings are in it", () => {
-    const songs = queue(2000)
-    const first = pickCovers(songs, 0, [])
-    expect(pickCovers(songs, 100, first).map((c) => c.id)).toEqual(first.map((c) => c.id))
-    expect(pickCovers(songs, 900, first).map((c) => c.id)).not.toEqual(first.map((c) => c.id))
   })
 })

@@ -749,11 +749,14 @@ html[data-phone] .mix-foot button {
 html[data-phone] .settings {
   padding: 8px 16px 48px;
 }
-html[data-phone] .set-search {
-  height: 44px;
+html[data-phone] .set-top {
   margin: 12px 0 0;
 }
-html[data-phone] .set-search kbd {
+html[data-phone] .set-search {
+  height: 44px;
+}
+/* the bar of places is always there */
+html[data-phone] :is(.set-search kbd, .set-done) {
   display: none;
 }
 html[data-phone] .set-search button {

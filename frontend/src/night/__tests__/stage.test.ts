@@ -9,6 +9,7 @@ const song = (id: number, album = `al${id}`) =>
 function world() {
   const calls = {
     covers: [] as SceneCover[][],
+    floor: [] as SceneCover[][],
     boxes: [] as TargetBox[][],
     chrome: [] as Chrome[],
     songs: [] as [SceneSong[], number][],
@@ -20,6 +21,7 @@ function world() {
   const scene: StageScene = {
     gpu: true,
     setCovers: (c) => void calls.covers.push(c),
+    setFloor: (c) => void calls.floor.push(c),
     setBoxes: (b) => void calls.boxes.push(b),
     setChrome: (c) => void calls.chrome.push(c),
     setSong: (q, i) => void calls.songs.push([q, i]),
@@ -206,6 +208,24 @@ describe("Stage", () => {
     // taken back before the page has gone
     w.stage.expect("wall")
     expect(w.calls.boxes.at(-1)).toEqual(boxes)
+  })
+
+  it("takes a wall's covers away with the press for a list too, also when more covers come meanwhile", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setWall([], [{ id: "w", x: 0, y: 0, size: 10 }], 80)
+    w.stage.expect("covers")
+    expect(w.calls.boxes.at(-1)).toEqual([])
+    w.stage.setLibrary([song(7), song(8)])
+    expect(w.calls.boxes.at(-1)).toEqual([])
+  })
+
+  it("lays the library's covers on the ground whatever is queued", () => {
+    const w = world()
+    w.stage.attach(w.scene)
+    w.stage.setLibrary([song(1), song(2), song(3)])
+    w.stage.setQueue([song(9)], 0)
+    expect(w.calls.floor.at(-1)).toHaveLength(3)
   })
 
   it("lets go of songs that came for a page already on its way out to one without covers", () => {

@@ -3,14 +3,14 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { carried, indexAfter, landing, type Way } from "./carry"
-import { coverId, coverLimit, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
+import { coverId, coverLimit, distinct, MAX_COVERS, nearSongs, type CoverSong } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
 import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
 
 export type StageScene = Pick<
   Scene,
-  | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
+  | "gpu" | "setCovers" | "setFloor" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
   | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPointer" | "setPress"
   | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
   | "setHeld" | "placeAt" | "layers"
@@ -65,7 +65,8 @@ export class Stage {
   private songs: SceneSong[] = []
   /** the cover in the hand: its middle, how far that is from the pointer, its size, and the place it would stand in */
   private grip: { x: number; y: number; dx: number; dy: number; size: number; place: number } | null = null
-  private picked: SceneCover[] = []
+  /** songs from all over the library, whose covers lie on the ground */
+  private library: CoverSong[] = []
   /** which pictures the scene holds */
   private held = ""
   /** fewer than MAX_COVERS where the graphics cannot hold so many */
@@ -81,6 +82,8 @@ export class Stage {
   private said: Ground = "wall"
   private titleTop = Infinity
   private shelfPlace: ShelfPlace | null = null
+  /** the first start has the song page's own covers, on this line */
+  private wholeFoot: number | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(frame: SceneFrame) => void>()
   private copies = new Set<(scene: HTMLCanvasElement) => void>()
@@ -105,7 +108,7 @@ export class Stage {
     this.feed()
     this.measure()
     scene.lift(useStage.getState().lifted)
-    if (this.shelfPlace) scene.setShelfPlace(this.shelfPlace)
+    this.pushPlace()
     scene.setTitleTop(this.titleTop)
     scene.setGround(this.coming)
     if (this.shelf) scene.setShelf(this.shelf.songs, this.shelf.at)
@@ -204,11 +207,15 @@ export class Stage {
     this.wall = { covers, boxes, head, expected }
     clearTimeout(this.wallLeaves)
     this.pushCovers()
-    // a wall that is on its way out stays out
-    this.scene?.setBoxes(this.coming === "none" ? [] : boxes)
+    this.scene?.setBoxes(this.standingBoxes(boxes))
     // the page before it had covers of its own: nobody else will take them over
     if (arrives && !this.shelf) this.dropShelf()
     this.measure()
+  }
+
+  /** A wall that is on its way out stays out. */
+  private standingBoxes(boxes: TargetBox[]): TargetBox[] {
+    return this.coming === "wall" ? boxes : []
   }
 
   clearWall(): void {
@@ -217,6 +224,12 @@ export class Stage {
     // its covers are held until they have faded out
     this.wallLeaves = setTimeout(() => this.pushCovers(), WALL_GRACE)
     this.measure()
+  }
+
+  /** Some songs of the library, whose covers lie on the ground of every page whatever is queued. */
+  setLibrary(songs: CoverSong[]): void {
+    this.library = songs
+    this.pushCovers()
   }
 
   /** Covers are named differently now: look at them all again. */
@@ -247,11 +260,11 @@ export class Stage {
   }
 
   /** Which kind of page comes: said by the press that asks for it, and by a page that turns out to have no covers.
-   *  Covers stay only for another page that has some; a wall's leave with the press, before its page does. */
+   *  Covers stay only for another page that has some; a wall's leave with the press, together with its page. */
   expect(ground: Ground): void {
     this.said = this.coming = ground
     this.scene?.setGround(ground)
-    if (this.wall) this.scene?.setBoxes(ground === "none" ? [] : this.wall.boxes)
+    if (this.wall) this.scene?.setBoxes(this.standingBoxes(this.wall.boxes))
     if (ground !== "covers") this.dropShelf()
   }
 
@@ -269,10 +282,6 @@ export class Stage {
     this.scene?.setShelf(songs, at)
   }
 
-  /** Whether the ground of a page is seen: a wall that comes now rises from it. */
-  get groundInSight(): boolean {
-    return (this.last?.shore.a ?? 0) > 0.02
-  }
 
   private dropShelf(): void {
     this.shelf = null
@@ -286,7 +295,18 @@ export class Stage {
 
   setShelfPlace(place: ShelfPlace): void {
     this.shelfPlace = place
-    this.scene?.setShelfPlace(place)
+    this.pushPlace()
+  }
+
+  /** The covers stand as large as in the song page, not lower than `foot`; null: in the page's room again. */
+  standWhole(foot: number | null): void {
+    this.wholeFoot = foot
+    this.pushPlace()
+  }
+
+  private pushPlace(): void {
+    const place = this.wholeFoot === null ? this.shelfPlace : { x: 0, foot: this.wholeFoot, size: 1, whole: true }
+    if (place) this.scene?.setShelfPlace(place)
   }
 
   /** Where the words under the song page's cover begin; Infinity without words. */
@@ -379,20 +399,23 @@ export class Stage {
     else this.scene?.setSong(this.songs, this.index, this.loop)
   }
 
-  /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than `most`. */
-  private coversToHold(): SceneCover[] {
+  /** The queue's nearest, the wall's, and those on the ground as far as there is room: never more than `most`. */
+  private coversToHold(ground: SceneCover[]): SceneCover[] {
     // a phone holds fewer, and is turned while it runs
     const limit = Math.min(coverLimit(), this.most)
-    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop, limit))
-    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, limit)
-    const wall = this.wall.covers
-    const onWall = new Set(wall.map((c) => c.id))
-    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, limit)
+    const held = new Map<string, SceneCover>()
+    // the playing song's surroundings before all, then what stands on the wall, then what lies on the ground
+    for (const covers of [distinct(nearSongs(this.queue, this.index, this.loop)), this.wall?.covers ?? [], ground]) {
+      for (const cover of covers) if (!held.has(cover.id)) held.set(cover.id, cover)
+    }
+    return [...held.values()].slice(0, limit)
   }
 
   private pushCovers(): void {
     if (!this.scene) return
-    const covers = this.coversToHold()
+    const ground = distinct(this.library)
+    this.scene.setFloor(ground)
+    const covers = this.coversToHold(ground)
     // a new address (another port, another picture) counts as a change; another order does not
     const held = covers.map((c) => `${c.id} ${c.thumbUrl}`).sort().join("\n")
     if (held === this.held) return
@@ -405,7 +428,7 @@ export class Stage {
       this.scene.setCovers([])
       return this.pushCovers()
     }
-    if (this.wall) this.scene.setBoxes(this.wall.boxes)
+    if (this.wall) this.scene.setBoxes(this.standingBoxes(this.wall.boxes))
     // a bigger renderer is a new one, and it may not be granted
     useStage.setState({ flat: !this.scene.gpu })
   }

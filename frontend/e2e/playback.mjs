@@ -4426,7 +4426,9 @@ const shot = async (page, name) => {
 
 /** Switches YouTube on or off as the listener does, once yt-dlp is there. */
 async function youTubeSwitch(page, on) {
-  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true })
+  // pressed on its own page, it leads back
+  if (!(await settings.getAttribute("aria-current"))) await settings.click()
   await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
   const button = page.locator('[data-setting="youtube"]').getByRole("switch")
   await button.waitFor()

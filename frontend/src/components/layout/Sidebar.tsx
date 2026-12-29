@@ -57,6 +57,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const addons = useAddonStore((state) => state.addons)
   const setSourceFilter = useSongStore((state) => state.setSourceFilter)
   const sourceFilter = useSongStore((state) => state.sourceFilter)
+  const leaveSettings = useSongStore((state) => state.leaveSettings)
   // what comes with Aurora has a page of its own
   const enabledAddons = addons.filter((a) => a.enabled && !a.built_in)
   const youtube = useYouTubeSource()
@@ -310,7 +311,7 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
             icon={<Settings className="h-4 w-4" strokeWidth={1.5} />}
             label="Settings"
             active={currentView.kind === "settings"}
-            onClick={() => onViewChange({ kind: "settings" })}
+            onClick={() => (currentView.kind === "settings" ? leaveSettings() : onViewChange({ kind: "settings" }))}
             suffix={
               showUpdateDot ? (
                 <span
