@@ -29,7 +29,7 @@ export function MoveInDialog({ found: { service, lists }, onClose, onDone }: { f
         <DialogHeader>
           <DialogTitle>{only ? only.name : `${playlistsSaid(lists.length)} from ${service}`}</DialogTitle>
           <DialogDescription>
-            {only && `${facts(only)}. `}Songs you do not have stand as gray rows and fill in when they arrive.
+            {only && `${facts(only)}. `}Songs you do not have yet show as gray rows until they are in your library.
           </DialogDescription>
         </DialogHeader>
         {only?.cut && <p className="text-[13px] text-[var(--text-2)]">{cutSaid(service, only.cut)}</p>}
@@ -58,7 +58,7 @@ export function MoveInDialog({ found: { service, lists }, onClose, onDone }: { f
         )}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={done !== null}>Cancel</Button>
-          <Button type="button" variant="primary" onClick={() => void bringIn()} disabled={done !== null || !ticked.size}>
+          <Button type="button" variant="primary" autoFocus={!!only} onClick={() => void bringIn()} disabled={done !== null || !ticked.size}>
             {done !== null ? (only ? "Bringing in…" : `${done} of ${ticked.size}…`)
               : only ? "Bring in this playlist"
               : ticked.size ? `Bring in ${playlistsSaid(ticked.size)}` : "Nothing ticked"}

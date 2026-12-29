@@ -12,7 +12,7 @@ export function MoveInWindow({ onClose }: { onClose: () => void }) {
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Playlists from elsewhere</DialogTitle>
-            <DialogDescription>Songs you do not have stand as gray rows and fill in when they arrive.</DialogDescription>
+            <DialogDescription>Songs you do not have yet show as gray rows until they are in your library.</DialogDescription>
           </DialogHeader>
           <div>{settings.map((s) => <SettingRow key={s.id} setting={s} />)}</div>
         </DialogContent>
