@@ -66,6 +66,8 @@ interface SongState {
   assignTags: (songId: number, tagNames: string[], options?: { skipRefetch?: boolean }) => Promise<void>
   removeTag: (songId: number, tagId: number) => Promise<void>
   setView: (view: View) => void
+  /** From Settings, to the page it was opened on. */
+  leaveSettings: () => void
   setSourceFilter: (filter: string | null) => void
 }
 
@@ -73,6 +75,9 @@ let fetchId = 0
 
 /** how All Songs was sorted and filtered when Recently Added was opened */
 let allSongs: Pick<SongState, "sortField" | "sortOrder" | "sourceFilter"> | null = null
+
+/** the page Settings was opened on */
+let beforeSettings: View = { kind: "all-songs" }
 
 /** a reading for new songs that a load stood in the way of: how long a list it wanted */
 let again: number | null = null
@@ -284,6 +289,7 @@ export const useSongStore = create<SongState>((set, get) => ({
       set((s) => ({ scrollToTop: s.scrollToTop + 1 }))
       return
     }
+    if (view.kind === "settings") beforeSettings = current
     set({ view })
     const readAnew = (how: Partial<SongState>) => {
       set({ ...how, asked: null, offset: 0, songs: [], totalCount: 0, hasMore: false })
@@ -305,6 +311,8 @@ export const useSongStore = create<SongState>((set, get) => ({
       }
     }
   },
+
+  leaveSettings: () => get().setView(beforeSettings),
 
   setSourceFilter: (filter) => {
     set({ sourceFilter: filter })
