@@ -16,7 +16,7 @@ use super::envelope;
 use crate::AppState;
 use crate::kept;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/kept", get(show).post(keep))
         .route("/api/kept/offer", get(offer))
@@ -31,7 +31,6 @@ fn failed(what: &str) -> Response {
 
 const UNREAD: &str = "The library could not be read";
 
-#[allow(clippy::result_large_err)]
 fn db_path(state: &AppState) -> Result<PathBuf, Response> {
     state.db_path.clone().ok_or_else(|| failed("There is no data folder"))
 }

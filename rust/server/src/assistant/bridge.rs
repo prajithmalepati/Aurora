@@ -29,8 +29,7 @@ const BAD_VERSION: i64 = -32022;
 pub async fn run_stdio() -> anyhow::Result<()> {
     let db = aurora_core::paths::env_path("AURORA_DB_PATH").unwrap_or_else(|| aurora_core::paths::DB_PATH.clone());
     let file = file_for(&db);
-    // never through a proxy: the key stays on this computer
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(30)).build()?;
+    let client = aurora_core::proxy::direct().timeout(Duration::from_secs(30)).build()?;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
     while let Some(line) = lines.next_line().await? {

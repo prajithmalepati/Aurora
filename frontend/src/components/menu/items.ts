@@ -1,5 +1,5 @@
 import { device, onAndroid } from "@/lib/android"
-import type { About, Item, ItemId, Keeping, Target } from "./types"
+import type { About, Item, ItemId, Keeping, Target } from "@/lib/menuTarget"
 
 const LABELS: Record<ItemId, string> = {
   play: "Play",

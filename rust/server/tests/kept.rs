@@ -1,5 +1,6 @@
 //! Songs kept on this computer, fetched from a small server of our own that breaks off, changes its files, refuses
 //! and lies as told.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 

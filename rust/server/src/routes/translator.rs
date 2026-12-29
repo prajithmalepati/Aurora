@@ -16,7 +16,7 @@ use super::envelope;
 use crate::AppState;
 use crate::translator;
 
-pub fn router() -> axum::Router<Arc<AppState>> {
+pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/translator", get(show))
         .route("/api/translator/engine", get(engine))

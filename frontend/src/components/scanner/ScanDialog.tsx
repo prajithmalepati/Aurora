@@ -17,7 +17,7 @@ import { useImportStore } from "@/stores/importStore"
 import { api, ApiError } from "@/lib/api"
 import { PhoneFolders } from "./PhoneFolders"
 import { PlaylistChoice } from "./PlaylistChoice"
-import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
+import { playlistMode, scanRequest, type PlaylistMode } from "@/lib/playlistMode"
 
 const isTauri = "__TAURI_INTERNALS__" in window
 
@@ -59,7 +59,7 @@ async function countSongFolders(folderPath: string): Promise<number | null | "no
 async function countAll(paths: string[]): Promise<number | null | "no-folder"> {
   const counts = await Promise.all(paths.map(countSongFolders))
   if (counts.includes("no-folder")) return "no-folder"
-  return counts.every((n) => typeof n === "number") ? (counts as number[]).reduce((a, b) => a + b, 0) : null
+  return counts.every((n) => typeof n === "number") ? counts.reduce((a, b) => a + b, 0) : null
 }
 
 /** Mounted once, beside the pages; open it with openDialog of the import store. */
@@ -127,8 +127,8 @@ export function ScanDialog() {
   const handleDone = () => {
     const { clear, closeDialog, onDone } = useImportStore.getState()
     clear()
-    refetchSongs()
-    fetchPlaylists()
+    void refetchSongs()
+    void fetchPlaylists()
     onDone?.()
     closeDialog()
     setState(INITIAL_STATE)
@@ -146,7 +146,7 @@ export function ScanDialog() {
     const { open } = await import("@tauri-apps/plugin-dialog")
     const selected = await open({ directory: true })
     if (selected) {
-      setState((s) => ({ ...s, folderPath: selected as string, folders: null, error: null }))
+      setState((s) => ({ ...s, folderPath: selected, folders: null, error: null }))
     }
   }
 

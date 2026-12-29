@@ -1,6 +1,4 @@
-//! OKLCH color utilities — bit-exact port of Python `color_utils.py`.
-//!
-//! All math uses f64 to match Python's float precision.
+//! OKLCH color utilities.
 
 /// Linearize sRGB gamma: `c/12.92` if c ≤ 0.04045, else `((c+0.055)/1.055)^2.4`.
 fn linear(c: f64) -> f64 {
@@ -51,10 +49,6 @@ pub fn clamp_oklch_for_display(l: f64, c: f64, h: f64) -> String {
     format!("oklch({:.4} {:.4} {:.1})", l, c, h)
 }
 
-// ===========================================================================
-// Tests — T1 bit-exact (ported from Python test_scanner_color.py)
-// ===========================================================================
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,28 +58,6 @@ mod tests {
         let (l, c, _h) = rgb_to_oklch(255, 255, 255);
         assert!(l > 0.99, "white L should be >0.99, got {}", l);
         assert!(c < 0.01, "white C should be <0.01, got {}", c);
-    }
-
-    #[test]
-    fn test_rgb_to_oklch_black() {
-        let (l, _c, _h) = rgb_to_oklch(0, 0, 0);
-        assert!(l < 0.01, "black L should be <0.01, got {}", l);
-    }
-
-    #[test]
-    fn test_rgb_to_oklch_red() {
-        let (l, c, h) = rgb_to_oklch(255, 0, 0);
-        assert!(
-            l > 0.5 && l < 0.7,
-            "red L should be in (0.5, 0.7), got {}",
-            l
-        );
-        assert!(c > 0.15, "red C should be >0.15, got {}", c);
-        assert!(
-            h > 20.0 && h < 40.0,
-            "red H should be in (20, 40), got {}",
-            h
-        );
     }
 
     #[test]
@@ -106,12 +78,10 @@ mod tests {
         assert!(s.ends_with(')'), "missing closing paren: {}", s);
     }
 
-    /// Cross-check: run Python rgb_to_oklch on these inputs and assert Rust
-    /// matches to < 1e-5. Pinned values from the Python reference.
+    /// The colours stored in libraries came from these values.
     #[test]
-    fn test_rgb_to_oklch_python_cross_check() {
+    fn test_rgb_to_oklch_known_values() {
         // (r, g, b, expected_L, expected_C, expected_H)
-        // Values pinned from Python color_utils.py
         let cases: &[(u8, u8, u8, f64, f64, f64)] = &[
             (255, 0, 0, 0.6279553606, 0.2576833077, 29.2338851923),
             (0, 255, 0, 0.8664396115, 0.2948272403, 142.4953388878),

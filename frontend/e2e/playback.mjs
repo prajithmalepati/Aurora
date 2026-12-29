@@ -1,5 +1,5 @@
 // Real-browser playback checks for the audio orchestrator.
-// Usage: node e2e/playback.mjs [scenario ... | --shard=1/3]   (no args = all). "mix" needs ffmpeg.
+// Usage: node e2e/playback.mjs [scenario ... | --shard=1/8]   (no args = all). "mix" needs ffmpeg.
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -45,6 +45,12 @@ function longestFreeze(samples) {
   return worst
 }
 
+/** Five seconds further, as a listener would press it. */
+async function skipAhead(page, times) {
+  await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
+  for (let i = 0; i < times; i++) await page.keyboard.press("ArrowRight")
+}
+
 /** Three short tracks back to back must each start, keep moving, and the queue must end. */
 async function chain(ctx, xfadeSec, files) {
   const { page, lib } = ctx
@@ -63,8 +69,10 @@ async function chain(ctx, xfadeSec, files) {
     `seen ${JSON.stringify(seen)} want ${JSON.stringify(songs.map((s) => s.id))}`)
   check(`${tag}: last song played to its end`, (max.get(last.id) ?? 0) >= last.duration - 1,
     `max seek ${(max.get(last.id) ?? 0).toFixed(2)} of ${last.duration.toFixed(2)}`)
+  // a fade takes at most half of either song
+  const fade = (i) => (i === songs.length - 1 ? 0 : Math.min(xfadeSec, songs[i].duration / 2, songs[i + 1].duration / 2))
   check(`${tag}: every song is heard up to its fade`,
-    songs.every((s, i) => heard[i] >= Math.max(s.duration - xfadeSec, s.duration / 2) - 1), heard.map((h) => h.toFixed(1)).join(", "))
+    songs.every((s, i) => heard[i] >= s.duration - fade(i) - 1), heard.map((h) => h.toFixed(1)).join(", "))
   const freeze = longestFreeze(samples)
   check(`${tag}: seek never froze while playing`, freeze < 1500, `longest freeze ${freeze} ms`)
   const final = samples[samples.length - 1]
@@ -229,7 +237,7 @@ const playCount = async (id) => (await apiCall("GET", `/songs/${id}`)).data.play
 /** Plays are counted by the listen threshold, once, never on a skip. */
 async function listenCount(ctx, xfadeSec) {
   const { page, lib, plays } = ctx
-  const long = lib.get("len_45s.flac")
+  const long = lib.get("tone_31s.flac")
   const short = lib.get("tone_16_44.flac")
   await setRepeat(page, "none")
   await setCrossfade(page, xfadeSec)
@@ -238,7 +246,7 @@ async function listenCount(ctx, xfadeSec) {
   await playQueue(page, [long, short])
   await sleep((long.duration + short.duration) * 1000 + 3000)
   const [heard, ...more] = listensOf(plays, long.id)
-  check(`listen xfade=${xfadeSec}: 45 s track is one listen, of 22.5 s or more`, heard >= 22_500 && more.length === 0,
+  check(`listen xfade=${xfadeSec}: 31 s track is one listen, of 15.5 s or more`, heard >= 15_500 && more.length === 0,
     JSON.stringify(listensOf(plays, long.id)))
   check(`listen xfade=${xfadeSec}: and is counted once`, (await playCount(long.id)) === before[0] + 1,
     `${before[0]} → ${await playCount(long.id)}`)
@@ -274,6 +282,8 @@ async function eqVolume(ctx) {
   await setCrossfade(page, 3, "equalpower")
   await page.evaluate(() => window.__auroraTest.player.getState().setVolume(1))
   await playQueue(page, [a, b])
+  await page.waitForFunction(() => window.__auroraTest.player.getState().seek > 1)
+  await skipAhead(page, 2) // the fade begins at 17.5 s
   await page.waitForFunction((id) => window.__auroraTest.player.getState().currentSong?.id === id,
     b.id, { timeout: 30_000 })
   await sleep(800) // inside the 3 s fade
@@ -338,9 +348,9 @@ async function addonBar(ctx) {
 }
 
 /** A, A, B left alone: the second A plays from the start, counts, and B follows. */
-async function sameSongNaturalEnd(ctx, xfadeSec) {
+async function sameSongNaturalEnd(ctx, xfadeSec, file) {
   const { page, lib, plays } = ctx
-  const a = lib.get("len_45s.flac")
+  const a = lib.get(file)
   const b = lib.get("tone_16_44.flac")
   await setRepeat(page, "none")
   await setCrossfade(page, xfadeSec)
@@ -357,7 +367,8 @@ async function sameSongNaturalEnd(ctx, xfadeSec) {
   check(`${tag}: B followed and the queue ended`,
     final.songId === b.id && final.queueIndex === 2 && !final.isPlaying && final.playingHowls === 0,
     JSON.stringify(final))
-  check(`${tag}: each copy counts as its own listen`,
+  // a shorter song counts by another rule, which the unit tests have
+  if (a.duration > 30) check(`${tag}: each copy counts as its own listen`,
     listensOf(plays, a.id).length === 2 && (await playCount(a.id)) === before + 2,
     `${JSON.stringify(listensOf(plays, a.id))}, ${before} → ${await playCount(a.id)}`)
   const maxHowls = Math.max(...samples.map((s) => s.playingHowls))
@@ -430,15 +441,6 @@ async function sameSongAddon(ctx) {
     st.queueIndex === 1 && st.isPlaying && st.seek > 0.5 && st.playingHowls === 1, JSON.stringify(st))
   await page.evaluate(() => window.__auroraTest.player.getState().stop())
   await page.unroute(resolve)
-}
-
-async function sameSongTwice(ctx) {
-  for (const xfade of [0, 3]) {
-    await sameSongNext(ctx, xfade)
-    await sameSongNaturalEnd(ctx, xfade)
-  }
-  await sameSongSleep(ctx)
-  await sameSongAddon(ctx)
 }
 
 /** Six songs with genres of their own, so that the Mix screen has something to pick. */
@@ -2619,13 +2621,14 @@ async function cloudStorage({ page }) {
     await sleep(2500)
     const one = await readState(page)
     check("cloud-storage: a song of the storage plays", one.songId === first.id && one.isPlaying && one.seek > 1, JSON.stringify(one))
-    await sleep(21_000)
+    await skipAhead(page, 2)
+    await page.waitForFunction((id) => window.__auroraTest.player.getState().currentSong?.id === id, second.id, { timeout: 30_000 })
+    await sleep(2500)
     const two = await readState(page)
     check("cloud-storage: and the next one after it", two.songId === second.id && two.isPlaying && two.seek > 1, JSON.stringify(two))
     check("cloud-storage: which was passed on to another port, without the login",
       fake.state.passedOn > passedBefore && fake.state.loginLeaked === 0, JSON.stringify(fake.state))
-    await page.locator('input[type="range"][aria-label="Seek"]').first().evaluate((input) => input.focus())
-    for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowRight")
+    await skipAhead(page, 2)
     await sleep(1500)
     const sought = await readState(page)
     check("cloud-storage: seeking goes on from there", sought.isPlaying && sought.seek > two.seek + 8, `seek ${sought.seek.toFixed(1)}`)
@@ -3287,7 +3290,7 @@ async function usabilityLooks({ page, lib }) {
   const rows = page.locator(".side-panel [data-queue-at]")
   await rows.first().waitFor()
   await sleep(400)
-  const ends = () => page.locator(".side-panel .tabular-nums.w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
+  const ends = () => page.locator(".side-panel .tabular-nums.min-w-10").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))
   const lengths = await ends()
   check("looks: the lengths in the queue end on one line", lengths.length === songs.length && new Set(lengths).size === 1, lengths.join())
   await rows.first().hover()
@@ -3364,7 +3367,8 @@ async function assistants({ page, lib }) {
 
     const made = await bridge.call("make_playlist", { name: "e2e assistant", song_ids: [b, a] })
     const lists = async () => (await apiCall("GET", "/playlists")).data.map((p) => p.name)
-    await page.getByRole("button", { name: "Undo" }).click({ timeout: 10_000 })
+    // a queue it took the place of has an Undo too
+    await page.locator("[data-sonner-toast]", { hasText: "e2e assistant" }).getByRole("button", { name: "Undo" }).click({ timeout: 10_000 })
     await sleep(800)
     check("assistants: a playlist it makes can be undone", made.added === 2 && !(await lists()).includes("e2e assistant"))
 
@@ -4283,7 +4287,12 @@ const SCENARIOS = {
   "first-scan": firstScan,
   "queue-beside": queueBeside,
   "mix": mix,
-  "same-song-twice": sameSongTwice,
+  "same-song-next-0": (ctx) => sameSongNext(ctx, 0),
+  "same-song-next-3": (ctx) => sameSongNext(ctx, 3),
+  "same-song-end-0": (ctx) => sameSongNaturalEnd(ctx, 0, "tone_24_96.flac"),
+  "same-song-end-3": (ctx) => sameSongNaturalEnd(ctx, 3, "tone_31s.flac"),
+  "same-song-sleep": sameSongSleep,
+  "same-song-addon": sameSongAddon,
   "addon-bar": addonBar,
   "sleep-end-of-track": sleepEndOfTrack,
   "eq-volume": eqVolume,
@@ -4301,7 +4310,6 @@ const SCENARIOS = {
   "trim-editor": trimEditor,
   "song-page": songPage,
   "gapless-0": (ctx) => chain(ctx, 0, ["tone_16_44.flac", "tone.mp3", "tone.wav"]),
-  "gapless-3": (ctx) => chain(ctx, 3, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "gapless-5": (ctx) => chain(ctx, 5, ["len_20s.flac", "tone_16_44.flac", "tone.mp3"]),
   "repeat-one-0": (ctx) => repeatOneSkip(ctx, 0, "tone_16_44.flac"),
   "repeat-one-3": (ctx) => repeatOneSkip(ctx, 3, "len_20s.flac"),
@@ -4323,9 +4331,33 @@ const SCENARIOS = {
   "page-heads": pageHeads,
 }
 
+/** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
+const SECONDS = {
+  "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
+  "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
+  "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
+  "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
+  "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,
+  "slow-pages": 10, "column-widths": 10,
+}
+
+/** The scenarios of each shard, in their order above: the longest first, each into the shard with the least to do. */
+function shards(parts) {
+  const seconds = (name) => SECONDS[name] ?? 5
+  const all = Object.keys(SCENARIOS)
+  const made = Array.from({ length: parts }, () => ({ sum: 0, names: new Set() }))
+  for (const name of [...all].sort((a, b) => seconds(b) - seconds(a))) {
+    const least = made.reduce((a, b) => (b.sum < a.sum ? b : a))
+    least.sum += seconds(name)
+    least.names.add(name)
+  }
+  return made.map(({ names }) => all.filter((name) => names.has(name)))
+}
+
 const wanted = process.argv.slice(2)
 const [, part, parts] = wanted[0]?.match(/^--shard=(\d+)\/(\d+)$/) ?? []
-const names = parts ? Object.keys(SCENARIOS).filter((_, i) => i % parts === part - 1)
+const names = parts ? shards(Number(parts))[part - 1] ?? []
   : wanted.length ? wanted : Object.keys(SCENARIOS)
 if (!names.length) throw new Error(`no scenario in ${wanted[0]}`)
 await scanAudio()

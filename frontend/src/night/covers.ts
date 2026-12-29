@@ -68,7 +68,7 @@ export function shelfOf(songs: CoverSong[]): ShelfSongs {
 }
 
 /** songs before and after the current one that stand in Now Playing */
-const BEHIND = 3
+const BEHIND = 6
 const AHEAD = 6
 
 /** The songs of the queue that Now Playing can stand up, nearest first. */

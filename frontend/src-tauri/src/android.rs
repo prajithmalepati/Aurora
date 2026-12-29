@@ -20,9 +20,11 @@ async fn serve(token: String, ready: Sender<u16>) -> anyhow::Result<()> {
     let (watcher, _shutdown) =
         aurora_server::background_watcher::start_background_watcher(db_path.clone());
     aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
+    aurora_core::scanner::waveforms::start(db_path.clone());
     let state = Arc::new(aurora_server::AppState {
         conn: tokio::sync::Mutex::new(conn),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: Some(watcher),
         aurora_token: Some(token),

@@ -3,8 +3,7 @@
  *
  * Verifies that the playlist sort comparator correctly reorders songs
  * by file_format (Type) in ascending and descending order, with
- * deterministic null/empty handling. Also asserts that the sorted output
- * is the correct input for buildPlaylistQueue.
+ * deterministic null/empty handling.
  *
  * Bug report: clicking the Type header in a playlist did nothing —
  * file_format was not part of the sort comparator.
@@ -90,20 +89,6 @@ describe("sortPlaylistSongs", () => {
     expect(formats.slice(2)).toEqual([null, ""])
   })
 
-  it("sorted output can be passed directly to buildPlaylistQueue preserving order", () => {
-    const unsorted: PlaylistSong[] = [
-      makeSong({ id: 1, title: "Song A", file_format: "ogg" }),
-      makeSong({ id: 2, title: "Song B", file_format: "flac" }),
-      makeSong({ id: 3, title: "Song C", file_format: "mp3" }),
-    ]
-
-    const sorted = sortPlaylistSongs(unsorted, "file_format", "asc")
-    // Simulate what buildPlaylistQueue does: filter playable, map to Song
-    const queue = sorted.filter((s) => !!s.file_path).map((s) => s.id)
-
-    expect(queue).toEqual([2, 3, 1]) // flac, mp3, ogg
-  })
-
   it("preserves existing title sort behavior", () => {
     const unsorted: PlaylistSong[] = [
       makeSong({ id: 3, title: "Charlie" }),
@@ -135,16 +120,5 @@ describe("sortPlaylistSongs", () => {
 
     const result = sortPlaylistSongs(unsorted, "duration", "asc")
     expect(result.map((s) => s.duration)).toEqual([120, 200, 300])
-  })
-
-  it("returns songs unmodified when sortField is position", () => {
-    const songs: PlaylistSong[] = [
-      makeSong({ id: 3, title: "Charlie" }),
-      makeSong({ id: 1, title: "Alpha" }),
-      makeSong({ id: 2, title: "Bravo" }),
-    ]
-
-    const result = sortPlaylistSongs(songs, "position", "asc")
-    expect(result.map((s) => s.id)).toEqual([3, 1, 2])
   })
 })

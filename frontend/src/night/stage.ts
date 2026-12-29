@@ -11,7 +11,7 @@ import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, 
 export type StageScene = Pick<
   Scene,
   | "gpu" | "setCovers" | "setBoxes" | "setViewport" | "setChrome" | "setScroll" | "setSong" | "setPlaying"
-  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPanel" | "setPointer" | "setPress"
+  | "setPosition" | "setLevels" | "setMode" | "setReducedMotion" | "lift" | "setAside" | "setPointer" | "setPress"
   | "wake" | "redraw" | "touch" | "dispose" | "setShelf" | "setShelfPlace" | "setTitleTop" | "turnShelf" | "setGround"
   | "setHeld" | "placeAt" | "layers"
 >
@@ -234,10 +234,6 @@ export class Stage {
 
   setPress(id: string | null): void {
     this.scene?.setPress(id)
-  }
-
-  setPanel(open: boolean): void {
-    this.scene?.setPanel(open)
   }
 
   setAside(on: boolean): void {

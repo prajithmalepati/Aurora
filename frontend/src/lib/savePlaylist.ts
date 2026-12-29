@@ -1,4 +1,5 @@
-import { BASE_URL, getAuroraToken } from "@/lib/api"
+import { askServer, refusal } from "@/lib/api"
+import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 
 const ENDINGS = { m3u: ".m3u", m3u8: ".m3u8", json: ".aurora.json", missing: " - missing songs.csv" }
@@ -6,11 +7,8 @@ const ENDINGS = { m3u: ".m3u", m3u8: ".m3u8", json: ".aurora.json", missing: " -
 /** Saves a playlist as a file; `missing` is the list of its songs that are not in the library. False when that failed. */
 export async function savePlaylist({ id, name }: { id: number; name: string }, format: keyof typeof ENDINGS): Promise<boolean> {
   try {
-    const response = await fetch(`${BASE_URL()}/playlists/${id}/export?format=${format}`, { headers: { "X-Aurora-Token": getAuroraToken() ?? "" } })
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: "Export failed" }))
-      throw new Error(err.detail || "Export failed")
-    }
+    const response = await askServer(`/playlists/${id}/export?format=${format}`)
+    if (!response.ok) throw await refusal(response)
     const url = URL.createObjectURL(await response.blob())
     const a = document.createElement("a")
     a.href = url
@@ -21,7 +19,7 @@ export async function savePlaylist({ id, name }: { id: number; name: string }, f
     URL.revokeObjectURL(url)
     return true
   } catch (err: unknown) {
-    toast.error(err instanceof Error ? err.message : "Export failed")
+    toast.error(errorMessage(err) || "Export failed")
     return false
   }
 }

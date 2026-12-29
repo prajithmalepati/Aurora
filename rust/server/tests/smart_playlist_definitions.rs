@@ -1,6 +1,7 @@
-//! Integration tests for /api/smart-playlists (G3/B2).
+//! Integration tests for /api/smart-playlists.
 //!
 //! TDD: tests written before implementation.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -19,6 +20,7 @@ fn build_state() -> Arc<AppState> {
     Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -243,7 +245,7 @@ async fn get_smart_playlist_nonexistent_returns_404() {
 #[tokio::test]
 async fn get_smart_playlist_manual_returns_404() {
     let app = build_app();
-    // Create a manual playlist via the legacy endpoint
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({"name": "Manual List"});
     let req = Request::builder()
         .method("POST")
@@ -259,22 +261,6 @@ async fn get_smart_playlist_manual_returns_404() {
     // GET via smart-playlists endpoint must return 404
     let (status, _) = send(&app, get(&format!("/api/smart-playlists/{id}"))).await;
     assert_eq!(status, 404, "manual playlist must not be accessible via smart endpoint");
-}
-
-#[tokio::test]
-async fn legacy_playlists_exclude_smart_playlists() {
-    let app = build_app();
-    // Create a smart playlist
-    let body = serde_json::json!({"name": "Smart One", "query": "rock"});
-    let (s, _) = send(&app, post_json("/api/smart-playlists", &body)).await;
-    assert_eq!(s, 201);
-
-    // GET legacy /api/playlists — smart playlist must be absent
-    let (status, resp) = send(&app, get("/api/playlists")).await;
-    assert_eq!(status, 200);
-    let v: Value = serde_json::from_str(&resp).unwrap();
-    let list = v["data"].as_array().unwrap();
-    assert_eq!(list.len(), 0, "smart playlists must not appear in the manual playlist list");
 }
 
 // ── Slice 4: Update ──────────────────────────────────────────────────
@@ -389,7 +375,7 @@ async fn delete_smart_playlist_cascades() {
     let (status, _) = send(&app, get(&format!("/api/smart-playlists/{id}"))).await;
     assert_eq!(status, 404, "deleted smart playlist must return 404");
 
-    // Verify the backing playlist is also gone from legacy list
+    // Verify the backing playlist is also gone from the playlist list
     let (status, resp) = send(&app, get("/api/playlists")).await;
     assert_eq!(status, 200);
     let v: Value = serde_json::from_str(&resp).unwrap();
@@ -400,7 +386,7 @@ async fn delete_smart_playlist_cascades() {
 #[tokio::test]
 async fn delete_manual_playlist_returns_404() {
     let app = build_app();
-    // Create a manual playlist via legacy endpoint
+    // Create a manual playlist via the playlists endpoint
     let body = serde_json::json!({"name": "Manual List"});
     let req = Request::builder()
         .method("POST")

@@ -1,12 +1,13 @@
 /* The running import. It lives here so that closing the scan dialog does not end it. */
 import { create } from "zustand"
-import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
+import { api, askServer, refusal } from "@/lib/api"
+import { eventsOf } from "@/lib/events"
 import { errorMessage } from "@/lib/errorMessage"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { ScanRequest } from "@/components/scanner/playlistMode"
+import type { ScanRequest } from "@/lib/playlistMode"
 import type { ApiResponse, ScanResult } from "@/types"
 
 /** How often the lists may take in new songs while the import runs. */
@@ -91,28 +92,6 @@ export function followWatchedFolders(): void {
   window.addEventListener("focus", () => void askForChanges())
 }
 
-/** The `data:` events of a server-sent stream. */
-async function* events(res: Response): AsyncGenerator<Record<string, unknown>> {
-  const reader = res.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      try {
-        yield JSON.parse(line.slice(6))
-      } catch {
-        // a line that is not ours
-      }
-    }
-  }
-}
-
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
@@ -128,7 +107,7 @@ function together(a: ScanResult, b: ScanResult): ScanResult {
   for (const [key, value] of Object.entries(b)) {
     const had = sum[key]
     if (typeof value === "number") sum[key] = ((had as number) ?? 0) + value
-    else if (Array.isArray(value)) sum[key] = [...((had as unknown[]) ?? []), ...value]
+    else if (Array.isArray(value)) sum[key] = [...((had as unknown[]) ?? []), ...(value as unknown[])]
   }
   return sum as unknown as ScanResult
 }
@@ -175,19 +154,15 @@ export const useImportStore = create<ImportState>((set, get) => ({
     let all: ScanResult | null = null
     /** One folder, to its end. */
     const read = async (request: ScanRequest) => {
-      const token = getAuroraToken()
-      const res = await fetch(`${getBaseUrl()}/api/scan/stream`, {
+      const res = await askServer("/scan/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { "X-Aurora-Token": token } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
         signal: controller.signal,
       })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-        throw new Error(err.detail || res.statusText)
-      }
+      if (!res.ok) throw await refusal(res)
       let told = false
-      for await (const event of events(res)) {
+      for await (const event of eventsOf(res) as AsyncGenerator<Record<string, unknown>>) {
         if (event.type === "total") {
           set({ progress: { done: 0, total: event.total as number, current: "" } })
         } else if (event.type === "progress") {

@@ -14,7 +14,7 @@ const ENDINGS: [&str; 14] = [
 
 /// Names are `song-<id>-<16 hex digits>.<ending>` for a copy, and `song-<id>.part` and `song-<id>.etag` for one that is
 /// not whole yet. Nothing a server says goes into them but one of [`ENDINGS`].
-pub struct Folder(OwnFolder);
+pub(crate) struct Folder(OwnFolder);
 
 fn is_id(text: &str) -> bool {
     (1..=19).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0')
@@ -33,16 +33,16 @@ fn is_ours(name: &str) -> bool {
 }
 
 /// Whether the name is that of a whole copy.
-pub fn is_copy(name: &str) -> bool {
+pub(crate) fn is_copy(name: &str) -> bool {
     is_ours(name) && name.matches('-').count() == 2
 }
 
-pub fn part_of(song_id: i64) -> String {
+pub(crate) fn part_of(song_id: i64) -> String {
     format!("song-{song_id}.part")
 }
 
 /// Holds which version of the server's file the part is of.
-pub fn note_of(song_id: i64) -> String {
+pub(crate) fn note_of(song_id: i64) -> String {
     format!("song-{song_id}.etag")
 }
 
@@ -55,23 +55,23 @@ impl Deref for Folder {
 }
 
 impl Folder {
-    pub fn new(data: &Path) -> Self {
+    pub(crate) fn new(data: &Path) -> Self {
         Self(OwnFolder::new(data.join("kept"), is_ours))
     }
 
     /// Of these, the copies that are not in `named`: they are to go.
-    pub fn leaving(&self, named: &[String]) -> Result<Vec<String>> {
+    pub(crate) fn leaving(&self, named: &[String]) -> Result<Vec<String>> {
         Ok(self.names()?.into_iter().filter(|name| is_copy(name) && !named.contains(name)).collect())
     }
 
     /// The bytes of all copies and parts that lie there, but for the files named in `but`.
-    pub fn bytes(&self, but: &[String]) -> Result<u64> {
+    pub(crate) fn bytes(&self, but: &[String]) -> Result<u64> {
         let names = self.names()?.into_iter().filter(|name| !but.contains(name));
         Ok(names.filter_map(|name| self.find(&name)).map(|(_, facts)| facts.len()).sum())
     }
 
     /// Gives a whole part the name of a copy, one that was never used before.
-    pub fn finish(&self, song_id: i64, format: &str) -> Result<String> {
+    pub(crate) fn finish(&self, song_id: i64, format: &str) -> Result<String> {
         let part = part_of(song_id);
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).map_err(|_| Error::other("no random numbers"))?;

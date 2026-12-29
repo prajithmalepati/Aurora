@@ -1,5 +1,6 @@
 //! PUT /api/playlists/{id}: the fade and the colour of a playlist, and what a
 //! save that does not speak of them leaves alone.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +16,7 @@ fn app() -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

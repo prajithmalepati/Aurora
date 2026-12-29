@@ -7,10 +7,10 @@ export interface Way {
 }
 
 /** places around the current one that the song page can stand up */
-const BEHIND = 2
+const BEHIND = 5
 const AHEAD = 5
 /** the furthest places a cover can be taken to with the keys: past them it would be out of sight */
-const KEYS = { first: -BEHIND, last: AHEAD - 1 }
+const KEYS = { first: 1 - BEHIND, last: AHEAD - 1 }
 
 const mod = (i: number, n: number) => ((i % n) + n) % n
 
@@ -28,7 +28,7 @@ export function indexAfter(i: number, { from, to }: Way): number {
   return to <= i && i < from ? i + 1 : i
 }
 
-export const back = ({ from, to }: Way): Way => ({ from: to, to: from })
+const back = ({ from, to }: Way): Way => ({ from: to, to: from })
 
 /** Where the song at `from` goes when its cover is let go `place` places from the current one, before it or after it.
  *  Where the queue has ended it goes to the end; with `loop` it has no ends, and the current song may stand there a

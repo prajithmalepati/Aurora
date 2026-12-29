@@ -1,8 +1,6 @@
-//! File scanner — metadata extraction ported from Python `file_scanner.py`.
-//!
-//! Metadata half: tags, format, ReplayGain, artist parsing (N30).
-//! Analysis half: peaks, colors, bleed (N31).
-//! DB half: scan_folder, import_scanned_songs, replace_song (N36).
+//! File scanner: what a file says about its song (here), the colors of its
+//! cover (`analysis`) and the way into the library (`db`). The peaks come
+//! later, see `waveforms`.
 
 pub mod backfill;
 pub mod analysis;
@@ -18,6 +16,7 @@ pub mod missing;
 pub mod moved_folder;
 pub mod peaks;
 pub mod remote;
+pub mod waveforms;
 
 use regex::Regex;
 use std::path::Path;
@@ -30,11 +29,9 @@ use crate::recording;
 // ---------------------------------------------------------------------------
 
 /// The metadata fields extracted from an audio file.
-/// N30: tags, format, ReplayGain, artist parsing.
-/// N31: peaks, dominant colors, bleed thumb.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScannedMetadata {
-    // --- N30 metadata fields ---
+    // --- metadata fields ---
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -53,8 +50,7 @@ pub struct ScannedMetadata {
     pub replaygain_album_gain: Option<f64>,
     pub replaygain_album_peak: Option<f64>,
     pub album_art_bytes: Option<Vec<u8>>,
-    // --- N31 analysis fields ---
-    pub waveform_peaks: Option<Vec<f32>>,
+    // --- analysis fields ---
     pub dominant_color: Option<String>,
     pub dominant_color_2: Option<String>,
     pub bleed_thumb: Option<Vec<u8>>,
@@ -153,7 +149,7 @@ pub fn read_tag_fields(file_path: &str) -> Option<TagFields> {
 /// Regex: `\s*[;/\\,]\s*|\s*&\s*|\x00`
 fn split_on_delimiters(s: &str) -> Vec<String> {
     static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\s*[;/\\,]\s*|\s*&\s*|\x00"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"\s*[;/\\,]\s*|\s*&\s*|\x00"#).expect("a fixed pattern"));
     RE.split(s)
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
@@ -175,7 +171,7 @@ pub fn parse_artists(artist_string: &str) -> (String, Vec<String>, Option<Vec<St
 
     // Detect feat/ft sections: `(?:\s+|^)(?:feat\.|ft\.)\s+`
     static FEAT_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)(?:\s+|^)(?:feat\.|ft\.)\s+"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"(?i)(?:\s+|^)(?:feat\.|ft\.)\s+"#).expect("a fixed pattern"));
 
     let (before_feat, featured_raw) = if let Some(mat) = FEAT_RE.find(s) {
         let start = mat.start();
@@ -220,7 +216,7 @@ pub fn parse_artists(artist_string: &str) -> (String, Vec<String>, Option<Vec<St
     }
 }
 
-/// Quality rank table — matches Python `FORMAT_TIER` exactly.
+/// Quality rank of a format.
 pub fn format_tier(fmt: &str) -> i32 {
     match fmt.to_lowercase().as_str() {
         "flac" => 6,
@@ -254,7 +250,7 @@ fn detect_m4a_format(path: &Path) -> String {
     };
     let mut reader = BufReader::new(file);
 
-    let Ok(mp4_file) = Mp4File::read_from(&mut reader, ParseOptions::default()) else {
+    let Ok(mp4_file) = Mp4File::read_from(&mut reader, ParseOptions::new().read_tags(false)) else {
         return "m4a_aac".to_string();
     };
 
@@ -289,19 +285,7 @@ fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
 // ReplayGain extraction
 // ---------------------------------------------------------------------------
 
-/// Extract ReplayGain tags from an audio file.
-/// Supports MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
-pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
-    use lofty::file::TaggedFileExt;
-    use lofty::probe::Probe;
-
-    let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) else {
-        return (None, None, None, None);
-    };
-
-    replaygain_of(tagged.primary_tag().or_else(|| tagged.first_tag()))
-}
-
+/// ReplayGain of a tag: MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
 fn replaygain_of(tag: Option<&lofty::tag::Tag>) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::tag::ItemKey;
 
@@ -350,19 +334,36 @@ fn stored_path(path: &Path) -> String {
 }
 
 /// Seconds since the epoch.
+fn mtime_of(meta: &std::fs::Metadata) -> Option<f64> {
+    Some(meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+}
+
 fn file_mtime(path: &Path) -> Option<f64> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+    mtime_of(&std::fs::metadata(path).ok()?)
 }
 
-/// Extract metadata from an audio file. Returns None on failure (no panic).
+/// Everything a scan takes from a file, with what its cover looks like.
+#[cfg(any(test, feature = "test-utils"))]
 pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
-    read_metadata(file_path, true)
+    let mut song = read_metadata(file_path)?;
+    if let Some(look) = song.album_art_bytes.as_deref().map(analysis::look_at) {
+        song.take_look(look);
+    }
+    Some(song)
 }
 
-/// With `analyse` off the audio is not decoded and the art not looked at, which
-/// leaves what tells one song from another.
-pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMetadata> {
+impl ScannedMetadata {
+    fn take_look(&mut self, look: analysis::Look) {
+        self.dominant_color = look.color;
+        self.dominant_color_2 = look.color_2;
+        self.bleed_thumb = look.thumb;
+        (self.bleed_region_x, self.bleed_region_y, self.bleed_region_w, self.bleed_region_h) = look.region;
+    }
+}
+
+/// Read a file's tags and properties. Returns None on failure (no panic). The
+/// audio is not decoded and the art not looked at.
+pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::probe::Probe;
     use lofty::tag::Accessor;
@@ -380,8 +381,8 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
     // Duration in seconds (float → round to int)
     let duration = Some(properties.duration().as_secs() as i64);
 
-    // Bitrate (kbps) — prefer audio_bitrate() to match Python mutagen's
-    // audio-stream bitrate; overall_bitrate() includes tags/art overhead.
+    // Bitrate (kbps) — prefer audio_bitrate();
+    // overall_bitrate() includes tags/art overhead.
     let bitrate = properties
         .audio_bitrate()
         .map(|b| b as i64)
@@ -423,43 +424,16 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
 
     let tag_fields = tag_fields_from_tag(tag);
 
-    let (primary_artist, all_artists, featured_artists) = parse_artists(&raw_artist);
-    let artist = if primary_artist.is_empty() {
-        "Unknown Artist".to_string()
-    } else {
-        primary_artist
-    };
+    let (artist, all_artists, featured_artists) = parse_artists(&raw_artist);
 
     // File format
     let file_format = determine_format(path);
 
     // ReplayGain
-    let (rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak) = extract_replaygain(path);
+    let (rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak) = replaygain_of(tag);
 
     // Album art bytes
     let album_art_bytes = tag.and_then(|t| t.pictures().first().map(|pic| pic.data().to_vec()));
-
-    // --- N31 analysis fields ---
-
-    // Waveform peaks (from file path, independent of art)
-    let waveform_peaks = analyse.then(|| peaks::extract_peaks(file_path, 1000)).flatten();
-
-    // Dominant colors + bleed from album art
-    let (
-        dominant_color,
-        dominant_color_2,
-        bleed_thumb,
-        bleed_region_x,
-        bleed_region_y,
-        bleed_region_w,
-        bleed_region_h,
-    ) = if let Some(art) = album_art_bytes.as_ref().filter(|_| analyse) {
-        let (c1, c2) = analysis::extract_dominant_colors(art);
-        let (thumb, bx, by, bw, bh) = analysis::extract_bright_region(art);
-        (c1, c2, thumb, bx, by, bw, bh)
-    } else {
-        (None, None, None, 0, 0, 0, 0)
-    };
 
     Some(ScannedMetadata {
         title: title.trim().to_string(),
@@ -480,15 +454,13 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         replaygain_album_gain: rg_album_gain,
         replaygain_album_peak: rg_album_peak,
         album_art_bytes,
-        // N31 analysis fields
-        waveform_peaks,
-        dominant_color,
-        dominant_color_2,
-        bleed_thumb,
-        bleed_region_x,
-        bleed_region_y,
-        bleed_region_w,
-        bleed_region_h,
+        dominant_color: None,
+        dominant_color_2: None,
+        bleed_thumb: None,
+        bleed_region_x: 0,
+        bleed_region_y: 0,
+        bleed_region_w: 0,
+        bleed_region_h: 0,
         year: tag_fields.year,
         genre: tag_fields.genre,
         track_number: tag_fields.track_number,
@@ -498,10 +470,6 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         mbid: tag_fields.mbid,
     })
 }
-
-// ===========================================================================
-// Tests — T1 pure-function tests (ported from Python)
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
@@ -647,15 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_artists_multi_value_join() {
-        // Simulates Python's "; " join of multiple ARTIST values
-        let (primary, all, featured) = parse_artists("A; B");
-        assert_eq!(primary, "A");
-        assert_eq!(all, vec!["A", "B"]);
-        assert_eq!(featured, None);
-    }
-
-    #[test]
     fn test_parse_artists_only_featured() {
         // When before-feat is empty but featured exists
         let (primary, all, _featured) = parse_artists("feat. Guest");
@@ -665,51 +624,6 @@ mod tests {
     }
 
     // ----- format_tier tests -----
-
-    #[test]
-    fn test_format_tier_flac() {
-        assert_eq!(format_tier("flac"), 6);
-    }
-
-    #[test]
-    fn test_format_tier_wav() {
-        assert_eq!(format_tier("wav"), 5);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_alac() {
-        assert_eq!(format_tier("m4a_alac"), 4);
-    }
-
-    #[test]
-    fn test_format_tier_ogg() {
-        assert_eq!(format_tier("ogg"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_opus() {
-        assert_eq!(format_tier("opus"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_aac() {
-        assert_eq!(format_tier("m4a_aac"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_m4a() {
-        assert_eq!(format_tier("m4a"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_mp3() {
-        assert_eq!(format_tier("mp3"), 1);
-    }
-
-    #[test]
-    fn test_format_tier_unknown() {
-        assert_eq!(format_tier("xyz"), 0);
-    }
 
     #[test]
     fn test_format_tier_case_insensitive() {

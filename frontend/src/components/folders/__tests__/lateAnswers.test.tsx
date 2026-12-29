@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { draw, act, takeDown } from "@/test/miniDom"
 import { FoldersView } from "../FoldersView"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { api } from "@/lib/api"
 
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))

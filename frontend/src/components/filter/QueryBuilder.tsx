@@ -79,10 +79,10 @@ export function QueryBuilder() {
     if (!validateQuery(query)) return
     const timer = setTimeout(() => {
       setSearchFired(true)
-      executeFilter()
+      void executeFilter()
     }, 280)
     return () => clearTimeout(timer)
-  }, [query]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query]) // eslint-disable-line react-hooks/exhaustive-deps -- a search starts when the query changes, not when the function is a new one
 
   // Autocomplete state lifted from QueryInput so it can render in-flow
   const [dropdownItems, setDropdownItems] = useState<SuggestionItem[]>([])
@@ -298,7 +298,7 @@ export function QueryBuilder() {
 function MixEmptyState() {
   const setQuery = useFilterStore((s) => s.setQuery)
   const executeFilter = useFilterStore((s) => s.executeFilter)
-  return <Nothing place={{ kind: "query" }} onAction={() => { setQuery(""); executeFilter() }} />
+  return <Nothing place={{ kind: "query" }} onAction={() => { setQuery(""); void executeFilter() }} />
 }
 
 /** While the field is empty: queries to press. */

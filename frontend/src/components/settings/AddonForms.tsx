@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useState, type SubmitEvent } from "react"
 import { useAddonStore, type AddonKey, type HomeQuestion } from "@/stores/addonStore"
 import type { Addon } from "@/types"
 
@@ -35,7 +35,7 @@ export function AddonKeyForm({ addon }: { addon: Addon }) {
     setKey(NONE)
     setOpen(false)
   }
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent) => {
     e.preventDefault()
     if (typed(key) && !busy) void save(key)
   }

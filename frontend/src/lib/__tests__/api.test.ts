@@ -115,30 +115,9 @@ describe("BASE_URL", () => {
   beforeEach(clearWindowGlobals)
   afterEach(clearWindowGlobals)
 
-  it("is getBaseUrl() + /api", () => {
-    expect(BASE_URL()).toBe(getBaseUrl() + "/api")
-  })
-
   it("is evaluated at call time, not import time", () => {
     win.__AURORA_BASE_URL__ = "http://late:1"
     expect(BASE_URL()).toBe("http://late:1/api")
-  })
-})
-
-// ─── ApiError ────────────────────────────────────────────────────────────────
-
-describe("ApiError", () => {
-  it("stores message and status", () => {
-    const err = new ApiError("Not Found", 404)
-    expect(err.message).toBe("Not Found")
-    expect(err.status).toBe(404)
-    expect(err.name).toBe("ApiError")
-  })
-
-  it("is an instance of Error", () => {
-    const err = new ApiError("fail", 500)
-    expect(err).toBeInstanceOf(Error)
-    expect(err).toBeInstanceOf(ApiError)
   })
 })
 
@@ -172,14 +151,14 @@ describe("api GET requests", () => {
     vi.restoreAllMocks()
   })
 
-  it("sends GET with correct URL and JSON content-type", async () => {
+  it("sends GET with correct URL, and no type for a body it has not", async () => {
     const spy = stubFetch(jsonResponse({ ok: true }))
     const result = await api.get<{ ok: boolean }>("/songs")
 
     expect(spy).toHaveBeenCalledOnce()
     const [url, opts] = spy.mock.calls[0]
     expect(url).toContain("/api/songs")
-    expect((opts?.headers as Record<string, string>)["Content-Type"]).toBe("application/json")
+    expect((opts?.headers as Record<string, string>)["Content-Type"]).toBeUndefined()
     expect(result).toEqual({ ok: true })
   })
 

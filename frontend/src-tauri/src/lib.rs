@@ -60,7 +60,7 @@ impl SidecarState {
 
 fn find_free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-    let port = listener.local_addr().unwrap().port();
+    let port = listener.local_addr().expect("a bound socket has an address").port();
     drop(listener);
     port
 }
@@ -157,14 +157,17 @@ fn first_place(room: &PhysicalRect<i32, u32>, scale: f64) -> Option<(LogicalPosi
     Some((at.to_logical(scale), LogicalSize::new(size.width - FRAME.width, size.height - FRAME.height)))
 }
 
+/// The one way to ask Aurora's own server. The token stays on this computer,
+/// whatever proxy the system has.
+#[expect(clippy::disallowed_methods, reason = "the door itself")]
+pub(crate) fn own_server() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder().no_proxy()
+}
+
 /// Switch the doors for an assistant and for tools off, so that their keys' files
 /// do not outlive the app: the server is killed, not asked to end.
 fn close_doors(port: u16, token: &str) {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .no_proxy()
-        .build();
-    if let Ok(client) = client {
+    if let Ok(client) = own_server().timeout(Duration::from_secs(1)).build() {
         for door in ["assistant", "tools"] {
             let url = format!("http://127.0.0.1:{port}/api/{door}/off");
             let _ = client.post(url).header("X-Aurora-Token", token).send();
@@ -297,7 +300,7 @@ fn format_startup_diagnostic(log_dir: &str, log_file: &str) -> String {
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(15);
 /// The first start after an update copies the whole library before it changes
 /// it: minutes for a large one on a slow disk.
-const FIRST_TIMEOUT: Duration = if cfg!(test) { HEALTH_TIMEOUT } else { Duration::from_secs(300) };
+const FIRST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 300 });
 
 /// Outcome of one spawn + health-gate cycle on a fresh port. The server that
 /// was started is in `SidecarState::child`.
@@ -321,11 +324,7 @@ fn gen_token() -> String {
 /// yet, so one question must not wait for that. On this machine a server that
 /// listens is connected to in well under a millisecond.
 fn health_client() -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_millis(100))
-        .timeout(Duration::from_secs(5))
-        .no_proxy()
-        .build()
+    own_server().connect_timeout(Duration::from_millis(100)).timeout(Duration::from_secs(5)).build()
 }
 
 /// How long to wait before the health is asked again: often at first, so that a
@@ -738,7 +737,6 @@ pub fn run() {
             audio::audio_set_volume,
             audio::audio_fade,
             audio::audio_set_equalizer,
-            audio::audio_state,
             audio::audio_watch_device,
             #[cfg(desktop)]
             media::media_show,
@@ -749,8 +747,7 @@ pub fn run() {
         .manage(SidecarState::default())
         .setup(|app| {
             // Logging: debug → stdout; release → file in the app log dir.
-            // Release builds previously logged nothing, which made the v0.1.1
-            // field debugging blind. The Rust side now records the sidecar
+            // The Rust side records the sidecar
             // narrative (spawn attempts, ports, health, exits, restarts) to
             // <app_log_dir>/aurora.log; backend stdout/stderr is teed to
             // backend.log in the same dir (see spawn_backend).

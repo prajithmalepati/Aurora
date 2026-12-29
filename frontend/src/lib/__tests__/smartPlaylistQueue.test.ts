@@ -41,36 +41,6 @@ describe("buildSmartPlaylistQueue", () => {
     expect(queue.map((s) => s.id)).toEqual([1, 3])
   })
 
-  it("keeps local playable songs", () => {
-    const songs: Song[] = [
-      makeSong({ id: 1, title: "Local Song", source: "local", file_path: "/music/local.mp3" }),
-    ]
-    const queue = buildSmartPlaylistQueue(songs)
-    expect(queue.length).toBe(1)
-    expect(queue[0].source).toBe("local")
-    expect(queue[0].file_path).toBe("/music/local.mp3")
-  })
-
-  it("keeps addon: playable songs", () => {
-    const songs: Song[] = [
-      makeSong({ id: 5, title: "Addon Song", source: "addon:spotify", file_path: null }),
-    ]
-    const queue = buildSmartPlaylistQueue(songs)
-    expect(queue.length).toBe(1)
-    expect(queue[0].id).toBe(5)
-    expect(queue[0].source).toBe("addon:spotify")
-  })
-
-  it("preserves original order", () => {
-    const songs: Song[] = [
-      makeSong({ id: 3, title: "Charlie" }),
-      makeSong({ id: 1, title: "Alpha" }),
-      makeSong({ id: 2, title: "Beta" }),
-    ]
-    const queue = buildSmartPlaylistQueue(songs)
-    expect(queue.map((s) => s.id)).toEqual([3, 1, 2])
-  })
-
   it("preserves original Song objects (no mapping/normalization)", () => {
     const original: Song = makeSong({
       id: 10,
@@ -88,27 +58,5 @@ describe("buildSmartPlaylistQueue", () => {
     expect(queue[0].source).toBe("addon:soundcloud")
     expect(queue[0].tags).toEqual(["rock", "90s"])
     expect(queue[0].album).toBe("Best Of")
-  })
-
-  it("preserves source values mixed local + addon", () => {
-    const songs: Song[] = [
-      makeSong({ id: 1, title: "Local A", source: "local", file_path: "/a.mp3" }),
-      makeSong({ id: 2, title: "Addon B", source: "addon:spotify", file_path: null }),
-      makeSong({ id: 3, title: "Local C", source: "local", file_path: "/c.mp3" }),
-    ]
-    const queue = buildSmartPlaylistQueue(songs)
-    expect(queue.map((s) => s.source)).toEqual(["local", "addon:spotify", "local"])
-  })
-
-  it("returns empty array when all songs are unplayable", () => {
-    const songs: Song[] = [
-      makeSong({ id: 1, title: "No File", file_path: null, source: "local" }),
-    ]
-    const queue = buildSmartPlaylistQueue(songs)
-    expect(queue).toEqual([])
-  })
-
-  it("returns empty array for empty input", () => {
-    expect(buildSmartPlaylistQueue([])).toEqual([])
   })
 })

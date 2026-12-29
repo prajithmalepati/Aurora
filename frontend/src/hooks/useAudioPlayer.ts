@@ -22,6 +22,7 @@ import { isHere } from "@/stores/keptStore"
 import { useServerStore } from "@/stores/serverStore"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
+import { stored } from "@/lib/storage"
 
 /** A listen is written down from here on, counted as a play or not. */
 const HEARD_MS = 3000
@@ -134,6 +135,7 @@ async function reportFailure(
   const fmt = failure.format ?? song?.file_format ?? "unknown"
   let hint = buildPlaybackErrorHint(failure.code, fmt, context, failure.bothFailed, failure.reason)
   if (song?.file_path) {
+    // eslint-disable-next-line aurora/one-door -- the song may come from an addon, and its address says all that is needed
     const res = await fetch(streamSource(songId, song.file_path).url, {
       headers: { Range: "bytes=0-0" },
     }).catch(() => null)
@@ -453,6 +455,7 @@ function useWindowPlayer() {
 
     engine.on("play", () => {
       heardRef.current.add(engine)
+      if (engineRef.current === engine && usePlayerStore.getState().joinsLater) usePlayerStore.setState({ joinsLater: false })
       heardFrom(songId, engine.fromShell?.() ?? false)
       serverFailsRef.current = 0
       // Listening is reported from the tick (after 3 s, and at the threshold).
@@ -479,7 +482,7 @@ function useWindowPlayer() {
           if (engineRef.current === engine) listen.tick(seekSec)
 
           // Listening-pass heartbeat (~5s) — position/volume/playing of the live engine
-          if (localStorage.getItem("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
+          if (stored("aurora-debug-audio") && ++debugTickCount % 20 === 0) {
             console.log("[audio] heartbeat", {
               song: usePlayerStore.getState().currentSong?.id,
               pos: +seekSec.toFixed(1), dur: +engineRef.current.duration().toFixed(1),
@@ -565,11 +568,11 @@ function useWindowPlayer() {
                   const newEngine = createPlaybackEngine()
                   const targetVol = resolveVolume()
                   const fadeDurationMs = xDuration * 1000
-                  const oldEngine = engineRef.current!
+                  const oldEngine = engineRef.current
 
                   listen.finish()
 
-                  // --- WD-11 race fix: neutralize old engine BEFORE handoff ---
+                  // The old engine is silenced before the handoff.
                   // Strip all event handlers from the old engine so its natural
                   // `end` event cannot trigger the repeat-one preload promotion
                   // path (which would create a second orphaned engine).
@@ -640,7 +643,7 @@ function useWindowPlayer() {
                       newEngine.play()
                     }, fadeDurationMs / 2)
                     oldEngine.fade(oldEngine.getVolume(), 0, fadeDurationMs)
-                    usePlayerStore.getState().setCrossfading(true, song.title ?? undefined)
+                    usePlayerStore.getState().setCrossfading(true, song.title ?? undefined, true)
                     tickFadeCleanupRef.current = window.setTimeout(() => {
                       tickFadeCleanupRef.current = null
                       oldEngine.stop(); oldEngine.unload()
@@ -714,9 +717,9 @@ function useWindowPlayer() {
     engine.on("end", () => {
       // Stale-engine guard: if a newer engine has taken over (e.g. tick-triggered
       // repeat-one crossfade fired first), this end event belongs to an old engine
-      // and must no-op to prevent orphaned engines / double audio (WD-11 race).
+      // and must no-op to prevent a song that is heard twice.
       if (engineRef.current !== engine) {
-        if (localStorage.getItem("aurora-debug-audio")) {
+        if (stored("aurora-debug-audio")) {
           console.log("[audio] stale end ignored", { engine: songId, current: usePlayerStore.getState().currentSong?.id })
         }
         return
@@ -733,7 +736,7 @@ function useWindowPlayer() {
         return
       }
       const { repeatMode, currentSong: song } = usePlayerStore.getState()
-      if (localStorage.getItem("aurora-debug-audio")) {
+      if (stored("aurora-debug-audio")) {
         console.log("[audio] natural end", { song: song?.id, repeat: repeatMode })
       }
       if (loopsCurrentSong(usePlayerStore.getState())) {
@@ -921,7 +924,7 @@ function useWindowPlayer() {
     const crossfadeIn = enabled && !!prev && heardRef.current.has(prev) && prev.isPlaying()
 
     // Listening-pass diagnostics — enable with localStorage.setItem("aurora-debug-audio", "1")
-    if (localStorage.getItem("aurora-debug-audio")) {
+    if (stored("aurora-debug-audio")) {
       console.log("[audio] transition", {
         to: currentSong?.id, title: currentSong?.title, crossfadeIn, curve, fadeS: duration,
         prevPlaying: prev?.isPlaying() ?? false, targetVol: resolveVolume(),
@@ -997,7 +1000,7 @@ function useWindowPlayer() {
         engineRef.current = engine
         goOnWhereItWas(engine, songId)
       } else {
-        // Addon resolve-then-load (§2b: guarded async inside the effect)
+        // The addon is asked for the address first.
         // load() emits buffering:true via the bound handler — reuse it for the resolve gap
         usePlayerStore.getState().setIsBuffering(true)
         engineRef.current = engine
@@ -1022,14 +1025,14 @@ function useWindowPlayer() {
             const res = await api.get<{ data: { type: string; url: string; expires_at?: string } }>(
               `/songs/${songId}/resolve`
             )
-            // Staleness guard (§0.5): rapid skip during resolve must not start a ghost engine
+            // skipped while the addon was asked: nothing may start
             if (superseded()) return
             const { url, type } = res.data
             if (type === "local") {
               // Backend returned a local file path — use the stream endpoint
               engine.load(streamSource(songId, url))
             } else {
-              // Stream URL from addon — pass format hint for extensionless URLs (§2b)
+              // Stream URL from addon — with the format, as the address may have no ending
               const format = currentSong.file_format ?? undefined
               engine.load({ url, format })
             }
@@ -1038,7 +1041,6 @@ function useWindowPlayer() {
             startPlayback(engine)
           } catch (err) {
             console.error(`Addon resolve failed for song ${songId}:`, err)
-            // Re-check staleness before showing error (§0.5)
             if (superseded()) return
             const song = usePlayerStore.getState().currentSong
             toast.error(`Failed to resolve stream for "${song?.title ?? "Unknown"}"`)
@@ -1050,7 +1052,7 @@ function useWindowPlayer() {
             }, 1500)
           }
         }
-        doResolve()
+        void doResolve()
       }
     }
 
@@ -1070,7 +1072,7 @@ function useWindowPlayer() {
 
         if (crossfadeIn) {
           // crossfadeIn guarantees prev is non-null (derived from prev?.isPlaying())
-          const outgoing = prev!
+          const outgoing = prev
           const fadeDurationMs = duration * 1000
           const targetVol = resolveVolume()
           fadingOutRef.current = outgoing
@@ -1150,7 +1152,7 @@ function useWindowPlayer() {
               }
               engine.play()
             }, fadeDurationMs / 2)
-            usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined)
+            usePlayerStore.getState().setCrossfading(true, prevTitleRef.current ?? undefined, true)
           } else {
             // Linear: engine-native fade, deferred to the play event (see Howler
             // trap note above — fade() during _playLock is silently dropped)
@@ -1229,7 +1231,7 @@ function useWindowPlayer() {
       // a fade under way breaks off here: stopped, skipped, replaced, or its song did not load
       endCrossfade()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only another song or another start of it may start a player
   }, [currentSong?.id, songStarts])
 
   // Pause / resume

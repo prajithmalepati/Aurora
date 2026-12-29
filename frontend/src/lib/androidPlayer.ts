@@ -10,7 +10,7 @@ import { cutsAreUsed, isPreviewing, usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 
 /** One listen as the player wrote it down; it grows until `done`. */
-export interface Listen {
+interface Listen {
   seq: number
   songId: number
   startedAt: number

@@ -2,8 +2,8 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react"
 import { isMenuKey } from "./keys"
 import { itemsFor } from "./items"
-import { openMenu } from "./store"
-import type { Target } from "./types"
+import { openMenu } from "@/stores/menuStore"
+import type { Target } from "@/lib/menuTarget"
 
 export const LONG_PRESS_MS = 500
 const SLACK = 10

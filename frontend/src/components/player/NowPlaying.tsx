@@ -162,8 +162,8 @@ function useFocusInAndBack(open: boolean) {
   useEffect(() => {
     if (!open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    back.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
-    return () => opener?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+    back.current?.focus({ preventScroll: true, focusVisible: false })
+    return () => opener?.focus({ preventScroll: true, focusVisible: false })
   }, [open])
   return back
 }

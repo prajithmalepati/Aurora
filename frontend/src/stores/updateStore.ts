@@ -1,6 +1,7 @@
 import { create } from "zustand"
+import { store, stored } from "@/lib/storage"
 
-export type UpdateStatus = "idle" | "available" | "downloading" | "installed" | "error"
+type UpdateStatus = "idle" | "available" | "downloading" | "installed" | "error"
 
 /** The last look that found nothing newer. It is kept over a restart. */
 interface Newest {
@@ -12,7 +13,7 @@ const KEY = "aurora-update-newest"
 
 function kept(): Newest | null {
   try {
-    const read = JSON.parse(localStorage.getItem(KEY) ?? "null") as Newest | null
+    const read = JSON.parse(stored(KEY) ?? "null") as Newest | null
     return typeof read?.at === "number" && typeof read.version === "string" ? read : null
   } catch {
     return null
@@ -47,11 +48,7 @@ export const useUpdateStore = create<UpdateState>((set) => ({
 
   setNewest: (version) => {
     const newest = { at: Date.now(), version }
-    try {
-      localStorage.setItem(KEY, JSON.stringify(newest))
-    } catch {
-      // kept for this run only
-    }
+    store(KEY, JSON.stringify(newest))
     set({ newest, lookFailed: false })
   },
   setLookFailed: () => set({ lookFailed: true }),

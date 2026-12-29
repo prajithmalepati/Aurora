@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
 import { menuProps } from "@/components/menu/menuProps"
-import type { Target } from "@/components/menu/types"
+import type { Target } from "@/lib/menuTarget"
 import { stage } from "@/night/appStage"
 import type { SceneFrame } from "@/night/scene"
 import { GROUND, STANDS } from "@/night/shelf"
@@ -12,7 +12,7 @@ import { overRows } from "./overRows"
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
 const REST = 80
 /** covers that can be pressed */
-const PRESSABLE = 7
+const PRESSABLE = 9
 
 interface RoomProps {
   /** what the cover in front does, for a screen reader */

@@ -72,17 +72,17 @@ fn embedded_text(tag: &Tag) -> Option<&str> {
 
 fn page_head_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+ Contributors?.*?Lyrics(?:.*Read More)?[\s\u{200b}]*").unwrap())
+    RE.get_or_init(|| Regex::new(r"^\d+ Contributors?.*?Lyrics(?:.*Read More)?[\s\u{200b}]*").expect("a fixed pattern"))
 }
 
 fn page_end_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:You might also like)?\d*Embed$").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?:You might also like)?\d*Embed$").expect("a fixed pattern"))
 }
 
 fn page_between_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?m)^(?:See .+ LiveGet tickets as low as \$\d+)?You might also like").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?m)^(?:See .+ LiveGet tickets as low as \$\d+)?You might also like").expect("a fixed pattern"))
 }
 
 /// Many files carry words copied from a page of genius.com, together with what stood around them there: "13

@@ -3,7 +3,7 @@
 import { usePlayerStore } from "@/stores/playerStore"
 import { SmoothClock } from "./clock"
 
-export const playerClock = new SmoothClock()
+const playerClock = new SmoothClock()
 
 type State = ReturnType<typeof usePlayerStore.getState>
 
@@ -11,7 +11,8 @@ const follow = (s: State) =>
   playerClock.set({
     songId: s.currentSong?.id ?? null,
     seek: s.seek,
-    playing: s.isPlaying,
+    // a song that joins later stands at its start until it is heard
+    playing: s.isPlaying && !s.joinsLater,
     buffering: s.isBuffering,
     duration: s.duration,
   })

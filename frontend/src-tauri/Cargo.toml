@@ -13,6 +13,21 @@ rust-version = "1.100"
 name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# The same list stands in rust/Cargo.toml
+[lints.rust]
+unreachable_pub = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+redundant_clone = "warn"
+unused_async = "warn"
+let_underscore_future = "warn"
+
 [build-dependencies]
 tauri-build = { version = "2.6.2", features = [] }
 

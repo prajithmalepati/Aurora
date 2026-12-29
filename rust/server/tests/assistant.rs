@@ -1,5 +1,6 @@
 //! The door for an assistant: what its key may do, the file that holds it, and
 //! how a command reaches the window.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,6 +40,7 @@ fn app() -> App {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: Some(TOKEN.into()),

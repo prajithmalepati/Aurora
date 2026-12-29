@@ -46,7 +46,7 @@ import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useReveal } from "@/stores/revealStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
-import { useMenu } from "@/components/menu/store"
+import { useMenu } from "@/stores/menuStore"
 import { playlistTarget } from "@/components/menu/targets"
 
 interface PlaylistDetailProps {
@@ -96,7 +96,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Drag state removed — now handled by dnd-kit in SongTable
 
   useEffect(() => {
-    fetchPlaylistDetail(playlistId)
+    void fetchPlaylistDetail(playlistId)
   }, [playlistId, fetchPlaylistDetail])
 
   // a playlist that cannot be shown has no covers either
@@ -230,7 +230,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       // Revert on failure
       const message = err instanceof Error ? err.message : "Failed to reorder songs"
       toast.error(message)
-      fetchPlaylistDetail(activePlaylist.id)
+      void fetchPlaylistDetail(activePlaylist.id)
     }
   }, [activePlaylist, isDragEnabled, reorderSongs, fetchPlaylistDetail])
 
@@ -259,7 +259,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         </div>
         <div className="space-y-2 mt-8">
-          {[...Array(5)].map((_, i) => (
+          {Array.from({ length: 5 }, (_, i) => (
             <Skeleton key={i} className="h-12 w-full rounded" />
           ))}
         </div>

@@ -69,7 +69,7 @@ export function coverOf(song: Song): string | undefined {
     : coverAddress(song, 480)
 }
 
-export function nowPlaying(song: Song, player: { isPlaying: boolean; seek: number; duration: number }): NowPlaying {
+function nowPlaying(song: Song, player: { isPlaying: boolean; seek: number; duration: number }): NowPlaying {
   return {
     id: song.id,
     title: song.title,

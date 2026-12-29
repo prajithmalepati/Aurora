@@ -57,7 +57,7 @@ fn add_cover(path: &Path, len: usize) {
 fn check(path: &Path, label: &str) {
     let file = std::fs::read(path).unwrap();
     let ext = path.extension().unwrap().to_str().unwrap();
-    let disk = read_metadata(path.to_str().unwrap(), false).unwrap();
+    let disk = read_metadata(path.to_str().unwrap()).unwrap();
     let mut pieces = Pieces::new(file.len() as u64, |from, to| Ok(file[from as usize..=to as usize].to_vec()));
     let looked = look(&mut pieces, ext);
     let first = pieces.fetched();

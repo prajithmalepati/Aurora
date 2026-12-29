@@ -1,7 +1,8 @@
-//! Songs router — ported from the Python backend.
+//! Songs router.
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
+use aurora_core::scanner::waveforms;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
@@ -46,32 +47,33 @@ pub async fn list_songs(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    let sort = params.sort.as_deref().unwrap_or("title");
-    let order = params.order.as_deref().unwrap_or("asc");
-    if params.ids_only == Some(true) {
-        return song_ids(&conn, &params, sort, order);
-    }
-    let limit = params.limit.unwrap_or(50);
-    let offset = params.offset.unwrap_or(0);
+    state.read(move |conn| {
+        let sort = params.sort.as_deref().unwrap_or("title");
+        let order = params.order.as_deref().unwrap_or("asc");
+        if params.ids_only == Some(true) {
+            return song_ids(conn, &params, sort, order);
+        }
+        let limit = params.limit.unwrap_or(50);
+        let offset = params.offset.unwrap_or(0);
 
-    match aurora_core::db::queries::list_songs(
-        &conn,
-        params.search.as_deref(),
-        params.source.as_deref(),
-        sort,
-        order,
-        limit,
-        offset,
-    ) {
-        Ok((songs, total)) => {
-            envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+        match aurora_core::db::queries::list_songs(
+            conn,
+            params.search.as_deref(),
+            params.source.as_deref(),
+            sort,
+            order,
+            limit,
+            offset,
+        ) {
+            Ok((songs, total)) => {
+                envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+            }
+            Err(e) => {
+                eprintln!("song list failed: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
+            }
         }
-        Err(e) => {
-            eprintln!("song list failed: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
-        }
-    }
+    }).await
 }
 
 fn song_ids(conn: &Connection, params: &ListParams, sort: &str, order: &str) -> Response {
@@ -117,11 +119,12 @@ pub async fn songs_by_ids(
     if body.ids.len() > MAX_BY_IDS {
         return envelope::bad_request("Too many ids (max 5000)").into_response();
     }
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_songs_by_ids(&conn, &body.ids) {
-        Ok(songs) => envelope::ok(Value::Array(songs), "ok").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-    }
+    state.read(move |conn| {
+        match aurora_core::db::queries::songs_by_ids_written(conn, &body.ids) {
+            Ok(songs) => envelope::written(&songs.json, None),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+        }
+    }).await
 }
 
 /// True when the extension (case-insensitive) is a supported audio extension.
@@ -211,17 +214,11 @@ pub async fn update_song(
     Json(body): Json<UpdateSong>,
 ) -> Response {
     // Validate non-empty if provided
-    #[allow(clippy::collapsible_if)]
-    if let Some(ref t) = body.title {
-        if t.is_empty() {
-            return envelope::unprocessable("String should have at least 1 character").into_response();
-        }
+    if body.title.as_deref() == Some("") {
+        return envelope::unprocessable("String should have at least 1 character").into_response();
     }
-    #[allow(clippy::collapsible_if)]
-    if let Some(ref a) = body.artist {
-        if a.is_empty() {
-            return envelope::unprocessable("String should have at least 1 character").into_response();
-        }
+    if body.artist.as_deref() == Some("") {
+        return envelope::unprocessable("String should have at least 1 character").into_response();
     }
 
     let conn = state.conn.lock().await;
@@ -388,13 +385,16 @@ fn patched(chunk: Bytes, at: u64, patches: &[(u64, u8)]) -> Bytes {
     bytes.into()
 }
 
+/// Each piece is a trip to another thread: with the usual 4 KB a song costs five times the processor time.
+const PIECE: usize = 64 * 1024;
+
 /// The body for `reader`, whose first byte is at offset `from`.
 fn audio_body(
     reader: impl tokio::io::AsyncRead + Send + 'static,
     from: u64,
     patches: Vec<(u64, u8)>,
 ) -> Body {
-    let chunks = ReaderStream::new(reader);
+    let chunks = ReaderStream::with_capacity(reader, PIECE);
     Body::from_stream(async_stream::stream! {
         let mut at = from;
         for await chunk in chunks {
@@ -407,8 +407,11 @@ fn audio_body(
     })
 }
 
+/// Why an answer with a song in it can be made.
+const HEADERS: &str = "numbers, a hash and a date are valid headers";
+
 /// Compute ETag and Last-Modified headers from file metadata.
-/// ETag mirrors Python/Starlette: `"{md5(str(st_mtime) + '-' + str(st_size))}"`.
+/// ETag: `"{md5(mtime + '-' + size)}"`.
 /// Last-Modified: RFC 1123 from file mtime.
 fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String) {
     let mtime = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
@@ -417,11 +420,8 @@ fn etag_and_lm(metadata: &std::fs::Metadata, file_size: u64) -> (String, String)
         .unwrap_or_default()
         .as_secs_f64();
 
-    // ETag: md5(str(st_mtime) + "-" + str(st_size))
-    // Python str() on a float always includes at least one decimal digit
-    // (e.g. str(1783152000.0) → "1783152000.0", str(1783152000.5) → "1783152000.5").
-    // Rust's default f64 Display omits the decimal for whole numbers.
-    // Mirror Python's repr rule: if no '.' in the rendered string, append ".0".
+    // Whole seconds are written with ".0": another text is another ETag, and
+    // every song would be fetched again.
     let mut mtime_str = format!("{}", mtime_epoch);
     if !mtime_str.contains('.') {
         mtime_str.push_str(".0");
@@ -447,7 +447,6 @@ fn internal_error(e: impl ToString) -> Response {
 }
 
 /// The song's local audio file and its metadata, or the 404 to send back.
-#[allow(clippy::result_large_err)]
 async fn song_audio_file(
     state: &AppState,
     song_id: i64,
@@ -478,7 +477,7 @@ async fn song_audio_file(
 ///
 /// - No Range header → 200 full body with Content-Type, Content-Length, Accept-Ranges
 /// - Range: bytes=start-end → 206 Partial Content with Content-Range
-/// - Multi-range → 416 (documented exception — Starlette multipart is non-RFC)
+/// - Multi-range → 416 (no player asks for several)
 /// - Unsatisfiable range → 416 Range Not Satisfiable
 /// - Missing file/song → 404
 pub async fn stream_song(
@@ -522,7 +521,7 @@ pub(super) async fn serve_audio(
     }
 
     // Helper: build a base Response::builder with common headers.
-    // 200/206 include ETag + Last-Modified; 416 omits them (Starlette parity).
+    // 200/206 include ETag + Last-Modified; 416 omits them.
     let base_headers = |status: StatusCode, content_len: u64, include_validators: bool| {
         let mut builder = Response::builder()
             .status(status)
@@ -547,17 +546,13 @@ pub(super) async fn serve_audio(
         let range_str = range_value.to_str().unwrap_or("");
 
         // Multi-range (contains comma after "bytes=") → 416
-        // Documented exception: Starlette multipart is non-RFC-7233;
-        // no real audio client sends multi-range.
-        // Starlette quirk: 416 Content-Range omits "bytes " prefix.
-        #[allow(clippy::collapsible_if)]
-        if let Some(spec) = range_str.strip_prefix("bytes=") {
-            if spec.contains(',') {
-                return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
-                    .header(header::CONTENT_RANGE, format!("*/{}", file_size))
-                    .body(Body::empty())
-                    .unwrap();
-            }
+        // No real audio client sends multi-range. The 416 Content-Range has
+        // no "bytes " prefix.
+        if range_str.strip_prefix("bytes=").is_some_and(|spec| spec.contains(',')) {
+            return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
+                .header(header::CONTENT_RANGE, format!("*/{}", file_size))
+                .body(Body::empty())
+                .expect(HEADERS);
         }
 
         if let Some((start, end)) = parse_range(range_str, file_size) {
@@ -576,13 +571,13 @@ pub(super) async fn serve_audio(
             return base_headers(StatusCode::PARTIAL_CONTENT, len, true)
                 .header(header::CONTENT_RANGE, content_range)
                 .body(body)
-                .unwrap();
+                .expect(HEADERS);
         } else {
-            // Unsatisfiable range — Starlette quirk: no "bytes " prefix, no validators
+            // Unsatisfiable range — no "bytes " prefix, no validators
             return base_headers(StatusCode::RANGE_NOT_SATISFIABLE, 0, false)
                 .header(header::CONTENT_RANGE, format!("*/{}", file_size))
                 .body(Body::empty())
-                .unwrap();
+                .expect(HEADERS);
         }
     }
 
@@ -592,7 +587,7 @@ pub(super) async fn serve_audio(
     }
     base_headers(StatusCode::OK, file_size, true)
         .body(audio_body(file, 0, fix.patches))
-        .unwrap()
+        .expect(HEADERS)
 }
 
 /// Newest cache files kept in `cache/levels`.
@@ -624,6 +619,37 @@ pub async fn song_levels(
         .into_response(),
         None => envelope::not_found("No levels available").into_response(),
     }
+}
+
+/// One waveform at a time for the trim editor, beside the ones made in the background.
+static WAVEFORM_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/waveform — the song's loudness as bars of 0 to 1, none if it has none to show.
+/// Made here and now if the background has not come to it yet.
+pub async fn song_waveform(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let (stored, waiting) = {
+        let conn = state.conn.lock().await;
+        match waveforms::stored(&conn, song_id).and_then(|s| Ok((s, waveforms::waiting(&conn, song_id)?))) {
+            Ok(found) => found,
+            Err(e) => return internal_error(e),
+        }
+    };
+    let Some(mut waveform) = stored else { return envelope::not_found("Song not found").into_response() };
+    if let Some(song) = waiting {
+        let (path, _) = match song_audio_file(&state, song_id).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        waveform = gated_blocking(&WAVEFORM_GATE, move || waveforms::make(&path)).await;
+        if let Some(made) = &waveform
+            && let Err(e) = waveforms::store(&*state.conn.lock().await, &song, made)
+        {
+            // it is made again the next time
+            eprintln!("A waveform was not kept: {e}");
+        }
+    }
+    let bars: Vec<f64> = waveform.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or_default();
+    envelope::ok(serde_json::json!(bars), "ok").into_response()
 }
 
 /// Run `work` off the async threads while holding one permit of `gate`. The
@@ -815,7 +841,7 @@ pub async fn bleed_thumb(
 
 /// GET /api/album-art/{filename} — serve album art from disk.
 /// `?size=160|480` serves a smaller cached copy instead.
-/// Traversal guard: strips to file name (matches Python's Path(filename).name).
+/// Traversal guard: strips to file name.
 pub async fn album_art(
     Path(filename): Path<String>,
     Query(params): Query<HashMap<String, String>>,
@@ -830,7 +856,6 @@ pub async fn album_art(
         return envelope::not_found("Album art not found").into_response();
     }
 
-    // F3: Resolve art directory via central paths module (matches Python paths.py)
     let art_dir = aurora_core::paths::ALBUM_ART_DIR.clone();
 
     let art_path = art_dir.join(safe_name);
@@ -892,7 +917,11 @@ async fn small_art(art_path: PathBuf, safe_name: &str, size: u32) -> Response {
 }
 
 async fn resize_and_cache(source: PathBuf, cache: PathBuf, size: u32) -> Option<Vec<u8>> {
-    static GATE: Semaphore = Semaphore::const_new(2);
+    // a page of a wall asks for dozens at once; each holds a whole picture in memory
+    static GATE: LazyLock<Semaphore> = LazyLock::new(|| {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Semaphore::new((cores / 4).clamp(2, 4))
+    });
     gated_blocking(&GATE, move || {
         let bytes = shrink(&std::fs::read(source).ok()?, size)?;
         // A failed write only costs a resize next time.
@@ -941,7 +970,7 @@ fn shrink_within(source: &[u8], size: u32, max_pixels: u64) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// F4: Verify etag_and_lm produces correct ETag format on a real file.
+    /// Verify etag_and_lm produces correct ETag format on a real file.
     #[test]
     fn etag_and_lm_format_real_file() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
@@ -957,29 +986,6 @@ mod tests {
 
         // Last-Modified must be RFC 1123 ending in GMT
         assert!(lm.ends_with(" GMT"), "Last-Modified must end with GMT: {}", lm);
-    }
-
-    /// F4: Verify whole-second mtime renders as "X.0" (Python str() parity).
-    /// We test the formatting logic directly since setting arbitrary mtimes
-    /// requires platform-specific code not worth adding a dependency for.
-    #[test]
-    fn etag_mtime_format_whole_second() {
-        let mtime_epoch: f64 = 1783152000.0;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert_eq!(mtime_str, "1783152000.0");
-    }
-
-    #[test]
-    fn etag_mtime_format_fractional() {
-        let mtime_epoch: f64 = 1751513151.1234567;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert!(mtime_str.contains('.'), "fractional mtime must contain '.': {}", mtime_str);
     }
 
     #[test]

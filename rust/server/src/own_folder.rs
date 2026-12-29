@@ -4,7 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{Error, ErrorKind, Result};
 use std::path::PathBuf;
 
-pub struct OwnFolder {
+pub(crate) struct OwnFolder {
     path: PathBuf,
     /// Whether Aurora gives out names like this one. It must hold for no name with a path in it.
     is_ours: Box<dyn Fn(&str) -> bool + Send + Sync>,
@@ -15,7 +15,7 @@ fn refused(why: &'static str) -> Error {
 }
 
 impl OwnFolder {
-    pub fn new(path: PathBuf, is_ours: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(path: PathBuf, is_ours: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         Self { path, is_ours: Box::new(is_ours) }
     }
 
@@ -33,7 +33,7 @@ impl OwnFolder {
         }
     }
 
-    pub fn make(&self) -> Result<()> {
+    pub(crate) fn make(&self) -> Result<()> {
         if self.is_there()? {
             return Ok(());
         }
@@ -51,7 +51,7 @@ impl OwnFolder {
     /// - a kept song that the own engine has loaded (`WouldBlock`): the shell holds a shared lock on it for as long.
     ///
     /// A file that is not there counts as removed.
-    pub fn remove(&self, name: &str) -> Result<()> {
+    pub(crate) fn remove(&self, name: &str) -> Result<()> {
         if !self.is_ours(name) {
             return Err(refused("not a name Aurora gives in this folder"));
         }
@@ -75,7 +75,7 @@ impl OwnFolder {
     }
 
     /// The names in the folder that are Aurora's.
-    pub fn names(&self) -> Result<Vec<String>> {
+    pub(crate) fn names(&self) -> Result<Vec<String>> {
         if !self.is_there()? {
             return Ok(Vec::new());
         }
@@ -87,7 +87,7 @@ impl OwnFolder {
     }
 
     /// Where a file of the folder is, when it is there as a plain file.
-    pub fn find(&self, name: &str) -> Option<(PathBuf, Metadata)> {
+    pub(crate) fn find(&self, name: &str) -> Option<(PathBuf, Metadata)> {
         if !self.is_ours(name) || !self.is_there().unwrap_or(false) {
             return None;
         }
@@ -97,20 +97,20 @@ impl OwnFolder {
     }
 
     /// An empty file in place of what was there before.
-    pub fn fresh(&self, name: &str) -> Result<File> {
+    pub(crate) fn fresh(&self, name: &str) -> Result<File> {
         self.make()?;
         self.remove(name)?;
         OpenOptions::new().write(true).create_new(true).open(self.path.join(name))
     }
 
     /// Goes on at the end of a file.
-    pub fn go_on(&self, name: &str) -> Result<File> {
+    pub(crate) fn go_on(&self, name: &str) -> Result<File> {
         let (path, _) = self.find(name).ok_or_else(|| Error::from(ErrorKind::NotFound))?;
         OpenOptions::new().append(true).open(path)
     }
 
     /// Gives a file another name, one that is not taken.
-    pub fn rename(&self, from: &str, to: &str) -> Result<()> {
+    pub(crate) fn rename(&self, from: &str, to: &str) -> Result<()> {
         if !self.is_ours(to) {
             return Err(refused("not a name Aurora gives in this folder"));
         }

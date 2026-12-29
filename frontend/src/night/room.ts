@@ -34,7 +34,7 @@ export interface GlassPane {
   a: number
 }
 
-export type Uniform = number | number[]
+type Uniform = number | number[]
 
 export interface RoomFrame {
   u: Record<string, Uniform> & { uNP: number; uF: number }
@@ -52,8 +52,8 @@ export interface RoomFrame {
   floor: { at: [number, number]; roll: number }
   /** the horizon as it is now: height above the bottom in px, and the height of the sky above it in windows */
   rim: [number, number]
-  /** the land under a list, in CSS px: where the floor begins to become it, where it is whole, the player's top, and how much */
-  shore: [number, number, number, number]
+  /** the land under a list, in CSS px: where the floor begins to become it, where it is whole, and how much */
+  shore: [number, number, number]
   /** the sky goes on behind lists too, over still water */
   around: boolean
   aurora: S.Aurora
@@ -103,8 +103,8 @@ export interface RoomOptions {
   onRestore?: () => void
 }
 
-/** the song page stands up nine, a page's own shelf ten, and those may be changing */
-export const HERO_LAYERS = 24
+/** the song page and a page's own shelf stand up eleven each, and those may be changing */
+export const HERO_LAYERS = 28
 /** as many covers as a wall shows at once, unless it is so large that they are small in it */
 export const SHARP_LAYERS = 48
 export const SHARP_SIZE = 320
@@ -481,7 +481,7 @@ export function createRoom(
     // the sky alone is darker than what glows: a plain page needs neither the small copy nor the glow
     const glow = f.bloom > 0.003 && (f.sprites.length > 0 || f.fieldFade > 0.003 || (f.wallFade > 0.003 && f.count > 0))
     const glass = f.glass.length > 0
-    if (glow || glass || f.shore[3] > 0.001) {
+    if (glow || glass) {
       into(T.q)
       gl.useProgram(p.quarter.p)
       bind(0, T.s.t)
@@ -499,7 +499,7 @@ export function createRoom(
     }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uH: 1, uB: 3, uRes: R, uHead: f.head * D, uNP: np * (1 - f.plain), uBloom: glow ? f.bloom : 0, uK: D, uStart: 1, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2] * D, f.shore[3]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
+    set(p.comp, { uS: 0, uB: 3, uRes: R, uNP: np * (1 - f.plain), uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
     full()
     if (!glass) return
     gl.enable(gl.BLEND)

@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
 import { FolderPlus } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
-import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
 import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
@@ -11,22 +11,23 @@ import { useImportStore } from "@/stores/importStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSleeves } from "./useSleeves"
+import { forget, store, stored } from "@/lib/storage"
 
 const WELCOME_DISMISSED_KEY = "aurora-welcome-dismissed"
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function dismissWelcome() {
-  localStorage.setItem(WELCOME_DISMISSED_KEY, "1")
+  store(WELCOME_DISMISSED_KEY, "1")
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function resetWelcome() {
-  localStorage.removeItem(WELCOME_DISMISSED_KEY)
+  forget(WELCOME_DISMISSED_KEY)
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- helper shared with sibling modules; splitting the file is out of scope
 export function isWelcomeDismissed(): boolean {
-  return localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"
+  return stored(WELCOME_DISMISSED_KEY) === "1"
 }
 
 function openSources() {

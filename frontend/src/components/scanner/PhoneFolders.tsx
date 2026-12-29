@@ -13,14 +13,19 @@ interface Props {
 /** Null while asking. */
 function useChoices(found: (choices: Choice[]) => void) {
   const [choices, setChoices] = useState<Choice[] | null>(null)
-  const ask = useCallback(() => {
-    setChoices(null)
+  const read = useCallback(() => {
     void androidMusicFolders().then((list) => {
       const next = folderChoices(list)
       setChoices(next)
       found(next)
     })
   }, [found])
+  // eslint-disable-next-line aurora/no-new-effect -- Android keeps the list of folders and is asked when they are shown
+  useEffect(read, [read])
+  const ask = () => {
+    setChoices(null)
+    read()
+  }
   return { choices, ask }
 }
 
@@ -28,7 +33,6 @@ export function PhoneFolders({ ticked, disabled, onTick }: Props) {
   // the usual ones come ticked, the first time only
   const [first] = useState(() => (ticked.length ? () => {} : (next: Choice[]) => onTick(preticked(next))))
   const { choices, ask } = useChoices(first)
-  useEffect(ask, [ask])
 
   if (!choices) return <p role="status" className="text-[13px] text-[var(--text-3)]">Looking for music…</p>
   if (!choices.length) {
@@ -63,8 +67,7 @@ export function PhoneFolders({ ticked, disabled, onTick }: Props) {
 /** One folder, for a watched folder that has moved: a press takes it. */
 export function PhoneFolderPick({ onPick }: { onPick: (path: string) => void }) {
   const [none] = useState(() => () => {})
-  const { choices, ask } = useChoices(none)
-  useEffect(ask, [ask])
+  const { choices } = useChoices(none)
 
   if (!choices) return <p role="status" className="set-form text-[13px] text-[var(--text-3)]">Looking for music…</p>
   if (!choices.length) return <p className="set-form text-[13px] text-[var(--text-2)]">No music found.</p>

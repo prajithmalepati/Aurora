@@ -1,4 +1,5 @@
 //! Looking lyrics up at an address of the user's own. Only wiremock is contacted.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 
@@ -87,7 +88,7 @@ async fn a_redirect_is_followed_on_the_same_server_only() {
     let found = get(&app, "/api/songs/1/lyrics?online=1").await.json();
     assert_eq!(found["data"]["synced"][0]["line"], "hello");
 
-    lyrics::delete_cached(&*state.conn.lock().await, 1).unwrap();
+    state.conn.lock().await.execute("DELETE FROM lyrics_cache", []).unwrap();
     put(&app, json!(format!("{}/away", server.uri()))).await;
     let found = get(&app, "/api/songs/1/lyrics?online=1").await.json();
     assert_eq!(found["data"]["failed"], true);
@@ -101,8 +102,11 @@ async fn the_environment_wins() {
     let (own, given) = (MockServer::start().await, MockServer::start().await);
     words_at(&given).await;
     put(&app, json!(own.uri())).await;
+    #[expect(clippy::disallowed_methods, reason = "the server reads it from there")]
+    // SAFETY: Rust's reads of the environment are locked, and `ENV_LOCK` is held.
     unsafe { std::env::set_var("AURORA_LRCLIB_URL", format!("{}/own", given.uri())) };
     let found = get(&app, "/api/songs/1/lyrics?online=1").await.json();
+    // SAFETY: as above
     unsafe { std::env::remove_var("AURORA_LRCLIB_URL") };
     assert_eq!(found["data"]["synced"][0]["line"], "hello");
     assert!(own.received_requests().await.unwrap().is_empty());

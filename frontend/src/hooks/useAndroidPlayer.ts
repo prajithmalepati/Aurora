@@ -19,6 +19,7 @@ let stop: (() => void) | null = null
 
 export function useAndroidPlayer() {
   // one for the life of the page: the listener on the plugin cannot be taken back
+  // eslint-disable-next-line aurora/no-new-effect -- Android's player is started with the page
   useEffect(() => {
     stop ??= startAndroidPlayer(link)
   }, [])

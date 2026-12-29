@@ -1,5 +1,5 @@
 /* The list a queue was started from, and whether the playing song can be shown there. */
-import { folderOf } from "@/components/menu/folderOf"
+import { folderOf } from "@/lib/folderOf"
 import type { Song } from "@/types"
 
 export type PlayPlace =

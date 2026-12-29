@@ -1,8 +1,5 @@
 //! Image analysis — dominant colors and bright region (bleed thumb).
 //!
-//! Ported from Python `file_scanner.py` (`extract_dominant_colors`) and
-//! `color_utils.py` (`extract_bright_region`).
-//!
 //! Uses the `image` crate for decode/resize/encode, custom oklch math
 //! from `color_utils`, and a simple median-cut quantizer.
 
@@ -15,100 +12,96 @@ use image::{ColorType, DynamicImage, ImageEncoder};
 // Simple 2-color median-cut quantizer
 // ---------------------------------------------------------------------------
 
-/// A bucket of RGB pixels for median-cut subdivision.
-#[derive(Clone)]
-struct Bucket {
-    pixels: Vec<(u8, u8, u8)>,
+type Pixel = (u8, u8, u8);
+
+/// The channel (0=R, 1=G, 2=B) with the widest range.
+fn widest_channel(pixels: &[Pixel]) -> u8 {
+    let (mut r_min, mut r_max) = (255u8, 0u8);
+    let (mut g_min, mut g_max) = (255u8, 0u8);
+    let (mut b_min, mut b_max) = (255u8, 0u8);
+    for &(r, g, b) in pixels {
+        r_min = r_min.min(r);
+        r_max = r_max.max(r);
+        g_min = g_min.min(g);
+        g_max = g_max.max(g);
+        b_min = b_min.min(b);
+        b_max = b_max.max(b);
+    }
+    let r_range = r_max.wrapping_sub(r_min) as u16;
+    let g_range = g_max.wrapping_sub(g_min) as u16;
+    let b_range = b_max.wrapping_sub(b_min) as u16;
+    if r_range >= g_range && r_range >= b_range {
+        0
+    } else if g_range >= b_range {
+        1
+    } else {
+        2
+    }
 }
 
-impl Bucket {
-    fn new(pixels: Vec<(u8, u8, u8)>) -> Self {
-        Self { pixels }
+fn average(pixels: &[Pixel]) -> Pixel {
+    if pixels.is_empty() {
+        return (0, 0, 0);
     }
-
-    /// Find the channel (0=R, 1=G, 2=B) with the widest range.
-    fn widest_channel(&self) -> u8 {
-        let (mut r_min, mut r_max) = (255u8, 0u8);
-        let (mut g_min, mut g_max) = (255u8, 0u8);
-        let (mut b_min, mut b_max) = (255u8, 0u8);
-        for &(r, g, b) in &self.pixels {
-            r_min = r_min.min(r);
-            r_max = r_max.max(r);
-            g_min = g_min.min(g);
-            g_max = g_max.max(g);
-            b_min = b_min.min(b);
-            b_max = b_max.max(b);
-        }
-        let r_range = r_max.wrapping_sub(r_min) as u16;
-        let g_range = g_max.wrapping_sub(g_min) as u16;
-        let b_range = b_max.wrapping_sub(b_min) as u16;
-        if r_range >= g_range && r_range >= b_range {
-            0
-        } else if g_range >= b_range {
-            1
-        } else {
-            2
-        }
+    let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
+    for &(r, g, b) in pixels {
+        sr += r as u64;
+        sg += g as u64;
+        sb += b as u64;
     }
-
-    /// Average color of all pixels in this bucket.
-    fn average(&self) -> (u8, u8, u8) {
-        if self.pixels.is_empty() {
-            return (0, 0, 0);
-        }
-        let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
-        for &(r, g, b) in &self.pixels {
-            sr += r as u64;
-            sg += g as u64;
-            sb += b as u64;
-        }
-        let n = self.pixels.len() as u64;
-        ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8)
-    }
-
-    /// Split this bucket at the median of the given channel.
-    fn split_at_median(self, channel: u8) -> (Bucket, Bucket) {
-        let mut pixels = self.pixels;
-        pixels.sort_by_key(|p| match channel {
-            0 => p.0,
-            1 => p.1,
-            _ => p.2,
-        });
-        let mid = pixels.len() / 2;
-        let (left, right) = pixels.split_at(mid);
-        (Bucket::new(left.to_vec()), Bucket::new(right.to_vec()))
-    }
+    let n = pixels.len() as u64;
+    ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8)
 }
 
 /// Median-cut quantize: returns `count` dominant colors as (R, G, B).
-fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
+fn median_cut(pixels: Vec<Pixel>, count: usize) -> Vec<Pixel> {
     if pixels.is_empty() || count == 0 {
         return vec![];
     }
 
-    let mut buckets = vec![Bucket::new(pixels.to_vec())];
+    let mut buckets = vec![pixels];
 
     while buckets.len() < count {
         // Pick the bucket with the most pixels (widest range also valid)
-        let idx = buckets
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, b)| b.pixels.len())
-            .map(|(i, _)| i)
-            .unwrap();
-
-        if buckets[idx].pixels.len() < 2 {
+        let Some((idx, most)) = buckets.iter().enumerate().max_by_key(|(_, b)| b.len()) else { break };
+        if most.len() < 2 {
             break; // Can't split further
         }
 
-        let bucket = buckets.remove(idx);
-        let ch = bucket.widest_channel();
-        let (left, right) = bucket.split_at_median(ch);
+        let mut left = buckets.remove(idx);
+        let channel = widest_channel(&left);
+        left.sort_by_key(|p| match channel {
+            0 => p.0,
+            1 => p.1,
+            _ => p.2,
+        });
+        let right = left.split_off(left.len() / 2);
         buckets.push(left);
         buckets.push(right);
     }
 
-    buckets.iter().map(|b| b.average()).collect()
+    buckets.iter().map(|b| average(b)).collect()
+}
+
+/// What a cover lends the player: its two colors and its brightest spot.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub color: Option<String>,
+    pub color_2: Option<String>,
+    pub thumb: Option<Vec<u8>>,
+    /// x, y, width and height of the spot.
+    pub region: (i64, i64, i64, i64),
+}
+
+/// Empty when the picture cannot be read.
+pub fn look_at(art: &[u8]) -> Look {
+    image::load_from_memory(art).map(|img| look_of(&img)).unwrap_or_default()
+}
+
+pub(super) fn look_of(img: &DynamicImage) -> Look {
+    let (color, color_2) = dominant_colors_of(img);
+    let (thumb, x, y, w, h) = bright_region_of(img);
+    Look { color, color_2, thumb, region: (x, y, w, h) }
 }
 
 // ---------------------------------------------------------------------------
@@ -119,10 +112,6 @@ fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
 ///
 /// Pipeline: decode → resize 64×64 → median-cut(2) → rgb_to_oklch → clamp.
 /// Returns `(Some(c1), Some(c2))` or `(None, None)` on failure.
-///
-/// Parity: structural — real image → two valid `oklch(...)` strings;
-/// garbage → `(None, None)`. Specific colors will differ from Python's
-/// MedianCut (different quantizer primitive).
 pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<String>) {
     match image::load_from_memory(art_data) {
         Ok(img) => dominant_colors_of(&img),
@@ -130,13 +119,13 @@ pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<Strin
     }
 }
 
-pub(super) fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
+fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
     let small = img.resize_exact(64, 64, FilterType::Lanczos3);
     let rgb = small.to_rgb8();
 
-    let pixels: Vec<(u8, u8, u8)> = rgb.pixels().map(|p| (p[0], p[1], p[2])).collect();
+    let pixels: Vec<Pixel> = rgb.pixels().map(|p| (p[0], p[1], p[2])).collect();
 
-    let colors = median_cut(&pixels, 2);
+    let colors = median_cut(pixels, 2);
     if colors.is_empty() {
         return (None, None);
     }
@@ -157,31 +146,20 @@ pub(super) fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<
 }
 
 // ---------------------------------------------------------------------------
-// extract_bright_region
+// bright_region_of
 // ---------------------------------------------------------------------------
 
 /// Find the brightest, most-saturated region of album art and crop a 64×64 PNG.
 ///
-/// Algorithm (faithful port of Python):
-///   1. Resize to 32×32 via box filter.
+/// Algorithm:
+///   1. Resize to 32×32 (nearest pixel).
 ///   2. Convert to HSV; score each pixel: (V/255) * (1 + 0.6 * S/255).
 ///   3. Argmax the score.
 ///   4. Map back to original coords, crop 64×64, encode PNG.
 ///   5. Uniform fallback: if (max - min) score < 0.08 → center crop.
 ///
 /// Returns `(Some(png_bytes), x, y, w, h)` or `(None, 0, 0, 0, 0)` on failure.
-///
-/// Parity: structural — real art → 64×64 PNG + in-bounds coords;
-/// garbage → (None, 0, 0, 0, 0). Exact bytes and coords will drift
-/// (image crate resize ≠ Pillow BOX).
-pub fn extract_bright_region(art_data: &[u8]) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
-    match image::load_from_memory(art_data) {
-        Ok(img) => bright_region_of(&img),
-        Err(_) => (None, 0, 0, 0, 0),
-    }
-}
-
-pub(super) fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
+fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
     let orig_w = img.width() as i64;
     let orig_h = img.height() as i64;
 
@@ -192,7 +170,6 @@ pub(super) fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64
     const GRID: u32 = 32;
     const CROP: i64 = 64;
 
-    // Resize to 32×32 (nearest-neighbor acts like a box filter for downscale)
     let small = img.resize_exact(GRID, GRID, FilterType::Nearest);
     let rgb = small.to_rgb8();
 
@@ -274,10 +251,6 @@ pub(super) fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64
 
     (Some(buf), left, top, right - left, bottom - top)
 }
-
-// ===========================================================================
-// Tests — T2 structural (ported from Python test_scanner_color.py)
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
@@ -391,7 +364,7 @@ mod tests {
 
     #[test]
     fn test_extract_bright_region_bad_data() {
-        let (png, x, y, w, h) = extract_bright_region(b"not an image");
+        let Look { thumb: png, region: (x, y, w, h), .. } = look_at(b"not an image");
         assert!(png.is_none());
         assert_eq!((x, y, w, h), (0, 0, 0, 0));
     }
@@ -419,7 +392,7 @@ mod tests {
             .write_image(img_buf.as_raw(), 128, 128, ColorType::Rgb8.into())
             .unwrap();
 
-        let (png, x, y, w, h) = extract_bright_region(&png_buf);
+        let Look { thumb: png, region: (x, y, w, h), .. } = look_at(&png_buf);
         assert!(png.is_some(), "real art should produce a PNG");
         let png = png.unwrap();
         // Verify it's a valid PNG (starts with PNG signature)
@@ -449,7 +422,7 @@ mod tests {
             .write_image(img_buf.as_raw(), 128, 128, ColorType::Rgb8.into())
             .unwrap();
 
-        let (png, _x, _y, w, h) = extract_bright_region(&png_buf);
+        let Look { thumb: png, region: (_, _, w, h), .. } = look_at(&png_buf);
         assert!(png.is_some(), "uniform art should still produce output");
         // Should be centered-ish
         assert!(w > 0 && h > 0);

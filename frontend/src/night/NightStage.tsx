@@ -1,42 +1,17 @@
 /* The canvas behind the whole app, and everything that keeps its one scene up to date. Nothing here renders again after
    mounting: the stores are listened to directly. */
 import { useEffect, useRef } from "react"
+import { phoneShape } from "@/lib/phone"
+import { stored } from "@/lib/storage"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import { stage } from "./appStage"
-import { litCss, rgb } from "./ink"
-import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
+import { paintPage } from "./paintPage"
+import { Scene, type Ground, type Look } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
-import { phoneShape } from "@/lib/phone"
-
-/** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
-function paintPage() {
-  let key = ""
-  let aside = ""
-  let land = ""
-  let sky: SceneFrame["sky"] | null = null
-  return (frame: SceneFrame) => {
-    const root = document.documentElement
-    if (frame.key !== key) {
-      key = frame.key
-      root.style.setProperty("--night-key", key)
-      root.style.setProperty("--night-lit", litCss(key))
-    }
-    if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
-    if (frame.sky !== sky) {
-      sky = frame.sky
-      sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
-    }
-    root.toggleAttribute("data-night-flying", frame.flying)
-    // the song page takes the ground over and gives it back; without 3D graphics there is none
-    if (!frame.flying) root.toggleAttribute("data-ground", stage.gpu && frame.shore.a > 0.5)
-    const next = frame.aside.toFixed(3)
-    if (next !== aside) root.style.setProperty("--aside", (aside = next))
-  }
-}
 
 const PHONE_DPR = 1.25
 
@@ -139,7 +114,7 @@ export function NightStage() {
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
     // an emulator draws with the processor: for its pictures, the checks' build may ask for the scene all the same
-    const allowSoftware = !!import.meta.env.VITE_ANDROID_CHECKS && localStorage.getItem("aurora-software-scene") === "1"
+    const allowSoftware = !!import.meta.env.VITE_ANDROID_CHECKS && stored("aurora-software-scene") === "1"
     const made = new Scene(canvas.current!, { covers: [], allowSoftware, onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)

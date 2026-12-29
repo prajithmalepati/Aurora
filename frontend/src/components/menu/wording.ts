@@ -1,6 +1,6 @@
 /* What the questions before deleting say. */
 import type { Song } from "@/types"
-import type { MenuDialog } from "./store"
+import type { MenuDialog } from "@/stores/menuStore"
 
 /** A file stays where it is, and the next look at its folder finds it again. */
 function rest(songs: Song[]): string {

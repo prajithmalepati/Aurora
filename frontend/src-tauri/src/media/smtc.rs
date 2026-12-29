@@ -18,17 +18,17 @@ use super::playing::{Button, Done, Picture, Press, Shown, System};
 
 /// Windows takes the name and the icon it shows from the Start menu entry with the same id, which is the identifier the
 /// installer puts there. To be called before there is a window.
-pub fn name_program(identifier: &str) {
+pub(crate) fn name_program(identifier: &str) {
     // SAFETY: the string outlives the call, which copies it.
     if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(identifier)) } {
         log::info!("media controls: {e}");
     }
 }
 
-pub struct Controls(SystemMediaTransportControls);
+pub(crate) struct Controls(SystemMediaTransportControls);
 
 impl Controls {
-    pub fn new(window: HWND, press: Press) -> Result<Self> {
+    pub(crate) fn new(window: HWND, press: Press) -> Result<Self> {
         let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
         // SAFETY: Windows checks the handle.
         let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(window) }?;

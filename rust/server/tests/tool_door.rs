@@ -1,4 +1,5 @@
 //! The door for programs that bring new songs: its key, its three calls and what they refuse.
+#![expect(clippy::unwrap_used, reason = "a test ends where something unexpected happens")]
 
 mod common;
 
@@ -247,7 +248,7 @@ async fn a_second_look_while_one_runs_is_told_so() {
     let _window = app.window().await;
     let mut events = app.events().await;
     // the library is being written: the look cannot end before this does
-    let writer = aurora_core::rusqlite::Connection::open(app.dir.path().join("aurora.db")).unwrap();
+    let writer = aurora_core::db::open_and_migrate(&app.dir.path().join("aurora.db")).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     assert_eq!(app.look(&folder).await.0, StatusCode::ACCEPTED);
     for (status, body) in [app.look(&folder).await, app.call("/api/tools/waiting", json!({})).await] {

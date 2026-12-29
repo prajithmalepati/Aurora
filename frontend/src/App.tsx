@@ -18,7 +18,7 @@ import { useMediaSession } from "@/hooks/useMediaSession"
 import { AppMenu } from "@/components/menu/AppMenu"
 import { SongDragChip } from "@/components/songs/SongDragChip"
 import { ScanDialog } from "@/components/scanner/ScanDialog"
-import { KeyboardShortcutsOverlay } from "@/components/ui/KeyboardShortcutsOverlay"
+import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
 import { AppShell } from "@/components/layout/AppShell"
 import { Sidebar } from "@/components/layout/Sidebar"
 import { PlayerBar } from "@/components/layout/PlayerBar"
@@ -42,10 +42,10 @@ const fetches: (() => Promise<unknown>)[] = []
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as in React's own type of lazy
 function page<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
   let here: { default: T } | undefined
-  const fetch = async () => (here = await load())
+  const bring = async () => (here = await load())
   const ready = { then: (done: (m: typeof here) => void) => done(here) } as unknown as Promise<{ default: T }>
-  fetches.push(fetch)
-  return lazy(() => (here ? ready : fetch()))
+  fetches.push(bring)
+  return lazy(() => (here ? ready : bring()))
 }
 const OnlineResults = page(() => import("@/components/songs/OnlineResults").then(m => ({ default: m.OnlineResults })))
 const SongTable = page(() => import("@/components/songs/SongTable").then(m => ({ default: m.SongTable })))
@@ -56,7 +56,7 @@ const AlbumsView = page(() => import("@/components/albums/AlbumsView").then(m =>
 const FoldersView = page(() => import("@/components/folders/FoldersView").then(m => ({ default: m.FoldersView })))
 const HistoryView = page(() => import("@/components/history/HistoryView").then(m => ({ default: m.HistoryView })))
 const SmartPlaylistView = page(() => import("@/components/smart-playlists/SmartPlaylistView").then(m => ({ default: m.SmartPlaylistView })))
-const fetchViews = () => fetches.forEach((fetch) => void fetch().catch(() => {}))
+const fetchViews = () => fetches.forEach((bring) => void bring().catch(() => {}))
 
 const keepScroll = (key: string, scroll: number) =>
   useSongStore.setState((s) => ({ scrollPositions: { ...s.scrollPositions, [key]: scroll } }))
@@ -104,11 +104,11 @@ function App() {
   }, [])
 
   useEffect(() => {
-    fetchSongs()
-    fetchPlaylists()
-    fetchTags()
-    fetchAddons()
-    fetchSmartPlaylists()
+    void fetchSongs()
+    void fetchPlaylists()
+    void fetchTags()
+    void fetchAddons()
+    void fetchSmartPlaylists()
   }, [fetchSongs, fetchPlaylists, fetchTags, fetchAddons, fetchSmartPlaylists])
 
   // The user's servers, at the start and then each at its own pace
@@ -123,7 +123,7 @@ function App() {
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
-    restoreQueueFromServer()
+    void restoreQueueFromServer()
   }, [restoreQueueFromServer])
 
   // One-shot update check 10s after mount + apply saved zoom
@@ -155,7 +155,7 @@ function App() {
   // Same-nav click: scroll to top
   useEffect(() => {
     if (scrollToTop === 0) return
-    const el = document.querySelector("[data-scroll-main]") as HTMLElement | null
+    const el = document.querySelector<HTMLElement>("[data-scroll-main]")
     if (el) {
       el.scrollTo({ top: 0, behavior: "smooth" })
     }

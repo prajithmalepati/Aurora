@@ -19,6 +19,7 @@ describe("changesLibrary", () => {
     const reads: [string, string][] = [
       ["GET", "/songs"],
       ["POST", "/songs/by-ids"],
+      ["POST", "/songs/12/played"],
       ["POST", "/filter"],
       ["POST", "/tags/import?dry_run=1"],
       ["POST", "/playback/now-playing"],

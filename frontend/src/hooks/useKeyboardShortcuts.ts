@@ -77,7 +77,6 @@ export function useKeyboardShortcuts() {
     playlistsRef.current = playlists
   }, [volume, view, playlists])
 
-  const openOverlay = useCallback(() => setIsOverlayOpen(true), [])
   const closeOverlay = useCallback(() => setIsOverlayOpen(false), [])
 
   useEffect(() => {
@@ -204,7 +203,6 @@ export function useKeyboardShortcuts() {
 
   return {
     isOverlayOpen,
-    openOverlay,
     closeOverlay,
   }
 }

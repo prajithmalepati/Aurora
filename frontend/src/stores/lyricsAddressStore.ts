@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
 
-export const USUAL_LYRICS_HOST = "lrclib.net"
+const USUAL_LYRICS_HOST = "lrclib.net"
 
 interface LyricsAddressState {
   /** the user's own; null is lrclib.net */

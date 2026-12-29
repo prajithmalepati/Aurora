@@ -15,7 +15,7 @@ export const DEFAULT_KEYS = {
 }
 
 export type Changeable = keyof typeof DEFAULT_KEYS
-export type Keys = typeof DEFAULT_KEYS
+type Keys = typeof DEFAULT_KEYS
 /** only what differs from the usual keys */
 export type ChangedKeys = Partial<Keys>
 
@@ -37,7 +37,7 @@ export function toKeys(value: unknown): ChangedKeys {
 /** A key as its cap shows it. */
 export const capOf = (key: string) => (/^[a-z]$/.test(key) ? key.toUpperCase() : key)
 
-export interface ShortcutEntry {
+interface ShortcutEntry {
   /** set where the key can be changed */
   id?: Changeable
   /** parts of a combination are joined with " + " */
