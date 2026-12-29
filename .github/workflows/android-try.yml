@@ -93,8 +93,9 @@ jobs:
           npx tauri android build --apk --split-per-abi --target aarch64
           if grep -rq __auroraAndroid dist; then echo "the handed-out window holds the checks' hook"; exit 1; fi
           find src-tauri/gen/android/app/build/outputs/apk -name '*arm64*release*.apk' -exec cp {} "$RUNNER_TEMP/arm64.apk" \;
-          # the one the checks drive: devtools, to talk to the window through the web view's debugger, and the hook
-          VITE_ANDROID_CHECKS=1 npx tauri android build --apk --split-per-abi --target x86_64 --features tauri/devtools
+          # the one the checks drive: devtools, to talk to the window through the web view's debugger, the hook, and a
+          # stand-in for Audius
+          AURORA_AUDIUS_URL=http://127.0.0.1:8013/v1 VITE_ANDROID_CHECKS=1 npx tauri android build --apk --split-per-abi --target x86_64 --features tauri/devtools
           find src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*release*.apk' -exec cp {} "$RUNNER_TEMP/x86_64.apk" \;
           # wry wrote our lines into its classes (frontend/.cargo/config.toml)
           grep -rq "fun onRenderProcessGone" src-tauri/gen/android/app/src/main/java

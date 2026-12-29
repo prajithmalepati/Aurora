@@ -176,8 +176,9 @@ fn route() -> (u64, Option<Route>) {
 
 /// Windows, when it judges a certificate, asks the issuer about it over the
 /// internet, and knows nothing of this proxy. So it is judged here: by the roots
-/// Mozilla trusts and those this computer does.
-#[cfg(windows)]
+/// Mozilla trusts and those this computer does. Android's own judge is written in
+/// Java and ends every secure connection of an app that has not set it up.
+#[cfg(any(windows, target_os = "android"))]
 fn roots() -> Vec<reqwest::Certificate> {
     static ROOTS: std::sync::OnceLock<Vec<reqwest::Certificate>> = std::sync::OnceLock::new();
     let roots = ROOTS.get_or_init(|| {
@@ -194,7 +195,10 @@ fn roots() -> Vec<reqwest::Certificate> {
 
 #[expect(clippy::disallowed_methods, reason = "behind the doors")]
 fn bare() -> ClientBuilder {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(roots());
+    builder
 }
 
 /// The door to the internet, for one request: a client with these settings and
@@ -223,6 +227,8 @@ pub(crate) fn internet_blocking(
 ) -> reqwest::Result<blocking::Client> {
     #[expect(clippy::disallowed_methods, reason = "behind the doors")]
     let builder = settings(blocking::Client::builder());
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(roots());
     let Some((proxy, names)) = route().1 else { return builder.build() };
     #[cfg(windows)]
     let builder = builder.tls_certs_only(roots());

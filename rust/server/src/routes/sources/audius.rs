@@ -23,8 +23,9 @@ pub struct Audius {
 
 impl Default for Audius {
     fn default() -> Self {
-        // another place for tests, which never ask the real one
-        Self::at(&std::env::var("AURORA_AUDIUS_URL").unwrap_or_else(|_| "https://api.audius.co/v1".into()))
+        // another place for tests, which never ask the real one; a phone's app is given it when it is built
+        let other = std::env::var("AURORA_AUDIUS_URL").ok();
+        Self::at(other.as_deref().or(option_env!("AURORA_AUDIUS_URL")).unwrap_or("https://api.audius.co/v1"))
     }
 }
 
