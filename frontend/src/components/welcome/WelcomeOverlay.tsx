@@ -7,6 +7,7 @@ import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsO
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
 import { useImportStore } from "@/stores/importStore"
+import { useDiscoverOffer } from "@/stores/discoverStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSleeves } from "./useSleeves"
@@ -108,6 +109,7 @@ export function WelcomeOverlay() {
   const error = useImportStore((s) => s.error)
   const { front, seen, settled } = useSleeves(running)
   const { over, handlers } = useDrop()
+  const offer = useDiscoverOffer()
 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute("data-first-start", true)
@@ -137,6 +139,18 @@ export function WelcomeOverlay() {
             <p className="first-note" role="alert">
               {error ?? "There are no songs in that folder."}
             </p>
+          )}
+          {waiting && offer && (
+            <button
+              className="btn-sec mt-[26px]"
+              onClick={() => {
+                dismissWelcome()
+                useImportStore.getState().welcome(false)
+                offer.onPress()
+              }}
+            >
+              {offer.label}
+            </button>
           )}
           {!waiting && front && (
             <div className="first-found" key={front.id}>

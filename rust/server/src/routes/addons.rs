@@ -24,6 +24,7 @@ use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
 use crate::translator::Translator;
 use super::envelope;
+use super::sources::{Call, Sources};
 
 mod owner;
 mod renew;
@@ -196,6 +197,8 @@ pub struct AddonState {
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
     heard: Heard,
     pub translator: Translator,
+    /// Those Aurora brings along.
+    pub sources: Sources,
 }
 
 impl AddonState {
@@ -210,6 +213,7 @@ impl AddonState {
             rate_limiters: Mutex::new(HashMap::new()),
             heard: Heard::default(),
             translator,
+            sources: Sources::default(),
         }
     }
 }
@@ -588,6 +592,9 @@ fn is_enabled(conn: &aurora_core::rusqlite::Connection, addon_id: &str) -> Optio
 /// What `addon` may reach besides public addresses, and the header the user gave it.
 fn owner_of(state: &AppState, addon: &Value) -> Option<Owner> {
     let (id, base_url) = (addon["id"].as_str()?, addon["base_url"].as_str()?);
+    if let Some(source) = state.addon_state.sources.at(base_url) {
+        return Owner::new(source.base(), false, None);
+    }
     let key = kept_key(state, id, base_url).and_then(|k| owner::header(&k.name, &k.value).ok());
     Owner::new(base_url, addon["at_home"].as_bool().unwrap_or(false), key)
 }
@@ -762,9 +769,18 @@ fn upstream_stream_path(external_id: &str) -> Result<String, (StatusCode, String
     Ok(out)
 }
 
-fn stream_path_or_response(external_id: &str) -> Result<String, Response> {
-    upstream_stream_path(external_id)
-        .map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())
+type Params = Vec<(&'static str, String)>;
+
+/// The path and the parameters an add-on is asked with.
+fn upstream(call: &Call) -> Result<(String, Params), (StatusCode, String)> {
+    Ok(match call {
+        Call::Search { q, limit } => ("/search".to_string(), vec![("q", q.to_string()), ("limit", limit.to_string())]),
+        Call::Stream(external_id) => (upstream_stream_path(external_id)?, vec![]),
+        Call::Lyrics { artist, title } => {
+            ("/lyrics".to_string(), vec![("artist", artist.to_string()), ("title", title.to_string())])
+        }
+        Call::Popular { .. } => return Err((StatusCode::NOT_FOUND, "Add-ons have no list of what is popular".to_string())),
+    })
 }
 
 // ── Proxy Request ─────────────────────────────────────────────────────
@@ -773,11 +789,18 @@ async fn proxy_request(
     state: &Arc<AppState>,
     addon: &Value,
     manifest: &Value,
-    path: &str,
-    params: Option<&[(&str, &str)]>,
+    call: Call<'_>,
 ) -> Result<Value, Box<Response>> {
     let addon_id = addon["id"].as_str().unwrap_or("");
-    let url = format!("{}{}", addon["base_url"].as_str().unwrap_or(""), path);
+    let base_url = addon["base_url"].as_str().unwrap_or("");
+    // Not counted as failing: without a connection it would stay shut for minutes after the connection is back.
+    if let Some(source) = state.addon_state.sources.at(base_url) {
+        return source.answer(call, &state.addon_state).await.map_err(|(s, m)| Box::new(detail(s, m)));
+    }
+    let (path, params) = upstream(&call).map_err(|(s, m)| Box::new(detail(s, m)))?;
+    let params: Vec<(&str, &str)> = params.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let params = (!params.is_empty()).then_some(params.as_slice());
+    let url = format!("{base_url}{path}");
 
     let owner = owner_of(state, addon);
     validate_url_for_ssrf(&url, owner.as_ref()).await.map_err(|(s, m)| (s, Json(serde_json::json!({"detail": m}))).into_response())?;
@@ -807,6 +830,16 @@ async fn proxy_request(
         };
     }
     result.map_err(|(s, m)| Box::new(detail(s, m)))
+}
+
+/// What a source Aurora brings along asks its own service, under the rules for an add-on at `base`.
+pub(super) async fn ask_json(
+    addons: &AddonState,
+    base: &str,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<Value, (StatusCode, String)> {
+    fetch_json(&addons.http, Owner::new(base, false, None).as_ref(), &format!("{base}{path}"), Some(params)).await
 }
 
 async fn fetch_json(
@@ -970,7 +1003,13 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
             for addon in &mut addons {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
+                let source = state.addon_state.sources.at(base_url).map(|s| (s.genres(), s.links()));
                 addon["has_key"] = has_key.into();
+                if let Some((genres, links)) = source {
+                    addon["built_in"] = true.into();
+                    addon["links"] = links.iter().map(|(name, url)| serde_json::json!({"name": name, "url": url})).collect();
+                    addon["genres"] = genres.into();
+                }
             }
             envelope::ok(Value::Array(addons), "ok").into_response()
         }
@@ -998,6 +1037,10 @@ pub async fn delete_addon(
     Path(addon_id): Path<String>,
 ) -> Response {
     let conn = state.conn.lock().await;
+    let row = aurora_core::db::queries::get_addon(&conn, &addon_id).ok().flatten();
+    if row.is_some_and(|a| a["base_url"].as_str().is_some_and(|b| state.addon_state.sources.at(b).is_some())) {
+        return envelope::forbidden("This source comes with Aurora. It can be switched off, but not removed").into_response();
+    }
     match aurora_core::db::queries::delete_addon(&conn, &addon_id) {
         Ok(true) => {
             // in-memory test harness: no file, no key
@@ -1032,16 +1075,54 @@ pub async fn addon_search(
     };
     drop(conn);
 
-    let limit = params.limit.unwrap_or(20);
-    let q = params.q.clone();
-    let query_params = [("q", q.as_str()), ("limit", &limit.to_string())];
-
-    let raw = match proxy_request(&state, &addon, &manifest, "/search", Some(&query_params)).await {
+    let call = Call::Search { q: &params.q, limit: params.limit.unwrap_or(20) };
+    let raw = match proxy_request(&state, &addon, &manifest, call).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
 
-    Json(normalize_search_response(&raw, &addon_id)).into_response()
+    found_tracks(&state, &raw, &addon_id).await
+}
+
+/// The answer to the window, in which a track that is in the library already has its `song_id`.
+async fn found_tracks(state: &AppState, raw: &Value, addon_id: &str) -> Response {
+    let mut answer = normalize_search_response(raw, addon_id);
+    if let Some(tracks) = answer["data"]["tracks"].as_array_mut() {
+        let ids: Vec<&str> = tracks.iter().filter_map(|t| t["id"].as_str()).collect();
+        let saved = aurora_core::db::queries::saved_tracks(&*state.conn.lock().await, addon_id, &ids).unwrap_or_default();
+        for track in tracks.iter_mut() {
+            if let Some(song_id) = track["id"].as_str().and_then(|id| saved.get(id)) {
+                track["song_id"] = (*song_id).into();
+            }
+        }
+    }
+    Json(answer).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct PopularParams {
+    pub genre: Option<String>,
+    pub limit: Option<u32>,
+}
+
+/// GET /api/addons/{addon_id}/popular — what is heard most now at a source Aurora brings along.
+pub async fn addon_popular(
+    State(state): State<Arc<AppState>>,
+    Path(addon_id): Path<String>,
+    Query(params): Query<PopularParams>,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let (addon, manifest) = match get_addon_checked(&conn, &addon_id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    drop(conn);
+
+    let call = Call::Popular { genre: params.genre.as_deref(), limit: params.limit.unwrap_or(50) };
+    match proxy_request(&state, &addon, &manifest, call).await {
+        Ok(raw) => found_tracks(&state, &raw, &addon_id).await,
+        Err(resp) => *resp,
+    }
 }
 
 /// GET /api/addons/{addon_id}/stream/{external_id} — resolve stream URL.
@@ -1056,11 +1137,7 @@ pub async fn addon_stream(
     };
     drop(conn);
 
-    let path = match stream_path_or_response(&external_id) {
-        Ok(p) => p,
-        Err(resp) => return resp,
-    };
-    let raw = match proxy_request(&state, &addon, &manifest, &path, None).await {
+    let raw = match proxy_request(&state, &addon, &manifest, Call::Stream(&external_id)).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -1087,8 +1164,8 @@ pub async fn addon_lyrics(
     };
     drop(conn);
 
-    let query_params = [("artist", params.artist.as_str()), ("title", params.title.as_str())];
-    let raw = match proxy_request(&state, &addon, &manifest, "/lyrics", Some(&query_params)).await {
+    let call = Call::Lyrics { artist: &params.artist, title: &params.title };
+    let raw = match proxy_request(&state, &addon, &manifest, call).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -1114,11 +1191,7 @@ pub async fn save_addon_track(
     let (stream_url, stream_url_expires_at) = if let Some(url) = body.stream_url {
         (url, stream_expires_at(&Value::Null, &manifest))
     } else {
-        let path = match stream_path_or_response(&body.external_id) {
-            Ok(p) => p,
-            Err(resp) => return resp,
-        };
-        let raw = match proxy_request(&state, &addon, &manifest, &path, None).await {
+        let raw = match proxy_request(&state, &addon, &manifest, Call::Stream(&body.external_id)).await {
             Ok(v) => v,
             Err(resp) => return *resp,
         };
@@ -1159,8 +1232,7 @@ async fn fresh_link(
     external_id: &str,
 ) -> Result<(String, String), Box<Response>> {
     let (addon, manifest) = get_addon_checked(&*state.conn.lock().await, addon_id).map_err(Box::new)?;
-    let path = stream_path_or_response(external_id).map_err(Box::new)?;
-    let raw = proxy_request(state, &addon, &manifest, &path, None).await?;
+    let raw = proxy_request(state, &addon, &manifest, Call::Stream(external_id)).await?;
     let answer = payload(&raw, _STREAM_FIELDS);
     let url = answer["url"].as_str().unwrap_or("");
     if url.is_empty() {
@@ -1381,7 +1453,7 @@ pub async fn song_remote_stream(
 
     let mut renewal = addon_id.zip(external_id).map(|(addon_id, external_id)| Renewal {
         state: state.clone(),
-        song_id,
+        song_id: Some(song_id),
         addon_id: addon_id.to_string(),
         external_id,
     });
@@ -1403,11 +1475,44 @@ pub async fn song_remote_stream(
             }
         }
     };
+    if let Some(part) = renew::part_of(resp.status().as_u16(), resp.headers()) {
+        state.addon_state.heard.keep(song_id, part.file);
+    }
+    pass_on(resp, renewal)
+}
+
+/// GET /api/addons/{addon_id}/listen/{external_id} — a song of a source Aurora brings along that is not in the
+/// library. An add-on would have to be asked for the address with every range the player wants.
+pub async fn listen(
+    State(state): State<Arc<AppState>>,
+    Path((addon_id, external_id)): Path<(String, String)>,
+    req_headers: HeaderMap,
+) -> Response {
+    let conn = state.conn.lock().await;
+    let addon = match get_addon_checked(&conn, &addon_id) {
+        Ok((addon, _)) => addon,
+        Err(resp) => return resp,
+    };
+    drop(conn);
+    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).is_none() {
+        return envelope::not_found("A song of an add-on is played from the library").into_response();
+    }
+    let (url, _) = match fresh_link(&state, &addon_id, &external_id).await {
+        Ok(link) => link,
+        Err(resp) => return *resp,
+    };
+    let owner = owner_of(&state, &addon);
+    let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    match open_link(&state.addon_state, owner.as_ref(), &url, range).await {
+        Ok(resp) => pass_on(resp, Some(Renewal { state: state.clone(), song_id: None, addon_id, external_id })),
+        Err(refused) => *refused.answer,
+    }
+}
+
+/// The audio to the player, and on under a new link when this one breaks off.
+fn pass_on(resp: reqwest::Response, mut renewal: Option<Renewal>) -> Response {
     let status = resp.status();
     let part = renew::part_of(status.as_u16(), resp.headers());
-    if let Some(part) = &part {
-        state.addon_state.heard.keep(song_id, part.file.clone());
-    }
 
     let mut builder = Response::builder()
         .status(status)
@@ -1456,6 +1561,31 @@ pub struct ArtworkParams {
     pub addon: Option<String>,
 }
 
+/// How long the first place of a cover may take when there is another one to ask.
+const _COVER_PATIENCE: Duration = Duration::from_secs(4);
+
+/// Where a cover lies: its address, then the same path at each of the hosts a source of ours names after `#`.
+fn cover_places(url: &str) -> Vec<String> {
+    let (first, hosts) = url.split_once('#').unwrap_or((url, ""));
+    let path = url::Url::parse(first).map(|u| u.path().to_string()).unwrap_or_default();
+    let others = hosts.split(',').filter(|h| !h.is_empty()).take(3).map(|h| format!("{}{path}", h.trim_end_matches('/')));
+    std::iter::once(first.to_string()).chain(others).collect()
+}
+
+/// A cover's kind and bytes.
+async fn fetch_cover(addons: &AddonState, owner: Option<&Owner>, url: &str) -> Result<(String, Vec<u8>), (StatusCode, String)> {
+    let resp = safe_get(&addons.http, owner, url, None, _MAX_ARTWORK_BYTES).await?;
+    if !resp.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("Upstream returned {}", resp.status().as_u16())));
+    }
+    let ct = content_type(&resp).split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    // SVG can carry script, so only raster image types are proxied.
+    if !ct.starts_with("image/") || ct.starts_with("image/svg") {
+        return Err((StatusCode::BAD_GATEWAY, "Upstream is not a supported image".to_string()));
+    }
+    Ok((ct, read_body_capped(resp, _MAX_ARTWORK_BYTES).await?))
+}
+
 /// GET /api/addons/artwork?url=<encoded>&addon=<id> — fetch addon artwork (http/https,
 /// SSRF-checked, image/* only, 5 MB cap) so the webview never loads it directly.
 pub async fn addon_artwork(
@@ -1468,30 +1598,26 @@ pub async fn addon_artwork(
         Some(id) => enabled_owner(&state, &*state.conn.lock().await, id),
         None => None,
     };
-    let resp = match safe_get(&state.addon_state.http, owner.as_ref(), &params.url, None, _MAX_ARTWORK_BYTES).await {
-        Ok(r) => r,
-        Err((s, m)) => return detail(s, m),
-    };
-    if !resp.status().is_success() {
-        return detail(StatusCode::BAD_GATEWAY, format!("Upstream returned {}", resp.status().as_u16()));
+    let places = cover_places(&params.url);
+    let mut last = (StatusCode::BAD_GATEWAY, "No answer".to_string());
+    let mut found = None;
+    for (at, place) in places.iter().enumerate() {
+        let cover = fetch_cover(&state.addon_state, owner.as_ref(), place);
+        let answer = if at + 1 < places.len() {
+            tokio::time::timeout(_COVER_PATIENCE, cover).await.unwrap_or_else(|_| Err(last.clone()))
+        } else {
+            cover.await
+        };
+        match answer {
+            Ok(cover) => {
+                found = Some(cover);
+                break;
+            }
+            Err(e) => last = e,
+        }
     }
-    let ct = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    // SVG can carry script, so only raster image types are proxied.
-    if !ct.starts_with("image/") || ct.starts_with("image/svg") {
-        return detail(StatusCode::BAD_GATEWAY, "Upstream is not a supported image");
-    }
-    let body = match read_body_capped(resp, _MAX_ARTWORK_BYTES).await {
-        Ok(b) => b,
-        Err((s, m)) => return detail(s, m),
+    let Some((ct, body)) = found else {
+        return detail(last.0, last.1);
     };
     let mut out = Response::new(Body::from(body));
     let h = out.headers_mut();

@@ -206,7 +206,7 @@
   cursor: pointer;
   transition: background-color 0.15s;
 }
-.chip:hover:not(:disabled) {
+.chip:hover:not(:disabled, [aria-pressed="true"], [data-on]) {
   background: var(--fill-2);
 }
 .chip[aria-pressed="true"],

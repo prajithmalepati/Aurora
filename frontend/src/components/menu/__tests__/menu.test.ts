@@ -61,6 +61,12 @@ describe("itemsFor", () => {
     expect(labels(songsTarget([file], { trim: () => {} })).flat()).toContain("Trim")
   })
 
+  it("offers a song that is not in the library to be played and added", () => {
+    const guest = { id: -5, title: "t", artist: "a", album: "b", file_path: null, source: "addon:x" } as unknown as Song
+    expect(labels(songsTarget([guest]))).toEqual([["Play", "Play next", "Add to queue"], ["Add to library"]])
+    expect(labels(queueTarget(guest, 0, true))).toEqual([["Play"], ["Add to library"]])
+  })
+
   it("knows a server's song in a selection", () => {
     const of = (source: string) => ({ id: 1, file_path: null, source }) as unknown as Song
     expect(songsTarget([of("local_scan"), of("server:2")])).toMatchObject({ server: true })

@@ -17,6 +17,7 @@ pub(crate) mod scrobble;
 pub(crate) mod servers;
 mod smart_playlists;
 mod songs;
+pub mod sources;
 pub(crate) mod tag_io;
 mod tags;
 pub(crate) mod translator;

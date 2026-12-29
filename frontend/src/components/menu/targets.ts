@@ -1,6 +1,8 @@
 /* Where each target's songs come from. */
 import { api } from "@/lib/api"
 import { fetchAlbum } from "@/components/albums/fetchAlbum"
+import { isGuest } from "@/lib/guestSongs"
+import { byIds } from "@/lib/songsByIds"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
 import { keepingOf } from "@/stores/keptStore"
@@ -10,19 +12,8 @@ import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "@/lib/menuTarget"
 
-const BATCH = 5000
 /** For lists that are shown and played whole. */
 export const ALL_SONGS = "100000"
-
-/** The songs with these ids as the server has them now, in this order. */
-export async function byIds(ids: number[]): Promise<Song[]> {
-  const found = new Map<number, Song>()
-  for (let i = 0; i < ids.length; i += BATCH) {
-    const res = await api.post<{ data: Song[] }>("/songs/by-ids", { ids: ids.slice(i, i + BATCH) })
-    for (const song of res.data) found.set(song.id, song)
-  }
-  return ids.flatMap((id) => found.get(id) ?? [])
-}
 
 const known = (songs: Song[], playlistId?: number): Music => ({
   known: songs,
@@ -40,6 +31,7 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
+  ...(isGuest(song) && { guest: true }),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>

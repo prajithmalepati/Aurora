@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
+import { isGuest } from "@/lib/guestSongs"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { Lyrics } from "@/types/lyrics"
@@ -8,6 +9,9 @@ import type { Lyrics } from "@/types/lyrics"
 type Held = { songId: number; online: boolean; lyrics: Lyrics | null }
 
 const EARLY_MS = 250
+
+/** Words are looked up for songs of the library only. */
+const NONE = { loaded: true, lyrics: { source: null, synced: null, plain: null } as Lyrics, online: true, looking: false }
 
 /** The words of a song while they are on screen. */
 export function useSongLyrics(songId: number | undefined, open: boolean) {
@@ -18,7 +22,7 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
     s && s.id === songId ? JSON.stringify([s.title, s.artist, s.album, s.album_artist]) : "")
 
   useEffect(() => {
-    if (!open || songId === undefined) return
+    if (!open || songId === undefined || isGuest({ id: songId })) return
     let current = true
     const ask = (from: string) => api.get<{ data: Lyrics }>(`/songs/${songId}/lyrics${from}`)
     // the words in the file do not wait for a slow answer from the internet
@@ -46,6 +50,7 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
     }
   }, [songId, open, online, words])
 
+  if (songId !== undefined && isGuest({ id: songId })) return NONE
   const same = held?.songId === songId ? held : null
   return {
     loaded: same !== null,
