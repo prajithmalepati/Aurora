@@ -51,6 +51,18 @@ describe("planQueue", () => {
     expect(plan.index).toBe(1)
   })
 
+  it("knows the address of a song from Discover, in the library or not, and its cover", () => {
+    const lent = { file_path: null, source: "addon:aurora.audius", external_id: "aB3", artwork_url: "https://covers.example/a.jpg" }
+    const { items } = planQueue(at([song(-5, lent), song(4, lent)], 0), plain)
+    expect(items.map((i) => i.url)).toEqual(["http://127.0.0.1:5/api/addons/aurora.audius/listen/aB3", "http://127.0.0.1:5/api/songs/4/remote-stream"])
+    expect(items[0].art).toContain("/api/addons/artwork?url=https%3A%2F%2Fcovers.example%2Fa.jpg&addon=aurora.audius")
+    expect(items[0].art).not.toContain("token")
+  })
+
+  it("leaves out a song whose file is missing", () => {
+    expect(planQueue(at([song(1), song(2, { file_path: null })], 0), plain).items.map((i) => i.songId)).toEqual([1])
+  })
+
   it("sends nothing when the chosen song is such a one, rather than another", () => {
     const q = [song(1), song(2, { file_path: "", source: "addon:x" })]
     expect(planQueue(at(q, 1), plain)).toEqual({ items: [], index: 0 })

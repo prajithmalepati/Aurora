@@ -4,6 +4,7 @@
 import { adopt, planQueue, type NativeItem, type NativeState } from "@/lib/androidQueue"
 import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { fetchContinuationSongs } from "@/lib/continuation"
+import { isGuest } from "@/lib/guestSongs"
 import { playsChanged } from "@/lib/playsChanged"
 import { toast } from "@/lib/toast"
 import { cutsAreUsed, isPreviewing, usePlayerStore } from "@/stores/playerStore"
@@ -122,7 +123,7 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
   }
 
   function nowPlaying(songId: number) {
-    if (!songId || songId === told) return
+    if (!songId || songId === told || isGuest({ id: songId })) return
     told = songId
     api.post("/playback/now-playing", { song_id: songId }).catch(() => {})
   }
@@ -151,7 +152,8 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
       const before = posted.get(listen.seq)
       // told again every few seconds, and with all of it once it is over or waits
       const enough = listen.done || !playing ? 1 : AGAIN_MS
-      const news = listen.listenedMs >= HEARD_MS && (before === undefined || listen.listenedMs >= before + enough)
+      // the history is one of songs in the library
+      const news = !isGuest({ id: listen.songId }) && listen.listenedMs >= HEARD_MS && (before === undefined || listen.listenedMs >= before + enough)
       if (!news) {
         if (listen.done) void link.ack([listen.seq])
         continue

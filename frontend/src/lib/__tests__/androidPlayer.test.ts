@@ -111,4 +111,14 @@ describe("startAndroidPlayer", () => {
     expect(acked).toContain(9)
     expect(acked).toContain(10)
   })
+  it("keeps a song that is not in the library out of the history, and forgets its listen", async () => {
+    usePlayerStore.getState().playSong({ ...songs[0], id: -5, file_path: null, source: "addon:aurora.audius", external_id: "aB3" })
+    await settle()
+    expect(orders[0]).toMatchObject({ jump: true, play: true })
+    report = { ...quiet, listens: [{ seq: 11, songId: -5, startedAt: 1000, listenedMs: 60_000, spanS: 0, done: true }] }
+    changed()
+    await settle()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(acked).toContain(11)
+  })
 })

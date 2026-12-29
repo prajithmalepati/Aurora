@@ -1,5 +1,5 @@
 /* The window's queue as Android's player wants it, and the player's word taken back into the window. Pure. */
-import { sourceOf } from "@/lib/songSource"
+import { coverAddress, soundPath, sourceOf } from "@/lib/songSource"
 import type { Song } from "@/types"
 
 /** A song in the player's list. No address carries the server's key: the player sends it as a header. */
@@ -65,12 +65,8 @@ export function levelOf(song: Song, mode: PlanOptions["gainMode"]): number {
   return db == null ? 1 : Math.pow(10, db / 20)
 }
 
-/** The sidecar's path to the sound; null for an add-on song, whose address has to be asked for first. */
-function soundPath(song: Song): string | null {
-  const { kind } = sourceOf(song.source)
-  if (song.file_path && kind === "file") return `/api/songs/${song.id}/stream`
-  return kind === "server" ? `/api/songs/${song.id}/remote-stream` : null
-}
+/** Null for a song that has no sound to give: one that is missing, or an add-on's. */
+const pathOf = (song: Song) => (sourceOf(song.source).kind === "file" && !song.file_path ? null : soundPath(song))
 
 function cutsOf(song: Song, respect: boolean): Pick<NativeItem, "startMs" | "endMs" | "spanS"> {
   const startMs = respect ? Math.max(0, song.start_time_ms ?? 0) : 0
@@ -82,7 +78,7 @@ function cutsOf(song: Song, respect: boolean): Pick<NativeItem, "startMs" | "end
 }
 
 function itemOf(song: Song, key: string, path: string, options: PlanOptions): NativeItem {
-  const art = song.album_art_path ? `${options.base}/api/album-art/${encodeURIComponent(song.album_art_path)}` : ""
+  const art = song.album_art_path ? `${options.base}/api/album-art/${encodeURIComponent(song.album_art_path)}` : (coverAddress(song, 480) ?? "")
   return {
     key,
     songId: song.id,
@@ -108,13 +104,13 @@ function partOf(length: number, index: number, round: boolean): number[] {
 export function planQueue(now: QueueSnapshot, options: PlanOptions): { items: NativeItem[]; index: number } {
   const current = now.queue[now.queueIndex]
   // better silent than another song in place of the chosen one
-  if (current && !soundPath(current)) return { items: [], index: 0 }
+  if (current && !pathOf(current)) return { items: [], index: 0 }
   const keys = keysOf(now.queue)
   const items: NativeItem[] = []
   let index = 0
   for (const place of partOf(now.queue.length, now.queueIndex, now.repeatMode === "all")) {
     const song = now.queue[place]
-    const path = soundPath(song)
+    const path = pathOf(song)
     if (!path) continue
     if (place === now.queueIndex) index = items.length
     items.push(itemOf(song, keys[place], path, options))

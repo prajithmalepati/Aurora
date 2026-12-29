@@ -40,13 +40,17 @@ export function coverSrc(song: { source?: string | null; artwork_url?: string | 
   return address && withToken(address)
 }
 
-/** Where the sidecar serves the sound; null for an add-on song, whose address has to be asked for first. */
-export function streamUrl(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
+/** The sidecar's path to the sound; null for an add-on song, whose address has to be asked for first. */
+export function soundPath(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
   const from = sourceOf(song.source)
   if (from.kind === "addon" && !comesWithAurora(song.source)) return null
   if (from.kind === "addon" && isGuest(song)) {
-    if (!song.external_id) return null
-    return withToken(`${getBaseUrl()}/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}`)
+    return song.external_id ? `/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}` : null
   }
-  return withToken(`${getBaseUrl()}/api/songs/${song.id}/${from.kind === "file" ? "stream" : "remote-stream"}`)
+  return `/api/songs/${song.id}/${from.kind === "file" ? "stream" : "remote-stream"}`
+}
+
+export function streamUrl(song: Parameters<typeof soundPath>[0]): string | null {
+  const path = soundPath(song)
+  return path && withToken(`${getBaseUrl()}${path}`)
 }
