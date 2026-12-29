@@ -119,7 +119,7 @@
   color: var(--text);
 }
 .has-more:hover .more,
-.has-more:focus-within .more,
+.has-more:has(:focus-visible) .more,
 .has-more[data-menu-open] .more,
 .mix-hit:hover + .more,
 .mix-hit:focus-visible + .more,
@@ -130,7 +130,7 @@
 }
 /* what stands where the dots come */
 .has-more:hover .more-under,
-.has-more:focus-within .more-under,
+.has-more:has(:focus-visible) .more-under,
 .has-more[data-menu-open] .more-under {
   opacity: 0;
 }
