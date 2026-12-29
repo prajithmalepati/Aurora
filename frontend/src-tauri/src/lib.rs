@@ -1,7 +1,11 @@
+#[cfg(target_os = "android")]
+mod android;
 mod audio;
+#[cfg(desktop)]
 mod media;
 mod parent_death;
 mod supervisor;
+#[cfg(desktop)]
 mod update;
 #[cfg(test)]
 mod sidecar_tests;
@@ -533,10 +537,12 @@ fn error_dialog(
 ) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().message(msg).title("Aurora");
-    match app.get_webview_window("main") {
-        Some(window) => dialog.parent(&window),
-        None => dialog,
+    // a phone has one window, which every box stands in front of
+    #[cfg(desktop)]
+    if let Some(window) = app.get_webview_window("main") {
+        return dialog.parent(&window);
     }
+    dialog
 }
 
 /// Waits for the answer: never call it on the main thread.
@@ -695,11 +701,15 @@ fn restart_sidecar(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
+    // a phone has no assistant beside it to start the bridge
+    #[cfg(desktop)]
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         run_bridge(context.package_info());
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::Builder::new().callback(|app, _argv, _cwd| {
             // Focus/unminimize existing window when second instance launched
             if let Some(window) = app.get_webview_window("main") {
@@ -708,8 +718,12 @@ pub fn run() {
             }
         }).build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_aurora_mobile::init());
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(audio::AudioState::default())
         .invoke_handler(tauri::generate_handler![
@@ -724,8 +738,10 @@ pub fn run() {
             audio::audio_fade,
             audio::audio_set_equalizer,
             audio::audio_watch_device,
+            #[cfg(desktop)]
             media::media_show,
             sidecar_endpoint,
+            #[cfg(desktop)]
             update::look_for_update,
         ])
         .manage(SidecarState::default())
@@ -737,7 +753,7 @@ pub fn run() {
             // backend.log in the same dir (see spawn_backend).
             let log_builder = tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
-                .target(if cfg!(debug_assertions) {
+                .target(if cfg!(any(debug_assertions, target_os = "android")) {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout)
                 } else {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
@@ -745,6 +761,9 @@ pub fn run() {
                     })
                 });
             app.handle().plugin(log_builder.build())?;
+
+            #[cfg(target_os = "android")]
+            return android::start(app);
 
             let bin = resolve_backend_bin(app.handle());
             let token = gen_token();
@@ -754,6 +773,7 @@ pub fn run() {
             }
             *lock(&app.state::<SidecarState>().token) = token.clone();
 
+            #[cfg(desktop)]
             media::start(app.handle());
 
             // The window comes first and waits for the server: the page asks

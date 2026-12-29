@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
+import { PhoneFolderPick } from "@/components/scanner/PhoneFolders"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
+import { onAndroid } from "@/lib/android"
 import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
 import { api, ApiError, askServer, refusal } from "@/lib/api"
 import { eventsOf } from "@/lib/events"
 import { musicFolderExample } from "@/lib/musicFolder"
+import { phoneName } from "@/lib/phoneFolders"
 import { toast } from "@/lib/toast"
 import { libraryChanged } from "@/mix/stale"
 import { showNewSongs, showNewSongsLater, useImportStore } from "@/stores/importStore"
@@ -77,6 +80,8 @@ export async function look(path: string, signal: AbortSignal, onStep: (step: Loo
 }
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+/** Where a folder is, as the person knows it; on a phone nothing when its name says it all. */
+const where = (path: string) => (!onAndroid ? path : phoneName(path) === nameOf(path) ? "" : phoneName(path))
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
 /** What a look found; `before` songs had come along with the folder already. */
@@ -193,6 +198,8 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const chooseAgain = async (old: Watched, typed?: string) => {
     let path = typed
     if (path === undefined) {
+      // a phone has its list of folders under the row
+      if (onAndroid) return setChoosing(old.id)
       if (!("__TAURI_INTERNALS__" in window)) return setChoosing(old.id)
       const { open } = await import("@tauri-apps/plugin-dialog")
       path = (await open({ directory: true })) ?? undefined
@@ -235,11 +242,11 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       name: nameOf(path),
       words: `watch scan rescan refresh import ${path}`,
       line: gone ? (
-        <><span className="set-warn">Not found.</span> Moved, renamed, or on a disk that is not connected? Its songs stay. <span className="set-path">{path}</span></>
+        <><span className="set-warn">Not found.</span> Moved, renamed, or on a disk that is not connected? Its songs stay. <span className="set-path">{where(path)}</span></>
       ) : step ? (
         <span role="status">{step.total ? `Looking: ${step.done.toLocaleString()} of ${step.total.toLocaleString()} files` : "Looking for files…"}</span>
       ) : (
-        <>{count === undefined ? "Looked" : `${count ? songs(count) : "No songs from here yet"}, looked`} {looked} <span className="set-path">{path}</span></>
+        <>{count === undefined ? "Looked" : `${count ? songs(count) : "No songs from here yet"}, looked`} {looked} <span className="set-path">{where(path)}</span></>
       ),
       control: (
         <>
@@ -254,7 +261,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       below: step ? (
         <div className="set-progress" data-unknown={!step.total || undefined}><i style={{ transform: `scaleX(${step.total ? step.done / step.total : 1})` }} /></div>
       ) : choosing === id ? (
-        <form className="set-form" onSubmit={(e) => { e.preventDefault(); void chooseAgain(folder, String(new FormData(e.currentTarget).get("path"))) }}>
+        onAndroid ? <PhoneFolderPick onPick={(picked) => void chooseAgain(folder, picked)} /> : <form className="set-form" onSubmit={(e) => { e.preventDefault(); void chooseAgain(folder, String(new FormData(e.currentTarget).get("path"))) }}>
           <input name="path" type="text" autoFocus className="field" placeholder={musicFolderExample(navigator.platform)} aria-label="Where the folder is now" defaultValue={path} />
           <button className="btn-go btn-sm">Use this folder</button>
         </form>
@@ -284,7 +291,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       section: "Your folders",
       name: nameOf(root),
       words: "watch scan import",
-      line: <>{songs(all - watched)}, read once. New songs there are not noticed. <span className="set-path">{root}</span></>,
+      line: <>{songs(all - watched)}, read once. New songs there are not noticed. <span className="set-path">{where(root)}</span></>,
       control: <Action onClick={() => void watch(root)}>Keep looking</Action>,
     })
   }
@@ -296,10 +303,11 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       line: "With all folders in it. It can become a playlist too.", words: "scan import music library watch playlist",
       control: <Action go={!rows.length} onClick={addFolder}>Choose a folder</Action>, press: addFolder,
     },
-    {
-      id: "song-add", group: "folders", section: "One at a time", name: "Add one song", line: "A single file from anywhere on this computer.",
+    // a phone gives no path to type or choose
+    ...(onAndroid ? [] : [{
+      id: "song-add", group: "folders" as const, section: "One at a time", name: "Add one song", line: "A single file from anywhere on this computer.",
       words: "import file", control: <Action onClick={() => setSongOpen(true)}>Choose a file</Action>, press: () => setSongOpen(true),
-    },
+    }]),
     ...moveIn.settings,
     ...tagFile.settings,
     ...tidy.settings,

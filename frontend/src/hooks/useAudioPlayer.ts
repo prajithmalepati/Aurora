@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react"
 import { fadeAt, fadeThatFits } from '@/lib/fadeCurves'
 import { usePlayerStore } from "@/stores/playerStore"
-import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong, shuffleArray } from "@/stores/playerStore"
+import { cutsAreUsed, isPlayable, isPreviewing, loopsCurrentSong } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { CrossfadeCurve } from "@/stores/settingsStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
@@ -11,7 +11,9 @@ import { createPlaybackEngine, unlockAudioOutput } from "@/lib/engines/howlerEng
 import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHints"
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
-import { queueIds } from "@/lib/queueIds"
+import { fetchContinuationSongs } from "@/lib/continuation"
+import { onAndroid } from "@/lib/android"
+import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
 import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
@@ -19,7 +21,6 @@ import { pauseWithoutDevice } from "@/lib/soundDevice"
 import { isHere } from "@/stores/keptStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
-import { firstSongs } from "@/mix/play"
 import type { PlaybackEngine, PlaybackFailure, PlaybackSource } from "@/types/playback"
 import type { Song } from "@/types"
 import { stored } from "@/lib/storage"
@@ -167,19 +168,7 @@ async function reportServerFailure(songId: string, song: Song, failure: EngineFa
   else void reportFailure(songId, song, failure, context)
 }
 
-/** Up to ten songs from anywhere in the library that are not in the queue; none when there are no others. */
-async function fetchContinuationSongs(queue: Song[]): Promise<Song[]> {
-  try {
-    const queued = queueIds(queue)
-    const { data } = await api.get<{ data: number[] }>("/songs?ids_only=true")
-    const found = await firstSongs(shuffleArray(data.filter((id) => !queued.has(id))), 0)
-    return found?.songs.slice(0, 10) ?? []
-  } catch {
-    return []
-  }
-}
-
-export function useAudioPlayer() {
+function useWindowPlayer() {
   const engineRef = useRef<PlaybackEngine | null>(null)
   // Holds the outgoing engine being faded out — cleanup passes it here instead of stopping
   const prevEngineRef = useRef<PlaybackEngine | null>(null)
@@ -1336,3 +1325,6 @@ export function useAudioPlayer() {
 
   return { seekTo }
 }
+
+/** A computer plays in the window's page; a phone hands the sound to Android's own player. */
+export const useAudioPlayer = onAndroid ? useAndroidPlayer : useWindowPlayer

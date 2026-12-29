@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { onAndroid } from "@/lib/android"
 import { bringInFile, isFromSpotify, lookAtFiles, lookAtLink, type Found } from "@/lib/moveIn"
 import { toast } from "@/lib/toast"
 import { Action } from "./controls"
@@ -84,8 +85,9 @@ export function useMoveIn(onDone?: () => void): { settings: Setting[]; dialogs: 
     ],
     dialogs: (
       <>
-        <input ref={file} type="file" accept=".m3u,.m3u8,.csv,.tsv,.json,.zip" className="hidden" onChange={(e) => void readFiles(e, false)} />
-        <input ref={download} type="file" multiple accept=".zip,.json" className="hidden" onChange={(e) => void readFiles(e, true)} />
+        {/* a phone knows files by kind, not by ending, and would gray some of these out; the server says what is no list */}
+        <input ref={file} type="file" accept={onAndroid ? undefined : ".m3u,.m3u8,.csv,.tsv,.json,.zip"} className="hidden" onChange={(e) => void readFiles(e, false)} />
+        <input ref={download} type="file" multiple accept={onAndroid ? undefined : ".zip,.json"} className="hidden" onChange={(e) => void readFiles(e, true)} />
         {found && <MoveInDialog found={found} onClose={() => setFound(null)} onDone={() => { setFound(null); onDone?.() }} />}
       </>
     ),

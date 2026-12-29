@@ -1,6 +1,7 @@
 /* Which picture a song has, and which pictures the scene should hold. */
 import { getBaseUrl, withToken } from "@/lib/api"
 import { coverSrc } from "@/lib/songSource"
+import { phoneShape } from "@/lib/phone"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -18,6 +19,8 @@ export interface CoverUrls {
 }
 
 export const MAX_COVERS = 600
+/** a phone holds fewer pictures: its graphics memory is small, and few covers are in sight */
+export const coverLimit = () => (phoneShape() ? 240 : MAX_COVERS)
 
 let named: (songId: number) => string | undefined = () => undefined
 
@@ -96,7 +99,7 @@ export function distinct(queue: CoverSong[], start: number, limit: number): Scen
 
 /** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
  *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = MAX_COVERS): SceneCover[] {
+export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = coverLimit()): SceneCover[] {
   const all = distinct(queue, 0, Infinity)
   if (all.length <= limit) return all
   const byId = new Map(all.map((c) => [c.id, c]))

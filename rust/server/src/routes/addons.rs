@@ -206,6 +206,15 @@ impl AddonState {
         Self::with_translator(Translator::default())
     }
 
+    /// For the library behind `conn`, with the sources Aurora brings along listed in it.
+    pub fn of(conn: &aurora_core::rusqlite::Connection) -> Self {
+        let state = Self::new();
+        if let Err(e) = state.sources.settle(conn) {
+            eprintln!("  Sources: not listed ({e:#})");
+        }
+        state
+    }
+
     pub fn with_translator(translator: Translator) -> Self {
         Self {
             http: Clients::new(|b| b.timeout(Duration::from_secs(30))),

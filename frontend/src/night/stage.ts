@@ -3,7 +3,7 @@
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { carried, indexAfter, landing, type Way } from "./carry"
-import { coverId, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
+import { coverId, coverLimit, distinct, MAX_COVERS, nearSongs, pickCovers } from "./covers"
 import type { Levels } from "./levels"
 import type { ShelfSongs } from "./shelf"
 import type { Chrome, GlassBox, Ground, Pointer, Scene, SceneCover, SceneFrame, SceneSong, ShelfPlace, TargetBox } from "./scene"
@@ -381,11 +381,13 @@ export class Stage {
 
   /** The wall's covers and the queue's nearest, or without a wall the queue's: never more than `most`. */
   private coversToHold(): SceneCover[] {
-    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop, this.most))
-    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, MAX_COVERS)
+    // a phone holds fewer, and is turned while it runs
+    const limit = Math.min(coverLimit(), this.most)
+    if (!this.wall) return (this.picked = pickCovers(this.queue, this.index, this.picked, this.loop, limit))
+    const near = distinct(nearSongs(this.queue, this.index, this.loop), 0, limit)
     const wall = this.wall.covers
     const onWall = new Set(wall.map((c) => c.id))
-    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, this.most)
+    return [...near.filter((c) => !onWall.has(c.id)), ...wall].slice(0, limit)
   }
 
   private pushCovers(): void {

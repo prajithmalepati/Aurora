@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "re
 import { FolderPlus } from "lucide-react"
 import { AddSongDialog } from "@/components/songs/AddSongDialog"
 import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsOverlay"
+import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
 import { useImportStore } from "@/stores/importStore"
@@ -52,6 +53,8 @@ function leave() {
 
 async function choose() {
   if (!isTauri) return askFor()
+  // Android has no folder dialog: the import's own dialog lists the folders
+  if (onAndroid) return askFor()
   const { open } = await import("@tauri-apps/plugin-dialog")
   const folder = await open({ directory: true })
   if (typeof folder === "string") askFor(folder)
@@ -166,11 +169,12 @@ export function WelcomeOverlay() {
                 <FolderPlus strokeWidth={1.4} aria-hidden="true" />
               </span>
               <b>Choose your music folder</b>
-              <span>or drop it here</span>
+              {!onAndroid && <span className="first-pc">or drop it here</span>}
             </button>
             <div className="first-more">
-              <button onClick={() => setAddSongOpen(true)}>Add one song</button>
-              <button onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
+              {/* a phone gives no path to type or choose, and has no keys */}
+              {!onAndroid && <button onClick={() => setAddSongOpen(true)}>Add one song</button>}
+              {!onAndroid && <button className="first-pc" onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>}
               <button onClick={openSources}>Add-ons and sources</button>
             </div>
           </>

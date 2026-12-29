@@ -1,6 +1,7 @@
 import { usePanelStore } from "@/stores/panelStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { Action, Choice, Slider, Switch } from "../controls"
+import { onAndroid } from "@/lib/android"
 import { CURVES } from "@/lib/fadeCurves"
 import { FLAT, sameGains } from "@/lib/equalizer"
 import { Curves } from "../Curves"
@@ -109,5 +110,6 @@ export function usePlayback(): Setting[] {
       ...differs(s.audioEngine, "web", s.setAudioEngine),
     })
   }
-  return settings
+  // a phone plays with Android's own player: no fade from song to song, no choice of engine and no equalizer
+  return onAndroid ? settings.filter((s) => !s.id.startsWith("fade") && !["engine", "equalizer"].includes(s.id)) : settings
 }

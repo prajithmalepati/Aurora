@@ -1,6 +1,8 @@
 /* The canvas behind the whole app, and everything that keeps its one scene up to date. Nothing here renders again after
    mounting: the stores are listened to directly. */
 import { useEffect, useRef } from "react"
+import { phoneShape } from "@/lib/phone"
+import { stored } from "@/lib/storage"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
@@ -11,11 +13,15 @@ import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
 
+const PHONE_DPR = 1.25
+
 /** The window: its size, whether anyone is looking or here, and how much motion they asked for. */
 function followWindow(scene: Scene): () => void {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)")
   const size = () => {
-    scene.setViewport(window.innerWidth, window.innerHeight, window.devicePixelRatio)
+    // a phone's screen has far more dots than its graphics need to fill
+    const dpr = phoneShape() ? Math.min(window.devicePixelRatio, PHONE_DPR) : window.devicePixelRatio
+    scene.setViewport(window.innerWidth, window.innerHeight, dpr)
     stage.measure()
   }
   const motion = () => scene.setReducedMotion(reduced.matches)
@@ -107,7 +113,9 @@ export function NightStage() {
 
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
-    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
+    // an emulator draws with the processor: for its pictures, the checks' build may ask for the scene all the same
+    const allowSoftware = !!import.meta.env.VITE_ANDROID_CHECKS && stored("aurora-software-scene") === "1"
+    const made = new Scene(canvas.current!, { covers: [], allowSoftware, onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

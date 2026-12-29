@@ -44,6 +44,7 @@ import { columnsWithoutRoom } from "./columnFit"
 import { ColumnGrip } from "./ColumnGrip"
 import { pulledWidths, type PullColumn } from "./columnPull"
 import { useListWidth } from "./useListWidth"
+import { usePhone } from "@/lib/phone"
 import { useShownRow } from "./useShownRow"
 
 interface SongTableProps {
@@ -300,6 +301,9 @@ export function SongTable({
     onReorder(active.id as number, over.id as number)
   }, [onReorder])
 
+  // a phone's row is the cover, title, artist and menu button, whatever columns are chosen
+  const phone = usePhone()
+
   // The columns the user chose, and of those the ones there is room for
   const chosenColumns = useMemo(() => {
     const order = columnConfig.order.length > 0 ? columnConfig.order : DEFAULT_ORDER
@@ -318,16 +322,18 @@ export function SongTable({
   }
   const [listRef, listWidth] = useListWidth()
   // the drag handle and the checkbox, which are no columns of the user's
-  const extraWidth = (isDraggable ? 16 : 0) + (selectMode ? 40 : 0)
+  const handleWidth = phone ? 44 : 16
+  const extraWidth = (isDraggable ? handleWidth : 0) + (selectMode ? 40 : 0)
   // no column comes or goes while a line is held, or the line would leave the pointer
   const noRoom = pull?.noRoom ?? (listWidth === null
     ? ""
     : columnsWithoutRoom(chosenColumns.map((col) => ({ id: col.id, width: widthOf(col) })), listWidth - extraWidth).join())
   // the same array until the set changes, so that the rows are left alone
   const visibleColumns = useMemo(() => {
+    if (phone) return [getColumn("title")]
     const out = new Set(noRoom.split(","))
     return chosenColumns.filter((col) => !out.has(col.id))
-  }, [chosenColumns, noRoom])
+  }, [chosenColumns, noRoom, phone])
 
   // below this width the container scrolls
   const tableMinWidth = visibleColumns.reduce((sum, col) => sum + widthOf(col), extraWidth)
@@ -342,7 +348,7 @@ export function SongTable({
   const drawnNow = (): PullColumn[] =>
     visibleColumns.map((col) => ({ id: col.id, width: widthOf(col) + (col.id === "title" ? free : 0), min: col.minWidth }))
   // none on a phone, where the list scrolls sideways
-  const grip = listWidth === null ? undefined : (col: ColumnDef) => (
+  const grip = listWidth === null || phone ? undefined : (col: ColumnDef) => (
     <ColumnGrip
       label={col.label}
       width={widthOf(col)}
@@ -522,7 +528,7 @@ export function SongTable({
   const order = showSort && (
     <>
       <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
-      <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />
+      {!phone && <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />}
     </>
   )
   const picking = (showSort || selectMode) && (
@@ -724,7 +730,7 @@ export function SongTable({
       <div className="song-tools sticky left-0 z-30 @container">{toolbar}</div>
       <div ref={setHeadEdge} aria-hidden="true" />
       {/* the handle for dragging hangs in the margin, so that every list starts at the same edge */}
-      <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable ? -16 : undefined }}>
+      <div className="song-list" data-stuck={stuck || undefined} style={{ minWidth: tableMinWidth, marginLeft: isDraggable && !phone ? -16 : undefined }}>
         <Draggable when={isDraggable} sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}
           overlay={
                     <DragOverlay dropAnimation={null}>
@@ -757,7 +763,7 @@ export function SongTable({
         >
         <table className="w-full border-separate border-spacing-0" style={{ tableLayout: "fixed", minWidth: tableMinWidth }}>
           <colgroup>
-            {isDraggable && <col style={{ width: 16 }} />}
+            {isDraggable && <col style={{ width: handleWidth }} />}
             {selectMode && <col style={{ width: 40 }} />}
             {visibleColumns.map((col) => (
               <col

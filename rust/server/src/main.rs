@@ -86,10 +86,7 @@ async fn main() -> anyhow::Result<()> {
         println!("  Token:   configured (auth enabled)");
     }
 
-    let addon_state = Arc::new(aurora_server::routes::addons::AddonState::new());
-    if let Err(e) = addon_state.sources.settle(&conn) {
-        eprintln!("  Sources: not listed ({e:#})");
-    }
+    let addon_state = Arc::new(aurora_server::routes::addons::AddonState::of(&conn));
 
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),

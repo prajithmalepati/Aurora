@@ -35,6 +35,7 @@ import { AlbumArt } from "@/components/songs/AlbumArt"
 import { CoverStack } from "@/components/playlists/CoverStack"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
+import { onAndroid } from "@/lib/android"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
 import { getBaseUrl, withToken } from "@/lib/api"
 import { playlistThumbnail } from "@/lib/playlistImage"
@@ -382,32 +383,35 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
         }
         actions={
           <div className="head-crowd flex items-center gap-1">
-            <FadeChip playlist={activePlaylist} onPress={handleEdit} />
-            <Popover>
-              <PopoverTrigger
-                title="Export playlist"
-                aria-label="Export playlist"
-                className="btn-quiet btn-icon"
-              >
-                <Download className="h-4 w-4" />
-              </PopoverTrigger>
-              <PopoverContent align="end" className={missing > 0 ? "w-60 p-1" : "w-44 p-1"}>
-                {([
-                  { format: 'm3u8', label: 'M3U8 (UTF-8)' },
-                  { format: 'm3u', label: 'M3U' },
-                  { format: 'json', label: 'Aurora JSON' },
-                  ...(missing > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
-                ] as const).map(({ format, label }) => (
-                  <button
-                    key={format}
-                    className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
-                    onClick={() => handleExport(format)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
+            {!onAndroid && <FadeChip playlist={activePlaylist} onPress={handleEdit} />}
+            {/* the window of a phone saves no files */}
+            {!onAndroid && (
+              <Popover>
+                <PopoverTrigger
+                  title="Export playlist"
+                  aria-label="Export playlist"
+                  className="btn-quiet btn-icon"
+                >
+                  <Download className="h-4 w-4" />
+                </PopoverTrigger>
+                <PopoverContent align="end" className={missing > 0 ? "w-60 p-1" : "w-44 p-1"}>
+                  {([
+                    { format: 'm3u8', label: 'M3U8 (UTF-8)' },
+                    { format: 'm3u', label: 'M3U' },
+                    { format: 'json', label: 'Aurora JSON' },
+                    ...(missing > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
+                  ] as const).map(({ format, label }) => (
+                    <button
+                      key={format}
+                      className="w-full text-left px-3 py-1.5 text-[13px] rounded-sm transition-colors duration-100 hover:bg-[var(--fill-soft)] text-[var(--text-2)]"
+                      onClick={() => handleExport(format)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
+            )}
             <Popover open={addSongOpen} onOpenChange={setAddSongOpen}>
               <PopoverTrigger
                 title="Add song to playlist"

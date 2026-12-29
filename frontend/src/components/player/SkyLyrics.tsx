@@ -11,6 +11,7 @@ import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"
 import { requestSeek } from "@/lib/seekBridge"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
+import { usePhone } from "@/lib/phone"
 import { usePanelStore } from "@/stores/panelStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
@@ -29,7 +30,9 @@ export function SkyLyrics({ songId }: { songId: number }) {
 
   const song = useEnglish(lyrics, open)
 
-  useEffect(() => stage.setAside(open), [open])
+  // an upright phone has no room beside the cover: the words lie over it
+  const over = usePhone() === "tall"
+  useEffect(() => stage.setAside(open && !over), [open, over])
 
   const words = lyrics?.plain
   const offer = <LyricsOffer lyrics={lyrics} online={online} looking={looking} />

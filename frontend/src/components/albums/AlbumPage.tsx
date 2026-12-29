@@ -9,6 +9,7 @@ import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { shuffled } from "@/lib/shuffled"
 import { useStage } from "@/night/stage"
+import { OVER, SIDE_PANEL, TICKS } from "@/lib/openLayers"
 import { useSorted } from "@/lib/useSorted"
 import { duration } from "@/mix/wall"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
@@ -22,7 +23,7 @@ function useBackKeys(onBack: () => void) {
       const back = e.key === "Escape" || (e.altKey && e.key === "ArrowLeft")
       if (!back || useStage.getState().lifted) return
       // a dialog, a menu, a panel, rows being ticked or songs being dragged have it first
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="checkbox"], [data-side-panel], [data-song-drag]')) return
+      if (document.querySelector(`${OVER}, ${TICKS}, ${SIDE_PANEL}, [data-song-drag]`)) return
       // and so has a box being typed into
       if ((e.target as HTMLElement).closest?.("input, textarea")) return
       e.preventDefault()

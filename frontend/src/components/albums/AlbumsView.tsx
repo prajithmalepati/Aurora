@@ -23,6 +23,7 @@ import { ALBUM_ORDERS, findAlbums, inOrder, type AlbumOrder } from "./albumOrder
 import { albumSong } from "./albumSong"
 import { askAlbum } from "./fetchAlbum"
 import { playAlbum } from "./playAlbum"
+import { device } from "@/lib/android"
 
 /** How the wall was left: it is so again when coming back. */
 const left: { scroll: number; find: string; order: AlbumOrder } = { scroll: 0, find: "", order: "album" }
@@ -101,7 +102,7 @@ export function AlbumsView() {
       const { album_name: name, album_artist: artist, song_count: count } = albums![at]
       const kept = !!keptList(status, offer, { album: name, artist })
       return {
-        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? ", kept on this computer" : ""}`,
+        action: `Open ${name} by ${artist}, ${songsOf(count)}${kept ? `, kept on this ${device}` : ""}`,
         name,
         detail: kept ? `${artist} · Kept` : artist,
       }
