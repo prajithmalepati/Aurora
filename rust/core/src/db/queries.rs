@@ -1452,6 +1452,20 @@ pub struct ImportSong {
     pub trim: (i64, i64),
 }
 
+impl From<crate::csv_list::Entry> for ImportSong {
+    fn from(e: crate::csv_list::Entry) -> Self {
+        ImportSong {
+            title: e.title,
+            artist: e.artist,
+            album: e.album,
+            duration: e.duration,
+            isrc: e.isrc,
+            mbid: e.mbid,
+            ..Default::default()
+        }
+    }
+}
+
 /// What became of a list that was brought in.
 #[derive(Debug)]
 pub struct Imported {
@@ -1462,6 +1476,8 @@ pub struct Imported {
     pub unmatched: Vec<String>,
     /// How many of them have a song that may be theirs.
     pub unsure: usize,
+    /// What [`super::brought_in::take_back`] knows the playlist by, as long as nobody changes it.
+    pub stamp: String,
 }
 
 /// The trim as this song can be played with it, or none: a playlist file may
@@ -1472,6 +1488,27 @@ pub(super) fn fitting_trim((start, end): (i64, i64), duration: Option<i64>) -> (
     // 0 stands for the end of the song
     let last = if end > 0 { Some(end) } else { length };
     if start < 0 || end < 0 || last.is_some_and(|last| start >= last) { (0, 0) } else { (start, end) }
+}
+
+/// How many songs of each list [`import_playlist`] would find in the library now.
+pub fn look_at_lists(conn: &Connection, lists: &[Vec<ImportSong>]) -> Result<Vec<usize>> {
+    use super::matching::{Found, Matcher};
+    let matcher = Matcher::new(conn, &lists.concat())?;
+    let here = lists.iter().map(|songs| {
+        let mut seen = std::collections::HashSet::new();
+        for song in songs {
+            if let Found::Certain(id) = matcher.find(song, &[], &seen, true) {
+                seen.insert(id);
+            }
+        }
+        seen.len()
+    });
+    Ok(here.collect())
+}
+
+/// Whether there is a playlist of this name.
+pub fn playlist_named(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM playlists WHERE name = ?1)", [name], |r| r.get(0))
 }
 
 /// Import: create a playlist with the songs its lines certainly mean. The other lines wait at their places.
@@ -1513,12 +1550,7 @@ pub fn import_playlist(
     let mut final_name = name.trim().to_string();
     let mut suffix = 1i64;
     loop {
-        let exists: bool = conn.query_row(
-            "SELECT COUNT(*) FROM playlists WHERE name = ?1",
-            [&final_name],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
-        if !exists {
+        if !playlist_named(conn, &final_name)? {
             break;
         }
         final_name = format!("{} ({})", name.trim(), suffix);
@@ -1550,8 +1582,9 @@ pub fn import_playlist(
         }
     }
 
+    let stamp = super::brought_in::stamp(&tx, playlist_id)?;
     tx.commit()?;
-    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure })
+    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure, stamp })
 }
 
 /// Update only dominant_color + dominant_color_2 for a playlist (backfill helper).

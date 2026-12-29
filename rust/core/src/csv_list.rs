@@ -125,7 +125,7 @@ fn separator(text: &str) -> Option<char> {
 }
 
 /// `3:45`, `1:02:03`, or a number.
-fn length(value: &str) -> Option<f64> {
+pub fn length(value: &str) -> Option<f64> {
     let value = value.trim().replace(',', ".");
     let seconds = value.split(':').try_fold(0.0, |sum, part| Some(sum * 60.0 + part.trim().parse::<f64>().ok()?))?;
     (seconds.is_finite() && seconds > 0.0).then_some(seconds)

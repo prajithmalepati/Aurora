@@ -19,6 +19,7 @@ import { useSongStore } from "@/stores/songStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { PlaylistItem } from "@/components/playlists/PlaylistItem"
 import { CreatePlaylistDialog } from "@/components/playlists/CreatePlaylistDialog"
+import { MoveInWindow } from "@/components/settings/MoveInWindow"
 import { StarterSmartPlaylistsButton } from "@/components/smart-playlists/StarterSmartPlaylistsButton"
 import { SmartPlaylistItem } from "@/components/smart-playlists/SmartPlaylistItem"
 import { ImportStatus } from "@/components/scanner/ImportStatus"
@@ -38,6 +39,7 @@ interface SidebarProps {
 
 export function Sidebar({ currentView, onViewChange }: SidebarProps) {
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [moveInOpen, setMoveInOpen] = useState(false)
   const playlists = usePlaylistStore((state) => state.playlists)
   const playlistsLoading = usePlaylistStore((state) => state.loading)
   const playlistsError = usePlaylistStore((state) => state.error)
@@ -313,7 +315,12 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
       <CreatePlaylistDialog
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
+        onElsewhere={() => {
+          setCreateDialogOpen(false)
+          setMoveInOpen(true)
+        }}
       />
+      {moveInOpen && <MoveInWindow onClose={() => setMoveInOpen(false)} />}
 
     </>
   )
