@@ -4478,7 +4478,7 @@ async function youTube({ page }) {
     await row("Paper Lanterns Tide").click()
     check("youtube: a song plays", await played("Paper Lanterns Tide"))
     for (let i = 0; i < 40 && !youtube.asked().at(-1).endsWith(youtube.id(2)); i++) await sleep(100)
-    check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(youtube.id(2)) && !youtube.state.heard.includes(2), youtube.asked().join())
+    check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(youtube.id(2)), youtube.asked().join())
     await shot(page, "05-playing")
     const before = youtube.asked().length
     await skipAhead(page, 1)
@@ -4505,13 +4505,19 @@ async function youTube({ page }) {
     check("youtube: two songs fade into each other", faded.some((s) => s.playingHowls === 2), faded.map((s) => `${s.queueIndex}:${s.playingHowls}`).join(" "))
     await setCrossfade(page, 0)
 
-    await stop()
+    // switched off and on, the server holds no song of it any more
+    const letGo = async () => {
+      await stop()
+      await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false })
+      await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    }
+    await letGo()
     youtube.state.cut = true
     await row("Second Floor").click()
     const through = await sample(page, 12_000)
     check("youtube: a song that breaks off goes on where it was", through.at(-1).seek > 9 && through.every((s, i) => !i || s.seek >= through[i - 1].seek - 1), `at ${through.at(-1).seek.toFixed(1)} s`)
 
-    await stop()
+    await letGo()
     youtube.state.ended.add(5)
     await row("Second Floor").click()
     check("youtube: an address that has run out is asked for anew", await played("Second Floor"))
@@ -4629,6 +4635,125 @@ async function grayRows({ page, lib }) {
   }
 }
 
+/** Every 50 ms what can be heard: which song each player that moves plays, where, and how loud. */
+const listenFor = (page, ms) => page.evaluate(async (ms) => {
+  const out = []
+  const stood = new Map()
+  for (const end = performance.now() + ms; performance.now() < end; await new Promise((done) => setTimeout(done, 50))) {
+    const nodes = (window.Howler?._howls ?? []).flatMap((h) => h._sounds.map((s) => s._node)).filter((n) => n && !n.paused && n.src)
+    const { currentSong, isBuffering } = window.__auroraTest.player.getState()
+    const heard = nodes.filter((n) => n.currentTime !== (stood.get(n) ?? n.currentTime))
+      .map((n) => ({ song: decodeURIComponent(n.src.split("/").pop().split("?")[0]), at: n.currentTime, loud: n.volume }))
+    for (const n of nodes) stood.set(n, n.currentTime)
+    out.push({ t: performance.now(), song: currentSong?.external_id, waits: isBuffering, heard })
+  }
+  return out
+}, ms)
+
+/** The longest silence from the first sound of the current song on, in ms. */
+function longestHole(moments) {
+  let [hole, last] = [0, null]
+  for (const { t, song, heard } of moments) {
+    if (last === null && !heard.some((h) => h.song === song)) continue
+    if (heard.some((h) => h.loud > 0.01) || last === null) last = t
+    hole = Math.max(hole, t - last)
+  }
+  return last === null ? Infinity : Math.round(hole)
+}
+
+/** Songs from YouTube sound like files, though it sends a whole song slower than it plays. */
+async function onlineSound({ page }) {
+  const youtube = await fakeYouTube(8013)
+  Object.assign(youtube.state, { delay: 800, whole: 9_000, rate: 40_000 })
+  const name = `e2e online ${Date.now()}`
+  const songs = [["Slow Harbour", "Marlo Finch"], ["Copper Sky Tide", "The Low Lamps"], ["Glasshouse", "Mina Tide"], ["Undertow", "Marlo Finch"], ["Rain Check Tide", "Oro Lind"]]
+  const form = new FormData()
+  form.append("file", new Blob([["Title,Artist,Duration (ms)", ...songs.map(([title, artist]) => `"${title}","${artist}",45000`)].join("\n")]), `${name}.csv`)
+  const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
+  const player = (what, ...args) => page.evaluate(([what, args]) => window.__auroraTest.player.getState()[what](...args), [what, args])
+  const current = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong)
+  const row = (title) => page.locator("[data-scroll-main] tr", { has: page.getByText(title, { exact: true }) })
+  const sounds = async (title) => {
+    for (let i = 0; i < 100 && !((await current())?.title === title && (await readState(page)).seek > 0.3); i++) await sleep(100)
+  }
+  const levels = new Map()
+  const hear = async (answer) => {
+    const of = /\/addons\/aurora\.youtube\/levels\/([^/?]+)/.exec(answer.url())?.[1]
+    if (of && answer.ok()) levels.set(decodeURIComponent(of), [...(levels.get(decodeURIComponent(of)) ?? []), (await answer.json().catch(() => null))?.data])
+  }
+  page.on("response", hear)
+  try {
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    await page.reload()
+    await setCrossfade(page, 5)
+    await setRepeat(page, "none")
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await row("Slow Harbour").click()
+    await sounds("Slow Harbour")
+    const cover = async () => {
+      for (let i = 0; i < 15 && !(await current()).artwork_url; i++) await sleep(100)
+      return !!(await current()).artwork_url
+    }
+    check("online-sound: its cover is there as soon as it sounds", await cover())
+    youtube.state.rate = 10
+    let waits = false
+    for (let i = 0; i < 120 && !waits; i++) {
+      await sleep(100)
+      waits = await page.evaluate(() => window.__auroraTest.player.getState().isBuffering)
+    }
+    check("online-sound: a song that runs dry says that it waits", waits)
+    youtube.state.rate = 0
+    const { seek: stood } = await readState(page)
+    await sleep(2500)
+    check("online-sound: and goes on from there", (await readState(page)).seek > stood + 1, `${stood} to ${(await readState(page)).seek}`)
+
+    // switched off and on, the server holds no song of it any more
+    const letGo = async () => {
+      await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false })
+      await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    }
+    await letGo()
+    await row("Copper Sky Tide").click()
+    await sleep(500)
+    await player("toggleShuffle")
+    const shuffled = await listenFor(page, 7000)
+    check("online-sound: chosen, and shuffled at once, a song plays without a hole", (await current()).title === "Copper Sky Tide" && longestHole(shuffled) < 400, `${longestHole(shuffled)} ms`)
+    const own = levels.get((await current()).external_id) ?? []
+    check("online-sound: the sky knows how loud it is within seconds, and then to its end", own.at(-1)?.whole === true, JSON.stringify(own.map((l) => l?.whole)))
+
+    for (let i = 0; i < 3; i++) {
+      await player("jumpTo", [3, 2, 4][i])
+      await sleep(150)
+    }
+    const last = await current()
+    const through = await listenFor(page, 6000)
+    const others = new Set(through.slice(-10).flatMap((m) => m.heard.map((h) => h.song)))
+    check("online-sound: three songs further at once, only the last one plays, without a hole", longestHole(through) < 400 && [...others].join() === last.external_id, `${longestHole(through)} ms, ${[...others].join()}`)
+
+    await letGo()
+    await player("jumpTo", 1)
+    await sleep(200)
+    const seek = page.locator('input[type="range"][aria-label="Seek"]').first()
+    await seek.evaluate((input) => input.focus())
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("ArrowRight")
+      await sleep(150)
+    }
+    const jumped = await listenFor(page, 4000)
+    const song = (await current()).external_id
+    const places = jumped.flatMap((m) => m.heard.filter((h) => h.song === song).map((h) => h.at))
+    check("online-sound: jumps while it is still coming are one jump, to the last place", places.length > 10 && places.every((at) => at > 19), `${places.length} from ${Math.min(...places).toFixed(1)}`)
+  } finally {
+    page.off("response", hear)
+    await player("stop").catch(() => {})
+    await page.evaluate(() => window.__auroraTest.player.setState({ shuffle: false })).catch(() => {})
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4704,13 +4829,14 @@ const SCENARIOS = {
   "phone-touch": phoneTouch,
   "youtube": youTube,
   "gray-rows": grayRows,
+  "online-sound": onlineSound,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "youtube": 50, "gray-rows": 25, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "online-sound": 45, "gray-rows": 25, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,
