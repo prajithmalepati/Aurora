@@ -6,6 +6,8 @@ mod common;
 
 use std::sync::Arc;
 
+use aurora_core::db::queries::ImportSong;
+use aurora_core::db::waiting::Outside;
 use aurora_server::AppState;
 use aurora_server::routes::addons::AddonState;
 use aurora_server::routes::sources::{self, Call, Source, Sources};
@@ -55,6 +57,10 @@ impl Source for Shelf {
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
             }
         })
+    }
+
+    fn find<'a>(&'a self, _: &'a ImportSong, _: bool) -> sources::Answer<'a, Outside> {
+        Box::pin(async { Ok(Outside { id: "aB1".to_string(), cover: None }) })
     }
 }
 

@@ -1,6 +1,6 @@
 /* Songs of a source Aurora brings along that play without being in the library. The player takes them as it takes any
    song; their ids are below zero, where the library has none, and always the same for the same song. */
-import type { AddonSearchTrack, Song } from "@/types"
+import type { AddonSearchTrack, Song, WaitingSong } from "@/types"
 
 /** 53 bits of the text (cyrb53). */
 function hash(text: string): number {
@@ -37,6 +37,14 @@ export function guestOf(addonId: string, track: AddonSearchTrack): Song {
     updated_at: "",
   }
 }
+
+/** What stands before a waiting row's id, as the sidecar knows it: which song it is there, the source has to find first. */
+const ROW = "row:"
+
+export const guestOfRow = (addonId: string, row: WaitingSong) =>
+  guestOf(addonId, { id: `${ROW}${row.id}`, title: row.title, artist: row.artist, album: row.album, duration: row.duration, artworkURL: row.outside?.cover })
+
+export const isOfRow = (song: Song) => isGuest(song) && !!song.external_id?.startsWith(ROW)
 
 /** Back to what its source called it. */
 export const trackOf = (song: Song): { addonId: string; track: AddonSearchTrack } => ({

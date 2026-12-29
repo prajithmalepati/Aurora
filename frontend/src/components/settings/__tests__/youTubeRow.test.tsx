@@ -22,7 +22,7 @@ const youtube: Addon = {
 
 function Row() {
   const row = useConnections().find((r) => r.id === "youtube")
-  return row ? <div>{row.line}{row.control}</div> : <p>no row</p>
+  return row ? <div>{row.line}{row.control}<i data-press={!!row.press} /></div> : <p>no row</p>
 }
 
 async function open(addons: Addon[]) {
@@ -39,11 +39,13 @@ it("cannot be switched on without yt-dlp, and says where that is from", async ()
   expect(page.text()).toContain("Aurora can play from YouTube when yt-dlp is installed on this computer.")
   expect(page.all((props) => !!props.href).map((props) => props.href)).toEqual(["https://github.com/yt-dlp/yt-dlp"])
   expect(page.button("Play from YouTube")).toMatchObject({ disabled: true, "aria-checked": false })
+  expect(page.all((props) => props["data-press"] === true)).toEqual([])
 })
 
 it("is switched on where yt-dlp is, and off where it has gone since", async () => {
   api.patch.mockResolvedValue({})
   const page = await open([{ ...youtube, ready: true }])
+  expect(page.all((props) => props["data-press"] === true)).toHaveLength(1)
   await page.press("Play from YouTube")
   expect(api.patch).toHaveBeenCalledWith("/addons/aurora.youtube", { enabled: true })
   await act(async () => useAddonStore.setState({ addons: [{ ...youtube, enabled: true, ready: false }] }))

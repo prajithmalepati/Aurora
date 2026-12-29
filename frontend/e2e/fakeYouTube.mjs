@@ -59,6 +59,7 @@ export async function fakeYouTube(port) {
   await new Promise((done, fail) => server.once("error", fail).listen(port, "127.0.0.1", done))
   tell()
   write("mode", "")
+  write("asked", "")
   return {
     state,
     /** `offline`, `old`, `slow`, or nothing for one that works. */
@@ -66,7 +67,7 @@ export async function fakeYouTube(port) {
     /** These songs are found, but have no sound any more. */
     gone: tell,
     /** What yt-dlp was asked for, one after the other. */
-    asked: () => (existsSync(join(folder, "asked")) ? readFileSync(join(folder, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line).args.at(-1)) : []),
+    asked: () => readFileSync(join(folder, "asked"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line).args.at(-1)),
     installed: (yes) => (yes ? renameSync(join(folder, "away"), program) : renameSync(program, join(folder, "away"))),
     id,
     end: async () => {

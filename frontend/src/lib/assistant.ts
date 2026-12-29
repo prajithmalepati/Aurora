@@ -5,6 +5,8 @@ import { api } from "@/lib/api"
 import { followSetting, holdDoor, readDoor } from "@/lib/door"
 import { errorMessage } from "@/lib/errorMessage"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { linesOf } from "@/lib/waiting"
+import { rowSource } from "@/stores/youtubeStore"
 import { goBack, requestSeek } from "@/lib/seekBridge"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { toast } from "@/lib/toast"
@@ -66,7 +68,7 @@ async function playList(command: Extract<Command, { do: "play" }>, still: Still)
   }
   const songs =
     command.playlist !== undefined
-      ? buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
+      ? buildPlaylistQueue(linesOf((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data), rowSource())
       : buildSmartPlaylistQueue((await api.get<ApiResponse<Song[]>>(`/smart-playlists/${id}/songs`)).data)
   const queue = command.shuffle ? shuffleArray(songs) : songs
   if (!queue.length) throw new Error(NOTHING)

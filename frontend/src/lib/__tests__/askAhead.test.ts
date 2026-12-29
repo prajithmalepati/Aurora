@@ -13,7 +13,7 @@ let askAhead: (typeof import("../askAhead"))["askAhead"]
 
 beforeEach(async () => {
   vi.resetModules()
-  post.mockReset().mockResolvedValue({})
+  post.mockReset().mockResolvedValue({ data: { cover: null } })
   ;({ usePlayerStore } = await import("@/stores/playerStore"))
   ;({ askAhead } = await import("../askAhead"))
   const list = [song(-1), song(-2), song(-3)]
@@ -40,4 +40,23 @@ it("takes one that is not there out of the queue, unless only the connection is 
   askAhead(song(-3))
   await new Promise((r) => setTimeout(r))
   expect(queue()).toEqual([-1, -2])
+})
+
+it("learns what YouTube has for a gray row: its cover, or nothing", async () => {
+  const { useOutside } = await import("@/stores/outsideStore")
+  const rows = [song(-7, { external_id: "row:7" }), song(-8, { external_id: "row:8" })]
+  usePlayerStore.setState({ queue: rows, currentSong: rows[0] })
+  post.mockResolvedValueOnce({ data: { cover: "c.jpg" } })
+  askAhead(rows[0])
+  await new Promise((r) => setTimeout(r))
+  expect(usePlayerStore.getState().currentSong?.artwork_url).toBe("c.jpg")
+  post.mockRejectedValue(Object.assign(new Error("nothing"), { status: 404 }))
+  askAhead(rows[1])
+  await new Promise((r) => setTimeout(r))
+  expect(queue()).toEqual([-7])
+  expect([...useOutside.getState().known]).toEqual([[-7, { cover: "c.jpg" }], [-8, null]])
+  askAhead(rows[1])
+  expect(post).toHaveBeenCalledTimes(2)
+  askAhead(rows[1], { again: true })
+  expect(post).toHaveBeenCalledTimes(3)
 })

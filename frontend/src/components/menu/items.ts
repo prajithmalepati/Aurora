@@ -80,7 +80,7 @@ function groups(t: Target): Wanted[][] {
     case "playlist":
       return [
         // the window of a phone saves no files
-        t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],
+        t.count > 0 || t.music.toPlay ? PLAY : [], t.count > 0 ? COLLECT : [],
         ["edit", !!t.missing && !onAndroid && "saveMissing"], keeping(t), ["delete"],
       ]
     case "smart":

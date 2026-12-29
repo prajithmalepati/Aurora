@@ -10,9 +10,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
+pub use super::matching::is_surely;
 use super::queries::{ImportSong, chrono_now, fitting_trim};
 use crate::csv_list::{self, Entry};
 use crate::m3u;
+
+/// The song a source outside of the library has for a waiting row; `playlist_missing.outside` as JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Outside {
+    /// What the source calls it.
+    pub id: String,
+    pub cover: Option<String>,
+}
 
 struct Row {
     id: i64,
@@ -20,6 +29,7 @@ struct Row {
     position: i64,
     song: ImportSong,
     refused: Vec<i64>,
+    outside: Option<Outside>,
 }
 
 /// A row that was removed, with all that is needed to put it back.
@@ -41,7 +51,13 @@ pub struct Removed {
     pub start_time_ms: i64,
     #[serde(default)]
     pub end_time_ms: i64,
+    #[serde(default)]
+    pub outside: Option<Outside>,
     pub added_at: String,
+}
+
+fn outside_of(text: Option<String>) -> Option<Outside> {
+    serde_json::from_str(&text?).ok()
 }
 
 /// `playlist_missing.refused`: the ids of the songs the user said it is not, with blanks between them.
@@ -81,7 +97,7 @@ pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusq
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms FROM playlist_missing \
+         start_time_ms, end_time_ms, outside FROM playlist_missing \
          WHERE ?1 IS NULL OR playlist_id = ?1 ORDER BY playlist_id, position, id",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
@@ -100,9 +116,23 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
                 trim: (r.get(11)?, r.get(12)?),
             },
             refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
+            outside: outside_of(r.get(13)?),
         })
     })?;
     rows.collect()
+}
+
+/// A waiting row and what is kept with it from outside of the library. None when there is no such row any more.
+pub fn wanted(conn: &Connection, row: i64) -> Result<Option<(ImportSong, Option<Outside>)>> {
+    let playlist = conn.query_row("SELECT playlist_id FROM playlist_missing WHERE id = ?1", [row], |r| r.get(0)).optional()?;
+    let Some(playlist) = playlist else { return Ok(None) };
+    Ok(rows(conn, Some(playlist))?.into_iter().find(|r| r.id == row).map(|r| (r.song, r.outside)))
+}
+
+pub fn keep_outside(conn: &Connection, row: i64, outside: Option<&Outside>) -> Result<()> {
+    let text = outside.map(serde_json::to_string).transpose()?;
+    conn.execute("UPDATE playlist_missing SET outside = ?2 WHERE id = ?1", params![row, text])?;
+    Ok(())
 }
 
 fn lines(rows: &[Row]) -> Vec<ImportSong> {
@@ -177,6 +207,7 @@ pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
             "album": row.song.album,
             "duration": row.song.duration.map(|d| d as i64),
             "maybe": maybe,
+            "outside": row.outside,
         }));
     }
     Ok(out)
@@ -376,7 +407,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
         .prepare(
             "DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 \
              RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, \
-             start_time_ms, end_time_ms, added_at",
+             start_time_ms, end_time_ms, added_at, outside",
         )?
         .query_row([row, playlist_id], |r| {
             Ok(Removed {
@@ -392,6 +423,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
                 start_time_ms: r.get(9)?,
                 end_time_ms: r.get(10)?,
                 added_at: r.get(11)?,
+                outside: outside_of(r.get(12)?),
             })
         })
         .optional()?;
@@ -420,7 +452,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
     tx.execute(
         "INSERT INTO playlist_missing \
          (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         start_time_ms, end_time_ms, added_at, outside) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             playlist_id,
             position,
@@ -434,7 +467,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
             refused_text(&row.refused),
             row.start_time_ms,
             row.end_time_ms,
-            row.added_at
+            row.added_at,
+            row.outside.as_ref().map(serde_json::to_string).transpose()?
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -550,6 +584,24 @@ mod tests {
         let shown = of_playlist(&conn, list).unwrap();
         assert_eq!((shown.len(), &shown[0]["maybe"]["id"]), (1, &json!(10)));
         assert_eq!(settle(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn what_was_found_outside_stays_with_its_row() {
+        let (conn, list) = half();
+        let b = row_of(&conn, "b");
+        let found = Outside { id: "aaaaaaaaaa1".into(), cover: None };
+        keep_outside(&conn, b, Some(&found)).unwrap();
+        let (song, kept) = wanted(&conn, b).unwrap().unwrap();
+        assert_eq!((song.title.as_str(), kept), ("b", Some(found.clone())));
+        assert_eq!(of_playlist(&conn, list).unwrap()[0]["outside"]["id"], "aaaaaaaaaa1");
+
+        let removed = remove(&conn, list, b).unwrap().unwrap();
+        assert!(wanted(&conn, b).unwrap().is_none());
+        let back = restore(&conn, list, &removed).unwrap().unwrap();
+        assert_eq!(wanted(&conn, back).unwrap().unwrap().1, Some(found));
+        keep_outside(&conn, back, None).unwrap();
+        assert_eq!(wanted(&conn, back).unwrap().unwrap().1, None);
     }
 
     #[test]

@@ -88,6 +88,8 @@ export interface WaitingSong {
   file_path?: null
   /** a song that may be the one */
   maybe: Pick<PlaylistSong, "id" | "title" | "artist" | "album" | "duration"> | null
+  /** what YouTube was found to have for it */
+  outside?: { id: string; cover: string | null } | null
 }
 
 export interface PlaylistSong {

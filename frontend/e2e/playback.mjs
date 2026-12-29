@@ -4561,6 +4561,80 @@ async function youTube({ page }) {
   }
 }
 
+/** Gray rows of a playlist play from YouTube while it is on; one that is not there is passed over. */
+async function grayRows({ page }) {
+  const youtube = await fakeYouTube(8013)
+  const { data: [song, other] } = await apiCall("GET", "/songs?limit=2&sort=title")
+  const name = `e2e gray ${Date.now()}`
+  const form = new FormData()
+  const table = ["Title,Artist,Duration (ms)", `"Salt on the Window","Tessa Tide",5000`, `"Nowhere To Be Found","Nobody",200000`,
+    `"Second Floor","Tide Parade",20000`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000}`, `"${other.title} (Remastered 2011)","${other.artist}"`, `"Undertow","Somebody else",45000`].join("\n")
+  form.append("file", new Blob([table]), `${name}.csv`)
+  const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
+  const state = () => page.evaluate(() => {
+    const { currentSong, queue } = window.__auroraTest.player.getState()
+    return { title: currentSong?.title, cover: currentSong?.artwork_url, queue: queue.map((s) => s.title) }
+  })
+  const row = (title) => page.locator("[data-scroll-main] tr", { has: page.getByText(title, { exact: true }) })
+  const until = async (done) => {
+    for (let i = 0; i < 100 && !(await done()); i++) await sleep(100)
+    return done()
+  }
+  let saved = []
+  try {
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    await page.reload()
+    await setCrossfade(page, 0)
+    await setRepeat(page, "none")
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await row("Salt on the Window").getByText("From YouTube").waitFor()
+    check("gray-rows: yt-dlp is not started before a row plays", youtube.asked().length === 0, youtube.asked().join())
+    await shot(page, "09-gray-rows")
+
+    await row("Salt on the Window").click()
+    check("gray-rows: a gray row plays", await until(async () => (await state()).title === "Salt on the Window" && (await readState(page)).seek > 0.3))
+    check("gray-rows: with the songs around it, but not the one that has a question", (await state()).queue.join() === `Salt on the Window,Nowhere To Be Found,Second Floor,${song.title},Undertow`, (await state()).queue.join())
+    check("gray-rows: its cover comes while it plays", await until(async () => !!(await state()).cover) && (await row("Salt on the Window").locator("img").count()) === 1)
+    await row("Nowhere To Be Found").getByText("Not found on YouTube").waitFor()
+    const heard = await sample(page, 6500)
+    const titles = (await state()).title
+    check("gray-rows: one that is not there is passed over without a word or a gap", titles === "Second Floor" && longestFreeze(heard) < 1500 && (await page.getByText("Could not play").count()) === 0, `${titles}, ${longestFreeze(heard)} ms`)
+    await shot(page, "10-gray-rows-playing")
+
+    const before = youtube.asked().length
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Salt on the Window").click()
+    await until(async () => (await readState(page)).seek > 0.3)
+    check("gray-rows: what was found is not searched for again", !youtube.asked().slice(before).some((what) => what.startsWith("ytsearch") && what.includes("Salt")), youtube.asked().slice(before).join())
+
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Undertow").click()
+    await page.getByText('Could not play "Undertow". YouTube has nothing that surely is this song.').waitFor()
+    check("gray-rows: another artist's song of that name is not taken", true)
+
+    await row("Second Floor").click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Add to library" }).click()
+    await row("Second Floor").and(page.locator("[data-song-id]")).waitFor()
+    saved = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.source === "addon:aurora.youtube")
+    check("gray-rows: added to the library, it takes the row's place", saved.length === 1 && (await row("Second Floor").count()) === 1, saved.map((s) => s.title).join())
+
+    await youTubeSwitch(page, false)
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+    await row("Salt on the Window").getByText("Not in your library").waitFor()
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await row("Salt on the Window").click()
+    await sleep(300)
+    check("gray-rows: switched off, a gray row is not played", !(await state()).title, (await state()).title)
+  } finally {
+    await page.evaluate(() => window.__auroraTest.player.getState().stop()).catch(() => {})
+    for (const { id } of saved) await apiCall("DELETE", `/songs/${id}`)
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4635,13 +4709,14 @@ const SCENARIOS = {
   "page-heads": pageHeads,
   "phone-touch": phoneTouch,
   "youtube": youTube,
+  "gray-rows": grayRows,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "youtube": 50, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "gray-rows": 25, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

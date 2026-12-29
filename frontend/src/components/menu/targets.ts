@@ -5,9 +5,11 @@ import { isGuest } from "@/lib/guestSongs"
 import { byIds } from "@/lib/songsByIds"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
+import { linesOf } from "@/lib/waiting"
 import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
+import { rowSource } from "@/stores/youtubeStore"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "@/lib/menuTarget"
@@ -79,9 +81,13 @@ export function folderTarget(path: string, recursive = true): Target {
 }
 
 export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Playlist, "id" | "name" | "song_count" | "waiting_count">): Target {
-  const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
+  const read = async () => (await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data
+  const load = async () => buildPlaylistQueue((await read()).songs, null)
+  const youTube = rowSource()
+  const toPlay = async () => buildPlaylistQueue(linesOf(await read()), youTube)
   return {
-    kind: "playlist", id, name, count: song_count, missing: waiting_count, music: lazy(load, id),
+    kind: "playlist", id, name, count: song_count, missing: waiting_count,
+    music: { ...lazy(load, id), ...(youTube && waiting_count && { toPlay }) },
     keep: keepingOf({ playlist: id }),
   }
 }

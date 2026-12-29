@@ -800,7 +800,7 @@ export function SongTable({
                 const what = rows ? rows[virtualRow.index] : virtualRow.index
                 if (typeof what === "object") {
                   return waitingActions && (
-                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} />
+                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} selectMode={selectMode} />
                   )
                 }
                 const song = songs[what]

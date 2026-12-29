@@ -29,7 +29,7 @@ type MusicTarget = Exclude<Target, { kind: "setting" }>
 const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
 
 async function playable(t: MusicTarget): Promise<Song[] | null> {
-  const list = (t.music.known ?? (await t.music.load())).filter(isPlayable)
+  const list = (t.music.known ?? (await (t.music.toPlay ?? t.music.load)())).filter(isPlayable)
   if (list.length) return list
   toast.error("No playable files")
   return null

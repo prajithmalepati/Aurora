@@ -208,3 +208,82 @@ async fn no_more_than_two_run_at_once() {
     assert_eq!([a.status, b.status, c.status], [StatusCode::OK; 3]);
     assert!(from.elapsed() >= Duration::from_secs(2), "{:?}", from.elapsed());
 }
+
+/// A list of three waiting songs, all by one artist, and their rows. The last is not on YouTube.
+async fn with_waiting_songs() -> (Fixture, i64, Vec<i64>) {
+    let f = fixture(None).await;
+    f.songs(&[
+        entry(&f.files, "aaaaaaaaaa9", "Mira Vale - Paper Boats (Live)", "Mira Vale - Topic", 200),
+        entry(&f.files, ONE, "Mira Vale - Paper Boats (Official Video)", "MiraValeVEVO", 204),
+        entry(&f.files, "aaaaaaaaaa2", "Mira Vale - Second Floor", "Some Fan", 100),
+        entry(&f.files, "aaaaaaaaaa3", "Mira Vale - Rain Check", "Some Fan", 120),
+    ]);
+    let line = |title: &str, duration| aurora_core::db::queries::ImportSong {
+        title: title.into(),
+        artist: "Mira Vale".into(),
+        duration: Some(duration),
+        ..Default::default()
+    };
+    let lines = [line("Paper Boats", 200.0), line("Second Floor", 101.0), line("Rain Check", 200.0)];
+    let conn = f.state.conn.lock().await;
+    let list = aurora_core::db::queries::import_playlist(&conn, "P", None, None, None, None, None, &lines).unwrap().playlist_id;
+    drop(conn);
+    let waiting = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
+    let rows = waiting.as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    (f, list, rows)
+}
+
+#[tokio::test]
+async fn a_waiting_song_plays_and_is_searched_for_once() {
+    let (f, list, rows) = with_waiting_songs().await;
+    Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
+    let row = format!("row:{}", rows[0]);
+    let (one, two) = tokio::join!(listen(&f, &row, None), listen(&f, &row, Some("bytes=0-")));
+    assert_eq!((one.body.as_slice(), two.status), (b"abcde".as_slice(), StatusCode::PARTIAL_CONTENT));
+    let last: Vec<String> = f.asked().iter().map(|a| a["args"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string()).collect();
+    assert_eq!(last, ["ytsearch10:Mira Vale Paper Boats".to_string(), format!("https://www.youtube.com/watch?v={ONE}")]);
+
+    let ahead = post(&f, &format!("/api/addons/{ID}/ahead/{row}"), json!({})).await;
+    assert_eq!(ahead.json()["data"]["cover"], format!("{}/large.jpg", f.files.uri()));
+    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
+    assert_eq!((&shown[0]["outside"]["id"], &shown[1]["outside"]), (&json!(ONE), &Value::Null));
+    assert_eq!(f.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn a_waiting_song_youtube_does_not_have_is_said_to_be_missing_and_not_searched_for_again() {
+    let (f, _, rows) = with_waiting_songs().await;
+    let row = format!("row:{}", rows[2]);
+    for _ in 0..2 {
+        is(&listen(&f, &row, None).await, 404, "YouTube has nothing that surely is this song.");
+        assert_eq!(post(&f, &format!("/api/addons/{ID}/ahead/{row}"), json!({})).await.status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(f.asked().len(), 1);
+    is(&listen(&f, "row:999", None).await, 404, "The playlist does not wait for this song any more.");
+    assert_eq!(listen(&f, "row:x", None).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_song_that_is_gone_is_not_kept_with_its_row() {
+    let (f, list, rows) = with_waiting_songs().await;
+    let mut gone = entry(&f.files, "aaaaaaaaaa2", "Mira Vale - Second Floor", "Some Fan", 100);
+    gone["url"] = Value::Null;
+    f.songs(&[gone]);
+    assert_eq!(listen(&f, &format!("row:{}", rows[1]), None).await.status, StatusCode::NOT_FOUND);
+    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
+    assert_eq!(shown[1]["outside"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_waiting_song_added_to_the_library_takes_its_place() {
+    let (f, list, rows) = with_waiting_songs().await;
+    let body = json!({"title": "Second Floor", "artist": "Mira Vale", "duration": 101, "external_id": format!("row:{}", rows[1])});
+    let saved = post(&f, &format!("/api/addons/{ID}/save"), body).await.json()["data"].clone();
+    assert_eq!(saved["artwork_url"], format!("{}/large.jpg", f.files.uri()));
+    let known_as = "SELECT external_id FROM songs";
+    let known_as: String = f.state.conn.lock().await.query_row(known_as, [], |r| r.get(0)).unwrap();
+    assert_eq!(known_as, "aaaaaaaaaa2");
+    let now = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"].clone();
+    assert_eq!((&now["songs"][0]["id"], &now["songs"][0]["position"]), (&saved["id"], &json!(1)));
+    assert_eq!(now["waiting"].as_array().unwrap().len(), 2);
+}

@@ -58,7 +58,7 @@ Press the plus beside **Playlists**, then **Bring in from elsewhere**. The same 
 **Undo** in the message afterwards takes the new playlists away again. One that you have changed in the meantime stays.
 
 - **Songs you have** take their place in the list.
-- **Songs you do not have** stand in the playlist as gray rows. They are not played or counted. When such a song comes into your library, from a folder or a server, it takes its place by itself.
+- **Songs you do not have** stand in the playlist as gray rows. They are not counted, and not played unless [YouTube](#youtube) is switched on. When such a song comes into your library, from a folder or a server, it takes its place by itself.
 - **When Aurora is not sure**, the row shows a song of yours and asks **Is it this one?** After **No**, that song is not offered again.
 
 A song is recognised by its ISRC or MusicBrainz ID. Without one, title and first artist have to be the same, and the length within 3 seconds where the list tells it. If only an addition such as “Remastered 2011” or “feat.” differs, the length is up to 15 seconds off, or one of the two is from a concert album, Aurora asks. A title marked as live is never taken for the studio recording. Names in another script are not guessed.
@@ -170,6 +170,7 @@ Aurora can search and play from YouTube through [yt-dlp](https://github.com/yt-d
 This uses a program of your own. YouTube's terms and the law of your country are yours to keep.
 
 - **Add to library:** the plus on a song's row, or its menu. Until then nothing of it is in your library: it has no tags, no playlists and no history, and it is not in the queue any more when you open Aurora again. An added song still comes from YouTube each time it plays.
+- **Gray rows of your playlists** play from YouTube while it is switched on. Aurora takes a song only if title and artist fit and the length is within 5 seconds; without a length, only one from a verified or an artist's channel. Otherwise the row says **Not found on YouTube** and is passed over. What was found is kept with the row, and a song in your library always takes its place.
 - **Where Aurora looks for yt-dlp:** in the folders of your `PATH`, then where Scoop, WinGet, Chocolatey, Homebrew, pipx and uv put programs.
 - **When YouTube refuses it:** YouTube changes often, and an older yt-dlp then stops working. Aurora says so; update yt-dlp the way you installed it.
 - **What YouTube learns:** what you search for and the songs you play, as well as the address your connection comes from. It is asked only while you use the page or play its songs, without an account and without cookies. If you have set a proxy, yt-dlp is told to use it.

@@ -1,8 +1,22 @@
-import type { PlaylistSong, Song } from "@/types"
+import type { PlaylistSong, Song, WaitingSong } from "@/types"
+import { guestOfRow } from "@/lib/guestSongs"
+import { isWaiting, type Line } from "@/lib/waiting"
+import { useOutside } from "@/stores/outsideStore"
 import { isPlayable } from "@/stores/playerStore"
 
 /** A song of a playlist as lists and the player take it. */
 export const playlistSongToSong = (s: PlaylistSong): Song => ({ ...s, playlists: [], created_at: "", updated_at: "" })
+
+/** The song from YouTube that plays for a gray row. `absent`: YouTube was asked and does not have it. Null for a row that
+    has a question to answer or names no artist, and while `youTube`, the id of the source, is not there. */
+export function standIn(row: WaitingSong, youTube: string | null): Song | "absent" | null {
+  const named = row.artist.trim() || row.title.includes(" - ")
+  if (!youTube || row.maybe || !named) return null
+  const song = guestOfRow(youTube, row)
+  const known = useOutside.getState().known.get(song.id)
+  if (known === null) return "absent"
+  return known?.cover ? { ...song, artwork_url: known.cover } : song
+}
 
 /**
  * Build the playback queue from the currently displayed playlist songs.
@@ -12,11 +26,16 @@ export const playlistSongToSong = (s: PlaylistSong): Song => ({ ...s, playlists:
  * title, artist, album, type, or duration and then clicks Play/Next,
  * the playback follows the displayed sort order.
  *
- * @param displayedSongs  The sorted (and optionally filtered) song list
+ * @param displayed       The sorted (and optionally filtered) lines
  *                        currently rendered in the table.
+ * @param youTube         The source that plays gray rows, if there is one.
  * @returns               Playable songs mapped to full Song objects,
  *                        preserving the display order.
  */
-export function buildPlaylistQueue(displayedSongs: PlaylistSong[]): Song[] {
-  return displayedSongs.filter(isPlayable).map(playlistSongToSong)
+export function buildPlaylistQueue(displayed: Line[], youTube: string | null): Song[] {
+  return displayed.flatMap((line) => {
+    if (!isWaiting(line)) return isPlayable(line) ? playlistSongToSong(line) : []
+    const song = standIn(line, youTube)
+    return song && song !== "absent" ? song : []
+  })
 }

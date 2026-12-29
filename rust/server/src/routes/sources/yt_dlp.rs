@@ -134,7 +134,7 @@ fn command(program: &Path, options: &[&str], what: &str, reads_config: bool) -> 
     for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("AURORA_")) {
         command.env_remove(name);
     }
-    // an AppImage points these at its own libraries, which the listener's Python cannot use
+    // an AppImage points these at its own libraries, which yt-dlp cannot use
     if std::env::var_os("APPIMAGE").is_some() {
         for name in ["LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"] {
             command.env_remove(name);

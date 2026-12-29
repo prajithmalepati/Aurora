@@ -5,6 +5,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use aurora_core::db::queries::ImportSong;
+use aurora_core::db::waiting::Outside;
 use aurora_core::rusqlite::Connection;
 use axum::http::StatusCode;
 use serde_json::Value;
@@ -30,7 +32,7 @@ pub enum Call<'a> {
 
 /// The status and the words for a call that failed.
 pub type Refusal = (StatusCode, String);
-pub type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>>;
+pub type Answer<'a, T = Value> = Pin<Box<dyn Future<Output = Result<T, Refusal>> + Send + 'a>>;
 
 pub trait Source: Send + Sync {
     /// As an add-on's manifest; its `id` is what songs of this source are saved under.
@@ -44,6 +46,8 @@ pub trait Source: Send + Sync {
     /// What to say when an address it has just given does not work.
     fn refused(&self) -> Refusal;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
+    /// The song that surely is the one a playlist waits for. `ahead` as in [`Call::Stream`].
+    fn find<'a>(&'a self, wanted: &'a ImportSong, ahead: bool) -> Answer<'a, Outside>;
 }
 
 pub struct Sources(Vec<Box<dyn Source>>);

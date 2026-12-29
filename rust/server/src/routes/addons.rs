@@ -18,13 +18,14 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use aurora_core::addons::is_private_ip;
+use aurora_core::db::waiting::{self, Outside};
 use aurora_core::home_address::is_at_home;
 use aurora_core::proxy;
 use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
 use crate::translator::Translator;
 use super::envelope;
-use super::sources::{Call, Sources};
+use super::sources::{Call, Source, Sources};
 
 mod owner;
 mod renew;
@@ -1160,7 +1161,14 @@ pub async fn save_addon_track(
     drop(conn);
 
     let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
-    if source.is_some_and(|s| !s.has_song(&body.external_id)) {
+    let Outside { id: external_id, cover } = match source {
+        Some(source) => match song_meant(&state, source, &body.external_id, false).await {
+            Ok(song) => song,
+            Err(resp) => return *resp,
+        },
+        None => Outside { id: body.external_id, cover: None },
+    };
+    if source.is_some_and(|s| !s.has_song(&external_id)) {
         return detail(StatusCode::BAD_REQUEST, "Invalid external id");
     }
     let (stream_url, stream_url_expires_at) = if source.is_some() {
@@ -1169,7 +1177,7 @@ pub async fn save_addon_track(
     } else if let Some(url) = body.stream_url {
         (url, stream_expires_at(&Value::Null, &manifest))
     } else {
-        let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &body.external_id, ended: None, ahead: false }).await {
+        let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: false }).await {
             Ok(v) => v,
             Err(resp) => return *resp,
         };
@@ -1184,14 +1192,17 @@ pub async fn save_addon_track(
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::save_addon_track(
         &conn, &addon_id, &body.title, &body.artist,
-        body.album.as_deref(), body.duration, &body.external_id,
-        &stream_url, Some(&stream_url_expires_at), body.artwork_url.as_deref(),
+        body.album.as_deref(), body.duration, &external_id,
+        &stream_url, Some(&stream_url_expires_at), body.artwork_url.as_deref().or(cover.as_deref()),
     ) {
-        Ok(song_id) => match aurora_core::db::queries::get_song(&conn, song_id) {
-            Ok(Some(song)) => envelope::ok(song, "ok").into_response(),
-            Ok(None) => envelope::not_found("Song not found after save").into_response(),
-            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-        },
+        Ok(song_id) => {
+            waiting::settle_after_change(&conn);
+            match aurora_core::db::queries::get_song(&conn, song_id) {
+                Ok(Some(song)) => envelope::ok(song, "ok").into_response(),
+                Ok(None) => envelope::not_found("Song not found after save").into_response(),
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+            }
+        }
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("duplicate") {
@@ -1480,11 +1491,49 @@ pub async fn listen(
         Err(resp) => return resp,
     };
     drop(conn);
-    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).is_none() {
+    let Some(source) = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")) else {
         return envelope::not_found("A song of an add-on is played from the library").into_response();
-    }
+    };
+    let song = match song_meant(&state, source, &external_id, false).await {
+        Ok(song) => song,
+        Err(resp) => return *resp,
+    };
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    play_source(&state, &addon, &external_id, range).await
+    let resp = play_source(&state, &addon, &song.id, range).await;
+    forget_gone(&state, &external_id, resp.status()).await;
+    resp
+}
+
+/// What stands before the id of a waiting row of a playlist, where a song's own id is not known yet.
+const ROW: &str = "row:";
+
+fn waiting_row(external_id: &str) -> Option<i64> {
+    external_id.strip_prefix(ROW)?.parse().ok()
+}
+
+/// The song an id means. A waiting row's is searched for once and kept with the row.
+async fn song_meant(state: &AppState, source: &dyn Source, external_id: &str, ahead: bool) -> Result<Outside, Box<Response>> {
+    let Some(row) = waiting_row(external_id) else {
+        return Ok(Outside { id: external_id.to_string(), cover: None });
+    };
+    let failed = |e: anyhow::Error| Box::new(detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    let (wanted, kept) = waiting::wanted(&*state.conn.lock().await, row)
+        .map_err(failed)?
+        .ok_or_else(|| Box::new(detail(StatusCode::NOT_FOUND, "The playlist does not wait for this song any more.")))?;
+    if let Some(song) = kept.filter(|song| source.has_song(&song.id)) {
+        return Ok(song);
+    }
+    let song = source.find(&wanted, ahead).await.map_err(|(status, words)| Box::new(detail(status, words)))?;
+    waiting::keep_outside(&*state.conn.lock().await, row, Some(&song)).map_err(failed)?;
+    Ok(song)
+}
+
+/// A row whose song is gone from its source is searched for anew the next time.
+async fn forget_gone(state: &AppState, external_id: &str, answer: StatusCode) {
+    let Some(row) = waiting_row(external_id).filter(|_| answer == StatusCode::NOT_FOUND) else { return };
+    if let Err(e) = waiting::keep_outside(&*state.conn.lock().await, row, None) {
+        eprintln!("Playlists: a song that is gone stays with its row: {e}");
+    }
 }
 
 /// POST /api/addons/{addon_id}/ahead/{external_id} — a song of a source Aurora brings along comes next: what it takes
@@ -1495,12 +1544,19 @@ pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).is_none() {
+    let Some(source) = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")) else {
         return envelope::not_found("An add-on is asked when its song plays").into_response();
-    }
-    match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: true }).await {
-        Ok(_) => Json(serde_json::json!({"message": "ok"})).into_response(),
-        Err(resp) => *resp,
+    };
+    let song = match song_meant(&state, source, &external_id, true).await {
+        Ok(song) => song,
+        Err(resp) => return *resp,
+    };
+    match proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true }).await {
+        Ok(_) => envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response(),
+        Err(resp) => {
+            forget_gone(&state, &external_id, resp.status()).await;
+            *resp
+        }
     }
 }
 

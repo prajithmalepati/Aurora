@@ -11,6 +11,7 @@ import { libraryVersion } from "@/mix/stale"
 import { useAddonStore } from "@/stores/addonStore"
 import { useMenu } from "@/stores/menuStore"
 import { usePlayerStore } from "@/stores/playerStore"
+import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Addon, AddonSearchResponse, ApiResponse, Song } from "@/types"
 
@@ -56,6 +57,14 @@ const wordsOf = (query: string) => (query.trim().length < 2 ? "" : query.trim())
 /** The source behind the page; `null` when there is none or it is switched off. */
 const sourceIn = (addons: Addon[]): Addon | null => addons.find((a) => a.built_in && a.enabled) ?? null
 export const useYouTubeSource = () => useAddonStore((s) => sourceIn(s.addons))
+
+/** The id of the source that plays the gray rows of playlists; null while it is off or yt-dlp is not there. */
+const forRows = (addons: Addon[]) => {
+  const source = sourceIn(addons)
+  return source?.ready ? source.id : null
+}
+export const useRowSource = () => useAddonStore((s) => forRows(s.addons))
+export const rowSource = () => forRows(useAddonStore.getState().addons)
 
 /** Another question: that the last one found nothing says nothing about it. */
 function turnTo(s: YouTubeState, query: string): Partial<YouTubeState> {
@@ -163,6 +172,8 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
       if (answered) answered = { ...answered, songs: swap(answered.songs), version: libraryVersion() }
       toast.success(`"${song.title}" added to library`)
       void useSongStore.getState().takeInNewSongs()
+      // a playlist may have waited for it
+      void usePlaylistStore.getState().fetchPlaylists()
     } catch (e) {
       if ((e as { status?: number })?.status === 409) {
         toast.info(`"${guest.title}" is already in your library`)
