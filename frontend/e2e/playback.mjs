@@ -4258,6 +4258,70 @@ async function pageHeads({ page }) {
   await main.locator(".view-search input").fill("")
 }
 
+/** Aurora on a touched screen: what is there for a mouse to find must not lie unseen under a finger. */
+async function phoneTouch({ lib }) {
+  const { browser, page } = await openApp({ phone: true })
+  page.setDefaultTimeout(6000)
+  try {
+    const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac"].map((f) => lib.get(f))
+    const state = () => page.evaluate(() => { const p = window.__auroraTest.player.getState(); return { songs: p.queue.length, at: p.queueIndex } })
+    const tab = (name) => page.locator(".tab", { hasText: name }).tap()
+    const library = async (name) => {
+      await tab("Library")
+      await page.locator(".night-drawer").getByRole("button", { name, exact: true }).tap()
+      await sleep(900)
+    }
+    const wide = []
+    for (const name of ["Mix", "Search", "Settings"]) {
+      await tab(name)
+      await sleep(700)
+      wide.push(await page.evaluate(() => document.documentElement.scrollWidth))
+    }
+    check("phone: no page is wider than the screen", wide.every((w) => w <= 412), wide.join())
+
+    await library("Folders")
+    await page.locator(".folder-tree button[title]").first().tap()
+    const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
+    check("phone: a switch keeps its shape", Math.round(box.width) === 40 && Math.round(box.height) === 24, JSON.stringify(box))
+
+    await library("Albums")
+    await page.locator('.night-main [aria-label^="Open "]').first().tap()
+    await page.getByRole("button", { name: "Back to Albums" }).waitFor()
+    await sleep(600)
+    const name = await page.locator(".shelf-title").boundingBox()
+    check("phone: an album's name has a line to itself", name.width >= 300, JSON.stringify(name))
+
+    await playQueue(page, songs)
+    await page.getByRole("button", { name: "Open Now Playing" }).first().tap()
+    await page.getByRole("button", { name: "Open lyrics" }).tap()
+    await sleep(900)
+    const under = await page.locator(".night-queued:not([hidden])").evaluateAll((els) => els.map((el) => {
+      const words = el.querySelector(".night-caption")
+      return { dim: Number(getComputedStyle(el).opacity), words: words ? getComputedStyle(words).visibility : "hidden" }
+    }))
+    check("phone: under the lyrics the covers are dim and say nothing", under.length > 1 && under.every((u) => u.dim <= 0.2 && u.words === "hidden"), JSON.stringify(under))
+    await page.locator('.night-float button[aria-label*="yrics"]').tap()
+
+    await page.getByRole("button", { name: "Open queue" }).tap()
+    const row = page.locator(".side-panel [data-queue-at]").first()
+    await row.waitFor()
+    await sleep(500)
+    await row.getByRole("button", { name: /^More for/ }).tap()
+    check("phone: a queue row's menu takes it out of the queue", (await page.getByRole("menuitem", { name: "Remove from the queue" }).count()) === 1)
+    await page.touchscreen.tap(206, 60)
+    await page.getByRole("menu").waitFor({ state: "detached" })
+    await sleep(400)
+    const at = await row.boundingBox()
+    // where Remove stands for a mouse
+    await page.touchscreen.tap(at.x + at.width - 74, at.y + at.height / 2)
+    await sleep(500)
+    const after = await state()
+    check("phone: a tap on the right of a queue row plays it", after.songs === 3 && after.at === 1, JSON.stringify(after))
+  } finally {
+    await browser.close()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4329,6 +4393,7 @@ const SCENARIOS = {
   "drag-to-playlist": dragToPlaylist,
   "watched-folder": watchedFolder,
   "page-heads": pageHeads,
+  "phone-touch": phoneTouch,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */

@@ -50,8 +50,9 @@ export async function songsByFile() {
 }
 
 /** With `gpu`, the machine's graphics card draws: without one there is no 3D scene, and no page shows its covers.
- *  With `slow`, the processor draws the scene, a few frames a second, on every machine; scrollbars take room as on Windows. */
-export async function openApp({ gpu = false, slow = false } = {}) {
+ *  With `slow`, the processor draws the scene, a few frames a second, on every machine; scrollbars take room as on Windows.
+ *  With `phone`, a touched screen held upright. */
+export async function openApp({ gpu = false, slow = false, phone = false } = {}) {
   const browser = await chromium.launch({
     headless: true,
     ignoreDefaultArgs: slow ? ["--hide-scrollbars"] : [],
@@ -62,7 +63,7 @@ export async function openApp({ gpu = false, slow = false } = {}) {
       ...(slow ? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] : []),
     ],
   })
-  const page = await browser.newPage()
+  const page = await browser.newPage(phone ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {})
   // the scene leaves a processor to draw plain covers: here it is not told
   if (slow) await page.addInitScript(() => {
     const { getParameter } = WebGL2RenderingContext.prototype

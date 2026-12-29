@@ -293,6 +293,10 @@ html[data-phone="wide"] .night-title p {
   margin-top: 0;
   font-size: 13px;
 }
+/* upright, the cover in front reaches lower than the next one: what comes next is said below both */
+html[data-phone="tall"] .night-queued[data-away="1"] > .night-caption {
+  top: calc(100% + 24px);
+}
 /* upright, the words lie over the covers, which stay dimly in sight */
 html[data-phone="tall"] .sky-lyrics {
   left: calc(20px + var(--safe-left));
@@ -318,9 +322,13 @@ html[data-phone="tall"] .sky-lyrics::before {
 html[data-phone="tall"] .night-now:has(.sky-lyrics:not([inert])) .night-title {
   visibility: hidden;
 }
-/* without 3D the covers are buttons over the page: under the words they stay as dim */
+/* what comes next would stand in the middle of the words */
+html[data-phone="tall"] .night-now:has(.sky-lyrics:not([inert])) .night-caption {
+  visibility: hidden;
+}
+/* without 3D the covers are buttons over the page: under the words they stay as dim, whatever the scene says */
 html[data-phone="tall"] .night-now[data-flat]:has(.sky-lyrics:not([inert])) .night-queued {
-  opacity: 0.14;
+  opacity: 0.14 !important;
   pointer-events: none;
 }
 html[data-phone="wide"] .sky-lyrics {
@@ -412,6 +420,20 @@ html[data-phone] .shelf-head:has(.head-crowd, .shelf-back) :is(.view-search, .he
 html[data-phone] .shelf-head:has(.head-crowd, .shelf-back) .shelf-controls > .more {
   margin-left: auto;
 }
+/* an album's name takes the first line, its buttons the second */
+html[data-phone="tall"] .shelf-head > .shelf-back {
+  margin-right: 0;
+}
+html[data-phone="tall"] .shelf-head:has(> .shelf-back) .shelf-name {
+  flex-basis: calc(100% - 60px);
+}
+html[data-phone="tall"] .shelf-head:has(> .shelf-back) .shelf-play {
+  order: 1;
+}
+html[data-phone="tall"] .shelf-head:has(> .shelf-back) .shelf-controls {
+  order: 2;
+  flex: 1 1 0;
+}
 /* the name under a cover pointed at: there is no pointing */
 html[data-phone] .shelf-ring:not([data-keys]) {
   display: none;
@@ -493,8 +515,13 @@ html[data-phone] .song-grip svg {
   opacity: 0.7;
 }
 
-html[data-phone] .folder-tree button {
+html[data-phone] .folder-tree button:not(.switch) {
   min-height: 44px;
+}
+/* the folders scroll on their own above the songs: a line says where they end */
+html[data-phone="tall"] .folder-tree {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
 }
 
 /* ---------- the menu: a sheet from below ---------- */
@@ -570,6 +597,23 @@ html[data-phone="wide"] .side-panel {
 html[data-phone] .side-panel button {
   min-height: 44px;
   min-width: 44px;
+}
+
+/* a tap does not point at a row first: Remove would lie unseen under the finger. The menu has it; the grip and the
+   dots are always there, and the dots stand in the place of the length */
+html[data-phone] .side-panel :is(.row-length, .row-acts > button:not(.more)) {
+  display: none;
+}
+html[data-phone] .side-panel .row-acts {
+  opacity: 1;
+}
+html[data-phone] .side-panel .has-more {
+  padding-right: 48px;
+}
+html[data-phone] .side-panel .row-grip {
+  height: 100%;
+  opacity: 0.7;
+  touch-action: none;
 }
 
 /* ---------- Mix ---------- */
