@@ -66,7 +66,11 @@ impl Sources {
 
     /// The source whose row has this in place of an address; `None` for an add-on.
     pub(super) fn at(&self, base_url: &str) -> Option<&dyn Source> {
-        let id = base_url.strip_prefix(PLACE)?;
+        self.of(base_url.strip_prefix(PLACE)?)
+    }
+
+    /// The source with this id.
+    pub(super) fn of(&self, id: &str) -> Option<&dyn Source> {
         self.0.iter().find(|s| s.manifest()["id"] == id).map(|s| &**s)
     }
 

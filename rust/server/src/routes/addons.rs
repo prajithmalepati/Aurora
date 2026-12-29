@@ -25,13 +25,16 @@ use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
 use crate::translator::Translator;
 use super::envelope;
-use super::sources::{Call, Source, Sources};
+use super::songs::levels_answer;
+use super::sources::{Call, Refusal, Source, Sources};
 
+mod held;
 mod owner;
 mod renew;
 #[cfg(test)]
 mod home_tests;
 
+use held::Held;
 use owner::{Owner, Place, is_allowed_loopback, is_localhost_name};
 use renew::{Heard, Renewal};
 
@@ -197,6 +200,7 @@ pub struct AddonState {
     stream: Clients,
     pub rate_limiters: Mutex<HashMap<String, TokenBucket>>,
     heard: Heard,
+    held: Held,
     pub translator: Translator,
     /// Those Aurora brings along.
     pub sources: Sources,
@@ -222,6 +226,7 @@ impl AddonState {
             stream: Clients::new(|b| b.read_timeout(Duration::from_secs(30))),
             rate_limiters: Mutex::new(HashMap::new()),
             heard: Heard::default(),
+            held: Held::default(),
             translator,
             sources: Sources::default(),
         }
@@ -1023,7 +1028,12 @@ pub async fn toggle_addon(
 ) -> Response {
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::toggle_addon(&conn, &addon_id, body.enabled) {
-        Ok(true) => Json(serde_json::json!({"message": "ok"})).into_response(),
+        Ok(true) => {
+            if !body.enabled {
+                state.addon_state.held.forget(&addon_id);
+            }
+            Json(serde_json::json!({"message": "ok"})).into_response()
+        }
         Ok(false) => envelope::not_found("Addon not found").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
     }
@@ -1369,7 +1379,7 @@ fn is_media_content_type(ct: &str) -> bool {
 
 /// Why a song's link gave no audio.
 struct Refused {
-    answer: Box<Response>,
+    why: Refusal,
     /// The link does not work, as opposed to one that must not be opened.
     ended: bool,
 }
@@ -1381,10 +1391,10 @@ async fn open_link(
     url: &str,
     range: Option<&str>,
 ) -> Result<reqwest::Response, Refused> {
-    let ended = |message: String| Refused { answer: Box::new(detail(StatusCode::BAD_GATEWAY, message)), ended: true };
+    let ended = |message: String| Refused { why: (StatusCode::BAD_GATEWAY, message), ended: true };
     let resp = safe_get_ranged(&addons.stream, owner, url, None, u64::MAX, range, None)
         .await
-        .map_err(|(s, m)| Refused { answer: Box::new(detail(s, m)), ended: s == StatusCode::BAD_GATEWAY })?;
+        .map_err(|why| Refused { ended: why.0 == StatusCode::BAD_GATEWAY, why })?;
     let status = resp.status();
     if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
         let mut refused = ended(format!("Upstream returned {}", status.as_u16()));
@@ -1468,7 +1478,7 @@ pub async fn song_remote_stream(
             };
             match rest {
                 Some(r) => r,
-                None => return *refused.answer,
+                None => return detail(refused.why.0, refused.why.1),
             }
         }
     };
@@ -1537,7 +1547,7 @@ async fn forget_gone(state: &AppState, external_id: &str, answer: StatusCode) {
 }
 
 /// POST /api/addons/{addon_id}/ahead/{external_id} — a song of a source Aurora brings along comes next: what it takes
-/// to find its sound is done now.
+/// to find its sound is done now, and it is fetched once the one that plays is there.
 pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_id)): Path<(String, String)>) -> Response {
     let found = get_addon_checked(&*state.conn.lock().await, &addon_id);
     let (addon, manifest) = match found {
@@ -1552,7 +1562,10 @@ pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_
         Err(resp) => return *resp,
     };
     match proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true }).await {
-        Ok(_) => envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response(),
+        Ok(_) => {
+            state.addon_state.held.come_next(&state, &addon_id, &song.id);
+            envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response()
+        }
         Err(resp) => {
             forget_gone(&state, &external_id, resp.status()).await;
             *resp
@@ -1566,8 +1579,16 @@ fn built_in(state: &AppState, conn: &aurora_core::rusqlite::Connection, addon_id
     state.addon_state.sources.at(addon["base_url"].as_str()?).is_some().then_some(addon)
 }
 
-/// The sound of a source's song, in the library or not. The source is asked once more when the address it knew has ended.
+/// The sound of a source's song, in the library or not: from memory, or as its host sends it where it cannot be held.
 async fn play_source(state: &Arc<AppState>, addon: &Value, external_id: &str, range: Option<&str>) -> Response {
+    match held::answer(state, addon["id"].as_str().unwrap_or(""), external_id, range).await {
+        Some(answer) => answer,
+        None => pass_source(state, addon, external_id, range).await,
+    }
+}
+
+/// As its host sends it. The source is asked once more when the address it knew has ended.
+async fn pass_source(state: &Arc<AppState>, addon: &Value, external_id: &str, range: Option<&str>) -> Response {
     let addon_id = addon["id"].as_str().unwrap_or("");
     let song = format!("{addon_id}/{external_id}");
     let owner = owner_of(state, addon);
@@ -1600,14 +1621,58 @@ async fn play_source(state: &Arc<AppState>, addon: &Value, external_id: &str, ra
             Err(refused) if refused.ended && ended.is_none() => ended = Some(url),
             Err(refused) if refused.ended => {
                 let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
-                return source.map_or(*refused.answer, |s| {
+                return source.map_or(detail(refused.why.0, refused.why.1), |s| {
                     let (status, words) = s.refused();
                     detail(status, words)
                 });
             }
-            Err(refused) => return *refused.answer,
+            Err(refused) => return detail(refused.why.0, refused.why.1),
         }
     }
+}
+
+/// GET /api/addons/{addon_id}/levels/{external_id} — as those of a song in the library, for one that is not.
+pub async fn levels(State(state): State<Arc<AppState>>, Path((addon_id, external_id)): Path<(String, String)>) -> Response {
+    let conn = state.conn.lock().await;
+    if built_in(&state, &conn, &addon_id).is_none() {
+        return envelope::not_found("No levels available").into_response();
+    }
+    let song = waiting_row(&external_id).map(|row| waiting::wanted(&conn, row));
+    drop(conn);
+    match song {
+        None => held_levels(&state, &addon_id, &external_id),
+        Some(Ok(Some((_, Some(song))))) => held_levels(&state, &addon_id, &song.id),
+        // its song is still looked for
+        Some(Ok(_)) => levels_answer(&[], false),
+        Some(Err(e)) => detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+fn held_levels(state: &AppState, addon_id: &str, external_id: &str) -> Response {
+    match state.addon_state.held.levels(addon_id, external_id) {
+        Some((levels, whole)) => levels_answer(&levels, whole),
+        None => envelope::not_found("No levels available").into_response(),
+    }
+}
+
+/// The source and the id there of a song in the library whose sound is held while it plays.
+pub(super) fn held_song(state: &AppState, conn: &aurora_core::rusqlite::Connection, song_id: i64) -> Option<(String, String)> {
+    let (_, _, _, source, external_id) = aurora_core::db::queries::get_song_resolve_info(conn, song_id).ok()??;
+    let addon_id = source.strip_prefix("addon:")?;
+    built_in(state, conn, addon_id)?;
+    Some((addon_id.to_string(), external_id?))
+}
+
+/// As far as the levels of such a song are known.
+pub(super) fn levels_of(state: &AppState, song: &(String, String)) -> Response {
+    held_levels(state, &song.0, &song.1)
+}
+
+/// Its bars, or none while it is not all there.
+pub(super) async fn waveform_of(state: &AppState, song: &(String, String)) -> Vec<f32> {
+    let Some(sound) = state.addon_state.held.whole(&song.0, &song.1) else { return vec![] };
+    let made = tokio::task::spawn_blocking(move || aurora_core::scanner::waveforms::of_bytes(sound));
+    made.await.ok().flatten().unwrap_or_default()
 }
 
 /// The audio to the player, and on under a new link when this one breaks off.

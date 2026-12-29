@@ -9,7 +9,7 @@ use aurora_server::routes::addons::AddonState;
 use aurora_server::routes::sources::{Sources, YouTube};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use wiremock::MockServer;
+use wiremock::{MockServer, Request, Respond, ResponseTemplate};
 
 pub(crate) const ID: &str = "aurora.youtube";
 
@@ -77,5 +77,25 @@ impl Fixture {
     pub(crate) fn asked(&self) -> Vec<Value> {
         let asked = std::fs::read_to_string(self.dir.path().join("asked")).unwrap_or_default();
         asked.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+}
+
+/// A file as a host gives it: the part it is asked for, after `wait`.
+pub(crate) struct Ranged {
+    pub bytes: Vec<u8>,
+    pub kind: &'static str,
+    pub wait: Duration,
+}
+
+impl Respond for Ranged {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let range = request.headers["range"].to_str().unwrap().strip_prefix("bytes=").unwrap();
+        let (from, last) = range.split_once('-').unwrap();
+        let size = self.bytes.len();
+        let (from, last) = (from.parse::<usize>().unwrap(), last.parse().map_or(size - 1, |last: usize| last.min(size - 1)));
+        ResponseTemplate::new(206)
+            .insert_header("content-range", format!("bytes {from}-{last}/{size}"))
+            .set_body_raw(&self.bytes[from..=last], self.kind)
+            .set_delay(self.wait)
     }
 }

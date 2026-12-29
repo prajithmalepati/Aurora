@@ -135,8 +135,6 @@ async fn a_song_plays_and_its_address_is_asked_for_once() {
     let heard = listen(&f, ONE, None).await;
     assert_eq!((heard.status, heard.body.as_slice()), (StatusCode::OK, b"abcde".as_slice()));
     assert!(!heard.headers.contains_key(header::CONTENT_RANGE));
-    // a host that is asked for a file without a range sends it slower than it plays
-    assert_eq!(f.files.received_requests().await.unwrap()[0].headers["range"], "bytes=0-");
     assert_eq!(listen(&f, ONE, Some("bytes=0-")).await.status, StatusCode::PARTIAL_CONTENT);
 
     let save = json!({"title": "Paper Boats", "artist": "Mira Vale", "external_id": ONE});
@@ -150,17 +148,18 @@ async fn a_song_plays_and_its_address_is_asked_for_once() {
 
 #[tokio::test]
 async fn an_address_that_has_ended_is_asked_for_anew_once() {
-    let f = with_one_song().await;
+    let f = fixture(None).await;
+    const TWO: &str = "aaaaaaaaaa2";
+    f.songs(&[ONE, TWO].map(|id| entry(&f.files, id, "Paper Boats", "Mira Vale - Topic", 200)));
     let file = || Mock::given(path(format!("/file/{ONE}")));
     file().respond_with(ResponseTemplate::new(403)).up_to_n_times(1).with_priority(1).mount(&f.files).await;
     file().respond_with(sound()).mount(&f.files).await;
     assert_eq!(listen(&f, ONE, None).await.body, b"abcde");
     assert_eq!(f.asked().len(), 2);
 
-    f.files.reset().await;
-    file().respond_with(ResponseTemplate::new(403)).mount(&f.files).await;
-    is(&listen(&f, ONE, None).await, 424, "YouTube refused yt-dlp, which probably has to be updated.");
-    assert_eq!(f.asked().len(), 3);
+    Mock::given(path(format!("/file/{TWO}"))).respond_with(ResponseTemplate::new(403)).mount(&f.files).await;
+    is(&listen(&f, TWO, None).await, 424, "YouTube refused yt-dlp, which probably has to be updated.");
+    assert_eq!(f.asked().len(), 4);
 }
 
 #[tokio::test]

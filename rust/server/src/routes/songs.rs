@@ -270,7 +270,7 @@ fn mime_from_extension(ext: &str) -> &'static str {
 
 /// Parse a Range header value. Returns (start, end_inclusive) or None if unsatisfiable.
 /// Supports: `bytes=start-end`, `bytes=start-`, `bytes=-suffix`.
-fn parse_range(range_str: &str, file_size: u64) -> Option<(u64, u64)> {
+pub(super) fn parse_range(range_str: &str, file_size: u64) -> Option<(u64, u64)> {
     let range_str = range_str.trim();
     let range_val = range_str.strip_prefix("bytes=")?;
     let range_val = range_val.trim();
@@ -601,6 +601,10 @@ pub async fn song_levels(
     State(state): State<Arc<AppState>>,
     Path(song_id): Path<i64>,
 ) -> Response {
+    let online = super::addons::held_song(&state, &*state.conn.lock().await, song_id);
+    if let Some(song) = online {
+        return super::addons::levels_of(&state, &song);
+    }
     let (path, metadata) = match song_audio_file(&state, song_id).await {
         Ok(found) => found,
         Err(resp) => return resp,
@@ -608,17 +612,15 @@ pub async fn song_levels(
     let dir = aurora_core::paths::DATA_DIR.join("cache").join("levels");
     let cache = dir.join(format!("{song_id}-{}.bin", source_key(&metadata)));
     match cached_or_extract(path, cache).await {
-        Some(levels) => envelope::ok(
-            serde_json::json!({
-                "hz": HZ,
-                "frames": levels.len() / 3,
-                "levels": STANDARD.encode(&levels),
-            }),
-            "ok",
-        )
-        .into_response(),
+        Some(levels) => levels_answer(&levels, true),
         None => envelope::not_found("No levels available").into_response(),
     }
+}
+
+/// `whole`: false for a song that is still coming, and has more to give later.
+pub(super) fn levels_answer(levels: &[u8], whole: bool) -> Response {
+    let answer = serde_json::json!({"hz": HZ, "frames": levels.len() / 3, "levels": STANDARD.encode(levels), "whole": whole});
+    envelope::ok(answer, "ok").into_response()
 }
 
 /// One waveform at a time for the trim editor, beside the ones made in the background.
@@ -627,6 +629,10 @@ static WAVEFORM_GATE: Semaphore = Semaphore::const_new(1);
 /// GET /api/songs/{song_id}/waveform — the song's loudness as bars of 0 to 1, none if it has none to show.
 /// Made here and now if the background has not come to it yet.
 pub async fn song_waveform(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let online = super::addons::held_song(&state, &*state.conn.lock().await, song_id);
+    if let Some(song) = online {
+        return envelope::ok(serde_json::json!(super::addons::waveform_of(&state, &song).await), "ok").into_response();
+    }
     let (stored, waiting) = {
         let conn = state.conn.lock().await;
         match waveforms::stored(&conn, song_id).and_then(|s| Ok((s, waveforms::waiting(&conn, song_id)?))) {

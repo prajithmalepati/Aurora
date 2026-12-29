@@ -6,6 +6,7 @@
 //!
 //! `waveform_peaks` is NULL while a file has not been looked at, and `[]` when it has no waveform to give.
 
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -14,7 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::crash_guard::{ReadGuard, scanning_dir};
-use super::peaks::extract_peaks;
+use super::peaks::{extract_peaks, peaks_of};
 
 const BINS: usize = 1000;
 /// Written together; also how much work a scan that begins has to wait for.
@@ -94,6 +95,12 @@ fn next_batch(conn: &Connection, after: i64) -> rusqlite::Result<Vec<Song>> {
 /// The waveform as it is stored. `None` when the file is not there: its drive may come back.
 pub fn make(path: &Path) -> Option<String> {
     make_with(&mut ReadGuard::begin(scanning_dir()), path)
+}
+
+/// The bars of a song that is held in memory.
+pub fn of_bytes(sound: Vec<u8>) -> Option<Vec<f32>> {
+    let sound = Box::new(std::io::Cursor::new(sound));
+    std::panic::catch_unwind(AssertUnwindSafe(|| peaks_of(sound, None, BINS))).ok().flatten()
 }
 
 fn make_with(guard: &mut ReadGuard, path: &Path) -> Option<String> {
