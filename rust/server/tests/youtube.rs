@@ -6,6 +6,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
+use aurora_core::db::queries::{ImportSong, import_playlist};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::yt_dlp::{Fixture, ID, entry, fixture};
@@ -209,6 +210,64 @@ async fn no_more_than_two_run_at_once() {
     assert!(from.elapsed() >= Duration::from_secs(2), "{:?}", from.elapsed());
 }
 
+fn searches(f: &Fixture) -> Vec<String> {
+    let asked = f.asked();
+    let last = asked.iter().map(|a| a["args"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string());
+    last.filter(|what| what.starts_with("ytsearch")).collect()
+}
+
+/// The rows of a list of waiting songs that is brought in.
+async fn waiting(f: &Fixture, lines: &[ImportSong]) -> (i64, Vec<i64>) {
+    let conn = f.state.conn.lock().await;
+    let list = import_playlist(&conn, "P", None, None, None, None, None, lines).unwrap().playlist_id;
+    drop(conn);
+    let waiting = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
+    (list, waiting.as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect())
+}
+
+#[tokio::test]
+async fn a_waiting_song_is_looked_for_by_its_code_then_its_names_then_its_film() {
+    let f = fixture(None).await;
+    let mut coded = entry(&f.files, "aaaaaaaaaa1", "Paper Boats", "Release - Topic", 201);
+    coded["isrc"] = json!("USABC1100001");
+    let mut other = entry(&f.files, "aaaaaaaaaa4", "Another Song", "Release - Topic", 300);
+    other["isrc"] = json!("USABC1100002");
+    f.songs(&[
+        coded,
+        other,
+        entry(&f.files, "aaaaaaaaaa2", "Mira Vale - Second Floor", "Some Fan", 100),
+        entry(&f.files, "aaaaaaaaaa3", "Rain Check Video Song | Glass Harbor | Ines", "Tide Music", 122),
+    ]);
+    let line = |title: &str, code: Option<&str>, duration| ImportSong {
+        title: title.into(),
+        artist: "Mira Vale".into(),
+        album: Some("Glass Harbor (Original Motion Picture Soundtrack)".into()),
+        isrc: code.map(Into::into),
+        duration: Some(duration),
+        ..Default::default()
+    };
+    let lines = [
+        line("Paper Boats", Some("USABC1100001"), 200.0),
+        line("Second Floor", Some("USABC1100002"), 101.0),
+        line("Rain Check (From \"Glass Harbor\")", None, 120.0),
+    ];
+    let (list, rows) = waiting(&f, &lines).await;
+    for row in &rows {
+        // it has no sound here; what is found for it is kept all the same
+        listen(&f, &format!("row:{row}"), None).await;
+    }
+    assert_eq!(searches(&f), [
+        "ytsearch5:\"USABC1100001\"",
+        "ytsearch5:\"USABC1100002\"",
+        "ytsearch10:Mira Vale Second Floor",
+        "ytsearch10:Mira Vale Rain Check (From \"Glass Harbor\")",
+        "ytsearch10:rain check glass harbor",
+    ]);
+    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
+    let found: Vec<&str> = (0..3).map(|at| shown[at]["outside"]["id"].as_str().unwrap()).collect();
+    assert_eq!(found, ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3"]);
+}
+
 /// A list of three waiting songs, all by one artist, and their rows. The last is not on YouTube.
 async fn with_waiting_songs() -> (Fixture, i64, Vec<i64>) {
     let f = fixture(None).await;
@@ -218,18 +277,14 @@ async fn with_waiting_songs() -> (Fixture, i64, Vec<i64>) {
         entry(&f.files, "aaaaaaaaaa2", "Mira Vale - Second Floor", "Some Fan", 100),
         entry(&f.files, "aaaaaaaaaa3", "Mira Vale - Rain Check", "Some Fan", 120),
     ]);
-    let line = |title: &str, duration| aurora_core::db::queries::ImportSong {
+    let line = |title: &str, duration| ImportSong {
         title: title.into(),
         artist: "Mira Vale".into(),
         duration: Some(duration),
         ..Default::default()
     };
     let lines = [line("Paper Boats", 200.0), line("Second Floor", 101.0), line("Rain Check", 200.0)];
-    let conn = f.state.conn.lock().await;
-    let list = aurora_core::db::queries::import_playlist(&conn, "P", None, None, None, None, None, &lines).unwrap().playlist_id;
-    drop(conn);
-    let waiting = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    let rows = waiting.as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    let (list, rows) = waiting(&f, &lines).await;
     (f, list, rows)
 }
 

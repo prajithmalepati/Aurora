@@ -1,0 +1,402 @@
+//! Which of the videos a search found is surely the song a line means. A title there is written in parts, "Paper Boats
+//! Video Song | Harbor | Mira Vale, Oro Lind", in any order and with words that only say what sort of video it is.
+
+use super::matching::{albums_of, apart, artist_keys, is_live, letters_only, loose, strict, without_film};
+use super::queries::ImportSong;
+
+/// Seconds between a line and the same recording there.
+const SAME_S: f64 = 5.0;
+/// A label's video of the song may begin or end with a scene of its film.
+const WITH_SCENE_S: f64 = 15.0;
+
+/// What YouTube calls the channels it makes for artists: "Mira Vale - Topic".
+const TOPIC: &str = " - Topic";
+
+pub struct Video<'a> {
+    pub title: &'a str,
+    pub channel: &'a str,
+    pub seconds: f64,
+    /// From a channel YouTube has checked, or one it made for an artist.
+    pub official: bool,
+}
+
+/// They say nothing about which song it is.
+const NOTES: [&str; 47] = [
+    "official", "music", "musical", "video", "videos", "audio", "song", "songs", "lyric", "lyrics", "lyrical", "lirical", "visualizer",
+    "visualiser", "clip", "mv", "hd", "hq", "uhd", "4k", "8k", "1080p", "720p", "60fps", "full", "with", "original", "movie", "film", "title",
+    "track", "single", "latest", "new", "hit", "hits", "super", "superhit", "blockbuster", "ost", "soundtrack", "motion", "picture", "the",
+    "album", "out", "now",
+];
+
+const LANGUAGES: [&str; 14] = [
+    "telugu", "tamil", "hindi", "kannada", "malayalam", "bengali", "marathi", "punjabi", "english", "spanish", "korean", "japanese", "french",
+    "german",
+];
+
+/// They say that it is another recording of the song, or something else about it.
+const OTHERS: [&str; 73] = [
+    "live", "concert", "unplugged", "acoustic", "cover", "covers", "karaoke", "instrumental", "remix", "mix", "dj", "mashup", "medley",
+    "jukebox", "nonstop", "slowed", "reverb", "sped", "nightcore", "lofi", "8d", "boosted", "reaction", "reacts", "review", "status",
+    "whatsapp", "ringtone", "shorts", "teaser", "trailer", "promo", "preview", "snippet", "glimpse", "speech", "event", "interview",
+    "performance", "performs", "performed", "stage", "dance", "rehearsal", "making", "tutorial", "lesson", "piano", "guitar", "flute",
+    "violin", "veena", "drum", "bgm", "tribute", "parody", "ai", "version", "edit", "extended", "demo", "reprise", "part", "pt", "vol", "male",
+    "female", "duet", "sad", "loop", "hour", "hours", "bit",
+];
+
+/// A channel with one of these in its name sings the songs of others.
+const OTHERS_CHANNELS: [&str; 4] = ["cover", "covers", "karaoke", "tribute"];
+
+type Words = Vec<String>;
+
+fn words(text: &str) -> Words {
+    letters_only(text).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+fn is_note(word: &str) -> bool {
+    NOTES.contains(&word) || LANGUAGES.contains(&word) || word.starts_with("remaster") || (word.len() == 4 && word.parse::<u16>().is_ok())
+}
+
+/// One letter more, less or other. Figures are no letters: "Part 1" is not "Part 2".
+fn one_letter_apart(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    if long.len() < 5 || long.len() - short.len() > 1 {
+        return false;
+    }
+    let same = short.iter().zip(long.iter()).take_while(|(a, b)| a == b).count();
+    let from = same + usize::from(short.len() == long.len());
+    let figure = |all: &[char]| all.get(same).is_some_and(|c| c.is_numeric());
+    from <= short.len() && short[from..] == long[same + 1..] && !figure(short) && !figure(long)
+}
+
+/// Whether two names are one: the same letters, or one letter apart in a word of five or more.
+fn alike<T: AsRef<str>>(a: &[T], b: &[T]) -> bool {
+    let all = |words: &[T]| words.iter().map(AsRef::as_ref).collect::<String>();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if all(a) == all(b) {
+        return true;
+    }
+    let mut other = a.iter().zip(b).filter(|(a, b)| a.as_ref() != b.as_ref());
+    a.len() == b.len() && other.next().is_some_and(|(a, b)| one_letter_apart(a.as_ref(), b.as_ref())) && other.next().is_none()
+}
+
+/// Whether the words are this name, with nothing but notes around it.
+fn says(words: &[String], name: &[String]) -> bool {
+    let before = words.iter().take_while(|w| is_note(w)).count();
+    let after = words.iter().rev().take_while(|w| is_note(w)).count();
+    (0..=before).any(|from| (words.len() - after..=words.len()).any(|to| from < to && alike(&words[from..to], name)))
+}
+
+/// The parts of a strict title. What stands after "feat." is one of its own.
+fn parts(title: &str) -> Vec<&str> {
+    let mut parts = vec![title];
+    let marks: [&str; 19] =
+        ["|", "｜", "(", ")", "[", "]", "{", "}", "–", "—", "•", "#", ": ", " -", "- ", " ll ", " feat. ", " ft. ", " featuring "];
+    for mark in marks {
+        parts = parts.into_iter().flat_map(|part| part.split(mark)).collect();
+    }
+    parts.retain(|part| part.chars().any(char::is_alphanumeric));
+    parts
+}
+
+/// "Mira Vale - Topic", "MiraValeVEVO" and "Mira Vale Official" are Mira Vale.
+fn is_channel_of(channel: &str, name: &str) -> bool {
+    let bare = |text: &str| strict(text).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (channel, name) = (bare(channel.strip_suffix(TOPIC).unwrap_or(channel)), bare(name));
+    let short = ["vevo", "official"].iter().find_map(|end| channel.strip_suffix(end)).unwrap_or(&channel);
+    !name.is_empty() && (channel == name || short == name)
+}
+
+/// What a line asks for.
+struct Wanted {
+    title: Words,
+    albums: Vec<Words>,
+    artists: Vec<Words>,
+    names: Vec<String>,
+    /// Words of its title that a recording of the song itself does not have.
+    others: Words,
+    /// The same with those of its album and its artists, which a video may have too.
+    allowed: Words,
+    live: bool,
+    languages: Words,
+    seconds: Option<f64>,
+}
+
+/// A title without a language, which says for whom the film was dubbed: "Paper Boats - Telugu".
+fn without_language(title: &str) -> String {
+    let foreign = |part: &str| words(part).iter().all(|w| LANGUAGES.contains(&w.as_str()));
+    let of_name: Vec<&str> = parts(title).into_iter().filter(|part| !foreign(part)).collect();
+    if of_name.len() == parts(title).len() || of_name.is_empty() { title.to_string() } else { of_name.join(" ") }
+}
+
+impl Wanted {
+    fn of(line: &ImportSong) -> Self {
+        let title = strict(&line.title);
+        let album = line.album.as_deref();
+        let (bare, _) = without_film(&title);
+        let said = words(&bare);
+        let around = words(&strict(&format!("{} {}", album.unwrap_or_default(), line.artist)));
+        let among = |list: &[&str], words: &[String]| words.iter().filter(|w| list.contains(&w.as_str())).cloned().collect::<Words>();
+        Self {
+            title: words(&loose(&without_language(&bare))),
+            albums: albums_of(&title, album).iter().map(|name| words(name)).collect(),
+            artists: artist_keys(&line.artist).iter().map(|name| words(name)).collect(),
+            names: artist_keys(&line.artist),
+            others: among(&OTHERS, &said),
+            allowed: among(&OTHERS, &[said.clone(), around.clone()].concat()),
+            live: is_live(&bare, album),
+            languages: among(&LANGUAGES, &[said, around].concat()),
+            seconds: line.duration.filter(|s| *s > 0.0),
+        }
+    }
+
+    fn is_artist(&self, name: &[String]) -> bool {
+        self.artists.iter().any(|artist| says(name, artist))
+    }
+
+    /// Whether a part names the film or album, or somebody who sings here.
+    fn speaks(&self, part: &str) -> (bool, bool) {
+        let whole = words(part);
+        let album = self.albums.iter().any(|album| says(&whole, album));
+        let people = part.split([',', '&', '/']).flat_map(|some| some.split(" and "));
+        (album, self.is_artist(&whole) || people.into_iter().any(|name| self.is_artist(&words(name))))
+    }
+
+    /// Where the title stands among the parts, as from and to. A bracket in it makes several parts of it.
+    fn title_in(&self, parts: &[&str]) -> Vec<(usize, usize)> {
+        let said: Vec<Words> = parts.iter().map(|part| words(part)).collect();
+        let spans = (0..said.len()).flat_map(|from| (from + 1..=said.len().min(from + 3)).map(move |to| (from, to)));
+        spans.filter(|(from, to)| says(&said[*from..*to].concat(), &self.title)).collect()
+    }
+
+    /// Another recording than the one that is asked for, by what it says of itself.
+    fn is_another(&self, video: &Video) -> bool {
+        let title = strict(video.title);
+        let said = words(&title);
+        let has = |word: &str| said.iter().any(|w| w == word);
+        let foreign = LANGUAGES.iter().any(|l| has(l)) && !self.languages.is_empty() && !self.languages.iter().any(|l| has(l));
+        foreign
+            || said.iter().any(|w| OTHERS.contains(&w.as_str()) && !self.allowed.contains(w))
+            || self.others.iter().any(|w| !has(w))
+            || (self.live && !["live", "unplugged", "concert"].iter().any(|w| has(w)))
+            || words(&strict(video.channel)).iter().any(|w| OTHERS_CHANNELS.contains(&w.as_str()) && !self.allowed.contains(w))
+    }
+
+    fn fits(&self, video: &Video) -> Option<Fit> {
+        if self.title.is_empty() || self.is_another(video) {
+            return None;
+        }
+        let (title, film) = without_film(&strict(video.title));
+        let parts = parts(&title);
+        let spoken: Vec<(bool, bool)> = parts.iter().map(|part| self.speaks(part)).collect();
+        let film = film.is_some_and(|film| self.albums.iter().any(|album| alike(album, &words(&film))));
+        let channel = self.names.iter().any(|name| is_channel_of(video.channel, name)) || self.is_artist(&words(&strict(video.channel)));
+        let away = apart(self.seconds, Some(video.seconds));
+        let mut best = None;
+        for (from, to) in self.title_in(&parts) {
+            let around = || spoken[..from].iter().chain(&spoken[to..]);
+            let film = film || around().any(|(album, _)| *album);
+            // "Oro Lind - Paper Boats" is hers, whoever has the channel
+            let known = |at: usize| spoken[at].0 || spoken[at].1 || words(parts[at]).iter().all(|w| is_note(w));
+            if !film && !around().any(|(_, artist)| *artist) && !(channel && (0..from).all(known)) {
+                continue;
+            }
+            best = best.max(match away {
+                Some(s) if s <= SAME_S => Some(Fit::Sure),
+                Some(s) if s <= WITH_SCENE_S && film && video.official => Some(Fit::WithScene),
+                // without a length to go by it has to come from a channel that is known to be the artist's or a label's
+                None if video.official => Some(Fit::Sure),
+                _ => None,
+            });
+        }
+        best
+    }
+
+    /// The first of the best.
+    fn best(&self, videos: &[Video], fits: impl Fn(&Video) -> Option<Fit>) -> Option<usize> {
+        let key = |video: &Video, fit| {
+            let foreign = self.languages.is_empty() && words(&strict(video.title)).iter().any(|w| LANGUAGES.contains(&w.as_str()));
+            let tenths = apart(self.seconds, Some(video.seconds)).map_or(0, |s| (s * 10.0) as i64);
+            (std::cmp::Reverse(fit), foreign, !video.official, tenths)
+        };
+        let fitting = videos.iter().enumerate().filter_map(|(at, video)| Some((key(video, fits(video)?), at)));
+        fitting.min().map(|(_, at)| at)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    WithScene,
+    Sure,
+}
+
+/// The one of `videos`, found by a line's names, that surely is its song. `last`: nothing closer will be looked for, so
+/// that a label's video with a scene around the song will do.
+pub fn by_names(line: &ImportSong, videos: &[Video], last: bool) -> Option<usize> {
+    let wanted = Wanted::of(line);
+    wanted.best(videos, |video| wanted.fits(video).filter(|fit| last || *fit == Fit::Sure))
+}
+
+/// The one of `videos`, found by the code of a line's recording, that is its song. A search for a code nobody has may
+/// find anything: the length has to fit, and the title or the channel speak for it.
+pub fn by_code(line: &ImportSong, videos: &[Video]) -> Option<usize> {
+    let wanted = Wanted::of(line);
+    wanted.best(videos, |video| {
+        let title = strict(video.title);
+        let titled = !wanted.title_in(&parts(&without_film(&title).0)).is_empty();
+        match apart(wanted.seconds, Some(video.seconds)) {
+            Some(s) => (s <= SAME_S && (titled || video.official)).then_some(if titled { Fit::Sure } else { Fit::WithScene }),
+            None => titled.then_some(Fit::Sure),
+        }
+    })
+}
+
+/// What to search for by the film or album a line names; `None` where it names none.
+pub fn film_words(line: &ImportSong) -> Option<String> {
+    let title = strict(&line.title);
+    let film = albums_of(&title, line.album.as_deref()).pop()?;
+    Some(format!("{} {film}", loose(&without_language(&without_film(&title).0))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(title: &str, artist: &str, album: &str, duration: Option<f64>) -> ImportSong {
+        let album = Some(album.to_string()).filter(|a| !a.is_empty());
+        ImportSong { title: title.into(), artist: artist.into(), album, duration, ..ImportSong::default() }
+    }
+
+    fn video<'a>(title: &'a str, channel: &'a str, seconds: f64, official: bool) -> Video<'a> {
+        Video { title, channel, seconds, official }
+    }
+
+    /// Whether a line is found in a video of somebody's channel, three seconds longer.
+    fn found(line: &ImportSong, title: &str, channel: &str) -> bool {
+        by_names(line, &[video(title, channel, 203.0, false)], true).is_some()
+    }
+
+    #[test]
+    fn title_and_artist_in_any_of_the_ways_they_are_written() {
+        let boats = line("Paper Boats", "Mira Vale, Oro Lind", "", Some(200.0));
+        for (title, channel, surely) in [
+            ("Paper Boats", "Mira Vale - Topic", true),
+            ("Paper Boats (Official Music Video) [4K]", "MiraValeVEVO", true),
+            ("Mira Vale - Paper Boats (Lyrics)", "Some Fan", true),
+            ("Paper Boats – Oro Lind", "Some Fan", true),
+            ("Paper Boats feat. Oro Lind", "Some Fan", true),
+            ("Paper Boats (Remastered 2011)", "Mira Vale", true),
+            ("Fen Harker, Mira Vale - Paper Boats", "Some Fan", true),
+            ("Paper Boats", "Some Fan", false),
+            ("Fen Harker - Paper Boats", "Mira Vale", false),
+            ("Paper Planes", "Mira Vale", false),
+            ("More Paper Boats", "Mira Vale", false),
+            ("Mira Vale", "Mira Vale", false),
+        ] {
+            assert_eq!(found(&boats, title, channel), surely, "{title} of {channel}");
+        }
+        assert!(!found(&line("Paper Boats", "", "", Some(200.0)), "Paper Boats", "Some Fan"));
+        assert!(!found(&line("?!", "Mira Vale", "", Some(200.0)), "?!", "Mira Vale"));
+    }
+
+    #[test]
+    fn a_song_of_a_film_is_known_by_the_film() {
+        for (title, album) in [
+            ("Paper Boats", "Glass Harbor (Original Motion Picture Soundtrack)"),
+            (r#"Paper Boats (From "Glass Harbor")"#, "Hits of the Sea"),
+            (r#"Paper Boats - From "Glass Harbor""#, ""),
+            ("Paper Boats [TELUGU]", "Glass Harbor (Telugu)"),
+            ("Paper Boats - Telugu", "Glass Harbor"),
+        ] {
+            let boats = line(title, "Somebody Wrong", album, Some(200.0));
+            for (title, surely) in [
+                ("Paper Boats Full Video Song | Glass Harbor | Fen Harker, Ines", true),
+                ("Glass Harbor Movie Songs || Paper Boats Lyrical Video || Ines", true),
+                ("Glass Harbor Telugu Movie - Paper Boats - Fen Harker", true),
+                (r#"Paper Boats (From "Glass Harbor")"#, true),
+                ("Paper Boats ll Glass Harbour ll Fen Harker", true),
+                ("Paper Boats | Other Harbor | Fen Harker", false),
+                ("Glass Harbor | Fen Harker", false),
+                ("Paper Boats Audio Song", false),
+            ] {
+                assert_eq!(found(&boats, title, "Tide Music"), surely, "{} in {title}", boats.title);
+            }
+        }
+        assert_eq!(film_words(&line(r#"Paper Boats (From "Glass Harbor")"#, "", "Hits", None)).as_deref(), Some("paper boats glass harbor"));
+        assert_eq!(film_words(&line("Paper Boats", "Mira Vale", "", None)), None);
+    }
+
+    #[test]
+    fn another_recording_is_taken_only_where_it_is_asked_for() {
+        let boats = line("Paper Boats", "Mira Vale", "Harbor", Some(200.0));
+        for other in ["Live at the Pier", "Piano Cover", "Karaoke", "Slowed + Reverb", "Reaction", "DJ Remix", "WhatsApp Status", "Part 2", "Female Version"] {
+            assert!(!found(&boats, &format!("Mira Vale - Paper Boats ({other})"), "Mira Vale"), "{other}");
+            let asked = line(&format!("Paper Boats ({other})"), "Mira Vale", "Harbor", Some(200.0));
+            assert!(found(&asked, &format!("Mira Vale - Paper Boats ({other})"), "Mira Vale"), "{other}");
+            assert!(!found(&asked, "Mira Vale - Paper Boats", "Mira Vale"), "{other}");
+        }
+        assert!(!found(&boats, "Paper Boats | Mira Vale", "Karaoke Harbor"));
+        let concert = line("Paper Boats", "Mira Vale", "Live in Oslo", Some(200.0));
+        assert!(!found(&concert, "Mira Vale - Paper Boats", "Mira Vale"));
+        assert!(found(&concert, "Mira Vale - Paper Boats (Live)", "Mira Vale"));
+        assert!(!found(&line("Paper Boats", "Mira Vale", "Harbor (Telugu)", Some(200.0)), "Paper Boats (Hindi) | Harbor", "Mira Vale"));
+    }
+
+    #[test]
+    fn one_letter_is_forgiven_in_a_longer_word_and_nowhere_else() {
+        for (a, b, one) in [
+            ("vayyari", "vayari", true),
+            ("harbor", "harbour", true),
+            ("gajulu", "gagulu", true),
+            ("harbor", "barber", false),
+            ("vale", "vole", false),
+            ("song1", "song2", false),
+            ("harbor", "harbors2", false),
+        ] {
+            assert_eq!((one_letter_apart(a, b), one_letter_apart(b, a)), (one, one), "{a} {b}");
+        }
+        for (a, b, one) in [
+            ("low tide", "lowtide", true),
+            ("night harbor", "night harbour", true),
+            ("night harbor", "nights harbour", false),
+            ("theme harbor i", "theme harbor ii", false),
+            ("harbor", "harbor nights", false),
+        ] {
+            assert_eq!(alike(&words(a), &words(b)), one, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn the_length_decides_and_a_scene_around_it_only_at_the_end() {
+        let boats = line("Paper Boats", "Mira Vale", "Harbor", Some(200.0));
+        let of_film = |seconds, official| video("Paper Boats | Harbor", "Tide Music", seconds, official);
+        let by_her = |seconds| video("Mira Vale - Paper Boats", "Mira Vale", seconds, true);
+        for (seconds, sure) in [(205.0, true), (195.0, true), (206.0, false)] {
+            assert_eq!(by_names(&boats, &[by_her(seconds)], true).is_some(), sure, "{seconds}");
+        }
+        assert_eq!(by_names(&boats, &[of_film(214.0, true)], false), None, "a closer one may still come");
+        assert_eq!(by_names(&boats, &[of_film(214.0, true)], true), Some(0));
+        assert_eq!(by_names(&boats, &[of_film(214.0, false)], true), None);
+        assert_eq!(by_names(&boats, &[of_film(216.0, true)], true), None);
+        assert_eq!(by_names(&boats, &[of_film(210.0, true), of_film(204.0, false)], true), Some(1));
+        assert_eq!(by_names(&boats, &[of_film(200.0, false), of_film(203.0, true), of_film(201.0, true)], true), Some(2));
+        for unknown in [None, Some(0.0)] {
+            let boats = line("Paper Boats", "Mira Vale", "Harbor", unknown);
+            assert_eq!(by_names(&boats, &[of_film(200.0, false), of_film(300.0, true)], true), Some(1));
+        }
+    }
+
+    #[test]
+    fn a_code_alone_is_not_enough() {
+        let boats = line("Paper Boats", "Mira Vale", "Harbor", Some(200.0));
+        assert_eq!(by_code(&boats, &[video("Paper Boats", "Release - Topic", 204.0, true)]), Some(0));
+        assert_eq!(by_code(&boats, &[video("紙の舟", "Tide Music", 200.0, true), video("Paper Boats", "Some Fan", 203.0, false)]), Some(1));
+        assert_eq!(by_code(&boats, &[video("紙の舟", "Tide Music", 200.0, true)]), Some(0));
+        assert_eq!(by_code(&boats, &[video("Paper Boats", "Tide Music", 206.0, true)]), None);
+        assert_eq!(by_code(&boats, &[video("Low Tide", "Some Fan", 200.0, false)]), None);
+        let boats = line("Paper Boats", "Mira Vale", "Harbor", None);
+        assert_eq!(by_code(&boats, &[video("Low Tide", "Tide Music", 200.0, true), video("Paper Boats", "Some Fan", 90.0, false)]), Some(1));
+    }
+}

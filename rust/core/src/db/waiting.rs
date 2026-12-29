@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
-pub use super::matching::is_surely;
 use super::queries::{ImportSong, chrono_now, fitting_trim};
 use crate::csv_list::{self, Entry};
 use crate::m3u;

@@ -25,6 +25,7 @@ pub mod scrobble;
 pub mod servers;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod videos;
 pub mod waiting;
 
 use anyhow::{Context, Result};

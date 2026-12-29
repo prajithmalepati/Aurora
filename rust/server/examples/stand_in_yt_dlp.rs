@@ -1,6 +1,7 @@
 //! In place of yt-dlp in tests: it goes nowhere, and answers from the files beside it.
 //!
-//! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound. `mode`, if it is there:
+//! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound and, if a label gave it, the
+//! `isrc` it is found by. `mode`, if it is there:
 //! `offline`, `old`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
 
@@ -51,7 +52,10 @@ fn main() -> anyhow::Result<()> {
     let what = args.last().map(String::as_str).unwrap_or_default();
     if let Some((_, words)) = what.strip_prefix("ytsearch").and_then(|rest| rest.split_once(':')) {
         let words = words.to_lowercase();
-        let named = |s: &Value| format!("{} {}", s["title"].as_str().unwrap_or(""), s["channel"].as_str().unwrap_or("")).to_lowercase();
+        let named = |s: &Value| {
+            let text = |key: &str| s[key].as_str().unwrap_or("");
+            format!("{} {} \"{}\"", text("title"), text("channel"), text("isrc")).to_lowercase()
+        };
         let found: Vec<&Value> = songs.iter().filter(|s| words.split_whitespace().all(|w| named(s).contains(w))).collect();
         println!("{}", json!({"_type": "playlist", "entries": found}));
         return Ok(());
