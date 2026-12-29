@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Media3 asks for this name: the app icon's arc in one colour, for the notification and the status bar -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="180" android:viewportHeight="180">
+    <group android:translateX="-41" android:translateY="-21">
+        <path
+            android:pathData="M55,145 C66,108 92,70 124,79 C150,92 168,84 188,97 C216,115 209,140 190,145"
+            android:strokeColor="#FFFFFFFF" android:strokeWidth="15"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+</vector>
