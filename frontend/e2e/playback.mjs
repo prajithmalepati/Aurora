@@ -1076,7 +1076,7 @@ async function smallHelps({ page, lib }) {
   const made = { songs: [], playlists: [] }
   try {
     const pages = (await side.locator("nav button").allInnerTexts()).join()
-    check("small helps: the pages stand in their order", pages === "All Songs,Recently Added,History,Folders,Mix,Albums,Discover", pages)
+    check("small helps: the pages stand in their order", pages === "All Songs,Recently Added,History,Folders,Mix,Albums", pages)
 
     check("small helps: the heading says what smart playlists are",
       (await side.getByTitle("Fill themselves by a rule, such as added this month").count()) === 1)
@@ -4380,14 +4380,6 @@ async function phoneTouch({ lib }) {
     const box = await page.getByRole("switch", { name: "Include subfolders" }).boundingBox()
     check("phone: a switch keeps its shape", Math.round(box.width) === 40 && Math.round(box.height) === 24, JSON.stringify(box))
 
-    await library("Discover")
-    const line = page.getByRole("group", { name: "Genre" })
-    await line.getByRole("button", { name: "Country", exact: true }).tap()
-    await library("Folders")
-    await library("Discover")
-    const [genres, chosen] = [await line.boundingBox(), await line.locator('[aria-pressed="true"]').boundingBox()]
-    check("phone: the genres are one line, open at the chosen one", genres.height < 60 && chosen.x > 0 && chosen.x + chosen.width <= 412, JSON.stringify([genres, chosen]))
-
     await library("Albums")
     await page.locator('.night-main [aria-label^="Open "]').first().tap()
     await page.getByRole("button", { name: "Back to Albums" }).waitFor()
@@ -4526,6 +4518,8 @@ async function youTube({ page }) {
 
     await stop()
     youtube.gone([10, 7])
+    // its address may have been asked for while the song before it played, and would still work
+    youtube.state.ended.add(7)
     await type("tide ")
     await row("Glasshouse").click()
     check("youtube: a song that is gone is passed over", await played("Seven Quiet Rooms with a Very Long Name That Does Not Fit Its Line on Any Window"))
@@ -4562,9 +4556,9 @@ async function youTube({ page }) {
 }
 
 /** Gray rows of a playlist play from YouTube while it is on; one that is not there is passed over. */
-async function grayRows({ page }) {
+async function grayRows({ page, lib }) {
   const youtube = await fakeYouTube(8013)
-  const { data: [song, other] } = await apiCall("GET", "/songs?limit=2&sort=title")
+  const [song, other] = [lib.get("len_20s.flac"), lib.get("len_300s.flac")]
   const name = `e2e gray ${Date.now()}`
   const form = new FormData()
   const table = ["Title,Artist,Duration (ms)", `"Salt on the Window","Tessa Tide",5000`, `"Nowhere To Be Found","Nobody",200000`,
