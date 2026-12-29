@@ -6,6 +6,7 @@ import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { guestOfRow } from "@/lib/guestSongs"
 import { toast } from "@/lib/toast"
+import { libraryChanged } from "@/mix/stale"
 import { learn } from "@/stores/outsideStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { rowSource } from "@/stores/youtubeStore"
@@ -55,6 +56,8 @@ function take(now: Finding | null): void {
   useFinding.setState({ now })
   const goesOn = now?.stage === "running" || now?.stage === "resting"
   if (now?.stage === "ended" && was?.run === now.run && was.stage !== "ended") {
+    // the playlist's picture is made of the covers that were found
+    libraryChanged()
     if (now.said) toast.error(now.said)
     else toast.success(`${now.found.toLocaleString()} of ${now.total.toLocaleString()} missing songs found on YouTube`)
   }
