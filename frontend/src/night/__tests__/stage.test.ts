@@ -13,6 +13,7 @@ function world() {
     chrome: [] as Chrome[],
     songs: [] as [SceneSong[], number][],
     levels: [] as number[],
+    unfollowed: [] as number[],
     lifts: [] as boolean[],
     ground: [] as string[],
     held: [] as (Held | null)[],
@@ -48,7 +49,10 @@ function world() {
     redraw: () => {},
     dispose: () => {},
   }
-  const stage = new Stage({ position: () => 0, loadLevels: async () => null })
+  const stage = new Stage({ position: () => 0, followLevels: (song, hear) => {
+    queueMicrotask(() => hear(null))
+    return () => void calls.unfollowed.push(song.id)
+  } })
   return { stage, scene, calls }
 }
 
@@ -110,6 +114,9 @@ describe("Stage", () => {
     w.stage.setQueue([song(1), song(2), song(3)], 1)
     await settle()
     expect(w.calls.levels).toEqual([1, 2, 3])
+    expect(w.calls.unfollowed).toEqual([1])
+    w.stage.detach()
+    expect(w.calls.unfollowed).toEqual([1, 2, 3])
   })
 
   it("keeps a wall's boxes and the queue's covers together", () => {

@@ -4,7 +4,7 @@ import { echo } from "../echo"
 
 vi.mock("../appStage", async () => {
   const { Stage } = await import("../stage")
-  return { stage: new Stage({ position: () => 0, loadLevels: async () => null }) }
+  return { stage: new Stage({ position: () => 0, followLevels: () => () => {} }) }
 })
 
 /** a canvas whose paint is written down */

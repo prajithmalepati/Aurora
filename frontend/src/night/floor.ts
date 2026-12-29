@@ -74,6 +74,13 @@ export class Floor {
     return copies
   }
 
+  /** Another picture takes the layer of `was`, on every tile that shows it. Returns the layer, or -1 without one. */
+  swap(was: string, picture: string): number {
+    const layer = this.held.includes(picture) ? -1 : this.held.indexOf(was)
+    if (layer >= 0) this.held[layer] = picture
+    return layer
+  }
+
   /** Deal the rows that need it after rolling `roll` units. Returns which changed. */
   turn(roll: number): number[] {
     const changed: number[] = []
