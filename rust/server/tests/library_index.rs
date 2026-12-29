@@ -18,6 +18,10 @@ const COLUMNS: [&str; 16] = [
 ];
 
 async fn index(conn: Connection) -> Value {
+    ask(conn, "/api/library/index").await
+}
+
+async fn ask(conn: Connection, address: &str) -> Value {
     let app = aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
@@ -26,7 +30,7 @@ async fn index(conn: Connection) -> Value {
         watcher_handle: None,
         aurora_token: None,
     }));
-    let request = Request::get("/api/library/index").body(Body::empty()).unwrap();
+    let request = Request::get(address).body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -113,4 +117,26 @@ async fn an_empty_library_has_empty_columns() {
     }
     assert_eq!(body["data"]["tags"], json!([]));
     assert_eq!(body["data"]["playlists"], json!([]));
+}
+
+#[tokio::test]
+async fn the_ground_gets_each_cover_once_from_all_over_the_library() {
+    let conn = library();
+    run(
+        &conn,
+        "INSERT INTO songs (id, title, artist, album_art_path, source, created_at, updated_at)
+           VALUES (8, 'Same cover', 'A', 'x.jpg', 'local_scan', 'n', 'n'), (9, 'No cover', 'A', NULL, 'local_scan', 'n', 'n');
+         WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 1099)
+           INSERT INTO songs (id, title, artist, album_art_path, source, created_at, updated_at)
+             SELECT i, 'Song', 'B', i || '.jpg', 'local_scan', 'n', 'n' FROM n;",
+    );
+    let ids = |answer: &Value| answer["data"].as_array().unwrap().iter().map(|s| s["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    let all = ids(&ask(conn, "/api/library/covers").await);
+    assert_eq!(all.len(), 256);
+    // not the first ones of one corner
+    assert!(all.iter().filter(|id| **id >= 600).count() > 80, "{all:?}");
+
+    let mut few = ids(&ask(library(), "/api/library/covers").await);
+    few.sort_unstable();
+    assert_eq!(few, [3, 7], "a missing song has no cover on the ground");
 }
