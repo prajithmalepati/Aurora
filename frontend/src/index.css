@@ -222,6 +222,38 @@
     text-align: left;
   }
 
+  /* plays a list from its row in the side bar: pressed anywhere on the picture, which stays to be seen */
+.list-play {
+  position: absolute;
+  left: 12px;
+  top: calc(50% - 16px);
+  z-index: 3;
+  display: grid;
+  place-items: end;
+  width: 42px;
+  height: 36px;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.list-play span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--night-lit);
+  color: var(--on-lit);
+  transition: background-color 0.15s;
+}
+.group:hover > .list-play,
+.group:has(:focus-visible) > .list-play {
+  opacity: 1;
+}
+.list-play:hover span {
+  background: color-mix(in oklab, var(--night-lit), white 35%);
+}
+
   /* ---------- surfaces ---------- */
 .menu {
   background: var(--panel);

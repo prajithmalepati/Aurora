@@ -1,5 +1,5 @@
-//! The first covers of a playlist, for its picture in the side bar: a few short rows, where the list itself can be
-//! twenty thousand long ones.
+//! A few covers without the list they belong to, which can be twenty thousand long rows: the first of a playlist, for
+//! its picture in the side bar, and some of the whole library, for the ground.
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter};
@@ -58,6 +58,18 @@ pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
             }
         }
     }
+    Ok(covers)
+}
+
+/// Up to `most` covers from all over the library, each picture once. The same library gives the same ones, and a song
+/// more changes few of them.
+pub fn of_library(conn: &Connection, most: usize) -> Result<Vec<Value>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM songs s WHERE {HAS_COVER} AND s.missing_since IS NULL \
+         GROUP BY COALESCE(NULLIF(s.album_art_path, ''), s.artwork_url) HAVING s.id = MIN(s.id) \
+         ORDER BY (s.id * 2654435761) % 4294967296 LIMIT ?1"
+    ))?;
+    let covers = stmt.query_map([most as i64], |row| Ok(read(row)?.0))?.collect::<rusqlite::Result<_>>()?;
     Ok(covers)
 }
 

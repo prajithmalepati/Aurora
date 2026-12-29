@@ -18,6 +18,8 @@ export interface Sprite {
   z: number
   /** how far its light reaches, against the song page */
   wide?: number
+  /** on its way to or from a wall: it stands before the land under a list */
+  over?: boolean
 }
 
 /** A pane of glass to draw over the scene, in CSS pixels. */
@@ -37,7 +39,9 @@ export interface GlassPane {
 type Uniform = number | number[]
 
 export interface RoomFrame {
-  u: Record<string, Uniform> & { uNP: number; uF: number }
+  u: Record<string, Uniform> & { uF: number }
+  /** camera and light of the wall, in place of those of the ground */
+  wall: Record<string, Uniform>
   /** advance the aurora picture this frame */
   sky: boolean
   env: Uint8Array
@@ -59,8 +63,7 @@ export interface RoomFrame {
   aurora: S.Aurora
   /** how strong its light is, on every page alike */
   skyLight: number
-  /** how much of the page is without covers and their ground, 0..1 */
-  plain: number
+
   /** where that sky is held down behind a list: from, fully from, how much, and the side bar's edge */
   list: number[]
   /** its colour as shown, 0..1 */
@@ -145,6 +148,8 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
   const made: (() => void)[] = []
   const float = gl.getExtension("EXT_color_buffer_float")
   const HDR = float ? gl.R11F_G11F_B10F : gl.RGBA8
+  // the scene's own picture says in its alpha where a wall's covers are
+  const SCENE = float ? gl.RGBA16F : gl.RGBA8
 
   const sh = (type: number, source: string) => {
     const shader = gl.createShader(type)!
@@ -294,7 +299,7 @@ function build(gl: WebGL2RenderingContext, tileCount: number, layers: number) {
     }
     return made
   }
-  return { HDR, programs, aurora, thumbs, hi, sharp, floor, reader, noise, env, wall, ground, empty, target, drop, free }
+  return { HDR, SCENE, programs, aurora, thumbs, hi, sharp, floor, reader, noise, env, wall, ground, empty, target, drop, free }
 }
 
 export function createRoom(
@@ -382,10 +387,10 @@ export function createRoom(
     const h2 = (canvas.height = Math.max(8, Math.round(h * d)))
     gl.activeTexture(gl.TEXTURE0)
     res.drop(T)
-    const { target, HDR } = res
+    const { target, HDR, SCENE } = res
     const sky = skySize(w2)
     T = {
-      s: target(w2, h2, HDR, false),
+      s: target(w2, h2, SCENE, false),
       q: target(w2 >> 2, h2 >> 2, HDR, true),
       b: target(w2 >> 3, h2 >> 3, HDR, false),
       a: target(sky.w, sky.h, HDR, true),
@@ -409,7 +414,7 @@ export function createRoom(
     if (lost || !T) return
     const { programs: p, noise, env, empty, wall, ground, thumbs, floor, hi, sharp } = res
     const R = [canvas.width, canvas.height]
-    const np = f.u.uNP
+
     const base = { ...f.u, uNoise: 2, uSky: 1, uEnv: 3, uSkyLod: Math.log2(T.a.w / SKY_MIN) }
     bind(2, noise)
     gl.disable(gl.BLEND)
@@ -436,28 +441,32 @@ export function createRoom(
     set(p.back, { ...base, uRes: R, uF: f.u.uF * D, uView: [k, ox * D, oy * D], uHor2: [f.rim[0] * D, f.rim[1]], uAur: f.skyLight })
     full()
 
+    // what stands on the ground leaves the alpha as it is, what stands before it writes there
+    const onGround = () => gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+    const before = () => gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, sharp)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
     gl.useProgram(p.tile.p)
-    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uTilt: f.tilt, uBeat: f.beat, uMir: 0, uRoll: [0, 0], uDpr: D, uHead: f.head })
-    if (f.wallFade > 0.003) {
-      gl.bindVertexArray(wall.vao)
-      gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
-      gl.activeTexture(gl.TEXTURE4)
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, sharp)
-      gl.activeTexture(gl.TEXTURE0)
-      set(p.tile, { uCopy: [0, 0], uFade: f.wallFade, uFog: 1e5, uSharp: 4 })
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
-    }
+    set(p.tile, { ...base, uRes: [W, H], uArr: 0, uSharp: 4, uDpr: D, uTilt: [0, 0], uBeat: f.beat, uHead: f.head })
     if (f.fieldFade > 0.003) {
+      onGround()
       gl.bindVertexArray(ground.vao)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, floor)
-      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.hor, uDpr: D, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
+      set(p.tile, { uFade: f.fieldFade, uFog: 1700, uMir: f.hor, uRim: f.hor, uCopy: f.floor.at, uRoll: [f.floor.roll % DEPTH, DEPTH] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ROWS * COLS)
     }
+    if (f.wallFade > 0.003 && f.count) {
+      before()
+      gl.bindVertexArray(wall.vao)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
+      gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
+      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
+    }
+    onGround()
     if (f.sprites.length) {
       gl.bindVertexArray(empty)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, hi)
@@ -470,15 +479,17 @@ export function createRoom(
         }
       }
       for (const s of f.sprites) {
+        if (s.over) before()
         set(p.spr, { uBox: [s.x, s.y, s.s, 1], uM: s.glow > 0.02 ? 220 : 60, uWide: s.wide ?? 1, uLayer: s.layer, uA: s.a, uL: s.l, uRefl: 0, uGlow: s.glow, uTint: s.tint })
         quad()
+        if (s.over) onGround()
       }
     }
 
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
     bind(0, T.s.t)
-    // the sky alone is darker than what glows: a plain page needs neither the small copy nor the glow
+    // the sky alone is darker than what glows: it needs neither the small copy nor the glow
     const glow = f.bloom > 0.003 && (f.sprites.length > 0 || f.fieldFade > 0.003 || (f.wallFade > 0.003 && f.count > 0))
     const glass = f.glass.length > 0
     if (glow || glass) {
@@ -499,7 +510,7 @@ export function createRoom(
     }
     into(null)
     gl.useProgram(p.comp.p)
-    set(p.comp, { uS: 0, uB: 3, uRes: R, uNP: np * (1 - f.plain), uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
+    set(p.comp, { uS: 0, uB: 3, uRes: R, uBloom: glow ? f.bloom : 0, uK: D, uShore: [f.shore[0] * D, f.shore[1] * D, f.shore[2]], uLand: f.land, uList: [f.list[0] * D, f.list[1] * D, f.list[2], f.list[3] * D], uWater: [f.hor * D, f.around ? 1 : 0] })
     full()
     if (!glass) return
     gl.enable(gl.BLEND)

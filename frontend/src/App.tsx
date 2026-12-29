@@ -11,6 +11,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useServerStore } from "@/stores/serverStore"
 import { followKept } from "@/stores/keptStore"
+import { followLibrary } from "@/mix/ground"
 import { useReveal } from "@/stores/revealStore"
 import { useSmartPlaylistStore } from "@/stores/smartPlaylistStore"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
@@ -121,6 +122,9 @@ function App() {
   }, [])
 
   useEffect(followKept, [])
+
+  // eslint-disable-next-line aurora/no-new-effect -- the ground follows the library for as long as the app is there
+  useEffect(followLibrary, [])
 
   // One-shot queue restore from saved ids (independent of the songs list)
   useEffect(() => {
