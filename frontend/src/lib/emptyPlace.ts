@@ -47,7 +47,7 @@ export function emptyPlace(place: Place): Words {
     case "genre":
       return { title: "Nothing here right now.", hint: "Choose another genre.", action: "Popular now" }
     case "offline":
-      return { title: `${place.name} cannot be reached.`, hint: "Discover needs the internet. Your own songs play without it.", action: "Try again" }
+      return { title: `${place.name} cannot be reached.`, hint: "Check your internet connection, or try again in a moment. Your own songs play without it.", action: "Try again" }
     case "discover-off":
       return { title: "Discover is switched off.", hint: "Switch its source on under Connections, Add-ons.", action: "Open Settings" }
     case "unreadable":

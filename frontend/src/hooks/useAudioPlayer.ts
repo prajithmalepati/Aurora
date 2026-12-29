@@ -14,8 +14,7 @@ import { playsChanged } from "@/lib/playsChanged"
 import { queueIds } from "@/lib/queueIds"
 import { serverFault } from "@/lib/serverFault"
 import { heardFrom } from "@/lib/shellMedia"
-import { isGuest } from "@/lib/guestSongs"
-import { sourceName, sourceOf, streamUrl } from "@/lib/songSource"
+import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
 import { isHere } from "@/stores/keptStore"
 import { useAddonStore } from "@/stores/addonStore"
@@ -112,14 +111,14 @@ function streamSource(
   }
 }
 
-/** Its sound comes through the sidecar from elsewhere, at an address that is known: a song of the user's server, or one
- *  that plays without being in the library. */
-const isStreamed = (song: Song) => sourceOf(song.source).kind === "server" || isGuest(song)
+/** Its sound comes through the sidecar from elsewhere, at an address that is known: a song of the user's server, or
+ *  of a source that comes with Aurora. */
+const isStreamed = (song: Song) => sourceOf(song.source).kind === "server" || comesWithAurora(song.source)
 
 /** A song whose address is known without asking: a file, or a streamed one. */
 function readySource(songId: string, song: Song, gapless = false): PlaybackSource | null {
   if (song.file_path) return streamSource(songId, song.file_path, gapless)
-  if (isGuest(song)) return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
+  if (comesWithAurora(song.source)) return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless }
   if (!isStreamed(song)) return null
   // the address has no ending, so the engine is told the format; it reads the real one from the answer
   return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless, songId, local: isHere(song.id) }
@@ -154,8 +153,13 @@ async function reportFailure(
 /** A server that does not answer is named, in one message however many of its songs fail. */
 async function reportServerFailure(songId: string, song: Song, failure: EngineFailure, context: "load" | "play") {
   const name = sourceName(song.source, useAddonStore.getState().addons, useServerStore.getState().servers)!
-  if (isGuest(song)) {
-    toast.error(`${name} did not give out "${song.title}". Check your internet connection.`, { id: "server-fault" })
+  if (comesWithAurora(song.source)) {
+    const { id } = sourceOf(song.source) as { id: string }
+    const off = useAddonStore.getState().addons.some((a) => a.id === id && !a.enabled)
+    toast.error(
+      off ? `${name} is switched off in Settings, Connections` : `Could not play "${song.title}" from ${name}. It may be gone, or your connection is down.`,
+      { id: "server-fault" },
+    )
     return
   }
   const fault = await serverFault(streamUrl(song)!, name)

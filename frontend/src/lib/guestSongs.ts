@@ -51,22 +51,3 @@ export const trackOf = (song: Song): { addonId: string; track: AddonSearchTrack 
     format: song.file_format,
   },
 })
-
-/** The guests among songs that were saved with the queue, made anew: what was saved is not to be trusted. */
-export function readGuests(saved: unknown): Song[] {
-  if (!Array.isArray(saved)) return []
-  const text = (value: unknown) => (typeof value === "string" ? value : null)
-  return saved.flatMap((s: Partial<Record<keyof Song, unknown>> | null) => {
-    const [id, title, artist, source] = [text(s?.external_id), text(s?.title), text(s?.artist), text(s?.source)]
-    if (!s || !id || title === null || artist === null || !source?.startsWith("addon:")) return []
-    return guestOf(source.slice("addon:".length), {
-      id,
-      title,
-      artist,
-      album: text(s.album),
-      duration: typeof s.duration === "number" ? s.duration : null,
-      artworkURL: text(s.artwork_url),
-      format: text(s.file_format),
-    })
-  })
-}

@@ -1,19 +1,19 @@
 /* An empty place, standing where its first rows would be. */
 import type { CSSProperties } from "react"
 import { emptyPlace, type Place } from "@/lib/emptyPlace"
-import { openDiscover, useDiscoverSource } from "@/stores/discoverStore"
 
 interface NothingProps {
   place: Place
   /** What the button does; without it there is none. */
   onAction?: () => void
+  /** A second way on. */
+  other?: { label: string; onPress: () => void } | null
   className?: string
   style?: CSSProperties
 }
 
-export function Nothing({ place, onAction, className = "", style }: NothingProps) {
+export function Nothing({ place, onAction, other, className = "", style }: NothingProps) {
   const { title, hint, action } = emptyPlace(place)
-  const discover = useDiscoverSource() && place.kind === "library"
   return (
     <div className={`nothing ${className}`} style={style}>
       <h2>{title}</h2>
@@ -23,9 +23,9 @@ export function Nothing({ place, onAction, className = "", style }: NothingProps
           {action}
         </button>
       )}
-      {discover && (
-        <button type="button" className="btn-sec" onClick={openDiscover}>
-          Play something from Discover
+      {other && (
+        <button type="button" className="btn-sec" onClick={other.onPress}>
+          {other.label}
         </button>
       )}
     </div>

@@ -7,7 +7,7 @@ import { KeyboardShortcutsOverlay } from "@/components/layout/KeyboardShortcutsO
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
 import { useImportStore } from "@/stores/importStore"
-import { openDiscover, useDiscoverSource } from "@/stores/discoverStore"
+import { useDiscoverOffer } from "@/stores/discoverStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import { useSongStore } from "@/stores/songStore"
 import { useSleeves } from "./useSleeves"
@@ -34,12 +34,6 @@ function openSources() {
   dismissWelcome()
   useImportStore.getState().welcome(false)
   openSettings("connections")
-}
-
-function discover() {
-  dismissWelcome()
-  useImportStore.getState().welcome(false)
-  openDiscover()
 }
 
 const isTauri = "__TAURI_INTERNALS__" in window
@@ -115,7 +109,7 @@ export function WelcomeOverlay() {
   const error = useImportStore((s) => s.error)
   const { front, seen, settled } = useSleeves(running)
   const { over, handlers } = useDrop()
-  const source = useDiscoverSource()
+  const offer = useDiscoverOffer()
 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute("data-first-start", true)
@@ -146,6 +140,18 @@ export function WelcomeOverlay() {
               {error ?? "There are no songs in that folder."}
             </p>
           )}
+          {waiting && offer && (
+            <button
+              className="btn-sec mt-[26px]"
+              onClick={() => {
+                dismissWelcome()
+                useImportStore.getState().welcome(false)
+                offer.onPress()
+              }}
+            >
+              {offer.label}
+            </button>
+          )}
           {!waiting && front && (
             <div className="first-found" key={front.id}>
               <h2>{front.title}</h2>
@@ -163,7 +169,6 @@ export function WelcomeOverlay() {
               <span>or drop it here</span>
             </button>
             <div className="first-more">
-              {source && <button onClick={discover}>No music here yet? Play something from Discover</button>}
               <button onClick={() => setAddSongOpen(true)}>Add one song</button>
               <button onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
               <button onClick={openSources}>Add-ons and sources</button>

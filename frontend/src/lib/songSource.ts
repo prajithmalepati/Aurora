@@ -15,6 +15,9 @@ export function sourceOf(source: string | null | undefined): SongSource {
   return server ? { kind: "server", id: Number(server[1]) } : { kind: "file" }
 }
 
+/** From a source that comes with Aurora: its sidecar finds the sound by itself, no address has to be asked for. */
+export const comesWithAurora = (source: string | null | undefined) => !!source?.startsWith("addon:aurora.")
+
 /** What to call the add-on or server a song is from; null for a file. */
 export function sourceName(source: string | null | undefined, addons: Addon[], servers: Server[]): string | null {
   const from = sourceOf(source)
@@ -40,10 +43,10 @@ export function coverSrc(song: { source?: string | null; artwork_url?: string | 
 /** Where the sidecar serves the sound; null for an add-on song, whose address has to be asked for first. */
 export function streamUrl(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
   const from = sourceOf(song.source)
-  const { kind } = from
-  if (from.kind === "addon") {
-    if (!isGuest(song) || !song.external_id) return null
+  if (from.kind === "addon" && !comesWithAurora(song.source)) return null
+  if (from.kind === "addon" && isGuest(song)) {
+    if (!song.external_id) return null
     return withToken(`${getBaseUrl()}/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}`)
   }
-  return withToken(`${getBaseUrl()}/api/songs/${song.id}/${kind === "server" ? "remote-stream" : "stream"}`)
+  return withToken(`${getBaseUrl()}/api/songs/${song.id}/${from.kind === "file" ? "stream" : "remote-stream"}`)
 }

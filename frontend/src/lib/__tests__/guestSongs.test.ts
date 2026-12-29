@@ -19,8 +19,9 @@ describe("a song that is not in the library", () => {
     const guest = guestOf("aurora.audius", { ...track, id: "a/b" })
     expect(isPlayable(guest)).toBe(true)
     expect(streamUrl(guest)).toMatch(/\/api\/addons\/aurora\.audius\/listen\/a%2Fb$/)
-    // one that is in the library has to be asked for
-    expect(streamUrl({ ...guest, id: 4 })).toBeNull()
+    // added, it plays as a song of the library; one of an add-on has to be asked for
+    expect(streamUrl({ ...guest, id: 4 })).toMatch(/\/api\/songs\/4\/remote-stream$/)
+    expect(streamUrl({ ...guest, id: 4, source: "addon:other" })).toBeNull()
   })
 
   it("goes back to its source as it came", () => {

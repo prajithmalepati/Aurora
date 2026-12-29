@@ -46,23 +46,18 @@ describe("restoreQueueFromServer", () => {
     post.mockReset()
   })
 
-  it("brings back songs that are not in the library without asking the server for them", async () => {
+  it("keeps nothing of songs that are not in the library, and brings back the others", async () => {
     const { guestOf } = await import("@/lib/guestSongs")
     const guest = guestOf("aurora.audius", { id: "aB1", title: "First", artist: "A Maker", duration: 190 })
     serverKnows(() => true)
     const { usePlayerStore } = await import("@/stores/playerStore")
     usePlayerStore.getState().playSong(guest, [guest, makeSong(7) as never])
+    expect(JSON.stringify(store)).not.toMatch(/First|A Maker|aB1/)
     usePlayerStore.setState({ currentSong: null, queue: [] })
     await usePlayerStore.getState().restoreQueueFromServer()
     expect(post.mock.calls[0][1]).toEqual({ ids: [7] })
-    expect(usePlayerStore.getState().queue.map((s) => s.id)).toEqual([guest.id, 7])
-    expect(usePlayerStore.getState().currentSong).toEqual(guest)
-
-    save([guest.id], { guests: [guest, null, { title: 1 }, { ...guest, source: "local_scan" }] })
-    usePlayerStore.setState({ currentSong: null, queue: [] })
-    await usePlayerStore.getState().restoreQueueFromServer()
-    expect(post).toHaveBeenCalledTimes(1)
-    expect(usePlayerStore.getState().queue).toEqual([guest])
+    expect(usePlayerStore.getState().queue.map((s) => s.id)).toEqual([7])
+    expect(usePlayerStore.getState().currentSong?.id).toBe(7)
   })
 
   it("restores a 250-song queue fully with index and seek", async () => {

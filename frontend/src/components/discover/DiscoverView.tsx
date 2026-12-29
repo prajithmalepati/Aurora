@@ -1,10 +1,8 @@
 /* Discover: songs that play right away without a file of one's own. Nothing goes into the library until it is asked to. */
-import { useEffect } from "react"
 import { Check, Plus } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
-import { useMenu } from "@/stores/menuStore"
 import { songsTarget } from "@/components/menu/targets"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
@@ -17,37 +15,18 @@ import { useSlow } from "@/lib/useSlow"
 import { formatDuration } from "@/lib/utils"
 import { newLoad } from "@/mix/play"
 import { useAddonStore } from "@/stores/addonStore"
-import { useDiscoverSource, useDiscoverStore, wordsOf } from "@/stores/discoverStore"
+import { useDiscoverPage, useDiscoverSource, useDiscoverStore, wordsOf } from "@/stores/discoverStore"
 import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
 import { openSettings } from "@/stores/settingsPageStore"
 import type { Song } from "@/types"
 
-const TYPING_MS = 400
-
 export function DiscoverView() {
   const source = useDiscoverSource()
-  const { genre, query, songs, status, choose, setQuery, load } = useDiscoverStore()
+  const { genre, query, songs, status, choose, setQuery, load } = useDiscoverPage()
   const words = wordsOf(query)
   const sourceId = source?.id
-  // read again after the menu has changed songs
-  const revision = useMenu((s) => s.revision)
 
-  useEffect(() => {
-    if (!sourceId) return
-    // what is typed waits for a pause; the rest is asked for at once
-    const timer = setTimeout(() => void load(sourceId), words ? TYPING_MS : 0)
-    return () => clearTimeout(timer)
-  }, [sourceId, genre, words, revision, load])
-
-  // the connection is back
-  useEffect(() => {
-    if (!sourceId || status !== "unreachable") return
-    const again = () => void load(sourceId, { again: true })
-    window.addEventListener("online", again)
-    return () => window.removeEventListener("online", again)
-  }, [sourceId, status, load])
-
-  const reading = useAddonStore((s) => s.addonsLoading)
+  const reading = useAddonStore((s) => s.reading)
   // the list of sources itself could not be read
   const unread = source === undefined && !reading
   const waits = source !== null && !unread && status === "loading"
@@ -60,7 +39,7 @@ export function DiscoverView() {
     <div className="pb-4">
       <ViewHeader
         title="Discover"
-        count={source ? `${words ? "Found" : genre ?? "Popular now"} on ${name}` : "\u00a0"}
+        count={source ? `From ${name}` : "\u00a0"}
         onPlay={some ? () => play(songs) : undefined}
         onShuffle={some ? () => play(shuffleArray(songs)) : undefined}
         search={source ? { value: query, onChange: setQuery, placeholder: `Search ${name}...` } : undefined}
@@ -93,6 +72,16 @@ export function DiscoverView() {
             ))}
             {slow && <GraySongs />}
           </div>
+        )}
+        {source?.links && (
+          <p className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-[13px] text-[var(--text-3)]">
+            {`Music from ${name}, shared by its makers`}
+            {source.links.map(({ name: to, url }) => (
+              <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-[var(--text-2)] hover:underline">
+                {to}
+              </a>
+            ))}
+          </p>
         )}
       </div>
     </div>

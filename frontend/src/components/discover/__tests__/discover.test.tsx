@@ -20,7 +20,7 @@ const { useDiscoverStore } = await import("@/stores/discoverStore")
 const { usePlayerStore } = await import("@/stores/playerStore")
 const { useSongStore } = await import("@/stores/songStore")
 const { Sidebar } = await import("@/components/layout/Sidebar")
-const { Nothing } = await import("@/components/ui/Nothing")
+const { SongTable } = await import("@/components/songs/SongTable")
 const { useMenu } = await import("@/stores/menuStore")
 const { libraryChanged } = await import("@/mix/stale")
 
@@ -84,13 +84,28 @@ describe("Discover", () => {
     await page.press("R&B/Soul")
     await wait()
     expect(page.text()).toContain("Song soul")
-    expect(page.text()).toContain("R&B/Soul on Audius")
+    expect(page.text()).toContain("From Audius")
     await type(page, "bo")
     await wait(100)
     await type(page, "boats")
     await wait(500)
     expect(page.text()).toContain("Song boat")
     expect(asked()).toHaveLength(3)
+  })
+
+  it("says that nothing was found of the words it looked for only", async () => {
+    answers["search?limit=50&q=zz"] = () => []
+    const page = await open()
+    await type(page, "zz")
+    await wait(500)
+    expect(page.text()).toContain("zz")
+    expect(page.all((props) => props.className === "nothing ")).toHaveLength(1)
+    await type(page, "zz ")
+    expect(page.all((props) => props.className === "nothing ")).toHaveLength(1)
+    await type(page, "")
+    expect(page.all((props) => props.className === "nothing ")).toHaveLength(0)
+    await wait()
+    expect(page.text()).toContain("Song one")
   })
 
   it("drops a late answer to an older question", async () => {
@@ -180,10 +195,11 @@ describe("Discover", () => {
   })
 
   it("is offered where the library is empty", async () => {
-    const place = await draw(<Nothing place={{ kind: "library" }} onAction={() => {}} />)
-    await place.press("Play something from Discover")
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} })
+    const place = await draw(<SongTable songs={[]} onNothing={() => {}} />)
+    await place.press("Play free music from Discover")
     expect(useSongStore.getState().view).toEqual({ kind: "discover" })
-    await place.again(<Nothing place={{ kind: "history" }} />)
+    await place.again(<SongTable songs={[]} nothing={{ kind: "playlist" }} />)
     expect(place.text()).not.toContain("Discover")
   })
 })

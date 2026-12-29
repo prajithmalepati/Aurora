@@ -155,9 +155,17 @@ The events are `{"event": "look_started"}`, `{"event": "look_done", "new": 3, "c
 
 Aurora does one of these at a time; a second call is answered with 409 until the first is done. A folder outside your library is refused with 403. No call gives titles or paths, plays anything or changes a file.
 
+## Discover
+
+**Discover** in the side bar plays free music from [Audius](https://audius.co), where makers put their own songs online. It needs the internet, but no account and no files of yours. See what is popular now, choose a genre, or search. A press on a song plays it, and the others on the page follow.
+
+- **Add to library:** the plus on a song's row, or its menu. Until then nothing of it is in your library: it has no tags, no playlists and no history, and it is not in the queue any more when you open Aurora again. An added song still comes from Audius each time it plays, so it needs the internet, and it is gone when its maker takes it down.
+- **What Audius learns:** what you search for, the genre you choose and the songs you play, as well as the address your connection comes from. It is asked only while you use Discover or play its songs. Its [privacy policy](https://audius.co/legal/privacy-policy) and [terms](https://audius.co/legal/api-terms) apply. Songs that Audius keeps for buyers or for other apps are not shown.
+- **Switching it off:** the switch beside **Audius** under **Settings, Connections, Add-ons**. The page goes from the side bar, and songs you added stay in the library but do not play.
+
 ## Add-ons
 
-An add-on is an online source someone runs at an address of its own. Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.
+An add-on is an online source someone runs at an address of its own. Apart from Audius for Discover, Aurora brings none. Type its address under **Settings, Connections, Add an add-on**.
 
 - **On your home network:** when the address starts with `http://` and belongs to another device at home, Aurora asks first. With your yes it reaches exactly that address and port for this add-on, and nothing else on your network. If you typed a name, Aurora keeps the number it stands for, so give that device a fixed address.
 - **With a key:** if the add-on asks for one, press **It needs a key**, or **Key for this add-on** in its row, and type the header's name and value. The key is kept in `secrets.json` in the data folder, sent to that add-on's own address only, and never shown again. Over `http://` it travels unprotected on your network. Removing the add-on erases it.
@@ -167,7 +175,7 @@ An add-on is an online source someone runs at an address of its own. Aurora brin
 
 Every service you reach on the internet sees the address the question comes from. If you have a proxy, such as one of your VPN, one of your own, or Tor on this computer, the services see its address instead. Aurora brings none. Type it under **Settings, Connections, Proxy**: `socks5://127.0.0.1:9050` for Tor, or an address that starts with `http://` or `https://`, and a user name and password if it needs them. Aurora tries it once and says whether it works.
 
-- **What goes through it:** looking up lyrics, listens, add-ons, music servers and cloud storage outside your home, loading languages for the translation, and Aurora's updates. The proxy also looks up their names.
+- **What goes through it:** looking up lyrics, listens, Discover, add-ons, music servers and cloud storage outside your home, loading languages for the translation, and Aurora's updates. The proxy also looks up their names.
 - **When it does not answer:** the request fails. Aurora never tries again without it. Remove the proxy to go online directly.
 - **What does not:** this computer and your home network. An address counts as home when it is a number of a home network, a name without a dot, or a name that ends in `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`, `.localhost` or `.localdomain`. Any other name goes through the proxy, also when it leads to a device at home.
 - **Links** open in your browser, which has settings of its own. So have the parts of your system that Aurora stands on, such as WebView2, which draws its window on Windows.

@@ -21,7 +21,7 @@ import { useTagStore } from "@/stores/tagStore"
 import type { ApiResponse, Song } from "@/types"
 import { folderOf } from "@/lib/folderOf"
 import { closeMenu, useMenu } from "@/stores/menuStore"
-import { byIds } from "./targets"
+import { byIds } from "@/lib/songsByIds"
 import type { ItemId, Target } from "@/lib/menuTarget"
 
 type MusicTarget = Exclude<Target, { kind: "setting" }>

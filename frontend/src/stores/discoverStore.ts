@@ -1,13 +1,15 @@
 /* What the page "Discover" shows: songs of a source Aurora brings along, popular ones or those a search finds. A song
    that is in the library already is shown, played and changed as the library's own. */
+import { useSyncExternalStore } from "react"
 import { create } from "zustand"
-import { byIds } from "@/components/menu/targets"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { guestOf, isGuest, trackOf } from "@/lib/guestSongs"
+import { byIds } from "@/lib/songsByIds"
 import { toast } from "@/lib/toast"
 import { libraryVersion } from "@/mix/stale"
 import { useAddonStore } from "@/stores/addonStore"
+import { useMenu } from "@/stores/menuStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { useSongStore } from "@/stores/songStore"
 import type { Addon, AddonSearchResponse, ApiResponse, Song } from "@/types"
@@ -17,6 +19,8 @@ const PATIENCE_MS = 15_000
 /** What is popular is asked for again after this, when the page is opened. */
 const FRESH_MS = 10 * 60_000
 const MOST = 50
+/** What is typed waits for a pause. */
+const TYPING_MS = 400
 
 interface DiscoverState {
   /** `null` is all genres */
@@ -44,13 +48,23 @@ let asking: string | null = null
 export const wordsOf = (query: string) => (query.trim().length < 2 ? "" : query.trim())
 
 /** The source behind the page; `null` when it is switched off, `undefined` while that is not known. */
-export function sourceIn(addons: Addon[]): Addon | null | undefined {
+function sourceIn(addons: Addon[]): Addon | null | undefined {
   if (!addons.length) return undefined
   return addons.find((a) => a.built_in && a.enabled) ?? null
 }
 export const useDiscoverSource = () => useAddonStore((s) => sourceIn(s.addons))
 
-export const openDiscover = () => useSongStore.getState().setView({ kind: "discover" })
+const openDiscover = () => useSongStore.getState().setView({ kind: "discover" })
+
+const OFFER = { label: "Play free music from Discover", onPress: openDiscover }
+/** The way to Discover for a place with no songs; `null` when it is switched off. */
+export const useDiscoverOffer = () => (useDiscoverSource() ? OFFER : null)
+
+/** Another question: that the last one found nothing says nothing about it. */
+function turnTo(s: DiscoverState, genre: string | null, query: string): Partial<DiscoverState> {
+  const same = genre === s.genre && wordsOf(query) === wordsOf(s.query)
+  return { genre, query, ...(!same && !s.songs.length && { status: "loading" }) }
+}
 
 function inTime<T>(answer: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
@@ -92,8 +106,8 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   status: "loading",
   adding: new Set(),
 
-  choose: (genre) => set({ genre, query: "" }),
-  setQuery: (query) => set({ query }),
+  choose: (genre) => set((s) => turnTo(s, genre, "")),
+  setQuery: (query) => set((s) => turnTo(s, s.genre, query)),
 
   load: async (sourceId, { again = false } = {}) => {
     const { genre, query } = get()
@@ -160,3 +174,36 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     }
   },
 }))
+
+/** Sees to it that what is chosen is asked for, until the returned function is called. */
+function attend(changed: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let last = ""
+  const look = () => {
+    const sourceId = sourceIn(useAddonStore.getState().addons)?.id
+    const { genre, query } = useDiscoverStore.getState()
+    const words = wordsOf(query)
+    // the menu may have changed songs of the library
+    const now = JSON.stringify([sourceId, genre, words, useMenu.getState().revision])
+    if (now === last) return
+    last = now
+    clearTimeout(timer)
+    if (sourceId) timer = setTimeout(() => void useDiscoverStore.getState().load(sourceId), words ? TYPING_MS : 0)
+  }
+  const online = () => {
+    const sourceId = sourceIn(useAddonStore.getState().addons)?.id
+    const { status, load } = useDiscoverStore.getState()
+    if (sourceId && status === "unreachable") void load(sourceId, { again: true })
+  }
+  const stops = [useDiscoverStore.subscribe(() => { changed(); look() }), useAddonStore.subscribe(look), useMenu.subscribe(look)]
+  window.addEventListener("online", online)
+  look()
+  return () => {
+    clearTimeout(timer)
+    stops.forEach((stop) => stop())
+    window.removeEventListener("online", online)
+  }
+}
+
+/** What Discover shows. The source is asked only while a page uses this. */
+export const useDiscoverPage = () => useSyncExternalStore(attend, useDiscoverStore.getState, useDiscoverStore.getState)

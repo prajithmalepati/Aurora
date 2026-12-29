@@ -246,6 +246,8 @@ export interface Addon {
   built_in?: boolean
   /** of a built-in one: what its popular songs can be narrowed to */
   genres?: string[]
+  /** of a built-in one: what it asks its listeners to be shown */
+  links?: { name: string; url: string }[]
 }
 
 /** A music server of the user's own, as `/api/servers` gives it: never with its password or key. */
