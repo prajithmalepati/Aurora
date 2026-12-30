@@ -28,6 +28,7 @@ export async function fakeYouTube(port) {
   const make = (...options) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...options])
   for (const seconds of [5, 20, 45]) {
     make("-f", "lavfi", "-i", BEAT(seconds), "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", join(files, `${seconds}.m4a`))
+    make("-f", "lavfi", "-i", BEAT(seconds), "-c:a", "libopus", "-b:a", "128k", "-vbr", "off", "-cues_to_front", "1", join(files, `${seconds}.webm`))
   }
   SONGS.forEach((_, i) => make("-f", "lavfi", "-i", `gradients=s=720x404:seed=${i * 7 + 3}:n=3`, "-frames:v", "1", join(files, `${i}.jpg`)))
 
@@ -38,7 +39,7 @@ export async function fakeYouTube(port) {
   const write = (name, text) => writeFileSync(join(folder, name), text)
   const tell = (gone = []) => write("songs.json", JSON.stringify(SONGS.map(([title, channel, duration, checked = null], i) => ({
     id: id(i), title, channel, duration, channel_is_verified: checked, live_status: null,
-    thumbnails: [{ url: `${here}/cover/${i}.jpg`, width: 720 }], url: gone.includes(i) ? null : `${here}/file/${i}`,
+    thumbnails: [{ url: `${here}/cover/${i}.jpg`, width: 720 }], url: gone.includes(i) ? null : `${here}/file/${i}`, opus: `${here}/opus/${i}`,
   }))))
 
   const server = createServer(async (req, res) => {
@@ -50,12 +51,12 @@ export async function fakeYouTube(port) {
     state.heard.push(Number(name))
     if (state.ended.delete(Number(name))) return res.writeHead(403).end()
     if (state.delay) await new Promise((done) => setTimeout(done, state.delay))
-    const bytes = readFileSync(join(files, `${SONGS[name][2]}.m4a`))
+    const bytes = readFileSync(join(files, `${SONGS[name][2]}.${what === "opus" ? "webm" : "m4a"}`))
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "")
     const from = range ? Number(range[1]) : 0
     const to = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1
     res.writeHead(range ? 206 : 200, {
-      "Content-Type": "audio/mp4", "Accept-Ranges": "bytes", "Content-Length": to - from + 1, "Last-Modified": "Mon, 06 Jan 2025 10:00:00 GMT",
+      "Content-Type": what === "opus" ? "audio/webm" : "audio/mp4", "Accept-Ranges": "bytes", "Content-Length": to - from + 1, "Last-Modified": "Mon, 06 Jan 2025 10:00:00 GMT",
       ...(range ? { "Content-Range": `bytes ${from}-${to}/${bytes.length}` } : {}),
     })
     if (!state.cut) {

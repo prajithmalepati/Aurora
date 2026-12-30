@@ -18,6 +18,8 @@ lofty = "0.26"
 regex = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac"] }
+# symphonia has no decoder for Opus; this one is Rust, with `unsafe` only in its SIMD parts
+opus-pure = "0.2.6"
 dirs = "7"
 sha1 = "0.11"
 reqwest = { version = "0.13", features = ["blocking", "form", "json", "rustls", "socks"], default-features = false }

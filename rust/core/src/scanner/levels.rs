@@ -9,14 +9,11 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::scanner::audio_guard::{header_ok, CHANNELS, RATES};
+use crate::scanner::audio_guard::{CHANNELS, RATES};
+use crate::scanner::open::open;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
-use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::io::{MediaSource, ReadOnlySource};
 
 /// Frames per second.
 pub const HZ: u64 = 25;
@@ -120,31 +117,6 @@ fn measure(
 
     let frames = meter?.finish();
     (!frames.is_empty() && frames.len() <= limits.max_frames).then_some(frames)
-}
-
-/// The container, the decoder for its default track, and that track's id.
-type Opened = (Box<dyn FormatReader>, Box<dyn Decoder>, u32);
-
-fn open(sound: Box<dyn MediaSource>, ending: Option<&str>) -> Option<Opened> {
-    let stream = MediaSourceStream::new(sound, Default::default());
-    let mut hint = Hint::new();
-    if let Some(ending) = ending {
-        hint.with_extension(ending);
-    }
-    let format = symphonia::default::get_probe()
-        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
-        .ok()?
-        .format;
-    let track = format.default_track()?;
-    let params = &track.codec_params;
-    if !header_ok(params) {
-        return None;
-    }
-    let decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .ok()?;
-    let track_id = track.id;
-    Some((format, decoder, track_id))
 }
 
 /// Second-order Butterworth section (bilinear transform, transposed direct form II).

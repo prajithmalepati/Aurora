@@ -6,7 +6,11 @@
 
 use std::path::Path;
 
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::errors::Error;
 use symphonia::core::io::MediaSource;
+
+use super::open::open;
 
 /// Blocks kept per output bin. The length is not known up front, so a bin's
 /// edge may be off by one block: under 2% of the bin, and exact for short files.
@@ -109,41 +113,7 @@ fn mix(interleaved: &[f32], channels: usize, mono: &mut Vec<f32>) {
 /// Decode a song packet by packet, mix each frame to mono and feed `out`.
 /// Returns None when it cannot be opened or decoded at all.
 fn decode_into(sound: Box<dyn MediaSource>, ending: Option<&str>, out: &mut Envelope) -> Option<()> {
-    use symphonia::core::audio::SampleBuffer;
-    use symphonia::core::codecs::DecoderOptions;
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
-    use symphonia::core::probe::Hint;
-
-    let mss = MediaSourceStream::new(sound, Default::default());
-
-    let mut hint = Hint::new();
-    if let Some(ending) = ending {
-        hint.with_extension(ending);
-    }
-
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
-
-    let mut format = probed.format;
-    let track = format.default_track()?;
-    let track_id = track.id;
-    let codec_params = &track.codec_params;
-    if !crate::scanner::audio_guard::header_ok(codec_params) {
-        return None;
-    }
-
-    let mut decoder = symphonia::default::get_codecs()
-        .make(codec_params, &DecoderOptions::default())
-        .ok()?;
-
+    let (mut format, mut decoder, track_id) = open(sound, ending)?;
     let mut mono = Vec::new();
     let mut interleaved: Option<SampleBuffer<f32>> = None;
 
@@ -166,7 +136,7 @@ fn decode_into(sound: Box<dyn MediaSource>, ending: Option<&str>, out: &mut Enve
                 mix(buffer.samples(), channels, &mut mono);
                 out.extend(&mono);
             }
-            Err(symphonia::core::errors::Error::IoError(_)) => break,
+            Err(Error::IoError(_)) => break,
             Err(_) => continue,
         }
     }

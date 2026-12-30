@@ -1126,7 +1126,7 @@ pub async fn addon_stream(
     };
     drop(conn);
 
-    let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: false }).await {
+    let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: false, opus: false }).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
@@ -1194,7 +1194,7 @@ pub async fn save_addon_track(
     } else if let Some(url) = body.stream_url {
         (url, stream_expires_at(&Value::Null, &manifest))
     } else {
-        let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: false }).await {
+        let raw = match proxy_request(&state, &addon, &manifest, Call::Stream { id: &external_id, ended: None, ahead: false, opus: false }).await {
             Ok(v) => v,
             Err(resp) => return *resp,
         };
@@ -1231,15 +1231,17 @@ pub async fn save_addon_track(
     }
 }
 
-/// A link for a song from its addon, and when it ends. `ended`: the last one, when it does not work any more.
+/// A link for a song from its addon, and when it ends. `ended`: the last one, when it does not work any more. `opus` is
+/// for a source that comes with Aurora.
 async fn fresh_link(
     state: &Arc<AppState>,
     addon_id: &str,
     external_id: &str,
+    opus: bool,
     ended: Option<&str>,
 ) -> Result<(String, String), Box<Response>> {
     let (addon, manifest) = get_addon_checked(&*state.conn.lock().await, addon_id).map_err(Box::new)?;
-    let raw = proxy_request(state, &addon, &manifest, Call::Stream { id: external_id, ended, ahead: false }).await?;
+    let raw = proxy_request(state, &addon, &manifest, Call::Stream { id: external_id, ended, ahead: false, opus }).await?;
     let answer = payload(&raw, _STREAM_FIELDS);
     let url = answer["url"].as_str().unwrap_or("");
     if url.is_empty() {
@@ -1311,7 +1313,7 @@ pub async fn resolve_stream(
     };
 
     drop(conn);
-    let (new_url, new_expires) = match fresh_link(&state, addon_id, &ext_id, stream_url.as_deref()).await {
+    let (new_url, new_expires) = match fresh_link(&state, addon_id, &ext_id, false, stream_url.as_deref()).await {
         Ok(link) => link,
         Err(resp) => return *resp,
     };
@@ -1418,11 +1420,19 @@ fn content_type(resp: &reqwest::Response) -> &str {
     resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream")
 }
 
+/// What the player says about itself. One that says nothing gets what plays everywhere.
+#[derive(Deserialize)]
+pub struct Player {
+    #[serde(default)]
+    opus: bool,
+}
+
 /// GET /api/songs/{song_id}/remote-stream — proxy the song's stored remote
 /// stream URL (SSRF-checked on every hop) with HTTP Range pass-through.
 pub async fn song_remote_stream(
     State(state): State<Arc<AppState>>,
     Path(song_id): Path<i64>,
+    Query(player): Query<Player>,
     req_headers: HeaderMap,
 ) -> Response {
     let conn = state.conn.lock().await;
@@ -1453,7 +1463,7 @@ pub async fn song_remote_stream(
     let own = source.strip_prefix("addon:").and_then(|id| built_in(&state, &conn, id));
     if let (Some(addon), Some(external_id)) = (own, &external_id) {
         drop(conn);
-        return play_source(&state, &addon, external_id, range).await;
+        return play_source(&state, &addon, external_id, player.opus, range).await;
     }
     // Only the song's own addon can vouch for a loopback stream.
     let addon_id = source.strip_prefix("addon:");
@@ -1469,6 +1479,7 @@ pub async fn song_remote_stream(
         song_id: Some(song_id),
         addon_id: addon_id.to_string(),
         external_id,
+        opus: false,
         ended: url.clone(),
     });
     let resp = match open_link(&state.addon_state, owner.as_ref(), &url, range).await {
@@ -1500,6 +1511,7 @@ pub async fn song_remote_stream(
 pub async fn listen(
     State(state): State<Arc<AppState>>,
     Path((addon_id, external_id)): Path<(String, String)>,
+    Query(player): Query<Player>,
     req_headers: HeaderMap,
 ) -> Response {
     let conn = state.conn.lock().await;
@@ -1516,7 +1528,7 @@ pub async fn listen(
         Err(resp) => return *resp,
     };
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    let resp = play_source(&state, &addon, &song.id, range).await;
+    let resp = play_source(&state, &addon, &song.id, player.opus, range).await;
     forget_gone(&state, &external_id, resp.status()).await;
     resp
 }
@@ -1557,7 +1569,11 @@ async fn forget_gone(state: &AppState, external_id: &str, answer: StatusCode) {
 
 /// POST /api/addons/{addon_id}/ahead/{external_id} — a song of a source Aurora brings along comes next: what it takes
 /// to find its sound is done now, and it is fetched once the one that plays is there.
-pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_id)): Path<(String, String)>) -> Response {
+pub async fn ahead(
+    State(state): State<Arc<AppState>>,
+    Path((addon_id, external_id)): Path<(String, String)>,
+    Query(Player { opus }): Query<Player>,
+) -> Response {
     let found = get_addon_checked(&*state.conn.lock().await, &addon_id);
     let (addon, manifest) = match found {
         Ok(found) => found,
@@ -1570,14 +1586,14 @@ pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_
         Ok(song) => song,
         Err(resp) => return *resp,
     };
-    let found = if played::has(&state, &addon_id, &song.id) {
+    let found = if played::has(&state, &addon_id, &song.id, opus) {
         Ok(())
     } else {
-        proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true }).await.map(drop)
+        proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true, opus }).await.map(drop)
     };
     match found {
         Ok(()) => {
-            state.addon_state.held.come_next(&state, &addon_id, &song.id);
+            state.addon_state.held.come_next(&state, &addon_id, &song.id, opus);
             envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response()
         }
         Err(resp) => {
@@ -1594,21 +1610,21 @@ fn built_in(state: &AppState, conn: &aurora_core::rusqlite::Connection, addon_id
 }
 
 /// The sound of a source's song, in the library or not: from memory, or as its host sends it where it cannot be held.
-async fn play_source(state: &Arc<AppState>, addon: &Value, external_id: &str, range: Option<&str>) -> Response {
-    match held::answer(state, addon["id"].as_str().unwrap_or(""), external_id, range).await {
+async fn play_source(state: &Arc<AppState>, addon: &Value, external_id: &str, opus: bool, range: Option<&str>) -> Response {
+    match held::answer(state, addon["id"].as_str().unwrap_or(""), external_id, opus, range).await {
         Some(answer) => answer,
-        None => pass_source(state, addon, external_id, range).await,
+        None => pass_source(state, addon, external_id, opus, range).await,
     }
 }
 
 /// As its host sends it. The source is asked once more when the address it knew has ended.
-async fn pass_source(state: &Arc<AppState>, addon: &Value, external_id: &str, range: Option<&str>) -> Response {
+async fn pass_source(state: &Arc<AppState>, addon: &Value, external_id: &str, opus: bool, range: Option<&str>) -> Response {
     let addon_id = addon["id"].as_str().unwrap_or("");
-    let song = format!("{addon_id}/{external_id}");
+    let song = held::heard_as(addon_id, external_id, opus);
     let owner = owner_of(state, addon);
     let mut ended: Option<String> = None;
     loop {
-        let url = match fresh_link(state, addon_id, external_id, ended.as_deref()).await {
+        let url = match fresh_link(state, addon_id, external_id, opus, ended.as_deref()).await {
             Ok((url, _)) => url,
             Err(resp) => return *resp,
         };
@@ -1628,6 +1644,7 @@ async fn pass_source(state: &Arc<AppState>, addon: &Value, external_id: &str, ra
                     song_id: None,
                     addon_id: addon_id.to_string(),
                     external_id: external_id.to_string(),
+                    opus,
                     ended: url,
                 };
                 return pass_on(resp, Some(renewal), range.is_none());

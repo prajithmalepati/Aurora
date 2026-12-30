@@ -1,7 +1,7 @@
 //! In place of yt-dlp in tests: it goes nowhere, and answers from the files beside it.
 //!
-//! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound and, if a label gave it, the
-//! `isrc` it is found by. `mode`, if it is there:
+//! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound, the one of its `opus` if it
+//! has that too and, if a label gave it, the `isrc` it is found by. `mode`, if it is there:
 //! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
 
@@ -63,7 +63,11 @@ fn main() -> anyhow::Result<()> {
     }
     let id = what.strip_prefix("https://www.youtube.com/watch?v=").unwrap_or_default();
     match songs.iter().find(|s| s["id"] == id && s["url"].is_string()) {
-        Some(song) => println!("{}", json!({"url": song["url"], "ext": "m4a", "live_status": "not_live"})),
+        Some(song) => {
+            let wants_opus = args.iter().any(|a| a.starts_with("bestaudio[acodec=opus]/"));
+            let (url, ext) = if wants_opus && song["opus"].is_string() { (&song["opus"], "webm") } else { (&song["url"], "m4a") };
+            println!("{}", json!({"url": url, "ext": ext, "live_status": "not_live"}));
+        }
         None => fail("[youtube] Video unavailable. This video has been removed by the uploader"),
     }
     Ok(())

@@ -80,10 +80,7 @@ async fn cut_off(f: &Fixture) {
     f.files.reset().await;
     f.songs(&[]);
     f.mode("offline");
-    for on in [false, true] {
-        let ask = Request::builder().method("PATCH").uri(format!("/api/addons/{ID}")).header("content-type", "application/json");
-        send(&f.app, ask.body(Body::from(json!({"enabled": on}).to_string())).unwrap()).await;
-    }
+    forget_what_is_held(f).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -208,4 +205,52 @@ async fn songs_play_on_while_the_drive_of_the_folder_is_away() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let away = status(&f).await;
     assert_eq!((&away["songs"], &away["reachable"], &away["on"]), (&json!(0), &json!(false), &json!(true)));
+}
+
+/// Its bytes, and what they are, for a window that plays Opus or one that does not.
+async fn heard(f: &Fixture, opus: bool) -> (String, Vec<u8>) {
+    let answer = get(&f.app, &format!("/api/addons/{ID}/listen/{}?opus={opus}", id(0))).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    (answer.headers["content-type"].to_str().unwrap().to_string(), answer.body)
+}
+
+async fn forget_what_is_held(f: &Fixture) {
+    for on in [false, true] {
+        let ask = Request::builder().method("PATCH").uri(format!("/api/addons/{ID}")).header("content-type", "application/json");
+        send(&f.app, ask.body(Body::from(json!({"enabled": on}).to_string())).unwrap()).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_opus_gives_way_where_it_cannot_be_played_and_what_was_kept_before_stays() {
+    let f = keeping().await;
+    let mut song = entry(&f.files, &id(0), "Boats 0", "Mira Vale - Topic", 200);
+    song["opus"] = json!(format!("{}/opus", f.files.uri()));
+    f.songs(&[song]);
+    let file = Ranged { bytes: sound(7), kind: "audio/webm", wait: Duration::ZERO };
+    Mock::given(path("/opus")).respond_with(file).mount(&f.files).await;
+    save(&f, 0).await;
+    let endings = || files(&f).iter().map(|p| p.extension().unwrap().to_str().unwrap().to_string()).filter(|e| e != "jpg").collect::<Vec<_>>();
+    let (opus, aac) = (("audio/webm".to_string(), sound(7)), ("audio/mp4".to_string(), sound(0)));
+
+    assert!(heard(&f, true).await == opus);
+    until_kept(&f, 1).await;
+    assert_eq!(endings(), ["webm"]);
+    forget_what_is_held(&f).await;
+    let asked = f.asked().len();
+    assert!(heard(&f, true).await == opus);
+    assert_eq!(f.asked().len(), asked, "it came from the disk");
+
+    forget_what_is_held(&f).await;
+    assert!(heard(&f, false).await == aac);
+    for _ in 0..200 {
+        if endings() == ["m4a"] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(endings(), ["m4a"]);
+
+    cut_off(&f).await;
+    assert!(heard(&f, true).await == aac, "a song kept as m4a plays in every window and is not fetched again");
 }

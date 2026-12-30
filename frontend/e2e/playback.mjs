@@ -4479,8 +4479,10 @@ async function youTube({ page }) {
 
     await setCrossfade(page, 0)
     await setRepeat(page, "none")
+    const sound = page.waitForResponse((r) => r.url().includes(`/listen/${youtube.id(1)}`))
     await row("Paper Lanterns Tide").click()
     check("youtube: a song plays", await played("Paper Lanterns Tide"))
+    check("youtube: as Opus, which this window can play", (await (await sound).headerValue("content-type")) === "audio/webm")
     for (let i = 0; i < 40 && !youtube.asked().at(-1).endsWith(youtube.id(2)); i++) await sleep(100)
     check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(youtube.id(2)), youtube.asked().join())
     await shot(page, "05-playing")

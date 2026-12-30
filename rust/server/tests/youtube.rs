@@ -46,6 +46,18 @@ async fn with_one_song() -> Fixture {
     f
 }
 
+/// The same song in both formats, as a host has it.
+async fn in_both() -> Fixture {
+    let f = with_one_song().await;
+    let mut song = entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200);
+    song["opus"] = json!(format!("{}/opus", f.files.uri()));
+    f.songs(&[song]);
+    Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
+    let opus = ResponseTemplate::new(206).insert_header("content-range", "bytes 0-5/6").set_body_raw(b"opuses".to_vec(), "audio/webm");
+    Mock::given(path("/opus")).respond_with(opus).mount(&f.files).await;
+    f
+}
+
 fn is(answer: &Answer, status: u16, words: &str) {
     assert_eq!((answer.status.as_u16(), answer.json()["detail"].as_str().unwrap_or_default()), (status, words));
 }
@@ -490,4 +502,60 @@ async fn the_song_the_listener_chose_for_a_row_plays_and_stays() {
     until(&f, "ended").await;
     let now = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"][2]["outside"].clone();
     assert_eq!(now, shown);
+}
+
+#[tokio::test]
+async fn opus_goes_only_to_a_window_that_plays_it() {
+    let f = in_both().await;
+    let kind = |answer: &Answer| (answer.headers["content-type"].to_str().unwrap().to_string(), answer.body.clone());
+    let (opus, aac) = (("audio/webm".to_string(), b"opuses".to_vec()), ("audio/mp4".to_string(), b"abcde".to_vec()));
+    let from = |place: &str, opus: bool| format!("{place}?opus={opus}");
+    let listen = format!("/api/addons/{ID}/listen/{ONE}");
+    // one after the other, and each goes on where it was
+    for (wants, gets) in [(true, &opus), (false, &aac), (true, &opus)] {
+        assert_eq!(kind(&get(&f.app, &from(&listen, wants)).await), *gets);
+        let ask = Request::builder().uri(from(&listen, wants)).header("range", "bytes=2-");
+        assert_eq!(send(&f.app, ask.body(Body::empty()).unwrap()).await.body, gets.1[2..]);
+    }
+    assert_eq!(kind(&get(&f.app, &listen).await), aac, "a player that says nothing");
+    assert_eq!(f.asked().len(), 2);
+
+    let save = json!({"title": "Paper Boats", "artist": "Mira Vale", "external_id": ONE});
+    let id = post(&f, &format!("/api/addons/{ID}/save"), save).await.json()["data"]["id"].clone();
+    let stream = format!("/api/songs/{id}/remote-stream");
+    assert_eq!(kind(&get(&f.app, &from(&stream, true)).await), opus);
+    assert_eq!(kind(&get(&f.app, &from(&stream, false)).await), aac);
+}
+
+#[tokio::test]
+async fn a_song_without_opus_plays_as_it_did() {
+    let f = with_one_song().await;
+    Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
+    assert_eq!(post(&f, &format!("/api/addons/{ID}/ahead/{ONE}?opus=true"), json!({})).await.status, StatusCode::OK);
+    let heard = get(&f.app, &format!("/api/addons/{ID}/listen/{ONE}?opus=true")).await;
+    assert_eq!((heard.headers["content-type"].to_str().unwrap(), heard.body.as_slice()), ("audio/mp4", b"abcde".as_slice()));
+    assert_eq!(f.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_address_is_one_of_the_same_file() {
+    let f = with_one_song().await;
+    let half = ResponseTemplate::new(206).insert_header("content-range", "bytes 0-1/5").set_body_raw(b"ab".to_vec(), "audio/mp4");
+    let rest = ResponseTemplate::new(206).insert_header("content-range", "bytes 2-4/5").set_body_raw(b"cde".to_vec(), "audio/mp4");
+    let file = || Mock::given(path(format!("/file/{ONE}")));
+    file().respond_with(half).up_to_n_times(1).with_priority(1).mount(&f.files).await;
+    file().respond_with(ResponseTemplate::new(403).set_delay(Duration::from_millis(300))).up_to_n_times(1).with_priority(2).mount(&f.files).await;
+    file().respond_with(rest).with_priority(3).mount(&f.files).await;
+    let uri = format!("/api/addons/{ID}/listen/{ONE}?opus=true");
+    let (heard, ()) = tokio::join!(get(&f.app, &uri), async {
+        // YouTube names Opus only now
+        while f.files.received_requests().await.unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut song = entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200);
+        song["opus"] = json!(format!("{}/opus", f.files.uri()));
+        f.songs(&[song]);
+    });
+    assert_eq!((heard.status, heard.body.as_slice()), (StatusCode::OK, b"abcde".as_slice()));
+    assert_eq!(f.asked().len(), 2);
 }

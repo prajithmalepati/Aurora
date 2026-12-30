@@ -18,12 +18,16 @@ use super::{Settings, keeper, limit, read_settings, write_settings};
 use crate::AppState;
 use crate::own_folder::OwnFolder;
 
-/// The formats that are kept, by the ending they get.
-const SOUNDS: [(&str, &str); 4] = [("m4a", "audio/mp4"), ("webm", "audio/webm"), ("mp3", "audio/mpeg"), ("ogg", "audio/ogg")];
+/// The formats that are kept, by the ending they get. Every window plays them, except the first.
+const SOUNDS: [(&str, &str); 4] = [("webm", "audio/webm"), ("m4a", "audio/mp4"), ("mp3", "audio/mpeg"), ("ogg", "audio/ogg")];
 const PICTURES: [(&str, &str); 3] = [("jpg", "image/jpeg"), ("webp", "image/webp"), ("png", "image/png")];
 /// A file that is being written.
 const PART: &str = "part";
 const NAME_LEN: usize = 32;
+
+fn playable(opus: bool) -> &'static [(&'static str, &'static str)] {
+    if opus { &SOUNDS } else { &SOUNDS[1..] }
+}
 
 /// Two at once would each take the room for themselves.
 static WRITING: Mutex<()> = Mutex::new(());
@@ -85,9 +89,9 @@ async fn read(state: &AppState, stem: String, kinds: &'static [(&'static str, &'
     read.await.ok().flatten()
 }
 
-/// The sound of a kept song.
-pub async fn sound(state: &AppState, source: &str, id: &str) -> Option<Content> {
-    read(state, name_of_song(source, id), &SOUNDS).await
+/// The sound of a kept song, unless it is Opus for one who cannot play that.
+pub async fn sound(state: &AppState, source: &str, id: &str, opus: bool) -> Option<Content> {
+    read(state, name_of_song(source, id), playable(opus)).await
 }
 
 /// The cover of a kept song, by its address.
@@ -95,8 +99,8 @@ pub async fn picture(state: &AppState, url: &str) -> Option<Content> {
     read(state, name_of(url), &PICTURES).await
 }
 
-pub fn has(state: &AppState, source: &str, id: &str) -> bool {
-    let found = state.db_path.as_deref().and_then(|db| find(&folder(db), &name_of_song(source, id), &SOUNDS));
+pub fn has(state: &AppState, source: &str, id: &str, opus: bool) -> bool {
+    let found = state.db_path.as_deref().and_then(|db| find(&folder(db), &name_of_song(source, id), playable(opus)));
     found.is_some()
 }
 
@@ -132,8 +136,11 @@ pub async fn keep(state: &AppState, source: &str, id: &str, sound: (String, Vec<
         if !make_room(&folder, &needed, new, room)? {
             return Ok(());
         }
-        write(&folder, &name_of_song(&source, &id), &SOUNDS, &sound)?;
-        cover.map_or(Ok(()), |(url, picture)| write(&folder, &name_of(&url), &PICTURES, &picture))
+        // the song counts as kept once its file is there: then its cover is too
+        if let Some((url, picture)) = cover {
+            write(&folder, &name_of(&url), &PICTURES, &picture)?;
+        }
+        write(&folder, &name_of_song(&source, &id), &SOUNDS, &sound)
     })
     .await?
 }
@@ -168,7 +175,9 @@ fn make_room(folder: &OwnFolder, needed: &HashSet<String>, new: u64, room: Optio
 
 fn write(folder: &OwnFolder, stem: &str, kinds: &[(&str, &'static str)], (kind, bytes): &(String, Vec<u8>)) -> anyhow::Result<()> {
     let Some((ending, _)) = kinds.iter().find(|(_, k)| k == kind) else { return Ok(()) };
-    if find(folder, stem, kinds).is_some() {
+    // Opus is fetched as something else for a window that cannot play it, and gives way to that
+    let there = find(folder, stem, kinds).map(|(_, kind)| kind);
+    if there.is_some_and(|there| there != SOUNDS[0].1 || kind == there) {
         return Ok(());
     }
     let part = format!("{stem}.{PART}");
@@ -179,6 +188,9 @@ fn write(folder: &OwnFolder, stem: &str, kinds: &[(&str, &'static str)], (kind, 
     if let Err(e) = written.and_then(|()| folder.rename(&part, &format!("{stem}.{ending}"))) {
         let _ = folder.remove(&part);
         return Err(e.into());
+    }
+    if there.is_some() {
+        folder.remove(&format!("{stem}.{}", SOUNDS[0].0))?;
     }
     Ok(())
 }

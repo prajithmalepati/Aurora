@@ -28,8 +28,8 @@ pub(super) const YOUTUBE_SONG: &str = "addon:aurora.youtube";
 pub enum Call<'a> {
     Search { q: &'a str, limit: u32 },
     /// The address of a song's sound. `ended`: one that was given before and does not work any more. `ahead`: for a song
-    /// that comes later.
-    Stream { id: &'a str, ended: Option<&'a str>, ahead: bool },
+    /// that comes later. `opus`: whoever plays it can play Opus.
+    Stream { id: &'a str, ended: Option<&'a str>, ahead: bool, opus: bool },
     Lyrics { artist: &'a str, title: &'a str },
 }
 

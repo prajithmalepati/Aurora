@@ -2,7 +2,7 @@
    without a pause; one that turns out not to be there leaves the queue before its turn. */
 import { api } from "@/lib/api"
 import { isGuest, isOfRow } from "@/lib/guestSongs"
-import { comesWithAurora, sourceOf } from "@/lib/songSource"
+import { comesWithAurora, OPUS, sourceOf } from "@/lib/songSource"
 import { learn } from "@/stores/outsideStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import type { ApiResponse, Song } from "@/types"
@@ -24,7 +24,7 @@ export function askAhead(song: Song | null, { again = false, next: follows = fal
   if (follows) next = song.id
   asked.set(song.id, Date.now())
   const from = sourceOf(song.source) as { id: string }
-  const answer = api.post<ApiResponse<{ cover: string | null }>>(`/addons/${encodeURIComponent(from.id)}/ahead/${encodeURIComponent(song.external_id)}`, {})
+  const answer = api.post<ApiResponse<{ cover: string | null }>>(`/addons/${encodeURIComponent(from.id)}/ahead/${encodeURIComponent(song.external_id)}${OPUS}`, {})
   answer.then(({ data }) => isOfRow(song) && learn([[song.id, data]])).catch((e: unknown) => {
     if ((e as { status?: number })?.status !== 404 || !isGuest(song)) return
     if (isOfRow(song)) learn([[song.id, null]])

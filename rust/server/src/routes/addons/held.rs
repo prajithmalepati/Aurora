@@ -64,6 +64,13 @@ pub(super) struct Held(Mutex<Shelf>);
 struct Name {
     addon_id: String,
     external_id: String,
+    /// Whoever plays it can play Opus. For one who cannot it is another file.
+    opus: bool,
+}
+
+/// As [`super::renew::Heard`] knows the song.
+pub(super) fn heard_as(addon_id: &str, external_id: &str, opus: bool) -> String {
+    format!("{addon_id}/{external_id} {opus}")
 }
 
 #[derive(Clone)]
@@ -308,9 +315,9 @@ impl Held {
     }
 
     /// This song comes next: it is fetched as soon as the one that plays is there.
-    pub(super) fn come_next(&self, state: &Arc<AppState>, addon_id: &str, external_id: &str) {
+    pub(super) fn come_next(&self, state: &Arc<AppState>, addon_id: &str, external_id: &str, opus: bool) {
         let mut shelf = lock(&self.0);
-        let name = Name { addon_id: addon_id.to_string(), external_id: external_id.to_string() };
+        let name = Name { addon_id: addon_id.to_string(), external_id: external_id.to_string(), opus };
         if shelf.playing.as_ref() == Some(&name) {
             return;
         }
@@ -335,7 +342,8 @@ impl Held {
     }
 
     fn find(&self, addon_id: &str, external_id: &str) -> Option<Arc<Song>> {
-        lock(&self.0).find(&Name { addon_id: addon_id.to_string(), external_id: external_id.to_string() })
+        let shelf = lock(&self.0);
+        shelf.songs.iter().rfind(|s| s.name.addon_id == addon_id && s.name.external_id == external_id).cloned()
     }
 
     /// The levels of what is there of a song, and whether they are all of it. None when it has none to give.
@@ -405,9 +413,15 @@ impl io::Read for Listening {
 }
 
 /// The answer to the player, or why there is none. `None` when the song cannot be held.
-pub(super) async fn answer(state: &Arc<AppState>, addon_id: &str, external_id: &str, range: Option<&str>) -> Option<Response> {
+pub(super) async fn answer(
+    state: &Arc<AppState>,
+    addon_id: &str,
+    external_id: &str,
+    opus: bool,
+    range: Option<&str>,
+) -> Option<Response> {
     let held = &state.addon_state.held;
-    let name = Name { addon_id: addon_id.to_string(), external_id: external_id.to_string() };
+    let name = Name { addon_id: addon_id.to_string(), external_id: external_id.to_string(), opus };
     let song = held.play(state, &name);
     keep(state, &song);
     // counts as listening while the host has not answered yet
@@ -426,7 +440,7 @@ pub(super) async fn answer(state: &Arc<AppState>, addon_id: &str, external_id: &
             return Some((StatusCode::RANGE_NOT_SATISFIABLE, not_there).into_response());
         }
     };
-    let known = format!("{addon_id}/{external_id}");
+    let known = heard_as(addon_id, external_id, opus);
     // the player holds the beginning of another file
     if start > 0 && state.addon_state.heard.of(&known).is_some_and(|known| known != file.same) {
         return Some(detail(StatusCode::BAD_GATEWAY, "The song is another file now"));
@@ -503,7 +517,7 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
     };
     let (state, song) = (state.clone(), song.clone());
     tokio::spawn(async move {
-        let Name { addon_id, external_id } = &song.name;
+        let Name { addon_id, external_id, .. } = &song.name;
         let Some(Outside { cover, .. }) = played::wanted(&state, addon_id, external_id).await else {
             // it may come into the library while it is held
             lock(&song.sound).kept = false;
@@ -522,11 +536,11 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
 
 /// The song as it was kept, if it was.
 async fn from_disk(state: &Arc<AppState>, song: &Song) {
-    let Name { addon_id, external_id } = &song.name;
-    let Some((kind, bytes)) = played::sound(state, addon_id, external_id).await else { return };
+    let Name { addon_id, external_id, opus } = &song.name;
+    let Some((kind, bytes)) = played::sound(state, addon_id, external_id, *opus).await else { return };
     let size = bytes.len() as u64;
     // the player may hold the beginning of it from when it came from its host
-    let heard = state.addon_state.heard.of(&format!("{addon_id}/{external_id}"));
+    let heard = state.addon_state.heard.of(&heard_as(addon_id, external_id, *opus));
     let same = heard.filter(|file| file.size == size).unwrap_or(SameFile { size, etag: None });
     let mut shelf = lock(&state.addon_state.held.0);
     let mut sound = lock(&song.sound);
@@ -592,7 +606,7 @@ struct Link {
 impl Link {
     /// The part of the song from `from` up to `end`, or less of it when something else is needed first.
     async fn fetch(&mut self, state: &Arc<AppState>, song: &Arc<Song>, mut from: u64, end: u64) -> Result<(), End> {
-        let Name { addon_id, external_id } = &song.name;
+        let Name { addon_id, external_id, .. } = &song.name;
         loop {
             let addon = built_in(state, &*state.conn.lock().await, addon_id).filter(|a| a["enabled"] == true);
             let addon = addon.ok_or_else(|| End::Refused((StatusCode::FORBIDDEN, "Addon is disabled".to_string())))?;
@@ -631,11 +645,11 @@ impl Link {
 
 /// Where the song is.
 async fn address(state: &Arc<AppState>, song: &Song, ended: Option<&str>) -> Result<String, End> {
-    let Name { addon_id, external_id } = &song.name;
+    let Name { addon_id, external_id, opus } = &song.name;
     let none = || End::Refused((StatusCode::BAD_GATEWAY, "Addon did not return a stream URL".to_string()));
     let source = state.addon_state.sources.of(addon_id).ok_or_else(none)?;
     let ahead = lock(&state.addon_state.held.0).playing.as_ref() != Some(&song.name);
-    let answer = source.answer(Call::Stream { id: external_id, ended, ahead }, &state.addon_state).await.map_err(End::Refused)?;
+    let answer = source.answer(Call::Stream { id: external_id, ended, ahead, opus: *opus }, &state.addon_state).await.map_err(End::Refused)?;
     answer["url"].as_str().filter(|url| !url.is_empty()).map(str::to_string).ok_or_else(none)
 }
 
@@ -732,7 +746,7 @@ mod tests {
 
     #[test]
     fn sixty_megabytes_and_the_one_that_plays_stays() {
-        let name = |id: &str| Name { addon_id: "a".to_string(), external_id: id.to_string() };
+        let name = |id: &str| Name { addon_id: "a".to_string(), external_id: id.to_string(), opus: true };
         let mut shelf = Shelf { playing: Some(name("1")), ..Shelf::default() };
         let mut hold = |id: &str, megabytes: usize, playing: Option<&str>| {
             shelf.playing = playing.map(name).or(shelf.playing.take());
