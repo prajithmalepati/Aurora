@@ -3,6 +3,8 @@
 //! Every endpoint that returns song data uses these functions.
 //! No HTTP dependencies — pure data transformation.
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 /// Parse a comma-separated tag string into a deduplicated, ordered list.
@@ -24,28 +26,24 @@ pub(crate) fn parse_tags(tags_str: Option<&str>) -> Vec<String> {
     result
 }
 
-/// Parse a GROUP_CONCAT playlist string (`id:name,...`) into `[{id, name}]`.
-///
-/// Preserves first-occurrence order, deduplicates by playlist id.
-pub(crate) fn parse_playlist_refs(playlists_str: Option<&str>) -> Vec<Value> {
-    let csv = match playlists_str {
-        Some(s) => s,
-        None => return Vec::new(),
-    };
-    let mut seen = std::collections::HashSet::new();
-    let mut result = Vec::new();
-    for item in csv.split(',') {
-        if let Some((id_part, name_part)) = item.split_once(':')
-            && let Ok(pid) = id_part.trim().parse::<i64>()
-            && seen.insert(pid)
-        {
-            result.push(serde_json::json!({
-                "id": pid,
-                "name": name_part.trim()
-            }));
+/// The playlists joined by `SONG_SELECT` (`id:name,...`), each once, in their order. A comma inside a name is written
+/// as the unit separator there.
+pub(crate) fn playlist_refs(joined: Option<&str>) -> Vec<(i64, Cow<'_, str>)> {
+    let mut lists: Vec<(i64, Cow<str>)> = Vec::new();
+    for item in joined.unwrap_or_default().split(',') {
+        let Some((id, name)) = item.split_once(':') else { continue };
+        let Ok(id) = id.trim().parse() else { continue };
+        if lists.iter().any(|&(other, _)| other == id) {
+            continue;
         }
+        let name = name.trim();
+        lists.push((id, if name.contains('\u{1f}') { name.replace('\u{1f}', ",").into() } else { name.into() }));
     }
-    result
+    lists
+}
+
+fn playlists_to_json(joined: Option<&str>) -> Vec<Value> {
+    playlist_refs(joined).into_iter().map(|(id, name)| serde_json::json!({ "id": id, "name": name })).collect()
 }
 
 /// Safely parse a JSON string, returning None on failure.
@@ -112,7 +110,7 @@ pub(crate) fn song_to_json(
     map.insert("album_art_path".into(), json_opt_nullable_str(album_art_path));
     map.insert("source".into(), Value::String(source.to_string()));
     map.insert("tags".into(), Value::Array(parse_tags(tags_csv).into_iter().map(Value::String).collect()));
-    map.insert("playlists".into(), Value::Array(parse_playlist_refs(playlists_csv)));
+    map.insert("playlists".into(), Value::Array(playlists_to_json(playlists_csv)));
     map.insert("created_at".into(), Value::String(created_at.to_string()));
     map.insert("updated_at".into(), Value::String(updated_at.to_string()));
     map.insert("start_time_ms".into(), Value::Number(0.into()));

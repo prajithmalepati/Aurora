@@ -157,7 +157,9 @@ async function trimEditor({ page, lib }) {
   const box = await canvas.boundingBox()
   await page.mouse.move(box.x + 2, box.y + box.height / 2)
   await page.mouse.down()
-  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2, { steps: 5 })
+  // the hand leaves the picture on its way, and comes to rest below it
+  await page.mouse.move(box.x + box.width / 5, box.y - 40, { steps: 5 })
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height + 30, { steps: 8 })
   await page.mouse.up()
   await dialog.getByRole("button", { name: /^Save/ }).click()
   await dialog.waitFor({ state: "hidden" })

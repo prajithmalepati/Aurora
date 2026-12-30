@@ -1,6 +1,7 @@
 //! Long lists of songs, written as JSON while SQLite gives the rows. With a tree of values in between, a list of
 //! 14,000 songs took three times as long. The same fields as `song_to_json` and `song_to_playlist_json` give.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -9,6 +10,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 
 use super::{Result, col, filter, pl_col};
+use crate::serializer::playlist_refs;
 
 /// Songs as the text of a JSON array.
 pub struct Written {
@@ -51,7 +53,7 @@ fn kept_json(out: &mut Vec<u8>, name: &str, text: Option<&str>) {
 #[derive(Serialize)]
 struct List<'a> {
     id: i64,
-    name: &'a str,
+    name: Cow<'a, str>,
 }
 
 fn tags_of(csv: Option<&str>) -> Vec<&str> {
@@ -64,16 +66,8 @@ fn tags_of(csv: Option<&str>) -> Vec<&str> {
     tags
 }
 
-fn lists_of(csv: Option<&str>) -> Vec<List<'_>> {
-    let mut lists: Vec<List> = Vec::new();
-    for item in csv.unwrap_or_default().split(',') {
-        let Some((id, name)) = item.split_once(':') else { continue };
-        let Ok(id) = id.trim().parse() else { continue };
-        if !lists.iter().any(|list| list.id == id) {
-            lists.push(List { id, name: name.trim() });
-        }
-    }
-    lists
+fn lists_of(joined: Option<&str>) -> Vec<List<'_>> {
+    playlist_refs(joined).into_iter().map(|(id, name)| List { id, name }).collect()
 }
 
 pub(super) fn write_song(out: &mut Vec<u8>, row: &Row, kind: Kind) -> rusqlite::Result<()> {
@@ -111,7 +105,7 @@ pub(super) fn write_song(out: &mut Vec<u8>, row: &Row, kind: Kind) -> rusqlite::
     let tags = tags_of(text(col::TAGS)?);
     let lists = if kind == Kind::Playlist { Vec::new() } else { lists_of(text(col::PLAYLISTS)?) };
     if kind == Kind::Filtered {
-        let names = tags.iter().copied().chain(lists.iter().map(|list| list.name));
+        let names = tags.iter().copied().chain(lists.iter().map(|list| &*list.name));
         let mut all: Vec<String> = names.filter(|name| !name.is_empty()).map(str::to_lowercase).collect();
         all.sort_unstable();
         all.dedup();

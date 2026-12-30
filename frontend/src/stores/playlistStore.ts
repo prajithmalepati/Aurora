@@ -21,7 +21,8 @@ interface PlaylistState {
     name: string
     color?: string
     emoji?: string
-  }) => Promise<number>
+    /** `quiet`: whoever asked says what became of it */
+  }, how?: { quiet?: boolean }) => Promise<number>
   updatePlaylist: (id: number, data: {
     name?: string
     color?: string
@@ -167,11 +168,11 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     }
   },
 
-  createPlaylist: async (data) => {
+  createPlaylist: async (data, { quiet = false } = {}) => {
     try {
       const res = await api.post<{ data: { id: number; name: string }; message: string }>("/playlists", data)
       await get().fetchPlaylists()
-      toast.success("Playlist created")
+      if (!quiet) toast.success("Playlist created")
       return res.data.id
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to create playlist"

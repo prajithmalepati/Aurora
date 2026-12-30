@@ -39,6 +39,9 @@ function parseFormattedTime(text: string): number | null {
 
 const CANVAS_HEIGHT = 300
 const HANDLE_WIDTH = 10
+/** how far beside a handle still takes it */
+const MOUSE = HANDLE_WIDTH + 2
+const FINGER = 28
 const BAR_GAP = 1
 
 type DragHandle = "start" | "end" | null
@@ -135,13 +138,11 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
 
   // Find which handle is near a position
   const getHandleAtX = useCallback(
-    (x: number, canvasWidth: number): DragHandle => {
-      const startX = msToX(startMs, canvasWidth)
-      const endX = msToX(endMs, canvasWidth)
-      const threshold = HANDLE_WIDTH + 2
-      if (Math.abs(x - startX) < threshold) return "start"
-      if (Math.abs(x - endX) < threshold) return "end"
-      return null
+    (x: number, canvasWidth: number, reach: number): DragHandle => {
+      const toStart = Math.abs(x - msToX(startMs, canvasWidth))
+      const toEnd = Math.abs(x - msToX(endMs, canvasWidth))
+      if (Math.min(toStart, toEnd) >= reach) return null
+      return toStart <= toEnd ? "start" : "end"
     },
     [startMs, endMs, msToX]
   )
@@ -266,80 +267,33 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
     }
   }, [open, draw])
 
-  // Mouse event handlers
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const handle = getHandleAtX(x, rect.width)
-      if (handle) {
-        setDragging(handle)
-        e.preventDefault()
-      }
-    },
-    [getHandleAtX]
-  )
+  const at = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return { x: e.clientX - rect.left, width: rect.width }
+  }
 
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { x, width } = at(e)
+    const handle = getHandleAtX(x, width, e.pointerType === "touch" ? FINGER : MOUSE)
+    if (!handle) return
+    e.preventDefault()
+    // the handle follows also outside the picture, until it is let go
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDragging(handle)
+  }
 
-      if (dragging) {
-        const ms = snapMs(xToMs(x, rect.width))
-        if (dragging === "start") {
-          setStartMs(Math.min(ms, endMs - 1000))
-        } else {
-          setEndMs(Math.max(ms, startMs + 1000))
-        }
-      } else {
-        const handle = getHandleAtX(x, rect.width)
-        setHoveredHandle(handle)
-        canvas.style.cursor = handle ? "ew-resize" : "default"
-      }
-    },
-    [dragging, xToMs, getHandleAtX, startMs, endMs]
-  )
-
-  const handleMouseUp = useCallback(() => {
-    setDragging(null)
-  }, [])
-
-  const handleMouseLeave = useCallback(() => {
-    setHoveredHandle(null)
-    setDragging(null)
-  }, [])
-
-  // Global mouse up listener for drag outside canvas
-  useEffect(() => {
-    if (!dragging) return
-    const handleGlobalUp = () => setDragging(null)
-    window.addEventListener("mouseup", handleGlobalUp)
-    return () => window.removeEventListener("mouseup", handleGlobalUp)
-  }, [dragging])
-
-  // Global mouse move for drag outside canvas
-  useEffect(() => {
-    if (!dragging) return
-    const handleGlobalMove = (e: MouseEvent) => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const rect = canvas.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const ms = snapMs(xToMs(x, rect.width))
-      if (dragging === "start") {
-        setStartMs(Math.min(Math.max(0, ms), endMs - 1000))
-      } else {
-        setEndMs(Math.max(Math.min(durationMs, ms), startMs + 1000))
-      }
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { x, width } = at(e)
+    if (dragging) {
+      const ms = snapMs(xToMs(x, width))
+      if (dragging === "start") setStartMs(Math.max(0, Math.min(ms, endMs - 1000)))
+      else setEndMs(Math.min(durationMs, Math.max(ms, startMs + 1000)))
+      return
     }
-    window.addEventListener("mousemove", handleGlobalMove)
-    return () => window.removeEventListener("mousemove", handleGlobalMove)
-  }, [dragging, xToMs, startMs, endMs, durationMs])
+    const handle = getHandleAtX(x, width, MOUSE)
+    setHoveredHandle(handle)
+    e.currentTarget.style.cursor = handle ? "ew-resize" : "default"
+  }
 
   const handlePreview = () => {
     if (isCurrent && isPlaying) usePlayerStore.getState().togglePlay()
@@ -403,11 +357,11 @@ export function WaveformTrimEditor({ song, playlistId, open, onClose, onSaved }:
             <canvas
               ref={canvasRef}
               className="text-[var(--night-lit)] w-full rounded-lg"
-              style={{ height: CANVAS_HEIGHT }}
-              onMouseDown={handleMouseDown}
-              onMouseMove={handleMouseMove}
-              onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseLeave}
+              style={{ height: CANVAS_HEIGHT, touchAction: "none" }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onLostPointerCapture={() => setDragging(null)}
+              onPointerLeave={() => setHoveredHandle(null)}
             />
             {peaks?.length === 0 && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

@@ -31,7 +31,8 @@ async function answer(q: Question) {
           await useSongStore.getState().deleteSong(song.id, { quiet: q.songs.length > 1 })
           deleted++
         } catch {
-          toast.error(`Failed to delete "${song.title}"`)
+          // of a single one the store has said it
+          if (q.songs.length > 1) toast.error(`Failed to delete "${song.title}"`)
         }
       }
       if (deleted > 1) toast.success(`${deleted} songs deleted`)

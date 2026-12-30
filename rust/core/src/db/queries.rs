@@ -25,7 +25,7 @@ SELECT
     s.artists, s.featured_artists,
     s.stream_url, s.stream_url_expires_at, s.artwork_url,
     GROUP_CONCAT(DISTINCT t.name) AS tags,
-    GROUP_CONCAT(DISTINCT p.id || ':' || p.name) AS playlists,
+    GROUP_CONCAT(DISTINCT p.id || ':' || replace(p.name, ',', char(31))) AS playlists,
     s.created_at, s.updated_at,
     s.year, s.genre, s.track_number, s.disc_number, s.album_artist,
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
@@ -615,22 +615,15 @@ fn replace_with_sorted_tag_set(song: &mut serde_json::Value) {
                 .join(",")
         })
     });
-    let playlists_csv = song.get("playlists").and_then(|v| {
-        v.as_array().map(|arr| {
-            arr.iter()
-                .filter_map(|p| {
-                    let id = p.get("id")?.as_i64()?;
-                    let name = p.get("name")?.as_str()?;
-                    Some(format!("{}:{}", id, name))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-    });
-    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+    let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlist_names(song));
     let mut sorted_tags: Vec<String> = tag_set.into_iter().collect();
     sorted_tags.sort();
     song["tags"] = sorted_tags.into();
+}
+
+/// The names of the playlists a serialized song is in.
+fn playlist_names(song: &serde_json::Value) -> impl Iterator<Item = &str> {
+    song["playlists"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str())
 }
 
 /// The original in-memory filter path: every row is materialized and the AST
@@ -657,20 +650,7 @@ pub(crate) fn filter_songs_in_memory(conn: &Connection, query: &str) -> Result<V
                     .join(",")
             })
         });
-        let playlists_csv = song.get("playlists").and_then(|v| {
-            v.as_array().map(|arr| {
-                arr.iter()
-                    .filter_map(|p| {
-                        let id = p.get("id")?.as_i64()?;
-                        let name = p.get("name")?.as_str()?;
-                        Some(format!("{}:{}", id, name))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-        });
-
-        let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlists_csv.as_deref());
+        let tag_set = filter::build_tag_set(tags_csv.as_deref(), playlist_names(&song));
 
         if filter::evaluate(&expr, &quoted_tags, &tag_set) {
             // Replace tags with sorted set (filter-specific behavior)
