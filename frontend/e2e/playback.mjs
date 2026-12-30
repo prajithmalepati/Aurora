@@ -4417,6 +4417,21 @@ async function phoneTouch({ lib }) {
     await sleep(500)
     const after = await state()
     check("phone: a tap on the right of a queue row plays it", after.songs === 3 && after.at === 1, JSON.stringify(after))
+
+    await row.getByRole("button", { name: /^More for/ }).tap()
+    await page.getByRole("menuitem", { name: "Add to playlist" }).tap()
+    const lists = page.getByRole("menu", { name: "Add to playlist" })
+    const search = lists.getByRole("textbox")
+    await search.waitFor()
+    await sleep(300)
+    check("phone: the playlists come without a keyboard over them", !(await search.evaluate((el) => el === document.activeElement)))
+    await search.tap()
+    const { width, height } = page.viewportSize()
+    // as high as a keyboard leaves it
+    await page.setViewportSize({ width, height: Math.round(height * 0.6) })
+    await sleep(400)
+    check("phone: the playlists stay while the keyboard opens", await search.isVisible())
+    await page.setViewportSize({ width, height })
   } finally {
     await browser.close()
   }

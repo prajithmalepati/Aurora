@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Plus, Tag, type LucideIcon } from "lucide-react"
+import { onNewSize } from "@/lib/phone"
 import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
 import { headingFor, itemsFor } from "./items"
@@ -80,7 +81,12 @@ function Menu({ menu }: { menu: OpenMenu }) {
     placeSide()
     const observer = new ResizeObserver(placeSide)
     observer.observe(side.current)
-    return () => observer.disconnect()
+    // a keyboard on the screen makes the window lower
+    window.addEventListener("resize", placeSide)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", placeSide)
+    }
   }, [placeSide])
 
   useEffect(() => () => clearTimeout(linger.current), [])
@@ -223,7 +229,6 @@ export function AppMenu() {
   useEffect(() => closeMenu(false), [view])
   useEffect(() => {
     if (!menu) return
-    const gone = () => closeMenu()
     // should the focus have left the menu, Escape still closes it and nothing else
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || (e.target as Element).closest?.(".app-menu")) return
@@ -231,10 +236,10 @@ export function AppMenu() {
       e.stopPropagation()
       closeMenu()
     }
-    window.addEventListener("resize", gone)
+    const stop = onNewSize(() => closeMenu())
     window.addEventListener("keydown", escape, { capture: true })
     return () => {
-      window.removeEventListener("resize", gone)
+      stop()
       window.removeEventListener("keydown", escape, { capture: true })
     }
   }, [menu])
