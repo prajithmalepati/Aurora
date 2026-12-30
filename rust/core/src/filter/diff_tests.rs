@@ -445,6 +445,20 @@ fn differential_on_real_library_copy() {
 }
 
 #[test]
+fn a_playlist_with_a_comma_in_its_name_is_one_playlist() {
+    let (_d, c) = field_fixture();
+    let id: i64 = c.query_row("SELECT id FROM songs WHERE title = 'A'", [], |r| r.get(0)).unwrap();
+    playlist(&c, "Rock, slow", &[id]);
+    playlist(&c, "x, 9:y", &[id]);
+    assert_eq!(q(&c, "\"rock, slow\""), ["A"]);
+    assert_eq!(q(&c, "\"rock\""), Vec::<String>::new());
+    assert_eq!(q(&c, "slow"), Vec::<String>::new());
+    let song = crate::db::queries::get_song(&c, id).unwrap().unwrap();
+    let names: Vec<_> = song["playlists"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Rock, slow", "x, 9:y"]);
+}
+
+#[test]
 fn a_song_is_found_by_the_album_shown_and_by_the_one_its_file_says() {
     let (_d, c) = field_fixture();
     c.execute(

@@ -166,7 +166,7 @@
   },
   "src/components/player/WaveformTrimEditor.tsx": {
     "aurora/no-new-effect": {
-      "count": 6
+      "count": 4
     }
   },
   "src/components/playlists/CoverStack.tsx": {

@@ -4,7 +4,7 @@ import { toast } from "@/lib/toast"
 import { libraryVersion } from "@/mix/stale"
 import { useTagStore } from "@/stores/tagStore"
 import type { Song } from "@/types"
-import { addToPlaylist, setTag } from "../actions"
+import { addToPlaylist, newPlaylist, setTag } from "../actions"
 import { songsTarget } from "../targets"
 
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} }))
@@ -49,6 +49,12 @@ describe("many songs into a playlist", () => {
     expect(sent).toEqual([["/playlists/7/songs/batch", { song_ids: list.map((s) => s.id) }]])
     expect(libraryVersion()).toBe(before + 1)
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('500 songs added to "Evening, walk"')
+  })
+
+  it("make a new playlist and say so once", async () => {
+    answer = (path) => (path === "/playlists" ? { id: 7, name: "Walk" } : { added: 3, already_there: [], not_found: [] })
+    await newPlaylist(some(many(3)), "Walk")
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('3 songs added to "Walk"')
   })
 
   it("say how many were not added, and why", async () => {

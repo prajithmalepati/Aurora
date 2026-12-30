@@ -16,7 +16,6 @@ use rusqlite::types::Value;
 use rusqlite::Connection;
 
 use super::{AgoUnit, Cmp, Expr, Field, FieldTerm, FieldValue};
-use crate::serializer;
 
 /// A compiled predicate: SQL text with `?` placeholders plus their values,
 /// in placeholder order.
@@ -44,9 +43,8 @@ fn emit(expr: &Expr, qt: &HashMap<String, String>, params: &mut Vec<Value>) -> S
                 Some(resolved) => resolved.clone(),
                 None => name.to_lowercase(),
             };
-            // The in-memory tag set never holds an empty string or a comma
-            // (names are split on commas), so such atoms match nothing.
-            if needle.is_empty() || needle.contains(',') {
+            // The in-memory tag set never holds an empty string.
+            if needle.is_empty() {
                 return "0".to_string();
             }
             params.push(Value::Text(needle.clone()));
@@ -57,7 +55,7 @@ fn emit(expr: &Expr, qt: &HashMap<String, String>, params: &mut Vec<Value>) -> S
             "(s.id IN (SELECT st2.song_id FROM song_tags st2 WHERE st2.tag_id IN \
              (SELECT t2.id FROM tags t2 WHERE aurora_tag_has(t2.name, ?))) \
              OR s.id IN (SELECT ps2.song_id FROM playlist_songs ps2 WHERE ps2.playlist_id IN \
-             (SELECT p2.id FROM playlists p2 WHERE aurora_playlist_has(p2.id, p2.name, ?))))"
+             (SELECT p2.id FROM playlists p2 WHERE aurora_playlist_has(p2.name, ?))))"
                 .to_string()
         }
         Expr::Field(term) => emit_field(term, params),
@@ -188,18 +186,11 @@ pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
             .any(|piece| piece.trim().to_lowercase() == needle))
     })?;
 
-    // Same for a playlist: its `id:name` GROUP_CONCAT item goes through the
-    // song serializer's playlist-ref parsing and then build_tag_set's rules.
-    conn.create_scalar_function("aurora_playlist_has", 3, flags, |ctx| {
-        let id: i64 = ctx.get(0)?;
-        let name: String = ctx.get(1)?;
-        let needle: String = ctx.get(2)?;
-        let item = format!("{id}:{name}");
-        let hit = serializer::parse_playlist_refs(Some(&item))
-            .iter()
-            .filter_map(|r| r.get("name").and_then(|n| n.as_str()))
-            .any(|n| n.trim().to_lowercase() == needle);
-        Ok(hit)
+    // Same for a playlist, whose name is one piece also where it holds a comma.
+    conn.create_scalar_function("aurora_playlist_has", 2, flags, |ctx| {
+        let name: String = ctx.get(0)?;
+        let needle: String = ctx.get(1)?;
+        Ok(name.trim().to_lowercase() == needle)
     })?;
     Ok(())
 }
@@ -222,8 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn comma_or_empty_atom_is_constant_false() {
-        assert!(compiled("\"a,b\"").where_sql.contains("(0)"));
+    fn an_empty_atom_is_constant_false() {
         assert!(compiled("\" \"").where_sql.contains("(0)"));
     }
 }

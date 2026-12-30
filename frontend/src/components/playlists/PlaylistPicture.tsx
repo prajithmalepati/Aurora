@@ -1,14 +1,13 @@
 /* A playlist's small picture: the one it was given, or the covers of its first songs. */
 import { CoverImage } from "@/components/ui/CoverImage"
-import { getBaseUrl, withToken } from "@/lib/api"
-import { playlistThumbnail } from "@/lib/playlistImage"
+import { playlistPicture, playlistThumbnail } from "@/lib/playlistImage"
 import type { Playlist } from "@/types"
 import { CoverStack } from "./CoverStack"
 
-export function PlaylistPicture({ playlist }: { playlist: Pick<Playlist, "id" | "name"> & { image_url?: string | null } }) {
+export function PlaylistPicture({ playlist }: { playlist: Pick<Playlist, "id" | "name"> & Partial<Playlist> }) {
   return (
     <CoverImage
-      src={playlist.image_url ? withToken(`${getBaseUrl()}${playlist.image_url}`) : null}
+      src={playlistPicture(playlist)}
       alt=""
       className="mr-3.5 h-8 w-8 rounded-[7px] object-cover"
       fallback={

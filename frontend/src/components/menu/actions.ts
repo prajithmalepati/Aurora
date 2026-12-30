@@ -90,7 +90,7 @@ export async function addToPlaylist(t: MusicTarget, playlist: { id: number; name
 }
 
 export async function newPlaylist(t: MusicTarget, name: string): Promise<void> {
-  const id = await usePlaylistStore.getState().createPlaylist({ name })
+  const id = await usePlaylistStore.getState().createPlaylist({ name }, { quiet: true })
   await addToPlaylist(t, { id, name })
 }
 

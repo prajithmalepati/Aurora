@@ -721,13 +721,11 @@ pub fn evaluate(
     }
 }
 
-/// Build a complete tag set from CSV strings.
-///
-/// Combines explicit tag names (`tag_names_csv`) and playlist names
-/// (`playlist_names_csv` in `id:name` format). All lowercased + trimmed.
-pub fn build_tag_set(
+/// Build a complete tag set from tag names joined by commas, and playlist
+/// names, which may hold commas themselves. All lowercased + trimmed.
+pub fn build_tag_set<'a>(
     tag_names_csv: Option<&str>,
-    playlist_names_csv: Option<&str>,
+    playlist_names: impl IntoIterator<Item = &'a str>,
 ) -> HashSet<String> {
     let mut tags = HashSet::new();
     if let Some(csv) = tag_names_csv {
@@ -738,16 +736,10 @@ pub fn build_tag_set(
             }
         }
     }
-    if let Some(csv) = playlist_names_csv {
-        for item in csv.split(',') {
-            let name = if let Some((_id, name)) = item.split_once(':') {
-                name.trim().to_lowercase()
-            } else {
-                item.trim().to_lowercase()
-            };
-            if !name.is_empty() {
-                tags.insert(name);
-            }
+    for name in playlist_names {
+        let name = name.trim().to_lowercase();
+        if !name.is_empty() {
+            tags.insert(name);
         }
     }
     tags
@@ -919,7 +911,7 @@ mod tests {
 
     #[test]
     fn test_build_tag_set_basic() {
-        let ts = build_tag_set(Some("rock,pop, jazz"), None);
+        let ts = build_tag_set(Some("rock,pop, jazz"), []);
         assert!(ts.contains("rock"));
         assert!(ts.contains("pop"));
         assert!(ts.contains("jazz"));
@@ -927,14 +919,14 @@ mod tests {
 
     #[test]
     fn test_build_tag_set_playlists() {
-        let ts = build_tag_set(None, Some("1:Workout,2:Chill Mix"));
+        let ts = build_tag_set(None, ["Workout", "Chill Mix", "Rock, slow"]);
         assert!(ts.contains("workout"));
         assert!(ts.contains("chill mix"));
     }
 
     #[test]
     fn test_build_tag_set_combined() {
-        let ts = build_tag_set(Some("rock"), Some("1:Workout"));
+        let ts = build_tag_set(Some("rock"), ["Workout"]);
         assert!(ts.contains("rock"));
         assert!(ts.contains("workout"));
         assert_eq!(ts.len(), 2);
@@ -942,7 +934,7 @@ mod tests {
 
     #[test]
     fn test_build_tag_set_none() {
-        let ts = build_tag_set(None, None);
+        let ts = build_tag_set(None, []);
         assert!(ts.is_empty());
     }
 

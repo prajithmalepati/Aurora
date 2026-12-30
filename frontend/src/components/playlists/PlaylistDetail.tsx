@@ -39,7 +39,7 @@ import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { onAndroid } from "@/lib/android"
 import { WaveformTrimEditor } from "@/components/player/WaveformTrimEditor"
-import { getBaseUrl, withToken } from "@/lib/api"
+import { playlistPicture } from "@/lib/playlistImage"
 import { playlistThumbnail } from "@/lib/playlistImage"
 import { savePlaylist } from "@/lib/savePlaylist"
 import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
@@ -153,8 +153,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
-  const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
-
+  const heroImage = playlistPicture(activePlaylist)
 
   // 2x2 art grid: first 4 songs with embedded art, shown only when playlist has no custom image
   const songsWithArt = useMemo(
@@ -189,14 +188,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     if (!activePlaylist) return
     try {
       await deletePlaylist(activePlaylist.id)
-      toast.success("Playlist deleted")
       setView({ kind: "all-songs" })
-      setDeleteDialogOpen(false)
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to delete playlist"
-      toast.error(message)
-      setDeleteDialogOpen(false)
+    } catch {
+      // the store has said it
     }
+    setDeleteDialogOpen(false)
   }
 
   // ── Remove songs ──

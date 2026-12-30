@@ -59,9 +59,7 @@ export function CreatePlaylistDialog({ open, onOpenChange, onElsewhere }: Create
       setImageDataUrl(null)
       onOpenChange(false)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to create playlist"
-      setError(message)
-      toast.error(message)
+      setError(err instanceof Error ? err.message : "Failed to create playlist")
     }
   }
 
