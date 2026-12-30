@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aurora_core::proxy::{self, Way};
 use axum::http::StatusCode;
@@ -13,12 +13,14 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 
-use super::Refusal;
+use super::{Refusal, When};
 
 /// The answer to a search is a few dozen kilobytes.
 const MOST_READ: u64 = 4 * 1024 * 1024;
 const MOST_SAID: u64 = 64 * 1024;
 const PATIENCE: Duration = Duration::from_secs(30);
+/// Between two questions nobody waits for.
+const PAUSE: Duration = Duration::from_secs(2);
 
 const NAME: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 
@@ -29,6 +31,9 @@ pub(super) struct YtDlp {
     running: Arc<Semaphore>,
     /// Of those running, one at most is for later: what the listener waits for always finds a place.
     ahead: Arc<Semaphore>,
+    pub(super) pause: Duration,
+    /// When the last question nobody waits for was answered.
+    rested: tokio::sync::Mutex<Option<Instant>>,
 }
 
 impl YtDlp {
@@ -38,6 +43,8 @@ impl YtDlp {
             patience: patience.unwrap_or(PATIENCE),
             running: Arc::new(Semaphore::new(2)),
             ahead: Arc::new(Semaphore::new(1)),
+            pause: PAUSE,
+            rested: tokio::sync::Mutex::default(),
         }
     }
 
@@ -50,7 +57,7 @@ impl YtDlp {
     }
 
     /// What yt-dlp answers to these options and `what`, which may come from outside.
-    pub(super) async fn ask(&self, options: &[&str], what: &str, ahead: bool) -> Result<Vec<u8>, Refusal> {
+    pub(super) async fn ask(&self, options: &[&str], what: &str, when: When) -> Result<Vec<u8>, Refusal> {
         let proxy = match proxy::way() {
             Way::Direct => None,
             Way::Through(proxy) => Some(proxy.for_program().to_string()),
@@ -58,7 +65,14 @@ impl YtDlp {
         };
         let program = self.program().ok_or_else(|| no(StatusCode::NOT_IMPLEMENTED, "yt-dlp was not found on this computer."))?;
         let closed = |_| no(StatusCode::SERVICE_UNAVAILABLE, "Aurora is closing.");
-        let later = if ahead { Some(self.ahead.clone().acquire_owned().await.map_err(closed)?) } else { None };
+        let mut rested = None;
+        if when == When::Sometime {
+            let last = rested.insert(self.rested.lock().await);
+            if let Some(last) = **last {
+                tokio::time::sleep_until((last + self.pause).into()).await;
+            }
+        }
+        let later = if when != When::Now { Some(self.ahead.clone().acquire_owned().await.map_err(closed)?) } else { None };
         let place = self.running.clone().acquire_owned().await.map_err(closed)?;
         let mut command = command(&program, options, what, proxy.is_some());
         let patience = self.patience;
@@ -67,7 +81,11 @@ impl YtDlp {
             let _places = (later, place);
             run(&mut command, proxy, patience).await
         });
-        run.await.unwrap_or_else(|_| Err(not_started()))
+        let answer = run.await.unwrap_or_else(|_| Err(not_started()));
+        if let Some(mut last) = rested {
+            *last = Some(Instant::now());
+        }
+        answer
     }
 }
 
@@ -194,6 +212,9 @@ async fn capped(from: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
 fn fault(said: &str) -> Refusal {
     let errors: String = said.lines().filter(|line| line.starts_with("ERROR")).collect::<Vec<_>>().join("\n").to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| errors.contains(w));
+    if says(&["http error 429", "too many requests", "not a bot"]) {
+        return no(StatusCode::TOO_MANY_REQUESTS, "YouTube refuses more requests from here for now.");
+    }
     if says(&["format is not available"]) {
         return out_of_date();
     }
@@ -280,7 +301,8 @@ mod tests {
             ("ERROR: [youtube] aaaaaaaaaaa: Private video. Sign in if you've been granted access to this video", 404),
             ("ERROR: [youtube] aaaaaaaaaaa: Sign in to confirm your age. This video may be inappropriate for some users.", 404),
             ("ERROR: [youtube] aaaaaaaaaaa: The uploader has not made this video available in your country", 404),
-            ("ERROR: [youtube] aaaaaaaaaaa: Sign in to confirm you're not a bot.", 424),
+            ("ERROR: [youtube] aaaaaaaaaaa: Sign in to confirm you're not a bot.", 429),
+            ("ERROR: Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429>)", 429),
             ("ERROR: [youtube] aaaaaaaaaaa: Requested format is not available. Use --list-formats for a list", 424),
             ("ERROR: unable to download video data: HTTP Error 403: Forbidden", 424),
             ("WARNING: Your yt-dlp version is older than 90 days!\nERROR: [youtube] aaaaaaaaaaa: Unable to extract something", 424),

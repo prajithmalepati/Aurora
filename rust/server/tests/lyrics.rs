@@ -535,3 +535,74 @@ async fn words_aurora_did_not_take_by_itself_are_never_replaced() {
     }
     assert!(asked(&server).await.is_empty());
 }
+
+/// One hit of a search, with times.
+fn hit_of(title: &str, artist: &str, album: &str, seconds: f64) -> Value {
+    serde_json::json!({
+        "trackName": title, "artistName": artist, "albumName": album, "duration": seconds,
+        "syncedLyrics": format!("[00:01.00] la {title}"), "plainLyrics": "la",
+    })
+}
+
+fn searched(words: &str) -> wiremock::MockBuilder {
+    Mock::given(method("GET")).and(path("/api/search")).and(query_param("q", words))
+}
+
+#[tokio::test]
+async fn a_song_from_youtube_is_looked_up_by_what_it_is_called_and_not_the_video() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let hits = [hit_of("Paper Planes", "Ines", "Glass Harbor", 200.0), hit_of("Paper Boats", "Ines", "Glass Harbor", 201.0)];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(hits)).expect(2).mount(&server).await;
+    let f = fixture();
+    let video = "Paper Boats Full Video Song | Glass Harbor | Ines";
+    let conn = f.state.conn.lock().await;
+    conn.execute(
+        "INSERT INTO songs (id, title, artist, duration, source, external_id, created_at, updated_at) \
+         VALUES (2, ?1, 'Tide Music', 200, 'addon:aurora.youtube', 'aaaaaaaaaa1', 'x', 'x')",
+        [video],
+    )
+    .unwrap();
+    drop(conn);
+    let ask = async |uri: String| get(&f.app, &uri).await.1["data"].clone();
+    assert_eq!(ask("/api/songs/2/lyrics?online=1".into()).await["synced"][0]["line"], "la Paper Boats");
+
+    // and one that is not in the library
+    let title: String = url::form_urlencoded::byte_serialize(video.as_bytes()).collect();
+    let outside = format!("/api/lyrics/outside?external_id=aaaaaaaaaa1&title={title}&artist=Tide+Music&duration=200");
+    assert_eq!(ask(outside.clone()).await["synced"], Value::Null, "the lookup is off");
+    for _ in 0..2 {
+        assert_eq!(ask(format!("{outside}&online=1")).await["synced"][0]["line"], "la Paper Boats");
+    }
+}
+
+#[tokio::test]
+async fn a_gray_row_is_looked_up_with_the_names_the_playlist_has() {
+    let _guard = ENV_LOCK.lock().await;
+    let server = MockServer::start().await;
+    lrclib_at(&server);
+    let none: [Value; 0] = [];
+    searched("paper boats glass harbor").respond_with(ResponseTemplate::new(200).set_body_json(none)).expect(1).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/search"))
+        .and(query_param("track_name", "paper boats"))
+        .and(query_param("artist_name", "Mira Vale"))
+        .respond_with(ResponseTemplate::new(200).set_body_json([hit_of("Paper Boats", "Mira Vale & Ines", "Hits", 199.0)]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = fixture();
+    let line = aurora_core::db::queries::ImportSong {
+        title: "Paper Boats (From \"Glass Harbor\")".into(),
+        artist: "Mira Vale, Ines".into(),
+        duration: Some(200.0),
+        ..Default::default()
+    };
+    let conn = f.state.conn.lock().await;
+    aurora_core::db::queries::import_playlist(&conn, "P", None, None, None, None, None, &[line]).unwrap();
+    let row: i64 = conn.query_row("SELECT id FROM playlist_missing", [], |r| r.get(0)).unwrap();
+    drop(conn);
+    let uri = format!("/api/lyrics/outside?external_id=row:{row}&title=x&artist=y&online=1");
+    assert_eq!(get(&f.app, &uri).await.1["data"]["synced"][0]["line"], "la Paper Boats");
+}

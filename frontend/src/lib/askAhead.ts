@@ -20,9 +20,9 @@ export function askAhead(song: Song | null, { again = false } = {}) {
   asked.set(song.id, Date.now())
   const from = sourceOf(song.source) as { id: string }
   const answer = api.post<ApiResponse<{ cover: string | null }>>(`/addons/${encodeURIComponent(from.id)}/ahead/${encodeURIComponent(song.external_id)}`, {})
-  answer.then(({ data }) => isOfRow(song) && learn(song, data)).catch((e: unknown) => {
+  answer.then(({ data }) => isOfRow(song) && learn([[song.id, data]])).catch((e: unknown) => {
     if ((e as { status?: number })?.status !== 404 || !isGuest(song)) return
-    if (isOfRow(song)) learn(song, null)
+    if (isOfRow(song)) learn([[song.id, null]])
     const { queue, queueIndex, removeFromQueue } = usePlayerStore.getState()
     const at = queue.findIndex((s, i) => s.id === song.id && i !== queueIndex)
     if (at >= 0) removeFromQueue(at, { quiet: true })

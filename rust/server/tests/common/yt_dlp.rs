@@ -13,6 +13,9 @@ use wiremock::MockServer;
 
 pub(crate) const ID: &str = "aurora.youtube";
 
+/// Between two searches nobody waits for.
+pub(crate) const PAUSE: Duration = Duration::from_millis(100);
+
 pub(crate) struct Fixture {
     pub files: MockServer,
     pub app: axum::Router,
@@ -42,12 +45,16 @@ pub(crate) fn entry(files: &MockServer, id: &str, title: &str, channel: &str, se
 
 /// Switched on, with the stand-in and no songs. `patience` as [`YouTube::with`] takes it.
 pub(crate) async fn fixture(patience: Option<Duration>) -> Fixture {
+    fixture_pausing(patience, PAUSE).await
+}
+
+pub(crate) async fn fixture_pausing(patience: Option<Duration>, pause: Duration) -> Fixture {
     let files = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");
     let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
     let mut addon_state = AddonState::new();
-    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(files.uri()), patience);
+    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(files.uri()), patience).pausing(pause);
     addon_state.sources = Sources::new(vec![Box::new(youtube)]);
     addon_state.sources.settle(&conn).unwrap();
     aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();

@@ -40,7 +40,18 @@ fn read(row: &Row) -> rusqlite::Result<(Value, String)> {
     Ok((song, whose))
 }
 
-/// Covers of a playlist put together by hand, in its order.
+/// Covers of songs a playlist waits for, as the source that plays them has them. None while it is switched off.
+fn of_waiting(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT -m.id, m.title, m.artist, m.album, NULL, NULL, json_extract(m.outside, '$.cover'), 'addon:' || a.id \
+         FROM playlist_missing m JOIN addons a ON a.enabled = 1 AND a.base_url LIKE 'builtin:%' \
+         WHERE m.playlist_id = ?1 AND json_extract(m.outside, '$.cover') IS NOT NULL ORDER BY m.position LIMIT ?2",
+    )?;
+    let covers = stmt.query_map((playlist_id, ENOUGH as i64), |row| Ok(read(row)?.0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(covers)
+}
+
+/// Covers of a playlist put together by hand, in its order: those of its own songs first.
 pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id \
@@ -54,10 +65,12 @@ pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
         if seen.insert(whose) {
             covers.push(song);
             if covers.len() == ENOUGH {
-                break;
+                return Ok(covers);
             }
         }
     }
+    covers.extend(of_waiting(conn, playlist_id)?);
+    covers.truncate(ENOUGH);
     Ok(covers)
 }
 

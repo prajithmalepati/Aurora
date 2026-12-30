@@ -6,8 +6,8 @@
 //! `open_and_migrate` writes a `<db>.pre-v6.bak` copy (`.pre-v6.2.bak`, … if
 //! that name is taken), which is the way back; a v6 file is copied to
 //! `<db>.pre-v7.bak` the same way, a v7 or v8 file to `<db>.pre-v9.bak`, a
-//! v9 file to `<db>.pre-v10.bak`, a v10 file to `<db>.pre-v11.bak`, and a
-//! v11 file to `<db>.pre-v12.bak`.
+//! v9 file to `<db>.pre-v10.bak`, a v10 file to `<db>.pre-v11.bak`, a
+//! v11 file to `<db>.pre-v12.bak`, and a v12 file to `<db>.pre-v13.bak`.
 #![expect(clippy::disallowed_methods, reason = "databases are opened here, and nowhere else")]
 
 pub mod brought_in;
@@ -25,6 +25,7 @@ pub mod scrobble;
 pub mod servers;
 pub mod tag_io;
 pub mod tag_tidy;
+pub mod videos;
 pub mod waiting;
 
 use anyhow::{Context, Result};
@@ -97,7 +98,7 @@ fn is_current_backup(bak: &Path, library: &Connection, db_path: &Path, before: i
     check().unwrap_or(false)
 }
 
-/// Before an existing older database (v1–v11, or an unversioned file that
+/// Before an existing older database (v1–v12, or an unversioned file that
 /// already has tables) is upgraded, make sure a backup of it exists. A failed
 /// backup aborts the open: no backup, no migration.
 fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
@@ -109,6 +110,7 @@ fn backup_before_upgrade(conn: &Connection, db_path: &Path) -> Result<()> {
         9 => 10,
         10 => 11,
         11 => 12,
+        12 => 13,
         0 => {
             let objects: i64 =
                 conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))?;

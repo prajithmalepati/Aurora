@@ -11,6 +11,7 @@ import { entry } from "@/components/layout/sidebarEntry"
 import { ListPlayButton } from "@/components/layout/ListPlayButton"
 import { playList } from "@/components/layout/listPlay"
 import { useSongDrag } from "@/components/songs/songDrag"
+import { useRowSource } from "@/stores/youtubeStore"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -23,6 +24,9 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
   const tile = playlistThumbnail(playlist.name)
 
   const target = () => playlistTarget(playlist)
+  // with YouTube on, the songs it waits for play as well
+  const online = useRowSource()
+  const count = playlist.song_count + (online ? (playlist.waiting_count ?? 0) : 0)
   // songs held over it light it like the open one
   const lit = useSongDrag((s) => s.over?.id === playlist.id) || isActive
 
@@ -30,7 +34,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
     <div className="group has-more relative" data-playlist={playlist.id} {...menuProps(target)}>
     <button
       onClick={() => onSelect(playlist.id)}
-      onDoubleClick={() => playlist.song_count > 0 && playList(playlist.id, target)}
+      onDoubleClick={() => count > 0 && playList(playlist.id, target)}
       aria-current={isActive ? "page" : undefined}
       className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(lit)}`}
     >
@@ -55,12 +59,12 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
           {playlist.name}
         </span>
         <span className={`flex items-center gap-1.5 text-[13px] tabular-nums ${lit ? "text-[var(--text-2)]" : "text-[var(--text-3)]"}`}>
-          {playlist.song_count} {playlist.song_count === 1 ? "song" : "songs"}
+          {count} {count === 1 ? "song" : "songs"}
           <KeptMark of={{ playlist: playlist.id }} />
         </span>
       </span>
     </button>
-    {playlist.song_count > 0 && <ListPlayButton id={playlist.id} name={playlist.name} target={target} />}
+    {count > 0 && <ListPlayButton id={playlist.id} name={playlist.name} target={target} />}
     <MoreButton target={target} label={`More for ${playlist.name}`} className="absolute right-1.5 top-1/2 -translate-y-1/2" />
     </div>
   )

@@ -33,6 +33,7 @@ import { useSettingsStore } from "@/stores/settingsStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { CoverStack } from "@/components/playlists/CoverStack"
+import { FindMissing } from "@/components/playlists/FindMissing"
 import { EditPlaylistDialog } from "@/components/playlists/EditPlaylistDialog"
 import { fadeWords } from "@/components/playlists/betweenSongs"
 import { onAndroid } from "@/lib/android"
@@ -45,7 +46,7 @@ import { SongTable } from "@/components/songs/SongTable"
 import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useOutside } from "@/stores/outsideStore"
 import { useReveal } from "@/stores/revealStore"
-import { useRowSource } from "@/stores/youtubeStore"
+import { chooseOnYouTube, useRowSource } from "@/stores/youtubeStore"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
 import { useMenu } from "@/stores/menuStore"
@@ -246,6 +247,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     remove: (row) => void removeWaiting(playlistId, row.id),
     standIn: (row) => standIn(row, youTube),
     play: (song) => playSong(song, playable, playlistId),
+    choose: youTube ? (row) => chooseOnYouTube(playlistId, row) : null,
   }), [playlistId, answerWaiting, removeWaiting, youTube, playSong, playable])
 
   const handlePlaySong = (song: PlaylistSong) => {
@@ -495,6 +497,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       />
 
       <div className="px-4">
+        {youTube && missing > 0 && <FindMissing playlistId={activePlaylist.id} rows={activePlaylist.waiting ?? []} source={youTube} />}
         <SongTable
             columnContext="playlist"
           songs={songsForTable}

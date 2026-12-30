@@ -484,6 +484,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .merge(routes::history::router())
         .merge(routes::scrobble::router())
         .merge(routes::lyrics::router())
+        .merge(routes::finding::router())
         .merge(routes::proxy::router())
         .merge(routes::update::router())
         .merge(routes::tag_io::router())

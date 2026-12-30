@@ -10,11 +10,12 @@ interface Outside {
 
 export const useOutside = create<Outside>(() => ({ known: new Map() }))
 
-export function learn(song: Song, found: { cover: string | null } | null): void {
-  useOutside.setState((s) => ({ known: new Map(s.known).set(song.id, found) }))
-  if (!found?.cover) return
-  const { cover } = found
-  const shown = (other: Song) => (other.id === song.id ? { ...other, artwork_url: cover } : other)
+/** `all`: the ids of the songs that play for the rows, each with what was found. */
+export function learn(all: [number, { cover: string | null } | null][]): void {
+  useOutside.setState((s) => ({ known: new Map([...s.known, ...all]) }))
+  const covers = new Map(all.flatMap(([id, found]) => (found?.cover ? [[id, found.cover] as const] : [])))
+  if (!covers.size) return
+  const shown = (other: Song) => (covers.has(other.id) ? { ...other, artwork_url: covers.get(other.id) } : other)
   usePlayerStore.setState((s) => ({
     currentSong: s.currentSong && shown(s.currentSong),
     queue: s.queue.map(shown),

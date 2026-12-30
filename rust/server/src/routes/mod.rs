@@ -4,6 +4,7 @@ mod details;
 mod envelope;
 pub(crate) mod facets;
 mod filter;
+pub(crate) mod finding;
 mod folders;
 pub(crate) mod history;
 pub(crate) mod kept;

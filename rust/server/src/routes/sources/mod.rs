@@ -21,6 +21,9 @@ pub use youtube::YouTube;
 /// What stands before a source's id where an add-on has its address. No add-on can be added with it: it is no web address.
 const PLACE: &str = "builtin:";
 
+/// Where a song of YouTube in the library says that it is from.
+pub(super) const YOUTUBE_SONG: &str = "addon:aurora.youtube";
+
 /// What Aurora asks a source or an add-on for.
 pub enum Call<'a> {
     Search { q: &'a str, limit: u32 },
@@ -28,6 +31,16 @@ pub enum Call<'a> {
     /// that comes later.
     Stream { id: &'a str, ended: Option<&'a str>, ahead: bool },
     Lyrics { artist: &'a str, title: &'a str },
+}
+
+/// How soon an answer is needed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    Now,
+    /// For a song that comes later.
+    Ahead,
+    /// One of many that nobody waits for: with a pause between them, and whatever plays goes first.
+    Sometime,
 }
 
 /// The status and the words for a call that failed.
@@ -46,8 +59,8 @@ pub trait Source: Send + Sync {
     /// What to say when an address it has just given does not work.
     fn refused(&self) -> Refusal;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
-    /// The song that surely is the one a playlist waits for. `ahead` as in [`Call::Stream`].
-    fn find<'a>(&'a self, wanted: &'a ImportSong, ahead: bool) -> Answer<'a, Outside>;
+    /// The song that surely is the one a playlist waits for.
+    fn find<'a>(&'a self, wanted: &'a ImportSong, when: When) -> Answer<'a, Outside>;
 }
 
 pub struct Sources(Vec<Box<dyn Source>>);

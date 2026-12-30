@@ -468,7 +468,7 @@ pub async fn restore_waiting(
 }
 
 /// The whole playlist, with `meta` beside it.
-fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
+pub(super) fn with_playlist(conn: &aurora_core::rusqlite::Connection, playlist_id: i64, meta: Value) -> Response {
     match aurora_core::db::queries::get_playlist(conn, playlist_id) {
         Ok(Some(pl)) => envelope::ok_meta(pl, "ok", meta).into_response(),
         Ok(None) => envelope::not_found("Playlist not found").into_response(),

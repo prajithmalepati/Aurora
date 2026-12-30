@@ -411,6 +411,15 @@ const MIGRATIONS: &[Migration] = &[
     },
     // Version 12 (v2.4): what a source outside of the library has for a waiting song (db/waiting.rs, `Outside`).
     Migration { version: 12, stmts: &["ALTER TABLE playlist_missing ADD COLUMN outside TEXT"] },
+    // Version 13 (v2.4): when a source was last asked for a waiting song and did not have it. Songs from YouTube without
+    // lyrics are looked up again: they were asked about with the names of the video.
+    Migration {
+        version: 13,
+        stmts: &[
+            "ALTER TABLE playlist_missing ADD COLUMN not_found_at TEXT",
+            "DELETE FROM lyrics_cache WHERE source = 'none' AND song_id IN (SELECT id FROM songs WHERE source = 'addon:aurora.youtube')",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -907,7 +916,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 12);
+        assert_eq!(CURRENT_VERSION, 13);
     }
 
     #[test]
@@ -1292,6 +1301,34 @@ mod tests {
         assert_eq!(user_version(&Connection::open(tmp.path().join("aurora.db.pre-v12.bak")).unwrap()), 11);
         let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
         assert_eq!(copies, ["aurora.db.pre-v12.bak"]);
+    }
+
+    #[test]
+    fn a_v12_library_is_backed_up_once_and_keeps_what_was_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = v10_file(tmp.path());
+        let conn = Connection::open(&db_path).unwrap();
+        run_migrations_to(&conn, 12).unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (77, 'P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at, outside) VALUES (77, 0, 'Gone', 'A', 'x', '{}');
+             INSERT INTO songs (id, title, artist, source, created_at, updated_at) VALUES
+               (901, 'a', 'b', 'addon:aurora.youtube', 'x', 'x'), (902, 'a', 'b', 'addon:other', 'x', 'x');
+             INSERT INTO lyrics_cache (song_id, source, fetched_at) VALUES (901, 'none', 1), (902, 'none', 1);",
+        )
+        .unwrap();
+        drop(conn);
+        for _ in 0..2 {
+            let conn = crate::db::open_and_migrate(&db_path).unwrap();
+            assert_eq!(user_version(&conn), CURRENT_VERSION);
+            let row = conn.query_row("SELECT outside, not_found_at FROM playlist_missing", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+            assert_eq!(row.unwrap(), ("{}".to_string(), None));
+            let left = conn.query_row("SELECT group_concat(song_id) FROM lyrics_cache WHERE song_id > 900", [], |r| r.get::<_, String>(0));
+            assert_eq!(left.unwrap(), "902");
+        }
+        assert_eq!(user_version(&Connection::open(tmp.path().join("aurora.db.pre-v13.bak")).unwrap()), 12);
+        let copies: Vec<_> = dir_names(tmp.path()).into_iter().filter(|n| n.ends_with(".bak")).collect();
+        assert_eq!(copies, ["aurora.db.pre-v13.bak"]);
     }
 
     #[test]

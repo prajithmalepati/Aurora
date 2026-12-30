@@ -181,6 +181,9 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
     case "addToLibrary":
       for (const song of await t.music.load()) await useYouTubeStore.getState().addToLibrary(song)
       return
+    case "choose":
+      if (t.kind === "songs") t.choose?.()
+      return
     case "album":
       if ("album" in t && t.album) {
         useMenu.setState({ visit: { album: t.album, by: t.albumBy } })

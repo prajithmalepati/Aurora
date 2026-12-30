@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
-pub use super::matching::is_surely;
 use super::queries::{ImportSong, chrono_now, fitting_trim};
 use crate::csv_list::{self, Entry};
 use crate::m3u;
@@ -21,6 +20,9 @@ pub struct Outside {
     /// What the source calls it.
     pub id: String,
     pub cover: Option<String>,
+    /// The listener said that it is this one: no search takes its place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen: bool,
 }
 
 struct Row {
@@ -30,6 +32,7 @@ struct Row {
     song: ImportSong,
     refused: Vec<i64>,
     outside: Option<Outside>,
+    not_found_at: Option<String>,
 }
 
 /// A row that was removed, with all that is needed to put it back.
@@ -53,6 +56,8 @@ pub struct Removed {
     pub end_time_ms: i64,
     #[serde(default)]
     pub outside: Option<Outside>,
+    #[serde(default)]
+    pub not_found_at: Option<String>,
     pub added_at: String,
 }
 
@@ -97,7 +102,7 @@ pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusq
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms, outside FROM playlist_missing \
+         start_time_ms, end_time_ms, outside, not_found_at FROM playlist_missing \
          WHERE ?1 IS NULL OR playlist_id = ?1 ORDER BY playlist_id, position, id",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
@@ -117,6 +122,7 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
             },
             refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
             outside: outside_of(r.get(13)?),
+            not_found_at: r.get(14)?,
         })
     })?;
     rows.collect()
@@ -129,10 +135,41 @@ pub fn wanted(conn: &Connection, row: i64) -> Result<Option<(ImportSong, Option<
     Ok(rows(conn, Some(playlist))?.into_iter().find(|r| r.id == row).map(|r| (r.song, r.outside)))
 }
 
-pub fn keep_outside(conn: &Connection, row: i64, outside: Option<&Outside>) -> Result<()> {
-    let text = outside.map(serde_json::to_string).transpose()?;
-    conn.execute("UPDATE playlist_missing SET outside = ?2 WHERE id = ?1", params![row, text])?;
+/// What a search found for a row, or that it found nothing. What the row has meanwhile stays.
+pub fn keep_found(conn: &Connection, row: i64, found: Option<&Outside>) -> Result<()> {
+    let text = found.map(serde_json::to_string).transpose()?;
+    let not_found_at = found.is_none().then(chrono_now);
+    conn.execute(
+        "UPDATE playlist_missing SET outside = ?2, not_found_at = ?3 WHERE id = ?1 AND outside IS NULL",
+        params![row, text, not_found_at],
+    )?;
     Ok(())
+}
+
+/// The source does not have a row's song any more. One the listener chose stays all the same.
+pub fn forget_found(conn: &Connection, row: i64) -> Result<()> {
+    if wanted(conn, row)?.is_some_and(|(_, outside)| outside.is_some_and(|song| !song.chosen)) {
+        conn.execute("UPDATE playlist_missing SET outside = NULL WHERE id = ?1", [row])?;
+    }
+    Ok(())
+}
+
+/// The listener's own choice for a row. False when the playlist has no such row.
+pub fn choose(conn: &Connection, playlist_id: i64, row: i64, song: Outside) -> Result<bool> {
+    let text = serde_json::to_string(&Outside { chosen: true, ..song })?;
+    let changed = conn.execute(
+        "UPDATE playlist_missing SET outside = ?3, not_found_at = NULL WHERE id = ?1 AND playlist_id = ?2",
+        params![row, playlist_id, text],
+    )?;
+    Ok(changed > 0)
+}
+
+/// How many rows of a playlist wait, and those nothing is known for: first those never asked for.
+pub fn to_find(conn: &Connection, playlist_id: i64) -> Result<(usize, Vec<i64>)> {
+    let all = rows(conn, Some(playlist_id))?;
+    let mut open: Vec<&Row> = all.iter().filter(|row| row.outside.is_none()).collect();
+    open.sort_by_key(|row| row.not_found_at.is_some());
+    Ok((all.len(), open.iter().map(|row| row.id).collect()))
 }
 
 fn lines(rows: &[Row]) -> Vec<ImportSong> {
@@ -208,6 +245,7 @@ pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
             "duration": row.song.duration.map(|d| d as i64),
             "maybe": maybe,
             "outside": row.outside,
+            "not_found_at": row.not_found_at,
         }));
     }
     Ok(out)
@@ -407,7 +445,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
         .prepare(
             "DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 \
              RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, \
-             start_time_ms, end_time_ms, added_at, outside",
+             start_time_ms, end_time_ms, added_at, outside, not_found_at",
         )?
         .query_row([row, playlist_id], |r| {
             Ok(Removed {
@@ -424,6 +462,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
                 end_time_ms: r.get(10)?,
                 added_at: r.get(11)?,
                 outside: outside_of(r.get(12)?),
+                not_found_at: r.get(13)?,
             })
         })
         .optional()?;
@@ -452,8 +491,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
     tx.execute(
         "INSERT INTO playlist_missing \
          (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms, added_at, outside) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+         start_time_ms, end_time_ms, added_at, outside, not_found_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             playlist_id,
             position,
@@ -468,7 +507,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
             row.start_time_ms,
             row.end_time_ms,
             row.added_at,
-            row.outside.as_ref().map(serde_json::to_string).transpose()?
+            row.outside.as_ref().map(serde_json::to_string).transpose()?,
+            row.not_found_at
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -590,8 +630,11 @@ mod tests {
     fn what_was_found_outside_stays_with_its_row() {
         let (conn, list) = half();
         let b = row_of(&conn, "b");
-        let found = Outside { id: "aaaaaaaaaa1".into(), cover: None };
-        keep_outside(&conn, b, Some(&found)).unwrap();
+        let found = Outside { id: "aaaaaaaaaa1".into(), cover: None, chosen: false };
+        keep_found(&conn, b, None).unwrap();
+        assert!(of_playlist(&conn, list).unwrap()[0]["not_found_at"].is_string());
+        keep_found(&conn, b, Some(&found)).unwrap();
+        assert_eq!(of_playlist(&conn, list).unwrap()[0]["not_found_at"], Value::Null);
         let (song, kept) = wanted(&conn, b).unwrap().unwrap();
         assert_eq!((song.title.as_str(), kept), ("b", Some(found.clone())));
         assert_eq!(of_playlist(&conn, list).unwrap()[0]["outside"]["id"], "aaaaaaaaaa1");
@@ -600,8 +643,34 @@ mod tests {
         assert!(wanted(&conn, b).unwrap().is_none());
         let back = restore(&conn, list, &removed).unwrap().unwrap();
         assert_eq!(wanted(&conn, back).unwrap().unwrap().1, Some(found));
-        keep_outside(&conn, back, None).unwrap();
+        forget_found(&conn, back).unwrap();
         assert_eq!(wanted(&conn, back).unwrap().unwrap().1, None);
+    }
+
+    #[test]
+    fn a_song_the_listener_chose_is_not_replaced_by_a_search() {
+        let (conn, list) = half();
+        let b = row_of(&conn, "b");
+        let song = |id: &str| Outside { id: id.into(), cover: None, chosen: false };
+        keep_found(&conn, b, Some(&song("aaaaaaaaaa1"))).unwrap();
+        assert!(!choose(&conn, list + 1, b, song("aaaaaaaaaa2")).unwrap(), "a row of another playlist");
+        assert!(choose(&conn, list, b, song("aaaaaaaaaa2")).unwrap());
+        for found in [Some(&song("aaaaaaaaaa1")), None] {
+            keep_found(&conn, b, found).unwrap();
+        }
+        forget_found(&conn, b).unwrap();
+        assert_eq!(wanted(&conn, b).unwrap().unwrap().1, Some(Outside { chosen: true, ..song("aaaaaaaaaa2") }));
+    }
+
+    #[test]
+    fn rows_never_asked_for_come_before_those_that_were_not_found() {
+        let conn = crate::db::open_memory().unwrap();
+        let list = import_playlist(&conn, "P", None, None, None, None, None, &["a", "b", "c"].map(line)).unwrap().playlist_id;
+        let [a, b, c] = ["a", "b", "c"].map(|title| row_of(&conn, title));
+        keep_found(&conn, a, None).unwrap();
+        assert_eq!(to_find(&conn, list).unwrap(), (3, vec![b, c, a]));
+        keep_found(&conn, b, Some(&Outside { id: "aaaaaaaaaa1".into(), cover: None, chosen: false })).unwrap();
+        assert_eq!(to_find(&conn, list).unwrap(), (3, vec![c, a]));
     }
 
     #[test]

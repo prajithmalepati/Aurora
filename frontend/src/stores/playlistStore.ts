@@ -41,6 +41,8 @@ interface PlaylistState {
   answerWaiting: (playlistId: number, row: number, songId: number, same: boolean) => Promise<void>
   /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
+  /** The song of YouTube the listener says a waiting row is. Whether it was kept. */
+  chooseOutside: (playlistId: number, row: number, song: { addonId: string; id: string; cover: string | null }) => Promise<boolean>
   updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
 }
 
@@ -250,6 +252,9 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   answerWaiting: async (playlistId, row, songId, same) => {
     await changeWaiting(() => api.post(`/playlists/${playlistId}/waiting/${row}`, { song_id: songId, same }))
   },
+
+  chooseOutside: async (playlistId, row, { addonId, id, cover }) =>
+    (await changeWaiting(() => api.put(`/playlists/${playlistId}/waiting/${row}/outside`, { addon_id: addonId, id, cover }))) !== null,
 
   removeWaiting: async (playlistId, row) => {
     const done = await changeWaiting(() => api.delete(`/playlists/${playlistId}/waiting/${row}`))

@@ -3,14 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 // a minimal stand-in for React's hooks: one drawing of one hook
 const h = vi.hoisted(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
-  return { state: null as unknown, leave: undefined as void | (() => void) }
+  return { state: null as unknown, leave: undefined as void | (() => void), song: null as unknown }
 })
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
   useState: () => [h.state, (next: unknown) => void (h.state = typeof next === "function" ? next(h.state) : next)],
   useEffect: (fn: () => void | (() => void)) => void (h.leave = fn()),
 }))
-vi.mock("@/stores/playerStore", () => ({ usePlayerStore: () => "" }))
+vi.mock("@/stores/playerStore", () => ({ usePlayerStore: (pick: (state: unknown) => unknown) => pick({ currentSong: h.song }) }))
 vi.mock("@/stores/settingsStore", () => ({ useSettingsStore: () => true }))
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 
@@ -31,6 +31,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   h.state = null
+  h.song = null
 })
 afterEach(() => {
   if (h.leave) h.leave()
@@ -53,6 +54,15 @@ it("asks the file too when the internet is slow", async () => {
   expect(h.state).toMatchObject({ online: false })
   await vi.advanceTimersByTimeAsync(1000)
   expect(h.state).toMatchObject({ online: true })
+})
+
+it("asks about a song that is not in the library with its names", async () => {
+  vi.mocked(api.get).mockImplementation(() => after(100, () => words) as never)
+  h.song = { id: -7, external_id: "row:4", title: "Paper Boats & more", artist: "Mira Vale", album: "Harbor", duration: 200 }
+  useSongLyrics(-7, true)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(asked()).toEqual(["/lyrics/outside?external_id=row%3A4&title=Paper+Boats+%26+more&artist=Mira+Vale&album=Harbor&duration=200&online=1"])
+  expect(h.state).toMatchObject({ songId: -7, lyrics: words.data })
 })
 
 it("asks the file when the request itself failed at once", async () => {

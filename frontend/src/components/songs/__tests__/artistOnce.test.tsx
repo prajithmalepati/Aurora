@@ -56,7 +56,7 @@ async function rows(more: Partial<React.ComponentProps<typeof SongTable>> = {}) 
   return found
 }
 const times = (row: { text: string }[], word: string) => row.map((c) => c.text).join("|").split(word).length - 1
-const withWaiting = { columnContext: "playlist" as const, waiting: [{ row: 1, song: waiting }], waitingActions: { answer: () => {}, remove: () => {}, standIn: () => null, play: () => {} } }
+const withWaiting = { columnContext: "playlist" as const, waiting: [{ row: 1, song: waiting }], waitingActions: { answer: () => {}, remove: () => {}, standIn: () => null, play: () => {}, choose: null } }
 
 describe("a row says the artist once", () => {
   it("has no Artist column to begin with", () => {
