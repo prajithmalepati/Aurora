@@ -161,10 +161,17 @@ async function trimEditor({ page, lib }) {
   await page.mouse.move(box.x + box.width / 5, box.y - 40, { steps: 5 })
   await page.mouse.move(box.x + box.width / 3, box.y + box.height + 30, { steps: 8 })
   await page.mouse.up()
+  // the end by a finger, which lands beside the handle
+  const finger = await page.context().newCDPSession(page)
+  const touch = (type, x) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: box.y + box.height / 2 }] })
+  await touch("touchStart", box.x + box.width - 20)
+  for (const part of [0.9, 0.8, 0.7, 2 / 3]) await touch("touchMove", box.x + box.width * part).then(() => sleep(40))
+  await touch("touchEnd")
   await dialog.getByRole("button", { name: /^Save/ }).click()
   await dialog.waitFor({ state: "hidden" })
   const [entry] = (await apiCall("GET", `/playlists/${data.id}`)).data.songs
   check("trim: the dragged start is saved", Math.abs(entry.start_time_ms - 15_000) <= 1000, `${entry.start_time_ms} ms`)
+  check("trim: and the end a finger dragged", Math.abs(entry.end_time_ms - 30_000) <= 1000, `${entry.end_time_ms} ms`)
   await apiCall("DELETE", `/playlists/${data.id}`)
 }
 
