@@ -1,6 +1,6 @@
 //! Opus for symphonia, which has no decoder for it. One or two channels, as music has.
 
-use opuscule::{Channels as Layout, Decoder as Opuscule, SampleRate};
+use opus_pure::{MAX_PACKET_SAMPLES, OpusDecoder as Pure};
 use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec};
 use symphonia::core::codecs::{CODEC_TYPE_OPUS, CodecDescriptor, CodecParameters, Decoder, DecoderOptions, FinalizeResult};
 use symphonia::core::errors::{Error, Result, unsupported_error};
@@ -9,13 +9,10 @@ use symphonia::core::support_codec;
 
 /// Opus always decodes to this rate, whatever was recorded.
 pub(super) const RATE: u32 = 48_000;
-/// 120 ms, the longest packet there is.
-const LONGEST: usize = 5760;
 
 pub(super) struct OpusDecoder {
     params: CodecParameters,
-    decoder: Opuscule,
-    layout: Layout,
+    decoder: Pure,
     /// Samples at the beginning that are not part of the song.
     skip: usize,
     gain: f32,
@@ -30,20 +27,19 @@ impl Decoder for OpusDecoder {
         let Some(head) = head.filter(|head| head.starts_with(b"OpusHead")) else {
             return unsupported_error("opus: no header");
         };
-        let (layout, names) = match (head[9], head[18]) {
-            (1, 0 | 1) => (Layout::Mono, Channels::FRONT_LEFT),
-            (2, 0 | 1) => (Layout::Stereo, Channels::FRONT_LEFT | Channels::FRONT_RIGHT),
+        let names = match (head[9], head[18]) {
+            (1, 0 | 1) => Channels::FRONT_LEFT,
+            (2, 0 | 1) => Channels::FRONT_LEFT | Channels::FRONT_RIGHT,
             _ => return unsupported_error("opus: more than two channels"),
         };
         let gain = f32::from(i16::from_le_bytes([head[16], head[17]])) / 256.0;
         Ok(Self {
             params: params.clone(),
-            decoder: Opuscule::new(SampleRate::Hz48000, layout),
-            layout,
+            decoder: Pure::new(RATE as i32, names.count()).map_err(|_| Error::Unsupported("opus: no decoder"))?,
             skip: usize::from(u16::from_le_bytes([head[10], head[11]])),
             gain: 10f32.powf(gain / 20.0),
-            pcm: vec![0.0; LONGEST * names.count()],
-            out: AudioBuffer::new(LONGEST as u64, SignalSpec::new(RATE, names)),
+            pcm: vec![0.0; MAX_PACKET_SAMPLES * names.count()],
+            out: AudioBuffer::new(MAX_PACKET_SAMPLES as u64, SignalSpec::new(RATE, names)),
         })
     }
 
@@ -52,7 +48,8 @@ impl Decoder for OpusDecoder {
     }
 
     fn reset(&mut self) {
-        self.decoder = Opuscule::new(SampleRate::Hz48000, self.layout);
+        // it fails for no decoder that could be made
+        let _ = self.decoder.reset_state();
     }
 
     fn codec_params(&self) -> &CodecParameters {
@@ -61,7 +58,7 @@ impl Decoder for OpusDecoder {
 
     fn decode(&mut self, packet: &Packet) -> Result<AudioBufferRef<'_>> {
         self.out.clear();
-        let samples = self.decoder.decode(Some(packet.buf()), &mut self.pcm, false);
+        let samples = self.decoder.decode(packet.buf(), MAX_PACKET_SAMPLES, &mut self.pcm);
         let samples = samples.map_err(|_| Error::DecodeError("opus: damaged packet"))?;
         let from = self.skip.min(samples);
         self.skip -= from;
