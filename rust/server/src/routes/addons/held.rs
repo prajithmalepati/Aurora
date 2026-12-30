@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::watch;
 
 use super::renew::{self, SameFile};
-use super::{built_in, detail, enabled_owner, fetch_cover, open_link, owner_of};
+use super::{built_in, detail, enabled_owner, fetch_large_cover, open_link, owner_of};
 use crate::AppState;
 use crate::kept::played;
 use crate::routes::songs::parse_range;
@@ -22,6 +22,13 @@ use crate::routes::sources::{Call, Refusal};
 
 /// What is asked for at once: some hosts send a whole file hardly faster than it plays.
 const PART: u64 = 2 * 1024 * 1024;
+/// The beginning, about a minute of music. YouTube gives out addresses that answer for this much and refuse the rest: so
+/// the song plays at once, while another address is asked for.
+const FIRST: u64 = 1024 * 1024;
+/// So many addresses in a row may refuse the rest before the song is given up; fewer when not even the beginning came,
+/// because then all of them do.
+const ADDRESSES: u8 = 6;
+const FIRST_ADDRESSES: u8 = 2;
 const MOST_SONGS: usize = 3;
 const MOST_BYTES: u64 = 60 * 1024 * 1024;
 /// A few seconds of sound. A player that has caught up gets no less at once, or it would play shreds.
@@ -138,7 +145,7 @@ impl Sound {
     /// What to fetch now: where somebody listens and on from there, then what is missing before.
     fn next_part(&self) -> Option<(u64, u64)> {
         if self.file.is_none() {
-            return Some((0, PART));
+            return Some((0, FIRST));
         }
         let from = self.readers.last().map_or(0, |(_, at)| *at);
         let start = [from, 0].into_iter().map(|at| self.until(at)).find(|at| *at < self.size())?;
@@ -504,7 +511,7 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
         };
         let owner = enabled_owner(&state, &*state.conn.lock().await, addon_id);
         let cover = match cover {
-            Some(url) => fetch_cover(&state.addon_state, owner.as_ref(), &url).await.ok().map(|picture| (url, picture)),
+            Some(url) => fetch_large_cover(&state.addon_state, owner.as_ref(), &url).await.ok().map(|picture| (url, picture)),
             None => None,
         };
         if let Err(e) = played::keep(&state, addon_id, external_id, (kind, bytes), cover).await {
@@ -578,8 +585,8 @@ struct Link {
     url: Option<String>,
     /// The last one that did not work any more.
     ended: Option<String>,
-    /// A new one was asked for, and has not brought a whole part yet.
-    renewed: bool,
+    /// So many have refused or broken off since the last whole part.
+    refused: u8,
 }
 
 impl Link {
@@ -594,28 +601,29 @@ impl Link {
                 None => address(state, song, self.ended.as_deref()).await?,
             };
             let owner = owner_of(state, &addon);
+            let most = if lock(&song.sound).file.is_some() { ADDRESSES } else { FIRST_ADDRESSES };
             let range = format!("bytes={from}-{}", end - 1);
             let broke_off = match open_link(&state.addon_state, owner.as_ref(), &url, Some(&range)).await {
                 Ok(answer) => match song.fill(state, answer, &mut from).await? {
                     None => {
-                        self.renewed = false;
+                        self.refused = 0;
                         self.url = Some(url);
                         return Ok(());
                     }
                     Some(broke_off) => broke_off,
                 },
-                Err(refused) if refused.ended && self.renewed => {
+                Err(refused) if refused.ended && self.refused + 1 >= most => {
                     let source = state.addon_state.sources.of(addon_id);
                     return Err(End::Refused(source.map_or(refused.why, |s| s.refused())));
                 }
                 Err(refused) if refused.ended => refused.why.1,
                 Err(refused) => return Err(End::Refused(refused.why)),
             };
-            if self.renewed {
+            self.refused += 1;
+            if self.refused >= most {
                 eprintln!("  {addon_id}: {external_id} broke off ({broke_off})");
                 return Err(End::Refused((StatusCode::BAD_GATEWAY, broke_off)));
             }
-            self.renewed = true;
             self.ended = Some(url);
         }
     }
@@ -714,7 +722,7 @@ mod tests {
     fn first_what_is_listened_to_then_what_is_missing_before_it() {
         const M: u64 = 1024 * 1024;
         let next = |there: &[(u64, u64)], readers: &[u64]| sound(5 * M as usize, there, readers).next_part();
-        assert_eq!(Sound::default().next_part(), Some((0, PART)));
+        assert_eq!(Sound::default().next_part(), Some((0, FIRST)));
         assert_eq!(next(&[(0, M)], &[]), Some((M, 3 * M)));
         assert_eq!(next(&[(0, M)], &[0, 4 * M]), Some((4 * M, 5 * M)));
         assert_eq!(next(&[(0, M), (4 * M, 5 * M)], &[4 * M]), Some((M, 3 * M)));

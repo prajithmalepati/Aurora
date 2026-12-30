@@ -89,7 +89,7 @@ async fn a_song_is_fetched_once_in_parts_and_every_range_comes_from_memory() {
         assert!(all_of(play(&f, 0, range).await).await == part, "{range}");
     }
     assert_eq!(play(&f, 0, "bytes=9999999-").await.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-    assert_eq!(fetched(&f, 0).await, [0.0, 2.0, 4.0]);
+    assert_eq!(fetched(&f, 0).await, [0.0, 1.0, 3.0]);
 }
 
 #[tokio::test]
@@ -120,7 +120,7 @@ async fn the_next_song_comes_once_the_one_that_plays_is_there() {
     all_of(answer).await;
     until("the next one", async || fetched(&f, 1).await.len() == 2).await;
     let order: Vec<String> = f.files.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect();
-    assert!(order[..3].iter().all(|p| p.ends_with(&id(0))) && order[3..].iter().all(|p| p.ends_with(&id(1))), "{order:?}");
+    assert!(order[..4].iter().all(|p| p.ends_with(&id(0))) && order[4..].iter().all(|p| p.ends_with(&id(1))), "{order:?}");
     tokio::time::sleep(SLOW * 2).await;
     assert!(all_of(play(&f, 1, "bytes=0-").await).await == bytes(3 * MB));
     assert_eq!(fetched(&f, 1).await.len(), 2);
@@ -208,7 +208,33 @@ async fn an_address_that_ends_in_the_middle_is_asked_for_anew_and_the_song_goes_
     at().respond_with(ResponseTemplate::new(403)).up_to_n_times(1).with_priority(2).mount(&f.files).await;
     serve(&f, 0, file()).await;
     assert!(all_of(play(&f, 0, "bytes=0-").await).await == bytes(5 * MB));
-    assert_eq!((fetched(&f, 0).await, f.asked().len()), (vec![0.0, 2.0, 2.0, 4.0], 2));
+    assert_eq!((fetched(&f, 0).await, f.asked().len()), (vec![0.0, 1.0, 1.0, 3.0], 2));
+}
+
+/// Every address answers for the first megabyte; so many in a row refuse the rest.
+async fn with_bad_addresses(refusing: u64) -> Fixture {
+    let f = with(&[5 * MB], Duration::ZERO).await;
+    f.files.reset().await;
+    let file = || Ranged { bytes: bytes(5 * MB), kind: "audio/mp4", wait: Duration::ZERO };
+    let at = || Mock::given(path(format!("/file/{}", id(0))));
+    at().respond_with(file()).up_to_n_times(1).with_priority(1).mount(&f.files).await;
+    at().respond_with(ResponseTemplate::new(403)).up_to_n_times(refusing).with_priority(2).mount(&f.files).await;
+    serve(&f, 0, file()).await;
+    f
+}
+
+#[tokio::test]
+async fn a_song_begins_while_one_address_after_the_other_refuses_the_rest() {
+    let f = with_bad_addresses(5).await;
+    assert!(all_of(play(&f, 0, "bytes=0-").await).await == bytes(5 * MB));
+    assert_eq!((fetched(&f, 0).await.len(), f.asked().len()), (8, 6));
+}
+
+#[tokio::test]
+async fn a_song_whose_addresses_all_refuse_is_given_up() {
+    let f = with_bad_addresses(100).await;
+    assert!(play(&f, 0, "bytes=0-").await.into_body().collect().await.is_err());
+    assert_eq!(f.asked().len(), 6);
 }
 
 #[tokio::test]
