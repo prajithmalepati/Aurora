@@ -2994,8 +2994,10 @@ async function skyAround({ lib }) {
     check("sky around: words can be read on its lightest spot", [list, settings, ribbons, silk, curtains].every((s) => contrast(s.top) >= 4.5), Object.entries({ list, settings, ribbons, silk, curtains }).map(([name, s]) => `${name} ${contrast(s.top).toFixed(1)}:1`).join(", "))
     const most = Math.max(...list.row), least = Math.min(...list.row)
     check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
-    const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
-    check("sky around: it stays where it is from page to page", moved < most * 0.6, `at most ${moved.toFixed(4)} of ${most.toFixed(4)}`)
+    // a list has it darker than Settings: what counts is where the light is, 1 being the same places
+    const even = (row) => { const mean = row.reduce((a, b) => a + b, 0) / row.length, off = row.map((v) => v - mean), size = Math.hypot(...off); return off.map((v) => v / size) }
+    const there = even(settings.row), alike = even(list.row).reduce((sum, v, i) => sum + v * there[i], 0)
+    check("sky around: it stays where it is from page to page", alike > 0.6, alike.toFixed(2))
 
     // a scrolled list without covers: under its head and its headings is the sky, and no row
     for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
@@ -4077,6 +4079,7 @@ async function dragToPlaylist({ page }) {
   }
   /** takes a row by its title and holds it at a point */
   const hold = async (song, to) => {
+    await row(song).evaluate((tr) => tr.scrollIntoView({ block: "center" }))
     const [x, y] = await middle(row(song).getByText(song.title, { exact: true }).first())
     await page.mouse.move(x, y)
     await page.mouse.down()
