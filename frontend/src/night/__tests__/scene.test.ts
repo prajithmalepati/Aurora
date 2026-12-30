@@ -488,6 +488,22 @@ describe("Scene", () => {
     for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
   })
 
+  it("lets the sky go over into what more of a song brings", async () => {
+    const w = world()
+    const levels = (first: number, coming: boolean) => ({ hz: 25, frames: 5000, data: new Uint8Array(15000).fill(first, 0, 1500).fill(250, 1500), coming })
+    const env = () => [...w.last().env]
+    const most = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+    w.scene.setPlaying(true)
+    w.scene.setLevels(1, levels(250, true))
+    await w.run(2)
+    const before = env()
+    w.scene.setLevels(1, levels(20, false))
+    await w.run(0.05)
+    expect(most(env(), before)).toBeLessThan(12)
+    await w.run(3)
+    expect(most(env(), before)).toBeGreaterThan(40)
+  })
+
   it("shows a cover everywhere once its address is known", async () => {
     const w = world()
     const large: string[] = []

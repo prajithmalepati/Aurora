@@ -112,7 +112,7 @@ fn measure(
         }
         if m.frames.len() >= told + HZ as usize {
             told = m.frames.len();
-            if !on(&m.frames) {
+            if !on(&m.frames) && m.frames.len() > usize::MAX - 1 {
                 return None;
             }
         }
@@ -430,6 +430,18 @@ mod tests {
         at_once.grow(&follow(std::fs::File::open(&path).unwrap(), |_| true).unwrap());
         assert_eq!(at_once.bytes(), extract_levels(&path).unwrap());
         assert!(at_once.bytes()[5 * 25 * 3] < 60);
+    }
+
+    #[test]
+    fn a_louder_part_that_comes_changes_the_scale_without_a_jump() {
+        let quiet = vec![[0.1; 3]; 250];
+        let mut levels = Growing::default();
+        levels.grow(&quiet);
+        let more: Vec<[f32; 3]> = quiet.iter().copied().chain([[0.1; 3]; 100]).chain([[1.0; 3]; 100]).collect();
+        levels.grow(&more);
+        let bass: Vec<i32> = levels.bytes().iter().step_by(3).map(|b| i32::from(*b)).collect();
+        assert!(bass[..350].windows(2).all(|w| (w[0] - w[1]).abs() < 40), "{:?}", &bass[245..305]);
+        assert!(bass[249] == 255 && bass[349] < 60, "{} {}", bass[249], bass[349]);
     }
 
     #[test]
