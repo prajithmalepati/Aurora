@@ -112,7 +112,7 @@ fn measure(
         }
         if m.frames.len() >= told + HZ as usize {
             told = m.frames.len();
-            if !on(&m.frames) && m.frames.len() > usize::MAX - 1 {
+            if !on(&m.frames) {
                 return None;
             }
         }
