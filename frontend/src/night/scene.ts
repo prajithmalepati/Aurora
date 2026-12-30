@@ -20,7 +20,7 @@ import type { Aurora } from "./shaders"
 import { createRoom, HERO_LAYERS, SHARP_LAYERS, SHARP_SIZE, type GlassPane, type Room, type RoomOptions, type Sprite } from "./room"
 import { bend } from "./shape"
 import { changing, depth, GROUND, inSight, oneMove, Shelf, STANDS, type ShelfSongs } from "./shelf"
-import { spring, step, type Spring } from "./spring"
+import { glide, spring, step, type Spring } from "./spring"
 import type { Box } from "./layout"
 
 export type Mode = "full" | "calm" | "off"
@@ -1335,9 +1335,9 @@ export class Scene {
         p.s = 0
         continue
       }
-      for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+      moving = step(p, dt) || moving
     }
-    for (const { at } of this.gathered) for (let i = 0; i < 2; i++) step(at, dt / 2)
+    for (const { at } of this.gathered) step(at, dt)
     this.gathered = this.gathered.filter(({ at }) => !this.reduced && this.now.v > 0.015 && Math.abs(at.v) > 0.04)
     if (this.gathered.length) moving = true
     for (const [i, move] of this.moves) {
@@ -1348,7 +1348,7 @@ export class Scene {
         moving = true
         if (move.wait > 1e-6 || !this.heroes.get(this.sleeveAt(i).cover.id)?.ok) continue
       }
-      if (!(this.reduced || off.v === 0)) for (let k = 0; k < 2; k++) moving = step(off, dt / 2) || moving
+      if (!(this.reduced || off.v === 0)) moving = step(off, dt) || moving
       if (this.reduced || (!off.v && !off.s) || this.mode === "off") this.moves.delete(i)
     }
     return moving
@@ -1365,15 +1365,14 @@ export class Scene {
     this.wallSeen = this.sleeves.reduce((most, e) => Math.max(most, clamp(e.v)), 0)
     // a whole wall goes as fast as a page changes; single covers leave one as softly as they came
     const gone = !this.sleeves.some((e) => e.tv)
-    const [pull, drag] = gone ? [420, 41] : this.host.now() - this.wallCame < 400 ? [620, 50] : [190, 27.6]
+    const show = glide(gone ? 20.5 : this.host.now() - this.wallCame < 400 ? 25 : 13.8, dt)
+    const raise = glide(20.5, dt, 0.73)
     const draw = (e: Sleeve, glow: number, seed: number) => {
       if (e.z * Math.min(this.dpr || 1, 1.5) > 160) large.push(e)
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), this.tileLayer(e, false), glow, seed], n++ * 8)
     }
     for (const e of this.sleeves) {
       const lift = this.press === e ? -0.35 : this.hover === e ? 1 : 0
-      const w = e.k
-      const c = 2 * w
       if (snap) {
         e.x = e.tx
         e.y = e.ty
@@ -1381,21 +1380,24 @@ export class Scene {
         e.v = e.tv
         e.vx = e.vy = e.vz = e.vv = 0
       } else {
-        for (let i = 0; i < 2; i++) {
-          const h = dt / 2
-          if (e.tv) {
-            e.vx += (w * w * (e.tx - e.x) - c * e.vx) * h
-            e.x += e.vx * h
-            e.vy += (w * w * (e.ty - e.y) - c * e.vy) * h
-            e.y += e.vy * h
-            e.vz += (w * w * (e.tz - e.z) - c * e.vz) * h
-            e.z += e.vz * h
-          }
-          e.vv += (pull * (e.tv - e.v) - drag * e.vv) * h
-          e.v += e.vv * h
-          e.vl += (420 * (lift - e.l) - 30 * e.vl) * h
-          e.l += e.vl * h
+        if (e.tv) {
+          const { a, b, c, d } = glide(e.k, dt)
+          const x = e.x - e.tx
+          const y = e.y - e.ty
+          const z = e.z - e.tz
+          e.x = e.tx + a * x + b * e.vx
+          e.y = e.ty + a * y + b * e.vy
+          e.z = e.tz + a * z + b * e.vz
+          e.vx = c * x + d * e.vx
+          e.vy = c * y + d * e.vy
+          e.vz = c * z + d * e.vz
         }
+        const v = e.v - e.tv
+        const l = e.l - lift
+        e.v = e.tv + show.a * v + show.b * e.vv
+        e.vv = show.c * v + show.d * e.vv
+        e.l = lift + raise.a * l + raise.b * e.vl
+        e.vl = raise.c * l + raise.d * e.vl
       }
       if (
         (Math.abs(e.x - e.tx) + Math.abs(e.y - e.ty) + Math.abs(e.z - e.tz) > 0.2 && e.tv) ||
@@ -1568,7 +1570,7 @@ export class Scene {
     let moving = false
     for (const p of [hand.x, hand.y, hand.size, hand.up]) {
       if (this.reduced || this.mode === "off") Object.assign(p, { v: p.t, s: 0 })
-      else for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+      else moving = step(p, dt) || moving
     }
     return moving
   }

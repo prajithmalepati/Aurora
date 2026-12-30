@@ -185,10 +185,10 @@ export class Shelf {
     if (still) {
       this.slide.v = this.slide.t
       this.slide.s = 0
-    } else for (let i = 0; i < 2; i++) moving = step(this.slide, dt / 2) || moving
+    } else moving = step(this.slide, dt) || moving
     for (const { off } of [...this.slots.values(), ...this.leaving.map((l) => l.slot)]) {
       if (still) off.v = off.s = 0
-      else if (off.v || off.s) for (let i = 0; i < 2; i++) moving = step(off, dt / 2) || moving
+      else if (off.v || off.s) moving = step(off, dt) || moving
     }
     this.leaving = this.leaving.filter(({ slot }) => slot.off.v || slot.off.s)
     for (const [place, slot] of this.slots) {

@@ -133,7 +133,7 @@ class Painter {
     }
     if (reduced) this.flow.v = this.flow.s = 0
     let moving = false
-    for (const p of [this.flow, this.grab, this.light, this.grown]) for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
+    for (const p of [this.flow, this.grab, this.light, this.grown]) moving = step(p, dt) || moving
 
     const position = this.position()
     this.wave.hear(now, levelsAt(levels, position, this.levels), playing || held, mode === "calm")
