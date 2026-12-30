@@ -47,7 +47,7 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
 <tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
-<tr><td><b>YouTube</b></td><td>If you have installed <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> yourself, Aurora can play through it. Off until you switch it on</td></tr>
+<tr><td><b>YouTube</b></td><td>If you have installed <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> yourself, Aurora can play through it. On Android you choose its file instead. Off until you switch it on</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
 </table>
 

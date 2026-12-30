@@ -1,6 +1,6 @@
 // pictures.mjs <songs> <out> <handout apk>: a fresh install with a library of covers, every page as a phone shows
 // it, upright and on its side; then whether the app that is handed out starts.
-import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
+import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
 
 const [songsDir, dir, handout] = process.argv.slice(2)
 into(dir)
@@ -77,8 +77,7 @@ async function setUp() {
   log("first start", q(await clear()))
   await picture("01-first-start")
   await tap(".first-sleeve", "", 3)
-  for (let i = 0; i < 2; i++) if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) await sleep(2)
-  if (await until("scan dialog", `return !!document.querySelector('[aria-label="Folders with music"] input:checked')`, 8)) await tap("[role=dialog] button[type=submit]")
+  if (await allowUntil(`return !!document.querySelector('[aria-label="Folders with music"] input:checked')`)) await tap("[role=dialog] button[type=submit]")
   await until("the songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 22`, 90)
   await sleep(8)
   const songs = (await call("/songs")) ?? []
@@ -115,9 +114,21 @@ async function upright() {
   await picture("05-all-songs")
   await hold("Night on Bald Mountain")
   await picture("06-song-menu")
-  await tap('[role="menu"] [data-item="playlists"]')
+  // a finger, not a click: only a finger brings the keyboard
+  const playlists = () => page(`return { open: !!document.querySelector(".app-menu-side"), keyboard: document.documentElement.hasAttribute("data-keyboard") }`)
+  await finger('[role="menu"] [data-item="playlists"]')
+  let now = await playlists()
+  check(`the playlists come without a keyboard over them (${q(now)})`, now.open === true && now.keyboard === false)
   await picture("07-add-to-playlist")
-  await back(2)
+  await finger(".app-menu-side input")
+  await until("the page knows of the keyboard", `return document.documentElement.hasAttribute("data-keyboard")`, 10)
+  await sleep(1)
+  now = await playlists()
+  check(`the playlists stay while the keyboard opens (${q(now)})`, now.open === true && now.keyboard === true)
+  await picture("07b-search-a-playlist")
+  // the keyboard, the playlists, the menu; one press more would leave the app
+  for (let i = 0; i < 3 && (await page(`return !!document.querySelector(".app-menu")`)) === true; i++) await back()
+  check("Back closes the menu and stays in the app", (await page(`return !document.querySelector(".app-menu") && document.visibilityState === "visible"`)) === true)
   await hold("Night on Bald Mountain")
   await tap('[role="menu"] [role="menuitem"]', "Edit details")
   await picture("08-dialog")

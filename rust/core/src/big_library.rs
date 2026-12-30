@@ -287,7 +287,7 @@ fn history(conn: &Connection, rng: &mut Rng, ids: &[i64]) -> Result<()> {
 /// Fill the empty library `conn` as `opts` says. Returns the songs' ids.
 pub fn build(conn: &Connection, opts: &Options) -> Result<Vec<i64>> {
     let mut rng = Rng(SEED);
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let ids = insert_songs(&tx, &mut rng, opts)?;
     tag_songs(&tx, &mut rng, &ids)?;
     playlists(&tx, &mut rng, &ids)?;

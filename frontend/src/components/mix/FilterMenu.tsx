@@ -1,6 +1,7 @@
 /* One group's menu: include, leave out, and how many songs each would give. */
 import { Ban, Check, Search } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { onNewSize, touched } from "@/lib/phone"
 import { fold, type FacetValue, type GroupId, type LibraryIndex } from "@/mix/index"
 import { GROUPS, setJoin, setPick, type MixState, type PickMode } from "@/mix/model"
 import { ROW, rowsInView, scrollTo } from "./rows"
@@ -39,10 +40,10 @@ function usePanel(panel: React.RefObject<HTMLDivElement | null>, anchor: HTMLEle
       if (!panel.current?.contains(target) && !target.closest("[data-filter]")) close()
     }
     document.addEventListener("pointerdown", outside)
-    window.addEventListener("resize", close)
+    const stop = onNewSize(close)
     return () => {
       document.removeEventListener("pointerdown", outside)
-      window.removeEventListener("resize", close)
+      stop()
     }
   }, [panel, close])
   // its height changes with what the find box leaves
@@ -104,7 +105,7 @@ export function FilterMenu({ group, anchor, index, state, counts, onChange, onCl
   }
 
   useEffect(() => {
-    panel.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true })
+    panel.current?.querySelector<HTMLElement>(touched() ? "button" : "input, button")?.focus({ preventScroll: true })
   }, [])
   // the row the arrows went to may only now be drawn
   useLayoutEffect(() => {

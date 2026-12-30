@@ -828,7 +828,7 @@ mod tests {
     fn fifty_thousand_songs_and_a_thousand_waiting_rows() {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::db::open_and_migrate(&dir.path().join("big.db")).unwrap();
-        let tx = conn.unchecked_transaction().unwrap();
+        let tx = crate::db::write_tx(&conn).unwrap();
         for i in 1..=50_000 {
             song(&tx, i, &format!("Song number {i}"));
         }

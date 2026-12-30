@@ -6,11 +6,28 @@ import { useSyncExternalStore } from "react"
 const LYING = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent) ? ", (pointer: coarse) and (max-device-height: 500px)" : ""
 export const PHONE_QUERY = `(pointer: coarse) and (max-width: 959px)${LYING}`
 export const UPRIGHT_QUERY = "(orientation: portrait)"
+const TOUCH_QUERY = "(pointer: coarse)"
 
 /** Held upright, or lying on its side. */
 export type PhoneShape = "tall" | "wide"
 
 const media = (query: string) => (typeof window === "undefined" ? undefined : window.matchMedia?.(query))
+
+/** A finger, not a mouse: a field that takes the focus brings a keyboard over the page. */
+export const touched = () => !!media(TOUCH_QUERY)?.matches
+
+/** Calls `changed` when the window has another size. A keyboard on the screen takes only height, and belongs to the
+ *  field someone types in: that is none. */
+export function onNewSize(changed: () => void): () => void {
+  let width = window.innerWidth
+  const resized = () => {
+    const keyboard = touched() && window.innerWidth === width
+    width = window.innerWidth
+    if (!keyboard) changed()
+  }
+  window.addEventListener("resize", resized)
+  return () => window.removeEventListener("resize", resized)
+}
 
 export function phoneShape(): PhoneShape | null {
   if (!media(PHONE_QUERY)?.matches) return null

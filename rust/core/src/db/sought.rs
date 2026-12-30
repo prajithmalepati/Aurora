@@ -184,7 +184,7 @@ pub fn forget_found(conn: &Connection, song: i64) -> Result<()> {
 
 /// The listener's own choice for a song. False when it is none of `source`.
 pub fn choose(conn: &Connection, source: &str, song: i64, Outside { id, cover }: &Outside) -> Result<bool> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let ours = tx.execute(
         "INSERT INTO sought (song_id, chosen) SELECT id, 1 FROM songs WHERE id = ?1 AND source = 'addon:' || ?2 \
          ON CONFLICT DO UPDATE SET chosen = 1",

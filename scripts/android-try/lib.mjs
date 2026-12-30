@@ -84,6 +84,16 @@ export const api = (path) =>
 export const click = (selector, text = "") =>
   page(`const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)})); el?.click(); return !!el`)
 
+/** Say yes to whatever the system asks, until `body` is true in the window. */
+export async function allowUntil(body, seconds = 60) {
+  const end = Date.now() + seconds * 1000
+  while (Date.now() < end) {
+    if ((await page(body)) === true) return true
+    if (!(await tapSystem(["permission_allow_button", "permission_allow_all_button"]))) await sleep(1)
+  }
+  return false
+}
+
 /** Tap a button of a system dialog, found by its resource id. */
 export async function tapSystem(ids) {
   sh("uiautomator dump /sdcard/ui.xml")

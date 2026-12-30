@@ -213,7 +213,7 @@ mod tests {
             0 => format!("/music/Artist {}/Album {}/01 Intro.flac", i / 200, i / 20),
             n => format!("/music/Artist {}/Album {}/{n:02} Song {i}.flac", i / 200, i / 20),
         };
-        let tx = conn.unchecked_transaction().unwrap();
+        let tx = crate::db::write_tx(&conn).unwrap();
         for i in 0..20_000 {
             add(&tx, i + 1, &path(i), &format!("Song {i}"), "Art", 100);
         }

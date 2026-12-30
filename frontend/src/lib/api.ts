@@ -101,5 +101,7 @@ export const api = {
   patch: <T>(path: string, body: unknown) => request<T>(path, json("PATCH", body)),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
   upload: <T>(path: string, formData: FormData) => request<T>(path, { method: "PUT", body: formData }),
+  /** a file as it is, not as part of a form */
+  putFile: <T>(path: string, file: Blob) => request<T>(path, { method: "PUT", body: file }),
   postUpload: <T>(path: string, formData: FormData) => request<T>(path, { method: "POST", body: formData }),
 }

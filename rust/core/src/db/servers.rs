@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::types::Value;
 use rusqlite::{
-    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+    Connection, OptionalExtension, Row, params, params_from_iter,
 };
 
 use super::queries::{ImportSong, chrono_now};
@@ -227,15 +227,9 @@ fn cover_path(server_id: i64, cover_id: &str) -> Option<String> {
     Some(out)
 }
 
-/// A write lock from the start: a deferred transaction that reads first fails
-/// when another connection (the scanner) writes in between.
-pub fn write_tx(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
-    Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-}
-
 /// Add or update one batch in a single short transaction.
 pub fn upsert_songs(conn: &Connection, server_id: i64, songs: &[RemoteSong]) -> Result<Counts> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(server_id);
     let now = chrono_now();
     let n = COLUMNS.split(',').count();
@@ -318,7 +312,7 @@ const CHANGED: &str = "metadata_version = 0, album_art_path = NULL, dominant_col
 /// Add new files under what their paths say. A changed file keeps its tags
 /// until they are read again; an unchanged one is left alone.
 pub fn upsert_files(conn: &Connection, server_id: i64, files: &[FileSong]) -> Result<Counts> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(server_id);
     let now = chrono_now();
     let mut counts = Counts::default();
@@ -441,7 +435,7 @@ pub fn lose_cover(conn: &Connection, song_id: i64) -> Result<()> {
 /// Keep what a file said, over what its path said, and count it as read. `None`
 /// for a file that cannot be read: it keeps its names until it changes.
 pub fn set_tags(conn: &Connection, song_id: i64, tags: Option<&FileTags>) -> Result<()> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     if let Some(t) = tags {
         let json = |names: &[String]| (!names.is_empty()).then(|| serde_json::json!(names).to_string());
         let (track_gain, track_peak, album_gain, album_peak) = t.replaygain;
@@ -743,7 +737,7 @@ fn come_back(conn: &Connection, source: &str, there: impl Fn(&Known) -> bool) ->
 /// Mark the songs not in `seen`, or none when they are too many; those that only
 /// moved are not among them. Call only after a complete pass.
 pub fn mark_missing(conn: &Connection, server_id: i64, seen: &HashSet<String>, gone: Gone) -> Result<Marked> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     follow_moved(&tx, server_id, seen)?;
     come_back(&tx, &source_of(server_id), |s| s.address.as_ref().is_some_and(|a| seen.contains(a)))?;
     let (missing, present) = {
@@ -840,7 +834,7 @@ fn leave_waiting(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 /// Remove the server and its songs. In playlists each song leaves a waiting row at its place. A song the listener did
 /// something with stays as a row of [`REMOVED`], for [`come_back`].
 pub fn delete(conn: &Connection, id: i64) -> Result<bool> {
-    let tx = write_tx(conn)?;
+    let tx = super::write_tx(conn)?;
     let source = source_of(id);
     // what waits from an earlier time goes along: two rows of one song would never be told apart again
     come_back(&tx, &source, |_| true)?;

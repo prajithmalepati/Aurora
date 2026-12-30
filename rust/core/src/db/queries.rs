@@ -1084,7 +1084,7 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, Play
     if is_smart_playlist(conn, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     super::sought::go_with(&tx, playlist_id)?;
     let affected = tx.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
     tx.commit()?;
@@ -1585,7 +1585,7 @@ pub fn import_playlist(
 
     let now = chrono_now();
     // thousands of rows, each on its own, would each wait for the disk
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     tx.execute(
         "INSERT INTO playlists (name, color, emoji, crossfade_enabled, crossfade_duration_s, crossfade_curve, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",

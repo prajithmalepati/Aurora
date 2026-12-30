@@ -13,6 +13,7 @@ pub mod routes;
 pub mod server_sync;
 pub mod tool_door;
 pub mod translator;
+mod unzip;
 pub mod webdav;
 
 /// Shared application state — holds a single rusqlite Connection
@@ -452,6 +453,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
         .route(
             "/api/addons/{addon_id}/key",
             axum::routing::put(routes::addons::keep_addon_key).delete(routes::addons::forget_addon_key),
+        )
+        .route(
+            "/api/addons/{addon_id}/file",
+            axum::routing::put(routes::addons::take_file).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route(
             "/api/addons/{addon_id}/search",

@@ -1,5 +1,5 @@
-//! The listener's own yt-dlp: found, started and read. Aurora never contains it, fetches it or updates it, and nothing
-//! that comes with a request says which program is started.
+//! The listener's own yt-dlp: found, started and read. Aurora never contains it, fetches it or updates it, and on a
+//! computer nothing that comes with a request says which program is started. For a phone see [`super::python`].
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,20 +13,30 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 
+use super::python::Python;
 use super::{Refusal, When};
 
 /// The answer to a search is a few dozen kilobytes.
 const MOST_READ: u64 = 4 * 1024 * 1024;
 const MOST_SAID: u64 = 64 * 1024;
 const PATIENCE: Duration = Duration::from_secs(30);
+/// For its first start, where Python translates it for all others.
+const FIRST_PATIENCE: Duration = Duration::from_secs(120);
 /// Between two questions nobody waits for.
 const PAUSE: Duration = Duration::from_secs(2);
 
 const NAME: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 
+/// Where yt-dlp comes from.
+pub(super) enum Origin {
+    /// It is looked for where programs are installed.
+    Installed,
+    Given(PathBuf),
+    HandedOver(Arc<Python>),
+}
+
 pub(super) struct YtDlp {
-    /// In place of looking for it.
-    given: Option<PathBuf>,
+    from: Origin,
     patience: Duration,
     running: Arc<Semaphore>,
     /// Of those running, one at most is for later: what the listener waits for always finds a place.
@@ -37,9 +47,9 @@ pub(super) struct YtDlp {
 }
 
 impl YtDlp {
-    pub(super) fn new(given: Option<PathBuf>, patience: Option<Duration>) -> Self {
+    pub(super) fn new(from: Origin, patience: Option<Duration>) -> Self {
         Self {
-            given,
+            from,
             patience: patience.unwrap_or(PATIENCE),
             running: Arc::new(Semaphore::new(2)),
             ahead: Arc::new(Semaphore::new(1)),
@@ -50,10 +60,45 @@ impl YtDlp {
 
     /// Looked for anew each time: it may just have been installed.
     pub(super) fn program(&self) -> Option<PathBuf> {
-        match &self.given {
-            Some(given) => is_program(given).then(|| given.clone()),
-            None => places().into_iter().map(|folder| folder.join(NAME)).find(|file| is_program(file)),
+        match &self.from {
+            Origin::Given(given) => is_program(given).then(|| given.clone()),
+            Origin::Installed => places().into_iter().map(|folder| folder.join(NAME)).find(|file| is_program(file)),
+            Origin::HandedOver(python) => python.program(),
         }
+    }
+
+    pub(super) fn handed_over(&self) -> Option<&Arc<Python>> {
+        match &self.from {
+            Origin::HandedOver(python) => Some(python),
+            _ => None,
+        }
+    }
+
+    async fn start(&self) -> Result<Command, Refusal> {
+        let program = self.program().ok_or_else(|| {
+            no(StatusCode::NOT_IMPLEMENTED, if self.handed_over().is_some() {
+                "The yt-dlp file is not chosen yet."
+            } else {
+                "yt-dlp was not found on this computer."
+            })
+        })?;
+        let Some(python) = self.handed_over().cloned() else { return Ok(Command::new(program)) };
+        tokio::task::spawn_blocking(move || python.prepare().map(|()| python.command(&program)))
+            .await
+            .map_err(io::Error::other)
+            .flatten()
+            .map_err(|e| {
+                eprintln!("  Python: {e}");
+                not_started()
+            })
+    }
+
+    /// The file the listener chose, in place of the one before, and started once: so it is known to work here.
+    pub(super) async fn take(&self, file: Vec<u8>) -> Result<(), Refusal> {
+        let python = self.handed_over().cloned().ok_or_else(|| no(StatusCode::CONFLICT, "On this computer yt-dlp is installed."))?;
+        tokio::task::spawn_blocking(move || python.take(&file)).await.map_err(|_| not_started())??;
+        let mut command = arranged(self.start().await?, &["--version"], None, false);
+        run(&mut command, None, FIRST_PATIENCE).await.map(|_| ()).map_err(|_| not_started())
     }
 
     /// What yt-dlp answers to these options and `what`, which may come from outside.
@@ -63,7 +108,7 @@ impl YtDlp {
             Way::Through(proxy) => Some(proxy.for_program().to_string()),
             Way::Nowhere => return Err(no(StatusCode::BAD_GATEWAY, "Aurora cannot read its proxy setting, so it does not go online.")),
         };
-        let program = self.program().ok_or_else(|| no(StatusCode::NOT_IMPLEMENTED, "yt-dlp was not found on this computer."))?;
+        let command = self.start().await?;
         let closed = |_| no(StatusCode::SERVICE_UNAVAILABLE, "Aurora is closing.");
         let mut rested = None;
         if when == When::Sometime {
@@ -74,7 +119,7 @@ impl YtDlp {
         }
         let later = if when != When::Now { Some(self.ahead.clone().acquire_owned().await.map_err(closed)?) } else { None };
         let place = self.running.clone().acquire_owned().await.map_err(closed)?;
-        let mut command = command(&program, options, what, proxy.is_some());
+        let mut command = arranged(command, options, Some(what), proxy.is_some());
         let patience = self.patience;
         // it holds its place until it has ended, also when nobody waits for the answer any more
         let run = tokio::spawn(async move {
@@ -139,13 +184,15 @@ fn places() -> Vec<PathBuf> {
     std::env::split_paths(&path).chain(usual.into_iter().flatten()).filter(|folder| folder.is_absolute()).collect()
 }
 
-fn command(program: &Path, options: &[&str], what: &str, reads_config: bool) -> Command {
-    let mut command = Command::new(program);
+fn arranged(mut command: Command, options: &[&str], what: Option<&str>, reads_config: bool) -> Command {
     command.args(["--ignore-config", "--no-exec", "--socket-timeout", "10"]);
     if reads_config {
         command.args(["--config-locations", "-"]);
     }
-    command.args(options).arg("--").arg(what);
+    command.args(options);
+    if let Some(what) = what {
+        command.arg("--").arg(what);
+    }
     command.stdin(if reads_config { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.kill_on_drop(true);
     // Aurora's token and paths are not its business

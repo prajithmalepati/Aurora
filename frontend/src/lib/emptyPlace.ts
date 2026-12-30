@@ -1,4 +1,6 @@
 /* What an empty place says: what it is, what to do next, and at most one thing to press. */
+import { onAndroid } from "./android"
+
 export type Place =
   | { kind: "search"; query: string }
   | { kind: "folder"; /** songs lie in folders inside it */ inside: boolean }
@@ -53,7 +55,7 @@ export function emptyPlace(place: Place): Words {
     case "source-off":
       return { title: `${place.name} is switched off.`, hint: "Switch it on in Settings, under Connections.", action: "Open Settings" }
     case "yt-dlp":
-      return { title: place.said, hint: place.busy ? "Try again in an hour or so." : place.missing ? "Install it again, or switch YouTube off in Settings, under Connections." : "Update it the way you installed it, then try again.", action: "Try again" }
+      return { title: place.said, hint: place.busy ? "Try again in an hour or so." : onAndroid ? "Choose a newer yt-dlp file in Settings, under Connections." : place.missing ? "Install it again, or switch YouTube off in Settings, under Connections." : "Update it the way you installed it, then try again.", action: "Try again" }
     case "unreadable":
       return { title: `Your ${place.what} could not be read.`, hint: "Check that Aurora is still running.", action: "Try again" }
   }

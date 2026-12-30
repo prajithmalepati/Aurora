@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Check, Minus, Plus, type LucideIcon } from "lucide-react"
 import { errorMessage } from "@/lib/errorMessage"
+import { touched } from "@/lib/phone"
 import { toast } from "@/lib/toast"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -17,15 +18,19 @@ const failed = (e: unknown) => toast.error(errorMessage(e) ?? "That did not work
 
 const holds = (text: string, part: string) => text.toLowerCase().includes(part.trim().toLowerCase())
 
-function Field({ value, onChange, onEnter, placeholder }: {
+function Field({ value, onChange, onEnter, placeholder, search = false }: {
   value: string
   onChange: (value: string) => void
   onEnter: () => void
   placeholder: string
+  /** The list below it is there already: a finger gets the keyboard when it asks for it. */
+  search?: boolean
 }) {
   const ref = useRef<HTMLInputElement>(null)
   // after the list has its place: an unplaced one cannot take the focus
-  useEffect(() => ref.current?.focus({ preventScroll: true }), [placeholder])
+  useEffect(() => {
+    if (!search || !touched()) ref.current?.focus({ preventScroll: true })
+  }, [placeholder, search])
   return (
     <input
       ref={ref}
@@ -74,7 +79,7 @@ export function PlaylistList({ target, icon: Icon }: { target: MusicTarget; icon
   }
   return (
     <>
-      <Field value={search} onChange={setSearch} placeholder="Search playlists" onEnter={() => shown[0] && add(shown[0])} />
+      <Field search value={search} onChange={setSearch} placeholder="Search playlists" onEnter={() => shown[0] && add(shown[0])} />
       <div className="app-menu-list">
         {shown.map((p) => (
           <button key={p.id} type="button" role="menuitem" tabIndex={-1} data-item="" className="menu-item" onClick={() => add(p)}>
@@ -142,6 +147,7 @@ export function TagList({ target }: { target: MusicTarget }) {
   return (
     <>
       <Field
+        search
         value={search}
         onChange={setSearch}
         placeholder="Find or add a tag"

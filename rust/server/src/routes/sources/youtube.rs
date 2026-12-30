@@ -13,7 +13,8 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::super::addons::AddonState;
-use super::yt_dlp::{YtDlp, no, out_of_date};
+use super::python::Python;
+use super::yt_dlp::{Origin, YtDlp, no, out_of_date};
 use super::{Answer, Call, Refusal, Source, When};
 
 /// Longer than this it is an album, a mix or a talk.
@@ -76,14 +77,26 @@ impl Default for YouTube {
         // for tests, which never start the real one
         let given = std::env::var_os("AURORA_YTDLP").map(PathBuf::from);
         let files = given.is_some().then(|| std::env::var("AURORA_YTDLP_FILES").ok()).flatten();
-        Self::with(given, files, None)
+        match super::python_here() {
+            Some(starter) if given.is_none() => Self::handed_over(starter, aurora_core::paths::DB_PATH.with_file_name("python")),
+            _ => Self::with(given, files, None),
+        }
     }
 }
 
 impl YouTube {
     /// With this program instead of the one that is found, which may name files at `files`, and with another time limit.
     pub fn with(program: Option<PathBuf>, files: Option<String>, patience: Option<Duration>) -> Self {
-        Self { program: YtDlp::new(program, patience), files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
+        Self::of(YtDlp::new(program.map_or(Origin::Installed, Origin::Given), patience), files)
+    }
+
+    /// Through a yt-dlp the listener hands over, which the Python that `starter` starts runs from `folder`.
+    pub fn handed_over(starter: PathBuf, folder: PathBuf) -> Self {
+        Self::of(YtDlp::new(Origin::HandedOver(Arc::new(Python::new(starter, folder))), None), None)
+    }
+
+    fn of(program: YtDlp, files: Option<String>) -> Self {
+        Self { program, files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
     }
 
     /// With another pause between the searches of [`When::Sometime`].
@@ -178,6 +191,14 @@ impl Source for YouTube {
 
     fn is_ready(&self) -> bool {
         self.program.program().is_some()
+    }
+
+    fn handed_over(&self) -> Option<Option<String>> {
+        self.program.handed_over().map(|python| python.version())
+    }
+
+    fn take(&self, file: Vec<u8>) -> Answer<'_, ()> {
+        Box::pin(self.program.take(file))
     }
 
     fn refused(&self) -> Refusal {

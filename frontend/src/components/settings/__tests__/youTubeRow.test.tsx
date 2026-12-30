@@ -8,7 +8,7 @@ vi.hoisted(() => {
   vi.stubGlobal("addEventListener", () => {})
   vi.stubGlobal("removeEventListener", () => {})
 })
-const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), putFile: vi.fn() }))
 vi.mock("@/lib/api", () => ({ api, getBaseUrl: () => "", withToken: (u: string) => u, BASE_URL: () => "" }))
 vi.mock("@/lib/toast", () => ({ toast: { error: vi.fn() } }))
 
@@ -22,7 +22,7 @@ const youtube: Addon = {
 
 function Row() {
   const row = useConnections().find((r) => r.id === "youtube")
-  return row ? <div>{row.line}{row.control}<i data-press={!!row.press} /></div> : <p>no row</p>
+  return row ? <div>{row.line}{row.control}{row.below}<i data-press={!!row.press} /></div> : <p>no row</p>
 }
 
 async function open(addons: Addon[]) {
@@ -52,6 +52,33 @@ it("is switched on where yt-dlp is, and off where it has gone since", async () =
   expect(page.button("Play from YouTube")).toMatchObject({ disabled: false, "aria-checked": true })
 })
 
-it("is not there where the server has no such source, as on a phone", async () => {
+it("is not there where the server has no such source, as in a phone app without Python", async () => {
   expect((await open([])).text()).toBe("no row")
+})
+
+it("takes yt-dlp as a file where it cannot be installed, and is on after the first one", async () => {
+  api.patch.mockResolvedValue({}).mockClear()
+  const page = await open([{ ...youtube, file: { version: null } }])
+  expect(page.text()).toContain("Download the one called “yt-dlp”, without an ending")
+  expect(page.button("Play from YouTube")).toMatchObject({ disabled: true })
+  const choose = async (name: string) => {
+    const [input] = page.all((props) => props["data-yt-dlp-file"] === true) as { onChange: (e: unknown) => void }[]
+    await act(async () => input.onChange({ target: { files: [new Blob([name])], value: "" } }))
+    await act(async () => void (await new Promise((r) => setTimeout(r))))
+  }
+  api.putFile.mockRejectedValueOnce(new Error("This is not the file Aurora needs."))
+  await choose("other")
+  expect(page.text()).toContain("This is not the file Aurora needs.")
+  expect(api.patch).not.toHaveBeenCalled()
+
+  api.putFile.mockResolvedValue({ data: { version: "2026.12.12" } })
+  await choose("yt-dlp")
+  expect(page.text()).toContain("version 2026.12.12")
+  expect(page.text()).not.toContain("This is not the file")
+  expect(api.patch.mock.calls).toEqual([["/addons/aurora.youtube", { enabled: true }]])
+
+  // a newer one does not switch on what the listener has switched off
+  await act(async () => useAddonStore.setState({ addons: [{ ...youtube, ready: true, file: { version: "2026.12.12" } }] }))
+  await choose("newer")
+  expect(api.patch).toHaveBeenCalledOnce()
 })

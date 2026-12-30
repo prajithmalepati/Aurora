@@ -49,6 +49,7 @@ const SONGS: &str = "SELECT id, NULLIF(title, ''), NULLIF(artist, ''), NULLIF(al
 
 pub fn library_index(conn: &Connection) -> Result<LibraryIndex> {
     // Dropped without a commit: nothing is written, all reads see one snapshot.
+    #[expect(clippy::disallowed_methods, reason = "it only reads")]
     let tx = conn.unchecked_transaction()?;
     let mut songs = read_songs(&tx)?;
     songs.tags = read_links(

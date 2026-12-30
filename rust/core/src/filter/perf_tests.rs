@@ -12,7 +12,7 @@ fn build(dir: &std::path::Path, n: i64) -> Connection {
     let path = dir.join("bench50k.db");
     let _ = std::fs::remove_file(&path);
     let c = crate::db::open_and_migrate(&path).unwrap();
-    let tx = c.unchecked_transaction().unwrap();
+    let tx = crate::db::write_tx(&c).unwrap();
     for t in 0..40 {
         tx.execute(
             "INSERT INTO tags (name, created_at) VALUES (?1, '2020-01-01')",

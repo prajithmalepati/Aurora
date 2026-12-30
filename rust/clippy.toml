@@ -13,6 +13,9 @@ disallowed-methods = [
     # A connection opened anywhere else has neither Aurora's functions nor its settings.
     { path = "rusqlite::Connection::open", reason = "use aurora_core::db::open_and_migrate or open_readonly" },
     { path = "rusqlite::Connection::open_with_flags", reason = "use aurora_core::db::open_and_migrate or open_readonly" },
+    # Its first write fails when another connection wrote since its first read.
+    { path = "rusqlite::Connection::unchecked_transaction", reason = "use aurora_core::db::write_tx" },
+    { path = "rusqlite::Connection::transaction", reason = "use aurora_core::db::write_tx" },
     # Other threads may be reading the environment.
     { path = "std::env::set_var", reason = "hand the value over: Command::env, or an argument" },
 ]
