@@ -13,7 +13,8 @@ import { useMenu } from "@/stores/menuStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { Addon, AddonSearchResponse, ApiResponse, Song, WaitingSong } from "@/types"
+import { learn } from "@/stores/soughtStore"
+import type { Addon, AddonSearchResponse, ApiResponse, Song } from "@/types"
 
 /** yt-dlp is given half a minute by the server. */
 const PATIENCE_MS = 35_000
@@ -58,20 +59,34 @@ const wordsOf = (query: string) => (query.trim().length < 2 ? "" : query.trim())
 const sourceIn = (addons: Addon[]): Addon | null => addons.find((a) => a.built_in && a.enabled) ?? null
 export const useYouTubeSource = () => useAddonStore((s) => sourceIn(s.addons))
 
-/** The id of the source that plays the gray rows of playlists; null while it is off or yt-dlp is not there. */
-const forRows = (addons: Addon[]) => {
+/** The id of the source while it is on and yt-dlp is there; else null. */
+const readyIn = (addons: Addon[]) => {
   const source = sourceIn(addons)
   return source?.ready ? source.id : null
 }
-export const useRowSource = () => useAddonStore((s) => forRows(s.addons))
-export const rowSource = () => forRows(useAddonStore.getState().addons)
+export const useReadySource = () => useAddonStore((s) => readyIn(s.addons))
 
-/** Opens the page with a search for a waiting row's song, to say which one it is. */
-export function chooseOnYouTube(playlistId: number, row: WaitingSong): void {
-  const film = row.album?.replace(/\s*[([].*$/, "")
-  const words = `${row.title.replace(/\s*[([]from .*?[)\]]/i, "")} ${film || row.artist}`
-  useSongStore.getState().setView({ kind: "youtube", chooseFor: { playlistId, row } })
+/** Opens the page with a search for a song, to say which one it is there. */
+export function chooseOnYouTube(song: Song): void {
+  const film = song.album?.replace(/\s*[([].*$/, "")
+  const words = `${song.title.replace(/\s*[([]from .*?[)\]]/i, "")} ${film || song.artist}`
+  const { view, setView } = useSongStore.getState()
+  setView({ kind: "youtube", chooseFor: { song, from: view } })
   useYouTubeStore.getState().setQuery(words)
+}
+
+/** `song` plays as `chosen` from now on. Whether that was kept. */
+export async function playAs(song: Song, chosen: Song): Promise<boolean> {
+  if (!chosen.external_id) return false
+  try {
+    const { addonId } = trackOf(chosen)
+    await api.put(`/songs/${song.id}/outside`, { addon_id: addonId, id: chosen.external_id, cover: chosen.artwork_url ?? null })
+    learn(new Map([[song.id, { cover: chosen.artwork_url ?? null }]]))
+    return true
+  } catch (e) {
+    toast.error(errorMessage(e) ?? "That did not work")
+    return false
+  }
 }
 
 /** Another question: that the last one found nothing says nothing about it. */

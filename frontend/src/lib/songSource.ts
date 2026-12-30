@@ -18,6 +18,10 @@ export function sourceOf(source: string | null | undefined): SongSource {
 /** From a source that comes with Aurora: its sidecar finds the sound by itself, no address has to be asked for. */
 export const comesWithAurora = (source: string | null | undefined) => !!source?.startsWith("addon:aurora.")
 
+/** Whether a source that comes with Aurora can be asked for a song: it is switched on, and the program it needs is there. */
+export const canAsk = (source: string | null | undefined, addons: Addon[]) =>
+  comesWithAurora(source) && !addons.some((a) => `addon:${a.id}` === source && !(a.enabled && a.ready !== false))
+
 /** What to call the add-on or server a song is from; null for a file. */
 export function sourceName(source: string | null | undefined, addons: Addon[], servers: Server[]): string | null {
   const from = sourceOf(source)

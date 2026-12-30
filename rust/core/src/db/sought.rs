@@ -182,10 +182,14 @@ pub fn forget_found(conn: &Connection, song: i64) -> Result<()> {
     Ok(())
 }
 
-/// The listener's own choice for a song. False when it is none a list brought in.
-pub fn choose(conn: &Connection, song: i64, Outside { id, cover }: &Outside) -> Result<bool> {
+/// The listener's own choice for a song. False when it is none of `source`.
+pub fn choose(conn: &Connection, source: &str, song: i64, Outside { id, cover }: &Outside) -> Result<bool> {
     let tx = conn.unchecked_transaction()?;
-    let ours = tx.execute("UPDATE sought SET chosen = 1 WHERE song_id = ?1", [song])? > 0;
+    let ours = tx.execute(
+        "INSERT INTO sought (song_id, chosen) SELECT id, 1 FROM songs WHERE id = ?1 AND source = 'addon:' || ?2 \
+         ON CONFLICT DO UPDATE SET chosen = 1",
+        params![song, source],
+    )? > 0;
     if ours {
         // the lyrics that were found may be of the wrong length
         tx.execute("DELETE FROM lyrics_cache WHERE song_id = ?1", [song])?;
@@ -206,17 +210,17 @@ pub fn to_find(conn: &Connection, playlist: i64) -> Result<(usize, Vec<i64>)> {
     Ok((songs.len(), open))
 }
 
-/// All songs of a source that are known there.
-pub fn known_songs(conn: &Connection, source: &str) -> Result<Vec<Outside>> {
-    let mut stmt = conn.prepare("SELECT external_id, artwork_url FROM songs WHERE source = 'addon:' || ?1 AND external_id IS NOT NULL")?;
-    let songs = stmt.query_map([source], |r| Ok(Outside { id: r.get(0)?, cover: r.get(1)? }))?;
+/// All songs of a source that are known there, by their ids here.
+pub fn known_songs(conn: &Connection, source: &str) -> Result<Vec<(i64, Outside)>> {
+    let mut stmt = conn.prepare("SELECT id, external_id, artwork_url FROM songs WHERE source = 'addon:' || ?1 AND external_id IS NOT NULL")?;
+    let songs = stmt.query_map([source], |r| Ok((r.get(0)?, Outside { id: r.get(1)?, cover: r.get(2)? })))?;
     Ok(songs.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Before a playlist goes: what came with it and nobody did anything with goes along.
 pub(super) fn go_with(conn: &Connection, playlist: i64) -> rusqlite::Result<usize> {
     conn.execute(
-        "DELETE FROM songs WHERE id IN (SELECT p.song_id FROM playlist_songs p JOIN sought USING (song_id) WHERE p.playlist_id = ?1) \
+        "DELETE FROM songs WHERE id IN (SELECT p.song_id FROM playlist_songs p JOIN sought USING (song_id) WHERE p.playlist_id = ?1 AND NOT chosen) \
          AND user_edits IS NULL \
          AND NOT EXISTS (SELECT 1 FROM playlist_songs p WHERE p.song_id = songs.id AND p.playlist_id <> ?1) \
          AND NOT EXISTS (SELECT 1 FROM song_tags t WHERE t.song_id = songs.id) \
@@ -369,19 +373,21 @@ mod tests {
         forget_found(&conn, a).unwrap();
         assert_eq!(known(a), None);
 
-        assert!(choose(&conn, a, &at("three")).unwrap());
+        assert!(choose(&conn, "s", a, &at("three")).unwrap());
         for found in [Some(&at("one")), None] {
             keep_found(&conn, a, found).unwrap();
         }
         forget_found(&conn, a).unwrap();
         assert_eq!(known(a), Some(at("three")));
-        assert_eq!(known_songs(&conn, "s").unwrap(), [at("three")]);
+        assert_eq!(known_songs(&conn, "s").unwrap(), [(a, at("three"))]);
         // one that was added by hand
         file(&conn, 90, "Z");
-        assert!(!choose(&conn, 90, &at("one")).unwrap());
+        assert!(!choose(&conn, "s", 90, &at("one")).unwrap());
         conn.execute("UPDATE songs SET source = 'addon:s', external_id = 'four' WHERE id = 90", []).unwrap();
         forget_found(&conn, 90).unwrap();
         assert_eq!(known(90).unwrap().id, "four");
+        assert!(choose(&conn, "s", 90, &at("one")).unwrap());
+        assert_eq!(known(90), Some(at("one")));
         assert!(wanted(&conn, 999).unwrap().is_none());
     }
 

@@ -1,4 +1,4 @@
-import { sourceOf } from "@/lib/songSource"
+import { canAsk, comesWithAurora, sourceOf } from "@/lib/songSource"
 import { create } from "zustand"
 import type { Song } from "@/types"
 import { api } from "@/lib/api"
@@ -7,6 +7,8 @@ import { readPlace, type PlayPlace } from "@/lib/playPlace"
 import { placeBack, putBack } from "@/lib/putBack"
 import { forget, store, stored } from "@/lib/storage"
 import { toast } from "@/lib/toast"
+import { useAddonStore } from "@/stores/addonStore"
+import { usePlayed } from "@/stores/playedStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 
 const MAX_HISTORY = 100
@@ -106,9 +108,18 @@ function saveQueueToStorage(get: () => PlayerState, seekOverride?: number): void
   }
 }
 
-/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. */
-export function isPlayable(song: { file_path?: string | null; source?: string; missing?: boolean }): boolean {
-  return !song.missing && (!!song.file_path || sourceOf(song.source).kind !== "file")
+/** A song is playable if it has a local file or is streamed from an add-on or a server, and is not known to be gone. One
+ *  from YouTube needs YouTube, unless it was kept. */
+export function isPlayable(song: { id?: number; file_path?: string | null; source?: string; missing?: boolean }): boolean {
+  if (song.missing) return false
+  if (!comesWithAurora(song.source)) return !!song.file_path || sourceOf(song.source).kind !== "file"
+  const { addons } = useAddonStore.getState()
+  return canAsk(song.source, addons) || (usePlayed.getState().here.has(song.id ?? 0) && addons.some((a) => a.enabled && `addon:${a.id}` === song.source))
+}
+
+/** What `isPlayable` looks at besides the song, for those who show or keep its answer. */
+export function useWhatPlays() {
+  return [useAddonStore((s) => s.addons), usePlayed((s) => s.here)] as const
 }
 
 /** A trim is being tried: the queue is that song alone, until another one comes. */

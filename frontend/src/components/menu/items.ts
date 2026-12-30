@@ -53,13 +53,13 @@ const COLLECT: Wanted[] = ["playlists", "tags"]
 function groups(t: Target): Wanted[][] {
   switch (t.kind) {
     case "songs": {
-      if (t.guest) return [t.count ? PLAY : [], [!!t.count && "addToLibrary", t.choose && "choose"]]
+      if (t.guest) return [PLAY, ["addToLibrary"]]
       const one = t.count === 1
       return [
         PLAY,
         COLLECT,
         one ? places(t, t.onAlbumPage) : [],
-        ["edit", one && t.trim && t.local && "trim"],
+        ["edit", one && t.online && "choose", one && t.trim && t.local && "trim"],
         [t.removeFromPlaylist && "removeFromPlaylist"],
         [!t.server && "deleteSongs"],
       ]
@@ -81,7 +81,7 @@ function groups(t: Target): Wanted[][] {
     case "playlist":
       return [
         // the window of a phone saves no files
-        t.count > 0 || t.music.toPlay ? PLAY : [], t.count > 0 ? COLLECT : [],
+        t.count > 0 ? PLAY : [], t.count > 0 ? COLLECT : [],
         ["edit", !!t.missing && !onAndroid && "saveMissing"], keeping(t), ["delete"],
       ]
     case "smart":

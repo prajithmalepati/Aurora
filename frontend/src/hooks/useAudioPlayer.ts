@@ -16,7 +16,7 @@ import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault, sourceFault } from "@/lib/serverFault"
 import { askAhead } from "@/lib/askAhead"
-import { isOfRow } from "@/lib/guestSongs"
+
 import { heardFrom } from "@/lib/shellMedia"
 import { comesWithAurora, sourceName, sourceOf, streamUrl } from "@/lib/songSource"
 import { pauseWithoutDevice } from "@/lib/soundDevice"
@@ -176,7 +176,7 @@ async function reportServerFailure(songId: string, song: Song, failure: EngineFa
       off ? `${name} is switched off in Settings, Connections` : `Could not play "${song.title}". ${why ?? "It may be gone, or your connection is down."}`,
       { id: "server-fault" },
     )
-    if (!off && isOfRow(song)) askAhead(song, { again: true })
+    if (!off) askAhead(song, { again: true })
     return
   }
   const fault = await serverFault(streamUrl(song)!, name)
@@ -732,7 +732,7 @@ function useWindowPlayer() {
             const player = usePlayerStore.getState()
             if (seekSec >= SETTLED_S) askAhead(songAfter(player), { next: true })
             // it sounds, so it is found and its cover known
-            if (player.currentSong && isOfRow(player.currentSong) && !player.currentSong.artwork_url) askAhead(player.currentSong)
+            if (player.currentSong && !player.currentSong.artwork_url) askAhead(player.currentSong)
           }
           // Pre-buffer next song when within 5 seconds of end (B4 fix)
           preloadNextIfNeeded(seekSec)

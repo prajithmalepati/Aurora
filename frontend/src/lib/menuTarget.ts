@@ -5,8 +5,6 @@ import type { SmartPlaylistDefinition, Song } from "@/types"
 export interface Music {
   known?: Song[]
   load(): Promise<Song[]>
-  /** what plays, where that is more than the songs of the library */
-  toPlay?(): Promise<Song[]>
   /** the playlist that playing them belongs to */
   playlistId?: number
   /** the list, where `playlistId` does not say it */
@@ -25,6 +23,8 @@ export interface About {
   server?: boolean
   /** plays without being in the library */
   guest?: boolean
+  /** plays from YouTube, where another one can be chosen for it */
+  online?: boolean
 }
 
 /** Whether the list can be kept on this computer, or is. */
@@ -41,15 +41,13 @@ export type Target =
       play?: () => void
       removeFromPlaylist?: (songs: Song[]) => void
       trim?: () => void
-      /** opens YouTube to say which song a waiting row is; with no songs where nothing plays for it */
-      choose?: () => void
       /** after the songs were added to a playlist, removed or deleted */
       done?: () => void
     } & About)
   | ({ kind: "queue"; music: Music; index: number; current: boolean; up?: boolean; down?: boolean; show?: boolean } & About)
   | ({ kind: "album"; music: Music; name: string; onAlbumPage?: boolean; play?: () => void } & About & Keeping)
   | { kind: "folder"; music: Music; path: string }
-  | ({ kind: "playlist"; music: Music; id: number; name: string; count: number; missing?: number } & Keeping)
+  | ({ kind: "playlist"; music: Music; id: number; name: string; count: number; missing?: number; /** has songs that play from YouTube */ online?: boolean } & Keeping)
   | { kind: "smart"; music: Music; sp: SmartPlaylistDefinition }
   | { kind: "tag"; music: Music; name: string }
   | { kind: "artist"; music: Music; name: string }

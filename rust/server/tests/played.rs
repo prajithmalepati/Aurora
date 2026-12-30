@@ -90,7 +90,7 @@ async fn a_song_that_has_played_plays_again_without_a_connection() {
     assert_eq!(get(&f.app, &format!("/api/songs/{song}/remote-stream")).await.status, StatusCode::OK);
     until_kept(&f, 1).await;
     let kept = status(&f).await;
-    assert_eq!((&kept["here"][ID], kept["bytes"].as_u64()), (&json!([id(0)]), Some(SIZE as u64 + 100)));
+    assert_eq!((&kept["here"], kept["bytes"].as_u64()), (&json!([song]), Some(SIZE as u64 + 100)));
     cut_off(&f).await;
     let asked = f.asked().len();
     let again = get(&f.app, &format!("/api/songs/{song}/remote-stream")).await;
@@ -134,14 +134,14 @@ async fn nothing_stays_unless_it_is_wanted_and_switched_off_all_goes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_song_that_only_comes_next_is_not_kept_until_it_plays() {
     let f = keeping().await;
-    save(&f, 0).await;
+    let song = save(&f, 0).await;
     save(&f, 1).await;
     listen(&f, 0).await;
     let ahead = Request::builder().method("POST").uri(format!("/api/addons/{ID}/ahead/{}", id(1)));
     send(&f.app, ahead.body(Body::empty()).unwrap()).await;
     until_kept(&f, 1).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(status(&f).await["here"][ID], json!([id(0)]));
+    assert_eq!(status(&f).await["here"], json!([song]));
     listen(&f, 1).await;
     until_kept(&f, 2).await;
 }

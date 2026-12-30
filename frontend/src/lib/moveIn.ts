@@ -1,8 +1,9 @@
 /* Playlists from other players and services: a file comes in at once, a link or Spotify's download is looked at first. */
 import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
-import { broughtIn } from "@/lib/waiting"
+import { broughtIn, playFromYouTube } from "@/lib/waiting"
 import { usePlaylistStore } from "@/stores/playlistStore"
+import { refresh } from "@/stores/refresh"
 import type { ApiResponse } from "@/types"
 
 /** A playlist as the server found it elsewhere. Nothing of it is saved yet. */
@@ -27,6 +28,8 @@ interface Imported {
   matched_count: number
   unmatched_paths?: string[]
   unsure_count?: number
+  /** those that play from YouTube, as it is switched on */
+  outside_count?: number
   /** what Undo knows it by, until somebody changes it */
   stamp: string
 }
@@ -75,15 +78,15 @@ const undo = (made: Imported[]) => ({ label: "Undo", onClick: () => void takeBac
 
 /** In one message: a second one would cover Undo. */
 function sayOne(made: Imported) {
-  const { name, matched_count, unmatched_paths, unsure_count } = made
-  const { said, more } = broughtIn(name, matched_count, unmatched_paths?.length ?? 0, unsure_count)
+  const { name, matched_count, unmatched_paths, unsure_count, outside_count } = made
+  const { said, more } = broughtIn(name, matched_count, unmatched_paths?.length ?? 0, unsure_count, outside_count)
   toast.success(more ? `${said}. ${more}` : said, { duration: 15000, action: undo([made]) })
 }
 
 /** Makes a playlist of a file and says what became of it. */
 export async function bringInFile(file: File): Promise<void> {
   sayOne(await send(file, file.name))
-  await usePlaylistStore.getState().fetchPlaylists()
+  await refresh()
 }
 
 /** Makes playlists of what was found, one after the other. When one fails, those before it stay. */
@@ -99,7 +102,7 @@ export async function bringInLists(lists: FoundList[], onStep: (done: number) =>
     }
     onStep(made.length)
   }
-  if (made.length) await usePlaylistStore.getState().fetchPlaylists()
+  if (made.length) await refresh()
   if (failed) {
     const why = failed instanceof Error ? failed.message : "The playlists could not be saved"
     if (made.length) toast.error(`${why}. ${made.length} of ${playlistsSaid(lists.length)} came in.`, { duration: 15000, action: undo(made) })
@@ -109,8 +112,10 @@ export async function bringInLists(lists: FoundList[], onStep: (done: number) =>
   } else {
     const here = made.reduce((n, m) => n + m.matched_count, 0)
     const unsure = made.reduce((n, m) => n + (m.unsure_count ?? 0), 0)
-    const missing = made.reduce((n, m) => n + (m.unmatched_paths?.length ?? 0), 0) - unsure
+    const outside = made.reduce((n, m) => n + (m.outside_count ?? 0), 0)
+    const missing = made.reduce((n, m) => n + (m.unmatched_paths?.length ?? 0), 0) - unsure - outside
     const rest = [
+      outside && ` ${playFromYouTube(outside)}`,
       missing && ` ${songsSaid(missing)} ${missing === 1 ? "waits as a gray row until it is" : "wait as gray rows until they are"} in your library.`,
       unsure && ` Aurora is not sure about ${songsSaid(unsure)}. Open the playlists to answer.`,
     ].filter(Boolean).join("")

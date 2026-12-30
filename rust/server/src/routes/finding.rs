@@ -265,10 +265,10 @@ async fn choose(
     if !source.is_some_and(|source| source.has_song(&id)) {
         return envelope::bad_request("Invalid external id").into_response();
     }
-    let song = sought::choose(&conn, song_id, &Outside { id, cover }).and_then(|ours| if ours { get_song(&conn, song_id) } else { Ok(None) });
+    let song = sought::choose(&conn, &addon_id, song_id, &Outside { id, cover }).and_then(|ours| if ours { get_song(&conn, song_id) } else { Ok(None) });
     match song {
         Ok(Some(song)) => envelope::ok(song, "ok").into_response(),
-        Ok(None) => envelope::not_found("This song did not come with a playlist").into_response(),
+        Ok(None) => envelope::not_found("This song does not play from there").into_response(),
         Err(e) => failed(e),
     }
 }

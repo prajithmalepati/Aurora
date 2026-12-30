@@ -1,7 +1,7 @@
 import type { Song } from "@/types"
 import { GripVertical } from "lucide-react"
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, useWhatPlays } from "@/stores/playerStore"
 import { memo } from "react"
 import { menuProps } from "@/components/menu/menuProps"
 import type { Target } from "@/lib/menuTarget"
@@ -21,8 +21,6 @@ export interface RowActions {
 interface SongRowProps {
   song: Song
   index: number
-  /** Its cover above the list, where that is not `index`. */
-  at?: number
   visibleColumns: ColumnDef[]
   isSelected?: boolean
   selectMode?: boolean
@@ -33,7 +31,7 @@ interface SongRowProps {
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, at = index, visibleColumns, isSelected, selectMode, actions,
+  song, index, visibleColumns, isSelected, selectMode, actions,
   isDraggable,
 }: SongRowProps) {
   const menuTarget = () => actions.menuTarget(song, index)
@@ -74,6 +72,7 @@ export const SongRow = memo(function SongRow({
     if (isPlayable(song) && !actions.play(song, index)) playSong(song)
   }
 
+  useWhatPlays()
   const canPlay = isPlayable(song)
   const menu = menuProps(menuTarget)
 
@@ -99,7 +98,7 @@ export const SongRow = memo(function SongRow({
           menu.onPointerDown(e)
           pressSongs(e, menuTarget)
         }}
-        data-at={at}
+        data-at={index}
         data-song-id={song.id}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}

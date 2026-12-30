@@ -110,7 +110,7 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          <SourceMark source={song.source} />
+          <SourceMark song={song} />
         </div>
         <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
@@ -325,7 +325,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            <SourceMark source={currentSong.source} />
+                            <SourceMark song={currentSong} />
                           </div>
                           <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
@@ -434,7 +434,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    <SourceMark source={song.source} />
+                                    <SourceMark song={song} />
                                   </div>
                                   <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}

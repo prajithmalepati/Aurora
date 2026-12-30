@@ -14,7 +14,7 @@ const EARLY_MS = 250
 /** Where the words of a song are asked for. One that is not in the library is asked about with its names. */
 function placeOf(song: Song): string {
   if (!isGuest(song)) return `/songs/${song.id}/lyrics`
-  const names = new URLSearchParams({ external_id: song.external_id ?? "", title: song.title, artist: song.artist })
+  const names = new URLSearchParams({ title: song.title, artist: song.artist })
   if (song.album) names.set("album", song.album)
   if (song.duration) names.set("duration", String(song.duration))
   return `/lyrics/outside?${names}`

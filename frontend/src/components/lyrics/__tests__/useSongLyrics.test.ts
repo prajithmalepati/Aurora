@@ -61,7 +61,7 @@ it("asks about a song that is not in the library with its names", async () => {
   h.song = { id: -7, external_id: "row:4", title: "Paper Boats & more", artist: "Mira Vale", album: "Harbor", duration: 200 }
   useSongLyrics(-7, true)
   await vi.advanceTimersByTimeAsync(1000)
-  expect(asked()).toEqual(["/lyrics/outside?external_id=row%3A4&title=Paper+Boats+%26+more&artist=Mira+Vale&album=Harbor&duration=200&online=1"])
+  expect(asked()).toEqual(["/lyrics/outside?title=Paper+Boats+%26+more&artist=Mira+Vale&album=Harbor&duration=200&online=1"])
   expect(h.state).toMatchObject({ songId: -7, lyrics: words.data })
 })
 

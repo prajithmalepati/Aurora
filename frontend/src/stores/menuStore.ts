@@ -18,7 +18,7 @@ export interface OpenMenu {
 
 export type MenuDialog =
   | { kind: "delete-songs"; songs: Song[]; done?: () => void }
-  | { kind: "delete-playlist"; id: number; name: string }
+  | { kind: "delete-playlist"; id: number; name: string; online?: boolean }
   | { kind: "delete-smart"; sp: SmartPlaylistDefinition }
   | { kind: "delete-tag"; id: number; name: string; count: number }
   | { kind: "edit-song"; songs: Song[] }

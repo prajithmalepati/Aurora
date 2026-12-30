@@ -3,6 +3,7 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Playlist, PlaylistDetail, ApiResponse, RemovedWaiting } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSongStore } from "@/stores/songStore"
 import { toast } from "@/lib/toast"
 import { putBack } from "@/lib/putBack"
 import { foundTheirPlace, isWaiting, lineId, linesOf, orderOf, type Line } from "@/lib/waiting"
@@ -41,8 +42,6 @@ interface PlaylistState {
   answerWaiting: (playlistId: number, row: number, songId: number, same: boolean) => Promise<void>
   /** With Undo, which puts the row back where it was. */
   removeWaiting: (playlistId: number, row: number) => Promise<void>
-  /** The song of YouTube the listener says a waiting row is. Whether it was kept. */
-  chooseOutside: (playlistId: number, row: number, song: { addonId: string; id: string; cover: string | null }) => Promise<boolean>
   updateSongTiming: (playlistId: number, songId: number, startMs: number, endMs: number) => void
 }
 
@@ -93,6 +92,9 @@ async function rereadOpen(): Promise<void> {
 function showIfOpen(playlist: PlaylistDetail) {
   if (usePlaylistStore.getState().activePlaylist?.id === playlist.id) usePlaylistStore.setState({ activePlaylist: playlist })
 }
+
+/** After playlists went: songs that only came with them are gone too. */
+const listsAgain = () => Promise.all([usePlaylistStore.getState().fetchPlaylists(), useSongStore.getState().takeInNewSongs()])
 
 /** A change to a waiting row, answered with the whole playlist. Null when it did not work, which is said. */
 async function changeWaiting(change: () => Promise<ApiResponse<PlaylistDetail>>): Promise<ApiResponse<PlaylistDetail> | null> {
@@ -198,7 +200,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   takeBack: async (lists) => {
     const { removed, kept } = (await api.post<ApiResponse<{ removed: number[]; kept: string[] }>>("/playlists/import/undo", { lists })).data
     forget(removed)
-    await get().fetchPlaylists()
+    await listsAgain()
     return kept
   },
 
@@ -206,7 +208,7 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
     try {
       await api.delete(`/playlists/${id}`)
       forget([id])
-      await get().fetchPlaylists()
+      await listsAgain()
       toast.success("Playlist deleted")
     } catch (e: unknown) {
       set({ error: errorMessage(e) })
@@ -252,9 +254,6 @@ export const usePlaylistStore = create<PlaylistState>((set, get) => ({
   answerWaiting: async (playlistId, row, songId, same) => {
     await changeWaiting(() => api.post(`/playlists/${playlistId}/waiting/${row}`, { song_id: songId, same }))
   },
-
-  chooseOutside: async (playlistId, row, { addonId, id, cover }) =>
-    (await changeWaiting(() => api.put(`/playlists/${playlistId}/waiting/${row}/outside`, { addon_id: addonId, id, cover }))) !== null,
 
   removeWaiting: async (playlistId, row) => {
     const done = await changeWaiting(() => api.delete(`/playlists/${playlistId}/waiting/${row}`))

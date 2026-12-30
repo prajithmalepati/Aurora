@@ -56,7 +56,7 @@ async function rows(more: Partial<React.ComponentProps<typeof SongTable>> = {}) 
   return found
 }
 const times = (row: { text: string }[], word: string) => row.map((c) => c.text).join("|").split(word).length - 1
-const withWaiting = { columnContext: "playlist" as const, waiting: [{ row: 1, song: waiting }], waitingActions: { answer: () => {}, remove: () => {}, standIn: () => null, play: () => {}, choose: null } }
+const withWaiting = (more: Partial<WaitingSong> = {}) => ({ columnContext: "playlist" as const, waiting: [{ row: 1, song: { ...waiting, ...more } }], waitingActions: { answer: () => {}, remove: () => {} } })
 
 describe("a row says the artist once", () => {
   it("has no Artist column to begin with", () => {
@@ -92,9 +92,17 @@ describe("a row says the artist once", () => {
     expect(row.map((c) => c.text)).toContain("SongSinger")
   })
 
-  it("under the title of a waiting row, which is one piece from there on and needs the room for its question", async () => {
+  it("a row that waits for its song says what it knows in the columns", async () => {
     store().toggleVisible("playlist", "artist")
-    const [song, row] = await rows(withWaiting)
+    const [song, row] = await rows(withWaiting())
+    expect(row.map((c) => c.text)).toEqual(expect.arrayContaining(["GoneNot in your library", "Other singer"]))
+    expect(times(row, "Other singer")).toBe(1)
+    expect(row.reduce((sum, c) => sum + c.spans, 0)).toBe(song.length)
+  })
+
+  it("under the title of a row with a question, which is one piece from there on and needs the room for it", async () => {
+    store().toggleVisible("playlist", "artist")
+    const [song, row] = await rows(withWaiting({ maybe: { id: 1, title: "Song", artist: "Singer", album: null, duration: null } }))
     expect(row.at(-1)!.text).toContain("GoneOther singer · Old")
     expect(times(row, "Other singer")).toBe(1)
     expect(row.reduce((sum, c) => sum + c.spans, 0)).toBe(song.length)

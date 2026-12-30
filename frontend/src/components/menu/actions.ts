@@ -8,7 +8,7 @@ import { emptyState, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
-import { useYouTubeStore } from "@/stores/youtubeStore"
+import { chooseOnYouTube, useYouTubeStore } from "@/stores/youtubeStore"
 import { useFilterStore } from "@/stores/filterStore"
 import { useKept } from "@/stores/keptStore"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
@@ -29,7 +29,7 @@ type MusicTarget = Exclude<Target, { kind: "setting" }>
 const songs = (n: number) => `${n} song${n === 1 ? "" : "s"}`
 
 async function playable(t: MusicTarget): Promise<Song[] | null> {
-  const list = (t.music.known ?? (await (t.music.toPlay ?? t.music.load)())).filter(isPlayable)
+  const list = (t.music.known ?? (await t.music.load())).filter(isPlayable)
   if (list.length) return list
   toast.error("No playable files")
   return null
@@ -152,7 +152,7 @@ async function edit(t: MusicTarget) {
 }
 
 async function remove(t: MusicTarget) {
-  if (t.kind === "playlist") useMenu.setState({ dialog: { kind: "delete-playlist", id: t.id, name: t.name } })
+  if (t.kind === "playlist") useMenu.setState({ dialog: { kind: "delete-playlist", id: t.id, name: t.name, online: t.online } })
   else if (t.kind === "smart") useMenu.setState({ dialog: { kind: "delete-smart", sp: t.sp } })
   else if (t.kind === "tag") {
     const tag = useTagStore.getState().tags.find((x) => x.name === t.name)
@@ -182,8 +182,7 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       for (const song of await t.music.load()) await useYouTubeStore.getState().addToLibrary(song)
       return
     case "choose":
-      if (t.kind === "songs") t.choose?.()
-      return
+      return chooseOnYouTube((await t.music.load())[0])
     case "album":
       if ("album" in t && t.album) {
         useMenu.setState({ visit: { album: t.album, by: t.albumBy } })
