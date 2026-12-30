@@ -136,8 +136,11 @@ pub async fn keep(state: &AppState, source: &str, id: &str, sound: (String, Vec<
         if !make_room(&folder, &needed, new, room)? {
             return Ok(());
         }
-        write(&folder, &name_of_song(&source, &id), &SOUNDS, &sound)?;
-        cover.map_or(Ok(()), |(url, picture)| write(&folder, &name_of(&url), &PICTURES, &picture))
+        // the song counts as kept once its file is there: then its cover is too
+        if let Some((url, picture)) = cover {
+            write(&folder, &name_of(&url), &PICTURES, &picture)?;
+        }
+        write(&folder, &name_of_song(&source, &id), &SOUNDS, &sound)
     })
     .await?
 }
