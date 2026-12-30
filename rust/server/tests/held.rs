@@ -4,12 +4,13 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use base64::Engine;
-use common::yt_dlp::{Fixture, ID, Ranged, entry, fixture};
+use common::yt_dlp::{Fixture, ID, Ranged, entry, fixture, fixture_from};
 use common::{get, send};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -100,8 +101,13 @@ async fn a_jump_is_fetched_first_and_what_lies_before_it_afterwards() {
     let jump = play(&f, 0, &format!("bytes={}-", 9 * MB)).await;
     drop(begins);
     assert!(all_of(jump).await == song[9 * MB..]);
-    until("the rest", async || fetched(&f, 0).await.len() >= 7).await;
-    assert_eq!(fetched(&f, 0).await, [0.0, 2.0, 9.0, 11.0, 2.0, 4.0, 6.0]);
+    until("the rest", async || fetched(&f, 0).await.len() >= 6).await;
+    // what came at the moment of the jump may be cut anywhere
+    let order = fetched(&f, 0).await;
+    let at = order.iter().position(|start| *start == 9.0).unwrap();
+    assert!(at <= 2 && order[at + 1] == 11.0, "{order:?}");
+    assert!(order[at + 2..].is_sorted() && order[at + 2..].iter().all(|start| *start < 9.0), "{order:?}");
+    assert!(all_of(play(&f, 0, "bytes=0-").await).await == song);
 }
 
 #[tokio::test]
@@ -118,6 +124,55 @@ async fn the_next_song_comes_once_the_one_that_plays_is_there() {
     tokio::time::sleep(SLOW * 2).await;
     assert!(all_of(play(&f, 1, "bytes=0-").await).await == bytes(3 * MB));
     assert_eq!(fetched(&f, 1).await.len(), 2);
+}
+
+/// A song of 12 MB whose host sends it in small pieces, and what was asked for with how much of it went out.
+async fn trickling() -> (Fixture, Arc<Mutex<Vec<(usize, usize)>>>) {
+    let sent: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
+    let (told, song) = (sent.clone(), Arc::new(bytes(12 * MB)));
+    let sends = axum::Router::new().fallback(async move |headers: axum::http::HeaderMap| {
+        let (from, last) = headers["range"].to_str().unwrap()[6..].split_once('-').unwrap();
+        let (from, end) = (from.parse::<usize>().unwrap(), last.parse::<usize>().unwrap() + 1);
+        let at = told.lock().unwrap().len();
+        told.lock().unwrap().push((from, 0));
+        let song = song.clone();
+        let body = Body::from_stream(async_stream::stream! {
+            for start in (from..end).step_by(MB / 16) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let piece = song[start..end.min(start + MB / 16)].to_vec();
+                told.lock().unwrap()[at].1 += piece.len();
+                yield Ok::<_, std::io::Error>(piece);
+            }
+        });
+        let answer = Response::builder().status(206).header("content-type", "audio/mp4").header("content-length", end - from);
+        answer.header("content-range", format!("bytes {from}-{}/{}", end - 1, 12 * MB)).body(body).unwrap()
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async { axum::serve(listener, sends).await });
+    let f = fixture_from(Some(host.clone()), None).await;
+    let mut song = entry(&f.files, &id(0), "Paper Boats", "Mira Vale - Topic", 200);
+    song["url"] = json!(format!("{host}/song"));
+    f.songs(&[song]);
+    (f, sent)
+}
+
+#[tokio::test]
+async fn a_jump_breaks_off_what_comes_and_a_song_that_is_left_stops_coming() {
+    let (f, sent) = trickling().await;
+    let mut begins = play(&f, 0, "bytes=0-").await.into_body();
+    begins.frame().await.unwrap().unwrap();
+    let mut jump = play(&f, 0, &format!("bytes={}-", 9 * MB)).await.into_body();
+    let first = jump.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert!(first == bytes(12 * MB)[9 * MB..9 * MB + first.len()]);
+    let so_far = sent.lock().unwrap().clone();
+    assert!(so_far.len() == 2 && so_far[0].1 < MB && so_far[1].0 == 9 * MB, "{so_far:?}");
+    drop((begins, jump));
+    let _ = play(&f, 1, "bytes=0-").await;
+    tokio::time::sleep(SLOW).await;
+    let left = sent.lock().unwrap().clone();
+    tokio::time::sleep(SLOW * 2).await;
+    assert_eq!(*sent.lock().unwrap(), left);
 }
 
 #[tokio::test]
@@ -178,6 +233,27 @@ async fn switched_off_nothing_of_it_is_fetched_or_held() {
     let asked = fetched(&f, 0).await.len();
     tokio::time::sleep(SLOW * 2).await;
     assert_eq!(fetched(&f, 0).await.len(), asked);
+}
+
+#[tokio::test]
+async fn switched_off_and_on_it_is_fetched_anew_and_another_file_does_not_go_on_from_the_old_one() {
+    let f = with(&[MB], Duration::ZERO).await;
+    let switch = async |on: bool| {
+        let ask = Request::builder().method("PATCH").uri(format!("/api/addons/{ID}")).header("content-type", "application/json");
+        send(&f.app, ask.body(Body::from(json!({"enabled": on}).to_string())).unwrap()).await;
+    };
+    let again = async || {
+        switch(false).await;
+        switch(true).await;
+    };
+    all_of(play(&f, 0, "bytes=0-").await).await;
+    again().await;
+    assert!(all_of(play(&f, 0, "bytes=100-").await).await == bytes(MB)[100..]);
+    assert_eq!(fetched(&f, 0).await.len(), 2);
+    again().await;
+    f.files.reset().await;
+    serve(&f, 0, Ranged { bytes: bytes(MB / 2), kind: "audio/mp4", wait: Duration::ZERO }).await;
+    assert_eq!(play(&f, 0, "bytes=100-").await.status(), StatusCode::BAD_GATEWAY);
 }
 
 /// Mono, 16 bits, 44100 a second, quieter and louder in turn.

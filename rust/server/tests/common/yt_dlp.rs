@@ -42,12 +42,17 @@ pub(crate) fn entry(files: &MockServer, id: &str, title: &str, channel: &str, se
 
 /// Switched on, with the stand-in and no songs. `patience` as [`YouTube::with`] takes it.
 pub(crate) async fn fixture(patience: Option<Duration>) -> Fixture {
+    fixture_from(None, patience).await
+}
+
+/// The same with the sound on `host`, the only one it may come from.
+pub(crate) async fn fixture_from(host: Option<String>, patience: Option<Duration>) -> Fixture {
     let files = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");
     let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
     let mut addon_state = AddonState::new();
-    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(files.uri()), patience);
+    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(host.unwrap_or(files.uri())), patience);
     addon_state.sources = Sources::new(vec![Box::new(youtube)]);
     addon_state.sources.settle(&conn).unwrap();
     aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();
