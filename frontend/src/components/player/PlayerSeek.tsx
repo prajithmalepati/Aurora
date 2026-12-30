@@ -2,7 +2,8 @@
    between are drawn by SeekString without React. */
 import { useEffect, useState } from "react"
 import { coverUrls } from "@/night/covers"
-import { loadLevels, type Levels } from "@/night/levels"
+import { followLevels } from "@/night/followLevels"
+import type { Levels } from "@/night/levels"
 import { paletteFor, paletteShown, type Palette } from "@/night/palette"
 import { playerPosition } from "@/night/playerClock"
 import { useStage } from "@/night/stage"
@@ -11,16 +12,10 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { Song } from "@/types"
 
-function useLevels(songId: number): Levels | null {
+function useLevels({ id, source, external_id }: Song): Levels | null {
   const [held, setHeld] = useState<{ id: number; levels: Levels | null } | null>(null)
-  useEffect(() => {
-    let current = true
-    void loadLevels(songId).then((levels) => current && setHeld({ id: songId, levels }))
-    return () => {
-      current = false
-    }
-  }, [songId])
-  return held?.id === songId ? held.levels : null
+  useEffect(() => followLevels({ id, source, external_id }, (levels) => setHeld({ id, levels })), [id, source, external_id])
+  return held?.id === id ? held.levels : null
 }
 
 function useCoverPalette(url: string | null): Palette {
@@ -43,7 +38,7 @@ export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boo
   const isBuffering = usePlayerStore((s) => s.isBuffering)
   const mode = useSettingsStore((s) => s.lightShow)
   const large = useStage((s) => s.lifted)
-  const levels = useLevels(song.id)
+  const levels = useLevels(song)
   const palette = useCoverPalette(coverUrls(song).thumbUrl)
   const seconds = (ms: number | undefined) => (ms && ms > 0 ? ms / 1000 : undefined)
 

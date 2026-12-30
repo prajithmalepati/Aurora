@@ -8,7 +8,7 @@
 
 import { Howl } from "howler"
 import { CompositeEngine } from "@/lib/engines/compositeEngine"
-import { startWhenPlayable, resumeAudioContext, resetAudioNodeTime } from "@/lib/howlerCompat"
+import { startWhenPlayable, resumeAudioContext, resetAudioNodeTime, seekHowl } from "@/lib/howlerCompat"
 import type {
   PlaybackEngine,
   PlaybackEvent,
@@ -131,7 +131,7 @@ class HowlerEngine implements PlaybackEngine {
   }
 
   seek(seconds: number): void {
-    this.howl?.seek(seconds)
+    if (this.howl) seekHowl(this.howl, seconds)
   }
 
   position(): number {

@@ -46,7 +46,8 @@ interface Pane {
 export interface StageOptions {
   /** the smooth playhead, asked every frame */
   position: () => number
-  loadLevels: (songId: number) => Promise<Levels | null>
+  /** tells a song's levels, again whenever there is more of them; returns what ends it */
+  followLevels: (song: Song, hear: (levels: Levels | null) => void) => () => void
 }
 
 /** ms a wall's covers are held after it has gone */
@@ -71,7 +72,8 @@ export class Stage {
   private held = ""
   /** fewer than MAX_COVERS where the graphics cannot hold so many */
   private most = MAX_COVERS
-  private asked = new Set<number>()
+  /** what ends the following of each song's levels */
+  private followed = new Map<number, () => void>()
   private panes = new Map<GlassKey, Pane>()
   private mini: Element | null = null
   private chrome = ""
@@ -102,7 +104,7 @@ export class Stage {
     this.scene = scene
     this.held = this.chrome = ""
     this.most = MAX_COVERS
-    this.asked.clear()
+    this.unfollow()
     useStage.setState({ flat: !scene.gpu })
     scene.setPosition(this.options.position)
     this.feed()
@@ -116,6 +118,7 @@ export class Stage {
 
   detach(): void {
     this.putBack()
+    this.unfollow()
     this.scene = null
     this.last = null
   }
@@ -436,11 +439,18 @@ export class Stage {
   private askLevels(): void {
     if (!this.scene || !this.queue.length) return
     const near = [this.queue[this.index], this.queue[(this.index + 1) % this.queue.length]]
-    const ids = new Set(near.flatMap((s) => (s ? [s.id] : [])))
-    for (const id of ids) {
-      if (this.asked.has(id)) continue
-      void this.options.loadLevels(id).then((levels) => this.scene?.setLevels(id, levels))
+    this.unfollow(new Set(near.flatMap((s) => (s ? [s.id] : []))))
+    for (const song of near) {
+      if (!song || this.followed.has(song.id)) continue
+      this.followed.set(song.id, this.options.followLevels(song, (levels) => this.scene?.setLevels(song.id, levels)))
     }
-    this.asked = ids
+  }
+
+  private unfollow(but?: Set<number>): void {
+    for (const [id, end] of this.followed) {
+      if (but?.has(id)) continue
+      end()
+      this.followed.delete(id)
+    }
   }
 }

@@ -17,6 +17,8 @@ const SONGS = [
   ["One Hour of Tide", "Fen Harker", 3600],
   ["Low Lantern Full Video Song | Salt Harbor | Ines", "Harbor Music", 45, true],
 ]
+/** A low beat twice a second, louder in the second half, over a quiet tone and a hiss that makes it 16 KB a second. */
+const BEAT = (seconds) => `aevalsrc='sin(377*t)*lt(mod(t,0.5),0.15)*if(lt(t,${seconds / 2}),0.35,0.7)+0.08*sin(${2000 + seconds * 30}*t)+0.02*(random(0)-0.5)':d=${seconds}:s=44100`
 const id = (at) => `song0000${String(at).padStart(3, "0")}`
 
 export async function fakeYouTube(port) {
@@ -25,11 +27,13 @@ export async function fakeYouTube(port) {
   const files = mkdtempSync(join(tmpdir(), "aurora-e2e-youtube-"))
   const make = (...options) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...options])
   for (const seconds of [5, 20, 45]) {
-    make("-f", "lavfi", "-i", `sine=frequency=${300 + seconds * 5}:duration=${seconds}`, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", join(files, `${seconds}.m4a`))
+    make("-f", "lavfi", "-i", BEAT(seconds), "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", join(files, `${seconds}.m4a`))
   }
   SONGS.forEach((_, i) => make("-f", "lavfi", "-i", `gradients=s=720x404:seed=${i * 7 + 3}:n=3`, "-frames:v", "1", join(files, `${i}.jpg`)))
 
-  const state = { cut: false, ended: new Set(), heard: [] }
+  /** `delay`: ms before the sound begins to come. How many bytes of it come in a second, 0 for all at once: `whole` when
+   *  a request names no end, `rate` for any. */
+  const state = { cut: false, ended: new Set(), heard: [], delay: 0, whole: 0, rate: 0 }
   const here = `http://127.0.0.1:${port}`
   const write = (name, text) => writeFileSync(join(folder, name), text)
   const tell = (gone = []) => write("songs.json", JSON.stringify(SONGS.map(([title, channel, duration, checked = null], i) => ({
@@ -37,7 +41,7 @@ export async function fakeYouTube(port) {
     thumbnails: [{ url: `${here}/cover/${i}.jpg`, width: 720 }], url: gone.includes(i) ? null : `${here}/file/${i}`,
   }))))
 
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const [, what, name] = req.url.split("/")
     if (what === "cover") {
       res.writeHead(200, { "Content-Type": "image/jpeg" })
@@ -45,6 +49,7 @@ export async function fakeYouTube(port) {
     }
     state.heard.push(Number(name))
     if (state.ended.delete(Number(name))) return res.writeHead(403).end()
+    if (state.delay) await new Promise((done) => setTimeout(done, state.delay))
     const bytes = readFileSync(join(files, `${SONGS[name][2]}.m4a`))
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "")
     const from = range ? Number(range[1]) : 0
@@ -53,7 +58,14 @@ export async function fakeYouTube(port) {
       "Content-Type": "audio/mp4", "Accept-Ranges": "bytes", "Content-Length": to - from + 1, "Last-Modified": "Mon, 06 Jan 2025 10:00:00 GMT",
       ...(range ? { "Content-Range": `bytes ${from}-${to}/${bytes.length}` } : {}),
     })
-    if (!state.cut) return res.end(bytes.subarray(from, to + 1))
+    if (!state.cut) {
+      let at = from
+      for (let rate; (rate = state.rate || (range?.[2] ? 0 : state.whole)) && at <= to && !res.destroyed; at += Math.ceil(rate / 10)) {
+        res.write(bytes.subarray(at, Math.min(at + Math.ceil(rate / 10), to + 1)))
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      return res.end(bytes.subarray(at, to + 1))
+    }
     state.cut = false
     res.write(bytes.subarray(from, from + Math.floor((to - from) / 3)), () => setTimeout(() => res.destroy(), 300))
   })

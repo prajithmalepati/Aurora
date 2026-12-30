@@ -60,3 +60,10 @@ it("learns what YouTube has for a gray row: its cover, or nothing", async () => 
   askAhead(rows[1], { again: true })
   expect(post).toHaveBeenCalledTimes(3)
 })
+
+it("says again what comes next when that has changed, as only the last one is fetched", () => {
+  for (const id of [-2, -2, -3, -3, -2]) askAhead(song(id), { next: true })
+  expect(post.mock.calls.map(([path]) => path.at(-1))).toEqual(["2", "3", "2"])
+  askAhead(song(-3))
+  expect(post).toHaveBeenCalledTimes(3)
+})

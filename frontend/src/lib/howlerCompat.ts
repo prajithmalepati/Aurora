@@ -1,12 +1,13 @@
 /**
  * howlerCompat.ts — Safe wrappers around Howler.js private APIs.
  *
- * Howler exposes a public API for most operations, but three audio-engine
+ * Howler exposes a public API for most operations, but four audio-engine
  * touches require reaching into internal properties:
  *   1. `Howler.ctx` — the shared AudioContext (for resume after suspend).
  *   2. `_sounds[0]._node` — the underlying HTMLAudioElement (for gapless
  *      currentTime reset).
  *   3. `Howler._canPlayEvent` — what it waits for before it plays.
+ *   4. `_queue`, `_playLock` — what a song still has to do once it can.
  *
  * All are guarded by feature detection and degrade to no-ops when the
  * internal shape changes. This keeps the private-API access contained
@@ -22,6 +23,27 @@ import { Howl, Howler } from "howler"
 export function startWhenPlayable(): void {
   const howler = Howler as unknown as { _canPlayEvent?: string }
   if (howler._canPlayEvent) howler._canPlayEvent = "canplay"
+}
+
+interface Waiting {
+  _queue?: { event: string }[]
+  _playLock?: boolean
+}
+
+/**
+ * Go to a place in the song. While it loads, Howler notes every call and later goes to one place after the other, with a
+ * scrap of sound at each: only the last one counts, and comes before anything is heard.
+ */
+export function seekHowl(howl: Howl, seconds: number): void {
+  const { _queue: queue, _playLock: starting } = howl as unknown as Waiting
+  const before = queue?.length ?? 0
+  howl.seek(seconds)
+  if (!queue || queue.length <= before) return
+  const last = queue.pop()!
+  // a start that is under way stands first until it is done
+  const first = starting && queue[0]?.event === "play" ? [queue[0]] : []
+  const others = queue.slice(first.length).filter((task) => task.event !== "seek")
+  queue.splice(0, queue.length, ...first, last, ...others)
 }
 
 /**

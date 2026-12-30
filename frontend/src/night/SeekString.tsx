@@ -127,8 +127,9 @@ class Painter {
     this.light.t = held || this.over !== null ? 1 : 0
     this.grown.t = this.live().large ? 1 : 0
     if (this.shaped !== levels) {
+      const grown = !!(this.shaped && levels && (this.shaped.coming || levels.coming))
       this.shaped = levels
-      this.wave.fit(levels, duration, this.width)
+      this.wave.fit(levels, duration, this.width, grown)
     }
     if (reduced) this.flow.v = this.flow.s = 0
     let moving = false

@@ -50,6 +50,14 @@ export function soundPath(song: { id: number; source?: string | null; external_i
   return `/api/songs/${song.id}/${from.kind === "file" ? "stream" : "remote-stream"}`
 }
 
+/** The server's path to its levels; null for a song of an add-on that is not in the library. */
+export function levelsPath(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
+  const from = sourceOf(song.source)
+  if (!isGuest(song)) return `/songs/${song.id}/levels`
+  if (from.kind !== "addon" || !comesWithAurora(song.source) || !song.external_id) return null
+  return `/addons/${encodeURIComponent(from.id)}/levels/${encodeURIComponent(song.external_id)}`
+}
+
 export function streamUrl(song: Parameters<typeof soundPath>[0]): string | null {
   const path = soundPath(song)
   return path && withToken(`${getBaseUrl()}${path}`)

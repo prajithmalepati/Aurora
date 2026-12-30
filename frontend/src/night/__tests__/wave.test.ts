@@ -107,3 +107,15 @@ describe("Wave", () => {
     expect(ctx.quadraticCurveTo).toHaveBeenCalled()
   })
 })
+
+it("goes over into the shape of a song of which more has come", () => {
+  const loud = song((s) => (s < 100 ? 0.1 : 0.9))
+  const [growing, whole] = [player(null), player(loud)]
+  for (const p of [growing, whole]) p.play(full, 2)
+  const before = growing.wave.swing(450, 600)
+  growing.wave.fit(loud, 200, 600, true)
+  expect(growing.wave.swing(450, 600)).toBe(before)
+  expect(Math.abs(before - whole.wave.swing(450, 600))).toBeGreaterThan(0.1)
+  for (const p of [growing, whole]) p.play(full, 6)
+  expect(growing.wave.swing(450, 600)).toBeCloseTo(whole.wave.swing(450, 600), 1)
+})

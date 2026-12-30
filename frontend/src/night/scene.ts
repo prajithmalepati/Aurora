@@ -271,11 +271,13 @@ interface Sleeve {
   palette: Palette
   /** its picture is in its layer, mipmaps and all: until then the layer may hold another cover's */
   ready: boolean
+  /** the address of the picture in its layer, null for a lettered sleeve */
+  shown: string | null
 }
 
 const sleeve = (cover: SceneCover, i: number): Sleeve => ({
   cover, i, x: 0, y: 0, z: 100, v: 0, l: 0, vx: 0, vy: 0, vz: 0, vv: 0, vl: 0,
-  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false,
+  tx: 0, ty: 0, tz: 100, tv: 0, k: 100, palette: PLACEHOLDER_PALETTE, ready: false, shown: null,
 })
 
 /** A cover that is in the hand, or on its way from there to its place. */
@@ -304,6 +306,8 @@ interface HeroLayer {
   at: number
   /** the light of the cover */
   tint: RGB
+  /** holds a lettered sleeve, as the cover had no address */
+  lettered?: boolean
 }
 
 /** ms between two frames that are too many: under 45 a second */
@@ -1045,6 +1049,9 @@ export class Scene {
     // a lettered sleeve is no cover: its light is in the room, the controls stay Aurora's own
     const { lit, string } = PLACEHOLDER_PALETTE
     e.palette = palette ?? { ...this.host.palette(thumb), lit, string }
+    e.shown = url
+    const large = this.heroes.get(e.cover.id)
+    if (large) large.tint = e.palette.c1
     if (this.gpu) {
       this.room.thumb(e.i, thumb)
       this.uploaded.push(e)
@@ -1083,6 +1090,8 @@ export class Scene {
     const held = this.heroes.get(cover.id)
     if (held) {
       held.at = this.host.now()
+      // its address is known now: the sleeve shows until the picture is here
+      if (held.lettered && cover.heroUrl) void this.loadHero(cover, held)
       return held.ok ? held.n : -1
     }
     void this.loadHero(cover, this.layerFor(this.heroes, HERO_LAYERS, cover.id))
@@ -1112,10 +1121,11 @@ export class Scene {
 
   private async loadHero(cover: SceneCover, layer: HeroLayer): Promise<void> {
     const url = cover.heroUrl
+    layer.lettered = !url
     // always a turn later, even with nothing to load: this is asked for in the middle of a frame
     const image = await (url ? this.host.loadCover(url).catch(() => null) : null)
     // the layer may have gone to another cover in the meantime
-    if (this.heroes.get(cover.id) !== layer) return
+    if (this.heroes.get(cover.id) !== layer || (!url && !layer.lettered)) return
     const picture = this.host.picture(440, image, cover)
     this.room.cover(layer.n, picture)
     layer.tint = (this.byId.get(cover.id)?.palette ?? this.host.palette(picture)).c1
@@ -1127,9 +1137,18 @@ export class Scene {
   private stockFloor(): void {
     if (!this.gpu) return
     const held = new Map<string, Sleeve>()
-    for (const e of this.sleeves) if (e.ready && e.i < this.room.layers) held.set(pictureOf(e.cover), e)
+    for (const e of this.sleeves) if (e.ready && e.i < this.room.layers) held.set(e.shown ?? e.cover.id, e)
     // with none at all (every picture is loading again) what lies there stays
     if (!held.size) return
+    // a lettered sleeve that lies there becomes the cover, once that is known
+    let turned = false
+    for (const [picture, e] of held) {
+      const layer = e.shown ? this.floor.swap(e.cover.id, picture) : -1
+      if (layer < 0) continue
+      this.room.floorPicture(layer, e.i)
+      turned = true
+    }
+    if (turned) this.room.floorDone()
     let there = [...this.wanted].filter((picture) => held.has(picture) || this.floor.has(picture))
     // a wall may leave no room for them: then what it holds lies on the ground
     if (there.length < Math.min(FLOOR_AT_LEAST, this.wanted.size || Infinity)) there = [...held.keys()]
