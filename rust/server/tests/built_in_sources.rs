@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aurora_core::db::queries::ImportSong;
-use aurora_core::db::waiting::Outside;
+use aurora_core::db::sought::Outside;
 use aurora_server::AppState;
 use aurora_server::routes::addons::AddonState;
 use aurora_server::routes::sources::{self, Call, Source, Sources};
@@ -62,7 +62,7 @@ impl Source for Shelf {
     }
 
     fn find<'a>(&'a self, _: &'a ImportSong, _: sources::When) -> sources::Answer<'a, Outside> {
-        Box::pin(async { Ok(Outside { id: "aB1".to_string(), cover: None, chosen: false }) })
+        Box::pin(async { Ok(Outside { id: "aB1".to_string(), cover: None }) })
     }
 }
 

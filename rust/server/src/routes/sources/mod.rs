@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use aurora_core::db::queries::ImportSong;
-use aurora_core::db::waiting::Outside;
+use aurora_core::db::sought::Outside;
 use aurora_core::rusqlite::Connection;
 use axum::http::StatusCode;
 use serde_json::Value;

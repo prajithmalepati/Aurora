@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use aurora_core::db::queries::ImportSong;
 use aurora_core::db::videos;
-use aurora_core::db::waiting::Outside;
+use aurora_core::db::sought::Outside;
 use axum::http::StatusCode;
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -108,7 +108,7 @@ impl YouTube {
     async fn look_for(&self, wanted: &ImportSong, names: &str, when: When) -> Result<Outside, Refusal> {
         let judge = |found: &[Video], by: fn(&ImportSong, &[videos::Video]) -> Option<usize>| {
             let read: Vec<videos::Video> = found.iter().map(Video::to_judge).collect();
-            by(wanted, &read).map(|at| Outside { id: found[at].id.clone(), cover: found[at].cover.clone(), chosen: false })
+            by(wanted, &read).map(|at| Outside { id: found[at].id.clone(), cover: found[at].cover.clone() })
         };
         if let Some(code) = &wanted.isrc {
             let found = self.search(&format!("\"{code}\""), MOST_BY_CODE, when).await?;
@@ -205,7 +205,6 @@ impl Source for YouTube {
 
     fn find<'a>(&'a self, wanted: &'a ImportSong, when: When) -> Answer<'a, Outside> {
         Box::pin(async move {
-            let wanted = &with_artist(wanted);
             if wanted.title.trim().is_empty() || (wanted.artist.trim().is_empty() && videos::film_words(wanted).is_none()) {
                 return Err(not_there());
             }
@@ -232,15 +231,6 @@ fn not_there() -> Refusal {
     no(StatusCode::NOT_FOUND, "YouTube has nothing that surely is this song.")
 }
 
-/// A line that names no artist may have it in front of its title: "Mira Vale - Paper Boats".
-fn with_artist(line: &ImportSong) -> ImportSong {
-    match line.title.split_once(" - ") {
-        Some((artist, title)) if line.artist.trim().is_empty() && !title.to_lowercase().starts_with("from ") => {
-            ImportSong { artist: artist.trim().to_string(), title: title.trim().to_string(), ..line.clone() }
-        }
-        _ => line.clone(),
-    }
-}
 
 /// One that a search found and that may be a song.
 struct Video {
@@ -348,19 +338,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_line_without_an_artist_may_have_it_in_its_title() {
-        let line = |title: &str, artist: &str| ImportSong { title: title.into(), artist: artist.into(), ..ImportSong::default() };
-        for (title, artist, names) in [
-            ("Mira Vale - Paper Boats", " ", ("Paper Boats", "Mira Vale")),
-            ("Low - High", "Mira Vale", ("Low - High", "Mira Vale")),
-            ("Paper Boats", "", ("Paper Boats", "")),
-            ("Paper Boats - From \"Harbor\"", "", ("Paper Boats - From \"Harbor\"", "")),
-        ] {
-            let line = with_artist(&line(title, artist));
-            assert_eq!((line.title.as_str(), line.artist.as_str()), names);
-        }
-    }
 
     #[test]
     fn live_streams_and_long_ones_are_no_songs() {

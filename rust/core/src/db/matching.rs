@@ -246,16 +246,25 @@ fn best<'a>(songs: &[&'a Candidate], line: &ImportSong) -> Option<&'a Candidate>
 impl Matcher {
     /// One walk through the library, which keeps only what could be meant.
     pub(super) fn new(conn: &Connection, lines: &[ImportSong]) -> Result<Self> {
+        Self::among(conn, lines, "")
+    }
+
+    /// Without the songs of add-ons.
+    pub(super) fn of_files(conn: &Connection, lines: &[ImportSong]) -> Result<Self> {
+        Self::among(conn, lines, "AND source NOT LIKE 'addon:%'")
+    }
+
+    fn among(conn: &Connection, lines: &[ImportSong], only: &str) -> Result<Self> {
         let codes: HashSet<&str> = lines.iter().flat_map(|l| [l.isrc.as_deref(), l.mbid.as_deref()]).flatten().collect();
         let titles: HashSet<String> = lines.iter().map(|l| loose(&strict(&l.title))).filter(|t| !t.is_empty()).collect();
         let names: HashSet<String> = lines.iter().filter_map(|l| wanted_name(l.file_path.as_deref()?)).collect();
 
         let mut found =
             Matcher { songs: HashMap::new(), by_code: HashMap::new(), by_loose: HashMap::new(), paths: PathFinder::default() };
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, title, artist, COALESCE(album_tag, album), duration, file_path, isrc, mbid, missing_since IS NOT NULL FROM songs \
-             WHERE source <> 'server:0' ORDER BY id",
-        )?;
+             WHERE source <> 'server:0' {only} ORDER BY id"
+        ))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let id: i64 = r.get(0)?;
