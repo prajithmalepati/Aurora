@@ -463,7 +463,7 @@ export function createRoom(
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, thumbs)
       gl.bindBuffer(gl.ARRAY_BUFFER, wall.b)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.tiles, 0, f.count * 8)
-      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
+      set(p.tile, { ...f.wall, uTilt: f.tilt, uFade: f.wallFade, uLean: 0, uFog: 1e5, uCopy: [0, 0], uRoll: [0, 0] })
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.count)
     }
     onGround()
