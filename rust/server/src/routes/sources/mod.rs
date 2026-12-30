@@ -3,6 +3,7 @@
 //! but not removed. Its row among the add-ons is written at every start.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 
 use aurora_core::db::queries::ImportSong;
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 use super::addons::AddonState;
 
+mod python;
 pub(crate) mod youtube;
 mod yt_dlp;
 
@@ -56,6 +58,14 @@ pub trait Source: Send + Sync {
     fn has_song(&self, id: &str) -> bool;
     /// Whether what it needs is on this computer.
     fn is_ready(&self) -> bool;
+    /// Where the listener hands over the program it needs, as a file: the version of the one that is there.
+    fn handed_over(&self) -> Option<Option<String>> {
+        None
+    }
+    /// Such a file, in place of the one before.
+    fn take(&self, _file: Vec<u8>) -> Answer<'_, ()> {
+        Box::pin(async { Err((StatusCode::CONFLICT, "This source takes no file.".to_string())) })
+    }
     /// What to say when an address it has just given does not work.
     fn refused(&self) -> Refusal;
     fn answer<'a>(&'a self, call: Call<'a>, addons: &'a AddonState) -> Answer<'a>;
@@ -65,10 +75,16 @@ pub trait Source: Send + Sync {
 
 pub struct Sources(Vec<Box<dyn Source>>);
 
+/// What starts the Python of Aurora's own package, if it holds one.
+fn python_here() -> Option<PathBuf> {
+    std::env::var_os("AURORA_PYTHON").map(PathBuf::from)
+}
+
 impl Default for Sources {
     fn default() -> Self {
-        // no app may start another one's program on Android
-        Self::new(if cfg!(target_os = "android") { vec![] } else { vec![Box::new(YouTube::default())] })
+        // no app may start another one's program on Android: there Aurora's package has to hold a Python
+        let can = !cfg!(target_os = "android") || python_here().is_some();
+        Self::new(if can { vec![Box::new(YouTube::default())] } else { vec![] })
     }
 }
 

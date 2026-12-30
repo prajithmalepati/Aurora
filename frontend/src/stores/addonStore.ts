@@ -43,6 +43,8 @@ interface AddonState {
   addAddon: (baseUrl: string, options?: { atHome?: boolean; key?: AddonKey }) => Promise<HomeQuestion | null>
   /** `null` removes it; resolves to what went wrong */
   setKey: (addonId: string, key: AddonKey | null) => Promise<string | null>
+  /** The program a source needs, as a file; the first one also switches it on. Resolves to what went wrong. */
+  giveFile: (source: Addon, file: Blob) => Promise<string | null>
   toggleAddon: (addonId: string, enabled: boolean) => Promise<void>
   removeAddon: (addonId: string) => Promise<void>
 
@@ -105,6 +107,17 @@ export const useAddonStore = create<AddonState>((set, get) => ({
       return null
     } catch (e: unknown) {
       return e instanceof Error ? e.message : "The key could not be saved"
+    }
+  },
+
+  giveFile: async ({ id, file: before }, file) => {
+    try {
+      const { data } = await api.putFile<ApiResponse<{ version: string | null }>>(`/addons/${encodeURIComponent(id)}/file`, file)
+      set((s) => ({ addons: s.addons.map((a) => (a.id === id ? { ...a, ready: true, file: data } : a)) }))
+      if (!before?.version) await get().toggleAddon(id, true)
+      return null
+    } catch (e: unknown) {
+      return e instanceof Error ? e.message : "The file could not be read"
     }
   },
 

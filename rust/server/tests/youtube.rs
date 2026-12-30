@@ -7,9 +7,10 @@ mod common;
 use std::time::{Duration, Instant};
 
 use aurora_core::db::queries::{ImportSong, import_playlist};
+use aurora_server::routes::sources::YouTube;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::yt_dlp::{Fixture, ID, PAUSE, entry, fixture, fixture_pausing};
+use common::yt_dlp::{Fixture, ID, PAUSE, entry, fixture, fixture_pausing, fixture_with};
 use common::{Answer, get, send};
 use serde_json::{Value, json};
 use wiremock::matchers::path;
@@ -88,6 +89,58 @@ async fn without_yt_dlp_it_says_so_and_finds_it_once_it_is_there() {
     std::fs::rename(&away, &program).unwrap();
     assert_eq!(get(&f.app, "/api/addons").await.json()["data"][0]["ready"], true);
     assert_eq!(search(&f, "boats").await.status, StatusCode::OK);
+}
+
+/// A ZIP that packs nothing.
+fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, text) in files {
+        let mut sum = flate2::Crc::new();
+        sum.update(text.as_bytes());
+        let length = (text.len() as u32).to_le_bytes();
+        let about = [&[20u8, 0, 0, 0, 0, 0, 0, 0, 0, 0][..], &sum.sum().to_le_bytes(), &length, &length, &(name.len() as u32).to_le_bytes()].concat();
+        directory.push([&b"PK\x01\x02\x14\0"[..], &about, &[0; 10], &(out.len() as u32).to_le_bytes(), name.as_bytes()].concat());
+        out.extend([&b"PK\x03\x04"[..], &about, name.as_bytes(), text.as_bytes()].concat());
+    }
+    let (start, count, directory) = (out.len() as u32, (files.len() as u16).to_le_bytes(), directory.concat());
+    out.extend([&directory[..], b"PK\x05\x06\0\0\0\0", &count, &count, &(directory.len() as u32).to_le_bytes(), &start.to_le_bytes(), &[0, 0]].concat());
+    out
+}
+
+#[tokio::test]
+async fn where_no_program_can_be_installed_the_listener_hands_it_over() {
+    let f = fixture_with(|starter, _| {
+        std::fs::write(starter.with_file_name("libaurora_python_library.so"), zip(&[("lib/os.py", "")])).unwrap();
+        let folder = starter.with_file_name("python");
+        YouTube::handed_over(starter, folder)
+    })
+    .await;
+    f.songs(&[entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200)]);
+    let row = async || get(&f.app, "/api/addons").await.json()["data"][0].clone();
+    let hand_over = async |file: Vec<u8>| {
+        let ask = Request::builder().method("PUT").uri(format!("/api/addons/{ID}/file"));
+        send(&f.app, ask.body(Body::from(file)).unwrap()).await
+    };
+    assert_eq!((&row().await["ready"], &row().await["file"]), (&json!(false), &json!({"version": null})));
+    is(&search(&f, "boats").await, 501, "The yt-dlp file is not chosen yet.");
+    is(&hand_over(b"MZ".to_vec()).await, 400, "This is not the file Aurora needs. It is called “yt-dlp”, without an ending.");
+
+    let file = zip(&[("__main__.py", "import yt_dlp"), ("yt_dlp/version.py", "__version__ = '2026.12.12'")]);
+    assert_eq!(hand_over(file).await.json()["data"], json!({"version": "2026.12.12"}));
+    assert_eq!((&row().await["ready"], &row().await["file"]), (&json!(true), &json!({"version": "2026.12.12"})));
+    assert_eq!(search(&f, "boats").await.json()["data"]["tracks"][0]["title"], "Paper Boats");
+    let asked = &f.asked()[0]["args"];
+    let python = f.dir.path().join("python");
+    assert_eq!((&asked[0], &asked[1]), (&json!(python.join("home")), &json!(python.join("yt-dlp"))));
+}
+
+#[tokio::test]
+async fn on_a_computer_nothing_is_handed_over() {
+    let f = with_one_song().await;
+    assert_eq!(get(&f.app, "/api/addons").await.json()["data"][0]["file"], Value::Null);
+    let ask = Request::builder().method("PUT").uri(format!("/api/addons/{ID}/file")).body(Body::from("anything")).unwrap();
+    is(&send(&f.app, ask).await, 409, "On this computer yt-dlp is installed.");
+    assert_eq!(f.asked(), [Value::Null; 0]);
 }
 
 #[tokio::test]

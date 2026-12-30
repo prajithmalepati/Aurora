@@ -27,7 +27,7 @@ jobs:
       # hashFiles would be asked again after the build and then walks the whole target folder; git knows already
       - name: What goes into the APKs
         id: from
-        run: echo "key=$(git ls-files -s .github/workflows/android-try.yml frontend/.cargo frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(git ls-files -s .github/workflows/android-try.yml scripts/android-python.mjs frontend/.cargo frontend/src frontend/src-tauri frontend/package-lock.json rust | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
 
       - name: APKs built from these files before
         id: built
@@ -69,6 +69,13 @@ jobs:
             ~/.gradle/wrapper
           key: android-gradle-${{ hashFiles('frontend/src-tauri/plugins/aurora-mobile/android/build.gradle.kts', 'frontend/package-lock.json') }}
 
+      # translates the library of the one that goes into the app: the same version
+      - name: Set up Python
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
       # adds what is new to the lock file and changes nothing else; the result goes out with the APKs
       - name: Bring the lock file up to date
         if: steps.built.outputs.cache-hit != 'true'
@@ -86,6 +93,8 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: "true"
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          node ../scripts/android-python.mjs aarch64
+          node ../scripts/android-python.mjs x86_64
           npx tauri android init --ci
           # native libraries compressed in the APK: a smaller download, and unpacked once when installed
           printf '\nandroid { packaging { jniLibs { useLegacyPackaging = true } } }\n' >> src-tauri/gen/android/app/build.gradle.kts

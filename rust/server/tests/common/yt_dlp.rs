@@ -54,13 +54,17 @@ pub(crate) async fn fixture_pausing(patience: Option<Duration>, pause: Duration)
 
 /// With the sound on `host`, the only one it may come from.
 pub(crate) async fn fixture_from(host: Option<String>, patience: Option<Duration>, pause: Duration) -> Fixture {
+    fixture_with(|program, files| YouTube::with(Some(program), Some(host.unwrap_or(files.uri())), patience).pausing(pause)).await
+}
+
+/// `youtube` makes the source, from the stand-in and the server the sound is on.
+pub(crate) async fn fixture_with(youtube: impl FnOnce(PathBuf, &MockServer) -> YouTube) -> Fixture {
     let files = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");
     let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
     let mut addon_state = AddonState::new();
-    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(host.unwrap_or(files.uri())), patience).pausing(pause);
-    addon_state.sources = Sources::new(vec![Box::new(youtube)]);
+    addon_state.sources = Sources::new(vec![Box::new(youtube(stand_in(dir.path()), &files))]);
     addon_state.sources.settle(&conn).unwrap();
     aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();
     let state = Arc::new(AppState {

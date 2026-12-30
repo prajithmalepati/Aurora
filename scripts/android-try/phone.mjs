@@ -1,7 +1,9 @@
 // phone.mjs <songs> <out> <apk>: what would still think it is a computer. A fresh install with songs in Music, in a
 // folder of Download and on a card: the folders as the phone lists them, a moved folder, a playlist file, the words on
 // screen, what comes from the internet, no backup, and a tablet.
+import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
 
 const [songsDir, dir, apk] = process.argv.slice(2)
@@ -173,6 +175,51 @@ async function moved() {
   await streams("after the folder moved", "/Tunes/05")
 }
 
+/** In the system's file box, which stands open. */
+async function takeFile(name) {
+  let taken = system(name)
+  if (!taken && system("Show roots")) {
+    await sleep(2)
+    system("Downloads")
+    await sleep(3)
+    taken = system(name)
+  }
+  if (!taken) log("the file box shows:", sh("cat /sdcard/ui.xml").match(/text="[^"]+"/g)?.join(" ").slice(0, 600))
+  check(`${name} is there to be taken`, taken)
+}
+
+async function youTube() {
+  log("── YouTube, through a file in place of yt-dlp")
+  execFileSync("python3", ["-m", "zipapp", fileURLToPath(new URL("stand-in", import.meta.url)), "-p", "/usr/bin/env python3", "-o", `${dir}/yt-dlp`])
+  log("push:", adb("push", `${dir}/yt-dlp`, "/sdcard/Download/yt-dlp"))
+  scanAll()
+  await tap(".tab", "Settings", 3)
+  await tap(".set-groups button", "Connections", 2)
+  check("it is off, and wants a file", await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.disabled === true`))
+  await picture("60-youtube-file")
+  await tap("button", "Choose the yt-dlp file", 5)
+  const began = Date.now()
+  await takeFile("yt-dlp")
+  const ready = await until("yt-dlp is taken", `return document.body.innerText.includes("version 1.2.3")`, 120)
+  log(`ready ${((Date.now() - began) / 1000).toFixed(1)} s after it was chosen`)
+  check("the first file switches it on", !!ready && (await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.getAttribute("aria-checked")`)) === "true")
+  await words("YouTube in Settings")
+  await picture("61-youtube-on")
+  const found = await page(`const h = { "X-Aurora-Token": window.__AURORA_TOKEN__ }, t = []; let title
+    for (const q of ["one", "two", "three"]) { const from = performance.now(); const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=" + q, { headers: h })).json(); t.push(Math.round(performance.now() - from)); title = r.data?.tracks[0]?.title ?? r.detail }
+    return { title, t }`)
+  log("three searches, in ms:", q(found?.t))
+  check(`Python has what yt-dlp needs (${found?.title})`, found?.title === "All well")
+  await library("YouTube")
+  await page(`const i = document.querySelector(".view-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "tone"); i.dispatchEvent(new Event("input", { bubbles: true }))`)
+  await until("a song is found", `return document.querySelector("[data-scroll-main]")?.innerText.includes("All well")`, 20)
+  await picture("62-youtube-found")
+  await click("[data-scroll-main] .shelf-line", "All well")
+  const plays = await until("it sounds", `const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); return s.playing && s.positionMs > 100`, 20)
+  check("a song from there sounds in Android's own player", !!plays)
+  await picture("63-youtube-plays")
+}
+
 async function playlist() {
   log("── a playlist from a file")
   const list = { playlist: { name: "From a file" }, songs: [{ title: "Tone 1", artist: "Test Tones" }, { title: "Tone 5", artist: "Test Tones" }] }
@@ -182,15 +229,7 @@ async function playlist() {
   await sleep(3)
   await tap("button[aria-label], .set-column button", "Choose a file", 5)
   await picture("47-file-box")
-  let taken = system("mix.json")
-  if (!taken && system("Show roots")) {
-    await sleep(2)
-    system("Downloads")
-    await sleep(3)
-    taken = system("mix.json")
-  }
-  if (!taken) log("the file box shows:", sh("cat /sdcard/ui.xml").match(/text="[^"]+"/g)?.join(" ").slice(0, 600))
-  check("the file is there to be taken", taken)
+  await takeFile("mix.json")
   await sleep(6)
   const made = ((await call("/playlists")) ?? []).find((p) => p.name === "From a file")
   check(`the playlist is there, with 2 songs (${made?.song_count})`, made?.song_count === 2)
@@ -285,7 +324,7 @@ async function tablet() {
 try {
   log("install:", adb("uninstall", APP), adb("install", apk))
   await setUp()
-  for (const part of [choosing, settings, moved, playlist, online, backup, tablet]) {
+  for (const part of [choosing, settings, moved, playlist, youTube, online, backup, tablet]) {
     try {
       await part()
     } catch (e) {

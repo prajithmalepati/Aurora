@@ -16,6 +16,10 @@ fn main() -> anyhow::Result<()> {
     let here = program.parent().unwrap_or(Path::new("."));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = std::fs::read_to_string(here.join("mode")).unwrap_or_default();
+    if args.last().is_some_and(|last| last == "--version") {
+        println!("1.2.3");
+        return Ok(());
+    }
 
     if args == ["child"] {
         // longer than any test waits

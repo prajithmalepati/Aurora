@@ -2,7 +2,7 @@
 //! same steps as `aurora_server`'s `main`, on a runtime of its own, with a free
 //! port and a token as on a computer, and its data in the app's private folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -40,6 +40,14 @@ async fn serve(token: String, ready: Sender<u16>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Starts the Python that lies in the package for the listener's own yt-dlp. Android unpacks the libraries of a package
+/// beside each other, and runs programs from nowhere else.
+fn python() -> Option<PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let ours = maps.lines().find_map(|line| line.find('/').map(|at| &line[at..]).filter(|file| file.ends_with("/libapp_lib.so")))?;
+    Some(Path::new(ours).with_file_name("libaurora_python.so")).filter(|starter| starter.is_file())
+}
+
 /// Start the server in its own thread and return the port it listens on.
 fn start_server(data: &Path, cache: &Path, token: String) -> anyhow::Result<u16> {
     std::fs::create_dir_all(data)?;
@@ -48,6 +56,9 @@ fn start_server(data: &Path, cache: &Path, token: String) -> anyhow::Result<u16>
         std::env::set_var("AURORA_DATA_DIR", data);
         std::env::set_var("HOME", data);
         std::env::set_var("TMPDIR", cache);
+        if let Some(starter) = python() {
+            std::env::set_var("AURORA_PYTHON", starter);
+        }
     }
     let (ready, port) = std::sync::mpsc::channel();
     std::thread::Builder::new()

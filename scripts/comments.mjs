@@ -12,12 +12,17 @@ const RULES = [
   [/\b(?:Python|FastAPI|Starlette|SQLAlchemy|Pydantic|hashlib)\b/, "the backend that is gone: say what the code does today"],
 ]
 
-/** Files that read what Aurora 1.0 and before left behind, where the old backend is the subject. */
-const ABOUT_THE_OLD_BACKEND = [
+/** Files where Python is the subject: they read what Aurora 1.0 and before left behind, or run a listener's yt-dlp on a phone. */
+const ABOUT_PYTHON = [
   "rust/core/src/db/migrations.rs",
   "rust/core/src/db/mod.rs",
   "rust/core/src/paths.rs",
   "rust/core/tests/upgrade_from_python.rs",
+  "rust/server/src/routes/sources/mod.rs",
+  "rust/server/src/routes/sources/python.rs",
+  "rust/server/src/routes/sources/youtube.rs",
+  "rust/server/src/routes/sources/yt_dlp.rs",
+  "frontend/src-tauri/src/android.rs",
 ]
 
 /** The comments of a source, as [line, text]. A `//` inside a string counts only after a space, so addresses do not. */
@@ -43,7 +48,7 @@ export function comments(source) {
 }
 
 export function problems(file, source) {
-  const rules = ABOUT_THE_OLD_BACKEND.includes(file) ? RULES.slice(0, -1) : RULES
+  const rules = ABOUT_PYTHON.includes(file) ? RULES.slice(0, -1) : RULES
   return comments(source).flatMap(([line, text]) =>
     rules.filter(([pattern]) => pattern.test(text)).map(([, why]) => `${file}:${line}: ${why}\n    ${text.trim()}`))
 }
