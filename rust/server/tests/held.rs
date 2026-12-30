@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use base64::Engine;
-use common::yt_dlp::{Fixture, ID, Ranged, entry, fixture, fixture_from};
+use common::yt_dlp::{Fixture, ID, PAUSE, Ranged, entry, fixture, fixture_from};
 use common::{get, send};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -150,7 +150,7 @@ async fn trickling() -> (Fixture, Arc<Mutex<Vec<(usize, usize)>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async { axum::serve(listener, sends).await });
-    let f = fixture_from(Some(host.clone()), None).await;
+    let f = fixture_from(Some(host.clone()), None, PAUSE).await;
     let mut song = entry(&f.files, &id(0), "Paper Boats", "Mira Vale - Topic", 200);
     song["url"] = json!(format!("{host}/song"));
     f.songs(&[song]);

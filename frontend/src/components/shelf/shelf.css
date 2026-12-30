@@ -7,6 +7,13 @@
   /* what the page keeps free above its content */
   --stage-pad: 0px;
 }
+/* its measure, there on every page */
+.stage-room {
+  position: absolute;
+  width: 0;
+  height: var(--stage);
+  visibility: hidden;
+}
 .shelf-room {
   position: sticky;
   left: 0;

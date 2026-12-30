@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aurora_core::db::queries::ImportSong;
-use aurora_core::db::waiting::{Outside, is_surely};
-use aurora_core::scanner::parse_artists;
+use aurora_core::db::videos;
+use aurora_core::db::waiting::Outside;
 use axum::http::StatusCode;
 use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::super::addons::AddonState;
 use super::yt_dlp::{YtDlp, no, out_of_date};
-use super::{Answer, Call, Refusal, Source};
+use super::{Answer, Call, Refusal, Source, When};
 
 /// Longer than this it is an album, a mix or a talk.
 const LONGEST_SONG: i64 = 20 * 60;
@@ -29,6 +29,7 @@ const NOT_THERE_FOR: Duration = Duration::from_secs(60 * 60);
 const MOST_KEPT: usize = 300;
 /// A waiting song is looked for among this many.
 const LOOKED_AT: u32 = 10;
+const MOST_BY_CODE: u32 = 5;
 
 pub struct YouTube {
     program: YtDlp,
@@ -85,10 +86,17 @@ impl YouTube {
         Self { program: YtDlp::new(program, patience), files, known: OnePerQuestion::default(), found: OnePerQuestion::default() }
     }
 
-    async fn search(&self, words: &str, limit: u32, ahead: bool) -> Result<Vec<Video>, Refusal> {
+    /// With another pause between the searches of [`When::Sometime`].
+    #[must_use]
+    pub fn pausing(mut self, pause: Duration) -> Self {
+        self.program.pause = pause;
+        self
+    }
+
+    async fn search(&self, words: &str, limit: u32, when: When) -> Result<Vec<Video>, Refusal> {
         let words: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LONGEST_SEARCH).collect();
         let what = format!("ytsearch{}:{}", limit.clamp(1, MOST_FOUND), words.trim());
-        let answer = self.program.ask(&["--flat-playlist", "-J"], &what, ahead).await?;
+        let answer = self.program.ask(&["--flat-playlist", "-J"], &what, when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         let found = answer["entries"].as_array().ok_or_else(out_of_date)?;
         let mut songs: Vec<Video> = found.iter().filter_map(Video::read).collect();
@@ -96,8 +104,30 @@ impl YouTube {
         Ok(songs)
     }
 
+    /// By the code of the recording, which a label gives YouTube with the song, then by its names, then by its film.
+    async fn look_for(&self, wanted: &ImportSong, names: &str, when: When) -> Result<Outside, Refusal> {
+        let judge = |found: &[Video], by: fn(&ImportSong, &[videos::Video]) -> Option<usize>| {
+            let read: Vec<videos::Video> = found.iter().map(Video::to_judge).collect();
+            by(wanted, &read).map(|at| Outside { id: found[at].id.clone(), cover: found[at].cover.clone(), chosen: false })
+        };
+        if let Some(code) = &wanted.isrc {
+            let found = self.search(&format!("\"{code}\""), MOST_BY_CODE, when).await?;
+            if let Some(song) = judge(&found, videos::by_code) {
+                return Ok(song);
+            }
+        }
+        let mut found = self.search(names, LOOKED_AT, when).await?;
+        if let Some(song) = judge(&found, |line, videos| videos::by_names(line, videos, false)) {
+            return Ok(song);
+        }
+        if let Some(words) = videos::film_words(wanted) {
+            found.extend(self.search(&words, LOOKED_AT, when).await?);
+        }
+        judge(&found, |line, videos| videos::by_names(line, videos, true)).ok_or_else(not_there)
+    }
+
     /// The address of a song's sound, asked for once however many wait for it. `ended`: one that does not work any more.
-    async fn address(&self, id: &str, ended: Option<&str>, ahead: bool) -> Result<Address, Refusal> {
+    async fn address(&self, id: &str, ended: Option<&str>, when: When) -> Result<Address, Refusal> {
         let place = self.known.place(id);
         let mut known = place.lock().await;
         match &*known {
@@ -105,7 +135,7 @@ impl YouTube {
             Some(Known::Refused(refusal, when)) if when.elapsed() < REFUSED_FOR => return Err(refusal.clone()),
             _ => {}
         }
-        let answer = self.ask_address(id, ahead).await;
+        let answer = self.ask_address(id, when).await;
         *known = Some(match &answer {
             Ok(at) => Known::At(at.clone()),
             Err(refusal) => Known::Refused(refusal.clone(), Instant::now()),
@@ -113,9 +143,9 @@ impl YouTube {
         answer
     }
 
-    async fn ask_address(&self, id: &str, ahead: bool) -> Result<Address, Refusal> {
+    async fn ask_address(&self, id: &str, when: When) -> Result<Address, Refusal> {
         let options = ["-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(.{url,ext,live_status})j"];
-        let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), ahead).await?;
+        let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         if answer["live_status"] == "is_live" {
             return Err(no(StatusCode::NOT_FOUND, "This is a live stream, not a song."));
@@ -155,12 +185,13 @@ impl Source for YouTube {
             match call {
                 Call::Search { q, .. } if q.trim().is_empty() => Ok(json!({"tracks": []})),
                 Call::Search { q, limit } => {
-                    let found = self.search(q, limit, false).await?;
+                    let found = self.search(q, limit, When::Now).await?;
                     Ok(json!({"tracks": found.iter().map(Video::track).collect::<Vec<_>>()}))
                 }
                 Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
                 Call::Stream { id, ended, ahead } => {
-                    let at = self.address(id, ended, ahead).await?;
+                    let when = if ahead { When::Ahead } else { When::Now };
+                    let at = self.address(id, ended, when).await?;
                     Ok(json!({"url": at.url, "format": at.format, "expiresAt": at.ends}))
                 }
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
@@ -168,14 +199,17 @@ impl Source for YouTube {
         })
     }
 
-    fn find<'a>(&'a self, wanted: &'a ImportSong, ahead: bool) -> Answer<'a, Outside> {
+    fn find<'a>(&'a self, wanted: &'a ImportSong, when: When) -> Answer<'a, Outside> {
         Box::pin(async move {
             let wanted = &with_artist(wanted);
-            if wanted.artist.trim().is_empty() || wanted.title.trim().is_empty() {
+            if wanted.title.trim().is_empty() || (wanted.artist.trim().is_empty() && videos::film_words(wanted).is_none()) {
                 return Err(not_there());
             }
-            let words = format!("{} {}", wanted.artist, wanted.title);
-            let place = self.found.place(&format!("{words}\n{:?}\n{:?}", wanted.album, wanted.duration));
+            let words = format!("{} {}", wanted.artist, wanted.title).trim().to_string();
+            if when == When::Sometime {
+                return self.look_for(wanted, &words, when).await;
+            }
+            let place = self.found.place(&format!("{words}\n{:?}\n{:?}\n{:?}", wanted.album, wanted.duration, wanted.isrc));
             let mut found = place.lock().await;
             if let Some((answer, when)) = &*found {
                 let not_there = answer.as_ref().is_err_and(|(status, _)| *status == StatusCode::NOT_FOUND);
@@ -183,10 +217,7 @@ impl Source for YouTube {
                     return answer.clone();
                 }
             }
-            let answer = self.search(&words, LOOKED_AT, ahead).await.and_then(|videos| {
-                let video = videos.into_iter().find(|video| video.is_surely(wanted)).ok_or_else(not_there)?;
-                Ok(Outside { id: video.id, cover: video.cover })
-            });
+            let answer = self.look_for(wanted, &words, when).await;
             *found = Some((answer.clone(), Instant::now()));
             answer
         })
@@ -200,7 +231,7 @@ fn not_there() -> Refusal {
 /// A line that names no artist may have it in front of its title: "Mira Vale - Paper Boats".
 fn with_artist(line: &ImportSong) -> ImportSong {
     match line.title.split_once(" - ") {
-        Some((artist, title)) if line.artist.trim().is_empty() => {
+        Some((artist, title)) if line.artist.trim().is_empty() && !title.to_lowercase().starts_with("from ") => {
             ImportSong { artist: artist.trim().to_string(), title: title.trim().to_string(), ..line.clone() }
         }
         _ => line.clone(),
@@ -242,21 +273,8 @@ impl Video {
         })
     }
 
-    /// The title and artist fit in one of the ways they are written here, and the length does. Without a length to go by
-    /// it has to come from a channel that is known to be the artist's or a label's.
-    fn is_surely(&self, wanted: &ImportSong) -> bool {
-        if !self.official && wanted.duration.is_none_or(|seconds| seconds <= 0.0) {
-            return false;
-        }
-        let title = without_notes(&self.title);
-        let channel = self.channel.strip_suffix(TOPIC).unwrap_or(&self.channel);
-        let artist = parse_artists(&wanted.artist).0;
-        // "MiraValeVEVO" is Mira Vale
-        let channel = if plain(channel) == plain(&artist) { &artist } else { channel };
-        let halves = halves(&title);
-        let written = [(title.as_str(), channel)].into_iter().chain(halves).chain(halves.map(|(a, b)| (b, a)));
-        let seconds = Some(self.seconds as f64);
-        written.into_iter().any(|(title, artist)| is_surely(wanted, title, artist, seconds))
+    fn to_judge(&self) -> videos::Video<'_> {
+        videos::Video { title: &self.title, channel: &self.channel, seconds: self.seconds as f64, official: self.official }
     }
 
     /// Title and artist. They are taken apart only where the channel itself is the artist that stands before the dash.
@@ -282,24 +300,6 @@ impl Video {
 fn halves(title: &str) -> Option<(&str, &str)> {
     let first = [" - ", " – ", " — "].into_iter().filter_map(|dash| Some((title.find(dash)?, dash))).min();
     first.and_then(|(_, dash)| title.split_once(dash))
-}
-
-/// "Paper Boats (Official Video)" is "Paper Boats": brackets that only say what sort of video it is.
-fn without_notes(title: &str) -> String {
-    const NOTES: [&str; 15] = [
-        "official", "music", "video", "audio", "lyric", "lyrics", "visualizer", "visualiser", "clip", "mv", "hd", "hq", "4k", "with", "original",
-    ];
-    let mut left = String::new();
-    let mut rest = title;
-    while let Some(open) = rest.find(['(', '[']) {
-        let Some(end) = rest[open..].find([')', ']']).map(|n| open + n) else { break };
-        let mut words = rest[open + 1..end].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
-        let note = words.all(|w| NOTES.contains(&w.to_lowercase().as_str()));
-        left.push_str(if note { &rest[..open] } else { &rest[..=end] });
-        rest = &rest[end + 1..];
-    }
-    left.push_str(rest);
-    left.trim().to_string()
 }
 
 /// "Mira Vale", "MiraValeVEVO" and "Mira Vale Official" are one name.
@@ -333,28 +333,17 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_song_is_found_only_where_title_artist_and_length_fit() {
-        let wanted = |title: &str, artist: &str, duration| ImportSong { title: title.into(), artist: artist.into(), duration, ..ImportSong::default() };
-        let boats = wanted("Paper Boats", "Mira Vale", Some(203.0));
-        for (title, channel, surely) in [
-            ("Paper Boats", "Mira Vale - Topic", true),
-            ("Paper Boats (Official Music Video) [4K]", "MiraValeVEVO", true),
-            ("Mira Vale - Paper Boats (Lyrics)", "Some Fan", true),
-            ("Paper Boats – Mira Vale", "Some Fan", true),
-            ("Mira Vale - Paper Boats (Live at the Harbor)", "Mira Vale", false),
-            ("Mira Vale - Paper Boats (Piano Cover)", "Some Fan", false),
-            ("Paper Boats", "Some Fan", false),
-            ("Oro Lind - Paper Boats", "Mira Vale", false),
+    fn a_line_without_an_artist_may_have_it_in_its_title() {
+        let line = |title: &str, artist: &str| ImportSong { title: title.into(), artist: artist.into(), ..ImportSong::default() };
+        for (title, artist, names) in [
+            ("Mira Vale - Paper Boats", " ", ("Paper Boats", "Mira Vale")),
+            ("Low - High", "Mira Vale", ("Low - High", "Mira Vale")),
+            ("Paper Boats", "", ("Paper Boats", "")),
+            ("Paper Boats - From \"Harbor\"", "", ("Paper Boats - From \"Harbor\"", "")),
         ] {
-            assert_eq!(Video::read(&video(title, channel)).unwrap().is_surely(&boats), surely, "{title} of {channel}");
+            let line = with_artist(&line(title, artist));
+            assert_eq!((line.title.as_str(), line.artist.as_str()), names);
         }
-        let topic = Video::read(&video("Paper Boats", "Mira Vale - Topic")).unwrap();
-        let fan = Video::read(&video("Mira Vale - Paper Boats", "Some Fan")).unwrap();
-        for (duration, by_topic, by_fan) in [(Some(205.0), true, true), (Some(206.0), false, false), (None, true, false), (Some(0.0), true, false)] {
-            let line = wanted("Paper Boats", "Mira Vale", duration);
-            assert_eq!((topic.is_surely(&line), fan.is_surely(&line)), (by_topic, by_fan), "{duration:?}");
-        }
-        assert!(topic.is_surely(&with_artist(&wanted("Mira Vale - Paper Boats", "", None))));
     }
 
     #[test]

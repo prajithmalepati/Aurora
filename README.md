@@ -71,7 +71,7 @@ Playing music from your computer never needs a connection. This is everything th
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
-| YouTube | Off until you switch it on, then only while you use its page or play its songs | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |
+| YouTube | Off until you switch it on, then only while you use its page, play its songs or let Aurora find those of a playlist | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
 | Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |
 | Your cloud storage | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its files, to that storage |

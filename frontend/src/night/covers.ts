@@ -84,30 +84,12 @@ export function nearSongs<T>(queue: T[], index: number, loop = false): T[] {
   return near
 }
 
-/** The distinct covers of the queue, from `start` round to where it began. */
-export function distinct(queue: CoverSong[], start: number, limit: number): SceneCover[] {
+/** The covers of these songs, each once. Of one that several songs name, a song that has its picture. */
+export function distinct(songs: CoverSong[]): SceneCover[] {
   const found = new Map<string, SceneCover>()
-  for (let i = 0; i < queue.length; i++) {
-    const song = queue[(start + i) % queue.length]
-    const held = found.get(coverId(song))
-    if (held?.thumbUrl) continue
-    if (!held && found.size >= limit) continue
-    found.set(coverId(song), toSceneCover(song))
+  for (const song of songs) {
+    const id = coverId(song)
+    if (!found.get(id)?.thumbUrl) found.set(id, toSceneCover(song))
   }
   return [...found.values()]
-}
-
-/** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
- *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = coverLimit()): SceneCover[] {
-  const all = distinct(queue, 0, Infinity)
-  if (all.length <= limit) return all
-  const byId = new Map(all.map((c) => [c.id, c]))
-  const near = nearSongs(queue, index, loop).map(coverId)
-  const had = new Set(previous.map((c) => c.id))
-  if (previous.length === limit && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
-    return previous.map((c) => byId.get(c.id)!)
-  }
-  const start = loop ? (index - BEHIND + queue.length) % queue.length : Math.max(0, index - BEHIND)
-  return distinct(queue, start, limit)
 }

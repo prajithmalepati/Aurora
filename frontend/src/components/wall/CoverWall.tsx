@@ -179,7 +179,7 @@ export function CoverWall({ wall, gray = 0, layOut, memory, quiet = false, named
   const flat = useStage((s) => s.flat)
   const { view, head, frame, layout, held, onScroll, reveal } = useCoverWall(wall, layOut, memory)
   const [focused, setFocused] = useState(0)
-  const [rises] = useState(() => stage.groundInSight)
+
   const wanted = useRef<number | null>(null)
   const scrollToTop = useSongStore((s) => s.scrollToTop)
   const seenTop = useRef(scrollToTop)
@@ -335,7 +335,7 @@ export function CoverWall({ wall, gray = 0, layOut, memory, quiet = false, named
       <Tip ref={tip} />
     </div>
     {named && wall && layout && frame && (
-      <div className="wall-names" data-rises={rises || undefined} style={{ top: frame.head }} aria-hidden="true">
+      <div className="wall-names" style={{ top: frame.head }} aria-hidden="true">
         <div ref={names} style={{ top: -frame.head, transform: `translateY(${-memory.read()}px)` }}>
           <Names wall={wall} boxes={layout.boxes} held={held} label={label} />
         </div>

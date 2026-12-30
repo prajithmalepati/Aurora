@@ -25,8 +25,10 @@ use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
 use crate::translator::Translator;
 use super::envelope;
+use super::finding::Finding;
+use super::lyrics::Remembered;
 use super::songs::levels_answer;
-use super::sources::{Call, Refusal, Source, Sources};
+use super::sources::{Call, Refusal, Source, Sources, When};
 
 mod held;
 mod owner;
@@ -204,6 +206,8 @@ pub struct AddonState {
     pub translator: Translator,
     /// Those Aurora brings along.
     pub sources: Sources,
+    pub(super) finding: Finding,
+    pub(super) words: Remembered,
 }
 
 impl AddonState {
@@ -229,6 +233,8 @@ impl AddonState {
             held: Held::default(),
             translator,
             sources: Sources::default(),
+            finding: Finding::default(),
+            words: Remembered::default(),
         }
     }
 }
@@ -698,7 +704,7 @@ pub async fn forget_addon_key(State(state): State<Arc<AppState>>, Path(addon_id)
 
 // ── Helper: Get Addon + Pre-Flight Checks ─────────────────────────────
 
-fn get_addon_checked(
+pub(super) fn get_addon_checked(
     conn: &aurora_core::rusqlite::Connection,
     addon_id: &str,
 ) -> Result<(Value, Value), Response> {
@@ -1171,12 +1177,12 @@ pub async fn save_addon_track(
     drop(conn);
 
     let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
-    let Outside { id: external_id, cover } = match source {
+    let Outside { id: external_id, cover, .. } = match source {
         Some(source) => match song_meant(&state, source, &body.external_id, false).await {
             Ok(song) => song,
             Err(resp) => return *resp,
         },
-        None => Outside { id: body.external_id, cover: None },
+        None => Outside { id: body.external_id, cover: None, chosen: false },
     };
     if source.is_some_and(|s| !s.has_song(&external_id)) {
         return detail(StatusCode::BAD_REQUEST, "Invalid external id");
@@ -1517,14 +1523,14 @@ pub async fn listen(
 /// What stands before the id of a waiting row of a playlist, where a song's own id is not known yet.
 const ROW: &str = "row:";
 
-fn waiting_row(external_id: &str) -> Option<i64> {
+pub(super) fn waiting_row(external_id: &str) -> Option<i64> {
     external_id.strip_prefix(ROW)?.parse().ok()
 }
 
 /// The song an id means. A waiting row's is searched for once and kept with the row.
 async fn song_meant(state: &AppState, source: &dyn Source, external_id: &str, ahead: bool) -> Result<Outside, Box<Response>> {
     let Some(row) = waiting_row(external_id) else {
-        return Ok(Outside { id: external_id.to_string(), cover: None });
+        return Ok(Outside { id: external_id.to_string(), cover: None, chosen: false });
     };
     let failed = |e: anyhow::Error| Box::new(detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
     let (wanted, kept) = waiting::wanted(&*state.conn.lock().await, row)
@@ -1533,15 +1539,17 @@ async fn song_meant(state: &AppState, source: &dyn Source, external_id: &str, ah
     if let Some(song) = kept.filter(|song| source.has_song(&song.id)) {
         return Ok(song);
     }
-    let song = source.find(&wanted, ahead).await.map_err(|(status, words)| Box::new(detail(status, words)))?;
-    waiting::keep_outside(&*state.conn.lock().await, row, Some(&song)).map_err(failed)?;
-    Ok(song)
+    let song = source.find(&wanted, if ahead { When::Ahead } else { When::Now }).await;
+    if song.as_ref().err().is_none_or(|(status, _)| *status == StatusCode::NOT_FOUND) {
+        waiting::keep_found(&*state.conn.lock().await, row, song.as_ref().ok()).map_err(failed)?;
+    }
+    song.map_err(|(status, words)| Box::new(detail(status, words)))
 }
 
 /// A row whose song is gone from its source is searched for anew the next time.
 async fn forget_gone(state: &AppState, external_id: &str, answer: StatusCode) {
     let Some(row) = waiting_row(external_id).filter(|_| answer == StatusCode::NOT_FOUND) else { return };
-    if let Err(e) = waiting::keep_outside(&*state.conn.lock().await, row, None) {
+    if let Err(e) = waiting::forget_found(&*state.conn.lock().await, row) {
         eprintln!("Playlists: a song that is gone stays with its row: {e}");
     }
 }

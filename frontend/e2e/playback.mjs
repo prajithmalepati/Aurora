@@ -4426,7 +4426,9 @@ const shot = async (page, name) => {
 
 /** Switches YouTube on or off as the listener does, once yt-dlp is there. */
 async function youTubeSwitch(page, on) {
-  await page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator(".night-sidebar").getByRole("button", { name: "Settings", exact: true })
+  // pressed on its own page, it leads back
+  if (!(await settings.getAttribute("aria-current"))) await settings.click()
   await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: "Connections" }).click()
   const button = page.locator('[data-setting="youtube"]').getByRole("switch")
   await button.waitFor()
@@ -4754,6 +4756,102 @@ async function onlineSound({ page }) {
   }
 }
 
+/** All songs a playlist waits for are looked for on YouTube by the server; one is chosen by hand; their words are looked up. */
+async function findAll({ page }) {
+  const youtube = await fakeYouTube(8013)
+  const name = `e2e find ${Date.now()}`
+  const form = new FormData()
+  const table = ["Title,Artist,Album,Duration (ms)", `"Low Lantern (From ""Salt Harbor"")","Nobody Known","Hits",45000`, `"Salt on the Window","Tessa Tide","",5000`,
+    `"Nowhere To Be Found","Nobody","",45000`, `"Second Floor","Tide Parade","",20000`].join("\n")
+  form.append("file", new Blob([table]), `${name}.csv`)
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers: TOKEN ? { "X-Aurora-Token": TOKEN } : {} })).json()
+  const main = page.locator("[data-scroll-main]")
+  const side = page.locator(".night-sidebar").getByText(name, { exact: true })
+  const row = (title) => main.locator("tr", { has: page.getByText(title, { exact: true }) })
+  const line = main.locator("[data-find-missing]")
+  const find = line.getByRole("button", { name: "Find on YouTube" })
+  const title = () => page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)
+  const plays = async (name) => {
+    for (let i = 0; i < 100 && !((await title()) === name && (await readState(page)).seek > 0.3); i++) await sleep(100)
+    return (await title()) === name && (await readState(page)).playingHowls >= 1
+  }
+  const looked = []
+  const lyrics = createServer((req, res) => {
+    looked.push(new URL(req.url, "http://x").searchParams.get("q"))
+    res.setHeader("content-type", "application/json")
+    res.end(JSON.stringify([{ trackName: "Low Lantern", artistName: "Ines", albumName: "Salt Harbor", duration: 45, syncedLyrics: "[00:00.00]a lantern over the water\n[00:30.00]and nobody rows" }]))
+  })
+  await new Promise((done) => lyrics.listen(Number(new URL(process.env.AURORA_LRCLIB_URL).port), "127.0.0.1", done))
+  try {
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: true })
+    await page.reload()
+    await setCrossfade(page, 0)
+    await side.click()
+    await line.getByText("4 songs are not in your library").waitFor()
+    await shot(page, "11-find-button")
+    youtube.mode("refused")
+    await find.click()
+    await line.getByText(/YouTube refuses more searches for now, after 0 of 4/).waitFor()
+    check("find-all: it says so when YouTube refuses, and asks no more", youtube.asked().length === 1, youtube.asked().join())
+    await shot(page, "12-find-refused")
+    await line.getByRole("button", { name: "Stop" }).click()
+    youtube.mode("")
+    await find.click()
+    await line.getByText("Looking on YouTube: 1 of 4").waitFor()
+    await shot(page, "13-find-progress")
+    await line.getByRole("button", { name: "Stop" }).click()
+    await sleep(2500)
+    const before = youtube.asked().length
+    await sleep(2500)
+    check("find-all: stopped, it asks no more", youtube.asked().length === before, youtube.asked().join())
+    await find.click()
+    // without the page
+    await page.locator(".night-sidebar").getByRole("button", { name: "Albums", exact: true }).click()
+    await sleep(4000)
+    await side.click()
+    await line.getByText("3 of 4 missing songs found on YouTube").waitFor()
+    check("find-all: a film's song is found by its film", (await row('Low Lantern (From "Salt Harbor")').getByText("From YouTube").count()) === 1)
+    check("find-all: what was found is asked for once", youtube.asked().filter((what) => what.includes("low lantern")).length === 1, youtube.asked().join())
+    await page.reload()
+    await side.click()
+    await row("Nowhere To Be Found").getByText("Not found on YouTube").waitFor()
+    check("find-all: what was not found is still known after a restart", true)
+    await shot(page, "14-find-done")
+
+    await row("Nowhere To Be Found").click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Choose on YouTube…" }).click()
+    await main.getByText("Which one is “Nowhere To Be Found” by Nobody?").waitFor()
+    await main.locator(".view-search input").fill("rain check")
+    await shot(page, "15-choose")
+    await main.getByRole("button", { name: "Use this one: Rain Check Tide" }).click()
+    await row("Nowhere To Be Found").getByText("From YouTube").waitFor()
+    await row("Nowhere To Be Found").click()
+    check("find-all: the song that was chosen plays for the row", (await plays("Nowhere To Be Found")) && youtube.state.heard.includes(6), youtube.state.heard.join())
+
+    await page.evaluate(() => window.__auroraTest.settings.getState().setLyricsOnlineLookup(false))
+    await row('Low Lantern (From "Salt Harbor")').click()
+    await plays('Low Lantern (From "Salt Harbor")')
+    await pressBar(page, "Open")
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await sleep(600)
+    check("find-all: no words are looked up while that is off", looked.length === 0, looked.join())
+    await page.evaluate(() => window.__auroraTest.settings.getState().setLyricsOnlineLookup(true))
+    await page.locator(".sky-lyrics").getByText("a lantern over the water").waitFor()
+    check("find-all: words are looked up by the names of the song", looked.join() === "low lantern salt harbor", looked.join())
+    await shot(page, "16-words")
+  } finally {
+    await page.evaluate(() => {
+      window.__auroraTest.player.getState().stop()
+      window.__auroraTest.settings.getState().setLyricsOnlineLookup(false)
+    }).catch(() => {})
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await new Promise((done) => { lyrics.close(done); lyrics.closeAllConnections() })
+    await youtube.end()
+  }
+}
+
 const SCENARIOS = {
   "column-widths": columnWidths,
   "sort-rows": sortRows,
@@ -4830,13 +4928,14 @@ const SCENARIOS = {
   "youtube": youTube,
   "gray-rows": grayRows,
   "online-sound": onlineSound,
+  "find-all": findAll,
 }
 
 /** Seconds on GitHub of those that take ten or more; any other counts as 5. Only the balance of the shards hangs on them. */
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "youtube": 50, "online-sound": 45, "gray-rows": 25, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "online-sound": 45, "gray-rows": 25, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

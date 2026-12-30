@@ -15,6 +15,7 @@ const SONGS = [
   ["Seven Quiet Rooms with a Very Long Name That Does Not Fit Its Line on Any Window", "A Maker of the Tide with Quite a Long Name - Topic", 45],
   ["Undertow", "Marlo Finch - Topic", 45], ["Somebody hums the tide in a kitchen", "Fen Harker", 45],
   ["One Hour of Tide", "Fen Harker", 3600],
+  ["Low Lantern Full Video Song | Salt Harbor | Ines", "Harbor Music", 45, true],
 ]
 /** A low beat twice a second, louder in the second half, over a quiet tone and a hiss that makes it 16 KB a second. */
 const BEAT = (seconds) => `aevalsrc='sin(377*t)*lt(mod(t,0.5),0.15)*if(lt(t,${seconds / 2}),0.35,0.7)+0.08*sin(${2000 + seconds * 30}*t)+0.02*(random(0)-0.5)':d=${seconds}:s=44100`
@@ -74,7 +75,7 @@ export async function fakeYouTube(port) {
   write("asked", "")
   return {
     state,
-    /** `offline`, `old`, `slow`, or nothing for one that works. */
+    /** `offline`, `old`, `refused`, `slow`, or nothing for one that works. */
     mode: (mode) => write("mode", mode),
     /** These songs are found, but have no sound any more. */
     gone: tell,

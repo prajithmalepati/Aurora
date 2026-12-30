@@ -39,6 +39,11 @@ export class Floor {
     return this.laps.some((l) => !Number.isNaN(l))
   }
 
+  /** this picture can lie on the ground without being copied again */
+  has(picture: string): boolean {
+    return this.held.includes(picture)
+  }
+
   /** Forget every picture and row: the graphics context is new. */
   reset(): void {
     this.held.fill(null)

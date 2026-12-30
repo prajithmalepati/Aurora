@@ -13,7 +13,7 @@ import { useMenu } from "@/stores/menuStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSongStore } from "@/stores/songStore"
-import type { Addon, AddonSearchResponse, ApiResponse, Song } from "@/types"
+import type { Addon, AddonSearchResponse, ApiResponse, Song, WaitingSong } from "@/types"
 
 /** yt-dlp is given half a minute by the server. */
 const PATIENCE_MS = 35_000
@@ -29,7 +29,7 @@ interface YouTubeState {
   /** idle: nothing is searched for */
   status: "idle" | "loading" | "here" | "unreachable"
   /** what is wrong with yt-dlp, when that is why there is no answer */
-  fault: { said: string; missing: boolean } | null
+  fault: { said: string; missing: boolean; busy: boolean } | null
   /** ids of the guests on their way into the library */
   adding: ReadonlySet<number>
   setQuery: (query: string) => void
@@ -65,6 +65,14 @@ const forRows = (addons: Addon[]) => {
 }
 export const useRowSource = () => useAddonStore((s) => forRows(s.addons))
 export const rowSource = () => forRows(useAddonStore.getState().addons)
+
+/** Opens the page with a search for a waiting row's song, to say which one it is. */
+export function chooseOnYouTube(playlistId: number, row: WaitingSong): void {
+  const film = row.album?.replace(/\s*[([].*$/, "")
+  const words = `${row.title.replace(/\s*[([]from .*?[)\]]/i, "")} ${film || row.artist}`
+  useSongStore.getState().setView({ kind: "youtube", chooseFor: { playlistId, row } })
+  useYouTubeStore.getState().setQuery(words)
+}
 
 /** Another question: that the last one found nothing says nothing about it. */
 function turnTo(s: YouTubeState, query: string): Partial<YouTubeState> {
@@ -146,7 +154,8 @@ export const useYouTubeStore = create<YouTubeState>((set, get) => ({
       answered = null
       const status = (e as { status?: number })?.status
       const missing = status === 501
-      set({ songs: [], status: "unreachable", fault: missing || status === 424 ? { said: errorMessage(e), missing } : null })
+      const busy = status === 429
+      set({ songs: [], status: "unreachable", fault: missing || busy || status === 424 ? { said: errorMessage(e), missing, busy } : null })
     } finally {
       if (mine === run) asking = null
     }

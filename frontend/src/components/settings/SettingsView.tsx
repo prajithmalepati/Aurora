@@ -5,6 +5,7 @@ import { onAndroid } from "@/lib/android"
 import { MOD } from "@/lib/shortcuts"
 import { toast } from "@/lib/toast"
 import { GROUPS, useSettingsPage, type GroupId } from "@/stores/settingsPageStore"
+import { useSongStore } from "@/stores/songStore"
 import { useUpdateStore } from "@/stores/updateStore"
 import { useApp } from "./groups/useApp"
 import { useAssistants } from "./groups/useAssistants"
@@ -103,23 +104,26 @@ export function SettingsView() {
   return (
     <div ref={page} className="settings">
       <h1 className="view-title">Settings</h1>
-      <label className="field-box set-search">
-        <Search className="h-4 w-4" aria-hidden="true" />
-        <input
-          type="text" role="searchbox" placeholder="Search settings" value={query} data-settings-search=""
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape" || !query) return
-            e.stopPropagation()
-            setQuery("")
-          }}
-        />
-        {query ? (
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X className="h-[18px] w-[18px]" /></button>
-        ) : !onAndroid && (
-          <kbd>{MOD} ,</kbd>
-        )}
-      </label>
+      <div className="set-top">
+        <label className="field-box set-search">
+          <Search className="h-4 w-4" aria-hidden="true" />
+          <input
+            type="text" role="searchbox" placeholder="Search settings" value={query} data-settings-search=""
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !query) return
+              e.stopPropagation()
+              setQuery("")
+            }}
+          />
+          {query ? (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery("")}><X className="h-[18px] w-[18px]" /></button>
+          ) : !onAndroid && (
+            <kbd>{MOD} ,</kbd>
+          )}
+        </label>
+        <button type="button" className="btn-sec btn-sm set-done" onClick={useSongStore.getState().leaveSettings}>Done</button>
+      </div>
       <nav aria-label="Groups of settings" className="set-groups">
         {GROUPS.map(({ id, name }) => (
           <button key={id} type="button" aria-current={!searching && group === id ? "page" : undefined} onClick={() => setGroup(id)}>

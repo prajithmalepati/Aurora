@@ -61,8 +61,8 @@ impl Source for Shelf {
         })
     }
 
-    fn find<'a>(&'a self, _: &'a ImportSong, _: bool) -> sources::Answer<'a, Outside> {
-        Box::pin(async { Ok(Outside { id: "aB1".to_string(), cover: None }) })
+    fn find<'a>(&'a self, _: &'a ImportSong, _: sources::When) -> sources::Answer<'a, Outside> {
+        Box::pin(async { Ok(Outside { id: "aB1".to_string(), cover: None, chosen: false }) })
     }
 }
 
