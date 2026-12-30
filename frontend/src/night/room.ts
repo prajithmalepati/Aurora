@@ -106,8 +106,8 @@ export interface RoomOptions {
   onRestore?: () => void
 }
 
-/** the song page and a page's own shelf stand up eleven each, and those may be changing */
-export const HERO_LAYERS = 28
+/** the song page and a page's own shelf stand up eleven each, and those may be changing, or all go for others */
+export const HERO_LAYERS = 36
 /** as many covers as a wall shows at once, unless it is so large that they are small in it */
 export const SHARP_LAYERS = 48
 export const SHARP_SIZE = 320

@@ -54,7 +54,7 @@ export function CoverShelf({ songs: page, onPlay }: ShelfOf) {
     else if (queued) usePlayerStore.getState().jumpTo(i)
     else onPlay(song, i)
   }
-  const nameOf = (i: number) => (songs[i] ? `${songs[i].title}, ${displayArtist(songs[i])}` : "")
+  const nameOf = (i: number): [string, string] => (songs[i] ? [songs[i].title, displayArtist(songs[i])] : ["", ""])
   const song = songs[front]
   return (
     <ShelfRoom

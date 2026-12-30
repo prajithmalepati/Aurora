@@ -714,6 +714,53 @@ describe("Scene", () => {
     }
   })
 
+  describe("a queue put in another order", () => {
+    const AT = 8
+    const mixed = [queue[AT], ...queue.filter((_, i) => i !== AT).reverse()]
+
+    it("gathers the others behind the current cover and deals them out again, while that one stays as it is", async () => {
+      const w = world()
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      const stood = w.last().sprites.at(-1)!
+      w.drawn.length = 0
+      w.scene.setSong(mixed, 0)
+      await w.run(2)
+      for (const { sprites } of w.drawn) {
+        const front = sprites.at(-1)!
+        expect([front.layer, Math.round(front.x), Math.round(front.s)]).toEqual([stood.layer, Math.round(stood.x), Math.round(stood.s)])
+        // nobody beside it is ever lit as it is
+        expect(sprites.slice(0, -1).every((s) => s.l < 0.6 && s.glow < 0.05)).toBe(true)
+      }
+      // no cover jumps
+      const farthest = w.drawn.map(({ sprites }) => Math.max(...sprites.map((s) => Math.abs(s.x - stood.x))))
+      expect(Math.min(...farthest)).toBeLessThan(farthest[0] * 0.6)
+      for (let i = 1; i < w.drawn.length; i++) {
+        const was = new Map(w.drawn[i - 1].sprites.map((s) => [s.layer, s.x]))
+        for (const s of w.drawn[i].sprites) if (was.has(s.layer) && s.a > 0.3) expect(Math.abs(s.x - was.get(s.layer)!)).toBeLessThan(200)
+      }
+      // at rest: the new neighbours, on the right only, as the current song is the first
+      expect(w.last().sprites.filter((s) => s.a > 0.5 && s.x < stood.x - 5)).toEqual([])
+      expect(w.last().sprites.filter((s) => s.a > 0.5).length).toBeGreaterThan(3)
+    })
+
+    it("simply is in it where nothing may move, and on a page nobody sees it from", async () => {
+      for (const quiet of [true, false]) {
+        const w = world()
+        w.scene.setReducedMotion(quiet)
+        w.scene.setSong(queue, AT)
+        w.scene.lift(quiet)
+        await w.run(3)
+        w.scene.setSong(mixed, 0)
+        if (!quiet) w.scene.lift(true)
+        await w.run(quiet ? 0.2 : 3)
+        expect(w.last().sprites.at(-1)!.l).toBeGreaterThan(0.9)
+        expect(w.last().sprites.filter((s) => s.a > 0.5).length).toBeGreaterThan(3)
+      }
+    })
+  })
+
   describe("a cover of the queue in the hand", () => {
     const AT = 10
     const moved = (from: number, to: number) => {

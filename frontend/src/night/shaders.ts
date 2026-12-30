@@ -106,9 +106,9 @@ const WATER = `
 vec3 rim(vec2 p){ return uHor*.32*exp(-p.y*9.)+(uHor*.25+sky(vec2(p.x,.10),5.)*uAur*.85)*exp(-p.y*48.); }
 vec3 water(vec2 p){ float far=1./(p.y+.035); p.x+=(ns(vec2(p.x*far*2.6,far*9.-uT*.35))-.5)*.010; vec3 c=vec3(0);
   for(int i=0;i<4;i++) c+=sky(vec2(p.x,p.y*(.72+.19*float(i))),1.6); return c*.25*(.18+.66*exp(-p.y*5.5)); }`
-/* never lighter than words can stand on */
+/* The same picture with less light, for words to stand on: only its very brightest parts give way further */
 const HELD = `
-vec3 held(vec3 c){ float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,1.3),0.); l/=.05; return c/sqrt(sqrt(1.+l*l*l*l)); }`
+vec3 held(vec3 c){ c*=.5; float l=dot(c,vec3(.2126,.7152,.0722))/.06; return c/sqrt(1.+l*l); }`
 export const FS_BACK = `#version 300 es
 precision highp float; out vec4 o; uniform sampler2D uSky; uniform float uStars,uPage,uCap,uPageGround,uSkyLod,uClear; uniform vec2 uHor2;
 vec3 sky(vec2 p,float l){return textureLod(uSky,vec2(p.x,sqrt(clamp(p.y,0.,1.))),l+uSkyLod).rgb;}

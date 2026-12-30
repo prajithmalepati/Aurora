@@ -630,16 +630,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   toggleShuffle: () => {
-    const { isShuffled, queue, currentSong, originalQueue } = get()
+    const { isShuffled, queue, queueIndex, currentSong, originalQueue } = get()
     if (queue.length === 0) return
     if (!isShuffled) {
-      const shuffled = shuffleArray(queue)
-      const newIndex = shuffled.findIndex((s) => s.id === currentSong?.id)
+      // the song that plays is the first, so that all others are still to come
+      const plays = queue[queueIndex]?.id === currentSong?.id ? queueIndex : -1
       set({
         isShuffled: true,
         originalQueue: queue,
-        queue: shuffled,
-        queueIndex: newIndex >= 0 ? newIndex : 0,
+        queue: [...queue.slice(plays, plays + 1), ...shuffleArray(queue.filter((_, i) => i !== plays))],
+        queueIndex: 0,
       })
     } else {
       const restored = originalQueue

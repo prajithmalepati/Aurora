@@ -102,7 +102,7 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
       head={
         <>
           <MicVocal className="h-4 w-4 flex-shrink-0 text-[var(--text-2)]" strokeWidth={1.5} />
-          <h2 className="sec-title text-[var(--text)]">Lyrics</h2>
+          <h2 className="sec-title flex-none text-[var(--text)]">Lyrics</h2>
           {title && <span className="text-[13px] text-[var(--text-3)] truncate">{title}</span>}
           {lyrics?.source && (
             <span className="text-[13px] text-[var(--text-3)] flex-shrink-0">· {SOURCE_LABEL[lyrics.source]}</span>
