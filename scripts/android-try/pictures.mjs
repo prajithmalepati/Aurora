@@ -135,8 +135,11 @@ async function upright() {
   check(`the playlists stay while the keyboard opens (${q(now)})`, now.open === true && now.keyboard === true)
   await picture("07b-search-a-playlist")
   // the keyboard, the playlists, the menu; one press more would leave the app
-  for (let i = 0; i < 3 && (await page(`return !!document.querySelector(".app-menu")`)) === true; i++) await back()
-  check("Back closes the menu and stays in the app", (await page(`return !document.querySelector(".app-menu") && document.visibilityState === "visible"`)) === true)
+  for (let i = 0; i < 3 && (await page(`return !!document.querySelector(".app-menu")`)) === true; i++) {
+    await back()
+    log("after Back:", q(await playlists()))
+  }
+  check("Back closes the menu and stays in the app", (await until("the menu is closed", `return !document.querySelector(".app-menu") && document.visibilityState === "visible"`, 10)) === true)
   await hold("Night on Bald Mountain")
   const top = await page(`const r = document.querySelector(".app-menu-head")?.getBoundingClientRect(); return r && { x: Math.round((r.x + r.width / 2) * devicePixelRatio), y: Math.round((r.y + r.height / 2) * devicePixelRatio) }`)
   await told()
