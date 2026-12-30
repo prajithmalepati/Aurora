@@ -60,12 +60,27 @@ describe("Wave", () => {
     expect(wave.swing(450, 500)).toBeCloseTo(calm, 1)
   })
 
-  it("follows over a second, not with every beat", () => {
+  it("answers a beat at once, along its whole length near the playhead, and lets it die away", () => {
     const { wave, play } = player()
     play(silent, 15)
-    const before = wave.swing(480, 540)
+    const along = () => [430, 460, 480].map((x) => wave.swing(x, 540))
+    const before = along()
     play(full, 0.1)
-    expect(wave.swing(480, 540) - before).toBeLessThan(1)
+    const beat = along().map((v, i) => v - before[i])
+    expect(Math.min(...beat)).toBeGreaterThan(2)
+    expect(Math.max(...beat) - Math.min(...beat)).toBeLessThan(3)
+    play(silent, 2)
+    expect(along()[2] - before[2]).toBeLessThan(1.5)
+  })
+
+  it("gives each strand a part of the music of its own", () => {
+    for (const band of [0, 1, 2]) {
+      const { wave, play } = player()
+      play(silent, 15)
+      const before = [0, 1, 2].map((k) => wave.swing(450, 500, k))
+      play([0, 1, 2, 3].map((i) => Number(i === band)) as Levels4, 0.3)
+      expect([0, 1, 2].filter((k) => wave.swing(450, 500, k) > before[k] + 2)).toEqual([band])
+    }
   })
 
   it("carries what was heard back from the playhead at its own speed", () => {
