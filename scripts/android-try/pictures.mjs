@@ -1,6 +1,6 @@
 // pictures.mjs <songs> <out> <handout apk>: a fresh install with a library of covers, every page as a phone shows
 // it, upright and on its side; then whether the app that is handed out starts.
-import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
+import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
 
 const [songsDir, dir, handout] = process.argv.slice(2)
 into(dir)
@@ -77,8 +77,7 @@ async function setUp() {
   log("first start", q(await clear()))
   await picture("01-first-start")
   await tap(".first-sleeve", "", 3)
-  for (let i = 0; i < 2; i++) if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) await sleep(2)
-  if (await until("scan dialog", `return !!document.querySelector('[aria-label="Folders with music"] input:checked')`, 8)) await tap("[role=dialog] button[type=submit]")
+  if (await allowUntil(`return !!document.querySelector('[aria-label="Folders with music"] input:checked')`)) await tap("[role=dialog] button[type=submit]")
   await until("the songs", `const r = await fetch(window.__AURORA_BASE_URL__ + "/api/songs", { headers: { "X-Aurora-Token": window.__AURORA_TOKEN__ } }); return (await r.json()).data?.length >= 22`, 90)
   await sleep(8)
   const songs = (await call("/songs")) ?? []

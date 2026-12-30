@@ -53,7 +53,9 @@ async function main([machine, into]) {
       recursive: true,
       filter: (file) => !LEFT_OUT.test(path.relative(library, file).replaceAll("\\", "/")),
     })
-    run(`python${SHORT}`, ["-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "unchecked-hash", "-s", home, home])
+    // only the translation, in place of what it was made from: half the size
+    run(`python${SHORT}`, ["-m", "compileall", "-q", "-b", "-j", "0", "--invalidation-mode", "unchecked-hash", "-s", home, home])
+    for (const file of readdirSync(home, { recursive: true })) if (file.endsWith(".py")) rmSync(path.join(home, file))
     run(`python${SHORT}`, ["-m", "zipfile", "-c", path.join(libraries, "libaurora_python_library.so"), "lib"], { cwd: home })
 
     const tools = path.join(process.env.NDK_HOME, "toolchains/llvm/prebuilt")

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { APP, adb, click, connect, into, key, log, page, sh, shot, sleep, socket, tapSystem, until } from "./lib.mjs"
+import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
 
 const [songsDir, dir, apk] = process.argv.slice(2)
 into(dir)
@@ -94,8 +94,7 @@ async function choosing() {
   await picture("40-first-start")
   check("no “Add one song” on the first screen", !(await page(`return document.body.innerText.includes("Add one song")`)))
   await tap(".first-sleeve")
-  for (let i = 0; i < 3; i++) if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) await sleep(2)
-  await until("the folders", `return document.querySelectorAll('[aria-label="Folders with music"] li').length`, 30)
+  check("the folders are there", await allowUntil(`return document.querySelectorAll('[aria-label="Folders with music"] li').length > 0`))
   const first = await rows()
   log("folders:", q(first))
   check("top folders first, Music ticked and nothing else", q(first) === q([
@@ -195,6 +194,7 @@ async function youTube() {
   scanAll()
   await tap(".tab", "Settings", 3)
   await tap(".set-groups button", "Connections", 2)
+  await page(`document.querySelector("[data-yt-dlp-file]")?.closest(".set-row, section, div").scrollIntoView({ block: "center" }); return true`)
   check("it is off, and wants a file", await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.disabled === true`))
   await picture("60-youtube-file")
   await tap("button", "Choose the yt-dlp file", 5)
@@ -204,6 +204,7 @@ async function youTube() {
   log(`ready ${((Date.now() - began) / 1000).toFixed(1)} s after it was chosen`)
   check("the first file switches it on", !!ready && (await page(`return document.querySelector('[role=switch][aria-label="Play from YouTube"]')?.getAttribute("aria-checked")`)) === "true")
   await words("YouTube in Settings")
+  await page(`document.querySelector("[data-yt-dlp-file]")?.parentElement.scrollIntoView({ block: "center" }); return true`)
   await picture("61-youtube-on")
   const found = await page(`const h = { "X-Aurora-Token": window.__AURORA_TOKEN__ }, t = []; let title
     for (const q of ["one", "two", "three"]) { const from = performance.now(); const r = await (await fetch(window.__AURORA_BASE_URL__ + "/api/addons/aurora.youtube/search?q=" + q, { headers: h })).json(); t.push(Math.round(performance.now() - from)); title = r.data?.tracks[0]?.title ?? r.detail }
@@ -214,10 +215,18 @@ async function youTube() {
   await page(`const i = document.querySelector(".view-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "tone"); i.dispatchEvent(new Event("input", { bubbles: true }))`)
   await until("a song is found", `return document.querySelector("[data-scroll-main]")?.innerText.includes("All well")`, 20)
   await picture("62-youtube-found")
+  // it lasts a second: over and over, or a song of the library would be what sounds
+  await page(`window.__auroraAndroid.player.setState({ repeatMode: "one" }); return true`)
   await click("[data-scroll-main] .shelf-line", "All well")
-  const plays = await until("it sounds", `const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"); return s.playing && s.positionMs > 100`, 20)
+  const plays = await until("it sounds", `const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"), song = window.__auroraAndroid.player.getState().currentSong
+    return s.playing && s.positionMs > 100 && song.title === "All well" && s.key === song.id + "#0"`, 20)
   check("a song from there sounds in Android's own player", !!plays)
   await picture("63-youtube-plays")
+  await click("[data-scroll-main] .shelf-line button[aria-label^='Add']")
+  const over = await until("a message", `const m = document.querySelector("[data-sonner-toast][data-mounted=true]")?.getBoundingClientRect(), bar = document.querySelector(".night-dock").getBoundingClientRect(); return m && { bottom: m.bottom, bar: bar.top }`, 10)
+  await picture("64-message")
+  check(`a message stands above the bar (${q(over)})`, !!over && over.bottom <= over.bar)
+  await page(`window.__auroraAndroid.player.getState().stop(); window.__auroraAndroid.player.setState({ repeatMode: "none" }); return true`)
 }
 
 async function playlist() {

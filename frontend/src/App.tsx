@@ -348,6 +348,7 @@ function App() {
         position="bottom-right"
         theme="dark"
         offset={{ bottom: "calc(var(--night-dock, 88px) + 16px)", right: 16 }}
+        mobileOffset={{ bottom: "calc(var(--night-dock, 88px) + 8px)", left: 16, right: 16 }}
         toastOptions={{
           style: { background: "var(--panel)", color: "var(--text)", fontFamily: "inherit" },
           actionButtonStyle: { height: 30, padding: "0 12px", borderRadius: 15, fontSize: 13, fontWeight: 600, background: "var(--fill-2)", color: "var(--text)" },
