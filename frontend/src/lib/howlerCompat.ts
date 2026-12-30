@@ -26,7 +26,8 @@ export function startWhenPlayable(): void {
 }
 
 interface Waiting {
-  _queue?: { event: string }[]
+  /** `to`: the place a jump goes to, noted by seekHowl */
+  _queue?: { event: string; to?: number }[]
   _playLock?: boolean
 }
 
@@ -39,11 +40,18 @@ export function seekHowl(howl: Howl, seconds: number): void {
   const before = queue?.length ?? 0
   howl.seek(seconds)
   if (!queue || queue.length <= before) return
-  const last = queue.pop()!
+  const last = Object.assign(queue.pop()!, { to: seconds })
   // a start that is under way stands first until it is done
   const first = starting && queue[0]?.event === "play" ? [queue[0]] : []
   const others = queue.slice(first.length).filter((task) => task.event !== "seek")
   queue.splice(0, queue.length, ...first, last, ...others)
+}
+
+/** Where the song is, or is about to be: while a jump waits for its sound, Howler still names the place before it. */
+export function placeOf(howl: Howl): number {
+  const waiting = (howl as unknown as Waiting)._queue?.find((task) => task.to !== undefined)
+  const at: unknown = waiting?.to ?? howl.seek()
+  return typeof at === "number" ? at : 0
 }
 
 /**

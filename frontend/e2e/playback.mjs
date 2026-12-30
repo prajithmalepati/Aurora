@@ -4871,7 +4871,7 @@ async function onlineSound({ page }) {
     const jumped = await listenFor(page, 4000)
     const song = String((await current()).id)
     const places = jumped.flatMap((m) => m.heard.filter((h) => h.song === song).map((h) => h.at))
-    check("online-sound: jumps while it is still coming are one jump, to the last place", places.length > 10 && places.every((at) => at > 19), `${places.length} from ${Math.min(...places).toFixed(1)}`)
+    check("online-sound: jumps while it is still coming are one jump, to the last place", places.length > 10 && places.every((at) => at > 19), `${places.length} at ${places.filter((_, i) => i % 8 === 0).map((at) => at.toFixed(1)).join(" ")}`)
   } finally {
     page.off("response", hear)
     await player("stop").catch(() => {})
