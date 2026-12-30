@@ -189,6 +189,24 @@ mod tests {
     }
 
     #[test]
+    fn its_own_loudness_tags_count_as_replaygain_unless_it_has_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let gains = |tags: &[&str]| {
+            let path = dir.path().join("a.opus");
+            let tags: Vec<&str> = tags.iter().flat_map(|tag| ["-metadata", *tag]).collect();
+            let make = ["-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "libopus"];
+            ffmpeg(&[&make, &tags[..], &[path.to_str().unwrap()]].concat());
+            let song = crate::scanner::extract_metadata(path.to_str().unwrap()).unwrap();
+            assert_eq!(song.duration, Some(1));
+            (song.replaygain_track_gain, song.replaygain_album_gain)
+        };
+        // -5 dB and +1 dB against R128's aim, which is 5 dB under ReplayGain's
+        assert_eq!(gains(&["R128_TRACK_GAIN=-1280", "R128_ALBUM_GAIN=256"]), (Some(0.0), Some(6.0)));
+        assert_eq!(gains(&["REPLAYGAIN_TRACK_GAIN=-3 dB", "R128_TRACK_GAIN=0"]), (Some(-3.0), None));
+        assert_eq!(gains(&["R128_TRACK_GAIN=loud", "R128_ALBUM_GAIN=99999"]), (None, None));
+    }
+
+    #[test]
     fn one_that_breaks_off_anywhere_has_what_came() {
         let file = webm(&["-b:a", "128k"]);
         let whole = decoded(&file);
