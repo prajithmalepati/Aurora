@@ -4639,6 +4639,71 @@ async function grayRows({ page, lib }) {
   }
 }
 
+/** Songs from YouTube stay once they have played, if that is wanted: they play without yt-dlp and any connection. */
+async function keepPlayed({ page }) {
+  const youtube = await fakeYouTube(8013)
+  const name = `e2e stays ${Date.now()}`
+  const form = new FormData()
+  form.append("file", new Blob([`Title,Artist,Duration (ms)\n"Salt on the Window","Tessa Tide",5000\n"Second Floor","Tide Parade",20000`]), `${name}.csv`)
+  const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers: TOKEN ? { "X-Aurora-Token": TOKEN } : {} })).json()
+  const row = (title) => page.locator("[data-scroll-main] tr", { has: page.getByText(title, { exact: true }) })
+  const open = () => page.locator(".night-sidebar").getByText(name, { exact: true }).click()
+  const stop = () => page.evaluate(() => window.__auroraTest.player.getState().stop())
+  const setting = page.locator('[data-setting="keep-played"]')
+  const kept = async () => (await apiCall("GET", "/kept/played")).data
+  const until = async (done) => {
+    for (let i = 0; i < 100 && !(await done()); i++) await sleep(100)
+    return done()
+  }
+  const plays = (title) => until(async () => (await page.evaluate(() => window.__auroraTest.player.getState().currentSong?.title)) === title && (await readState(page)).seek > 0.3)
+  try {
+    await page.reload()
+    await youTubeSwitch(page, false)
+    check("keep-played: nothing is offered while YouTube is off", (await setting.count()) === 0)
+    await youTubeSwitch(page, true)
+    await setting.getByRole("switch").click()
+    await setting.getByText("Nothing is kept yet.").waitFor()
+    await shot(page, "16-keep-played")
+    await open()
+    await setCrossfade(page, 0)
+    await setRepeat(page, "one")
+    await row("Second Floor").click()
+    check("keep-played: a song that plays is kept, and the one that comes next is not", await plays("Second Floor") && await until(async () => (await kept()).songs === 1), JSON.stringify(await kept()))
+    await stop()
+
+    youtube.installed(false)
+    // switched off and on, nothing is held in memory any more
+    for (const enabled of [false, true]) await apiCall("PATCH", "/addons/aurora.youtube", { enabled })
+    await page.reload()
+    await open()
+    await row("Second Floor").getByRole("img", { name: "Kept on this computer" }).waitFor()
+    const words = await page.locator("[data-scroll-main] header").innerText()
+    check("keep-played: without yt-dlp the kept song counts, and the other is missing", /\b1 song\b/.test(words) && words.includes("1 missing"), words)
+    const before = youtube.state.heard.length
+    await row("Second Floor").click()
+    check("keep-played: without yt-dlp it plays, and nobody is asked for it", await plays("Second Floor") && youtube.state.heard.length === before)
+    check("keep-played: with its cover", await row("Second Floor").locator("img").evaluate((img) => img.complete && img.naturalWidth > 0))
+    await shot(page, "17-kept-row")
+    await stop()
+    await row("Salt on the Window").click()
+    await sleep(300)
+    check("keep-played: the one that is not kept does not play", !(await page.evaluate(() => window.__auroraTest.player.getState().currentSong)))
+
+    youtube.installed(true)
+    await youTubeSwitch(page, true)
+    await setting.getByText("1 song,").waitFor()
+    await setting.getByRole("switch").click()
+    check("keep-played: switched off, it is removed", await until(async () => { const now = await kept(); return !now.on && !now.songs && !now.bytes }), JSON.stringify(await kept()))
+  } finally {
+    await stop().catch(() => {})
+    await setRepeat(page, "none").catch(() => {})
+    await apiCall("PUT", "/kept/played", { on: false }).catch(() => {})
+    await apiCall("DELETE", `/playlists/${list.playlist_id}`)
+    await apiCall("PATCH", "/addons/aurora.youtube", { enabled: false }).catch(() => {})
+    await youtube.end()
+  }
+}
+
 /** Every 50 ms what can be heard: which song each player that moves plays, where, and how loud. */
 const listenFor = (page, ms) => page.evaluate(async (ms) => {
   const out = []
@@ -4929,6 +4994,7 @@ const SCENARIOS = {
   "phone-touch": phoneTouch,
   "youtube": youTube,
   "gray-rows": grayRows,
+  "keep-played": keepPlayed,
   "online-sound": onlineSound,
   "find-all": findAll,
 }
@@ -4937,7 +5003,7 @@ const SCENARIOS = {
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "youtube": 50, "online-sound": 45, "gray-rows": 25, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "online-sound": 45, "gray-rows": 25, "keep-played": 15, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

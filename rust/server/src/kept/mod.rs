@@ -4,6 +4,7 @@
 
 mod fetch;
 mod folder;
+pub mod played;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::Metadata;
@@ -128,23 +129,34 @@ pub async fn follow_changes(State(state): State<Arc<AppState>>, request: Request
 struct Settings {
     /// `None` is no limit.
     limit_gb: Option<u64>,
+    /// Songs of a source Aurora brings along are kept once they have played.
+    #[serde(default)]
+    played: bool,
 }
 
 fn settings_file(db_path: &Path) -> PathBuf {
     db_path.with_file_name("kept.json")
 }
 
+fn read_settings(db_path: &Path) -> Settings {
+    let read = std::fs::read(settings_file(db_path)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    read.unwrap_or(Settings { limit_gb: Some(USUAL_LIMIT), played: false })
+}
+
+fn write_settings(db_path: &Path, settings: &Settings) -> std::io::Result<()> {
+    let file = settings_file(db_path);
+    let new = file.with_extension("json.new");
+    std::fs::write(&new, serde_json::to_vec(settings)?)?;
+    std::fs::rename(new, file)
+}
+
 /// In bytes; `None` is no limit.
 fn limit(db_path: &Path) -> Option<u64> {
-    let read = std::fs::read(settings_file(db_path)).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok());
-    read.map_or(Some(USUAL_LIMIT), |s| s.limit_gb).map(|gb| gb.saturating_mul(GB))
+    read_settings(db_path).limit_gb.map(|gb| gb.saturating_mul(GB))
 }
 
 pub fn set_limit(db_path: &Path, limit_gb: Option<u64>) -> std::io::Result<()> {
-    let file = settings_file(db_path);
-    let new = file.with_extension("json.new");
-    std::fs::write(&new, serde_json::to_vec(&Settings { limit_gb })?)?;
-    std::fs::rename(new, file)
+    write_settings(db_path, &Settings { limit_gb, ..read_settings(db_path) })
 }
 
 // ── What there is ────────────────────────────────────────────────────

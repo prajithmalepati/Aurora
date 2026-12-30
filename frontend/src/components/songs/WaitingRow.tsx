@@ -1,5 +1,5 @@
 import { memo } from "react"
-import { X } from "lucide-react"
+import { ArrowDownToLine, X } from "lucide-react"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -9,7 +9,9 @@ import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { Equalizer } from "@/components/ui/Equalizer"
 import type { Song, WaitingSong } from "@/types"
+import { device } from "@/lib/android"
 import { formatDuration } from "@/lib/utils"
+import { usePlayed } from "@/stores/playedStore"
 import { usePlayerStore } from "@/stores/playerStore"
 
 export interface WaitingActions {
@@ -45,6 +47,7 @@ export const WaitingRow = memo(function WaitingRow({ row, at, before, colSpan, a
     disabled: { draggable: true, droppable: !isDraggable },
   })
   const { maybe } = row
+  const kept = usePlayed((s) => s.from.has(row.outside?.id ?? ""))
   const stand = actions.standIn(row)
   const song = stand === "absent" ? null : stand
   const current = usePlayerStore((s) => !!song && s.currentSong?.id === song.id)
@@ -96,7 +99,8 @@ export const WaitingRow = memo(function WaitingRow({ row, at, before, colSpan, a
               </div>
             </>
           ) : (
-            <span className="flex-none text-[13px] text-[var(--text-3)]">
+            <span className="flex flex-none items-center gap-1.5 text-[13px] text-[var(--text-3)]">
+              {song && kept && <ArrowDownToLine className="h-3 w-3" strokeWidth={2} role="img" aria-label={`Kept on this ${device}`} />}
               {song ? "From YouTube" : stand === "absent" ? "Not found on YouTube" : "Not in your library"}
             </span>
           )}

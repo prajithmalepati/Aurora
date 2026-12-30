@@ -27,7 +27,7 @@ export function useMusicServer(): DrawnSetting[] {
     { ...STORAGE, ...ADD_STORAGE, row: <ConnectStorageRow /> },
     ...(kept ? [{
       ...KEPT, id: "kept", name: `Songs kept on this ${device}`,
-      line: <KeptLine status={kept} />, control: <KeptLimit status={kept} />,
+      line: <KeptLine status={kept} />, control: <KeptLimit limit={kept.limit} onChange={(gb) => void useKept.getState().setLimit(gb)} />,
     }] : []),
   ]
 }

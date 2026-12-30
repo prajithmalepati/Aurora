@@ -11,7 +11,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { buildPlaylistQueue, coversOf, playlistSongToSong, standIn } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, coversOf, keptBy, playlistSongToSong, standIn } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
@@ -45,6 +45,7 @@ import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from
 import { SongTable } from "@/components/songs/SongTable"
 import type { WaitingActions } from "@/components/songs/WaitingRow"
 import { useOutside } from "@/stores/outsideStore"
+import { usePlayed } from "@/stores/playedStore"
 import { useReveal } from "@/stores/revealStore"
 import { chooseOnYouTube, useRowSource } from "@/stores/youtubeStore"
 import { CoverImage } from "@/components/ui/CoverImage"
@@ -235,10 +236,11 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
   const youTube = useRowSource()
   const known = useOutside((s) => s.known)
+  const kept = usePlayed((s) => s.from)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- what YouTube turned out not to have is left out
-  const playable = useMemo(() => buildPlaylistQueue(lines, youTube), [lines, youTube, known])
+  const playable = useMemo(() => buildPlaylistQueue(lines, youTube), [lines, youTube, known, kept])
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a cover that YouTube turned out to have comes in
-  const covers = useMemo(() => coversOf(lines, youTube), [lines, youTube, known])
+  const covers = useMemo(() => coversOf(lines, youTube), [lines, youTube, known, kept])
 
   const waitingActions = useMemo<WaitingActions>(() => ({
     answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
@@ -311,7 +313,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
 
   const missing = activePlaylist.waiting?.length ?? 0
   // while gray rows can play they count as songs, as in the side bar
-  const counted = [...activePlaylist.songs, ...(youTube ? (activePlaylist.waiting ?? []) : [])]
+  const there = (activePlaylist.waiting ?? []).filter((row) => youTube || keptBy(row))
+  const counted = [...activePlaylist.songs, ...there]
+  const lacking = missing - there.length
   const totalDuration = counted.reduce((sum, s) => sum + (s.duration ?? 0), 0)
 
   const formatTotal = (seconds: number) => {
@@ -376,7 +380,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           <>
             {`${counted.length} ${counted.length === 1 ? "song" : "songs"}`}
             {totalDuration > 0 && <span className="count-length"> · {formatTotal(totalDuration)}</span>}
-            {missing > 0 && !youTube && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
+            {lacking > 0 && <span className="count-more" title={`${lacking} not in your library`}> · {lacking} missing</span>}
             <KeptCount of={{ playlist: activePlaylist.id }} />
           </>
         }
