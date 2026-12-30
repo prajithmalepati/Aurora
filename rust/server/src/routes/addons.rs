@@ -1742,6 +1742,18 @@ pub struct ArtworkParams {
     pub url: String,
     /// The addon that supplied `url`. Only needed for loopback artwork.
     pub addon: Option<String>,
+    /// 480 for the large pictures.
+    pub size: Option<u32>,
+}
+
+/// The largest cover there is.
+async fn fetch_large_cover(addons: &AddonState, owner: Option<&Owner>, url: &str) -> Result<(String, Vec<u8>), (StatusCode, String)> {
+    if let Some(larger) = crate::routes::sources::youtube::larger_cover(url)
+        && let Ok(cover) = fetch_cover(addons, owner, larger).await
+    {
+        return Ok(cover);
+    }
+    fetch_cover(addons, owner, url).await
 }
 
 /// A cover's kind and bytes.
@@ -1772,10 +1784,18 @@ pub async fn addon_artwork(
     };
     let (ct, body) = match played::picture(&state, &params.url).await {
         Some((kind, bytes)) => (kind.to_string(), bytes),
-        None => match fetch_cover(&state.addon_state, owner.as_ref(), &params.url).await {
-            Ok(cover) => cover,
-            Err((status, message)) => return detail(status, message),
-        },
+        None => {
+            let large = params.size.is_some_and(|size| size > 160);
+            let cover = if large {
+                fetch_large_cover(&state.addon_state, owner.as_ref(), &params.url).await
+            } else {
+                fetch_cover(&state.addon_state, owner.as_ref(), &params.url).await
+            };
+            match cover {
+                Ok(cover) => cover,
+                Err((status, message)) => return detail(status, message),
+            }
+        }
     };
     let mut out = Response::new(Body::from(body));
     let h = out.headers_mut();

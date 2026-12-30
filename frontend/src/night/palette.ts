@@ -260,13 +260,22 @@ export function paletteShown(url: string | null, held: { url: string; palette: P
   return (url && held?.palette) || PLACEHOLDER_PALETTE
 }
 
+/** The middle of a picture that is wider or taller than a cover, as the pages show it: what lies beside it on a video's
+ *  picture is no part of the cover, nor of its colours. */
+export function drawSquare(to: CanvasRenderingContext2D, image: CanvasImageSource, size: number): void {
+  const { naturalWidth: w = 0, naturalHeight: h = 0 } = image as HTMLImageElement
+  const side = Math.min(w, h)
+  if (side && w !== h) to.drawImage(image, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size)
+  else to.drawImage(image, 0, 0, size, size)
+}
+
 /** Palette of an already-loaded picture. Throws if the picture is from another origin without CORS. */
 export function paletteOfImage(image: CanvasImageSource): Palette {
   const canvas = document.createElement("canvas")
   canvas.width = canvas.height = 48
   const ctx = canvas.getContext("2d", { willReadFrequently: true })
   if (!ctx) return PLACEHOLDER_PALETTE
-  ctx.drawImage(image, 0, 0, 48, 48)
+  drawSquare(ctx, image, 48)
   return readPalette(ctx.getImageData(0, 0, 48, 48).data)
 }
 

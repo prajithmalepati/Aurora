@@ -49,6 +49,8 @@ describe("covers", () => {
   })
 
   it("of an add-on go through the proxy under its name", () => {
+    expect(coverAddress({ source: "addon:aurora.youtube", artwork_url: "https://img.example/a.png" }, 480)).toMatch(/&size=480$/)
+    expect(coverAddress({ source: "addon:org.example", artwork_url: "https://img.example/a.png" }, 480)).not.toContain("size")
     expect(coverSrc({ source: "addon:org.example", artwork_url: "https://img.example/a.png" }, 160)).toBe(
       "http://127.0.0.1:8001/api/addons/artwork?url=https%3A%2F%2Fimg.example%2Fa.png&addon=org.example&token=t",
     )
