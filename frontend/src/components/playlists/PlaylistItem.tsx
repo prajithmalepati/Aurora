@@ -1,8 +1,5 @@
 import type { Playlist } from "@/types"
-import { playlistThumbnail } from "@/lib/playlistImage"
-import { getBaseUrl, withToken } from "@/lib/api"
-import { CoverImage } from "@/components/ui/CoverImage"
-import { CoverStack } from "./CoverStack"
+import { PlaylistPicture } from "./PlaylistPicture"
 import { KeptMark } from "@/components/kept/KeptCount"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
@@ -19,9 +16,6 @@ interface PlaylistItemProps {
 }
 
 export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps) {
-  const storedImage = playlist.image_url ? withToken(`${getBaseUrl()}${playlist.image_url}`) : null
-  const tile = playlistThumbnail(playlist.name)
-
   const target = () => playlistTarget(playlist)
   const count = playlist.song_count
   // songs held over it light it like the open one
@@ -35,18 +29,8 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
       aria-current={isActive ? "page" : undefined}
       className={`relative gap-2.5 py-1.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(lit)}`}
     >
-      {/* Thumbnail — 32x32 square */}
       <span className="flex-shrink-0">
-        <CoverImage
-          src={storedImage}
-          alt=""
-          className="w-8 h-8 mr-3.5 rounded-[7px] object-cover"
-          fallback={
-            <CoverStack kind="playlists" id={playlist.id}>
-              <span className="block" style={{ background: tile }} />
-            </CoverStack>
-          }
-        />
+        <PlaylistPicture playlist={playlist} />
       </span>
 
       {/* Name + count */}

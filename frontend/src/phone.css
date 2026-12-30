@@ -152,6 +152,13 @@ html[data-phone="wide"]:not([data-night-now]) .tab-bar {
 html[data-phone][data-keyboard] .night-float {
   display: none !important;
 }
+/* On its side the page is only this low with the keyboard open, and lower at once, a moment before it hears why.
+   Until then the bar would lie on the field, and a tap on the field press Mix. */
+@media (max-height: 240px) {
+  html[data-phone] .night-float {
+    display: none !important;
+  }
+}
 
 /* the player as one slim line: cover, title, play, next */
 html[data-phone] .night-bar {
@@ -548,11 +555,82 @@ html[data-phone="wide"] .app-menu {
 html[data-phone] .app-menu[data-placed] {
   animation: phone-up 0.22s cubic-bezier(0.23, 1, 0.32, 1);
 }
+/* the list that an entry opens stands in the menu's place */
+html[data-phone] .app-menu[data-under] {
+  display: none;
+}
+html[data-phone] .app-menu-side[data-placed] {
+  animation-name: phone-on;
+}
+html[data-phone] .app-menu-top {
+  margin: -8px -8px 0;
+  padding: 18px 14px 12px;
+  touch-action: none;
+}
+/* what the finger pulls it down by */
+html[data-phone] .app-menu-top::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-2);
+}
+html[data-phone] .app-menu-head {
+  gap: 14px;
+  padding: 0;
+}
+html[data-phone] .app-menu-head .app-menu-picture {
+  --by: 1.75;
+}
+html[data-phone] :is(.app-menu-cover, .app-menu-head .app-menu-picture > img) {
+  width: 56px;
+  height: 56px;
+  border-radius: 11px;
+}
+html[data-phone] .app-menu-about {
+  font-size: 14px;
+}
+html[data-phone] .app-menu-about b {
+  font-size: 17px;
+}
+html[data-phone] .app-menu-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  width: 100%;
+  font-size: 17px;
+  font-weight: 650;
+}
 html[data-phone] .app-menu .menu-item {
   min-height: 48px;
-  gap: 14px;
+  gap: 16px;
   padding: 0 14px;
   font-size: 16px;
+}
+html[data-phone] .app-menu .menu-item:not([data-item="new"]) .app-menu-icon {
+  width: 20px;
+}
+html[data-phone] .app-menu .app-menu-icon svg {
+  width: 20px;
+  height: 20px;
+}
+html[data-phone] .app-menu-tiles {
+  gap: 8px;
+  margin: 0 4px 10px;
+}
+html[data-phone] .app-menu .app-menu-tiles .menu-item {
+  min-height: 68px;
+  gap: 7px;
+  padding: 0 2px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+html[data-phone] .app-menu .menu-item:is(:has(.app-menu-picture), [data-item="new"]) {
+  min-height: 52px;
 }
 html[data-phone] .app-menu-field {
   min-height: 44px;
@@ -560,6 +638,12 @@ html[data-phone] .app-menu-field {
 }
 html[data-phone] .app-menu-list {
   max-height: 40dvh;
+}
+@keyframes phone-on {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
 }
 @keyframes phone-up {
   from {

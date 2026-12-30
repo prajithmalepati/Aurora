@@ -2,31 +2,27 @@
    focus back when it closes. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ChevronRight, ListEnd, ListPlus, ListStart, ListMusic, Play, Plus, Tag, type LucideIcon } from "lucide-react"
-import { onNewSize } from "@/lib/phone"
+import { ChevronLeft, ChevronRight } from "lucide-react"
+import { onNewSize, usePhone } from "@/lib/phone"
 import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
+import { ICONS } from "./icons"
 import { headingFor, itemsFor } from "./items"
 import { place, step } from "./keys"
 import { MenuDialogs } from "./MenuDialogs"
+import { MenuHead } from "./MenuHead"
+import { sheetDrag } from "./sheetDrag"
 import { PlaylistList, TagList } from "./Submenus"
 import { closeMenu, useMenu, type OpenMenu } from "@/stores/menuStore"
 import type { Item, ItemId } from "@/lib/menuTarget"
 import "./menu.css"
 
-const ICONS: Partial<Record<ItemId, LucideIcon>> = {
-  play: Play,
-  next: ListStart,
-  queue: ListEnd,
-  playlists: ListMusic,
-  addToLibrary: Plus,
-  tags: Tag,
-}
-
 /** how long a submenu stays when the pointer crosses to another entry, on its way to it */
 const LINGER = 200
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
+
+const NAMES: Partial<Record<ItemId, string>> = { playlists: "Add to playlist", tags: "Tags" }
 
 const entries = (menu: Element) => [...menu.querySelectorAll<HTMLElement>("[data-item]")]
 
@@ -49,7 +45,11 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const [sub, setSub] = useState<ItemId | null>(null)
   const { target } = menu
   const groups = itemsFor(target)
-  const heading = headingFor(target)
+  const phone = usePhone()
+  const { songs, light } = useMenu((s) => s.look)
+  const lit = light ? ({ "--edge": light } as React.CSSProperties) : undefined
+  // on a phone the list takes the menu's place
+  const under = !!sub && !!phone
 
   useLayoutEffect(() => {
     const el = root.current!
@@ -120,7 +120,9 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const onKeyDown = (event: React.KeyboardEvent) => {
     // the menu's keys are no shortcuts of the player
     event.stopPropagation()
-    const on = (document.activeElement as HTMLElement | null)?.dataset.item as ItemId | undefined
+    const focus = document.activeElement as HTMLElement | null
+    const on = focus?.dataset.item as ItemId | undefined
+    const tiles = focus?.closest(".app-menu-tiles")
     if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault()
       closeMenu()
@@ -128,6 +130,13 @@ function Menu({ menu }: { menu: OpenMenu }) {
       event.preventDefault()
       if (sub === on) side.current?.querySelector("input")?.focus()
       else openSub(on)
+    } else if (tiles && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      event.preventDefault()
+      const beside = event.key === "ArrowRight" ? focus!.nextElementSibling : focus!.previousElementSibling
+      ;(beside as HTMLElement | null)?.focus()
+    } else if (tiles && event.key === "ArrowDown") {
+      event.preventDefault()
+      entries(root.current!).find((el) => !tiles.contains(el))?.focus()
     } else move(root.current!, event)
   }
 
@@ -154,16 +163,22 @@ function Menu({ menu }: { menu: OpenMenu }) {
       <div
         ref={root}
         role="menu"
-        aria-label={heading ?? "Actions"}
+        aria-label={headingFor(target) ?? "Actions"}
         tabIndex={-1}
         className="menu app-menu"
+        data-under={under || undefined}
+        style={lit}
         onKeyDown={onKeyDown}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {heading && <p className="app-menu-heading">{heading}</p>}
+        {target.kind !== "setting" && (
+          <div className="app-menu-top" onPointerDown={phone ? sheetDrag : undefined}>
+            <MenuHead target={target} songs={songs} />
+          </div>
+        )}
         {groups.map((group, n) => (
-          <div key={group[0].id} role="group">
-            {(n > 0 || heading) && <div role="separator" className="app-menu-line" />}
+          <div key={group[0].id} role="group" className={group[0].id === "play" ? "app-menu-tiles" : undefined}>
+            {n > 0 && groups[n - 1][0].id !== "play" && <div role="separator" className="app-menu-line" />}
             {group.map((item) => {
               const Icon = ICONS[item.id]
               return (
@@ -184,9 +199,9 @@ function Menu({ menu }: { menu: OpenMenu }) {
                   onClick={() => (item.submenu ? openSub(item.id) : run(item.id, target))}
                 >
                   <span className="app-menu-icon" aria-hidden="true">
-                    {Icon && <Icon size={16} strokeWidth={1.75} />}
+                    <Icon size={16} strokeWidth={1.75} fill={item.id === "play" ? "currentColor" : "none"} />
                   </span>
-                  {item.label}
+                  <span className="app-menu-word">{item.label}</span>
                   {item.submenu && <ChevronRight className="app-menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />}
                 </button>
               )
@@ -199,13 +214,22 @@ function Menu({ menu }: { menu: OpenMenu }) {
           key={sub}
           ref={side}
           role="menu"
-          aria-label={sub === "tags" ? "Tags" : "Add to playlist"}
+          aria-label={NAMES[sub]}
           className="menu app-menu app-menu-side"
+          style={lit}
           onKeyDown={onSideKeyDown}
           onPointerEnter={() => clearTimeout(linger.current)}
           onContextMenu={(e) => e.preventDefault()}
         >
-          {sub === "tags" ? <TagList target={target} /> : <PlaylistList target={target} icon={ListPlus} />}
+          {phone && (
+            <div className="app-menu-top" onPointerDown={sheetDrag}>
+              <button type="button" className="app-menu-back" aria-label="Back to the menu" onClick={closeSub}>
+                <ChevronLeft size={22} strokeWidth={1.75} aria-hidden="true" />
+                {NAMES[sub]}
+              </button>
+            </div>
+          )}
+          {sub === "tags" ? <TagList target={target} /> : <PlaylistList target={target} />}
         </div>
       )}
     </>

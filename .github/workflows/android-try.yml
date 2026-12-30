@@ -204,10 +204,14 @@ jobs:
           npx vitest run
 
   emulator:
-    name: Emulator
+    name: Emulator (${{ matrix.part }})
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [phone, pictures]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -258,15 +262,10 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           sdcard-path-or-size: 200M
-          # one after the other whatever comes of them; the last line says whether a check failed
-          script: |
-            node scripts/android-try/drive.mjs apk/aurora-x86_64.apk songs out || touch failed
-            node scripts/android-try/phone.mjs songs out/phone apk/aurora-x86_64.apk || touch failed
-            node scripts/android-try/pictures.mjs demo out/pictures apk/aurora-arm64.apk || touch failed
-            test ! -e failed
+          script: bash scripts/android-try/${{ matrix.part }}.sh
 
       - name: What was heard
-        if: always()
+        if: always() && matrix.part == 'phone'
         run: |
           mkdir -p out
           if [ -s heard.wav ]; then
@@ -280,7 +279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: emulator
+          name: ${{ matrix.part }}
           path: out/
 
   cost:

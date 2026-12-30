@@ -1,8 +1,8 @@
-// pictures.mjs <songs> <out> <handout apk>: a fresh install with a library of covers, every page as a phone shows
+// pictures.mjs <songs> <out> <apk> <handout apk>: a fresh install with a library of covers, every page as a phone shows
 // it, upright and on its side; then whether the app that is handed out starts.
 import { APP, adb, allowUntil, click, connect, into, key, log, page, sh, shot, sleep, socket, until } from "./lib.mjs"
 
-const [songsDir, dir, handout] = process.argv.slice(2)
+const [songsDir, dir, apk, handout] = process.argv.slice(2)
 into(dir)
 let failures = 0
 function check(what, good) {
@@ -45,15 +45,21 @@ async function finger(selector) {
   if (at?.x) sh(`input tap ${at.x} ${at.y}`)
   await sleep(3)
 }
+/** What the page was told of fingers, and which place of the bar it is at. */
+const listen = () =>
+  page(`window.__fingers = []; for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel", "click"]) addEventListener(name, (e) => window.__fingers.push(name.replace("pointer", "") + " " + Math.round(e.clientX) + "," + Math.round(e.clientY) + " " + (e.target.className || e.target.tagName)), true); return true`)
+const told = () =>
+  page(`const all = window.__fingers?.splice(0) ?? []; return document.querySelector(".tab[aria-current]")?.textContent + ": " + (all.length > 12 ? [...all.slice(0, 6), "… " + all.length + " …", ...all.slice(-5)] : all).join(" | ")`)
 const clear = () =>
   page(`const s = getComputedStyle(document.documentElement), f = document.activeElement?.getBoundingClientRect()
     return { shape: document.documentElement.dataset.phone, width: innerWidth, height: innerHeight, top: s.getPropertyValue("--safe-top"), right: s.getPropertyValue("--safe-right"), bottom: s.getPropertyValue("--safe-bottom"), left: s.getPropertyValue("--safe-left"), keyboard: document.documentElement.hasAttribute("data-keyboard"), field: f && [Math.round(f.top), Math.round(f.bottom)] }`)
 async function keyboard(name) {
+  log("before the field:", await told())
   await finger(".view-search input")
   // the page hears of the keyboard a moment after the system has made it lower
   await until("the page knows of the keyboard", `return document.documentElement.hasAttribute("data-keyboard")`, 10)
   const now = await clear()
-  log(name, q(now))
+  log(name, q(now), await told())
   check(`${name}: the keyboard is open`, /mInputShown=true/.test(sh("dumpsys input_method")) && now.keyboard)
   check(`${name}: the field is in sight`, !!now.field && now.field[0] >= 0 && now.field[1] <= now.height)
   await picture(name)
@@ -61,12 +67,13 @@ async function keyboard(name) {
 }
 
 async function setUp() {
-  log("clear:", sh(`pm clear ${APP}`))
+  log("install:", adb("install", "-r", apk), "clear:", sh(`pm clear ${APP}`))
   sh("rm -rf /sdcard/Music && mkdir -p /sdcard/Music")
   log("push:", adb("push", `${songsDir}/.`, "/sdcard/Music/"))
   sh("content call --uri content://media --method scan_volume --arg external_primary")
   // a phone in the light theme is the one that would draw dark icons on the sky
   sh("cmd uimode night no")
+  sh("wm dismiss-keyguard")
   sh(`am start -W -n ${APP}/.MainActivity`)
   await connect()
   await until("window", `return !!document.querySelector(".first-sleeve")`)
@@ -89,6 +96,7 @@ async function setUp() {
   // the window reads again what was made beside it, and draws its scene as a phone with a graphics chip does
   await page(`location.reload(); return true`)
   await sleep(20)
+  await listen()
   log("3D scene:", await page(`return !document.querySelector(".night-gl[data-flat]")`))
 }
 
@@ -127,8 +135,21 @@ async function upright() {
   check(`the playlists stay while the keyboard opens (${q(now)})`, now.open === true && now.keyboard === true)
   await picture("07b-search-a-playlist")
   // the keyboard, the playlists, the menu; one press more would leave the app
-  for (let i = 0; i < 3 && (await page(`return !!document.querySelector(".app-menu")`)) === true; i++) await back()
-  check("Back closes the menu and stays in the app", (await page(`return !document.querySelector(".app-menu") && document.visibilityState === "visible"`)) === true)
+  for (let i = 0; i < 3 && (await page(`return !!document.querySelector(".app-menu")`)) === true; i++) {
+    await back()
+    log("after Back:", q(await playlists()))
+  }
+  check("Back closes the menu and stays in the app", (await until("the menu is closed", `return !document.querySelector(".app-menu") && document.visibilityState === "visible"`, 10)) === true)
+  await hold("Night on Bald Mountain")
+  const top = await page(`const r = document.querySelector(".app-menu-head")?.getBoundingClientRect(); return r && { x: Math.round((r.x + r.width / 2) * devicePixelRatio), y: Math.round((r.y + r.height / 2) * devicePixelRatio) }`)
+  await told()
+  // slowly: the emulator takes so long to say the finger is down that a short swipe ends without one move, as a tap
+  if (top?.x) sh(`input swipe ${top.x} ${top.y} ${top.x} ${top.y + 900} 3000`)
+  await sleep(2)
+  await picture("07c-pulled-down")
+  const pulled = await told()
+  log("told:", pulled)
+  check("a finger pulls the menu down and it closes", / move /.test(pulled) && !/click/.test(pulled) && (await page(`return !document.querySelector(".app-menu") && document.visibilityState === "visible"`)) === true)
   await hold("Night on Bald Mountain")
   await tap('[role="menu"] [role="menuitem"]', "Edit details")
   await picture("08-dialog")

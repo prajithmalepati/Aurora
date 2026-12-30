@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Song } from "@/types"
 import { folderOf } from "@/lib/folderOf"
-import { headingFor, itemsFor } from "../items"
+import { headingFor, headOf, itemsFor } from "../items"
 import { isMenuKey, place, step } from "../keys"
 import { albumTarget, queueTarget, songsTarget } from "../targets"
 import { usePlayerStore } from "@/stores/playerStore"
@@ -22,16 +22,14 @@ describe("itemsFor", () => {
     expect(labels({ ...one, trim: () => {}, removeFromPlaylist: () => {} })).toEqual([
       ["Play", "Play next", "Add to queue"],
       ["Add to playlist", "Tags"],
-      ["Go to album", "Go to artist", "Show folder"],
-      ["Edit details", "Trim"],
-      ["Remove from this playlist"],
+      ["Go to album", "Go to artist", "Show folder", "Edit details", "Trim", "Remove from this playlist"],
       ["Delete from library"],
     ])
   })
 
   it("leaves out what has nothing behind it", () => {
-    expect(labels({ kind: "songs", music, count: 1, album: null, artist: "B", local: false })[2]).toEqual(["Go to artist"])
-    expect(labels({ ...one, onAlbumPage: true })[2]).toEqual(["Go to artist", "Show folder"])
+    expect(labels({ kind: "songs", music, count: 1, album: null, artist: "B", local: false })[2]).toEqual(["Go to artist", "Edit details"])
+    expect(labels({ ...one, onAlbumPage: true })[2]).toEqual(["Go to artist", "Show folder", "Edit details"])
   })
 
   it("works on several songs and says how many", () => {
@@ -45,7 +43,7 @@ describe("itemsFor", () => {
 
   it("lets the words of a server's song be edited, and nothing about its file", () => {
     expect(labels({ ...one, local: false, server: true })).toEqual([
-      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist"], ["Edit details"],
+      ["Play", "Play next", "Add to queue"], ["Add to playlist", "Tags"], ["Go to album", "Go to artist", "Edit details"],
     ])
     expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).not.toContain("Delete from library")
     expect(labels({ kind: "queue", music, index: 0, current: true, server: true }).flat()).toContain("Edit details")
@@ -89,7 +87,7 @@ describe("itemsFor", () => {
   })
 
   it("offers to show the playing song in its list, and no other", () => {
-    expect(labels({ kind: "queue", music, index: 0, current: true, show: true })).toContainEqual(["Show in list"])
+    expect(labels({ kind: "queue", music, index: 0, current: true, show: true })).toContainEqual(["Show in list", "Edit details"])
     const song = { id: 1, source: "local" } as Song
     usePlayerStore.setState({ currentSong: song, queue: [song, song], queueIndex: 0, queuePlaylistId: null, queueFrom: null })
     expect(queueTarget(song, 0, true)).toMatchObject({ show: true })
@@ -102,7 +100,7 @@ describe("itemsFor", () => {
 
   it("moves a waiting song up and down, where it has somewhere to go", () => {
     const queued: Target = { kind: "queue", music, index: 2, current: false, up: true, down: true }
-    expect(labels(queued)[1]).toEqual(["Move up", "Move down"])
+    expect(labels(queued)).toContainEqual(["Move up", "Move down", "Remove from the queue"])
     expect(labels({ ...queued, up: false, down: false }).flat()).not.toContain("Move up")
     usePlayerStore.setState({ queue: [1, 2, 3, 4].map((id) => ({ id }) as Song), queueIndex: 0 })
     const at = (i: number) => queueTarget({ id: i + 1, source: "local" } as Song, i, i === 0)
@@ -122,6 +120,17 @@ describe("itemsFor", () => {
     const sp = { id: 1, name: "s", query: "x" } as Extract<Target, { kind: "smart" }>["sp"]
     expect(labels({ kind: "smart", music, sp }).slice(2)).toEqual([["Edit in Mix", "Rename"], ["Delete"]])
     expect(labels({ kind: "album", music, name: "A", album: "A", artist: "B" }).flat()).not.toContain("Delete")
+  })
+
+  it("says at its top what it is about", () => {
+    const song = { id: 1, title: "Undertow", artist: "Warpaint" } as Song
+    const head = (t: Target, first?: Song) => headOf(t as Parameters<typeof headOf>[0], first)
+    expect(head(one, song)).toEqual({ name: "Undertow", line: "Warpaint" })
+    // before a cover's song is known
+    expect(head(one)).toEqual({ name: "A", line: "B" })
+    expect(head({ ...one, count: 3 }, song)).toEqual({ name: "3 songs" })
+    expect(head({ kind: "folder", music, path: "D:\\Music\\Rock\\" })).toEqual({ name: "Rock", line: "Folder" })
+    expect(head({ kind: "playlist", music, id: 1, name: "p", count: 1 })).toEqual({ name: "p", line: "1 song" })
   })
 
   it("offers Reset on a changed setting only", () => {
