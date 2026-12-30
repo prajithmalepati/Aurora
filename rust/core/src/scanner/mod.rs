@@ -288,7 +288,7 @@ fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
 // ReplayGain extraction
 // ---------------------------------------------------------------------------
 
-/// ReplayGain of a tag: MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
+/// ReplayGain of a tag: MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms), and what Opus has in its place.
 fn replaygain_of(tag: Option<&lofty::tag::Tag>) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::tag::ItemKey;
 
@@ -321,6 +321,12 @@ fn replaygain_of(tag: Option<&lofty::tag::Tag>) -> (Option<f64>, Option<f64>, Op
                 }
             }
         }
+    }
+
+    // R128 gains are 256ths of a decibel in 16 bits (RFC 7845, 5.2.1) and aim 5 dB lower than ReplayGain does
+    let r128 = |key| Some(f64::from(tag.get_string(key)?.trim().parse::<i16>().ok()?) / 256.0 + 5.0);
+    if track_gain.is_none() && album_gain.is_none() {
+        (track_gain, album_gain) = (r128(ItemKey::R128TrackGain), r128(ItemKey::R128AlbumGain));
     }
 
     (track_gain, track_peak, album_gain, album_peak)

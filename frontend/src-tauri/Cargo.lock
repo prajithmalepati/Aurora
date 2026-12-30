@@ -324,6 +324,7 @@ name = "aurora_audio"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "opus-pure",
  "rodio",
  "serde",
  "symphonia",

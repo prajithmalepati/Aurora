@@ -11,6 +11,9 @@ mod error;
 mod guard;
 mod limiter;
 mod mixdown;
+mod opus;
+#[cfg(test)]
+mod opus_tests;
 mod output;
 mod path;
 mod probe;

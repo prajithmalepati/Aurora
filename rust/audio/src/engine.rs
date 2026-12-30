@@ -1,4 +1,5 @@
 use crate::ahead::{BoxedDecoder, Fault, Files, Leash, Opened, Ring, Watched, decode_ahead, real_files};
+use crate::opus::{OpusSource, is_opus};
 use crate::equalizer::{Equalized, Equalizer, Gains};
 use crate::limiter::Limited;
 use crate::output::{ErrorSink, OpenOutput, Output};
@@ -544,23 +545,26 @@ fn contain<T>(f: impl FnOnce() -> Result<T, AudioError>) -> Result<T, AudioError
 fn decoder_at(files: &Files, fault: &Fault, path: &Path, start: f64) -> Result<BoxedDecoder, AudioError> {
     contain(|| {
         let (file, len) = files(path).map_err(|e| AudioError::Decode(e.to_string()))?;
-        let file = Watched { file, fault: fault.clone() };
-        let mut builder = rodio::Decoder::builder()
-            .with_data(BufReader::new(file))
-            .with_byte_len(len);
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            builder = builder.with_hint(ext);
-        }
-        let mut decoder = builder
-            .build()
-            .map_err(|e| AudioError::Decode(e.to_string()))?;
+        let mut file = BufReader::new(Watched { file, fault: fault.clone() });
+        let opus = is_opus(&mut file).map_err(|e| AudioError::Decode(e.to_string()))?;
+        let mut decoder: BoxedDecoder = if opus {
+            Box::new(OpusSource::open(file)?)
+        } else {
+            let mut builder = rodio::Decoder::builder().with_data(file).with_byte_len(len);
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                builder = builder.with_hint(ext);
+            }
+            Box::new(builder.build().map_err(|e| AudioError::Decode(e.to_string()))?)
+        };
         if start >= START_EPS {
             // The decoder rounds down, and a frame's time is seldom a whole number of nanoseconds.
             let half_a_frame = 0.5 / f64::from(decoder.sample_rate().get());
-            Source::try_seek(&mut decoder, Duration::from_secs_f64(start + half_a_frame))
+            decoder
+                .try_seek(Duration::from_secs_f64(start + half_a_frame))
                 .map_err(|e| AudioError::Seek(e.to_string()))?;
         }
-        Ok(crate::mixdown::to_stereo(Box::new(decoder), || crate::probe::layout(path)))
+        // Opus names its channels only by how many there are
+        Ok(crate::mixdown::to_stereo(decoder, || if opus { None } else { crate::probe::layout(path) }))
     })
 }
 
