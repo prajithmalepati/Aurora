@@ -31,13 +31,13 @@ describe("under words that cannot follow the song", () => {
   })
   it("with the lookup on says only that there is no timed version", () => {
     const html = offer(plain, true)
-    expect(html).toContain("No timed version found.")
+    expect(html).toContain("Nobody has timed these lyrics yet")
     expect(html).not.toContain("<button")
     expect(html).not.toContain("no timing")
   })
   it("does not say so before the answer is there, or when none came", () => {
     expect(offer(plain, true, true)).toContain("Looking for timed lyrics…")
-    expect(offer(plain, true, true)).not.toContain("No timed version")
+    expect(offer(plain, true, true)).not.toContain("Nobody has timed")
     expect(offer({ ...plain, failed: true }, true)).toContain("Couldn't reach lrclib.net.")
   })
   it("says nothing when the words have times", () => {
