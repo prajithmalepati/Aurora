@@ -43,9 +43,11 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 ## Also in there
 
 <table>
-<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, an equalizer (beta), sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export, playlists from CSV files. Aurora can watch a folder for new music</td></tr>
-<tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
+<tr><td><b>Lyrics</b></td><td>They follow the song. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
+<tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
+<tr><td><b>Looking back</b></td><td>Play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora comes with none and hosts none</td></tr>
 </table>
@@ -68,6 +70,7 @@ Playing music from your computer never needs a connection. This is everything th
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
+| Lyrics in English | Once for each language, after you press Download | A request to GitHub for its files. The lyrics stay on your computer |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
