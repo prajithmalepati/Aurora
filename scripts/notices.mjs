@@ -10,11 +10,12 @@ import { readdir, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { VERSION as PYTHON } from "./android-python.mjs"
 
 /** Licences whose terms can be met inside a GPL-3.0-or-later program. */
 const ALLOWED = new Set([
   "0BSD", "blessing", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0",
-  "CC0-1.0", "CDLA-Permissive-2.0", "ISC", "MIT", "MIT-0", "MPL-2.0", "OFL-1.1", "Unicode-3.0",
+  "CC0-1.0", "CDLA-Permissive-2.0", "ISC", "MIT", "MIT-0", "MPL-2.0", "OFL-1.1", "PSF-2.0", "Unicode-3.0",
   "Unlicense", "Zlib",
 ])
 
@@ -225,6 +226,7 @@ async function others(rust) {
     ["ONNX Runtime by Microsoft (a file downloaded for Telugu, Hindi and Tamil)", "1.31.1", "MIT", "onnxruntime.txt"],
     ["IndicTrans2 by AI4Bharat", "200M distilled, changed for Aurora: quantized and split (source: https://github.com/AI4Bharat/IndicTrans2)",
       "MIT", "indictrans2.txt"],
+    ["Python, with OpenSSL, expat and libffi (Android)", PYTHON, "PSF-2.0 AND Apache-2.0 AND MIT", "python.txt"],
   ]
   return Promise.all(parts.map(async ([name, version, licence, file]) =>
     ({ name, version, licence, texts: [(await readFile(text(file), "utf8")).trim()] })))
