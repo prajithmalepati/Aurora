@@ -127,15 +127,17 @@ impl YouTube {
     }
 
     /// The address of a song's sound, asked for once however many wait for it. `ended`: one that does not work any more.
-    async fn address(&self, id: &str, ended: Option<&str>, when: When) -> Result<Address, Refusal> {
-        let place = self.known.place(id);
+    async fn address(&self, id: &str, opus: bool, ended: Option<&str>, when: When) -> Result<Address, Refusal> {
+        let place = self.known.place(&format!("{id} {opus}"));
         let mut known = place.lock().await;
         match &*known {
             Some(Known::At(at)) if ended != Some(at.url.as_str()) && at.ends > Utc::now().timestamp() + LEAST_LEFT => return Ok(at.clone()),
             Some(Known::Refused(refusal, when)) if when.elapsed() < REFUSED_FOR => return Err(refusal.clone()),
             _ => {}
         }
-        let answer = self.ask_address(id, when).await;
+        // it goes on with the same file: what was AAC before stays so
+        let was_other = matches!(&*known, Some(Known::At(at)) if ended == Some(at.url.as_str()) && at.format != "webm");
+        let answer = self.ask_address(id, opus && !was_other, when).await;
         *known = Some(match &answer {
             Ok(at) => Known::At(at.clone()),
             Err(refusal) => Known::Refused(refusal.clone(), Instant::now()),
@@ -143,8 +145,10 @@ impl YouTube {
         answer
     }
 
-    async fn ask_address(&self, id: &str, when: When) -> Result<Address, Refusal> {
-        let options = ["-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(.{url,ext,live_status})j"];
+    async fn ask_address(&self, id: &str, opus: bool, when: When) -> Result<Address, Refusal> {
+        // at the same size Opus keeps the highs that AAC leaves out
+        let formats = if opus { "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio" } else { "bestaudio[ext=m4a]/bestaudio" };
+        let options = ["-f", formats, "--print", "%(.{url,ext,live_status})j"];
         let answer = self.program.ask(&options, &format!("https://www.youtube.com/watch?v={id}"), when).await?;
         let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
         if answer["live_status"] == "is_live" {
@@ -189,9 +193,9 @@ impl Source for YouTube {
                     Ok(json!({"tracks": found.iter().map(Video::track).collect::<Vec<_>>()}))
                 }
                 Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
-                Call::Stream { id, ended, ahead } => {
+                Call::Stream { id, ended, ahead, opus } => {
                     let when = if ahead { When::Ahead } else { When::Now };
-                    let at = self.address(id, ended, when).await?;
+                    let at = self.address(id, opus, ended, when).await?;
                     Ok(json!({"url": at.url, "format": at.format, "expiresAt": at.ends}))
                 }
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
@@ -290,9 +294,7 @@ impl Video {
 
     fn track(&self) -> Value {
         let (title, artist) = self.names();
-        json!({
-            "id": self.id, "title": title, "artist": artist, "duration": self.seconds, "artworkURL": self.cover, "format": "m4a",
-        })
+        json!({"id": self.id, "title": title, "artist": artist, "duration": self.seconds, "artworkURL": self.cover})
     }
 }
 

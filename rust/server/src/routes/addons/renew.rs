@@ -80,6 +80,7 @@ pub(super) struct Renewal {
     pub song_id: Option<i64>,
     pub addon_id: String,
     pub external_id: String,
+    pub opus: bool,
     /// The link that broke off.
     pub ended: String,
 }
@@ -87,7 +88,7 @@ pub(super) struct Renewal {
 impl Renewal {
     /// The bytes `from..end` of `file` under a new link; `None` when it is not surely the same file.
     pub(crate) async fn go_on(self, file: &SameFile, from: u64, end: u64) -> Option<reqwest::Response> {
-        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id, Some(&self.ended)).await.ok()?;
+        let (url, expires) = fresh_link(&self.state, &self.addon_id, &self.external_id, self.opus, Some(&self.ended)).await.ok()?;
         let owner = enabled_owner(&self.state, &*self.state.conn.lock().await, &self.addon_id);
         let addons: &AddonState = &self.state.addon_state;
         let range = format!("bytes={from}-{}", end.checked_sub(1)?);
