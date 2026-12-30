@@ -14,9 +14,12 @@ pub mod folder_playlists;
 pub mod levels;
 pub mod missing;
 pub mod moved_folder;
+mod open;
+mod opus;
 pub mod peaks;
 pub mod remote;
 pub mod waveforms;
+mod webm;
 
 use regex::Regex;
 use std::path::Path;
