@@ -148,3 +148,64 @@ async fn a_song_that_only_comes_next_is_not_kept_until_it_plays() {
     listen(&f, 1).await;
     until_kept(&f, 2).await;
 }
+
+async fn move_to(f: &Fixture, to: &std::path::Path) -> Answer {
+    let ask = Request::builder().method("PUT").uri("/api/kept/played/place").header("content-type", "application/json");
+    send(&f.app, ask.body(Body::from(json!({"path": to}).to_string())).unwrap()).await
+}
+
+fn names(folder: &std::path::Path) -> Vec<String> {
+    let Ok(all) = std::fs::read_dir(folder) else { return vec![] };
+    let mut names: Vec<_> = all.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+const FOLDER: &str = "Aurora kept songs";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_songs_lie_beside_the_music_and_move_with_the_folder() {
+    let f = fixture(None).await;
+    f.songs(&[entry(&f.files, &id(0), "Boats 0", "Mira Vale - Topic", 200)]);
+    let file = Ranged { bytes: sound(0), kind: "audio/mp4", wait: Duration::ZERO };
+    Mock::given(path(format!("/file/{}", id(0)))).respond_with(file).mount(&f.files).await;
+    let music = tempfile::tempdir().unwrap();
+    let watch = Request::builder().method("POST").uri("/api/watch").header("content-type", "application/json");
+    let answer = send(&f.app, watch.body(Body::from(json!({"path": music.path()}).to_string())).unwrap()).await;
+    assert!(answer.status.is_success(), "{}", answer.json());
+
+    let on = put(&f, "/api/kept/played", json!({"on": true})).await;
+    assert!(on["folder"].as_str().unwrap().ends_with(FOLDER) && on["reachable"] == true, "{on}");
+    save(&f, 0).await;
+    listen(&f, 0).await;
+    until_kept(&f, 1).await;
+    let there = names(&music.path().join(FOLDER));
+    assert!(there.iter().any(|name| name.ends_with(".m4a")), "{there:?}");
+
+    let other = tempfile::tempdir().unwrap();
+    let moved = move_to(&f, other.path()).await.json()["data"].clone();
+    assert_eq!((&moved["songs"], names(&other.path().join(FOLDER))), (&json!(1), there.clone()));
+    assert_eq!(names(music.path()), [""; 0], "the old folder is gone");
+    // the folder itself picked is the same place
+    assert_eq!(move_to(&f, &other.path().join(FOLDER)).await.status, StatusCode::OK);
+    assert_eq!(move_to(&f, &other.path().join("nowhere")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!((status(&f).await["songs"].clone(), names(other.path())), (json!(1), vec![FOLDER.to_string()]));
+
+    // the listener's own file stays when all of Aurora's go
+    std::fs::write(other.path().join(FOLDER).join("notes.txt"), "mine").unwrap();
+    put(&f, "/api/kept/played", json!({"on": false})).await;
+    assert_eq!(names(&other.path().join(FOLDER)), ["notes.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn songs_play_on_while_the_drive_of_the_folder_is_away() {
+    let f = keeping().await;
+    let drive = tempfile::tempdir().unwrap();
+    assert_eq!(move_to(&f, drive.path()).await.status, StatusCode::OK);
+    drop(drive);
+    save(&f, 0).await;
+    assert!(listen(&f, 0).await.body == sound(0));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let away = status(&f).await;
+    assert_eq!((&away["songs"], &away["reachable"], &away["on"]), (&json!(0), &json!(false), &json!(true)));
+}

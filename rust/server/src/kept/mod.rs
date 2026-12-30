@@ -132,6 +132,9 @@ struct Settings {
     /// Songs of a source Aurora brings along are kept once they have played.
     #[serde(default)]
     played: bool,
+    /// Where the folder for these is; `None` is the data folder.
+    #[serde(default)]
+    place: Option<PathBuf>,
 }
 
 fn settings_file(db_path: &Path) -> PathBuf {
@@ -140,7 +143,7 @@ fn settings_file(db_path: &Path) -> PathBuf {
 
 fn read_settings(db_path: &Path) -> Settings {
     let read = std::fs::read(settings_file(db_path)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    read.unwrap_or(Settings { limit_gb: Some(USUAL_LIMIT), played: false })
+    read.unwrap_or(Settings { limit_gb: Some(USUAL_LIMIT), played: false, place: None })
 }
 
 fn write_settings(db_path: &Path, settings: &Settings) -> std::io::Result<()> {

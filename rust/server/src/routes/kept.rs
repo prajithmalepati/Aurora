@@ -1,9 +1,11 @@
 //! Lists kept on this computer: `/api/kept`.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use aurora_core::db::kept as db;
+use aurora_core::db::queries::list_watched_folders;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -22,6 +24,7 @@ pub(crate) fn router() -> axum::Router<Arc<AppState>> {
         .route("/api/kept/offer", get(offer))
         .route("/api/kept/limit", put(limit))
         .route("/api/kept/played", get(played).put(keep_played))
+        .route("/api/kept/played/place", put(place))
         .route("/api/kept/songs/{song_id}", get(copy))
         .route("/api/kept/{id}", delete(stop))
 }
@@ -165,9 +168,35 @@ async fn keep_played(State(state): State<Arc<AppState>>, Json(body): Json<Switch
         Ok(p) => p,
         Err(resp) => return resp,
     };
-    let done = tokio::task::spawn_blocking(move || kept::played::switch(&db_path, body.on)).await;
+    let music = if body.on { most_music(&state).await } else { None };
+    let done = tokio::task::spawn_blocking(move || kept::played::switch(&db_path, body.on, music)).await;
     if !matches!(done, Ok(Ok(()))) {
         return failed(if body.on { "This could not be saved" } else { "Some kept songs could not be removed" });
     }
     played(State(state)).await
+}
+
+/// The listener's folder with the most songs.
+async fn most_music(state: &AppState) -> Option<PathBuf> {
+    let folders = list_watched_folders(&*state.conn.lock().await).ok()?;
+    let largest = folders.iter().max_by_key(|folder| folder["song_count"].as_i64())?;
+    largest["folder_path"].as_str().map(PathBuf::from)
+}
+
+#[derive(Deserialize)]
+struct Place {
+    path: PathBuf,
+}
+
+/// PUT /api/kept/played/place — `{"path": "…"}`: Aurora's folder for these songs is made there, and the kept ones move.
+async fn place(State(state): State<Arc<AppState>>, Json(body): Json<Place>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    match tokio::task::spawn_blocking(move || kept::played::move_to(&db_path, &body.path)).await {
+        Ok(Ok(())) => played(State(state)).await,
+        Ok(Err(e)) if e.kind() == ErrorKind::NotFound => envelope::bad_request("Aurora cannot write in this folder").into_response(),
+        _ => failed("The kept songs could not be moved. They are where they were."),
+    }
 }

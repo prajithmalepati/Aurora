@@ -4,12 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
-use std::io::Write;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
 use aurora_core::db::waiting::{self, Outside};
+use aurora_core::scanner::db::KEPT_FOLDER;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -46,8 +47,12 @@ fn is_ours(name: &str) -> bool {
     })
 }
 
+fn folder_in(place: Option<&Path>, db_path: &Path) -> OwnFolder {
+    OwnFolder::new(place.map_or_else(|| db_path.with_file_name("played"), |place| place.join(KEPT_FOLDER)), is_ours)
+}
+
 fn folder(db_path: &Path) -> OwnFolder {
-    OwnFolder::new(db_path.with_file_name("played"), is_ours)
+    folder_in(read_settings(db_path).place.as_deref(), db_path)
 }
 
 fn stem_of(name: &str) -> &str {
@@ -114,8 +119,9 @@ pub async fn keep(state: &AppState, source: &str, id: &str, sound: (String, Vec<
     let (source, id) = (source.to_string(), id.to_string());
     tokio::task::spawn_blocking(move || {
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        // it may have been switched off while the cover came
-        if !read_settings(&db_path).played {
+        // it may have been switched off while the cover came, and the drive of the folder may be gone
+        let settings = read_settings(&db_path);
+        if !settings.played || settings.place.is_some_and(|place| !place.is_dir()) {
             return Ok(());
         }
         let folder = folder(&db_path);
@@ -187,10 +193,14 @@ pub struct Status {
     pub limit: Option<u64>,
     /// The ids of the kept songs, by the source they are from.
     pub here: HashMap<String, Vec<String>>,
+    pub folder: PathBuf,
+    /// The place of the folder is there: a drive can be away.
+    pub reachable: bool,
 }
 
 pub async fn status(state: &AppState, db_path: &Path, sources: &[String]) -> anyhow::Result<Status> {
-    let folder = folder(db_path);
+    let settings = read_settings(db_path);
+    let folder = folder_in(settings.place.as_deref(), db_path);
     let names = folder.names()?;
     let stems: HashSet<&str> = names.iter().filter(|name| is_one_of(name, &SOUNDS)).map(|name| stem_of(name)).collect();
     let mut here = HashMap::new();
@@ -203,20 +213,96 @@ pub async fn status(state: &AppState, db_path: &Path, sources: &[String]) -> any
         }
     }
     let bytes = names.iter().filter_map(|name| folder.find(name)).map(|(_, facts)| facts.len()).sum();
-    Ok(Status { on: read_settings(db_path).played, songs: here.values().map(Vec::len).sum(), bytes, limit: limit(db_path), here })
+    Ok(Status {
+        on: settings.played,
+        songs: here.values().map(Vec::len).sum(),
+        bytes,
+        limit: limit(db_path),
+        here,
+        folder: folder.path().to_path_buf(),
+        reachable: settings.place.is_none_or(|place| place.is_dir()),
+    })
 }
 
-/// Switched off, nothing of it stays.
-pub fn switch(db_path: &Path, on: bool) -> std::io::Result<()> {
+/// Switched on, the songs go beside the listener's `music` when that can be written. Switched off, nothing of it stays.
+pub fn switch(db_path: &Path, on: bool, music: Option<PathBuf>) -> io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    write_settings(db_path, &Settings { played: on, ..read_settings(db_path) })?;
+    let settings = read_settings(db_path);
+    let folder = folder_in(settings.place.as_deref(), db_path);
+    let names = folder.names()?;
+    let place = match settings.place {
+        None if on && names.is_empty() => music.filter(|music| can_be_written(&folder_in(Some(music), db_path))),
+        place => place,
+    };
+    write_settings(db_path, &Settings { played: on, place, ..settings })?;
     if !on {
-        let folder = folder(db_path);
-        for name in folder.names()? {
+        for name in names {
             folder.remove(&name)?;
         }
+        remove_empty(&folder);
     }
     Ok(())
+}
+
+fn can_be_written(folder: &OwnFolder) -> bool {
+    let name = format!("{}.{PART}", name_of("can this be written?"));
+    folder.fresh(&name).is_ok() && folder.remove(&name).is_ok()
+}
+
+fn remove_empty(folder: &OwnFolder) {
+    // it stays when the listener has put something there
+    let _ = std::fs::remove_dir(folder.path());
+}
+
+/// The songs live in Aurora's folder in `place` from now on, and those that are kept move there: all of them or none.
+pub fn move_to(db_path: &Path, place: &Path) -> io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    // the folder itself may be what was picked
+    let place = place.parent().filter(|_| place.ends_with(KEPT_FOLDER)).unwrap_or(place);
+    let (old, new) = (folder(db_path), folder_in(Some(place), db_path));
+    if old.path() == new.path() {
+        return Ok(());
+    }
+    if !place.is_absolute() || !place.is_dir() || !can_be_written(&new) {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let names = old.names()?;
+    let moved = || {
+        for name in &names {
+            carry(&old, &new, name)?;
+        }
+        write_settings(db_path, &Settings { place: Some(place.to_path_buf()), ..read_settings(db_path) })
+    };
+    let done = moved();
+    let left = if done.is_ok() { &old } else { &new };
+    if done.is_err() {
+        for name in &names {
+            let _ = carry(&new, &old, name);
+        }
+    }
+    remove_empty(left);
+    done
+}
+
+/// Moves one file, also to another drive. One that is not there needs nothing.
+fn carry(from: &OwnFolder, to: &OwnFolder, name: &str) -> io::Result<()> {
+    let Some((path, facts)) = from.find(name) else { return Ok(()) };
+    to.remove(name)?;
+    if std::fs::rename(&path, to.path().join(name)).is_ok() {
+        return Ok(());
+    }
+    let part = format!("{}.{PART}", stem_of(name));
+    let copied = to.fresh(&part).and_then(|mut file| {
+        io::copy(&mut File::open(&path)?, &mut file)?;
+        // how long ago it played says which one makes room
+        file.set_modified(facts.modified()?)?;
+        file.sync_all()
+    });
+    if let Err(e) = copied.and_then(|()| to.rename(&part, name)) {
+        let _ = to.remove(&part);
+        return Err(e);
+    }
+    from.remove(name)
 }
 
 #[cfg(test)]
