@@ -2,22 +2,28 @@ import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { folderTops, folderTrail } from "@/lib/folderTops"
 import { useSorted, type Order } from "@/lib/useSorted"
-import type { FolderNode, Song, FolderTreeResponse, FolderSongsResponse } from "@/types"
+import type { FolderNode, Song, FolderTreeResponse } from "@/types"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useReveal } from "@/stores/revealStore"
 import { api } from "@/lib/api"
-import { makeFolderPlaylists } from "./makePlaylists"
+import { shuffled } from "@/lib/shuffled"
+import { findSongs } from "@/lib/finder"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { useMenu } from "@/components/menu/store"
-import { ALL_SONGS, folderTarget } from "@/components/menu/targets"
+import { folderTarget } from "@/components/menu/targets"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Nothing } from "@/components/ui/Nothing"
 import { useImportStore } from "@/stores/importStore"
+import { readFolder, type FolderList } from "./folderSongs"
 import { ChevronRight, ChevronDown, FolderOpen } from "lucide-react"
 
 /** The order the server gives a folder's songs in. */
 const BY_TITLE: Order = { field: "title", order: "asc" }
+const NONE: Song[] = []
+/** px of a folder in the tree: one more than the shown one is in sight */
+const ROW = 32
 
 export function FoldersView() {
   const playSong = usePlayerStore((state) => state.playSong)
@@ -31,14 +37,24 @@ export function FoldersView() {
   const [currentPath, setCurrentPath] = useState<string | null>(null)
 
   // Song listing state
-  const [given, setSongs] = useState<Song[]>([])
-  const { songs, sorting } = useSorted(given, "folders", BY_TITLE)
-  const [songsLoading, setSongsLoading] = useState(false)
-  const [songsError, setSongsError] = useState<string | null>(null)
+  const [list, setList] = useState<FolderList | null>(null)
   const [recursive, setRecursive] = useState(true)
   const [songsAttempt, setSongsAttempt] = useState(0)
-  /** the folder whose songs have been asked for and have come, or not */
-  const [answered, setAnswered] = useState<string | null>(null)
+  const key = `${songsAttempt}\n${recursive}\n${currentPath}`
+  // until the folder asked for has answered, what was shown stays
+  const pending = !!currentPath && list?.key !== key
+  const songsError = currentPath && list?.key === key ? list.error : null
+  const partial = !!currentPath && !!list && !list.whole
+  const { songs: sorted, sort, sorting } = useSorted(currentPath && list ? list.songs : NONE, "folders", BY_TITLE)
+  // the first songs by title are not the first in another order
+  const asCame = sorting.sortField === BY_TITLE.field && sorting.sortOrder === BY_TITLE.order
+  const songs = partial && !asCame ? NONE : sorted
+  // the search is about the folder it was typed in
+  const [typed, setTyped] = useState<{ path: string | null; value: string }>({ path: null, value: "" })
+  const find = typed.path === currentPath ? typed.value : ""
+  const setFind = (value: string) => setTyped({ path: currentPath, value })
+  const found = useMemo(() => findSongs(songs, find), [songs, find])
+  const total = currentPath && list ? list.total : 0
 
   // Tree expansion state
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -70,29 +86,12 @@ export function FoldersView() {
   }, [attempt])
 
   // Fetch songs when currentPath changes
+  const drop = useRef(() => {})
   useEffect(() => {
-    if (!currentPath) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale songs when the path is cleared
-      setSongs([])
-      return
-    }
-    setSongsLoading(true)
-    setSongsError(null)
-    const params = new URLSearchParams({ path: currentPath, limit: ALL_SONGS })
-    if (recursive) params.set("recursive", "true")
-    api
-      .get<FolderSongsResponse>(`/folders/songs?${params.toString()}`)
-      .then((res) => {
-        setSongs(res.data)
-        setSongsLoading(false)
-        setAnswered(currentPath)
-      })
-      .catch((err) => {
-        setSongsError(err.message)
-        setSongsLoading(false)
-        setAnswered(currentPath)
-      })
-  }, [currentPath, recursive, songsAttempt])
+    if (!currentPath) return
+    drop.current = readFolder(key, currentPath, recursive, setList)
+    return () => drop.current()
+  }, [currentPath, recursive, key])
 
   const visit = useMenu((s) => s.visit)
   useEffect(() => {
@@ -113,39 +112,97 @@ export function FoldersView() {
 
   // after the menu changed songs, read again what is shown, where it stands
   const revision = useMenu((s) => s.revision)
-  const shown = useRef({ currentPath, recursive })
+  const shown = useRef({ currentPath, recursive, key })
   useEffect(() => {
-    shown.current = { currentPath, recursive }
-  }, [currentPath, recursive])
+    shown.current = { currentPath, recursive, key }
+  }, [currentPath, recursive, key])
   useEffect(() => {
     if (!revision) return
     readTree().then(setTree, () => {})
-    const { currentPath: path, recursive } = shown.current
+    const { currentPath: path, recursive, key } = shown.current
     if (!path) return
-    const params = new URLSearchParams({ path, limit: ALL_SONGS })
-    if (recursive) params.set("recursive", "true")
-    api.get<FolderSongsResponse>(`/folders/songs?${params}`).then((res) => {
-      if (shown.current.currentPath === path) setSongs(res.data)
-    }, () => {})
+    drop.current()
+    // all at once, so that the list does not shrink under the reader; one that was whole stays when this fails
+    drop.current = readFolder(
+      key,
+      path,
+      recursive,
+      (next) => setList((was) => (next.error && was?.whole && was.key === next.key ? was : next)),
+      { first: false },
+    )
   }, [revision])
 
-  const handlePlaySong = useCallback(
-    (song: Song) => {
-      playSong(song, songs)
+  // Play, Shuffle and a row act on every song of the folder: while only the first are here, they wait for the rest
+  const [waiting, setWaiting] = useState(false)
+  const presses = useRef(0)
+  const withAll = useCallback(
+    (act: (songs: Song[]) => void) => {
+      const press = ++presses.current
+      setWaiting(false)
+      if (!list || list.whole) return act(found)
+      const queue = usePlayerStore.getState().queueSeq
+      setWaiting(true)
+      void list.all.then((all) => {
+        if (press !== presses.current) return
+        setWaiting(false)
+        // unless something else was started meanwhile
+        if (all && usePlayerStore.getState().queueSeq === queue) act(findSongs(sort(all), find))
+      })
     },
-    [playSong, songs]
+    [list, found, sort, find],
+  )
+
+  const play = useCallback(
+    (song: Song, list: Song[]) =>
+      playSong(song, list, null, undefined, currentPath ? { kind: "folder", path: currentPath } : undefined),
+    [playSong, currentPath],
+  )
+
+  const handlePlaySong = useCallback(
+    (song: Song) => withAll((all) => play(all.find((s) => s.id === song.id) ?? song, all)),
+    [withAll, play],
   )
 
   const handlePlayAll = useCallback(() => {
-    if (songs.length === 0) return
-    playSong(songs[0], songs)
-  }, [songs, playSong])
+    if (!pending) withAll((all) => void (all.length && play(all[0], all)))
+  }, [pending, withAll, play])
 
   const handleShuffleAll = useCallback(() => {
-    if (songs.length === 0) return
-    const shuffled = [...songs].sort(() => Math.random() - 0.5)
-    playSong(shuffled[0], shuffled)
-  }, [songs, playSong])
+    if (pending) return
+    withAll((all) => {
+      const mixed = shuffled(all)
+      if (mixed.length) play(mixed[0], mixed)
+    })
+  }, [pending, withAll, play])
+
+  // "Show in list" may ask for a song that is in a folder below, or that the search hides
+  useEffect(
+    () =>
+      useReveal.subscribe(({ reveal }) => {
+        if (!reveal) return
+        setRecursive(true)
+        setTyped({ path: null, value: "" })
+      }),
+    [],
+  )
+
+  // the tree says where the page is, so that folder stays in sight in it
+  const branches = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const box = branches.current
+    const row = box?.querySelector("[aria-current]")
+    if (!box || !row || typeof ResizeObserver === "undefined") return
+    const show = () => {
+      const [at, view] = [row.getBoundingClientRect(), box.getBoundingClientRect()]
+      if (at.top < view.top) box.scrollTop -= view.top - at.top + ROW
+      else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom + ROW
+    }
+    show()
+    // the covers that come above the list take room from the tree
+    const observer = new ResizeObserver(show)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [currentPath, treeLoading])
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
@@ -174,8 +231,9 @@ export function FoldersView() {
             }
             setCurrentPath(node.path)
           }}
+          aria-current={currentPath === node.path || undefined}
           title={node.path.replace(/^\/(?=[a-z]:)/i, "")}
-          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-md text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
+          className={`group relative w-full flex items-center gap-1.5 pr-2 py-[6px] rounded-[10px] text-left text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 ${
             currentPath === node.path
               ? "text-[var(--text)] bg-white/[0.05]"
               : ""
@@ -183,7 +241,7 @@ export function FoldersView() {
           style={{ paddingLeft: `${4 + depth * 10}px` }}
         >
           <span
-            className="absolute inset-0 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
+            className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
             style={{ background: "var(--fill-soft)" }}
             aria-hidden="true"
           />
@@ -238,39 +296,44 @@ export function FoldersView() {
     )
   }
 
+  // how many a search finds is known when the whole folder is here
+  const count = find ? found.length : total
+  const songsIn = find && partial ? "\u00a0" : `${count} ${count === 1 ? "song" : "songs"}`
+  const some = find && !partial ? found.length > 0 : total > 0
+
   return (
     <div className="pb-4">
       <ViewHeader
         title={trail.at(-1)?.name ?? "Folders"}
-        count={currentPath && !songsLoading ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : undefined}
-        shelf={{ songs, onPlay: handlePlaySong }}
-        pending={treeLoading || songsLoading || answered !== currentPath}
-        onPlay={songs.length ? handlePlayAll : undefined}
-        onShuffle={songs.length ? handleShuffleAll : undefined}
+        count={currentPath && !pending && !songsError ? songsIn : undefined}
+        shelf={{ songs: found, onPlay: handlePlaySong }}
+        search={currentPath ? { value: find, onChange: setFind, placeholder: "Search this folder..." } : undefined}
+        pending={treeLoading || pending || (partial && !asCame)}
+        // the buttons stay while another folder's songs are on their way, and wait for them
+        onPlay={some ? handlePlayAll : undefined}
+        onShuffle={some ? handleShuffleAll : undefined}
+        busy={waiting}
         playLabel="Play Folder"
-        menu={currentPath ? () => folderTarget(currentPath) : undefined}
+        menu={currentPath ? () => folderTarget(currentPath, recursive) : undefined}
       />
 
     <div className="flex flex-col md:flex-row md:items-start">
       {/* Folder tree sidebar */}
       <div className="folder-tree w-full flex-shrink-0 max-h-[35vh] flex flex-col md:w-52 lg:w-60 min-[1100px]:!w-72 md:sticky md:top-0 md:max-h-none md:h-[calc(100vh-var(--night-dock,102px)-var(--head-h,0px)-24px)]">
         {currentPath && (
-          <nav aria-label="Folder path" className="shelf-line flex flex-wrap items-center gap-1.5 px-4 pb-2 text-[13px] md:pl-8 md:pr-1">
-            {trail.map((node, i) => (
-              <span key={node.path} className="flex items-center gap-1.5">
-                {i > 0 && <span className="text-[var(--text-3)]">/</span>}
-                {i === trail.length - 1 ? (
-                  <span className="font-medium text-[var(--text)]">{node.name}</span>
-                ) : (
-                  <button onClick={() => setCurrentPath(node.path)} className="text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150">
-                    {node.name}
-                  </button>
-                )}
-              </span>
-            ))}
-          </nav>
+          <label className="flex items-center justify-between gap-2 px-4 pb-2 text-[13px] text-[var(--text-2)] md:pl-8 md:pr-2">
+            Include subfolders
+            <button
+              type="button"
+              role="switch"
+              aria-checked={recursive}
+              aria-label="Include subfolders"
+              onClick={() => setRecursive(!recursive)}
+              className="switch"
+            />
+          </label>
         )}
-        <div className="flex-1 overflow-y-auto min-h-0 px-1 md:pl-5 md:pr-1 pb-4">
+        <div ref={branches} className="flex-1 overflow-y-auto min-h-0 px-1 md:pl-5 md:pr-1 pb-4">
           {treeLoading ? (
             <div className="space-y-1 px-2">
               {[...Array(8)].map((_, i) => (
@@ -291,33 +354,16 @@ export function FoldersView() {
           {currentPath && (
             <SongTable
               columnContext="folder"
-              songs={songs}
-              loading={songsLoading}
+              songs={found}
+              loading={pending || partial}
+              partial={partial}
               error={songsError}
               onPlay={handlePlaySong}
               {...sorting}
               disableInfiniteScroll
               onRetry={() => setSongsAttempt((n) => n + 1)}
-              nothing={{ kind: "folder", inside: !recursive && !!trail.at(-1)?.subfolders?.length }}
-              onNothing={() => setRecursive(true)}
-              tools={
-                <>
-                  <span className="flex items-center gap-2 text-[13px] text-[var(--text-2)]">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={recursive}
-                      aria-label="Subfolders"
-                      onClick={() => setRecursive(!recursive)}
-                      className="switch"
-                    />
-                    Subfolders
-                  </span>
-                  <button type="button" onClick={() => void makeFolderPlaylists(currentPath)} className="btn-sec btn-sm">
-                    Make playlists
-                  </button>
-                </>
-              }
+              nothing={find.trim() ? { kind: "search", query: find } : { kind: "folder", inside: !recursive && !!trail.at(-1)?.subfolders?.length }}
+              onNothing={() => (find.trim() ? setFind("") : setRecursive(true))}
             />
           )}
         </div>

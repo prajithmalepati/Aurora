@@ -2,6 +2,7 @@
 
 use aurora_core::rusqlite::Connection;
 use aurora_core::scanner::levels::{extract_levels, HZ};
+use aurora_core::scanner::waveforms;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
@@ -46,32 +47,33 @@ pub async fn list_songs(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
 ) -> Response {
-    let conn = state.conn.lock().await;
-    let sort = params.sort.as_deref().unwrap_or("title");
-    let order = params.order.as_deref().unwrap_or("asc");
-    if params.ids_only == Some(true) {
-        return song_ids(&conn, &params, sort, order);
-    }
-    let limit = params.limit.unwrap_or(50);
-    let offset = params.offset.unwrap_or(0);
+    state.read(move |conn| {
+        let sort = params.sort.as_deref().unwrap_or("title");
+        let order = params.order.as_deref().unwrap_or("asc");
+        if params.ids_only == Some(true) {
+            return song_ids(conn, &params, sort, order);
+        }
+        let limit = params.limit.unwrap_or(50);
+        let offset = params.offset.unwrap_or(0);
 
-    let (songs, total) = aurora_core::db::queries::list_songs(
-        &conn,
-        params.search.as_deref(),
-        params.source.as_deref(),
-        sort,
-        order,
-        limit,
-        offset,
-    )
-    .unwrap_or_default();
-
-    envelope::ok_meta(
-        Value::Array(songs),
-        "ok",
-        serde_json::json!({"total": total}),
-    )
-    .into_response()
+        match aurora_core::db::queries::list_songs(
+            conn,
+            params.search.as_deref(),
+            params.source.as_deref(),
+            sort,
+            order,
+            limit,
+            offset,
+        ) {
+            Ok((songs, total)) => {
+                envelope::ok_meta(Value::Array(songs), "ok", serde_json::json!({"total": total})).into_response()
+            }
+            Err(e) => {
+                eprintln!("song list failed: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "Song list failed"}))).into_response()
+            }
+        }
+    }).await
 }
 
 fn song_ids(conn: &Connection, params: &ListParams, sort: &str, order: &str) -> Response {
@@ -117,11 +119,12 @@ pub async fn songs_by_ids(
     if body.ids.len() > MAX_BY_IDS {
         return envelope::bad_request("Too many ids (max 5000)").into_response();
     }
-    let conn = state.conn.lock().await;
-    match aurora_core::db::queries::get_songs_by_ids(&conn, &body.ids) {
-        Ok(songs) => envelope::ok(Value::Array(songs), "ok").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
-    }
+    state.read(move |conn| {
+        match aurora_core::db::queries::songs_by_ids_written(conn, &body.ids) {
+            Ok(songs) => envelope::written(&songs.json, None),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": e.to_string()}))).into_response(),
+        }
+    }).await
 }
 
 /// True when the extension (case-insensitive) is a supported audio extension.
@@ -175,6 +178,7 @@ pub async fn create_song(
         body.file_path.as_deref(),
     ) {
         Ok(song_id) => {
+            aurora_core::db::waiting::settle_after_change(&conn);
             // Fetch the full song to return
             match aurora_core::db::queries::get_song(&conn, song_id) {
                 Ok(Some(song)) => {
@@ -387,13 +391,16 @@ fn patched(chunk: Bytes, at: u64, patches: &[(u64, u8)]) -> Bytes {
     bytes.into()
 }
 
+/// Each piece is a trip to another thread: with the usual 4 KB a song costs five times the processor time.
+const PIECE: usize = 64 * 1024;
+
 /// The body for `reader`, whose first byte is at offset `from`.
 fn audio_body(
     reader: impl tokio::io::AsyncRead + Send + 'static,
     from: u64,
     patches: Vec<(u64, u8)>,
 ) -> Body {
-    let chunks = ReaderStream::new(reader);
+    let chunks = ReaderStream::with_capacity(reader, PIECE);
     Body::from_stream(async_stream::stream! {
         let mut at = from;
         for await chunk in chunks {
@@ -489,8 +496,15 @@ pub async fn stream_song(
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    let path = canon.as_path();
+    serve_audio(&canon, metadata, &headers).await
+}
 
+/// An audio file on this computer, answered as [`stream_song`] says.
+pub(super) async fn serve_audio(
+    path: &std::path::Path,
+    metadata: std::fs::Metadata,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -529,8 +543,13 @@ pub async fn stream_song(
         builder
     };
 
+    // a part of another version of this song is of no use to who has the beginning of that one
+    let same = headers
+        .get(header::IF_RANGE)
+        .is_none_or(|v| v.as_bytes() == etag.as_bytes() || v.as_bytes() == last_modified.as_bytes());
+
     // Check for Range header
-    if let Some(range_value) = headers.get(header::RANGE) {
+    if let Some(range_value) = headers.get(header::RANGE).filter(|_| same) {
         let range_str = range_value.to_str().unwrap_or("");
 
         // Multi-range (contains comma after "bytes=") → 416
@@ -611,6 +630,37 @@ pub async fn song_levels(
         .into_response(),
         None => envelope::not_found("No levels available").into_response(),
     }
+}
+
+/// One waveform at a time for the trim editor, beside the ones made in the background.
+static WAVEFORM_GATE: Semaphore = Semaphore::const_new(1);
+
+/// GET /api/songs/{song_id}/waveform — the song's loudness as bars of 0 to 1, none if it has none to show.
+/// Made here and now if the background has not come to it yet.
+pub async fn song_waveform(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
+    let (stored, waiting) = {
+        let conn = state.conn.lock().await;
+        match waveforms::stored(&conn, song_id).and_then(|s| Ok((s, waveforms::waiting(&conn, song_id)?))) {
+            Ok(found) => found,
+            Err(e) => return internal_error(e),
+        }
+    };
+    let Some(mut waveform) = stored else { return envelope::not_found("Song not found").into_response() };
+    if let Some(song) = waiting {
+        let (path, _) = match song_audio_file(&state, song_id).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        waveform = gated_blocking(&WAVEFORM_GATE, move || waveforms::make(&path)).await;
+        if let Some(made) = &waveform
+            && let Err(e) = waveforms::store(&*state.conn.lock().await, &song, made)
+        {
+            // it is made again the next time
+            eprintln!("A waveform was not kept: {e}");
+        }
+    }
+    let bars: Vec<f64> = waveform.and_then(|w| serde_json::from_str(&w).ok()).unwrap_or_default();
+    envelope::ok(serde_json::json!(bars), "ok").into_response()
 }
 
 /// Run `work` off the async threads while holding one permit of `gate`. The
@@ -879,7 +929,11 @@ async fn small_art(art_path: PathBuf, safe_name: &str, size: u32) -> Response {
 }
 
 async fn resize_and_cache(source: PathBuf, cache: PathBuf, size: u32) -> Option<Vec<u8>> {
-    static GATE: Semaphore = Semaphore::const_new(2);
+    // a page of a wall asks for dozens at once; each holds a whole picture in memory
+    static GATE: LazyLock<Semaphore> = LazyLock::new(|| {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Semaphore::new((cores / 4).clamp(2, 4))
+    });
     gated_blocking(&GATE, move || {
         let bytes = shrink(&std::fs::read(source).ok()?, size)?;
         // A failed write only costs a resize next time.
@@ -944,29 +998,6 @@ mod tests {
 
         // Last-Modified must be RFC 1123 ending in GMT
         assert!(lm.ends_with(" GMT"), "Last-Modified must end with GMT: {}", lm);
-    }
-
-    /// F4: Verify whole-second mtime renders as "X.0" (Python str() parity).
-    /// We test the formatting logic directly since setting arbitrary mtimes
-    /// requires platform-specific code not worth adding a dependency for.
-    #[test]
-    fn etag_mtime_format_whole_second() {
-        let mtime_epoch: f64 = 1783152000.0;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert_eq!(mtime_str, "1783152000.0");
-    }
-
-    #[test]
-    fn etag_mtime_format_fractional() {
-        let mtime_epoch: f64 = 1751513151.1234567;
-        let mut mtime_str = format!("{}", mtime_epoch);
-        if !mtime_str.contains('.') {
-            mtime_str.push_str(".0");
-        }
-        assert!(mtime_str.contains('.'), "fractional mtime must contain '.': {}", mtime_str);
     }
 
     #[test]

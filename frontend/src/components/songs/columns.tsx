@@ -2,15 +2,13 @@ import type { Song } from "@/types"
 import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { AuroraPlayButton } from "@/components/player/AuroraPlayButton"
 import { MoreButton } from "@/components/menu/MoreButton"
 import type { Target } from "@/components/menu/types"
 import { TagList } from "@/components/tags/TagList"
-import { Cloud } from "lucide-react"
 import type { SortField } from "./SongTable"
-import { useAddonStore } from "@/stores/addonStore"
-import { addonName } from "@/lib/addonName"
 import { formatRelativeTime, formatFullDate } from "@/lib/relativeTime"
 
 // ── Column ID type ──
@@ -21,8 +19,9 @@ export interface CellCtx {
   isCurrentSong: boolean
   isCurrentlyPlaying: boolean
   index: number
-  isAddon: boolean
   onPlay: (e?: React.MouseEvent) => void
+  /** then the artist is not said under the title */
+  artistShown: boolean
   menuTarget?: () => Target
 }
 
@@ -94,23 +93,13 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
               >
                 {song.title || "Untitled"}
               </span>
-              {ctx.isAddon && (
-                <span
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                  style={{
-                    background: "var(--fill-soft)",
-                    color: "var(--text-2)",
-                    border: "1px solid var(--hair)",
-                  }}
-                >
-                  <Cloud className="h-2.5 w-2.5" />
-                  {addonName(song.source, useAddonStore.getState().addons)}
-                </span>
-              )}
+              <SourceMark source={song.source} />
             </div>
-            <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
-              {displayArtist(song)}
-            </span>
+            {!ctx.artistShown && (
+              <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
+                {displayArtist(song)}
+              </span>
+            )}
           </div>
           {ctx.menuTarget && <MoreButton target={ctx.menuTarget} label={`More for ${song.title}`} className="ml-auto" />}
         </div>
@@ -130,12 +119,7 @@ export const COLUMN_REGISTRY: ColumnDef[] = [
         <span className="relative z-10">
           {song.file_format ? (
             <span
-              className="inline-block px-1.5 py-0.5 rounded text-[12px] font-medium"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-                border: "1px solid var(--hair)",
-              }}
+              className="text-[var(--text-2)]"
             >
               {formatLabel(song.file_format)}
             </span>

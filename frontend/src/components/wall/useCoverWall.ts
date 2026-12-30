@@ -14,6 +14,8 @@ export interface WallOf {
   cover(id: string): SceneCover | undefined
   /** how many covers the wall may come to hold */
   expected: number
+  /** what the covers were chosen and ordered by: with another one the wall begins at its top */
+  by?: string
 }
 
 export type LayOut = (count: number, width: number, height: number, head: number) => { boxes: Box[]; cols: number; height: number }
@@ -66,7 +68,7 @@ export interface Memory {
 
 export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory) {
   const view = useRef<HTMLDivElement>(null)
-  const head = useRef<HTMLElement>(null)
+  const head = useRef<HTMLDivElement>(null)
   const frame = useFrame(view, head)
   const layout = useMemo(
     () => (wall && frame ? layOut(wall.ids.length, frame.width, frame.height, frame.head) : null),
@@ -77,6 +79,7 @@ export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory
   const [held, setHeld] = useState<number[]>([])
   const last = useRef({ seen: [] as string[], at: 0 })
   const restored = useRef(false)
+  const by = useRef(wall?.by)
 
   const choose = useCallback(() => {
     const element = view.current
@@ -112,10 +115,10 @@ export function useCoverWall(wall: WallOf | null, layOut: LayOut, memory: Memory
     if (!restored.current) {
       restored.current = true
       element.scrollTop = memory.read()
-    } else if (element.scrollTop > layout.height - frame.height) element.scrollTop = 0
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- which covers are held follows from the measured layout
+    } else if (by.current !== wall?.by || element.scrollTop > layout.height - frame.height) element.scrollTop = 0
+    by.current = wall?.by
     choose()
-  }, [layout, frame, view, choose, memory])
+  }, [wall, layout, frame, view, choose, memory])
 
   useEffect(
     () => () => {

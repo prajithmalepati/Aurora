@@ -1,0 +1,162 @@
+name: Big library
+# How Aurora behaves with 100,000 songs. The old side (the input `base`) and the branch it is started on are built in
+# one job and measured in turns, so that both saw the same machine. Secret-free, like PR Checks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: what the branch is measured against
+        default: origin/main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: big-library-${{ github.sha }}-${{ inputs.base }}
+  cancel-in-progress: true
+
+env:
+  BASE: ${{ inputs.base }}
+  REPS: 5
+
+jobs:
+  server:
+    name: Server, 1000 / 20000 / 100000 songs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - &node
+        name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - &rust
+        name: Set up Rust
+        run: rustup toolchain install
+
+      - &cache
+        name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: big-library
+
+      - &build
+        name: Build the old and the new server, and the generator
+        run: |
+          git worktree add /tmp/base "$BASE"
+          mkdir -p /tmp/bin
+          # a target folder each: with one, cargo takes the second tree for built, its files being no newer
+          (cd /tmp/base/rust && CARGO_TARGET_DIR=/tmp/base-target cargo build --release -p aurora_server)
+          cp /tmp/base-target/release/aurora_server /tmp/bin/old
+          (cd rust && cargo build --release -p aurora_server)
+          cp rust/target/release/aurora_server /tmp/bin/new
+          (cd rust && cargo build --release -p aurora_core --example big_library)
+          cp rust/target/release/examples/big_library /tmp/bin/generate
+          # the same program twice would measure nothing
+          git diff --quiet "$BASE" -- rust/core/src rust/server/src || ! cmp -s /tmp/bin/old /tmp/bin/new
+
+      - name: Second scan of 20000 files
+        run: |
+          mkdir -p /tmp/out
+          /tmp/bin/generate files /tmp/scan-files 20000
+          node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new --data /tmp/scan-data \
+            --out /tmp/out --scan /tmp/scan-files
+          rm -rf /tmp/scan-files /tmp/scan-data
+        working-directory: frontend
+
+      - name: Requests
+        run: |
+          for songs in 1000 20000 100000; do
+            time /tmp/bin/generate library /tmp/lib-$songs $songs
+            du -h /tmp/lib-$songs/aurora.db
+            node e2e/big-library-api.mjs --old /tmp/bin/old --new /tmp/bin/new --data /tmp/lib-$songs \
+              --out /tmp/out --songs $songs || failed=1
+            rm -rf /tmp/lib-$songs
+          done
+          exit ${failed:-0}
+        working-directory: frontend
+
+      - name: Keep the numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: big-library-server
+          path: /tmp/out
+
+  browser:
+    name: Browser, 100000 songs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - *checkout
+      - *node
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Install the browser
+        run: npx playwright install --with-deps --only-shell chromium
+        working-directory: frontend
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - *rust
+      - *cache
+      - *build
+
+      - name: Build the old and the new window
+        run: |
+          ln -s "$PWD/frontend/node_modules" /tmp/base/frontend/node_modules
+          (cd /tmp/base/frontend && npx vite build --outDir /tmp/dist-old)
+          (cd frontend && npx vite build --outDir /tmp/dist-new)
+
+      # minutes, where the measurement takes an hour: a step the script cannot find fails here
+      - name: One round with 2000 songs
+        run: |
+          mkdir -p /tmp/out/smoke
+          for n in 1 2 3 4; do
+            ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((200 + n * 50)):duration=30" /tmp/tone$n.wav
+          done
+          /tmp/bin/generate library /tmp/smoke 2000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
+          node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
+            --newDist /tmp/dist-new --data /tmp/smoke --out /tmp/out/smoke --reps 1
+        working-directory: frontend
+
+      # the size people really have
+      - name: Measure at 20000
+        run: |
+          mkdir -p /tmp/out/20000
+          /tmp/bin/generate library /tmp/lib-20000 20000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
+          node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
+            --newDist /tmp/dist-new --data /tmp/lib-20000 --out /tmp/out/20000 --reps "$REPS"
+        working-directory: frontend
+
+      - name: Make the library
+        run: |
+          /tmp/bin/generate library /tmp/lib 100000 /tmp/tone1.wav /tmp/tone2.wav /tmp/tone3.wav /tmp/tone4.wav
+
+      - name: Measure
+        run: |
+          mkdir -p /tmp/out
+          node e2e/big-library-browser.mjs --old /tmp/bin/old --new /tmp/bin/new --oldDist /tmp/dist-old \
+            --newDist /tmp/dist-new --data /tmp/lib --out /tmp/out --reps "$REPS"
+        working-directory: frontend
+
+      - name: Keep the numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: big-library-browser
+          path: /tmp/out

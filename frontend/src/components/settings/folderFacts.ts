@@ -1,14 +1,27 @@
 import type { FolderNode, WatchedFolder } from "@/types"
 
 /** what the server tells beside the folder itself; an older one does not */
-export type Watched = WatchedFolder & { exists?: boolean; song_count?: number }
+export type Watched = WatchedFolder & { exists?: boolean; song_count?: number; folder_playlists?: boolean }
 
-/** The deepest folder that holds every song. */
+/** A Windows path or share with forward slashes; anywhere else a backslash is part of a name. */
+export const slashed = (path: string) => (/^([a-z]:|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path)
+
+/** The deepest folder that holds every song, as the disk names it: the tree writes "C:/Music" as "/C:/Music". */
 export function commonRoot(tree: FolderNode[]): string | null {
   if (tree.length !== 1) return null
   let node = tree[0]
   while (node.subfolders?.length === 1 && node.subfolders[0].song_count === node.song_count) node = node.subfolders[0]
-  return node.path
+  const path = node.path.replace(/^\/(?=[a-z]:(\/|$))/i, "")
+  return /^[a-z]:$/i.test(path) ? `${path}/` : path
+}
+
+/** Whether a folder is another one or lies in it. Windows takes any letter case. */
+export function within(path: string, folder: string): boolean {
+  const [a, b] = [path, folder].map((p) => {
+    const bare = slashed(p).replace(/\/+$/, "")
+    return /^([a-z]:|\/\/)/i.test(bare) ? bare.toLowerCase() : bare
+  })
+  return a === b || a.startsWith(`${b}/`)
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [["day", 86400], ["hour", 3600], ["minute", 60]]

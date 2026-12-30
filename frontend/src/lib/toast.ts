@@ -15,7 +15,11 @@ const info = (msg: ToastMsg, opts?: ExternalToast) =>
 const warning = (msg: ToastMsg, opts?: ExternalToast) =>
   _toast.warning(msg, { duration: 4000, ...opts })
 
+/** For what can be taken back: says what happened, with Undo beside it. */
+const undo = (msg: ToastMsg, onClick: () => void) =>
+  _toast(msg, { duration: 8000, action: { label: "Undo", onClick } })
+
 export const toast = Object.assign(
   (msg: ToastMsg, opts?: ExternalToast) => _toast(msg, { duration: 3000, ...opts }),
-  { ..._toast, success, error, info, warning }
+  { ..._toast, success, error, info, warning, undo }
 )

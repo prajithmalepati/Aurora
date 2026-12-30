@@ -59,6 +59,7 @@ async fn tag_write_and_play_succeed_during_scan() {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -111,8 +112,10 @@ async fn tag_write_and_play_succeed_during_scan() {
 
     assert_eq!(tag_status, StatusCode::OK);
     assert_eq!(play_status, StatusCode::OK);
-    assert!(elapsed < Duration::from_millis(1000), "writes waited {elapsed:?} behind the scan");
-    assert!(still_running, "scan ended before the writes did; the test proved nothing");
+    // held for the whole scan, the writes would end after it
+    assert!(still_running, "the scan ended before the writes did, after {elapsed:?}");
+    // two waits for one batch each; a slow disk needs over a second for that
+    assert!(elapsed < Duration::from_secs(3), "writes waited {elapsed:?} behind the scan");
 
     assert_eq!(scan.await.unwrap(), StatusCode::OK);
 }

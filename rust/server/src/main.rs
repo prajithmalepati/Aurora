@@ -11,7 +11,7 @@ const EXIT_FATAL_STARTUP: i32 = 78;
 /// When `AURORA_PARENT_PID` is set (by the desktop shell), exit once that
 /// parent is gone: the parent pid changes (re-parented) or becomes 1.
 #[cfg(unix)]
-fn spawn_parent_watch() {
+fn spawn_parent_watch(door_files: [std::path::PathBuf; 2]) {
     let Some(original) = std::env::var("AURORA_PARENT_PID")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
@@ -23,16 +23,22 @@ fn spawn_parent_watch() {
         let now = std::os::unix::process::parent_id();
         if now != original || now == 1 {
             eprintln!("parent process gone, exiting");
+            door_files.iter().for_each(|f| drop(std::fs::remove_file(f)));
             std::process::exit(0);
         }
     });
 }
 
 #[cfg(not(unix))]
-fn spawn_parent_watch() {}
+fn spawn_parent_watch(_door_files: [std::path::PathBuf; 2]) {}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // the bridge an assistant starts: before anything is printed or opened
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return aurora_server::assistant::bridge::run_stdio().await;
+    }
+
     let db_path = aurora_core::paths::env_path("AURORA_DB_PATH")
         .unwrap_or_else(|| aurora_core::paths::DB_PATH.clone());
 
@@ -41,7 +47,11 @@ async fn main() -> anyhow::Result<()> {
         .and_then(|p| p.parse().ok())
         .unwrap_or(8001);
 
-    spawn_parent_watch();
+    let door_files = [aurora_server::assistant::file_for(&db_path), aurora_server::tool_door::file_for(&db_path)];
+    spawn_parent_watch(door_files.clone());
+
+    // before anything can go online
+    aurora_core::proxy::load(&aurora_core::scrobble::secrets::path_for(&db_path));
 
     println!("Aurora Rust server starting...");
     println!("  DB path: {}", db_path.display());
@@ -69,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
     println!("  Background watcher: started");
 
     aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
+    aurora_core::scanner::waveforms::start(db_path.clone());
 
     let aurora_token = std::env::var("AURORA_TOKEN").ok().filter(|t| !t.is_empty());
     if aurora_token.is_some() {
@@ -78,20 +89,24 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: Some(db_path.clone()),
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: Some(watcher_handle),
         aurora_token,
     });
 
-    let app = aurora_server::build_router(state);
-
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     println!("Listening on {addr}");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    // the files of an earlier run that did not end well; its port may be anybody's now
+    door_files.iter().for_each(|f| drop(std::fs::remove_file(f)));
+    let door = Arc::new(aurora_server::assistant::Door::new(Some(&db_path), listener.local_addr()?.port()));
+    let app = aurora_server::build_router_with(state.clone(), door);
     // Only a process that owns the port sends scrobbles.
     let _scrobble_sender =
         aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
+    aurora_server::kept::start(state);
     axum::serve(listener, app).await?;
 
     Ok(())

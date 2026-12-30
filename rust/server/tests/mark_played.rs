@@ -20,6 +20,7 @@ fn build_app() -> axum::Router {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -238,6 +239,7 @@ async fn distinct_started_at_make_distinct_events() {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,

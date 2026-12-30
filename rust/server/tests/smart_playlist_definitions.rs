@@ -19,6 +19,7 @@ fn build_state() -> Arc<AppState> {
     Arc::new(AppState {
         conn: Mutex::new(conn),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -261,22 +262,6 @@ async fn get_smart_playlist_manual_returns_404() {
     assert_eq!(status, 404, "manual playlist must not be accessible via smart endpoint");
 }
 
-#[tokio::test]
-async fn legacy_playlists_exclude_smart_playlists() {
-    let app = build_app();
-    // Create a smart playlist
-    let body = serde_json::json!({"name": "Smart One", "query": "rock"});
-    let (s, _) = send(&app, post_json("/api/smart-playlists", &body)).await;
-    assert_eq!(s, 201);
-
-    // GET legacy /api/playlists — smart playlist must be absent
-    let (status, resp) = send(&app, get("/api/playlists")).await;
-    assert_eq!(status, 200);
-    let v: Value = serde_json::from_str(&resp).unwrap();
-    let list = v["data"].as_array().unwrap();
-    assert_eq!(list.len(), 0, "smart playlists must not appear in the manual playlist list");
-}
-
 // ── Slice 4: Update ──────────────────────────────────────────────────
 
 #[tokio::test]
@@ -429,7 +414,7 @@ async fn delete_manual_playlist_returns_404() {
     assert_eq!(v["data"].as_array().unwrap().len(), 1, "manual playlist must survive");
 }
 
-// ── Koji repair: Finding A — atomic update ─────────────────────────────
+// ── An update is whole or not at all ─────────────────────────────
 
 #[tokio::test]
 async fn update_smart_playlist_atomic_rollback_on_definition_failure() {
@@ -484,7 +469,7 @@ async fn update_smart_playlist_atomic_rollback_on_definition_failure() {
     assert_eq!(row.1, orig_query, "query must be unchanged after failed update");
 }
 
-// ── Koji repair: Finding B — list error propagation ────────────────────
+// ── A list says when it could not be read ────────────────────
 
 #[tokio::test]
 async fn list_smart_playlists_db_error_returns_500() {

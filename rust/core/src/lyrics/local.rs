@@ -1,6 +1,8 @@
 //! Local lyrics sources: a `.lrc` file beside the audio file and embedded tags.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use lofty::config::{ParseOptions, ParsingMode};
 use lofty::id3::v2::{Frame, FrameFlags, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
@@ -8,6 +10,7 @@ use lofty::mpeg::MpegFile;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag, TagType};
+use regex::Regex;
 
 use super::lrc::{parse_lrc, ParsedLrc, SyncedLine};
 
@@ -65,6 +68,34 @@ fn embedded_text(tag: &Tag) -> Option<&str> {
         _ => ItemKey::Lyrics,
     };
     tag.get_string(key)
+}
+
+fn page_head_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\d+ Contributors?.*?Lyrics(?:.*Read More)?[\s\u{200b}]*").unwrap())
+}
+
+fn page_end_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?:You might also like)?\d*Embed$").unwrap())
+}
+
+fn page_between_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^(?:See .+ LiveGet tickets as low as \$\d+)?You might also like").unwrap())
+}
+
+/// Many files carry words copied from a page of genius.com, together with what stood around them there: "13
+/// ContributorsTranslations… Lyrics" before the first line, "You might also like" before a verse, "7Embed" after the
+/// last word. Only what is shown goes without it: the file stays as it is.
+fn without_page(text: &str) -> Cow<'_, str> {
+    let text = text.trim();
+    let words = page_head_re().replace(text, "");
+    if words.len() == text.len() {
+        return text.into();
+    }
+    let words = page_end_re().replace(&words, "");
+    page_between_re().replace_all(&words, "\n").into_owned().into()
 }
 
 fn non_empty(p: ParsedLrc) -> Option<ParsedLrc> {
@@ -126,7 +157,7 @@ fn sylt_lines(content: &[(u32, String)]) -> Vec<SyncedLine> {
 pub fn resolve_local(audio: &Path) -> Option<(LocalSource, ParsedLrc)> {
     let beside = find_lrc(audio)
         .and_then(|p| std::fs::read(p).ok())
-        .and_then(|bytes| non_empty(parse_lrc(&String::from_utf8_lossy(&bytes))));
+        .and_then(|bytes| non_empty(parse_lrc(&without_page(&String::from_utf8_lossy(&bytes)))));
     let timed = |p: &ParsedLrc| !p.synced.is_empty();
     if beside.as_ref().is_some_and(timed) {
         return beside.map(|p| (LocalSource::LrcFile, p));
@@ -135,7 +166,7 @@ pub fn resolve_local(audio: &Path) -> Option<(LocalSource, ParsedLrc)> {
     if !synced.is_empty() {
         return Some((LocalSource::Embedded, ParsedLrc { synced, plain: None }));
     }
-    let own = read_embedded(audio).and_then(|text| non_empty(parse_lrc(&text)));
+    let own = read_embedded(audio).and_then(|text| non_empty(parse_lrc(&without_page(&text))));
     match (own, beside) {
         (Some(o), _) if timed(&o) => Some((LocalSource::Embedded, o)),
         (_, Some(b)) => Some((LocalSource::LrcFile, b)),
@@ -212,6 +243,20 @@ mod tests {
         assert!(ffmpeg_tone(&audio, Some("just words")));
         let (_, p) = resolve_local(&audio).unwrap();
         assert_eq!(p.plain.as_deref(), Some("just words"));
+    }
+
+    #[test]
+    fn what_stood_around_the_words_on_a_page_is_left_out() {
+        let page = "13 ContributorsTranslationsEnglishRomanizationPaper Boats Lyrics\u{200b}[Verse 1]\nOne boat\n\
+                    You might also like[Chorus]\nTwo boats7Embed";
+        assert_eq!(without_page(page), "[Verse 1]\nOne boat\n\n[Chorus]\nTwo boats");
+        let told = "1 ContributorPaper Boats Lyrics\u{201c}Paper Boats\u{201d} is about a river\u{2026} Read More\u{a0}\nOne boat\n\
+                    See The Boats LiveGet tickets as low as $45You might also likeTwo boats\nYou might also likeEmbed";
+        assert_eq!(without_page(told), "One boat\n\nTwo boats\n");
+        assert_eq!(without_page("1 ContributorPaper Boats Lyrics1Embed"), "");
+        for own in ["Lyrics\nYou might also like\nthe sea 7Embed", "13 boats\nLyrics", "Contributors Lyrics", ""] {
+            assert_eq!(without_page(own), own);
+        }
     }
 
     #[test]

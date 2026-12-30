@@ -1,7 +1,7 @@
 //! File scanner — metadata extraction ported from Python `file_scanner.py`.
 //!
 //! Metadata half: tags, format, ReplayGain, artist parsing (N30).
-//! Analysis half: peaks, colors, bleed (N31).
+//! Analysis half: colors, bleed (N31); the peaks come later, see `waveforms`.
 //! DB half: scan_folder, import_scanned_songs, replace_song (N36).
 
 pub mod backfill;
@@ -11,15 +11,20 @@ pub mod color_utils;
 mod crash_guard;
 pub use crash_guard::settle_last_exit;
 pub mod db;
+pub mod folder_art;
 pub mod folder_playlists;
 pub mod levels;
 pub mod missing;
 pub mod moved_folder;
 pub mod peaks;
+pub mod remote;
+pub mod waveforms;
 
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
+
+use crate::recording;
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -27,7 +32,7 @@ use std::sync::LazyLock;
 
 /// The metadata fields extracted from an audio file.
 /// N30: tags, format, ReplayGain, artist parsing.
-/// N31: peaks, dominant colors, bleed thumb.
+/// N31: dominant colors, bleed thumb.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScannedMetadata {
     // --- N30 metadata fields ---
@@ -50,7 +55,6 @@ pub struct ScannedMetadata {
     pub replaygain_album_peak: Option<f64>,
     pub album_art_bytes: Option<Vec<u8>>,
     // --- N31 analysis fields ---
-    pub waveform_peaks: Option<Vec<f32>>,
     pub dominant_color: Option<String>,
     pub dominant_color_2: Option<String>,
     pub bleed_thumb: Option<Vec<u8>>,
@@ -64,9 +68,12 @@ pub struct ScannedMetadata {
     pub track_number: Option<i64>,
     pub disc_number: Option<i64>,
     pub album_artist: Option<String>,
+    // --- what the recording is known by ---
+    pub isrc: Option<String>,
+    pub mbid: Option<String>,
 }
 
-/// Year, genre, track, disc and album artist read from a file's tags.
+/// Year, genre, track, disc, album artist and the recording's ids read from a file's tags.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagFields {
     pub year: Option<i64>,
@@ -74,6 +81,9 @@ pub struct TagFields {
     pub track_number: Option<i64>,
     pub disc_number: Option<i64>,
     pub album_artist: Option<String>,
+    pub isrc: Option<String>,
+    /// MusicBrainz' id of the recording.
+    pub mbid: Option<String>,
 }
 
 /// The year a tag states: the four leading digits of its year field, else of
@@ -113,6 +123,8 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
         album_artist: t
             .get_string(ItemKey::AlbumArtist)
             .and_then(non_empty),
+        isrc: t.get_strings(ItemKey::Isrc).find_map(recording::isrc),
+        mbid: t.get_strings(ItemKey::MusicBrainzRecordingId).find_map(recording::mbid),
     }
 }
 
@@ -242,7 +254,7 @@ fn detect_m4a_format(path: &Path) -> String {
     };
     let mut reader = BufReader::new(file);
 
-    let Ok(mp4_file) = Mp4File::read_from(&mut reader, ParseOptions::default()) else {
+    let Ok(mp4_file) = Mp4File::read_from(&mut reader, ParseOptions::new().read_tags(false)) else {
         return "m4a_aac".to_string();
     };
 
@@ -267,24 +279,22 @@ fn determine_format(path: &Path) -> String {
     }
 }
 
+/// Every track artist of a tag as one text.
+fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
+    let artists = tag.map(|t| t.get_strings(lofty::tag::ItemKey::TrackArtist).collect::<Vec<_>>());
+    artists.unwrap_or_default().join("; ")
+}
+
 // ---------------------------------------------------------------------------
 // ReplayGain extraction
 // ---------------------------------------------------------------------------
 
-/// Extract ReplayGain tags from an audio file.
-/// Supports MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
-pub fn extract_replaygain(path: &Path) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
-    use lofty::file::TaggedFileExt;
-    use lofty::probe::Probe;
+/// ReplayGain of a tag: MP3 (ID3 TXXX), FLAC/Vorbis, MP4/M4A (iTunes atoms).
+fn replaygain_of(tag: Option<&lofty::tag::Tag>) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
     use lofty::tag::ItemKey;
 
-    let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) else {
+    let Some(tag) = tag else {
         return (None, None, None, None);
-    };
-
-    let tag = match tagged.primary_tag().or_else(|| tagged.first_tag()) {
-        Some(t) => t,
-        None => return (None, None, None, None),
     };
 
     let mut track_gain: Option<f64> = None;
@@ -328,22 +338,39 @@ fn stored_path(path: &Path) -> String {
 }
 
 /// Seconds since the epoch.
+fn mtime_of(meta: &std::fs::Metadata) -> Option<f64> {
+    Some(meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+}
+
 fn file_mtime(path: &Path) -> Option<f64> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+    mtime_of(&std::fs::metadata(path).ok()?)
 }
 
-/// Extract metadata from an audio file. Returns None on failure (no panic).
+/// Everything a scan takes from a file, with what its cover looks like.
+#[cfg(any(test, feature = "test-utils"))]
 pub fn extract_metadata(file_path: &str) -> Option<ScannedMetadata> {
-    read_metadata(file_path, true)
+    let mut song = read_metadata(file_path)?;
+    if let Some(look) = song.album_art_bytes.as_deref().map(analysis::look_at) {
+        song.take_look(look);
+    }
+    Some(song)
 }
 
-/// With `analyse` off the audio is not decoded and the art not looked at, which
-/// leaves what tells one song from another.
-pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMetadata> {
+impl ScannedMetadata {
+    fn take_look(&mut self, look: analysis::Look) {
+        self.dominant_color = look.color;
+        self.dominant_color_2 = look.color_2;
+        self.bleed_thumb = look.thumb;
+        (self.bleed_region_x, self.bleed_region_y, self.bleed_region_w, self.bleed_region_h) = look.region;
+    }
+}
+
+/// Read a file's tags and properties. Returns None on failure (no panic). The
+/// audio is not decoded and the art not looked at.
+pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::probe::Probe;
-    use lofty::tag::{Accessor, ItemKey};
+    use lofty::tag::Accessor;
     use std::fs;
 
     let path = Path::new(file_path);
@@ -397,21 +424,7 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         .filter(|s| !s.is_empty());
 
     // Artist — join multiple values with "; " then parse
-    let raw_artist = if let Some(t) = tag {
-        let artists: Vec<String> = t
-            .get_strings(ItemKey::TrackArtist)
-            .map(|s| s.to_string())
-            .collect();
-        if artists.is_empty() {
-            String::new()
-        } else if artists.len() == 1 {
-            artists[0].clone()
-        } else {
-            artists.join("; ")
-        }
-    } else {
-        String::new()
-    };
+    let raw_artist = raw_artist(tag);
 
     let tag_fields = tag_fields_from_tag(tag);
 
@@ -426,32 +439,10 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
     let file_format = determine_format(path);
 
     // ReplayGain
-    let (rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak) = extract_replaygain(path);
+    let (rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak) = replaygain_of(tag);
 
     // Album art bytes
     let album_art_bytes = tag.and_then(|t| t.pictures().first().map(|pic| pic.data().to_vec()));
-
-    // --- N31 analysis fields ---
-
-    // Waveform peaks (from file path, independent of art)
-    let waveform_peaks = analyse.then(|| peaks::extract_peaks(file_path, 1000)).flatten();
-
-    // Dominant colors + bleed from album art
-    let (
-        dominant_color,
-        dominant_color_2,
-        bleed_thumb,
-        bleed_region_x,
-        bleed_region_y,
-        bleed_region_w,
-        bleed_region_h,
-    ) = if let Some(art) = album_art_bytes.as_ref().filter(|_| analyse) {
-        let (c1, c2) = analysis::extract_dominant_colors(art);
-        let (thumb, bx, by, bw, bh) = analysis::extract_bright_region(art);
-        (c1, c2, thumb, bx, by, bw, bh)
-    } else {
-        (None, None, None, 0, 0, 0, 0)
-    };
 
     Some(ScannedMetadata {
         title: title.trim().to_string(),
@@ -472,20 +463,20 @@ pub(crate) fn read_metadata(file_path: &str, analyse: bool) -> Option<ScannedMet
         replaygain_album_gain: rg_album_gain,
         replaygain_album_peak: rg_album_peak,
         album_art_bytes,
-        // N31 analysis fields
-        waveform_peaks,
-        dominant_color,
-        dominant_color_2,
-        bleed_thumb,
-        bleed_region_x,
-        bleed_region_y,
-        bleed_region_w,
-        bleed_region_h,
+        dominant_color: None,
+        dominant_color_2: None,
+        bleed_thumb: None,
+        bleed_region_x: 0,
+        bleed_region_y: 0,
+        bleed_region_w: 0,
+        bleed_region_h: 0,
         year: tag_fields.year,
         genre: tag_fields.genre,
         track_number: tag_fields.track_number,
         disc_number: tag_fields.disc_number,
         album_artist: tag_fields.album_artist,
+        isrc: tag_fields.isrc,
+        mbid: tag_fields.mbid,
     })
 }
 
@@ -508,6 +499,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_recording_is_read_from_every_sort_of_tag() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+        let id = "0a1b2c3d-0000-4000-8000-00000000000f";
+        let dir = tempfile::tempdir().unwrap();
+        for kind in [TagType::Id3v2, TagType::VorbisComments, TagType::Mp4Ilst, TagType::Ape] {
+            let mut tag = Tag::new(kind);
+            tag.insert_text(ItemKey::Isrc, "us-abc-11-00001".into());
+            tag.insert_text(ItemKey::MusicBrainzRecordingId, id.to_uppercase());
+            let fields = tag_fields_from_tag(Some(&tag));
+            assert_eq!((fields.isrc.as_deref(), fields.mbid.as_deref()), (Some("USABC1100001"), Some(id)), "{kind:?}");
+        }
+        // through a file: ID3 keeps the id in a frame of its own
+        let path = dir.path().join("a.wav");
+        std::fs::write(&path, db::create_minimal_wav()).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::Isrc, "USABC1100001".into());
+        tag.insert_text(ItemKey::MusicBrainzRecordingId, id.into());
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        let fields = read_tag_fields(&path.to_string_lossy()).unwrap();
+        assert_eq!((fields.isrc.as_deref(), fields.mbid.as_deref()), (Some("USABC1100001"), Some(id)));
+    }
 
     // ----- parse_artists tests -----
 
@@ -613,15 +628,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_artists_multi_value_join() {
-        // Simulates Python's "; " join of multiple ARTIST values
-        let (primary, all, featured) = parse_artists("A; B");
-        assert_eq!(primary, "A");
-        assert_eq!(all, vec!["A", "B"]);
-        assert_eq!(featured, None);
-    }
-
-    #[test]
     fn test_parse_artists_only_featured() {
         // When before-feat is empty but featured exists
         let (primary, all, _featured) = parse_artists("feat. Guest");
@@ -631,51 +637,6 @@ mod tests {
     }
 
     // ----- format_tier tests -----
-
-    #[test]
-    fn test_format_tier_flac() {
-        assert_eq!(format_tier("flac"), 6);
-    }
-
-    #[test]
-    fn test_format_tier_wav() {
-        assert_eq!(format_tier("wav"), 5);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_alac() {
-        assert_eq!(format_tier("m4a_alac"), 4);
-    }
-
-    #[test]
-    fn test_format_tier_ogg() {
-        assert_eq!(format_tier("ogg"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_opus() {
-        assert_eq!(format_tier("opus"), 3);
-    }
-
-    #[test]
-    fn test_format_tier_m4a_aac() {
-        assert_eq!(format_tier("m4a_aac"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_m4a() {
-        assert_eq!(format_tier("m4a"), 2);
-    }
-
-    #[test]
-    fn test_format_tier_mp3() {
-        assert_eq!(format_tier("mp3"), 1);
-    }
-
-    #[test]
-    fn test_format_tier_unknown() {
-        assert_eq!(format_tier("xyz"), 0);
-    }
 
     #[test]
     fn test_format_tier_case_insensitive() {

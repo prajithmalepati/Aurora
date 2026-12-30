@@ -13,6 +13,12 @@ vi.mock("@/lib/api", () => ({
   getAuroraToken: () => "secret",
   getBaseUrl: () => "http://127.0.0.1:8001",
 }))
+vi.mock("@/stores/settingsStore", () => ({ useSettingsStore: {} }))
+let byShell = false
+vi.mock("@/lib/shellMedia", async (original) => ({
+  ...(await original<object>()),
+  useShellMedia: (select: (s: unknown) => unknown) => select({ shows: byShell }),
+}))
 
 const REMOTE = "https://img.example/cover a.jpg"
 let published: { artwork: { src: string }[] }[]
@@ -28,6 +34,7 @@ async function mirror() {
 
 beforeEach(() => {
   published = []
+  byShell = false
   song = { id: 1, title: "T", artist: "A", album: null, album_art_path: null, artwork_url: REMOTE }
   vi.stubGlobal("MediaMetadata", class {
     constructor(init: { artwork: { src: string }[] }) {
@@ -74,5 +81,22 @@ describe("useMediaSession artwork", () => {
     await mirror()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(published.map((m) => m.artwork)).toEqual([[]])
+  })
+})
+
+describe("a song of Aurora's own engine", () => {
+  it("is not shown by the page, which has no buttons for it either", async () => {
+    byShell = true
+    const setActionHandler = vi.fn()
+    const mediaSession = { metadata: {} as unknown, playbackState: "playing", setActionHandler }
+    vi.stubGlobal("navigator", { mediaSession })
+    await mirror()
+    effects[1]()
+    effects[2]()
+    expect(mediaSession.metadata).toBeNull()
+    expect(mediaSession.playbackState).toBe("none")
+    expect(setActionHandler).not.toHaveBeenCalled()
+    expect(published).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

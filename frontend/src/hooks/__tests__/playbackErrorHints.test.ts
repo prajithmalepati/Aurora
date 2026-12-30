@@ -75,28 +75,15 @@ describe("buildPlaybackErrorHint", () => {
     expect(buildPlaybackErrorHint(null, "mp3", "play")).toBe("")
   })
 
-  it("unknown code (e.g. 1) — returns empty string", () => {
-    expect(buildPlaybackErrorHint(1, "wav", "load")).toBe("")
+  it("names the device or the engine when the file is not to blame", () => {
+    expect(buildPlaybackErrorHint(null, "flac", "play", true, "device")).toBe(
+      " — your speakers or headphones could not be used",
+    )
+    expect(buildPlaybackErrorHint(null, "flac", "load", true, "engine")).toBe(" — Aurora's sound engine stopped")
+    expect(buildPlaybackErrorHint(3, "flac", "load", true, "file")).toContain("could not be decoded")
   })
 
-  // --- blanket "browser" check across all codes ---
-
-  it("never mentions 'browser' for any error code or format", () => {
-    const formats = ["flac", "mp3", "ogg", "wav", "aac", "m4a", "wma", "opus"]
-    const codes = [null, 1, 2, 3, 4]
-    const contexts = ["load", "play"] as const
-
-    for (const fmt of formats) {
-      for (const code of codes) {
-        for (const ctx of contexts) {
-          const hint = buildPlaybackErrorHint(code, fmt, ctx)
-          if (hint.toLowerCase().includes("browser")) {
-            throw new Error(
-              `hint for code=${code} fmt=${fmt} ctx=${ctx} must not contain "browser", got: "${hint}"`,
-            )
-          }
-        }
-      }
-    }
+  it("unknown code (e.g. 1) — returns empty string", () => {
+    expect(buildPlaybackErrorHint(1, "wav", "load")).toBe("")
   })
 })

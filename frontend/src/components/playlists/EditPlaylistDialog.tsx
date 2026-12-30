@@ -14,7 +14,6 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { Playlist } from "@/types"
 import { fadeDraft, fadePatch, type FadeDraft, type FadeMode } from "./betweenSongs"
-import { ColourSwatches } from "./ColourSwatches"
 import "./editPlaylist.css"
 
 interface EditPlaylistDialogProps {
@@ -120,7 +119,6 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
     }
   })
   const [name, setName] = useState(playlist.name)
-  const [colour, setColour] = useState(playlist.color ?? "")
   const [emoji, setEmoji] = useState(playlist.emoji ?? "")
   const [askEmoji, setAskEmoji] = useState(!!playlist.emoji)
   const [image, setImage] = useState(was.image)
@@ -140,7 +138,6 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
     try {
       await usePlaylistStore.getState().updatePlaylist(playlist.id, {
         name: name.trim(),
-        color: colour,
         emoji: emoji.trim(),
         ...fadePatch(was.fade, fade),
       })
@@ -165,10 +162,6 @@ export function EditPlaylistDialog({ playlist, fallback, onClose }: EditPlaylist
               <div className="space-y-2">
                 <label htmlFor="playlist-name" className="dlg-label">Name</label>
                 <Input id="playlist-name" type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <span className="dlg-label">Color</span>
-                <ColourSwatches value={colour} onChange={setColour} />
               </div>
               {askEmoji ? (
                 <div className="space-y-2">

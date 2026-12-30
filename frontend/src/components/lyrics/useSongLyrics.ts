@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
+import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import type { Lyrics } from "@/types/lyrics"
 
@@ -12,6 +13,9 @@ const EARLY_MS = 250
 export function useSongLyrics(songId: number | undefined, open: boolean) {
   const online = useSettingsStore((s) => s.lyricsOnlineLookup)
   const [held, setHeld] = useState<Held | null>(null)
+  // lyrics are asked for by these: a song renamed in "Edit details" is asked about again
+  const words = usePlayerStore(({ currentSong: s }) =>
+    s && s.id === songId ? JSON.stringify([s.title, s.artist, s.album, s.album_artist]) : "")
 
   useEffect(() => {
     if (!open || songId === undefined) return
@@ -27,7 +31,10 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
         }, EARLY_MS)
       : undefined
     void ask(online ? "?online=1" : "").then(
-      (r) => current && setHeld({ songId, online, lyrics: r.data }),
+      (r) => {
+        clearTimeout(early)
+        if (current) setHeld({ songId, online, lyrics: r.data })
+      },
       // what is on the screen stays
       () => current && setHeld((was) => (was?.songId === songId && was.lyrics
         ? { songId, online, lyrics: { ...was.lyrics, failed: true } }
@@ -37,7 +44,7 @@ export function useSongLyrics(songId: number | undefined, open: boolean) {
       current = false
       clearTimeout(early)
     }
-  }, [songId, open, online])
+  }, [songId, open, online, words])
 
   const same = held?.songId === songId ? held : null
   return {

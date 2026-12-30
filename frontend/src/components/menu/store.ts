@@ -21,11 +21,11 @@ export type MenuDialog =
   | { kind: "delete-playlist"; id: number; name: string }
   | { kind: "delete-smart"; sp: SmartPlaylistDefinition }
   | { kind: "delete-tag"; id: number; name: string; count: number }
-  | { kind: "edit-song"; song: Song }
+  | { kind: "edit-song"; songs: Song[] }
   | { kind: "rename-smart" }
 
 /** A place the menu sends a view to, which the view takes once it is there. */
-export type Visit = { album: string } | { folder: string } | { editPlaylist: number }
+export type Visit = { album: string; by?: string | null } | { folder: string } | { editPlaylist: number }
 
 interface MenuState {
   menu: OpenMenu | null

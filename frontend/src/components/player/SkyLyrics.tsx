@@ -1,14 +1,20 @@
 /* Lyrics on the song page: they stand in the sky, and the cover steps aside for them. */
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { LyricsOffer } from "@/components/lyrics/LyricsOffer"
+import { PlainLines, Sung } from "@/components/lyrics/Pronunciation"
+import { SteadyBox } from "@/components/lyrics/SteadyBox"
+import { WordTools } from "@/components/lyrics/Translation"
+import { useEnglish } from "@/components/lyrics/useEnglish"
 import { useFollow } from "@/components/lyrics/useFollow"
 import { useSongLyrics } from "@/components/lyrics/useSongLyrics"
-import { activeLineIndex } from "@/lib/lyrics"
+import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"
 import { requestSeek } from "@/lib/seekBridge"
 import { stage } from "@/night/appStage"
 import { useStage } from "@/night/stage"
 import { usePanelStore } from "@/stores/panelStore"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
+import type { English } from "@/stores/translationStore"
 import type { LyricLine } from "@/types/lyrics"
 
 const NO_LINES: LyricLine[] = []
@@ -17,7 +23,11 @@ export function SkyLyrics({ songId }: { songId: number }) {
   const lifted = useStage((s) => s.lifted)
   const open = usePanelStore((s) => s.open === "lyrics") && lifted
   const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
-  const lines = lyrics?.synced || NO_LINES
+  const shown = useSettingsStore((s) => s.showPronunciation)
+  const lines = useMemo(() => withLatin(lyrics?.synced || NO_LINES, lyrics?.latin, shown), [lyrics, shown])
+  const sounds = lines.length > 0 ? lyrics?.latin : lyrics?.latin_plain
+
+  const song = useEnglish(lyrics, open)
 
   useEffect(() => stage.setAside(open), [open])
 
@@ -27,24 +37,29 @@ export function SkyLyrics({ songId }: { songId: number }) {
     <div className="sky-lyrics" inert={!open} aria-label="Lyrics">
       <div className="sky-page">
         {lines.length > 0 ? (
-          <SkyLines lines={lines} />
+          <SkyLines lines={lines} english={song.english} />
         ) : (
-          <div className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
-            {words ? <p>{words}</p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
+          <SteadyBox lines={lyrics} grown={[song.english, shown]} className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
+            {words ? <p><PlainLines text={words} latin={shown ? lyrics?.latin_plain : null} english={song.english} /></p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
             {loaded && !words && offer}
-          </div>
+          </SteadyBox>
         )}
       </div>
       {words && lines.length === 0 && offer}
+      <WordTools sounds={!!sounds} song={song} className="sky-sound" />
     </div>
   )
 }
 
-export function SkyLines({ lines }: { lines: LyricLine[] }) {
+export function SkyLines({ lines: sung, english }: { lines: LyricLine[]; english?: English }) {
+  const lines = useMemo(() => withWaits(sung), [sung])
+  const japanese = useMemo(() => sung.some((l) => hasKana(l.line)), [sung])
   const box = useRef<HTMLDivElement>(null)
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   // the line being sung stands a little above the middle
-  const { release, scrolledByHand } = useFollow(box, active, lines, 0.44)
+  const { release, scrolledByHand } = useFollow(box, active, lines, 0.44, english)
+  // a wait stands before the first line
+  const waits = lines.length - sung.length
   return (
     <div ref={box} className="sky-lines" {...scrolledByHand}>
       <div>
@@ -54,7 +69,7 @@ export function SkyLines({ lines }: { lines: LyricLine[] }) {
               release()
               requestSeek(l.t_ms / 1000)
             }}>
-            {l.line || "\u00a0"}
+            <Sung line={l.line} latin={l.latin} english={english?.[i - waits]} japanese={japanese} />
           </button>
         ))}
       </div>

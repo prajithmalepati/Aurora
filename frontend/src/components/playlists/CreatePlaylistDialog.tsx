@@ -45,8 +45,13 @@ export function CreatePlaylistDialog({ open, onOpenChange }: CreatePlaylistDialo
           : "jpg"
         const formData = new FormData()
         formData.append("file", blob, `image.${ext}`)
-        await api.upload(`/playlists/${newId}/image`, formData)
-        await usePlaylistStore.getState().fetchPlaylists()
+        try {
+          await api.upload(`/playlists/${newId}/image`, formData)
+          await usePlaylistStore.getState().fetchPlaylists()
+        } catch {
+          // Create again would only say the name is taken
+          toast.error("The playlist is there, its picture could not be added")
+        }
       }
       setName("")
       setImageDataUrl(null)

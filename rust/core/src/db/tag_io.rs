@@ -3,7 +3,8 @@
 //! Export lists every song that has at least one tag (from `song_tags` only,
 //! playlists are never included). Import matches entries to songs by exact
 //! path first, then by case-insensitive title + artist with a duration
-//! tolerance (unique matches only), and only ever adds tags.
+//! tolerance (unique matches only), and only ever adds tags. A song without a
+//! file (a server's, an add-on's) is written with an empty path and its album.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -25,6 +26,9 @@ pub struct TagEntry {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    /// Written for a song without a file only, to find it again by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
     #[serde(default)]
     pub duration: Option<serde_json::Number>,
     #[serde(default)]
@@ -62,18 +66,14 @@ pub struct ImportSummary {
     pub matched_by: MatchedBy,
 }
 
-/// Same normalisation as tag creation: Unicode-lowercase and trim.
-fn norm(name: &str) -> String {
-    name.to_lowercase().trim().to_string()
-}
-
 /// Build the export document (songs sorted by path, tags sorted).
 pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
     let mut stmt = conn.prepare(
-        "SELECT s.file_path, s.title, s.artist, s.duration, t.name \
+        "SELECT s.file_path, s.title, s.artist, s.duration, t.name, s.id, COALESCE(s.album_tag, s.album) \
          FROM song_tags st \
          JOIN songs s ON s.id = st.song_id \
          JOIN tags t ON t.id = st.tag_id \
+         WHERE s.source <> 'server:0' \
          ORDER BY s.file_path, s.id, t.name",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -83,14 +83,16 @@ pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
             r.get::<_, Option<String>>(2)?.unwrap_or_default(),
             r.get::<_, Option<f64>>(3)?,
             r.get::<_, String>(4)?,
+            r.get::<_, i64>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     let mut songs: Vec<TagEntry> = Vec::new();
-    let mut last: Option<(String, String, String)> = None;
+    // two songs without a file can share title and artist
+    let mut last: Option<i64> = None;
     for row in rows {
-        let (path, title, artist, duration, tag) = row?;
-        let key = (path.clone(), title.clone(), artist.clone());
-        if last.as_ref() == Some(&key) {
+        let (path, title, artist, duration, tag, id, album) = row?;
+        if last == Some(id) {
             if let Some(e) = songs.last_mut() {
                 e.tags.push(tag);
             }
@@ -102,8 +104,9 @@ pub fn export_tags(conn: &Connection) -> Result<TagDocument> {
                     serde_json::Number::from_f64(d)
                 }
             });
-            songs.push(TagEntry { path, title, artist, duration, tags: vec![tag] });
-            last = Some(key);
+            let album = album.filter(|a| path.is_empty() && !a.is_empty());
+            songs.push(TagEntry { path, title, artist, album, duration, tags: vec![tag] });
+            last = Some(id);
         }
     }
     for e in &mut songs {
@@ -137,6 +140,70 @@ pub fn validate(doc: &TagDocument) -> Result<()> {
     Ok(())
 }
 
+struct Row {
+    id: i64,
+    album: String,
+    duration: Option<f64>,
+    has_file: bool,
+}
+
+/// The library's songs by path, and by title and artist for finding one again without it.
+pub(super) struct Library {
+    pub(super) by_path: HashMap<String, i64>,
+    by_name: HashMap<(String, String), Vec<Row>>,
+}
+
+impl Library {
+    pub(super) fn read(conn: &Connection) -> Result<Self> {
+        let mut library = Library { by_path: HashMap::new(), by_name: HashMap::new() };
+        let mut stmt = conn.prepare(
+            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs WHERE source <> 'server:0' ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?.filter(|p| !p.is_empty()),
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<f64>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, path, title, artist, duration, album) = row?;
+            let has_file = path.is_some();
+            if let Some(p) = path {
+                library.by_path.insert(p, id);
+            }
+            library
+                .by_name
+                .entry((title.unwrap_or_default().to_lowercase(), artist.unwrap_or_default().to_lowercase()))
+                .or_default()
+                .push(Row { id, album: album.unwrap_or_default().to_lowercase(), duration, has_file });
+        }
+        Ok(library)
+    }
+
+    /// Every song of this title and artist, of a duration close to it and on this album where one is named.
+    /// Where the song had a file, or had none, those of the same sort are taken before the others.
+    pub(super) fn find(&self, title: &str, artist: &str, album: Option<&str>, duration: Option<f64>, had_file: bool) -> Vec<i64> {
+        let album = album.map(str::to_lowercase);
+        let Some(named) = self.by_name.get(&(title.to_lowercase(), artist.to_lowercase())) else {
+            return Vec::new();
+        };
+        let close: Vec<&Row> = named
+            .iter()
+            .filter(|c| album.as_ref().is_none_or(|a| *a == c.album))
+            .filter(|c| match (c.duration, duration) {
+                (Some(a), Some(b)) => (a - b).abs() <= DURATION_TOLERANCE_S,
+                _ => true,
+            })
+            .collect();
+        let same_sort = close.iter().any(|c| c.has_file == had_file);
+        close.iter().filter(|c| !same_sort || c.has_file == had_file).map(|c| c.id).collect()
+    }
+}
+
 struct Plan {
     summary: ImportSummary,
     /// (song_id, tag name) pairs to insert.
@@ -146,38 +213,7 @@ struct Plan {
 fn plan(conn: &Connection, doc: &TagDocument) -> Result<Plan> {
     validate(doc)?;
 
-    struct Row {
-        id: i64,
-        duration: Option<f64>,
-    }
-    let mut by_path: HashMap<String, i64> = HashMap::new();
-    let mut by_title_artist: HashMap<(String, String), Vec<Row>> = HashMap::new();
-    {
-        let mut stmt =
-            conn.prepare("SELECT id, file_path, title, artist, duration FROM songs")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<f64>>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, path, title, artist, duration) = row?;
-            if let Some(p) = path {
-                by_path.insert(p, id);
-            }
-            by_title_artist
-                .entry((
-                    title.unwrap_or_default().to_lowercase(),
-                    artist.unwrap_or_default().to_lowercase(),
-                ))
-                .or_default()
-                .push(Row { id, duration });
-        }
-    }
+    let library = Library::read(conn)?;
 
     let mut existing_tags: HashSet<String> = HashSet::new();
     {
@@ -201,38 +237,23 @@ fn plan(conn: &Connection, doc: &TagDocument) -> Result<Plan> {
     let mut wanted: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
 
     for entry in &doc.songs {
-        let id = if let Some(&id) = by_path.get(&entry.path) {
+        let id = if let Some(&id) = library.by_path.get(&entry.path) {
             matched_by.path += 1;
             Some(id)
         } else {
-            let key = (entry.title.to_lowercase(), entry.artist.to_lowercase());
-            let candidates: Vec<&Row> = by_title_artist
-                .get(&key)
-                .map(|v| {
-                    v.iter()
-                        .filter(|c| match (c.duration, entry.duration.as_ref().and_then(|n| n.as_f64())) {
-                            (Some(a), Some(b)) => (a - b).abs() <= DURATION_TOLERANCE_S,
-                            _ => true,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if candidates.len() == 1 {
+            let duration = entry.duration.as_ref().and_then(|n| n.as_f64());
+            let had_file = !entry.path.is_empty();
+            let found = library.find(&entry.title, &entry.artist, entry.album.as_deref(), duration, had_file);
+            if let [only] = found[..] {
                 matched_by.title_artist_duration += 1;
-                Some(candidates[0].id)
+                Some(only)
             } else {
                 None
             }
         };
         match id {
             Some(id) => {
-                let set = wanted.entry(id).or_default();
-                for t in &entry.tags {
-                    let n = norm(t);
-                    if !n.is_empty() {
-                        set.insert(n);
-                    }
-                }
+                wanted.entry(id).or_default().extend(super::queries::tag_names(conn, &entry.tags)?);
             }
             None => unmatched.push(Unmatched {
                 path: entry.path.clone(),
@@ -333,6 +354,7 @@ mod tests {
 
     fn entry(path: &str, title: &str, artist: &str, dur: Option<f64>, tags: &[&str]) -> TagEntry {
         TagEntry {
+            album: None,
             path: path.into(),
             title: title.into(),
             artist: artist.into(),
@@ -392,6 +414,19 @@ mod tests {
         assert_eq!(links(&conn), vec![(1, "rock".to_string())]);
         let tags: i64 = conn.query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0)).unwrap();
         assert_eq!(tags, 1);
+    }
+
+    #[test]
+    fn a_comma_ends_a_tag_unless_the_library_has_it_so() {
+        let conn = open_memory().unwrap();
+        song(&conn, 1, "A", "X", Some(100), "/m/a.mp3");
+        conn.execute("INSERT INTO tags (name, created_at) VALUES ('road, trip', 'then')", []).unwrap();
+        let s = apply_import(&conn, &doc(vec![entry("/m/a.mp3", "A", "X", None, &["a, B,", "b", "Road, Trip"])])).unwrap();
+        assert_eq!((s.adds, s.new_tags), (3, vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(links(&conn), ["a", "b", "road, trip"].map(|t| (1, t.to_string())));
+        // its own file changes nothing
+        let s = apply_import(&conn, &export_tags(&conn).unwrap()).unwrap();
+        assert_eq!((s.adds, s.already_present), (0, 3));
     }
 
     #[test]

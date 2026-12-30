@@ -20,8 +20,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const scrobbleApi = {
   status: () => call<ScrobbleProviderStatus[]>("GET", "/scrobble/status"),
-  connectListenBrainz: (token: string) =>
-    call<ScrobbleProviderStatus>("POST", "/scrobble/listenbrainz/connect", { token }),
+  connectListenBrainz: (token: string, address: string | null) =>
+    call<ScrobbleProviderStatus>("POST", "/scrobble/listenbrainz/connect", { token, address }),
   connectLastFm: (username: string, password: string) =>
     call<ScrobbleProviderStatus>("POST", "/scrobble/lastfm/connect", { username, password }),
   disconnect: (provider: string) => call<ScrobbleProviderStatus>("DELETE", `/scrobble/${provider}`),

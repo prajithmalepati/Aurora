@@ -1,6 +1,6 @@
 /* Which picture a song has, and which pictures the scene should hold. */
 import { getBaseUrl, withToken } from "@/lib/api"
-import { addonIdOf, remoteArtworkSrc } from "@/lib/remoteArtwork"
+import { coverSrc } from "@/lib/songSource"
 import type { Song } from "@/types"
 import type { SceneCover } from "./scene"
 import type { ShelfSongs } from "./shelf"
@@ -38,8 +38,7 @@ export function coverUrls(song: CoverSong): CoverUrls {
     const url = `${getBaseUrl()}/api/album-art/${encodeURIComponent(song.album_art_path)}`
     return { id, thumbUrl: withToken(`${url}?size=160`), heroUrl: withToken(`${url}?size=480`) }
   }
-  const remote = remoteArtworkSrc(song.artwork_url, addonIdOf(song.source)) ?? null
-  return { id, thumbUrl: remote, heroUrl: remote }
+  return { id, thumbUrl: coverSrc(song, 160) ?? null, heroUrl: coverSrc(song, 480) ?? null }
 }
 
 /** hue of a lettered sleeve: any, but always the same one */
@@ -66,7 +65,7 @@ export function shelfOf(songs: CoverSong[]): ShelfSongs {
 }
 
 /** songs before and after the current one that stand in Now Playing */
-const BEHIND = 3
+const BEHIND = 6
 const AHEAD = 6
 
 /** The songs of the queue that Now Playing can stand up, nearest first. */
@@ -97,15 +96,15 @@ export function distinct(queue: CoverSong[], start: number, limit: number): Scen
 
 /** The covers to hold for a queue: all of them up to 600. A longer queue keeps the set it had for as long as the
  *  current song's surroundings are in it, so that pictures are not loaded again with every song. */
-export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false): SceneCover[] {
+export function pickCovers(queue: CoverSong[], index: number, previous: SceneCover[], loop = false, limit = MAX_COVERS): SceneCover[] {
   const all = distinct(queue, 0, Infinity)
-  if (all.length <= MAX_COVERS) return all
+  if (all.length <= limit) return all
   const byId = new Map(all.map((c) => [c.id, c]))
   const near = nearSongs(queue, index, loop).map(coverId)
   const had = new Set(previous.map((c) => c.id))
-  if (previous.length === MAX_COVERS && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
+  if (previous.length === limit && near.every((id) => had.has(id)) && previous.every((c) => byId.has(c.id))) {
     return previous.map((c) => byId.get(c.id)!)
   }
   const start = loop ? (index - BEHIND + queue.length) % queue.length : Math.max(0, index - BEHIND)
-  return distinct(queue, start, MAX_COVERS)
+  return distinct(queue, start, limit)
 }

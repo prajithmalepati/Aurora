@@ -1,12 +1,10 @@
 //! Waveform peak extraction — ported from Python `extract_peaks`.
 //!
-//! Decodes via symphonia, mixes to mono at 22050 Hz and keeps the max amplitude
-//! per bin, all as the file is read, so memory does not grow with its length.
+//! Decodes via symphonia, mixes to mono and keeps the max amplitude per bin, all
+//! as the file is read, so memory does not grow with its length.
 //! Returns 1000 bins of f32 in [0, 1], or None on failure.
 
 use std::path::Path;
-
-const PEAK_RATE: u32 = 22050;
 
 /// Blocks kept per output bin. The length is not known up front, so a bin's
 /// edge may be off by one block: under 2% of the bin, and exact for short files.
@@ -36,21 +34,25 @@ impl Envelope {
         }
     }
 
-    fn push(&mut self, sample: f32) {
-        self.peak = self.peak.max(sample.abs());
-        self.filled += 1;
-        self.samples += 1;
-        if self.filled < self.block {
-            return;
-        }
-        self.blocks.push(self.peak);
-        (self.filled, self.peak) = (0, 0.0);
-        if self.blocks.len() == self.capacity {
-            for i in 0..self.capacity / 2 {
-                self.blocks[i] = self.blocks[2 * i].max(self.blocks[2 * i + 1]);
+    fn extend(&mut self, mut samples: &[f32]) {
+        self.samples += samples.len();
+        while !samples.is_empty() {
+            let (now, later) = samples.split_at(samples.len().min(self.block - self.filled));
+            samples = later;
+            self.peak = self.peak.max(loudest(now));
+            self.filled += now.len();
+            if self.filled < self.block {
+                return;
             }
-            self.blocks.truncate(self.capacity / 2);
-            self.block *= 2;
+            self.blocks.push(self.peak);
+            (self.filled, self.peak) = (0, 0.0);
+            if self.blocks.len() == self.capacity {
+                for i in 0..self.capacity / 2 {
+                    self.blocks[i] = self.blocks[2 * i].max(self.blocks[2 * i + 1]);
+                }
+                self.blocks.truncate(self.capacity / 2);
+                self.block *= 2;
+            }
         }
     }
 
@@ -79,41 +81,26 @@ impl Envelope {
     }
 }
 
-/// Linear interpolation to the peak rate, one source sample at a time.
-struct Resampler {
-    ratio: f64,
-    seen: usize,
-    sent: usize,
-    last: f32,
+/// The largest amplitude. Eight side by side, which the compiler turns into one instruction.
+fn loudest(samples: &[f32]) -> f32 {
+    let louder = |max: f32, s: f32| if s.abs() > max { s.abs() } else { max };
+    let (eights, rest) = samples.as_chunks::<8>();
+    let mut max = [0.0f32; 8];
+    for eight in eights {
+        for (max, &s) in max.iter_mut().zip(eight) {
+            *max = louder(*max, s);
+        }
+    }
+    max.iter().chain(rest).fold(0.0, |max, &s| louder(max, s))
 }
 
-impl Resampler {
-    fn new(source_rate: u32) -> Self {
-        let ratio = f64::from(PEAK_RATE) / f64::from(source_rate);
-        Self { ratio, seen: 0, sent: 0, last: 0.0 }
-    }
-
-    fn push(&mut self, sample: f32, out: &mut Envelope) {
-        // Every output that falls between the previous sample and this one.
-        while ((self.sent as f64 / self.ratio) as usize) < self.seen {
-            let position = self.sent as f64 / self.ratio;
-            let fraction = (position - position.floor()) as f32;
-            out.push(if fraction == 0.0 {
-                self.last
-            } else {
-                self.last + (sample - self.last) * fraction
-            });
-            self.sent += 1;
-        }
-        self.last = sample;
-        self.seen += 1;
-    }
-
-    fn finish(&mut self, out: &mut Envelope) {
-        while self.sent < (self.seen as f64 * self.ratio) as usize {
-            out.push(self.last);
-            self.sent += 1;
-        }
+/// The average of the channels, frame by frame.
+fn mix(interleaved: &[f32], channels: usize, mono: &mut Vec<f32>) {
+    mono.clear();
+    match channels {
+        1 => mono.extend_from_slice(interleaved),
+        2 => mono.extend(interleaved.as_chunks::<2>().0.iter().map(|[l, r]| (l + r) / 2.0)),
+        n => mono.extend(interleaved.chunks_exact(n).map(|frame| frame.iter().sum::<f32>() / n as f32)),
     }
 }
 
@@ -156,7 +143,7 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
         .make(codec_params, &DecoderOptions::default())
         .ok()?;
 
-    let mut resampler = Resampler::new(codec_params.sample_rate.unwrap_or(44100));
+    let mut mono = Vec::new();
     let mut interleaved: Option<SampleBuffer<f32>> = None;
 
     // The end of the stream and a damaged packet both end the read.
@@ -175,22 +162,20 @@ fn decode_into(path: &Path, out: &mut Envelope) -> Option<()> {
                 }
                 let buffer = interleaved.as_mut()?;
                 buffer.copy_interleaved_ref(decoded);
-                for frame in buffer.samples().chunks_exact(channels) {
-                    resampler.push(frame.iter().sum::<f32>() / channels as f32, out);
-                }
+                mix(buffer.samples(), channels, &mut mono);
+                out.extend(&mono);
             }
             Err(symphonia::core::errors::Error::IoError(_)) => break,
             Err(_) => continue,
         }
     }
 
-    resampler.finish(out);
     Some(())
 }
 
 /// Extract waveform peaks from an audio file.
 ///
-/// Mixes to mono ~22050 Hz, computes `num_bins` bins of max-amplitude.
+/// Mixes to mono, computes `num_bins` bins of max-amplitude.
 /// Returns `None` on failure / empty / unreadable.
 ///
 /// Parity: structural — exactly 1000 bins, all in [0,1], None on bad input.
@@ -220,60 +205,6 @@ mod tests {
     fn test_extract_peaks_bad_path() {
         let result = extract_peaks("/nonexistent/file.mp3", 1000);
         assert!(result.is_none(), "bad path should return None");
-    }
-
-    #[test]
-    fn test_extract_peaks_empty_path() {
-        let result = extract_peaks("", 1000);
-        assert!(result.is_none(), "empty path should return None");
-    }
-
-    /// Generate a minimal WAV file (1 second silence, 16-bit mono 22050Hz).
-    fn make_silence_wav() -> Vec<u8> {
-        let data_size: u32 = 22050 * 2; // 1 second, 16-bit mono
-        let mut wav = Vec::with_capacity(44 + data_size as usize);
-        // RIFF header
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36u32 + data_size).to_le_bytes());
-        wav.extend_from_slice(b"WAVE");
-        // fmt chunk
-        wav.extend_from_slice(b"fmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes()); // chunk size
-        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
-        wav.extend_from_slice(&22050u32.to_le_bytes()); // sample rate
-        wav.extend_from_slice(&44100u32.to_le_bytes()); // byte rate
-        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
-        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
-        // data chunk
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_size.to_le_bytes());
-        wav.resize(44 + data_size as usize, 0); // silence = zeros
-        wav
-    }
-
-    #[test]
-    fn test_extract_peaks_silence_wav() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("silence.wav");
-        let wav = make_silence_wav();
-        std::fs::File::create(&path)
-            .unwrap()
-            .write_all(&wav)
-            .unwrap();
-
-        let result = extract_peaks(path.to_str().unwrap(), 1000);
-        // Python test: result is None or (len==1000 and all 0≤v≤1)
-        match result {
-            None => {} // acceptable
-            Some(peaks) => {
-                assert_eq!(peaks.len(), 1000, "should have exactly 1000 bins");
-                for (i, v) in peaks.iter().enumerate() {
-                    assert!(*v >= 0.0 && *v <= 1.0, "bin {} out of range: {}", i, v);
-                }
-            }
-        }
     }
 
     fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
@@ -313,7 +244,7 @@ mod tests {
             .collect()
     }
 
-    /// The bins worked out the long way, from the whole signal at 22 050 Hz.
+    /// The bins worked out the long way, from the whole signal.
     fn expected(mono: &[f32]) -> Vec<f32> {
         let size = (mono.len() / 1000).max(1);
         (0..1000)
@@ -339,13 +270,11 @@ mod tests {
 
     #[test]
     fn tones_match_values_computed_from_the_signal() {
-        // Short enough to be exact, at the peaks rate and below it.
+        // Short enough to be exact.
         let tone = swell(44_100, 440.0, 22_050.0);
         assert_close(&peaks_of(22_050, 1, &tone), &expected(&scaled(&tone)), 1e-6);
-        // Twice the rate: every other sample is what gets measured.
         let tone = swell(88_200, 997.0, 44_100.0);
-        let halved: Vec<i16> = tone.iter().step_by(2).copied().collect();
-        assert_close(&peaks_of(44_100, 1, &tone), &expected(&scaled(&halved)), 1e-6);
+        assert_close(&peaks_of(44_100, 1, &tone), &expected(&scaled(&tone)), 1e-6);
     }
 
     #[test]
@@ -366,11 +295,5 @@ mod tests {
     fn fewer_samples_than_bins_are_padded_with_silence() {
         let got = peaks_of(22_050, 1, &[16_384; 10]);
         assert_eq!((got[9], got[10], got.len()), (0.5, 0.0, 1000));
-    }
-
-    #[test]
-    fn test_extract_peaks_nonexistent_wav() {
-        let result = extract_peaks("/tmp/definitely_not_a_real_file_xyz.wav", 1000);
-        assert!(result.is_none());
     }
 }

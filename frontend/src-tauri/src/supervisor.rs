@@ -69,10 +69,9 @@ pub fn format_fatal_diagnostic(
     home: Option<&str>,
     token: &str,
 ) -> String {
-    let reason = error_line.unwrap_or("the backend reported a startup error");
+    let reason = error_line.unwrap_or("Its server reported an error when it started.");
     let text = format!(
-        "The backend could not start:\n\n  {reason}\n\n\
-         Retrying will not help. Details are in the backend log:\n  {log_dir}/{log_file}",
+        "Aurora could not open your library.\n\n{reason}\n\nDetails are in the log:\n  {log_dir}/{log_file}",
     );
     scrub(&text, home, token)
 }
@@ -80,9 +79,8 @@ pub fn format_fatal_diagnostic(
 /// Dialog text after repeated failed restarts.
 pub fn format_giveup_diagnostic(log_dir: &str, log_file: &str, home: Option<&str>, token: &str) -> String {
     let text = format!(
-        "The backend stopped and could not be restarted after {MAX_ATTEMPTS} attempts.\n\n\
-         Check the backend log for errors:\n  {log_dir}/{log_file}\n\n\
-         Please restart Aurora.",
+        "Aurora's server stopped and could not be started again after {MAX_ATTEMPTS} attempts.\n\n\
+         Please restart Aurora. Details are in the log:\n  {log_dir}/{log_file}",
     );
     scrub(&text, home, token)
 }

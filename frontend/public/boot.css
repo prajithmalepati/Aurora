@@ -1,0 +1,31 @@
+/* What the window shows before the app is loaded and the server answers: Aurora's sky, from the first frame.
+   A file of its own: a <style> in index.html would change the desktop app's content security policy. */
+html {
+  background: #050609;
+}
+#boot {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-content: end center;
+  padding-bottom: 18vh;
+  background:
+    radial-gradient(70% 55% at 22% -8%, rgb(57 210 150 / 0.2), transparent 70%),
+    radial-gradient(60% 50% at 55% -12%, rgb(95 130 225 / 0.22), transparent 70%),
+    radial-gradient(65% 55% at 85% -6%, rgb(160 100 230 / 0.2), transparent 70%),
+    #050609;
+}
+/* a quiet line, only when the wait is long enough to be noticed */
+#boot p {
+  margin: 0;
+  font: 14px/1.4 "Inter Variable", system-ui, sans-serif;
+  color: #d2d4dc;
+  opacity: 0;
+  animation: boot-line 0.4s ease-out 1.5s forwards;
+}
+@keyframes boot-line {
+  to {
+    opacity: 1;
+  }
+}

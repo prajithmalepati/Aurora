@@ -12,7 +12,7 @@ import {
 import { useSongStore } from "@/stores/songStore"
 import { usePlaylistStore } from "@/stores/playlistStore"
 import { useImportStore } from "@/stores/importStore"
-import { api } from "@/lib/api"
+import { api, ApiError } from "@/lib/api"
 import { PlaylistChoice } from "./PlaylistChoice"
 import { playlistMode, scanRequest, type PlaylistMode } from "./playlistMode"
 
@@ -36,16 +36,16 @@ const INITIAL_STATE: FormState = {
   folders: null,
   error: null,
   starting: false,
-  watchFolder: false,
+  watchFolder: true,
 }
 
 /** Null when the folder cannot be read; nothing is preselected then. */
-async function countSongFolders(folderPath: string): Promise<number | null> {
+async function countSongFolders(folderPath: string): Promise<number | null | "no-folder"> {
   try {
     const res = await api.post<{ data: { folders: number } }>("/scan/folders", { folder_path: folderPath })
     return res.data.folders
-  } catch {
-    return null
+  } catch (e) {
+    return e instanceof ApiError && e.status === 404 ? "no-folder" : null
   }
 }
 
@@ -79,7 +79,8 @@ export function ScanDialog() {
     let stale = false
     const timer = window.setTimeout(async () => {
       const folders = await countSongFolders(folderPath)
-      if (!stale) setState((s) => ({ ...s, folders }))
+      // a path still being typed is not yet wrong
+      if (!stale) setState((s) => ({ ...s, folders: folders === "no-folder" ? null : folders }))
     }, 400)
     return () => {
       stale = true
@@ -96,6 +97,10 @@ export function ScanDialog() {
     setState((s) => ({ ...s, starting: true, error: null }))
     // Scan pressed before the count arrived: the preselection needs it
     const folders = state.folders ?? (await countSongFolders(folderPath))
+    if (folders === "no-folder") {
+      setState((s) => ({ ...s, starting: false, error: "There is no folder at that place." }))
+      return
+    }
     const playlists = playlistMode(state.chosenPlaylists, folders)
     setState((s) => ({ ...s, folders, chosenPlaylists: playlists, starting: false }))
     void useImportStore.getState().start(scanRequest(state, playlists), state.watchFolder)
@@ -135,7 +140,7 @@ export function ScanDialog() {
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Scan a music folder</DialogTitle>
+          <DialogTitle>Add a folder</DialogTitle>
         </DialogHeader>
 
         <form
@@ -305,14 +310,14 @@ export function ScanDialog() {
                 variant="ghost"
                 onClick={running ? useImportStore.getState().stop : () => handleClose(false)}
               >
-                {running ? "Stop" : "Close"}
+                {running ? "Stop" : "Cancel"}
               </Button>
               <Button
                 type="submit"
                 disabled={!folderPath || loading}
                 variant="primary"
               >
-                {loading ? "Scanning…" : "Scan"}
+                {loading ? "Adding…" : "Add"}
               </Button>
             </>
           )}

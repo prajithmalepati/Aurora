@@ -1,11 +1,43 @@
+import { usePanelStore } from "@/stores/panelStore"
 import { useSettingsStore } from "@/stores/settingsStore"
-import { Choice, Slider, Switch } from "../controls"
+import { Action, Choice, Slider, Switch } from "../controls"
 import { CURVES } from "@/lib/fadeCurves"
+import { FLAT, sameGains } from "@/lib/equalizer"
 import { Curves } from "../Curves"
+import { EqualizerPanel } from "../EqualizerPanel"
 import { FadePicture } from "../FadePicture"
 import { differs, type Setting } from "../setting"
 
 const LENGTHS: [number, string][] = [[3, "Short"], [5, "Medium"], [8, "Long"], [12, "Very long"]]
+
+/** The sleep timer lives in the queue panel: this opens it. */
+function openQueue() {
+  const panel = usePanelStore.getState()
+  if (panel.open !== "queue") panel.toggle("queue")
+}
+
+const inShell = () => "__TAURI_INTERNALS__" in window
+/** Aurora's own engine is only in the app; while developing, `?equalizer` shows its panel in a browser too. */
+const showsEqualizer = () => inShell() || (import.meta.env.DEV && new URLSearchParams(window.location?.search).has("equalizer"))
+
+/** With the usual engine it says what it needs, and offers it. */
+function equalizerSetting({ equalizer, setEqualizer, audioEngine, setAudioEngine }: ReturnType<typeof useSettingsStore.getState>): Setting {
+  const about = { id: "equalizer", group: "playback", section: "Tone", name: "Equalizer", words: "eq bass treble highs lows voices bands sound tone preset flat boost" } as const
+  if (audioEngine !== "native") {
+    const change = () => setAudioEngine("native")
+    return { ...about, line: "Needs Aurora's own sound engine (beta). It plays from the next song on.", control: <Action onClick={change}>Switch engine</Action>, press: change }
+  }
+  const { on, gains } = equalizer
+  const toggle = () => setEqualizer({ on: !on, gains })
+  return {
+    ...about,
+    line: "More or less of the low, middle and high notes, the same for every song.",
+    control: <Switch label="Equalizer" on={on} onChange={toggle} />,
+    press: toggle,
+    ...(on || !sameGains(gains, FLAT) ? { reset: () => setEqualizer({ on: false, gains: FLAT }), restore: () => setEqualizer(equalizer) } : {}),
+    below: on ? <EqualizerPanel gains={gains} onChange={(next) => setEqualizer({ on, gains: next })} /> : undefined,
+  }
+}
 
 export function usePlayback(): Setting[] {
   const s = useSettingsStore()
@@ -47,6 +79,10 @@ export function usePlayback(): Setting[] {
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },
     {
+      id: "sleep", group: "playback", section: "From song to song", name: "Sleep timer", line: "Stops the music after a while. It is in the queue.",
+      words: "stop pause bed night later minutes off", control: <Action onClick={openQueue}>Open queue</Action>, press: openQueue,
+    },
+    {
       id: "loudness", group: "playback", section: "Loudness", name: "Same loudness",
       line: {
         off: "Every song as it was made.",
@@ -64,7 +100,8 @@ export function usePlayback(): Setting[] {
       ...differs(s.respectTrims, true, s.setRespectTrims),
     },
   ]
-  if ("__TAURI_INTERNALS__" in window) {
+  if (showsEqualizer()) settings.splice(settings.findIndex((x) => x.id === "trims"), 0, equalizerSetting(s))
+  if (inShell()) {
     settings.push({
       id: "engine", group: "playback", more: true, name: "Aurora's own sound engine for every song (beta)", line: "Off, Aurora uses it only for songs the usual engine cannot open, such as some FLAC files.",
       words: "native engine hi-res hires flac web audio", control: <Switch label="Aurora's own sound engine" on={native} onChange={(on) => s.setAudioEngine(on ? "native" : "web")} />,

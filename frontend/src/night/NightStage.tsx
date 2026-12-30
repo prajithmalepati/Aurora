@@ -5,36 +5,11 @@ import { usePlayerStore } from "@/stores/playerStore"
 import { useSettingsStore } from "@/stores/settingsStore"
 import { useSongStore } from "@/stores/songStore"
 import { stage } from "./appStage"
-import { rgb } from "./ink"
-import { Scene, type Ground, type Look, type SceneFrame } from "./scene"
+import { paintPage } from "./paintPage"
+import { Scene, type Ground, type Look } from "./scene"
 import { CORNER_VARS } from "./shape"
 import { useStage } from "./stage"
 import "./night.css"
-
-/** What the page itself shows of a frame: the colour of the light, and the small cover while its copy is in the air. */
-function paintPage() {
-  let key = ""
-  let aside = ""
-  let land = ""
-  let sky: SceneFrame["sky"] | null = null
-  return (frame: SceneFrame) => {
-    const root = document.documentElement
-    if (frame.key !== key) {
-      key = frame.key
-      // with nothing on there is no light to take a colour from: the stylesheet's own stays
-      if (key === "rgb(0 0 0)") root.style.removeProperty("--night-key")
-      else root.style.setProperty("--night-key", key)
-    }
-    if (frame.land !== land) root.style.setProperty("--night-land", (land = frame.land))
-    if (frame.sky !== sky) {
-      sky = frame.sky
-      sky.forEach((colour, i) => root.style.setProperty(`--sky-${i}`, rgb(colour)))
-    }
-    root.toggleAttribute("data-night-flying", frame.flying)
-    const next = frame.aside.toFixed(3)
-    if (next !== aside) root.style.setProperty("--aside", (aside = next))
-  }
-}
 
 /** The window: its size, whether anyone is looking or here, and how much motion they asked for. */
 function followWindow(scene: Scene): () => void {
@@ -76,6 +51,8 @@ const lookOf = (s: ReturnType<typeof useSettingsStore.getState>): Look => ({
   floor: s.floorCovers,
   brightness: s.auroraBrightness / 100,
   dim: s.dimWhenIdle,
+  aurora: s.aurora,
+  around: s.skyAround,
 })
 
 /** What a page has below it, as far as that can be told before it is drawn. */
@@ -97,11 +74,15 @@ function followStores(scene: Scene): () => void {
     if (!s.currentSong && was.currentSong) stage.lift(false)
   })
   scene.setMode(useSettingsStore.getState().lightShow)
-  scene.setLook(lookOf(useSettingsStore.getState()))
+  const setLook = (look: Look) => {
+    scene.setLook(look)
+    document.documentElement.toggleAttribute("data-sky-around", look.around)
+  }
+  setLook(lookOf(useSettingsStore.getState()))
   const offSettings = useSettingsStore.subscribe((s, was) => {
     if (s.lightShow !== was.lightShow) scene.setMode(s.lightShow)
     const [look, before] = [lookOf(s), lookOf(was)]
-    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) scene.setLook(look)
+    if ((Object.keys(look) as (keyof Look)[]).some((k) => look[k] !== before[k])) setLook(look)
   })
   // with the press itself, not once the new page is drawn
   const offView = useSongStore.subscribe((s, was) => {
@@ -126,7 +107,7 @@ export function NightStage() {
 
   useEffect(() => {
     for (const [name, value] of Object.entries(CORNER_VARS)) document.documentElement.style.setProperty(name, value)
-    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame) })
+    const made = new Scene(canvas.current!, { covers: [], onFrame: (frame) => stage.emit(frame), onPicture: (picture) => stage.picture(picture) })
     const offFrame = stage.onFrame(paintPage())
     const offWindow = followWindow(made)
     stage.attach(made)

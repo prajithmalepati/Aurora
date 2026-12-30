@@ -1,7 +1,7 @@
 //! Image analysis — dominant colors and bright region (bleed thumb).
 //!
 //! Ported from Python `file_scanner.py` (`extract_dominant_colors`) and
-//! `color_utils.py` (`extract_bright_region`).
+//! `color_utils.py` (`extract_bright_region`, here `bright_region_of`).
 //!
 //! Uses the `image` crate for decode/resize/encode, custom oklch math
 //! from `color_utils`, and a simple median-cut quantizer.
@@ -9,7 +9,7 @@
 use crate::scanner::color_utils::{clamp_oklch_for_display, rgb_to_oklch};
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
-use image::{ColorType, ImageEncoder};
+use image::{ColorType, DynamicImage, ImageEncoder};
 
 // ---------------------------------------------------------------------------
 // Simple 2-color median-cut quantizer
@@ -111,6 +111,27 @@ fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
     buckets.iter().map(|b| b.average()).collect()
 }
 
+/// What a cover lends the player: its two colors and its brightest spot.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub color: Option<String>,
+    pub color_2: Option<String>,
+    pub thumb: Option<Vec<u8>>,
+    /// x, y, width and height of the spot.
+    pub region: (i64, i64, i64, i64),
+}
+
+/// Empty when the picture cannot be read.
+pub fn look_at(art: &[u8]) -> Look {
+    image::load_from_memory(art).map(|img| look_of(&img)).unwrap_or_default()
+}
+
+pub(super) fn look_of(img: &DynamicImage) -> Look {
+    let (color, color_2) = dominant_colors_of(img);
+    let (thumb, x, y, w, h) = bright_region_of(img);
+    Look { color, color_2, thumb, region: (x, y, w, h) }
+}
+
 // ---------------------------------------------------------------------------
 // extract_dominant_colors
 // ---------------------------------------------------------------------------
@@ -124,11 +145,13 @@ fn median_cut(pixels: &[(u8, u8, u8)], count: usize) -> Vec<(u8, u8, u8)> {
 /// garbage → `(None, None)`. Specific colors will differ from Python's
 /// MedianCut (different quantizer primitive).
 pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<String>) {
-    let img = match image::load_from_memory(art_data) {
-        Ok(img) => img,
-        Err(_) => return (None, None),
-    };
+    match image::load_from_memory(art_data) {
+        Ok(img) => dominant_colors_of(&img),
+        Err(_) => (None, None),
+    }
+}
 
+fn dominant_colors_of(img: &DynamicImage) -> (Option<String>, Option<String>) {
     let small = img.resize_exact(64, 64, FilterType::Lanczos3);
     let rgb = small.to_rgb8();
 
@@ -155,7 +178,7 @@ pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<Strin
 }
 
 // ---------------------------------------------------------------------------
-// extract_bright_region
+// bright_region_of
 // ---------------------------------------------------------------------------
 
 /// Find the brightest, most-saturated region of album art and crop a 64×64 PNG.
@@ -172,12 +195,7 @@ pub fn extract_dominant_colors(art_data: &[u8]) -> (Option<String>, Option<Strin
 /// Parity: structural — real art → 64×64 PNG + in-bounds coords;
 /// garbage → (None, 0, 0, 0, 0). Exact bytes and coords will drift
 /// (image crate resize ≠ Pillow BOX).
-pub fn extract_bright_region(art_data: &[u8]) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
-    let img = match image::load_from_memory(art_data) {
-        Ok(img) => img,
-        Err(_) => return (None, 0, 0, 0, 0),
-    };
-
+fn bright_region_of(img: &DynamicImage) -> (Option<Vec<u8>>, i64, i64, i64, i64) {
     let orig_w = img.width() as i64;
     let orig_h = img.height() as i64;
 
@@ -387,7 +405,7 @@ mod tests {
 
     #[test]
     fn test_extract_bright_region_bad_data() {
-        let (png, x, y, w, h) = extract_bright_region(b"not an image");
+        let Look { thumb: png, region: (x, y, w, h), .. } = look_at(b"not an image");
         assert!(png.is_none());
         assert_eq!((x, y, w, h), (0, 0, 0, 0));
     }
@@ -415,7 +433,7 @@ mod tests {
             .write_image(img_buf.as_raw(), 128, 128, ColorType::Rgb8.into())
             .unwrap();
 
-        let (png, x, y, w, h) = extract_bright_region(&png_buf);
+        let Look { thumb: png, region: (x, y, w, h), .. } = look_at(&png_buf);
         assert!(png.is_some(), "real art should produce a PNG");
         let png = png.unwrap();
         // Verify it's a valid PNG (starts with PNG signature)
@@ -445,7 +463,7 @@ mod tests {
             .write_image(img_buf.as_raw(), 128, 128, ColorType::Rgb8.into())
             .unwrap();
 
-        let (png, _x, _y, w, h) = extract_bright_region(&png_buf);
+        let Look { thumb: png, region: (_, _, w, h), .. } = look_at(&png_buf);
         assert!(png.is_some(), "uniform art should still produce output");
         // Should be centered-ish
         assert!(w > 0 && h > 0);

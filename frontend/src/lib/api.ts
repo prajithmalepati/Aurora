@@ -47,9 +47,12 @@ function authHeaders(): Record<string, string> {
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  /** what else the answer held: a stable `code`, or the `data` behind a refusal */
+  body: { code?: string; data?: unknown }
+  constructor(message: string, status: number, body: ApiError["body"] = {}) {
     super(message)
     this.status = status
+    this.body = body
     this.name = "ApiError"
   }
 }
@@ -66,7 +69,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Unknown error" }))
-    throw new ApiError(err.detail || res.statusText, res.status)
+    throw new ApiError(err.detail || res.statusText, res.status, err)
   }
   if (changesLibrary(options.method ?? "GET", path)) libraryChanged()
   return res.json()
@@ -99,6 +102,7 @@ async function postUploadRequest<T>(path: string, formData: FormData): Promise<T
     const err = await res.json().catch(() => ({ detail: "Unknown error" }))
     throw new ApiError(err.detail || res.statusText, res.status)
   }
+  if (changesLibrary("POST", path)) libraryChanged()
   return res.json()
 }
 

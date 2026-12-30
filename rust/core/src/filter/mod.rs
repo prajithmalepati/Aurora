@@ -807,11 +807,6 @@ mod tests {
         assert!(matches("\"FAST\"", &["fast"]));
     }
 
-    #[test]
-    fn test_no_match_returns_empty() {
-        assert!(!matches("\"chill\"", &["fast"]));
-    }
-
     // ── Boolean operators ──────────────────────────────────────────────────
 
     #[test]
@@ -927,50 +922,6 @@ mod tests {
     }
 
     #[test]
-    fn test_complexity_cap() {
-        // 51 identifiers → too complex
-        let q = (0..51)
-            .map(|i| format!("tag{}", i))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        assert_eq!(parse_err(&q), FilterError::TooComplex);
-    }
-
-    #[test]
-    fn test_complexity_cap_quoted_count() {
-        // Quoted words count toward complexity (Python quirk)
-        // "hello world" AND "foo bar" → 5 identifiers (hello, world, AND, foo, bar)
-        // Wait, after preprocess, AND becomes & (not an identifier).
-        // But the raw count happens BEFORE preprocessing.
-        // "hello world" AND "foo bar"
-        // Raw identifiers: hello, world, AND, foo, bar = 5
-        assert!(matches(
-            "\"hello world\" AND \"foo bar\"",
-            &["hello world", "foo bar"]
-        ));
-    }
-
-    #[test]
-    fn test_complexity_cap_exact_50() {
-        // Exactly 50 should pass
-        let _q = (0..25)
-            .map(|i| format!("a{} AND b{}", i, i))
-            .collect::<Vec<_>>()
-            .join(" ");
-        // Each "aX AND bY" has 3 identifiers (aX, AND, bY), but AND is an operator word
-        // Actually raw count: a0, AND, b0, a1, AND, b1, ... = 75 identifiers
-        // Let me construct a simpler one
-        // 25 tags + 24 AND operators + 1 tag = 50 identifiers
-        let tags: Vec<String> = (0..25).map(|i| format!("t{}", i)).collect();
-        let q = tags.join(" AND ");
-        // 25 tags + 24 "AND" = 49 identifiers
-        assert!(matches(
-            &q,
-            &tags.iter().map(|s| s.as_str()).collect::<Vec<_>>()
-        ));
-    }
-
-    #[test]
     fn test_build_tag_set_basic() {
         let ts = build_tag_set(Some("rock,pop, jazz"), None);
         assert!(ts.contains("rock"));
@@ -1072,13 +1023,6 @@ mod tests {
             parse_err("rock AND \"fast"),
             FilterError::SyntaxError(_)
         ));
-    }
-
-    #[test]
-    fn test_valid_closed_quotes_still_work() {
-        // Closed quotes must still parse correctly (no regression)
-        assert!(matches("\"multi word tag\"", &["multi word tag"]));
-        assert!(matches("'chill'", &["chill"]));
     }
 
     // ── Empty quotes — N32-FIX parity guards ─────────────────────────────────

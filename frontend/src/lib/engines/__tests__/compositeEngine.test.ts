@@ -73,6 +73,21 @@ describe("CompositeEngine routing", () => {
     expect(webs).toHaveLength(0)
   })
 
+  it("streams a kept song whose copy is gone, without an error", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const engine = make()
+    const failed = vi.fn()
+    engine.on("loaderror", failed)
+    const kept = { url: "http://sidecar/api/songs/5/remote-stream", songId: "5", local: true }
+    engine.load(kept)
+    engine.play()
+    natives[0].fire("loaderror", { code: 3, name: "native file error", message: "", reason: "file" })
+    expect(webs[0].load).toHaveBeenCalledWith(kept)
+    expect(webs[0].play).toHaveBeenCalled()
+    expect(natives[0].unload).toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
+  })
+
   it("uses web when the setting is web", () => {
     useSettingsStore.setState({ audioEngine: "web" })
     make().load(local)
@@ -95,6 +110,14 @@ describe("CompositeEngine routing", () => {
 })
 
 describe("CompositeEngine forwarding", () => {
+  it("says whether the shell makes the sound, also after the other engine took over", () => {
+    const e = make()
+    e.load(local)
+    expect(e.fromShell()).toBe(true)
+    natives[0].fire("loaderror", "x")
+    expect(e.fromShell()).toBe(false)
+  })
+
   it("delivers handlers registered before load, and forwards calls and getters", () => {
     const e = make()
     const onLoad = vi.fn()
@@ -180,15 +203,80 @@ describe("CompositeEngine fallback", () => {
     expect(webs[0].play).toHaveBeenCalled()
   })
 
-  it("does not fall back after the first play event", () => {
-    const e = make()
-    const onErr = vi.fn()
-    e.on("loaderror", onErr)
-    e.load(local)
-    natives[0].fire("play")
-    natives[0].fire("loaderror", "late")
-    expect(webs).toHaveLength(0)
-    expect(onErr).toHaveBeenCalledWith("late")
+  describe("in the middle of a song", () => {
+    const lost = { code: null, name: "native device error", message: "", reason: "device" }
+    const playing = () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      const e = make()
+      const events = { load: vi.fn(), playerror: vi.fn(), loaderror: vi.fn(), devicelost: vi.fn() }
+      for (const [name, handler] of Object.entries(events)) e.on(name as PlaybackEvent, handler)
+      e.load(local)
+      natives[0].fire("load", 9)
+      e.play()
+      natives[0].fire("play")
+      return { e, events }
+    }
+
+    it("goes on in the web engine at the same second, without a word", () => {
+      const { e, events } = playing()
+      natives[0].fire("playerror", lost)
+      expect(webs[0].load).toHaveBeenCalledWith(local)
+      expect(webs[0].seek).toHaveBeenCalledExactlyOnceWith(3)
+      expect(webs[0].play).toHaveBeenCalledOnce()
+      webs[0].position.mockReturnValue(0)
+      webs[0].duration.mockReturnValue(0)
+      expect([e.position(), e.duration()]).toEqual([3, 9])
+      webs[0].fire("load", 9)
+      webs[0].position.mockReturnValue(4)
+      expect(e.position()).toBe(4)
+      // a second load would send the player back to the song's start
+      expect(events.load).toHaveBeenCalledOnce()
+      expect(events.playerror).not.toHaveBeenCalled()
+    })
+
+    it("goes where the seek bar is put meanwhile", () => {
+      const { e } = playing()
+      natives[0].fire("playerror", lost)
+      webs[0].position.mockReturnValue(0)
+      e.seek(7)
+      expect(webs[0].seek).toHaveBeenLastCalledWith(7)
+      expect(e.position()).toBe(7)
+    })
+
+    it("stays paused in the web engine when it failed while paused", () => {
+      const { e } = playing()
+      e.pause()
+      natives[0].fire("playerror", lost)
+      expect(webs[0].seek).toHaveBeenCalledWith(3)
+      expect(webs[0].play).not.toHaveBeenCalled()
+    })
+
+    it("does so once per song", () => {
+      const { events } = playing()
+      natives[0].fire("playerror", lost)
+      const failure = { code: 4, name: "MEDIA_ERR_SRC_NOT_SUPPORTED", message: "" }
+      webs[0].fire("loaderror", failure)
+      expect(natives).toHaveLength(1)
+      expect(webs).toHaveLength(1)
+      expect(events.loaderror).toHaveBeenCalledExactlyOnceWith({ ...failure, bothFailed: true })
+    })
+
+    it("gives the native engine's reason when the web engine has none", () => {
+      const { events } = playing()
+      natives[0].fire("playerror", lost)
+      webs[0].fire("playerror", { code: null, name: "UNKNOWN", message: "" })
+      expect(events.playerror).toHaveBeenCalledExactlyOnceWith({ ...lost, bothFailed: true })
+    })
+
+    it("passes on that the device is gone and changes no engine", () => {
+      const { events } = playing()
+      natives[0].fire("devicelost", { atPlay: false })
+      expect(events.devicelost).toHaveBeenCalledExactlyOnceWith({ atPlay: false })
+      expect(webs).toHaveLength(0)
+      // it waits for Play now
+      natives[0].fire("playerror", lost)
+      expect(webs[0].play).not.toHaveBeenCalled()
+    })
   })
 
   it("ignores events from the engine it replaced", () => {

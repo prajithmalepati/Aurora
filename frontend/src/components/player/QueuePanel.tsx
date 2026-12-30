@@ -5,16 +5,17 @@ import type { Song } from "@/types"
 import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
-import { X, GripVertical, ListMusic, ChevronDown, ChevronUp, Trash2, Cloud, Moon } from "lucide-react"
+import { X, GripVertical, ListMusic, ChevronDown, Trash2, Moon } from "lucide-react"
 import { motion, AnimatePresence } from "motion/react-sync"
-import { useState, useCallback, useEffect } from "react"
-import { useAddonStore } from "@/stores/addonStore"
-import { addonName } from "@/lib/addonName"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { useListWindow } from "@/lib/listWindow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { queueTarget, songsTarget } from "@/components/menu/targets"
+import type { Target } from "@/components/menu/types"
 import {
   DndContext,
   closestCenter,
@@ -36,18 +37,12 @@ import { CSS } from "@dnd-kit/utilities"
 function SortableQueueItem({
   song,
   actualIndex,
-  queueLength,
   onSongClick,
-  onMoveUp,
-  onMoveDown,
   onRemove,
 }: {
   song: Song
   actualIndex: number
-  queueLength: number
   onSongClick: () => void
-  onMoveUp: () => void
-  onMoveDown: () => void
   onRemove: () => void
 }) {
   const {
@@ -60,6 +55,23 @@ function SortableQueueItem({
   } = useSortable({ id: `queue-${actualIndex}` })
 
   const target = () => queueTarget(song, actualIndex, false)
+  const menu = menuProps(target)
+
+  /** Alt+Up and Alt+Down move the row; Enter plays it. */
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    menu.onKeyDown(e)
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault()
+      const { up, down } = target() as Extract<Target, { kind: "queue" }>
+      if (e.key === "ArrowUp" ? !up : !down) return
+      const to = actualIndex + (e.key === "ArrowUp" ? -1 : 1)
+      usePlayerStore.getState().reorderQueue(actualIndex, to)
+      // the row is drawn anew in its new place: the focus goes with it
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-queue-at="${to}"]`)?.focus())
+    } else if (e.key === "Enter" && e.target === e.currentTarget) {
+      onSongClick()
+    }
+  }
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -72,13 +84,18 @@ function SortableQueueItem({
     <div
       ref={setNodeRef}
       style={style}
-      {...menuProps(target)}
+      {...menu}
+      onKeyDown={onKeyDown}
+      role="group"
+      aria-label={`Play ${song.title}`}
+      tabIndex={0}
+      data-queue-at={actualIndex}
       className="group has-more relative flex h-[52px] items-center gap-3 px-2 rounded-[12px] transition-colors cursor-pointer select-none hover:bg-[var(--fill-soft)]"
       onClick={onSongClick}
     >
       {/* Drag handle */}
       <span
-        className="absolute -left-3.5 text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+        className="absolute -left-5 grid h-7 w-7 place-items-center text-[var(--text-3)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
         aria-label="Drag to reorder"
         {...attributes}
         {...listeners}
@@ -93,59 +110,28 @@ function SortableQueueItem({
           <p className="text-[13px] text-[var(--text)] truncate leading-tight">
             {song.title}
           </p>
-          {song.source.startsWith("addon:") && (
-            <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-              style={{
-                background: "var(--fill-soft)",
-                color: "var(--text-2)",
-                border: "1px solid var(--hair)",
-              }}
-            >
-              <Cloud className="h-2.5 w-2.5" />
-              {addonName(song.source, useAddonStore.getState().addons)}
-            </span>
-          )}
+          <SourceMark source={song.source} />
         </div>
         <p className="text-[13px] text-[var(--text-2)] truncate">
           {displayArtist(song)}
         </p>
       </div>
 
-      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
+      <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
         {formatDuration(song.duration)}
       </span>
 
       {/* what can be done with a row takes the place of its length */}
-      <div className="absolute right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
-      <div className="flex flex-col flex-shrink-0">
-        <button
-          onClick={(e) => { e.stopPropagation(); onMoveUp() }}
-          disabled={actualIndex === 0}
-          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
-          aria-label="Move up"
-        >
-          <ChevronUp className="h-3 w-3" />
-        </button>
-        <button
-          onClick={(e) => { e.stopPropagation(); onMoveDown() }}
-          disabled={actualIndex === queueLength - 1}
-          className="h-4 w-5 flex items-center justify-center text-[var(--text-3)] hover:text-[var(--text)] disabled:opacity-40"
-          aria-label="Move down"
-        >
-          <ChevronDown className="h-3 w-3" />
-        </button>
-      </div>
-
+      <div className="absolute right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-menu-open:opacity-100">
       {/* Remove */}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove() }}
-        className="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
+        className="flex-shrink-0 h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
         aria-label={`Remove ${song.title} from queue`}
       >
         <X className="h-3.5 w-3.5" />
       </button>
-      <MoreButton target={target} label={`More for ${song.title}`} className="!h-6 !w-6" />
+      <MoreButton target={target} label={`More for ${song.title}`} />
       </div>
     </div>
   )
@@ -194,38 +180,51 @@ function SleepTimerControl() {
   const timer = usePlayerStore((state) => state.sleepTimer)
   const setSleepTimer = usePlayerStore((state) => state.setSleepTimer)
   const clearSleepTimer = usePlayerStore((state) => state.clearSleepTimer)
+  const [open, setOpen] = useState(false)
+  const line = useRef<HTMLButtonElement>(null)
   // Active minutes chip = the one whose duration matches the armed timer
-  const [, rerender] = useState(0)
   const activeMinutes = timer?.mode === "minutes" ? lastArmedMinutes : null
+  const now = timer === null ? "Off" : timer.mode === "end-of-track" ? "End of track" : `${activeMinutes} min`
+  const choose = (set: () => void) => {
+    set()
+    setOpen(false)
+    line.current?.focus()
+  }
   return (
-    <div
-      className="px-5 py-3 flex-shrink-0"
-      style={{ borderTop: "1px solid var(--hair)" }}
-    >
-      <div className="flex items-center gap-1.5 mb-2">
+    <div className="px-5 py-2 flex-shrink-0" style={{ borderTop: "1px solid var(--hair)" }}>
+      <button
+        ref={line}
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 py-1 text-[13px] font-medium"
+      >
         <Moon className="h-3 w-3 text-[var(--text-3)]" strokeWidth={1.5} />
-        <span className="text-[13px] font-medium">Sleep timer</span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        <SleepChip label="Off" active={timer === null} onClick={clearSleepTimer} />
-        {SLEEP_MINUTES.map((m) => (
+        <span>Sleep timer · {now}</span>
+        <ChevronDown className={`ml-auto h-3.5 w-3.5 text-[var(--text-3)] ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="flex flex-wrap gap-1.5 pt-1.5 pb-1">
+          <SleepChip label="Off" active={timer === null} onClick={() => choose(clearSleepTimer)} />
+          {SLEEP_MINUTES.map((m) => (
+            <SleepChip
+              key={m}
+              label={`${m} min`}
+              active={activeMinutes === m}
+              onClick={() =>
+                choose(() => {
+                  lastArmedMinutes = m
+                  setSleepTimer({ mode: "minutes", endsAt: Date.now() + m * 60_000 })
+                })
+              }
+            />
+          ))}
           <SleepChip
-            key={m}
-            label={`${m} min`}
-            active={activeMinutes === m}
-            onClick={() => {
-              lastArmedMinutes = m
-              rerender((n) => n + 1)
-              setSleepTimer({ mode: "minutes", endsAt: Date.now() + m * 60_000 })
-            }}
+            label="End of track"
+            active={timer?.mode === "end-of-track"}
+            onClick={() => choose(() => setSleepTimer({ mode: "end-of-track" }))}
           />
-        ))}
-        <SleepChip
-          label="End of track"
-          active={timer?.mode === "end-of-track"}
-          onClick={() => setSleepTimer({ mode: "end-of-track" })}
-        />
-      </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -245,7 +244,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue)
   const reorderQueue = usePlayerStore((state) => state.reorderQueue)
   const clearQueue = usePlayerStore((state) => state.clearQueue)
-  const playSong = usePlayerStore((state) => state.playSong)
+  const playHeard = usePlayerStore((state) => state.playHeard)
   const jumpTo = usePlayerStore((state) => state.jumpTo)
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -294,6 +293,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
               {queue.length} {queue.length === 1 ? "song" : "songs"}
             </span>
           )}
+          {queue.length > 1 && (
+            <button onClick={clearQueue} className="btn-quiet btn-icon !h-7 !w-7 flex-none hover:!text-[var(--danger)]" aria-label="Clear Queue" title="Clear Queue">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </>
       }
     >
@@ -313,7 +317,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                       <div
                         {...menuProps(() => queueTarget(currentSong, queueIndex, true))}
                         tabIndex={0}
-                        className="has-more flex items-center gap-3 p-2 rounded-[12px]"
+                        className="group has-more relative flex items-center gap-3 p-2 rounded-[12px]"
                       >
                         <AlbumArt song={currentSong} size="sm" className="shadow-[inset_0_0_0_1px_var(--hair)] flex-shrink-0" />
                         <div className="flex-1 min-w-0">
@@ -321,19 +325,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             <p className="text-[14px] font-medium text-[var(--night-lit)] truncate">
                               {currentSong.title}
                             </p>
-                            {currentSong.source.startsWith("addon:") && (
-                              <span
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                style={{
-                                  background: "var(--fill-soft)",
-                                  color: "var(--text-2)",
-                                  border: "1px solid var(--hair)",
-                                }}
-                              >
-                                <Cloud className="h-2.5 w-2.5" />
-                                {addonName(currentSong.source, useAddonStore.getState().addons)}
-                              </span>
-                            )}
+                            <SourceMark source={currentSong.source} />
                           </div>
                           <p className="text-[13px] text-[var(--text-2)] truncate">
                             {displayArtist(currentSong)}
@@ -342,10 +334,11 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                         <div className="flex-shrink-0">
                           <Equalizer playing={isPlaying} />
                         </div>
-                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+                        <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                           {formatDuration(currentSong.duration)}
                         </span>
                         <MoreButton
+                          className="absolute right-1"
                           target={() => queueTarget(currentSong, queueIndex, true)}
                           label={`More for ${currentSong.title}`}
                         />
@@ -380,14 +373,7 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                   key={`${song.id}-${actualIndex}`}
                                   song={song}
                                   actualIndex={actualIndex}
-                                  queueLength={queue.length}
                                   onSongClick={() => jumpTo(actualIndex)}
-                                  onMoveUp={() => {
-                                    if (actualIndex > 0) reorderQueue(actualIndex, actualIndex - 1)
-                                  }}
-                                  onMoveDown={() => {
-                                    if (actualIndex < queue.length - 1) reorderQueue(actualIndex, actualIndex + 1)
-                                  }}
                                   onRemove={() => removeFromQueue(actualIndex)}
                                 />
                               )
@@ -422,12 +408,20 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                             exit={{ height: 0, opacity: 0 }}
                             transition={{ duration: 0.2 }}
                           >
-                            {recentHistory.map((song, i) => (
+                            {recentHistory.map((song, i) => {
+                              const menu = menuProps(() => songsTarget([song], { play: () => playHeard(song) }))
+                              return (
                               <div
                                 key={`history-${song.id}-${i}`}
-                                className="has-more flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
-                                onClick={() => playSong(song, queue)}
-                                {...menuProps(() => songsTarget([song], { play: () => playSong(song, queue) }))}
+                                className="group has-more relative flex items-center gap-2 px-2 py-1.5 rounded-[10px] hover:bg-[var(--fill-soft)] transition-colors cursor-pointer active:bg-white/[0.03]"
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => playHeard(song)}
+                                {...menu}
+                                onKeyDown={(e) => {
+                                  menu.onKeyDown(e)
+                                  onPressKeys(e, () => playHeard(song))
+                                }}
                               >
                                 <span className="text-[13px] text-[var(--text-3)] tabular-nums w-5 text-right flex-shrink-0">
                                   {recentHistory.length - i}
@@ -440,34 +434,24 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
                                     <p className="text-[13px] text-[var(--text)] truncate leading-tight">
                                       {song.title}
                                     </p>
-                                    {song.source.startsWith("addon:") && (
-                                      <span
-                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[13px] font-medium flex-shrink-0"
-                                        style={{
-                                          background: "var(--fill-soft)",
-                                          color: "var(--text-2)",
-                                          border: "1px solid var(--hair)",
-                                        }}
-                                      >
-                                        <Cloud className="h-2.5 w-2.5" />
-                                        {addonName(song.source, useAddonStore.getState().addons)}
-                                      </span>
-                                    )}
+                                    <SourceMark source={song.source} />
                                   </div>
                                   <p className="text-[13px] text-[var(--text-2)] truncate">
                                     {displayArtist(song)}
                                   </p>
                                 </div>
 
-                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 w-10 text-right">
+                                <span className="text-[13px] text-[var(--text-3)] tabular-nums flex-shrink-0 min-w-10 whitespace-nowrap text-right group-hover:invisible group-focus-within:invisible group-data-menu-open:invisible">
                                   {formatDuration(song.duration)}
                                 </span>
                                 <MoreButton
-                                  target={() => songsTarget([song], { play: () => playSong(song, queue) })}
+                                  className="absolute right-1"
+                                  target={() => songsTarget([song], { play: () => playHeard(song) })}
                                   label={`More for ${song.title}`}
                                 />
                               </div>
-                            ))}
+                              )
+                            })}
                           </motion.div>
                         )}
                       </AnimatePresence>
@@ -488,21 +472,6 @@ export function QueuePanel({ open, onClose }: QueuePanelProps) {
             </div>
 
             <SleepTimerControl />
-            {/* Footer */}
-            {queue.length > 1 && (
-              <div
-                className="px-5 py-3 flex-shrink-0"
-                style={{ borderTop: "1px solid var(--hair)" }}
-              >
-                <button
-                  onClick={clearQueue}
-                  className="btn-quiet btn-sm w-full justify-center hover:!text-[var(--danger)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear Queue
-                </button>
-              </div>
-            )}
     </SidePanel>
   )
 }

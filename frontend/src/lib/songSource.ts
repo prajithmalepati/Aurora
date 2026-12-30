@@ -1,0 +1,44 @@
+/* Where a song comes from: a file, an add-on or a server of the user's. */
+import { addonName } from "@/lib/addonName"
+import { getBaseUrl, withToken } from "@/lib/api"
+import { artworkProxyUrl } from "@/lib/remoteArtwork"
+import type { Addon, Server } from "@/types"
+
+export type SongSource = { kind: "file" } | { kind: "addon"; id: string } | { kind: "server"; id: number }
+
+export type CoverSize = 160 | 480
+
+export function sourceOf(source: string | null | undefined): SongSource {
+  if (source?.startsWith("addon:")) return { kind: "addon", id: source.slice("addon:".length) }
+  const server = /^server:(\d+)$/.exec(source ?? "")
+  return server ? { kind: "server", id: Number(server[1]) } : { kind: "file" }
+}
+
+/** What to call the add-on or server a song is from; null for a file. */
+export function sourceName(source: string | null | undefined, addons: Addon[], servers: Server[]): string | null {
+  const from = sourceOf(source)
+  if (from.kind === "addon") return addonName(source!, addons)
+  if (from.kind === "server") return servers.find((s) => s.id === from.id)?.name ?? "Music server"
+  return null
+}
+
+/** The picture of a song that has none in the library, without a token, for callers that send it as a header. */
+export function coverAddress(song: { source?: string | null; artwork_url?: string | null }, size: CoverSize): string | undefined {
+  const from = sourceOf(song.source)
+  if (from.kind !== "server") return artworkProxyUrl(song.artwork_url, from.kind === "addon" ? from.id : undefined)
+  // the sidecar's own path; anything else would be handed the token
+  if (!song.artwork_url || !/^\/api\/servers\/\d+\/cover\/[^/?#]+$/.test(song.artwork_url)) return undefined
+  return `${getBaseUrl()}${song.artwork_url}?size=${size}`
+}
+
+export function coverSrc(song: { source?: string | null; artwork_url?: string | null }, size: CoverSize): string | undefined {
+  const address = coverAddress(song, size)
+  return address && withToken(address)
+}
+
+/** Where the sidecar serves the sound; null for an add-on song, whose address has to be asked for first. */
+export function streamUrl(song: { id: number | string; source?: string | null }): string | null {
+  const { kind } = sourceOf(song.source)
+  if (kind === "addon") return null
+  return withToken(`${getBaseUrl()}/api/songs/${song.id}/${kind === "server" ? "remote-stream" : "stream"}`)
+}

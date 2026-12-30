@@ -5,6 +5,8 @@ import { smartTarget } from "@/components/menu/targets"
 import { CoverStack } from "@/components/playlists/CoverStack"
 import type { SmartPlaylistDefinition } from "@/types"
 import { entry } from "@/components/layout/sidebarEntry"
+import { ListPlayButton } from "@/components/layout/ListPlayButton"
+import { playList } from "@/components/layout/listPlay"
 
 interface SmartPlaylistItemProps {
   sp: SmartPlaylistDefinition
@@ -18,6 +20,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect }: SmartPlaylistItemP
     <div className="group has-more relative" {...menuProps(target)}>
       <button
         onClick={onSelect}
+        onDoubleClick={() => playList(sp.id, target)}
         aria-current={isActive ? "page" : undefined}
         className={`h-11 gap-2.5 group-hover:pr-9 group-focus-within:pr-9 ${entry(isActive)}`}
       >
@@ -28,6 +31,7 @@ export function SmartPlaylistItem({ sp, isActive, onSelect }: SmartPlaylistItemP
           {sp.emoji ? `${sp.emoji} ` : ""}{sp.name}
         </span>
       </button>
+      <ListPlayButton id={sp.id} name={sp.name} target={target} />
       <MoreButton target={target} label={`More for ${sp.name}`} className="!absolute right-1.5 top-1/2 -translate-y-1/2" />
     </div>
   )

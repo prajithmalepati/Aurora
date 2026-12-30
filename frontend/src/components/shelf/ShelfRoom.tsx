@@ -7,11 +7,12 @@ import type { Target } from "@/components/menu/types"
 import { stage } from "@/night/appStage"
 import type { SceneFrame } from "@/night/scene"
 import { GROUND, STANDS } from "@/night/shelf"
+import { overRows } from "./overRows"
 
 /** ms a pointer rests on a row before the covers turn to it: passing over a list turns nothing */
 const REST = 80
 /** covers that can be pressed */
-const PRESSABLE = 7
+const PRESSABLE = 9
 
 interface RoomProps {
   /** what the cover in front does, for a screen reader */
@@ -32,6 +33,7 @@ interface RoomProps {
 export function ShelfRoom(props: RoomProps) {
   const { label, front, last, onStep, onCover, menu } = props
   const room = useRef<HTMLDivElement>(null)
+  const over = useRef<HTMLCanvasElement>(null)
   const live = useRef(props)
   useLayoutEffect(() => {
     live.current = props
@@ -42,21 +44,21 @@ export function ShelfRoom(props: RoomProps) {
     const scroller = element.closest<HTMLElement>("[data-scroll-main]")!
     const root = document.documentElement
     let tall = 0
-    // rows are about to reach the room, or the head where there is none: from here the canvas lies over them
-    const roll = () => {
-      root.toggleAttribute("data-stage-stuck", tall > 0 && scroller.scrollTop > 0)
-      root.toggleAttribute("data-under", tall === 0 && scroller.scrollTop > 0)
-    }
+    let pad = 0
+    const rows = overRows(over.current!, scroller, () => ({ pad, tall }))
     const measure = () => {
       tall = element.offsetHeight
       const box = element.getBoundingClientRect()
       const view = scroller.getBoundingClientRect()
       // the room is the first thing in its scroller and stays at its top: not from its own box, which a page that is
       // still rising would put elsewhere
-      const bottom = view.top + parseFloat(getComputedStyle(scroller).paddingTop || "0") + tall
-      stage.setShelfPlace({ x: box.x + box.width / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
+      pad = parseFloat(getComputedStyle(scroller).paddingTop || "0")
+      const bottom = view.top + pad + tall
+      // a long list has a scrollbar, a short one and a page that loads have none: the covers stand still between them
+      const scrollbar = scroller.offsetWidth - scroller.clientWidth
+      stage.setShelfPlace({ x: box.x + (box.width + scrollbar) / 2, foot: bottom - tall * GROUND, size: tall * STANDS, left: view.x })
       root.toggleAttribute("data-stage", tall > 0)
-      roll()
+      rows.roll()
     }
     root.setAttribute("data-shelf", "")
     const observer = new ResizeObserver(measure)
@@ -70,18 +72,17 @@ export function ShelfRoom(props: RoomProps) {
       if (row) rest = setTimeout(() => live.current.onPoint?.(Number(row.getAttribute("data-at"))), REST)
     }
     const leave = () => clearTimeout(rest)
-    scroller.addEventListener("scroll", roll, { passive: true })
     scroller.addEventListener("pointerover", point)
     scroller.addEventListener("focusin", point)
     scroller.addEventListener("pointerleave", leave)
     return () => {
       leave()
+      rows.off()
       observer.disconnect()
-      scroller.removeEventListener("scroll", roll)
       scroller.removeEventListener("pointerover", point)
       scroller.removeEventListener("focusin", point)
       scroller.removeEventListener("pointerleave", leave)
-      for (const name of ["data-shelf", "data-stage", "data-stage-stuck", "data-under"]) root.removeAttribute(name)
+      for (const name of ["data-shelf", "data-stage"]) root.removeAttribute(name)
     }
   }, [])
 
@@ -150,6 +151,10 @@ export function ShelfRoom(props: RoomProps) {
   }
 
   return (
+    <>
+    <div className="shelf-over" aria-hidden="true">
+      <canvas ref={over} />
+    </div>
     <div
       className="shelf-room"
       ref={room}
@@ -186,5 +191,6 @@ export function ShelfRoom(props: RoomProps) {
         document.body,
       )}
     </div>
+    </>
   )
 }

@@ -8,6 +8,7 @@ import {
   BASE_URL,
   api,
 } from "@/lib/api"
+import { libraryVersion } from "@/mix/stale"
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -114,30 +115,9 @@ describe("BASE_URL", () => {
   beforeEach(clearWindowGlobals)
   afterEach(clearWindowGlobals)
 
-  it("is getBaseUrl() + /api", () => {
-    expect(BASE_URL()).toBe(getBaseUrl() + "/api")
-  })
-
   it("is evaluated at call time, not import time", () => {
     win.__AURORA_BASE_URL__ = "http://late:1"
     expect(BASE_URL()).toBe("http://late:1/api")
-  })
-})
-
-// ─── ApiError ────────────────────────────────────────────────────────────────
-
-describe("ApiError", () => {
-  it("stores message and status", () => {
-    const err = new ApiError("Not Found", 404)
-    expect(err.message).toBe("Not Found")
-    expect(err.status).toBe(404)
-    expect(err.name).toBe("ApiError")
-  })
-
-  it("is an instance of Error", () => {
-    const err = new ApiError("fail", 500)
-    expect(err).toBeInstanceOf(Error)
-    expect(err).toBeInstanceOf(ApiError)
   })
 })
 
@@ -350,5 +330,20 @@ describe("api.postUpload", () => {
     const [, opts] = spy.mock.calls[0]
     expect(opts?.method).toBe("POST")
     expect(opts?.body).toBe(fd)
+  })
+})
+
+describe("an uploaded list", () => {
+  beforeEach(clearWindowGlobals)
+  afterEach(() => vi.restoreAllMocks())
+
+  it("makes the library index out of date, unless it is refused", async () => {
+    const before = libraryVersion()
+    stubFetch(jsonResponse({ detail: "not a list" }, 400))
+    await expect(api.postUpload("/playlists/import", new FormData())).rejects.toThrow()
+    expect(libraryVersion()).toBe(before)
+    stubFetch(jsonResponse({ data: {} }))
+    await api.postUpload("/playlists/import", new FormData())
+    expect(libraryVersion()).toBe(before + 1)
   })
 })

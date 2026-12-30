@@ -15,6 +15,7 @@ fn app() -> axum::Router {
     aurora_server::build_router(Arc::new(AppState {
         conn: Mutex::new(aurora_core::db::open_memory().unwrap()),
         db_path: None,
+        readers: Default::default(),
         addon_state: Arc::new(aurora_server::routes::addons::AddonState::new()),
         watcher_handle: None,
         aurora_token: None,
@@ -48,6 +49,11 @@ fn library(files: &[&str]) -> tempfile::TempDir {
 async fn names(app: &axum::Router) -> Vec<String> {
     let list = send(app, "GET", "/api/playlists", Value::Null).await;
     list["data"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().into()).collect()
+}
+
+/// The one watched folder, as the window hears of it.
+async fn watched_folder(app: &axum::Router) -> Value {
+    send(app, "GET", "/api/watch", Value::Null).await["data"][0].take()
 }
 
 fn text(path: &Path) -> &str {
@@ -91,7 +97,9 @@ async fn a_watched_folder_remembers_that_it_wants_folder_playlists() {
     send(&app, "POST", "/api/scan", json!({ "folder_path": folder })).await;
     // watched first without, then asked for again with
     let watched = send(&app, "POST", "/api/watch", json!({ "path": folder })).await;
+    assert_eq!(watched_folder(&app).await["folder_playlists"], json!(false));
     send(&app, "POST", "/api/watch", json!({ "path": folder, "folder_playlists": true })).await;
+    assert_eq!(watched_folder(&app).await["folder_playlists"], json!(true));
     let id = watched["data"]["id"].as_i64().unwrap();
 
     std::fs::create_dir(root.path().join("New")).unwrap();
@@ -99,4 +107,23 @@ async fn a_watched_folder_remembers_that_it_wants_folder_playlists() {
     send(&app, "POST", &format!("/api/watch/{id}/scan"), json!({})).await;
 
     assert_eq!(names(&app).await, ["New"]);
+}
+
+#[tokio::test]
+async fn the_wish_of_a_watched_folder_is_turned_on_with_its_playlists_and_off_without_them() {
+    let app = app();
+    let root = library(&["A/a.wav"]);
+    let folder = text(root.path());
+    send(&app, "POST", "/api/scan", json!({ "folder_path": folder })).await;
+    send(&app, "POST", "/api/watch", json!({ "path": folder })).await;
+    let stored = watched_folder(&app).await["folder_path"].as_str().unwrap().to_string();
+
+    // the window writes a Windows path with forward slashes
+    let made = send(&app, "POST", "/api/folders/playlists", json!({ "path": stored.replace('\\', "/") })).await;
+    assert_eq!(made["data"]["created"], 1);
+    assert_eq!(watched_folder(&app).await["folder_playlists"], json!(true));
+
+    send(&app, "POST", "/api/watch", json!({ "path": stored, "folder_playlists": false })).await;
+    assert_eq!(watched_folder(&app).await["folder_playlists"], json!(false));
+    assert_eq!(names(&app).await, ["A"]);
 }

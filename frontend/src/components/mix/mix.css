@@ -69,46 +69,44 @@
   font-size: 40px;
 }
 
+.mix[data-flat] .mix-hit {
+  transition: top 0.2s var(--ease);
+}
+
 /* ---------- header ---------- */
 .mix-head {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 16px 32px 0;
+  padding: 12px 32px 0;
+}
+/* the head of every page, held by the wall's: the stage draws no cover behind it */
+.mix-head .shelf-head {
+  position: static;
+  height: auto;
+  min-height: 72px;
+  padding: 0;
+}
+.mix-head .shelf-head::before {
+  display: none;
 }
 .mix[data-flat] .mix-head {
   background: #050609;
   padding-bottom: 12px;
 }
 /* beside an open panel (see useMakeWay), where the filters and the order would not share a line */
-.mix-head[data-tight] :is(.mix-by, .mix-time, .mix-count) {
+.mix-filters[data-tight] :is(.mix-by, .mix-time, .mix-count) {
   display: none;
 }
 .mix-row {
   display: flex;
   align-items: center;
 }
-.mix-top {
-  justify-content: flex-end;
-  gap: 10px;
-  height: 40px;
-}
-.mix-search,
 .mix-find {
   display: flex;
   align-items: center;
   gap: 9px;
 }
-.mix-search {
-  width: 290px;
-  min-width: 0;
-  height: 40px;
-  padding: 0 16px;
-  border-radius: 20px;
-  background: var(--field);
-  color: #b9bcc6;
-}
-.mix-search input,
 .mix-find input {
   flex: 1;
   min-width: 0;
@@ -118,54 +116,58 @@
   box-shadow: none;
   color: #f5f5f7;
 }
-.mix-search input::placeholder,
 .mix-find input::placeholder {
   color: var(--text-2);
 }
-.mix-search:focus-within,
 .mix-find:focus-within {
   outline: 2px solid var(--lit);
   outline-offset: 1px;
 }
-.mix-write {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 18px;
-  color: var(--text);
-  white-space: nowrap;
+.mix-making {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
 }
-.mix-mid {
-  gap: 24px;
-  padding: 12px 0 10px;
-  min-height: 70px;
+/* the mix in words for a title. It takes the room it needs before the search field does, and goes on in a second line;
+   Play and the tools stay beside the first */
+.mix-head .shelf-head.flat-head:has(.mix-say) {
+  align-items: flex-start;
+  padding-block: 14px;
 }
-/* the sentence keeps to one line, so that picking never moves the wall */
-.mix-say {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.mix-mid h1 {
+.mix-head .shelf-head.flat-head:has(.mix-say) .shelf-name {
   flex: 0 1 auto;
-  min-width: 0;
-  margin: -4px -16px -4px -4px;
-  padding: 4px 24px 4px 4px;
-  /* a sentence too long for its line fades out; one that fits ends before the fade */
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  min-width: 200px;
+}
+.mix-head .shelf-head:has(.mix-say) .shelf-controls {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.mix-head .shelf-head.flat-head .shelf-title h1:has(.mix-say) {
+  max-height: calc(2lh + 8px);
+  margin: -4px;
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  font-size: 32px;
+  line-height: 44px;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+.mix-say {
+  display: block;
+}
+/* more than two lines of it: the second fades out, and the rest is scrolled to */
+.mix-head h1[data-over] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+/* beside an open panel a line that fitted stays one, so that the tools can still make way */
+.mix-head .shelf-head.flat-head[data-aside] .shelf-title h1:not([data-two]):has(.mix-say) {
   white-space: nowrap;
   overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  font-size: 34px;
-  line-height: 1.36;
-  font-weight: 640;
-  letter-spacing: -0.028em;
-  overflow-wrap: anywhere;
+  padding-right: 24px;
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
 }
 .mix-token {
   display: inline-flex;
@@ -195,16 +197,9 @@
   text-decoration: underline dotted 2px rgb(255 255 255 / 0.45);
   text-underline-offset: 0.18em;
 }
-.mix-acts {
-  display: flex;
-  gap: 8px;
-  align-self: flex-start;
-  padding-top: 3px;
-}
 .mix-filter:active,
 .mix-token:active,
-.mix-clear:active,
-.mix-write:active {
+.mix-clear:active {
   transform: scale(0.965);
 }
 .mix-filters {
@@ -257,6 +252,9 @@
 }
 .mix-clear {
   flex: none;
+  align-self: flex-start;
+  /* with the button's 36px, under the height of a line: Clear all coming moves nothing */
+  margin: 4px 0 0 -8px;
   gap: 5px;
   padding: 0 13px 0 10px;
   color: var(--lit);
@@ -303,11 +301,55 @@
 /* the sidebar takes its part of the window, so these go by the view's width */
 @container mix (max-width: 1150px) {
   .mix-by,
-  .mix-time {
+  .mix-time,
+  .mix-clear span {
     display: none;
   }
-  .mix-mid h1 {
-    font-size: 29px;
+  /* as its sign, so that the sentence has the room */
+  .mix-clear {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+  }
+  .mix-head .shelf-head.flat-head .shelf-title h1:has(.mix-say) {
+    font-size: 28px;
+  }
+}
+.mix-head .shelf-head.flat-head:is([data-tight="4"], [data-tight="5"]) .shelf-title h1:has(.mix-say) {
+  font-size: 24px;
+}
+.mix-head .shelf-head.flat-head:is([data-tight="4"], [data-tight="5"]):has(.mix-say) .shelf-name {
+  min-width: 176px;
+}
+/* the sentence is in two lines anyway: the field keeps its room while they hold all of it */
+.mix-head .shelf-head.flat-head[data-tight="1.5"]:has(.mix-say) .view-search {
+  flex: none;
+  width: 300px;
+}
+/* two names are to be read whole in two lines, so the field is its sign alone until it is used. What is typed stands in
+   the sentence */
+.mix-head .shelf-head.flat-head:is([data-tight="3"], [data-tight="4"], [data-tight="5"]):has(.mix-say) {
+  gap: 14px;
+}
+/* the title stays where it was */
+.mix-head .shelf-head.flat-head:is([data-tight="3"], [data-tight="4"], [data-tight="5"]):has(.mix-say) .shelf-play {
+  margin-right: 2px;
+}
+.mix-head .shelf-head.flat-head:is([data-tight="3"], [data-tight="4"], [data-tight="5"]):has(.mix-say) .view-search {
+  flex: none;
+  width: 180px;
+  min-width: 42px;
+  margin-right: 0;
+}
+.mix-head .shelf-head.flat-head:is([data-tight="3"], [data-tight="4"], [data-tight="5"]):has(.mix-say) .view-search:not(:focus-within) {
+  width: 42px;
+  padding: 0 13px;
+  overflow: hidden;
+  cursor: pointer;
+}
+@container mix (max-width: 880px) {
+  .mix-token {
+    max-width: 9em;
   }
 }
 /* in a window under 1280 count and order have their own line, filters or not */
@@ -317,36 +359,15 @@
     justify-content: space-between;
   }
 }
-@container mix (max-width: 880px) {
-  .mix-mid {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-}
 @media (max-width: 767px) {
   .mix-head {
     position: relative;
     padding: 0 16px;
   }
-  .mix-mid h1 {
+  .mix-head .shelf-head.flat-head .shelf-title h1:has(.mix-say) {
     font-size: 24px;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    max-height: none;
     mask-image: none;
-  }
-  .mix-acts {
-    flex-wrap: wrap;
-  }
-  .mix .btn-sec,
-  .mix .btn-go {
-    padding: 0 14px;
-  }
-  .mix-search {
-    flex: 1;
-  }
-  .mix-write span {
-    display: none;
   }
 }
 
@@ -532,8 +553,7 @@
 
 @media (hover: hover) {
   .mix-seg button:hover,
-  .mix-not:hover,
-  .mix-write:hover {
+  .mix-not:hover {
     color: #f5f5f7;
   }
   .mix-filter:hover {
@@ -541,8 +561,7 @@
   }
   .mix-clear:hover,
   .mix-value:hover,
-  .mix-not:hover,
-  .mix-write:hover {
+  .mix-not:hover {
     background: var(--fill);
   }
   .mix-token:hover {

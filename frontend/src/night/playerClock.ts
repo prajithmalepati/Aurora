@@ -11,7 +11,8 @@ const follow = (s: State) =>
   playerClock.set({
     songId: s.currentSong?.id ?? null,
     seek: s.seek,
-    playing: s.isPlaying,
+    // a song that joins later stands at its start until it is heard
+    playing: s.isPlaying && !s.joinsLater,
     buffering: s.isBuffering,
     duration: s.duration,
   })

@@ -8,11 +8,15 @@ import { formatDuration } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
 import { groupByDay, heardLittle, playTime, withNewest } from "@/lib/historyGroups"
 import { onPlaysChanged } from "@/lib/playsChanged"
+import { useSlow } from "@/lib/useSlow"
+import { onPressKeys } from "@/lib/pressKeys"
 import { useListWindow } from "@/lib/listWindow"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
+import { useMenu } from "@/components/menu/store"
 import { songsTarget } from "@/components/menu/targets"
 import type { HistoryEntry, HistoryPage } from "@/types/history"
 
@@ -30,27 +34,34 @@ export function HistoryView() {
   const [error, setError] = useState<string | null>(null)
   const loadingRef = useRef(false)
 
-  const load = useCallback(async (before: number | null) => {
+  const fetchPage = useCallback((before: number | null) => {
     if (loadingRef.current) return
     loadingRef.current = true
-    setLoading(true)
-    try {
-      const qs = `limit=${PAGE}${before !== null ? `&before=${before}` : ""}`
-      const page = await api.get<HistoryPage>(`/history?${qs}`)
-      setEntries((prev) => (before === null ? page.data : [...prev, ...page.data]))
-      setNextBefore(page.meta.next_before !== null && page.data.length >= PAGE ? page.meta.next_before : null)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load history")
-    } finally {
-      loadingRef.current = false
-      setLoading(false)
-    }
+    const qs = `limit=${PAGE}${before !== null ? `&before=${before}` : ""}`
+    void api.get<HistoryPage>(`/history?${qs}`)
+      .then((page) => {
+        setEntries((prev) => (before === null ? page.data : [...prev, ...page.data]))
+        setNextBefore(page.meta.next_before !== null && page.data.length >= PAGE ? page.meta.next_before : null)
+        setError(null)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load history"))
+      .finally(() => {
+        loadingRef.current = false
+        setLoading(false)
+      })
   }, [])
 
+  // a page asked for by hand or by scrolling says it is coming; the first one is waiting from the start
+  const load = useCallback((before: number | null) => {
+    setLoading(true)
+    fetchPage(before)
+  }, [fetchPage])
+
+  // read again after the menu has changed songs
+  const revision = useMenu((s) => s.revision)
   useEffect(() => {
-    void load(null)
-  }, [load])
+    fetchPage(null)
+  }, [fetchPage, revision])
 
   // what is played while the page is open joins it at the top
   const listRef = useRef<HTMLDivElement>(null)
@@ -88,6 +99,9 @@ export function HistoryView() {
     if (grown > 0) box.scrollTop = place.top + grown
   }, [entries])
 
+  const waits = loading && entries.length === 0
+  const slow = useSlow(waits, 400)
+
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
   const lines: Line[] = groupByDay(entries).flatMap((group) => [
     { day: group.label },
@@ -107,7 +121,7 @@ export function HistoryView() {
     if (!sentinel || !scroller || nextBefore === null) return
     const obs = new IntersectionObserver(
       (hits) => {
-        if (hits.some((h) => h.isIntersecting)) void load(nextBefore)
+        if (hits.some((h) => h.isIntersecting)) load(nextBefore)
       },
       { root: scroller, rootMargin: "0px 0px 600px 0px" },
     )
@@ -127,20 +141,21 @@ export function HistoryView() {
     <div className="pb-4">
       <ViewHeader
         title="History"
-        count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : undefined}
+        count={entries.length > 0 ? `${entries.length}${nextBefore !== null ? "+" : ""} ${entries.length === 1 ? "play" : "plays"}` : waits ? "\u00a0" : undefined}
         onPlay={entries.length > 0 ? () => play({}) : undefined}
         onShuffle={entries.length > 0 ? () => play({ shuffle: true }) : undefined}
         shelf={{ songs, onPlay: (_, at) => play({ at }) }}
-        pending={loading && entries.length === 0}
+        pending={waits}
+        roomy
       />
 
       <div className="px-4 md:px-6">
       {error && entries.length === 0 ? (
-        <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => void load(null)} />
+        <Nothing place={{ kind: "unreadable", what: "history" }} onAction={() => load(null)} />
       ) : entries.length === 0 && !loading ? (
         <Nothing place={{ kind: "history" }} />
       ) : (
-        <div ref={listRef} style={{ overflowAnchor: "none" }} data-waiting={(loading && entries.length === 0) || undefined}>
+        <div ref={listRef} style={{ overflowAnchor: "none" }} data-waiting={waits || undefined}>
           <div ref={start}>
             <div style={{ height: before }} aria-hidden="true" />
             {items.map(({ index, key }) => {
@@ -155,11 +170,12 @@ export function HistoryView() {
             })}
             <div style={{ height: after }} aria-hidden="true" />
           </div>
+          {slow && <GrayPlays />}
           {error && <p className="text-[13px] text-[var(--danger)] px-2">{error}</p>}
           <div ref={setSentinel} className="h-px" />
           {nextBefore !== null && (
             <button
-              onClick={() => void load(nextBefore)}
+              onClick={() => load(nextBefore)}
               disabled={loading}
               className="mx-2 mt-1 px-3 py-1.5 rounded-full text-[13px] text-[var(--text-2)] hover:text-[var(--text)] transition-colors duration-150 disabled:opacity-40"
               style={{ background: "var(--fill-soft)", boxShadow: "inset 0 0 0 1px var(--hair)" }}
@@ -170,6 +186,27 @@ export function HistoryView() {
         </div>
       )}
       </div>
+    </div>
+  )
+}
+
+/** A day and its plays that are still on their way, as high as the real ones. */
+function GrayPlays() {
+  return (
+    <div aria-hidden="true">
+      <div className="shelf-line flex items-end px-2 pb-2.5" style={{ height: DAY_HEIGHT }}>
+        <Skeleton className="h-3.5 w-20" />
+      </div>
+      {Array.from({ length: 12 }, (_, i) => (
+        <div key={i} data-gray className="shelf-line flex items-center gap-3 px-2" style={{ height: ROW_HEIGHT }}>
+          <Skeleton className="h-10 w-10 flex-none rounded-sm" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 w-48 max-w-full" />
+            <Skeleton className="h-3 w-32 max-w-full" />
+          </div>
+          <Skeleton className="h-3 w-[72px] flex-none" />
+        </div>
+      ))}
     </div>
   )
 }
@@ -190,7 +227,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
       {...menu}
       onKeyDown={(e) => {
         menu.onKeyDown(e)
-        if (e.target === e.currentTarget && e.key === "Enter") onPlay(entry)
+        onPressKeys(e, () => onPlay(entry))
       }}
     >
       <AlbumArt song={song} size="sm" className="flex-shrink-0 rounded-sm" />
@@ -203,7 +240,7 @@ function HistoryRow({ entry, at, onPlay }: { entry: HistoryEntry; at: number; on
         {heardLittle(entry) && `${formatDuration(entry.listened_ms / 1000)} of `}
         {formatDuration(song.duration)}
       </span>
-      <span className="text-[13px] text-[var(--text-2)] tabular-nums flex-shrink-0 w-11 text-right">
+      <span className="text-[13px] text-[var(--text-2)] tabular-nums whitespace-nowrap flex-shrink-0 w-[72px] text-right">
         {playTime(entry.started_at)}
       </span>
       <MoreButton target={target} label={`More for ${song.title}`} />

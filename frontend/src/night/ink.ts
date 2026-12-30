@@ -1,5 +1,5 @@
 /* Colours from a palette, for CSS, SVG and canvas. */
-import type { Palette, RGB } from "./palette"
+import { litOf, type Palette, type RGB } from "./palette"
 import { clamp } from "./math"
 
 const bytes = (c: RGB) => c.map((v) => Math.round(255 * Math.pow(clamp(v), 1 / 2.2)))
@@ -7,15 +7,19 @@ const bytes = (c: RGB) => c.map((v) => Math.round(255 * Math.pow(clamp(v), 1 / 2
 /** A linear-RGB colour as a CSS colour. */
 export const rgb = (c: RGB) => `rgb(${bytes(c).join(" ")})`
 
+/** The buttons' colour under a light given as `rgb(r g b)`. */
+export const litCss = (key: string) => `rgb(${litOf(key.match(/\d+/g)!.map(Number) as RGB).join(" ")})`
+
 /** `percent` of the colour, the rest white, mixed in OKLab. */
 export const whitened = (c: RGB, percent: number) => `color-mix(in oklab, ${rgb(c)} ${percent}%, white)`
 
-/** The three gradients the seek string is drawn with. */
-export function stringInks(ctx: CanvasRenderingContext2D, width: number, palette: Palette): CanvasGradient[] {
+/** What the seek string is drawn with: the played line in the buttons' own colour, and a gradient for each of the two
+ *  strands around it. */
+export function stringInks(ctx: CanvasRenderingContext2D, width: number, palette: Palette): (string | CanvasGradient)[] {
   const ink = (list: number[], percent: number) => {
     const g = ctx.createLinearGradient(0, 0, width, 0)
     list.forEach((c, i) => {
-      const colour = palette.pal[c]
+      const colour = palette.string[c]
       try {
         g.addColorStop(i / (list.length - 1), whitened(colour, percent))
       } catch {
@@ -27,5 +31,5 @@ export function stringInks(ctx: CanvasRenderingContext2D, width: number, palette
     })
     return g
   }
-  return [ink([0, 1, 2], 55), ink([2, 3, 0], 85), ink([1, 4, 1], 85)]
+  return [litCss(rgb(palette.lit)), ink([2, 3, 0], 85), ink([1, 4, 1], 85)]
 }

@@ -104,6 +104,13 @@ export function render(entries, preamble) {
   return `${preamble}\n\n${RULE}\nPackages\n${RULE}\n\n${[...lines].sort(byName).join("\n")}\n\n${blocks.join("\n")}`
 }
 
+/** False for an optional dependency that no feature of `pkg` turns on: cargo metadata names those too. */
+function turnedOn(pkg, features, dependency) {
+  const declared = (pkg.dependencies ?? []).filter((d) => d.name === dependency && d.kind === null)
+  return !declared.length || declared.some((d) => !d.optional ||
+    features.some((f) => pkg.features[f]?.some((v) => v === `dep:${d.rename ?? d.name}` || v.startsWith(`${d.rename ?? d.name}/`))))
+}
+
 /** The packages of other people that are linked into `root` (from `cargo metadata`). */
 export function rustPackages(metadata, root) {
   const packages = new Map(metadata.packages.map((p) => [p.id, p]))
@@ -113,7 +120,9 @@ export function rustPackages(metadata, root) {
     // a macro runs while compiling: neither it nor what it needs is shipped
     if (seen.has(id) || packages.get(id).targets.some((t) => t.kind.includes("proc-macro"))) return
     seen.add(id)
-    for (const dep of nodes.get(id).deps) if (dep.dep_kinds.some((k) => k.kind === null)) visit(dep.pkg)
+    const { deps, features = [] } = nodes.get(id)
+    for (const dep of deps)
+      if (dep.dep_kinds.some((k) => k.kind === null) && turnedOn(packages.get(id), features, packages.get(dep.pkg).name)) visit(dep.pkg)
   }
   visit(metadata.packages.find((p) => p.name === root && !p.source).id)
   return [...seen].map((id) => packages.get(id)).filter((p) => p.source).map((p) => ({
@@ -150,19 +159,22 @@ async function windowPackages() {
   const { build } = await import(pathToFileURL(path.join(path.dirname(vite), "dist/node/index.js")))
   const found = new Map()
   const add = (entry) => entry && found.set(...entry)
+  const listPackages = () => ({
+    name: "list-packages",
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle))
+        for (const [id, module] of Object.entries(file.modules ?? {}))
+          if (module.renderedLength) add(packageOf(id))
+    },
+  })
   await build({
     root: frontend,
     configFile: path.join(frontend, "vite.config.ts"),
     logLevel: "error",
     build: { write: false },
-    plugins: [{
-      name: "list-packages",
-      generateBundle(_, bundle) {
-        for (const file of Object.values(bundle))
-          for (const [id, module] of Object.entries(file.modules ?? {}))
-            if (module.renderedLength) add(packageOf(id))
-      },
-    }],
+    plugins: [listPackages()],
+    // a worker is a bundle of its own
+    worker: { plugins: () => [listPackages()] },
   })
   // what stylesheets @import leaves no module behind
   const styles = (await readdir(path.join(frontend, "src"), { recursive: true })).filter((f) => f.endsWith(".css"))
@@ -185,11 +197,13 @@ const text = (file) => path.join(ROOT, "scripts/licences", file)
 const NAMED = [
   [/^(symphonia(-.+)?|selectors)$/, "MPL-2.0.txt"],
   [/^(lofty|ogg_pager)$/, "lofty.txt"],
+  [/^lindera(-.+)?$/, "lindera.txt"],
   [/^dasp_sample$/, "dasp.txt"],
   [/^alloc-stdlib$/, "alloc-stdlib.txt"],
   [/^dlopen2$/, "dlopen2.txt"],
   [/^libappindicator-sys$/, "libappindicator.txt"],
   [/^webview2-com(-sys)?$/, "webview2-rs.txt"],
+  [/^onnxruntime-web$/, "onnxruntime.txt"],
 ]
 
 const namedFor = (packages) =>
@@ -207,6 +221,10 @@ async function others(rust) {
     ["Microsoft WebView2 loader (Windows)", `with webview2-com-sys ${inside("webview2-com-sys").version}`,
       "BSD-3-Clause", "webview2-loader.txt"],
     ["shadcn/ui", "(component styles copied into Aurora)", "MIT", "shadcn.txt"],
+    ["Bergamot translator and models by Mozilla", "0.6.0 (source: https://github.com/mozilla/translations)", "MPL-2.0", "MPL-2.0.txt"],
+    ["ONNX Runtime by Microsoft (a file downloaded for Telugu, Hindi and Tamil)", "1.31.1", "MIT", "onnxruntime.txt"],
+    ["IndicTrans2 by AI4Bharat", "200M distilled, changed for Aurora: quantized and split (source: https://github.com/AI4Bharat/IndicTrans2)",
+      "MIT", "indictrans2.txt"],
   ]
   return Promise.all(parts.map(async ([name, version, licence, file]) =>
     ({ name, version, licence, texts: [(await readFile(text(file), "utf8")).trim()] })))

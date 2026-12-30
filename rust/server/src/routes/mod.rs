@@ -1,41 +1,51 @@
 pub mod addons;
 mod albums;
+mod details;
 mod envelope;
 pub(crate) mod facets;
 mod filter;
 mod folders;
 pub(crate) mod history;
+pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
 mod playlists;
+pub(crate) mod proxy;
 pub mod scanner;
 pub(crate) mod scrobble;
+pub(crate) mod servers;
 mod smart_playlists;
 mod songs;
 pub(crate) mod tag_io;
 mod tags;
+pub(crate) mod translator;
+pub(crate) mod update;
 pub mod watcher;
 
 pub use albums::{get_album, list_albums};
+pub use details::{edit_details, restore_details, use_file_details};
 pub use filter::filter_endpoint;
 pub use folders::{get_folder_tree, get_folder_songs, make_folder_playlists};
 pub use playlists::{
-    add_song_to_playlist, create_playlist, delete_playlist, delete_playlist_image,
-    export_playlist, get_playlist, import_playlist, list_playlists, remove_song_from_playlist,
-    reorder_playlist_songs, serve_playlist_image, update_playlist, update_song_timing,
-    upload_playlist_image,
+    add_song_to_playlist, add_songs_to_playlist, answer_waiting, create_playlist, delete_playlist, delete_playlist_image,
+    export_playlist, get_playlist, import_playlist, list_playlists, remove_song_from_playlist, remove_songs_from_playlist,
+    playlist_covers, remove_waiting, reorder_playlist_songs, restore_waiting, serve_playlist_image, update_playlist,
+    update_song_timing, upload_playlist_image,
 };
 pub use smart_playlists::{
     create_smart_playlist, delete_smart_playlist, get_smart_playlist, list_smart_playlists,
-    resolve_smart_playlist, update_smart_playlist,
+    resolve_smart_playlist, smart_playlist_covers, update_smart_playlist,
 };
-pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, songs_by_ids, stream_song, update_song};
+pub use songs::{album_art, bleed_thumb, create_song, delete_song, get_song, list_songs, mark_played, song_levels, song_waveform, songs_by_ids, stream_song, update_song};
 pub use tags::{
-    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tidy_tags,
+    assign_tags, create_tag, delete_tag, list_tags, remove_tag, remove_tags, restore_tags, tag_songs, tidy_tags,
+    undo_tagging, untag_songs,
 };
 
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -50,13 +60,19 @@ pub struct HealthResponse {
     pub data_dir: String,
 }
 
-/// GET /api/health — full health probe matching Python parity (7-key body).
+/// GET /api/health — without the app's token only that the server is up: any
+/// page in a browser can ask. With it, the full probe (7-key body).
 pub async fn health(
     State(state): State<Arc<crate::AppState>>,
-) -> Json<HealthResponse> {
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !crate::has_token(&state, &headers, &uri) {
+        return Json(serde_json::json!({"status": "ok"})).into_response();
+    }
     let conn = state.conn.lock().await;
     let song_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM songs", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM songs WHERE source <> 'server:0'", [], |r| r.get(0))
         .unwrap_or(0);
     let tag_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
@@ -81,4 +97,5 @@ pub async fn health(
         db_path,
         data_dir,
     })
+    .into_response()
 }

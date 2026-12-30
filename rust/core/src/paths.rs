@@ -165,13 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn test_env_override() {
-        // AURORA_DATA_DIR is tested via the live battery (sets the env var).
-        // This test just verifies the static resolves without panic.
-        let _ = DATA_DIR.clone();
-    }
-
-    #[test]
     fn a_test_takes_no_path_outside_the_temporary_directory_from_the_environment() {
         let temp = std::env::temp_dir();
         for (value, taken) in [

@@ -1,5 +1,6 @@
-//! Lyrics routes: words with times before words without, the user's own before
-//! LRCLIB's, and LRCLIB only when the request opts in.
+//! Lyrics routes: words with times before words without, the user's own (files,
+//! or the song's own server) before LRCLIB's, and LRCLIB only when the request
+//! opts in.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,23 +15,83 @@ use serde_json::{json, Value};
 use aurora_core::db::lyrics::{
     self as store, CachedLyrics, SongLookup, NEGATIVE_TTL_SECS, NONE_TIMED, SOURCE_NONE,
 };
-use aurora_core::lyrics::local::resolve_local;
+use aurora_core::home_address;
+use aurora_core::lyrics::latin::latin_lines;
+use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
 use aurora_core::lyrics::lrc::{parse_lrc, SyncedLine};
+use aurora_core::proxy;
+use aurora_core::scrobble::secrets;
 
 use super::envelope;
 use crate::AppState;
 
-const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
+pub(super) const DEFAULT_LRCLIB_URL: &str = "https://lrclib.net";
 const LRCLIB: &str = "lrclib";
+const SERVER: &str = "server";
+pub(super) const USER_AGENT: &str =
+    concat!("Aurora/", env!("CARGO_PKG_VERSION"), " (+https://github.com/prajithmalepati/Aurora)");
+/// Twenty hits of a search with all their words stay far below this.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
 /// A search hit is this song only if their lengths differ by no more.
 const SAME_LENGTH_SECS: f64 = 2.0;
 
 /// Routes owned by this module, merged into the API router.
 pub fn router() -> axum::Router<Arc<AppState>> {
-    axum::Router::new().route(
-        "/api/songs/{song_id}/lyrics",
-        axum::routing::get(get_lyrics),
-    )
+    use axum::routing::get;
+    axum::Router::new()
+        .route("/api/songs/{song_id}/lyrics", get(get_lyrics))
+        .route("/api/lyrics/address", get(get_address).put(set_address))
+}
+
+fn address_body(own: Option<&str>) -> Value {
+    json!({ "address": own, "usual": DEFAULT_LRCLIB_URL })
+}
+
+fn own_address(state: &AppState) -> Option<String> {
+    secrets::load(&secrets::path_for(state.db_path.as_deref()?)).lyrics_url
+}
+
+/// Where lyrics are looked up: the environment, the user's own address, lrclib.net.
+pub(super) fn lookup_address(state: &AppState) -> String {
+    std::env::var("AURORA_LRCLIB_URL")
+        .ok()
+        .or_else(|| own_address(state))
+        .unwrap_or_else(|| DEFAULT_LRCLIB_URL.into())
+}
+
+async fn get_address(State(state): State<Arc<AppState>>) -> Response {
+    envelope::ok(address_body(own_address(&state).as_deref()), "ok").into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct AddressBody {
+    /// None or empty: the usual one again.
+    address: Option<String>,
+}
+
+async fn set_address(State(state): State<Arc<AppState>>, Json(body): Json<AddressBody>) -> Response {
+    let Some(db_path) = state.db_path.as_deref() else {
+        return internal("There is no data folder to keep the address in");
+    };
+    let typed = body.address.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let own = match typed.map(home_address::parse).transpose() {
+        Ok(own) => own.filter(|a| a != DEFAULT_LRCLIB_URL),
+        Err(why) => return envelope::bad_request(why).into_response(),
+    };
+    let conn = state.conn.lock().await;
+    let kept = secrets::update(&secrets::path_for(db_path), |s| {
+        let changed = s.lyrics_url != own;
+        s.lyrics_url.clone_from(&own);
+        changed
+    });
+    match kept {
+        Ok(true) => match store::forget_misses(&conn) {
+            Ok(()) => envelope::ok(address_body(own.as_deref()), "ok").into_response(),
+            Err(e) => internal(e),
+        },
+        Ok(false) => envelope::ok(address_body(own.as_deref()), "ok").into_response(),
+        Err(_) => internal("Could not save the address"),
+    }
 }
 
 /// One lyrics result before it is stored or serialised.
@@ -56,19 +117,50 @@ fn mtime_secs(p: &Path) -> i64 {
 /// True when the audio file or a `.lrc` beside it changed after `fetched_at`.
 fn local_files_newer(audio: &Path, fetched_at: i64) -> bool {
     mtime_secs(audio) > fetched_at
-        || aurora_core::lyrics::local::find_lrc(audio)
+        || find_lrc(audio)
             .is_some_and(|p| mtime_secs(&p) > fetched_at)
 }
 
-fn to_json(f: Option<&Found>) -> Value {
-    match f {
-        Some(f) => json!({ "source": f.source, "synced": f.synced, "plain": f.plain }),
-        None => json!({ "source": null, "synced": null, "plain": null }),
-    }
+/// Words Aurora took from a file or the internet by itself: only these are looked at again.
+/// Any others are the listener's own, and no file replaces them.
+fn taken_by_itself(source: &str) -> bool {
+    [SOURCE_NONE, LRCLIB, SERVER, LocalSource::LrcFile.as_str(), LocalSource::Embedded.as_str()].contains(&source)
 }
 
-fn reply(f: Option<&Found>) -> Response {
-    envelope::ok(to_json(f), "ok").into_response()
+/// Whether the words in the song's files stand above the kept ones, or are the same file's with other words.
+fn stand_above(own: &Found, kept: &CachedLyrics) -> bool {
+    let asked = kept.synced.as_deref() == Some(NONE_TIMED);
+    if own.source == kept.source {
+        let now = to_cache(Some(own), asked);
+        return (now.synced, now.plain) != (kept.synced.clone(), kept.plain.clone());
+    }
+    own.synced.is_some() || asked || kept.synced.is_none()
+}
+
+/// How each line sounds in Latin letters, or null for words that need none.
+fn latin<S: AsRef<str>>(lines: &[S]) -> Option<Vec<Option<String>>> {
+    Some(latin_lines(lines)).filter(|all| all.iter().any(Option::is_some))
+}
+
+fn to_json(f: Option<&Found>) -> Value {
+    let Some(f) = f else {
+        return json!({ "source": null, "synced": null, "plain": null, "latin": null, "latin_plain": null });
+    };
+    let synced = f.synced.as_ref().and_then(|s| latin(&s.iter().map(|l| l.line.as_str()).collect::<Vec<_>>()));
+    let plain = f.plain.as_ref().and_then(|p| latin(&p.split('\n').collect::<Vec<_>>()));
+    json!({ "source": f.source, "synced": f.synced, "plain": f.plain, "latin": synced, "latin_plain": plain })
+}
+
+/// The answer's body. A dictionary may have to be unpacked for it: off the request thread.
+async fn body(f: Option<Found>) -> Result<Value, Response> {
+    tokio::task::spawn_blocking(move || to_json(f.as_ref())).await.map_err(internal)
+}
+
+async fn reply(f: Option<Found>) -> Response {
+    match body(f).await {
+        Ok(data) => envelope::ok(data, "ok").into_response(),
+        Err(e) => e,
+    }
 }
 
 fn from_cache(c: &CachedLyrics) -> Option<Found> {
@@ -86,12 +178,17 @@ fn from_cache(c: &CachedLyrics) -> Option<Found> {
 /// The stored row, when it answers this request without looking anywhere.
 /// `Some(None)` is a remembered "nothing".
 fn cached_answer(c: &CachedLyrics, online: bool) -> Option<Option<Found>> {
+    if !taken_by_itself(&c.source) {
+        return Some(from_cache(c));
+    }
     let fresh = now_secs() - c.fetched_at < NEGATIVE_TTL_SECS;
     let asked = c.synced.as_deref() == Some(NONE_TIMED);
     let timed = !asked && c.synced.is_some();
     let answers = match c.source.as_str() {
         SOURCE_NONE => online && fresh,
         LRCLIB => online && (timed || (asked && fresh)),
+        // no file to read again: without the lookup the stored words are the answer
+        SERVER => timed || !online || (asked && fresh),
         _ => timed || (asked && (fresh || !online)),
     };
     answers.then(|| from_cache(c))
@@ -118,21 +215,42 @@ enum Online {
     Failed(Option<Found>),
 }
 
+/// The lyrics of a song of the user's server: `Ok(None)` for other songs and
+/// songs without any, `Err` when the server could not say.
+async fn server_lookup(state: &AppState, song: &SongLookup) -> Result<Option<Found>, ()> {
+    let server = song.source.as_deref().and_then(aurora_core::db::servers::id_of);
+    let (Some(server), Some(external_id)) = (server, song.external_id.as_deref()) else {
+        return Ok(None);
+    };
+    let super::servers::Remote::Music(client) = super::servers::client_for(state, server).await.map_err(|_| ())?
+    else {
+        return Ok(None);
+    };
+    let parsed = client.lyrics(external_id).await.map_err(|_| ())?;
+    Ok(parsed.map(|p| Found {
+        source: SERVER.into(),
+        synced: (!p.synced.is_empty()).then_some(p.synced),
+        plain: p.plain,
+    }))
+}
+
 fn client() -> Option<reqwest::Client> {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
-        .user_agent(concat!(
-            "Aurora/",
-            env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/prajithmalepati/Aurora)"
-        ))
-        .build()
-        .ok()
+        // what is asked goes to the address the user knows of, and nowhere else
+        .redirect(reqwest::redirect::Policy::custom(|next| {
+            let first = next.previous().first().map(reqwest::Url::origin);
+            if next.previous().len() > 3 || first != Some(next.url().origin()) {
+                return next.error("it redirects to another address");
+            }
+            next.follow()
+        }))
+        .user_agent(USER_AGENT);
+    proxy::on(builder).build().ok()
 }
 
 /// One GET. `Ok(None)` is LRCLIB's "no such track".
-async fn ask(client: &reqwest::Client, path: &str, query: &[(&str, String)]) -> Result<Option<Value>, ()> {
-    let base = std::env::var("AURORA_LRCLIB_URL").unwrap_or_else(|_| DEFAULT_LRCLIB_URL.into());
+async fn ask(client: &reqwest::Client, base: &str, path: &str, query: &[(&str, String)]) -> Result<Option<Value>, ()> {
     let url = format!("{}{path}", base.trim_end_matches('/'));
     let resp = client.get(&url).query(query).send().await.map_err(drop)?;
     let status = resp.status();
@@ -142,7 +260,8 @@ async fn ask(client: &reqwest::Client, path: &str, query: &[(&str, String)]) -> 
     if !status.is_success() {
         return Err(());
     }
-    resp.json().await.map(Some).map_err(drop)
+    let body = super::addons::read_body_capped(resp, MOST_BYTES).await.map_err(drop)?;
+    serde_json::from_slice(&body).map(Some).map_err(drop)
 }
 
 /// The words of one LRCLIB track, if it has any.
@@ -185,7 +304,7 @@ fn best_hit(hits: &[Value], title: &str, artist: &str, duration: f64) -> Option<
         .map(|(_, found)| found)
 }
 
-async fn lrclib_lookup(song: &SongLookup) -> Online {
+async fn lrclib_lookup(base: &str, song: &SongLookup) -> Online {
     let Some(client) = client() else {
         return Online::Failed(None);
     };
@@ -198,7 +317,7 @@ async fn lrclib_lookup(song: &SongLookup) -> Online {
     if let Some(d) = duration {
         query.push(("duration", format!("{}", d.round() as i64)));
     }
-    let exact = match ask(&client, "/api/get", &query).await {
+    let exact = match ask(&client, base, "/api/get", &query).await {
         Ok(track) => track.as_ref().and_then(words_of),
         Err(()) => return Online::Failed(None),
     };
@@ -211,7 +330,7 @@ async fn lrclib_lookup(song: &SongLookup) -> Online {
     let Some(duration) = duration.filter(|_| !title.is_empty() && !artist.is_empty()) else {
         return Online::Untimed(exact);
     };
-    match ask(&client, "/api/search", &names).await {
+    match ask(&client, base, "/api/search", &names).await {
         Ok(hits) => hits
             .as_ref()
             .and_then(Value::as_array)
@@ -268,39 +387,67 @@ async fn get_lyrics(
 
     // A cache row is usable only if neither the audio file nor a .lrc beside
     // it changed since it was written.
-    let cached = cached.filter(|c| match &audio {
-        Some(a) => !local_files_newer(a, c.fetched_at),
+    let mut cached = cached.filter(|c| match &audio {
+        Some(a) => !taken_by_itself(&c.source) || !local_files_newer(a, c.fetched_at),
         None => true,
     });
-    if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
-        return reply(found.as_ref());
+    // A .lrc copied in may be older than the row: what it holds is looked at, not its date.
+    if let (Some(kept), Some(file)) = (&cached, &audio)
+        && taken_by_itself(&kept.source)
+        && find_lrc(file).is_some()
+        && own_words(audio.clone()).await.is_some_and(|own| stand_above(&own, kept))
+    {
+        cached = None;
     }
-    // words fetched before: shown when the files hold none, lookup on or off
-    let earlier = cached.as_ref().filter(|c| c.source == LRCLIB).and_then(from_cache);
+    if let Some(found) = cached.as_ref().and_then(|c| cached_answer(c, online)) {
+        return reply(found).await;
+    }
+    // a song of the user's server has no file: its words are what the server holds
+    let server = server_lookup(&state, &song).await;
+    let unheard = server.is_err();
+    // words fetched before: shown when nothing else holds any, lookup on or off
+    let earlier = cached
+        .as_ref()
+        .filter(|c| c.source == LRCLIB || (unheard && c.source == SERVER))
+        .and_then(from_cache);
 
-    let own = own_words(audio).await;
+    let own = match server {
+        Ok(Some(found)) => Some(found),
+        _ => own_words(audio).await,
+    };
     if let Some(found) = own.as_ref().filter(|f| f.synced.is_some()) {
         keep(&state, song_id, Some(found), false).await;
-        return reply(Some(found));
+        return reply(own).await;
     }
     if !online {
-        return reply(own.or(earlier).as_ref());
+        // the server's words are kept, or a server that is off would take them along
+        if let Some(found) = own.as_ref().filter(|f| f.source == SERVER) {
+            keep(&state, song_id, Some(found), false).await;
+        }
+        return reply(own.or(earlier)).await;
     }
 
-    match lrclib_lookup(&song).await {
+    match lrclib_lookup(&lookup_address(&state), &song).await {
         Online::Timed(found) => {
             keep(&state, song_id, Some(&found), true).await;
-            reply(Some(&found))
+            reply(Some(found)).await
         }
         Online::Untimed(theirs) => {
             let found = own.or(theirs).or(earlier);
-            keep(&state, song_id, found.as_ref(), true).await;
-            reply(found.as_ref())
+            // Not remembered while the song's server is still unheard.
+            if !unheard {
+                keep(&state, song_id, found.as_ref(), true).await;
+            }
+            reply(found).await
         }
         Online::Failed(theirs) => {
-            let mut data = to_json(own.or(theirs).or(earlier).as_ref());
-            data["failed"] = json!(true);
-            envelope::ok(data, "ok").into_response()
+            match body(own.or(theirs).or(earlier)).await {
+                Ok(mut data) => {
+                    data["failed"] = json!(true);
+                    envelope::ok(data, "ok").into_response()
+                }
+                Err(e) => e,
+            }
         }
     }
 }

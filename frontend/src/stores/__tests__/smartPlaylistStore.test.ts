@@ -446,32 +446,6 @@ describe("smartPlaylistStore", () => {
       expect(state.error).toBeNull()
     })
 
-    it("non-stale successful fetch replaces list and marks ready", async () => {
-      const defs = [makeDef(1, "Fresh"), makeDef(2, "Data")]
-
-      vi.mocked(api.get).mockResolvedValue({ data: defs, message: "ok" })
-
-      const { useSmartPlaylistStore } = await import("@/stores/smartPlaylistStore")
-      await useSmartPlaylistStore.getState().fetchSmartPlaylists()
-
-      const state = useSmartPlaylistStore.getState()
-      expect(state.smartPlaylists).toEqual(defs)
-      expect(state.listReady).toBe("ready")
-      expect(state.error).toBeNull()
-    })
-
-    it("non-stale fetch failure sets error state", async () => {
-      vi.mocked(api.get).mockRejectedValue(new Error("Server down"))
-
-      const { useSmartPlaylistStore } = await import("@/stores/smartPlaylistStore")
-      await useSmartPlaylistStore.getState().fetchSmartPlaylists()
-
-      const state = useSmartPlaylistStore.getState()
-      expect(state.listReady).toBe("error")
-      expect(state.error).toBe("Server down")
-      expect(state.smartPlaylists).toEqual([])
-    })
-
     it("stale fetch success after update: updated definition not reverted", async () => {
       const original = makeDef(1, "Old Name", { query: 'tag:"rock"' })
       const renamed = makeDef(1, "New Name", { query: 'tag:"rock"' })

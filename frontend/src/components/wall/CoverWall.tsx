@@ -8,7 +8,6 @@ import { stage } from "@/night/appStage"
 import { Cover } from "@/night/Cover"
 import type { CoverSong } from "@/night/covers"
 import type { Box } from "@/night/layout"
-import { useMakeWay } from "@/components/layout/useMakeWay"
 import { useStage } from "@/night/stage"
 import { useSongStore } from "@/stores/songStore"
 import { SPACE, useCoverWall, type LayOut, type Memory, type WallOf } from "./useCoverWall"
@@ -160,6 +159,8 @@ const NO_HOVER = { x: -999, y: -999, overWall: false, hover: null, tilt: [0, 0] 
 
 interface WallProps {
   wall: WallOf | null
+  /** how many gray covers stand in for a wall that is still on its way */
+  gray?: number
   layOut: LayOut
   memory: Memory
   /** nothing answers to the pointer: a menu is open over it */
@@ -177,7 +178,7 @@ interface WallProps {
   onPlay?: (at: number) => void
 }
 
-export function CoverWall({ wall, layOut, memory, quiet = false, named = false, header, onHead, label, song, menu, onPress, onPlay }: WallProps) {
+export function CoverWall({ wall, gray = 0, layOut, memory, quiet = false, named = false, header, onHead, label, song, menu, onPress, onPlay }: WallProps) {
   const tip = useRef<TipHandle>(null)
   const names = useRef<HTMLDivElement>(null)
   const play = useRef<PlayHandle>(null)
@@ -185,8 +186,6 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
   const { view, head, frame, layout, held, onScroll, reveal } = useCoverWall(wall, layOut, memory)
   const [focused, setFocused] = useState(0)
   const [rises] = useState(() => stage.groundInSight)
-  // Mix's head has its buttons in three rows; a head without buttons has none of these
-  useMakeWay(head, [header], ".mix-top, .mix-acts, .mix-filter, .mix-order")
   const wanted = useRef<number | null>(null)
   const scrollToTop = useSongStore((s) => s.scrollToTop)
   const seenTop = useRef(scrollToTop)
@@ -222,6 +221,12 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
     play.current?.hide()
     stage.setPointer(NO_HOVER)
   }
+  // other covers, or other places: what stood by the pointer is not about the cover under it any more
+  const shown = useRef(wall)
+  useLayoutEffect(() => {
+    if (shown.current && shown.current !== wall) leave()
+    shown.current = wall
+  }, [wall])
 
   const onPointerMove = (event: React.PointerEvent) => {
     if (event.pointerType === "touch") return
@@ -278,6 +283,7 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
     return hit && wall && hit.at < wall.ids.length ? menu(hit.at) : null
   })
 
+  const stand = !wall && gray && frame ? layOut(gray, frame.width, frame.height, frame.head).boxes.filter((box) => box.y < frame.height) : []
   const tabStop = held.includes(focused) ? focused : (held[0] ?? 0)
   return (
     <>
@@ -290,15 +296,17 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
         onScroll()
       }}
     >
-      <header ref={head} className="mix-head">
+      <div ref={head} className="mix-head">
         {header}
-      </header>
+      </div>
       <div
         className="mix-pad"
         style={
           layout && frame
             ? { height: layout.height, marginTop: SPACE - frame.head }
-            : undefined
+            : stand.length
+              ? { height: frame!.height, marginTop: SPACE - frame!.head, overflow: "hidden" }
+              : undefined
         }
         onClick={onClick}
         onContextMenu={(e) => {
@@ -324,6 +332,9 @@ export function CoverWall({ wall, layOut, memory, quiet = false, named = false, 
         onFocus={onFocus}
         onBlur={leave}
       >
+        {stand.map((box, at) => (
+          <i key={at} className="wall-gray" aria-hidden="true" style={{ left: box.x, top: box.y, width: box.size, height: box.size }} />
+        ))}
         {wall && layout && <Buttons wall={wall} boxes={layout.boxes} held={held} tabStop={tabStop} label={label} menu={menu} song={flat ? song : undefined} />}
         {onPlay && <PlayHere ref={play} label={label} onPlay={onPlay} />}
       </div>

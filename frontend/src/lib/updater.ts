@@ -1,40 +1,64 @@
+import { api } from "@/lib/api"
 import { toast } from "@/lib/toast"
+import { clockTime } from "@/lib/utils"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore } from "@/stores/updateStore"
 
 let startupCheckDone = false
+let looking: Promise<void> | null = null
+/** only the Settings button has asked for the look under way */
+let byHand = true
 
 /**
  * Check for app updates. Tries the native Tauri updater first;
  * on Linux deb installs (no APPIMAGE env), falls back to a
- * GitHub API version comparison.
+ * GitHub API version comparison. Both ways go through the listener's
+ * proxy: the shell and the server know it, the window does not.
  *
- * @param manual  true when triggered from the Settings button (shows errors)
+ * @param manual  true when triggered from the Settings button, whose row says what came of it: no toast then
  */
-export async function checkForUpdates(manual: boolean): Promise<void> {
+export function checkForUpdates(manual: boolean): Promise<void> {
+  byHand = manual && (looking === null || byHand)
+  looking ??= look().finally(() => (looking = null))
+  return looking
+}
+
+async function look(): Promise<void> {
   const store = useUpdateStore.getState()
   try {
-    const { check } = await import("@tauri-apps/plugin-updater")
-    const update = await check()
-    if (update) {
+    const { invoke } = await import("@tauri-apps/api/core")
+    const { Update } = await import("@tauri-apps/plugin-updater")
+    const found = await invoke<ConstructorParameters<typeof Update>[0] | null>("look_for_update")
+    if (found) {
+      const update = new Update(found)
+      // offered in two places, the start's toast and Settings: only one of them may start it
       const install = async () => {
+        const { status } = useUpdateStore.getState()
+        if (status === "downloading" || status === "installed") return
         store.setDownloading()
         toast("Downloading update…")
-        await update.downloadAndInstall()
+        try {
+          // the shell gives up a look after 20 s; a slow line may need far longer for the file
+          await update.downloadAndInstall(undefined, { timeout: 3_600_000 })
+        } catch (e) {
+          console.error("[Aurora] update:", e)
+          store.setDownloadFailed()
+          toast.error("The update did not get through. Try again from Settings.")
+          return
+        }
         store.setInstalled()
         toast("Update installed — restart Aurora to apply")
       }
       store.setAvailable(update.version, install)
-      showUpdateToast(update.version, install)
+      if (!byHand) showUpdateToast(update.version, install)
       return
     }
-    // check() returned null — no update (or already latest)
-    if (manual) {
-      toast("You're on the latest version")
-    }
+    // nothing was found — no update (or already latest)
+    const { getVersion } = await import("@tauri-apps/api/app")
+    store.setNewest(await getVersion())
   } catch {
     // Updater not available (Linux deb, no APPIMAGE) — try GitHub fallback
-    await githubFallbackCheck(manual)
+    await githubFallbackCheck()
   }
 }
 
@@ -73,37 +97,38 @@ export function isNewerVersion(latest: string, current: string): boolean {
 /**
  * Linux deb fallback: compare running version against latest GitHub release.
  */
-async function githubFallbackCheck(manual: boolean): Promise<void> {
+async function githubFallbackCheck(): Promise<void> {
   const store = useUpdateStore.getState()
   try {
     const { getVersion } = await import("@tauri-apps/api/app")
     const current = await getVersion()
 
-    const resp = await fetch(
-      "https://api.github.com/repos/prajithmalepati/Aurora/releases/latest",
-    )
-    if (!resp.ok) {
-      if (manual) toast("Could not check for updates")
-      return
-    }
-
-    const data = await resp.json()
-    const latest: string = data.tag_name ?? ""
+    const { data } = await api.get<{ data: { version: string; page: string } }>("/update/newest")
     // Strip leading 'v' for comparison
-    const latestClean = latest.replace(/^v/, "")
+    const latestClean = data.version.replace(/^v/, "")
     const currentClean = current.replace(/^v/, "")
 
-    if (latestClean && isNewerVersion(latestClean, currentClean)) {
-      const htmlUrl: string = data.html_url ?? ""
-      const install = async () => { await openUrl(htmlUrl) }
+    if (!latestClean) return store.setLookFailed()
+    if (isNewerVersion(latestClean, currentClean)) {
+      const install = async () => { await openUrl(data.page) }
       store.setAvailable(latestClean, install)
-      showUpdateToast(latestClean, install)
-    } else if (manual) {
-      toast("You're on the latest version")
+      if (!byHand) showUpdateToast(latestClean, install)
+    } else {
+      store.setNewest(current)
     }
   } catch {
-    if (manual) toast("Could not check for updates")
+    store.setLookFailed()
   }
+}
+
+/** When a look was, as the update row says it: "today at 7:02 AM". */
+export function lookedWhen(at: number, now = new Date(), language?: string): string {
+  const then = new Date(at)
+  const time = clockTime(then, language)
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(now) - midnight(then)) / 86_400_000)
+  const day = days === 0 ? "today" : days === 1 ? "yesterday" : `on ${then.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+  return `${day} at ${time}`
 }
 
 function showUpdateToast(version: string, onInstall: () => void) {

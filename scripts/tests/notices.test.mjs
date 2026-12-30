@@ -97,3 +97,28 @@ test("Rust packages are those linked in: no build, test or macro-only ones", () 
   assert.equal(found.find((p) => p.name === "used").source, undefined)
   assert.equal(found.find((p) => p.name === "used").dir, "/r/used")
 })
+
+test("Rust packages: an optional one that no feature turns on is not linked in", () => {
+  const pkg = (name, extra = {}) => ({
+    id: name, name, version: "1.0.0", license: "MIT", license_file: null, source: "registry",
+    manifest_path: `/r/${name}/Cargo.toml`, targets: [{ kind: ["lib"] }], dependencies: [], features: {}, ...extra,
+  })
+  // cargo metadata names both: "weak?/x" mentions a package without turning it on
+  const optional = (name, rename = null) => ({ name, rename, kind: null, optional: true })
+  const user = pkg("user", {
+    dependencies: [optional("weak"), optional("turned-on", "alias")],
+    features: { extra: ["weak?/x"], on: ["dep:alias"] },
+  })
+  const metadata = {
+    packages: [pkg("root", { source: null }), user, pkg("weak"), pkg("turned-on")],
+    resolve: {
+      nodes: [
+        { id: "root", deps: [{ pkg: "user", dep_kinds: [{ kind: null }] }] },
+        { id: "user", features: ["extra", "on"], deps: ["weak", "turned-on"].map((p) => ({ pkg: p, dep_kinds: [{ kind: null }] })) },
+        { id: "weak", deps: [] },
+        { id: "turned-on", deps: [] },
+      ],
+    },
+  }
+  assert.deepEqual(rustPackages(metadata, "root").map((p) => p.name).sort(), ["turned-on", "user"])
+})

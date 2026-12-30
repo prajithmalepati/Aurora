@@ -1,11 +1,12 @@
 import { ViewHeader } from "@/components/layout/ViewHeader"
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useState, useCallback, useMemo } from "react"
 import type { SmartPlaylistDefinition, ApiResponse, Song } from "@/types"
 import type { ListReadyState } from "@/stores/smartPlaylistStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { buildSmartPlaylistQueue } from "@/lib/smartPlaylistQueue"
 import { useSorted } from "@/lib/useSorted"
 import { api } from "@/lib/api"
+import { shuffled } from "@/lib/shuffled"
 import { SongTable } from "@/components/songs/SongTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Pencil } from "lucide-react"
@@ -151,35 +152,41 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
 
   // after the menu changed songs, read the matches again
   const revision = useMenu((s) => s.revision)
+  const [openedAt] = useState(revision)
   useEffect(() => {
-    if (!revision) return
-    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => setSongs(res.data), () => {})
-  }, [revision, playlistId])
+    if (revision === openedAt) return
+    let cancelled = false
+    api.get<ApiResponse<Song[]>>(`/smart-playlists/${playlistId}/songs`).then((res) => {
+      if (!cancelled) setSongs(res.data)
+    }, () => {})
+    return () => { cancelled = true }
+  }, [revision, openedAt, playlistId])
 
   const playable = buildSmartPlaylistQueue(songs)
+  const from = useMemo(() => ({ kind: "smart", id: playlistId }) as const, [playlistId])
   const tags = useTagStore((s) => s.tags)
   const playlists = usePlaylistStore((s) => s.playlists)
   const words = definition && ruleInWords(definition.query, tags.map((t) => t.name), playlists.map((p) => p.name))
 
   const handlePlay = useCallback(() => {
     if (playable.length > 0) {
-      playSong(playable[0], playable, playlistId)
+      playSong(playable[0], playable, playlistId, undefined, from)
     }
-  }, [playable, playSong, playlistId])
+  }, [playable, playSong, playlistId, from])
 
   const handleShuffle = useCallback(() => {
     if (playable.length > 0) {
-      const shuffled = [...playable].sort(() => Math.random() - 0.5)
-      playSong(shuffled[0], shuffled, playlistId)
+      const mixed = shuffled(playable)
+      playSong(mixed[0], mixed, playlistId, undefined, from)
     }
-  }, [playable, playSong, playlistId])
+  }, [playable, playSong, playlistId, from])
 
   const handlePlaySong = useCallback(
     (song: Song) => {
       if (!playable.some((s) => s.id === song.id)) return
-      playSong(song, playable, playlistId)
+      playSong(song, playable, playlistId, undefined, from)
     },
-    [playSong, playable, playlistId],
+    [playSong, playable, playlistId, from],
   )
 
   return (
@@ -194,15 +201,16 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
             {!loading && !error && `${songs.length} ${songs.length === 1 ? "song" : "songs"}`}
             {definition && !loading && !error && " · "}
             {definition && (words ?? <code className="font-mono text-[13px]">{definition.query}</code>)}
+            {definition && " · Updates by itself"}
           </>
         }
         onPlay={!loading && !error && playable.length > 0 ? handlePlay : undefined}
         onShuffle={!loading && !error && playable.length > 0 ? handleShuffle : undefined}
         actions={
           definition && !loading && !error && songs.length > 0 ? (
-            <button onClick={handleEditInMix} className="btn-sec">
+            <button onClick={handleEditInMix} title="Edit in Mix" className="btn-sec btn-sm">
               <Pencil className="h-4 w-4" strokeWidth={1.5} />
-              Edit in Mix
+              <span className="head-word">Edit in Mix</span>
             </button>
           ) : undefined
         }

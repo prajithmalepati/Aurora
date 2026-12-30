@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { coverUrls } from "@/night/covers"
 import { loadLevels, type Levels } from "@/night/levels"
-import { paletteFor, PLACEHOLDER_PALETTE, type Palette } from "@/night/palette"
+import { paletteFor, paletteShown, type Palette } from "@/night/palette"
 import { playerPosition } from "@/night/playerClock"
 import { useStage } from "@/night/stage"
 import { SeekString } from "@/night/SeekString"
@@ -24,16 +24,16 @@ function useLevels(songId: number): Levels | null {
 }
 
 function useCoverPalette(url: string | null): Palette {
-  const [palette, setPalette] = useState(PLACEHOLDER_PALETTE)
+  const [held, setHeld] = useState<{ url: string; palette: Palette | null } | null>(null)
   useEffect(() => {
     let current = true
-    // an unreadable cover keeps the colours there were
-    if (url) void paletteFor(url).then((p) => current && setPalette(p), () => {})
+    const keep = (palette: Palette | null) => current && url && setHeld({ url, palette })
+    if (url) void paletteFor(url).then(keep, () => keep(null))
     return () => {
       current = false
     }
   }, [url])
-  return palette
+  return paletteShown(url, held)
 }
 
 export function PlayerSeek({ song, hasSong, seekTo }: { song: Song; hasSong: boolean; seekTo: (s: number) => void }) {

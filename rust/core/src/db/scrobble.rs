@@ -1,4 +1,5 @@
 //! Scrobble queue persistence: enqueue, due batches, outcome bookkeeping.
+//! `provider` is the name a listen waits under: `scrobble::queue_name`.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -36,7 +37,7 @@ impl Snapshot {
 
 pub fn song_snapshot(conn: &Connection, song_id: i64) -> rusqlite::Result<Option<Snapshot>> {
     conn.query_row(
-        "SELECT COALESCE(title, ''), COALESCE(artist, ''), album, duration FROM songs WHERE id = ?1",
+        "SELECT COALESCE(title, ''), COALESCE(artist, ''), COALESCE(album_tag, album), duration FROM songs WHERE id = ?1",
         [song_id],
         snapshot_row,
     )
@@ -66,7 +67,7 @@ pub fn enqueue_for_play(
     }
     let snap: Option<Snapshot> = conn
         .query_row(
-            "SELECT COALESCE(s.title, ''), COALESCE(s.artist, ''), s.album, s.duration \
+            "SELECT COALESCE(s.title, ''), COALESCE(s.artist, ''), COALESCE(s.album_tag, s.album), s.duration \
              FROM play_events p JOIN songs s ON s.id = p.song_id WHERE p.id = ?1",
             [play_event_id],
             snapshot_row,
@@ -197,9 +198,17 @@ pub fn next_due(conn: &Connection, provider: &str) -> rusqlite::Result<Option<i6
     )
 }
 
-/// Disconnect: drop every queue row of the provider.
+/// Disconnect: drop every queue row of the provider, whichever of its servers it waits for.
 pub fn delete_provider(conn: &Connection, provider: &str) -> rusqlite::Result<usize> {
-    conn.execute("DELETE FROM scrobble_queue WHERE provider = ?1", [provider])
+    conn.execute(
+        "DELETE FROM scrobble_queue WHERE provider = ?1 OR substr(provider, 1, length(?1) + 1) = ?1 || ' '",
+        [provider],
+    )
+}
+
+/// Drop the rows of one queue: what waits for the provider's other servers stays.
+pub fn delete_queue(conn: &Connection, queue: &str) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM scrobble_queue WHERE provider = ?1", [queue])
 }
 
 #[cfg(test)]

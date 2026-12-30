@@ -1,11 +1,17 @@
 import { SidePanel } from "@/components/ui/SidePanel"
-import { useRef } from "react"
+import { useMemo, useRef } from "react"
 import { MicVocal } from "lucide-react"
-import { activeLineIndex } from "@/lib/lyrics"
+import { activeLineIndex, hasKana, withLatin, withWaits } from "@/lib/lyrics"
 import { usePlayerStore } from "@/stores/playerStore"
+import { useSettingsStore } from "@/stores/settingsStore"
+import { PlainLines, Sung } from "./Pronunciation"
+import { WordTools } from "./Translation"
 import { LyricsOffer } from "./LyricsOffer"
+import { SteadyBox } from "./SteadyBox"
+import { useEnglish } from "./useEnglish"
 import { useFollow } from "./useFollow"
 import { useSongLyrics } from "./useSongLyrics"
+import type { English } from "@/stores/translationStore"
 import type { Lyrics } from "@/types/lyrics"
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -14,15 +20,26 @@ const SOURCE_LABEL: Record<string, string> = {
   lrclib: "LRCLIB",
 }
 
-function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>; seekTo: (s: number) => void }) {
+interface SyncedLyricsProps {
+  lines: NonNullable<Lyrics["synced"]>
+  english?: English
+  seekTo: (s: number) => void
+}
+
+export function SyncedLyrics({ lines: sung, english, seekTo }: SyncedLyricsProps) {
+  const lines = useMemo(() => withWaits(sung), [sung])
+  const japanese = useMemo(() => sung.some((l) => hasKana(l.line)), [sung])
   // Re-renders only when the active line changes, not on every seek tick.
   const active = usePlayerStore((s) => activeLineIndex(lines, s.seek))
   const box = useRef<HTMLDivElement>(null)
-  const { release, scrolledByHand } = useFollow(box, active, lines, 0.5)
+  const { release, scrolledByHand } = useFollow(box, active, lines, 0.5, english)
+  // a wait stands before the first line
+  const waits = lines.length - sung.length
 
   return (
-    <div ref={box} className="relative flex-1 min-h-0 overflow-y-auto" {...scrolledByHand}>
-      <div className="px-3 py-[40vh] flex flex-col gap-0.5">
+    <div ref={box} className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]" {...scrolledByHand}>
+      {/* the first lines stand at the top; the room below lets the last one come to the middle */}
+      <div className="px-3 pt-2 pb-[50vh] flex flex-col gap-0.5">
         {lines.map((l, i) => (
           <button
             key={i}
@@ -37,7 +54,7 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
                 : "text-[var(--text-3)] border-transparent hover:text-[var(--text-2)]"
             }`}
           >
-            {l.line || "\u00a0"}
+            <Sung line={l.line} latin={l.latin} english={english?.[i - waits]} japanese={japanese} />
           </button>
         ))}
       </div>
@@ -47,7 +64,7 @@ function SyncedLyrics({ lines, seekTo }: { lines: NonNullable<Lyrics["synced"]>;
 
 function EmptyState({ children }: { children?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center py-20 gap-3 px-5">
+    <div className="lyrics-none flex flex-col items-center justify-center py-20 gap-3 px-5">
       <MicVocal className="h-8 w-8 text-[var(--text-3)]" />
       <p className="text-[15px] text-[var(--text-3)]">
         No lyrics found for this song
@@ -70,7 +87,10 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
   const songId = usePlayerStore((s) => s.currentSong?.id)
   const title = usePlayerStore((s) => s.currentSong?.title)
   const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
-  const lines = lyrics?.synced ?? []
+  const shown = useSettingsStore((s) => s.showPronunciation)
+  const lines = useMemo(() => withLatin(lyrics?.synced ?? [], lyrics?.latin, shown), [lyrics, shown])
+  const sounds = lines.length > 0 ? lyrics?.latin : lyrics?.latin_plain
+  const song = useEnglish(lyrics, open)
   const offer = <LyricsOffer lyrics={lyrics} online={online} looking={looking} />
 
   return (
@@ -90,11 +110,12 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
         </>
       }
     >
+      <WordTools sounds={!!sounds} song={song} className="mx-3 mb-1" />
       {lines.length > 0 ? (
-        <SyncedLyrics lines={lines} seekTo={seekTo} />
+        <SyncedLyrics lines={lines} english={song.english} seekTo={seekTo} />
       ) : (
         <>
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <SteadyBox lines={lyrics} grown={[song.english, shown]} className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
             {songId === undefined ? (
               <EmptyState />
             ) : !loaded ? (
@@ -103,12 +124,12 @@ export function LyricsPanel({ open, onClose, seekTo }: LyricsPanelProps) {
               <p className="text-[15px] text-[var(--text-3)] text-center py-20">Could not load lyrics</p>
             ) : lyrics.plain ? (
               <pre className="px-5 py-5 whitespace-pre-wrap font-sans text-[14px] leading-relaxed text-[var(--text-2)]">
-                {lyrics.plain}
+                <PlainLines text={lyrics.plain} latin={shown ? lyrics.latin_plain : null} english={song.english} />
               </pre>
             ) : (
               <EmptyState>{offer}</EmptyState>
             )}
-          </div>
+          </SteadyBox>
           {lyrics?.plain && <div className="border-t border-[var(--hair)] px-5 py-3">{offer}</div>}
         </>
       )}
