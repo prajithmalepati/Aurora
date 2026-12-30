@@ -1196,8 +1196,10 @@ async function rightClick({ page, lib }) {
   await menu.waitFor()
   const chosen = () => page.evaluate(() => document.activeElement.textContent.trim())
   check("right-click: Shift+F10 opens it with the first entry chosen", (await chosen()) === "Play", await chosen())
+  await page.keyboard.press("ArrowRight")
+  check("right-click: arrows move among what stands side by side", (await chosen()) === "Play next", await chosen())
   await page.keyboard.press("ArrowDown")
-  check("right-click: arrows move", (await chosen()) === "Play next", await chosen())
+  check("right-click: and down to the entries below", (await chosen()) === "Add to playlist", await chosen())
   await page.keyboard.press("Escape")
   check("right-click: the focus goes back", await dots.evaluate((el) => el === document.activeElement))
 
@@ -4424,6 +4426,7 @@ async function phoneTouch({ lib }) {
     const search = lists.getByRole("textbox")
     await search.waitFor()
     await sleep(300)
+    check("phone: the playlists stand in the menu's place, not on it", (await page.locator(".app-menu:visible").count()) === 1)
     check("phone: the playlists come without a keyboard over them", !(await search.evaluate((el) => el === document.activeElement)))
     await search.tap()
     const { width, height } = page.viewportSize()
@@ -4432,6 +4435,25 @@ async function phoneTouch({ lib }) {
     await sleep(400)
     check("phone: the playlists stay while the keyboard opens", await search.isVisible())
     await page.setViewportSize({ width, height })
+    await lists.getByRole("button", { name: "Back to the menu" }).tap()
+    const head = page.locator(".app-menu-head")
+    await head.waitFor()
+    await sleep(400)
+    const finger = await page.context().newCDPSession(page)
+    const pull = async (way) => {
+      const { x, y } = await head.boundingBox()
+      const at = (dy) => [{ x: x + 120, y: y + 10 + dy }]
+      await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) })
+      for (let i = 1; i <= 8; i++) await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at((way * i) / 8) }).then(() => sleep(30))
+      // held still, so that it is no flick
+      await sleep(150)
+      await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(way + 1) })
+      await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await sleep(600)
+      return page.locator(".app-menu").count()
+    }
+    check("phone: pulled a little, the menu comes back", (await pull(40)) === 1)
+    check("phone: pulled down, it closes", (await pull(420)) === 0)
   } finally {
     await browser.close()
   }

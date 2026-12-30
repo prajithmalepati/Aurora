@@ -1,6 +1,7 @@
 /* The two lists beside the menu: playlists to add to, and tags to give or take. */
 import { useEffect, useRef, useState } from "react"
-import { Check, Minus, Plus, type LucideIcon } from "lucide-react"
+import { Check, Minus, Plus } from "lucide-react"
+import { PlaylistPicture } from "@/components/playlists/PlaylistPicture"
 import { errorMessage } from "@/lib/errorMessage"
 import { touched } from "@/lib/phone"
 import { toast } from "@/lib/toast"
@@ -50,7 +51,7 @@ function Field({ value, onChange, onEnter, placeholder, search = false }: {
   )
 }
 
-export function PlaylistList({ target, icon: Icon }: { target: MusicTarget; icon: LucideIcon }) {
+export function PlaylistList({ target }: { target: MusicTarget }) {
   const playlists = usePlaylistStore((s) => s.playlists)
   const [search, setSearch] = useState("")
   const [naming, setNaming] = useState(false)
@@ -83,9 +84,7 @@ export function PlaylistList({ target, icon: Icon }: { target: MusicTarget; icon
       <div className="app-menu-list">
         {shown.map((p) => (
           <button key={p.id} type="button" role="menuitem" tabIndex={-1} data-item="" className="menu-item" onClick={() => add(p)}>
-            <span className="app-menu-icon" aria-hidden="true">
-              <Icon size={16} strokeWidth={1.75} />
-            </span>
+            <span className="app-menu-picture" aria-hidden="true"><PlaylistPicture playlist={p} /></span>
             <span className="app-menu-name">{p.name}</span>
             <span className="app-menu-count">{p.song_count}</span>
           </button>
