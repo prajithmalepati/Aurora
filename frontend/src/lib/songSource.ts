@@ -29,7 +29,10 @@ export function sourceName(source: string | null | undefined, addons: Addon[], s
 /** The picture of a song that has none in the library, without a token, for callers that send it as a header. */
 export function coverAddress(song: { source?: string | null; artwork_url?: string | null }, size: CoverSize): string | undefined {
   const from = sourceOf(song.source)
-  if (from.kind !== "server") return artworkProxyUrl(song.artwork_url, from.kind === "addon" ? from.id : undefined)
+  if (from.kind !== "server") {
+    const address = artworkProxyUrl(song.artwork_url, from.kind === "addon" ? from.id : undefined)
+    return address && size > 160 && comesWithAurora(song.source) ? `${address}&size=${size}` : address
+  }
   // the sidecar's own path; anything else would be handed the token
   if (!song.artwork_url || !/^\/api\/servers\/\d+\/cover\/[^/?#]+$/.test(song.artwork_url)) return undefined
   return `${getBaseUrl()}${song.artwork_url}?size=${size}`

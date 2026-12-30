@@ -964,6 +964,31 @@ describe("Scene", () => {
       expect(front(w).s).toBeGreaterThan(380)
     })
 
+    it("a wall rises out of the ground and lies back into it, unless motion is reduced", async () => {
+      const wallOf = () => wallLayout(covers.length, 1440, 900, 190).boxes.map((b, i) => ({ ...b, id: covers[i].id }))
+      const w = world()
+      const lean = () => w.last().wall.uTh as number
+      await w.run(1)
+      expect(lean()).toBe(0)
+      const over = async (boxes: ReturnType<typeof wallOf>, seconds: number) => {
+        w.drawn.length = 0
+        w.scene.setBoxes(boxes)
+        await w.run(seconds)
+        return w.drawn.map((f) => f.wall.uTh as number)
+      }
+      const down = await over([], 2)
+      const ground = w.last().u.uTh as number
+      expect(down.every((v, i) => !i || v >= down[i - 1])).toBe(true)
+      expect(lean()).toBeCloseTo(ground, 2)
+      expect(w.last().wallFade).toBeLessThan(0.01)
+      const up = await over(wallOf(), 2)
+      expect(up[0]).toBeGreaterThan(0.9 * ground)
+      expect(up.every((v, i) => !i || v <= up[i - 1])).toBe(true)
+      expect([lean(), w.last().wallFade]).toEqual([0, 1])
+      w.scene.setReducedMotion(true)
+      expect(new Set((await over([], 1)).slice(1))).toEqual(new Set([ground]))
+    })
+
     describe("coming from a wall", () => {
       const { boxes } = wallLayout(covers.length, 1440, 900, 190)
       const wallOf = () => boxes.map((b, i) => ({ ...b, id: covers[i].id }))

@@ -120,12 +120,20 @@ pub enum ScanProgress {
     Error { message: String },
 }
 
+/// The folder Aurora makes for the songs it keeps itself. Wherever it is, nothing in it is one of the listener's files.
+pub const KEPT_FOLDER: &str = "Aurora kept songs";
+
+/// Whether something lies in the folder of the songs Aurora keeps itself.
+pub fn is_kept_by_aurora(path: &Path) -> bool {
+    path.iter().any(|part| part == KEPT_FOLDER)
+}
+
 /// Walk a folder recursively, skipping symlinks, collecting audio files.
 /// Returns paths to files matching SUPPORTED_EXTENSIONS.
 /// Returns empty vec if folder doesn't exist.
 pub fn walk_audio_files(folder_path: &str) -> Result<Vec<PathBuf>> {
     let root = Path::new(folder_path);
-    if !root.exists() || !root.is_dir() {
+    if !root.is_dir() || is_kept_by_aurora(root) {
         return Ok(Vec::new());
     }
 
@@ -144,7 +152,9 @@ fn walk_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         if kind.is_dir() {
-            walk_recursive(&path, out);
+            if entry.file_name() != KEPT_FOLDER {
+                walk_recursive(&path, out);
+            }
         } else if kind.is_file() && is_supported(&path) {
             out.push(path);
         }
@@ -1231,6 +1241,17 @@ mod tests {
         let result = walk_audio_files(tmp.path().to_str().unwrap()).unwrap();
         assert_eq!(result.len(), 1);
         assert!(result[0].to_string_lossy().contains("test.wav"));
+    }
+
+    #[test]
+    fn songs_aurora_keeps_itself_are_none_of_the_listeners() {
+        let tmp = tempfile::tempdir().unwrap();
+        let kept = tmp.path().join("Indie").join(KEPT_FOLDER);
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("a.wav"), create_minimal_wav()).unwrap();
+        std::fs::write(tmp.path().join("Indie").join("b.wav"), create_minimal_wav()).unwrap();
+        assert_eq!(walk_audio_files(tmp.path().to_str().unwrap()).unwrap().len(), 1);
+        assert_eq!(walk_audio_files(kept.to_str().unwrap()).unwrap().len(), 0);
     }
 
     #[test]

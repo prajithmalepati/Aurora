@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::addons::AddonState;
 
-mod youtube;
+pub(crate) mod youtube;
 mod yt_dlp;
 
 pub use youtube::YouTube;

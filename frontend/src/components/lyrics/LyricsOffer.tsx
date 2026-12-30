@@ -18,7 +18,7 @@ export function LyricsOffer({ lyrics, online, looking }: Props) {
   if (online) {
     const line = looking
       ? words ? "Looking for timed lyrics…" : "Looking for lyrics…"
-      : lyrics?.failed ? `Couldn't reach ${host}.` : words ? "No timed version found." : null
+      : lyrics?.failed ? `Couldn't reach ${host}.` : words ? "Nobody has timed these lyrics yet, so they can't follow the song." : null
     return <div className="lyrics-offer" role="status">{line && <p>{line}</p>}</div>
   }
   return (

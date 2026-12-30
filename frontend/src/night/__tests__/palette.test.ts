@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { readFileSync } from "node:fs"
-import { paletteFor, paletteShown, readPalette, OWN_PALETTE, PLACEHOLDER_PALETTE, type Palette, landOf, litOf, type RGB } from "../palette"
+import { drawSquare, paletteFor, paletteShown, readPalette, OWN_PALETTE, PLACEHOLDER_PALETTE, type Palette, landOf, litOf, type RGB } from "../palette"
 import { litCss, rgb } from "../ink"
 
 /** A 48×48 RGBA picture painted by a function of the pixel index. */
@@ -89,6 +89,18 @@ describe("paletteFor", () => {
     expect(loads).toBe(1)
     vi.unstubAllGlobals()
   })
+})
+
+it("takes a cover's square middle, and leaves what stands beside it on a wider picture", () => {
+  const drawn = (naturalWidth: number, naturalHeight: number) => {
+    const drawImage = vi.fn()
+    const image = { naturalWidth, naturalHeight } as HTMLImageElement
+    drawSquare({ drawImage } as unknown as CanvasRenderingContext2D, image, 144)
+    return drawImage.mock.lastCall!.slice(1)
+  }
+  expect(drawn(1280, 720)).toEqual([280, 0, 720, 720, 0, 0, 144, 144])
+  expect(drawn(300, 400)).toEqual([0, 50, 300, 300, 0, 0, 144, 144])
+  expect(drawn(160, 160)).toEqual([0, 0, 144, 144])
 })
 
 describe("the land under a list", () => {

@@ -296,6 +296,12 @@ impl Video {
     }
 }
 
+/// A search gives covers cut down to 720 px; the same address without its query has them whole.
+pub(crate) fn larger_cover(url: &str) -> Option<&str> {
+    let (whole, _) = url.split_once('?')?;
+    (whole.starts_with("https://i.ytimg.com/vi/") && whole.ends_with("/hq720.jpg")).then_some(whole)
+}
+
 /// What stands before the first dash of a title, and what after it.
 fn halves(title: &str) -> Option<(&str, &str)> {
     let first = [" - ", " – ", " — "].into_iter().filter_map(|dash| Some((title.find(dash)?, dash))).min();
@@ -315,6 +321,14 @@ mod tests {
 
     fn video(title: &str, channel: &str) -> Value {
         json!({"id": "aaaaaaaaaaa", "title": title, "channel": channel, "duration": 200.0})
+    }
+
+    #[test]
+    fn only_a_cover_that_was_cut_down_has_a_larger_one() {
+        assert_eq!(larger_cover("https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg?sqp=x&rs=y"), Some("https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg"));
+        for other in ["https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg", "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg?sqp=x", "https://shelf.example/vi/a/hq720.jpg?x"] {
+            assert_eq!(larger_cover(other), None, "{other}");
+        }
     }
 
     #[test]

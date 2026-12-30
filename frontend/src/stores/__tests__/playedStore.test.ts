@@ -14,7 +14,7 @@ const YT = "aurora.youtube"
 const source = (more: Partial<Addon>) => useAddonStore.setState({ addons: [{ id: YT, built_in: true, enabled: true, ready: false, ...more } as Addon] })
 const row = (id: number, video: string): WaitingSong =>
   ({ id, position: id, title: `Gone ${id}`, artist: "Mira Vale", album: null, duration: 200, maybe: null, outside: { id: video, cover: null } })
-const says = (ids: string[], on = true) => ({ data: { on, songs: ids.length, bytes: ids.length, limit: null, here: { [YT]: ids } } })
+const says = (ids: string[], on = true) => ({ data: { on, songs: ids.length, bytes: ids.length, limit: null, here: { [YT]: ids }, folder: "", reachable: true } })
 const settle = () => new Promise((r) => setTimeout(r))
 const played = () => buildPlaylistQueue([row(1, "one"), row(2, "two")], null).map((s) => [s.title, s.source])
 

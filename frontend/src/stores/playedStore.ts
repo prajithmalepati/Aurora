@@ -14,6 +14,10 @@ interface PlayedStatus {
   limit: number | null
   /** the ids of the kept songs, by the source they are from */
   here: Record<string, string[]>
+  /** where they are */
+  folder: string
+  /** false while the drive of the folder is away */
+  reachable: boolean
 }
 
 interface Played {
@@ -52,6 +56,11 @@ export async function keepPlayed(on: boolean): Promise<void> {
     await lookAtPlayed()
     throw e
   }
+}
+
+/** Aurora's folder for these songs is made in `path` from now on, and the kept ones move there. Throws when they cannot. */
+export async function movePlayed(path: string): Promise<void> {
+  show((await api.put<ApiResponse<PlayedStatus>>("/kept/played/place", { path })).data)
 }
 
 /** Reads it when YouTube is switched, and after each song from there. */

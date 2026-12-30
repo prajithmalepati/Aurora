@@ -4,6 +4,7 @@ import { CELL, COLS, Floor, NEAR, ROWS } from "./floor"
 import { calm, calmAt, levelsAt, type Levels, type Levels4 } from "./levels"
 import { clamp, lerp, smooth } from "./math"
 import {
+  drawSquare,
   landOf,
   loadCover,
   OWN_PALETTE,
@@ -202,7 +203,7 @@ function picture(size: number, image: CanvasImageSource | null, cover: SceneCove
   // kept in memory: the palette is read back from it, which stalls a canvas that lives on the graphics card
   const g = canvas.getContext("2d", { willReadFrequently: true })!
   if (image) {
-    g.drawImage(image, 0, 0, size, size)
+    drawSquare(g, image, size)
     return canvas
   }
   if (!cover.letter) {
@@ -339,6 +340,8 @@ const IN_HAND = 0.08
 /** With the sky all around, how much lower the horizon stands on a page, in windows: most of a list has the sky behind
  *  it, and its last rows the covers on the ground */
 const LOW = 0.11
+/** and how much its ground climbs there: so its covers reach the horizon, and are seen from further above */
+const LEAN = 0.09
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
 const HEADROOM = 24
@@ -346,6 +349,8 @@ const HEADROOM = 24
 const TILT = 1.602
 const EYE = 262
 const FOOT = 2250
+/** how far out on the ground a wall of covers lies before it stands up */
+const LIES = 1100
 const DARK: RGB = [0, 0, 0]
 const rgbOf = ([r, g, b]: RGB) => `rgb(${r} ${g} ${b})`
 const mix3 = (a: RGB, b: RGB, t: number) => a.map((v, i) => lerp(v, b[i], t)) as RGB
@@ -448,6 +453,8 @@ export class Scene {
   private aside = spring(0, 0.62)
   /** 1 on a page whose songs stand on the ground above their list */
   private land = spring(0, 0.4)
+  /** 1 while a page's wall of covers stands, 0 while it lies in the ground: there it comes from, and there it goes */
+  private rise = spring(1, 0.5)
   /** 1 on every page, 0 where the song page's world is there from the start */
   private near = 1
   private shelf = new Shelf()
@@ -597,6 +604,8 @@ export class Scene {
     const stood = this.sleeves.some((e) => e.tv)
     if (!boxes.length && stood) this.leaveWall()
     if (boxes.length && !stood) this.wallCame = this.host.now()
+    this.rise.t = boxes.length ? 1 : 0
+    this.rise.r = boxes.length ? 0.5 : 0.42
     for (const e of this.sleeves) e.tv = 0
     for (const box of boxes) {
       const e = this.byId.get(box.id)
@@ -616,6 +625,7 @@ export class Scene {
     // the first wall is simply there; later ones move
     if (!this.placed && boxes.length) {
       this.placed = true
+      this.rise.v = 1
       for (const e of this.sleeves) e.v = e.tv
     }
     this.wake()
@@ -1297,10 +1307,10 @@ export class Scene {
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0
-    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.aside, this.land]
+    const springs: Spring[] = [this.now, this.house, this.torch, this.dark, this.slide, this.fade, this.show, this.power, this.aside, this.land, this.rise]
     let moving = false
     for (const p of springs) {
-      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.aside || p === this.land)) {
+      if ((this.reduced || off) && (p === this.now || p === this.slide || p === this.aside || p === this.land || p === this.rise)) {
         p.v = p.t
         p.s = 0
         continue
@@ -1325,7 +1335,7 @@ export class Scene {
     this.wallSeen = this.sleeves.reduce((most, e) => Math.max(most, clamp(e.v)), 0)
     // a whole wall goes as fast as a page changes; single covers leave one as softly as they came
     const gone = !this.sleeves.some((e) => e.tv)
-    const [pull, drag] = gone ? [1300, 72] : this.host.now() - this.wallCame < 400 ? [620, 50] : [190, 27.6]
+    const [pull, drag] = gone ? [420, 41] : this.host.now() - this.wallCame < 400 ? [620, 50] : [190, 27.6]
     const draw = (e: Sleeve, glow: number, seed: number) => {
       if (e.z * Math.min(this.dpr || 1, 1.5) > 160) large.push(e)
       this.tiles.set([e.x, e.y, e.z, e.l, clamp(e.v), this.tileLayer(e, false), glow, seed], n++ * 8)
@@ -1661,7 +1671,7 @@ export class Scene {
     // back into the ground as the song page opens
     const F = W * 0.97
     const O: [number, number] = [W / 2, this.scroll + H / 2]
-    const from = (lit: number, { k, to }: View["far"]) => {
+    const from = (lit: number, { k, to }: View["far"], away = 0) => {
       const g = smooth(0.1, 0.8, lit)
       const lamp = (p: [number, number]) => [lerp(p[0], O[0], g) - (g * this.aside.v * W * 0.2 * FOOT) / F, lerp(p[1], O[1] - FOOT + 60, g)]
       return {
@@ -1671,11 +1681,12 @@ export class Scene {
         uR: lerp(lerp(215, 330, dk), 760, lit),
         uKeyP: [...lamp(k0.p), ...lamp(k1.p)],
         uKeyI: [k0.i, k1.i].map((i) => i * amp * lerp(0.95, 0.72, lit)),
-        uC: [0, -lit * 60, lerp(F, EYE, smooth(0, 1, lit))],
+        uC: [0, -lit * 60 - away, lerp(F, EYE, smooth(0, 1, lit))],
         uTh: lit * TILT,
         uView: [k, to[0] - W / 2 - (view.from[0] - W / 2) * k, H / 2 - to[1] - (H / 2 - view.from[1]) * k],
       }
     }
+    const lies = Math.max(own, 1 - this.rise.v)
     const fieldFade = this.look.floor ? 1 : 0
     for (const row of this.floor.turn(this.fly)) this.room.floorRow(row, this.floor.row(row))
     this.floorSeen = fieldFade > 0 && this.floor.filled
@@ -1756,11 +1767,12 @@ export class Scene {
         uO: O,
         uStars: 0.8,
         uSheer: around ? 1 : 0,
+        uLean: around ? LEAN * view.w : 0,
         uPage: 0.95 * lerp(0.9, 1.1, this.loud) * this.show.v * this.look.brightness,
         uCap: 0.05 * this.look.brightness,
         uPageGround: page,
       },
-      wall: from(own, view.wall),
+      wall: from(lies, view.wall, LIES * lies),
       shore: [shore.y - ground * 0.45, shore.y, around ? 0 : shore.a],
       around,
       aurora: this.look.aurora,
@@ -1774,7 +1786,7 @@ export class Scene {
       count,
       tilt: this.tilt,
       beat: still || !this.look.bass ? 0 : this.bass,
-      wallFade: 1 - smooth(0.12, 0.62, own),
+      wallFade: (1 - smooth(0.12, 0.62, own)) * smooth(0, 0.4, this.rise.v),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
       rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page) * taller],
