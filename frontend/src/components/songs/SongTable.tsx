@@ -69,6 +69,8 @@ interface SongTableProps {
   /** Lines without a song, among the songs at their rows, and what their buttons do. */
   waiting?: WaitingAt[]
   waitingActions?: WaitingActions
+  /** Which cover above the list is that of a line, by the line's id, where they are not simply the songs. */
+  coverAt?: ReadonlyMap<number, number>
   // Drag-and-drop (dnd-kit)
   isDraggable?: boolean
   /** A waiting line has its id below zero. */
@@ -240,7 +242,7 @@ const OVERSCAN = 10
 
 export function SongTable({
   songs, partial = false, loading = false, error = null, onPlay, animKey, showSort = true, columnContext: _columnContext, disableInfiniteScroll = false,
-  onRemoveFromPlaylist, onTrim, waiting, waitingActions,
+  onRemoveFromPlaylist, onTrim, waiting, waitingActions, coverAt,
   nothing = { kind: "library" }, onNothing, onRetry,
   isDraggable, onReorder,
   sortField: externalSortField, sortOrder: externalSortOrder, onSortChange,
@@ -800,7 +802,7 @@ export function SongTable({
                 const what = rows ? rows[virtualRow.index] : virtualRow.index
                 if (typeof what === "object") {
                   return waitingActions && (
-                    <WaitingRow key={-what.id} row={what} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} selectMode={selectMode} />
+                    <WaitingRow key={-what.id} row={what} at={coverAt?.get(-what.id)} before={beforeTitle} colSpan={tableColspan - beforeTitle} actions={waitingActions} isDraggable={isDraggable} selectMode={selectMode} />
                   )
                 }
                 const song = songs[what]
@@ -810,6 +812,7 @@ export function SongTable({
                     key={song.id}
                     song={song}
                     index={what}
+                    at={coverAt?.get(song.id)}
                     visibleColumns={visibleColumns}
                     isSelected={selectedIds.has(song.id)}
                     selectMode={selectMode}
