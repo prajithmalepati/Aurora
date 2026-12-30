@@ -190,7 +190,7 @@ describe("Scene", () => {
 
   it("is given no more covers than the graphics can hold, the nearest first", () => {
     const w = world() // 30 layers
-    const stage = new Stage({ position: () => 0, loadLevels: async () => null })
+    const stage = new Stage({ position: () => 0, followLevels: () => () => {} })
     stage.attach(w.scene)
     const songs = Array.from({ length: 400 }, (_, i) => ({ id: i + 1, title: "T", artist: "A", album: `al${i}`, album_art_path: `al${i}.jpg`, source: "local", duration: 100 }) as Song)
     const held = () => (w.scene as unknown as { sleeves: { i: number; cover: SceneCover }[] }).sleeves
@@ -491,6 +491,51 @@ describe("Scene", () => {
     expect(indices).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(w.last().sprites[w.last().sprites.length - 1].x).toBeCloseTo(720, 0)
     for (const s of w.last().sprites) expect(Number.isFinite(s.x + s.y + s.s)).toBe(true)
+  })
+
+  it("lets the sky go over into what more of a song brings", async () => {
+    const w = world()
+    const levels = (first: number, coming: boolean) => ({ hz: 25, frames: 5000, data: new Uint8Array(15000).fill(first, 0, 1500).fill(250, 1500), coming })
+    const env = () => [...w.last().env]
+    const most = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+    w.scene.setPlaying(true)
+    w.scene.setLevels(1, levels(250, true))
+    await w.run(2)
+    const before = env()
+    w.scene.setLevels(1, levels(20, false))
+    await w.run(0.05)
+    expect(most(env(), before)).toBeLessThan(20)
+    await w.run(3)
+    expect(most(env(), before)).toBeGreaterThan(40)
+  })
+
+  it("shows a cover everywhere once its address is known", async () => {
+    const w = world()
+    const large: string[] = []
+    w.host.picture = (size, image) => {
+      if (size === 440) large.push((image as unknown as { url: string } | null)?.url ?? "letter")
+      return {} as HTMLCanvasElement
+    }
+    w.host.loadCover = async (url) => ({ url }) as unknown as CanvasImageSource
+    const lettered = covers.map((c, i) => (i === 3 ? { ...c, thumbUrl: null, heroUrl: null } : c))
+    w.scene.setCovers(lettered)
+    w.scene.setSong(queue, 3)
+    w.scene.lift(true)
+    await w.run(3)
+    expect(large).toContain("letter")
+    expect(large).not.toContain("h3")
+    const layer = w.heroLayers[large.indexOf("letter")]
+    const lying = w.floorPictures.filter(([, from]) => from === 3).length
+
+    w.scene.setCovers(covers)
+    w.scene.setSong(queue, 3)
+    await w.run(1)
+    expect(large.filter((url) => url === "h3")).toHaveLength(1)
+    expect(w.heroLayers[large.indexOf("h3")]).toBe(layer)
+    // and on the ground, in the layer its sleeve lay in
+    const after = w.floorPictures.filter(([, from]) => from === 3)
+    expect(after).toHaveLength(lying + 1)
+    expect(after.at(-1)![0]).toBe(after.at(-2)![0])
   })
 
   it("keeps one frame loop when a lettered cover lifts", async () => {

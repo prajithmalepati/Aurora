@@ -11,12 +11,17 @@ import type { ApiResponse, Song } from "@/types"
 const GOOD_MS = 60 * 60_000
 
 const asked = new Map<number, number>()
+/** the song that was last said to come next */
+let next: number | null = null
 
 /** To be called as often as one likes with the song that comes next, or with one that plays and has no cover yet.
-    `again`: it has just turned out not to play. */
-export function askAhead(song: Song | null, { again = false } = {}) {
+    `next`: it follows, so its sound is to be fetched once the one that plays is there. `again`: it has just turned out
+    not to play. */
+export function askAhead(song: Song | null, { again = false, next: follows = false } = {}) {
   if (!song?.external_id || !comesWithAurora(song.source)) return
-  if (!again && Date.now() - (asked.get(song.id) ?? -Infinity) < GOOD_MS) return
+  const known = Date.now() - (asked.get(song.id) ?? -Infinity) < GOOD_MS
+  if (!again && known && (!follows || next === song.id)) return
+  if (follows) next = song.id
   asked.set(song.id, Date.now())
   const from = sourceOf(song.source) as { id: string }
   const answer = api.post<ApiResponse<{ cover: string | null }>>(`/addons/${encodeURIComponent(from.id)}/ahead/${encodeURIComponent(song.external_id)}`, {})

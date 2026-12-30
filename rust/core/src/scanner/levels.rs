@@ -4,6 +4,8 @@
 //! current frame and three floats per finished frame are kept.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::io::Read;
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -12,7 +14,7 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
@@ -48,8 +50,31 @@ pub fn extract_levels(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    let frames = measure(Box::new(file), path.extension().and_then(|e| e.to_str()), limits, |_| true)?;
+    let mut levels = Growing::default();
+    levels.grow(&frames);
+    Some(levels.bytes)
+}
+
+/// The frames of a song whose sound may still be on its way: `sound` is read once from its beginning, and waits for
+/// what is not there yet. `on` hears of all frames so far after every second of the song, and ends it with `false`.
+/// None when it cannot be read, as with [`extract_levels`], but however long it takes.
+pub fn follow(sound: impl Read + Send + Sync + 'static, on: impl FnMut(&[[f32; 3]]) -> bool) -> Option<Vec<[f32; 3]>> {
+    let limits = Limits { time: Duration::MAX, ..LIMITS };
+    let sound = Box::new(ReadOnlySource::new(sound));
+    std::panic::catch_unwind(AssertUnwindSafe(|| measure(sound, None, &limits, on))).ok()?
+}
+
+fn measure(
+    sound: Box<dyn MediaSource>,
+    ending: Option<&str>,
+    limits: &Limits,
+    mut on: impl FnMut(&[[f32; 3]]) -> bool,
+) -> Option<Vec<[f32; 3]>> {
     let start = Instant::now();
-    let (mut format, mut decoder, track_id) = open(path)?;
+    let (mut format, mut decoder, track_id) = open(sound, ending)?;
+    let mut told = 0;
     let mut meter: Option<Meter> = None;
     let mut buf: Option<SampleBuffer<f32>> = None;
 
@@ -85,21 +110,26 @@ fn extract_within(path: &Path, limits: &Limits) -> Option<Vec<u8>> {
         if m.frames.len() > limits.max_frames {
             return None;
         }
+        if m.frames.len() >= told + HZ as usize {
+            told = m.frames.len();
+            if !on(&m.frames) {
+                return None;
+            }
+        }
     }
 
     let frames = meter?.finish();
-    (!frames.is_empty() && frames.len() <= limits.max_frames).then(|| quantise(&frames))
+    (!frames.is_empty() && frames.len() <= limits.max_frames).then_some(frames)
 }
 
 /// The container, the decoder for its default track, and that track's id.
 type Opened = (Box<dyn FormatReader>, Box<dyn Decoder>, u32);
 
-fn open(path: &Path) -> Option<Opened> {
-    let file = std::fs::File::open(path).ok()?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+fn open(sound: Box<dyn MediaSource>, ending: Option<&str>) -> Option<Opened> {
+    let stream = MediaSourceStream::new(sound, Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
+    if let Some(ending) = ending {
+        hint.with_extension(ending);
     }
     let format = symphonia::default::get_probe()
         .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
@@ -217,26 +247,53 @@ impl Meter {
     }
 }
 
-/// Scale each band by its own 98th percentile (but see [`FLOOR`]), lift with
-/// ^0.8, store as bytes.
-fn quantise(frames: &[[f32; 3]]) -> Vec<u8> {
-    let tops: [f32; 3] = std::array::from_fn(|band| {
-        let mut values: Vec<f32> = frames.iter().map(|f| f[band]).collect();
-        let at = ((values.len() - 1) as f64 * 0.98).round() as usize;
-        *values.select_nth_unstable_by(at, f32::total_cmp).1
-    });
+/// Frames over which a scale turns into another.
+const TURN: usize = HZ as usize * 2;
+
+/// Frames as bytes: each band by its own 98th percentile (but see [`FLOOR`]), lifted with ^0.8. A song that is still
+/// coming grows: what was given stays as it is, and what comes takes over the new scale little by little.
+#[derive(Default)]
+pub struct Growing {
+    bytes: Vec<u8>,
+    tops: Option<[f32; 3]>,
+}
+
+impl Growing {
+    /// `frames * 3` bytes, as [`extract_levels`] gives them.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// `frames` are all of the song so far.
+    pub fn grow(&mut self, frames: &[[f32; 3]]) {
+        let more = frames.get(self.bytes.len() / 3..).unwrap_or_default();
+        if more.is_empty() {
+            return;
+        }
+        let goal: [f32; 3] = std::array::from_fn(|band| {
+            let mut values: Vec<f32> = frames.iter().map(|f| f[band]).collect();
+            let at = ((values.len() - 1) as f64 * 0.98).round() as usize;
+            *values.select_nth_unstable_by(at, f32::total_cmp).1
+        });
+        let from = self.tops.unwrap_or(goal);
+        let mut tops = goal;
+        for (i, frame) in more.iter().enumerate() {
+            let turned = ((i + 1) as f32 / TURN as f32).min(1.0);
+            tops = std::array::from_fn(|band| from[band] + (goal[band] - from[band]) * turned);
+            self.bytes.extend(scaled(frame, &tops));
+        }
+        self.tops = Some(tops);
+    }
+}
+
+fn scaled(frame: &[f32; 3], tops: &[f32; 3]) -> [u8; 3] {
     let floor = tops.iter().fold(0.0, |a: f32, &b| a.max(b)) * FLOOR;
-    frames
-        .iter()
-        .flat_map(|f| {
-            std::array::from_fn::<u8, 3, _>(|band| {
-                if tops[band] < SILENCE {
-                    return 0;
-                }
-                ((f[band] / tops[band].max(floor)).min(1.0).powf(0.8) * 255.0).round() as u8
-            })
-        })
-        .collect()
+    std::array::from_fn(|band| {
+        if tops[band] < SILENCE {
+            return 0;
+        }
+        ((frame[band] / tops[band].max(floor)).min(1.0).powf(0.8) * 255.0).round() as u8
+    })
 }
 
 #[cfg(test)]
@@ -344,6 +401,59 @@ mod tests {
             assert_eq!(levels.len() % 3, 0);
             assert!((frames - 258).abs() <= 1, "{rate} Hz: {frames} frames");
         }
+    }
+
+    /// A quiet beginning, then loud.
+    fn swelling() -> Vec<f32> {
+        tone(8000, 60.0, 10.0).iter().map(|s| s * 0.1).chain(tone(8000, 60.0, 10.0)).collect()
+    }
+
+    #[test]
+    fn a_song_that_is_still_coming_grows_and_what_was_given_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wav(dir.path(), 8000, &swelling());
+        let mut levels = Growing::default();
+        let mut given: Vec<Vec<u8>> = vec![];
+        let frames = follow(std::fs::File::open(&path).unwrap(), |frames| {
+            levels.grow(frames);
+            given.push(levels.bytes().to_vec());
+            true
+        });
+        levels.grow(&frames.unwrap());
+        assert!(given.len() >= 19, "{}", given.len());
+        assert!(given.iter().all(|part| levels.bytes().starts_with(part)));
+        let bass = |second: usize| levels.bytes()[second * 25 * 3];
+        // loud for what was known then; at the end by the scale of the loud part
+        assert!(bass(5) > 230 && bass(19) > 230, "{} {}", bass(5), bass(19));
+
+        let mut at_once = Growing::default();
+        at_once.grow(&follow(std::fs::File::open(&path).unwrap(), |_| true).unwrap());
+        assert_eq!(at_once.bytes(), extract_levels(&path).unwrap());
+        assert!(at_once.bytes()[5 * 25 * 3] < 60);
+    }
+
+    #[test]
+    fn a_louder_part_that_comes_changes_the_scale_without_a_jump() {
+        let quiet = vec![[0.1; 3]; 250];
+        let mut levels = Growing::default();
+        levels.grow(&quiet);
+        let more: Vec<[f32; 3]> = quiet.iter().copied().chain([[0.1; 3]; 100]).chain([[1.0; 3]; 100]).collect();
+        levels.grow(&more);
+        let bass: Vec<i32> = levels.bytes().iter().step_by(3).map(|b| i32::from(*b)).collect();
+        assert!(bass[..350].windows(2).all(|w| (w[0] - w[1]).abs() < 40), "{:?}", &bass[245..305]);
+        assert!(bass[249] == 255 && bass[349] < 60, "{} {}", bass[249], bass[349]);
+    }
+
+    #[test]
+    fn nobody_who_listens_ends_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wav(dir.path(), 8000, &swelling());
+        let mut told = 0;
+        let left = follow(std::fs::File::open(&path).unwrap(), |_| {
+            told += 1;
+            told < 3
+        });
+        assert_eq!((left, told), (None, 3));
     }
 
     #[test]

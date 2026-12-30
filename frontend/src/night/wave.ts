@@ -66,6 +66,8 @@ export function shapeOf(levels: Levels | null, duration: number, width: number):
 
 export class Wave {
   private shape: Float32Array = new Float32Array(2)
+  /** what the shape goes over into, while more of the song comes */
+  private goal: Float32Array = this.shape
   /** what was heard lately, twenty values a second */
   private ring = new Float32Array(RN).fill(0.4)
   private head = 0
@@ -81,15 +83,25 @@ export class Wave {
     return this.gone
   }
 
-  /** The song or the width changed. */
-  fit(levels: Levels | null, duration: number, width: number): void {
-    this.shape = shapeOf(levels, duration, width)
+  /** The song or the width changed; `grown`: there is more of the same song. */
+  fit(levels: Levels | null, duration: number, width: number, grown = false): void {
+    this.goal = shapeOf(levels, duration, width)
+    if (!grown || this.goal.length !== this.shape.length) this.shape = this.goal
+  }
+
+  private grow(dt: number): void {
+    const { goal } = this
+    if (this.shape === goal) return
+    const k = 1 - Math.exp(-dt / 0.6)
+    const next = this.shape.map((v, i) => v + (goal[i] - v) * k)
+    this.shape = next.every((v, i) => Math.abs(goal[i] - v) < 0.002) ? goal : next
   }
 
   /** Listen. `now` is in ms, `on` while the song plays or the bar is held, `slow` halves the motion. */
   hear(now: number, levels: Levels4, on: boolean, slow: boolean): void {
     const dt = clamp((now - this.heardAt) / 1000, 0, 0.1)
     this.heardAt = now
+    this.grow(dt)
     if (!on) return
     this.gone += dt * SPEED * (slow ? 0.5 : 1)
     const k = 1 - Math.exp(-dt / 0.13)

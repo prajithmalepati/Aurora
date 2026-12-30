@@ -33,6 +33,10 @@ const HEARD_MS = 3000
 const RETRY_MS = 5000
 /** A song that plays this long is not just being skipped past. */
 const SETTLED_S = 2
+/** A song that stands still this long while it should play waits for its sound. */
+const DRY_MS = 600
+/** So late, the next song has missed a part of its fade. */
+const LATE_MS = 500
 /** It gets another such try once it has played this far past the last one. */
 const RETRY_PAST_S = 10
 
@@ -127,6 +131,12 @@ function readySource(songId: string, song: Song, gapless = false): PlaybackSourc
   if (!isStreamed(song)) return null
   // the address has no ending, so the engine is told the format; it reads the real one from the answer
   return { url: streamUrl(song)!, format: song.file_format ?? "mp3", gapless, songId, local: isHere(song.id) }
+}
+
+/** What is left of a fade in that should have begun at `due`: a song that comes late is not faded in over silence. */
+function fadeLeft(fadeMs: number, due: number): number {
+  const late = performance.now() - due
+  return late < LATE_MS ? fadeMs : Math.max(250, fadeMs - late)
 }
 
 interface EngineFailure extends PlaybackFailure {
@@ -494,7 +504,18 @@ function useWindowPlayer() {
       if (intervalRef.current) window.clearTimeout(intervalRef.current)
 
       let debugTickCount = 0
+      let stoodAt = -1
+      let stoodSince = 0
       const tick = () => {
+        // the sound of a streamed song may come slower than it plays
+        const playing = usePlayerStore.getState().currentSong
+        if (engineRef.current === engine && playing && isStreamed(playing)) {
+          const at = engine.position()
+          if (at !== stoodAt) stoodSince = performance.now()
+          stoodAt = at
+          const dry = performance.now() - stoodSince > DRY_MS
+          if (dry !== usePlayerStore.getState().isBuffering) usePlayerStore.getState().setIsBuffering(dry)
+        }
         if (!seekingRef.current && engineRef.current && engineRef.current.isLoaded()) {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
@@ -707,9 +728,10 @@ function useWindowPlayer() {
             }
           }
 
-          if (engineRef.current === engine && seekSec >= SETTLED_S) {
+          if (engineRef.current === engine) {
             const player = usePlayerStore.getState()
-            askAhead(songAfter(player))
+            if (seekSec >= SETTLED_S) askAhead(songAfter(player), { next: true })
+            // it sounds, so it is found and its cover known
             if (player.currentSong && isOfRow(player.currentSong) && !player.currentSong.artwork_url) askAhead(player.currentSong)
           }
           // Pre-buffer next song when within 5 seconds of end (B4 fix)
@@ -1090,6 +1112,7 @@ function useWindowPlayer() {
           const outgoing = prev
           const fadeDurationMs = duration * 1000
           const targetVol = resolveVolume()
+          const begun = performance.now()
           fadingOutRef.current = outgoing
 
           // Howler trap: on an already-loaded engine (promoted preload), play()
@@ -1147,7 +1170,7 @@ function useWindowPlayer() {
             engine.setVolume(0)
             const startFade = () => {
               engine.off("play", startFade)
-              engine.fade(0, targetVol, fadeDurationMs / 2)
+              engine.fade(0, targetVol, fadeLeft(fadeDurationMs / 2, begun + fadeDurationMs / 2))
             }
             engine.on("play", startFade)
             laggedStartTimerRef.current = window.setTimeout(() => {
@@ -1174,7 +1197,7 @@ function useWindowPlayer() {
             engine.setVolume(0)
             const startFade = () => {
               engine.off("play", startFade)
-              engine.fade(0, targetVol, fadeDurationMs)
+              engine.fade(0, targetVol, fadeLeft(fadeDurationMs, begun))
             }
             engine.on("play", startFade)
             engine.play()

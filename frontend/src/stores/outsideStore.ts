@@ -15,7 +15,7 @@ export function learn(all: [number, { cover: string | null } | null][]): void {
   useOutside.setState((s) => ({ known: new Map([...s.known, ...all]) }))
   const covers = new Map(all.flatMap(([id, found]) => (found?.cover ? [[id, found.cover] as const] : [])))
   if (!covers.size) return
-  const shown = (other: Song) => (covers.has(other.id) ? { ...other, artwork_url: covers.get(other.id) } : other)
+  const shown = (other: Song) => (covers.has(other.id) && other.artwork_url !== covers.get(other.id) ? { ...other, artwork_url: covers.get(other.id) } : other)
   usePlayerStore.setState((s) => ({
     currentSong: s.currentSong && shown(s.currentSong),
     queue: s.queue.map(shown),

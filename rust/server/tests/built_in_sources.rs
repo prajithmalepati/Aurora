@@ -5,6 +5,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use aurora_core::db::queries::ImportSong;
 use aurora_core::db::waiting::Outside;
@@ -13,6 +14,7 @@ use aurora_server::routes::addons::AddonState;
 use aurora_server::routes::sources::{self, Call, Source, Sources};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use common::yt_dlp::Ranged;
 use common::{Answer, get, send};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -148,17 +150,13 @@ async fn a_search_that_fails_often_is_asked_again_the_next_time() {
 async fn a_song_is_heard_without_being_saved() {
     let f = fixture().await;
     Mock::given(path("/file/aB1"))
-        .respond_with(
-            ResponseTemplate::new(206).insert_header("content-range", "bytes 2-4/5").set_body_raw(b"cde".to_vec(), "audio/mpeg"),
-        )
+        .respond_with(Ranged { bytes: b"abcde".to_vec(), kind: "audio/mpeg", wait: Duration::ZERO })
         .mount(&f.files)
         .await;
     let ask = Request::builder().uri(format!("/api/addons/{ID}/listen/aB1")).header("range", "bytes=2-");
     let heard = send(&f.app, ask.body(Body::empty()).unwrap()).await;
     assert_eq!((heard.status, heard.body.as_slice()), (StatusCode::PARTIAL_CONTENT, b"cde".as_slice()));
     assert_eq!(heard.header(header::CONTENT_RANGE), "bytes 2-4/5");
-    let file = f.files.received_requests().await.unwrap().pop().unwrap();
-    assert_eq!(file.headers.get("range").unwrap(), "bytes=2-");
     assert_eq!(get(&f.app, "/api/songs").await.json()["data"], json!([]));
 }
 

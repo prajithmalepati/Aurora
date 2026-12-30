@@ -9,7 +9,7 @@ use aurora_server::routes::addons::AddonState;
 use aurora_server::routes::sources::{Sources, YouTube};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use wiremock::MockServer;
+use wiremock::{MockServer, Request, Respond, ResponseTemplate};
 
 pub(crate) const ID: &str = "aurora.youtube";
 
@@ -45,16 +45,21 @@ pub(crate) fn entry(files: &MockServer, id: &str, title: &str, channel: &str, se
 
 /// Switched on, with the stand-in and no songs. `patience` as [`YouTube::with`] takes it.
 pub(crate) async fn fixture(patience: Option<Duration>) -> Fixture {
-    fixture_pausing(patience, PAUSE).await
+    fixture_from(None, patience, PAUSE).await
 }
 
 pub(crate) async fn fixture_pausing(patience: Option<Duration>, pause: Duration) -> Fixture {
+    fixture_from(None, patience, pause).await
+}
+
+/// With the sound on `host`, the only one it may come from.
+pub(crate) async fn fixture_from(host: Option<String>, patience: Option<Duration>, pause: Duration) -> Fixture {
     let files = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("aurora.db");
     let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
     let mut addon_state = AddonState::new();
-    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(files.uri()), patience).pausing(pause);
+    let youtube = YouTube::with(Some(stand_in(dir.path())), Some(host.unwrap_or(files.uri())), patience).pausing(pause);
     addon_state.sources = Sources::new(vec![Box::new(youtube)]);
     addon_state.sources.settle(&conn).unwrap();
     aurora_core::db::queries::toggle_addon(&conn, ID, true).unwrap();
@@ -84,5 +89,25 @@ impl Fixture {
     pub(crate) fn asked(&self) -> Vec<Value> {
         let asked = std::fs::read_to_string(self.dir.path().join("asked")).unwrap_or_default();
         asked.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+}
+
+/// A file as a host gives it: the part it is asked for, after `wait`.
+pub(crate) struct Ranged {
+    pub bytes: Vec<u8>,
+    pub kind: &'static str,
+    pub wait: Duration,
+}
+
+impl Respond for Ranged {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let range = request.headers["range"].to_str().unwrap().strip_prefix("bytes=").unwrap();
+        let (from, last) = range.split_once('-').unwrap();
+        let size = self.bytes.len();
+        let (from, last) = (from.parse::<usize>().unwrap(), last.parse().map_or(size - 1, |last: usize| last.min(size - 1)));
+        ResponseTemplate::new(206)
+            .insert_header("content-range", format!("bytes {from}-{last}/{size}"))
+            .set_body_raw(&self.bytes[from..=last], self.kind)
+            .set_delay(self.wait)
     }
 }

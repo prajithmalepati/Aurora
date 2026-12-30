@@ -24,6 +24,19 @@ describe("Floor", () => {
     for (let r = 0; r < ROWS; r++) expect(floor.row(r)[4]).toBe(1)
   })
 
+  it("swaps a picture where it lies, and only one that is there", () => {
+    const floor = new Floor(random())
+    floor.offer(pictures(4), false)
+    floor.turn(0)
+    const before = layersOf(floor, 3)
+    const layer = floor.swap("p2", "new")
+    expect(layer).toBeGreaterThanOrEqual(0)
+    expect(floor.offer(["p0", "p1", "p3", "new"], true)).toEqual([])
+    expect(layersOf(floor, 3)).toEqual(before)
+    expect(floor.swap("p2", "another")).toBe(-1)
+    expect(floor.swap("p1", "new")).toBe(-1)
+  })
+
   it("moves a row to the back only once it has passed the camera, and only then deals it anew", () => {
     const floor = new Floor(random())
     floor.offer(pictures(40), false)
