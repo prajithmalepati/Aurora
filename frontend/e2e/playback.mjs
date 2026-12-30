@@ -4454,6 +4454,22 @@ async function phoneTouch({ lib }) {
     }
     check("phone: pulled a little, the menu comes back", (await pull(40)) === 1)
     check("phone: pulled down, it closes", (await pull(420)) === 0)
+
+    // as low as the keyboard leaves a phone on its side, with what the system's own bars take
+    await page.evaluate(() => document.documentElement.style.cssText += "--bar-top: 28px; --bar-bottom: 24px")
+    await page.setViewportSize({ width: 914, height: 411 })
+    const searchTab = page.locator(".tab", { hasText: "Search" })
+    // the queue, then the song page
+    for (let i = 0; i < 3 && !(await searchTab.isVisible()); i++) await page.keyboard.press("Escape").then(() => sleep(600))
+    await searchTab.tap()
+    await page.locator(".view-search input").waitFor()
+    await page.setViewportSize({ width: 914, height: 150 })
+    const topmost = await page.locator(".view-search input").evaluate((field) => {
+      const { x, y, width, height } = field.getBoundingClientRect()
+      const hit = document.elementFromPoint(x + width / 2, y + height - 2)
+      return hit === field ? "the field" : hit?.className
+    })
+    check("phone: on its side, the opening keyboard brings nothing over the search field", topmost === "the field", String(topmost))
   } finally {
     await browser.close()
   }

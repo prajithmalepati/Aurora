@@ -152,6 +152,13 @@ html[data-phone="wide"]:not([data-night-now]) .tab-bar {
 html[data-phone][data-keyboard] .night-float {
   display: none !important;
 }
+/* On its side the page is only this low with the keyboard open, and lower at once, a moment before it hears why.
+   Until then the bar would lie on the field, and a tap on the field press Mix. */
+@media (max-height: 240px) {
+  html[data-phone] .night-float {
+    display: none !important;
+  }
+}
 
 /* the player as one slim line: cover, title, play, next */
 html[data-phone] .night-bar {
