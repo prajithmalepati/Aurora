@@ -212,7 +212,8 @@ function useWindowPlayer() {
   // Cleanup timeout for startPlayback fade-completion (overlap/linear/lagged curves)
   const fadeCompletionTimerRef = useRef<number | null>(null)
   const currentSongRef = useRef<string | null>(null)
-  const seekingRef = useRef(false)
+  /** Runs for a moment after a jump, while the engine may still name the place before it. */
+  const seekingRef = useRef<number | null>(null)
   // Collects all engines from rapid transitions that need cleanup
   const staleEnginesRef = useRef<PlaybackEngine[]>([])
   // Songs of the user's server that failed one after the other
@@ -516,7 +517,7 @@ function useWindowPlayer() {
           const dry = performance.now() - stoodSince > DRY_MS
           if (dry !== usePlayerStore.getState().isBuffering) usePlayerStore.getState().setIsBuffering(dry)
         }
-        if (!seekingRef.current && engineRef.current && engineRef.current.isLoaded()) {
+        if (seekingRef.current === null && engineRef.current && engineRef.current.isLoaded()) {
           const seekSec = engineRef.current.position()
           updateSeek(seekSec)
 
@@ -1333,15 +1334,15 @@ function useWindowPlayer() {
   }, [volume, replaygainMode])
 
   const seekTo = useCallback((seconds: number) => {
-    seekingRef.current = true
+    if (seekingRef.current !== null) window.clearTimeout(seekingRef.current)
     usePlayerStore.getState().setSeek(seconds)
     if (engineRef.current) {
       engineRef.current.seek(seconds)
       // A seek is not listening: restart the tracker's timing baseline
       listenRef.current.get(engineRef.current)?.tracker.onSeek()
     }
-    setTimeout(() => {
-      seekingRef.current = false
+    seekingRef.current = window.setTimeout(() => {
+      seekingRef.current = null
     }, 200)
   }, [])
 

@@ -1282,3 +1282,18 @@ describe("a trim tried before it is saved", () => {
     expect(t.sounding()).toHaveLength(0)
   })
 })
+
+it("counts one quick jump from the last, though the engine still names the place before them", async () => {
+  const t = await setup()
+  const { requestSeek } = await import("@/lib/seekBridge")
+  t.player().playSong(song(), [song()])
+  await t.run(2)
+  vi.spyOn(t.sounding()[0], "seek").mockImplementation(() => {})
+  let at = 10
+  // over more than one turn of the clock that reads the engine
+  for (let i = 0; i < 6; i++) {
+    requestSeek((at += 5))
+    await vi.advanceTimersByTimeAsync(150)
+    expect(t.player().seek, `jump ${i + 1}`).toBe(at)
+  }
+})
