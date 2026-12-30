@@ -87,6 +87,10 @@ impl Sources {
         self.0.iter().find(|s| s.manifest()["id"] == id).map(|s| &**s)
     }
 
+    pub(super) fn ids(&self) -> Vec<String> {
+        self.0.iter().filter_map(|s| s.manifest()["id"].as_str().map(str::to_string)).collect()
+    }
+
     /// Lists every source among the add-ons, and none that Aurora does not bring along. A new one is off until
     /// it is switched on.
     pub fn settle(&self, conn: &Connection) -> anyhow::Result<()> {

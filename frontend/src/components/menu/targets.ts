@@ -7,6 +7,7 @@ import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { sourceOf } from "@/lib/songSource"
 import { linesOf } from "@/lib/waiting"
 import { keepingOf } from "@/stores/keptStore"
+import { usePlayed } from "@/stores/playedStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
 import { rowSource } from "@/stores/youtubeStore"
@@ -87,7 +88,7 @@ export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Pla
   const toPlay = async () => buildPlaylistQueue(linesOf(await read()), youTube)
   return {
     kind: "playlist", id, name, count: song_count, missing: waiting_count,
-    music: { ...lazy(load, id), ...(youTube && waiting_count && { toPlay }) },
+    music: { ...lazy(load, id), ...((youTube || usePlayed.getState().from.size > 0) && waiting_count && { toPlay }) },
     keep: keepingOf({ playlist: id }),
   }
 }

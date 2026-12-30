@@ -154,6 +154,17 @@ pub fn forget_found(conn: &Connection, row: i64) -> Result<()> {
     Ok(())
 }
 
+/// The songs of `source` that the library has or a playlist waits for.
+pub fn outside_songs(conn: &Connection, source: &str) -> Result<Vec<Outside>> {
+    let mut saved = conn.prepare("SELECT external_id, artwork_url FROM songs WHERE source = 'addon:' || ?1 AND external_id IS NOT NULL")?;
+    let saved = saved.query_map([source], |r| Ok(Outside { id: r.get(0)?, cover: r.get(1)?, chosen: false }))?;
+    let mut songs = saved.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut found = conn.prepare("SELECT outside FROM playlist_missing WHERE outside IS NOT NULL")?;
+    let found = found.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    songs.extend(found.into_iter().filter_map(outside_of));
+    Ok(songs)
+}
+
 /// The listener's own choice for a row. False when the playlist has no such row.
 pub fn choose(conn: &Connection, playlist_id: i64, row: i64, song: Outside) -> Result<bool> {
     let text = serde_json::to_string(&Outside { chosen: true, ..song })?;
@@ -645,6 +656,16 @@ mod tests {
         assert_eq!(wanted(&conn, back).unwrap().unwrap().1, Some(found));
         forget_found(&conn, back).unwrap();
         assert_eq!(wanted(&conn, back).unwrap().unwrap().1, None);
+    }
+
+    #[test]
+    fn the_songs_of_a_source_are_those_of_the_library_and_of_rows() {
+        let (conn, _) = half();
+        conn.execute("UPDATE songs SET source = 'addon:s', external_id = 'one', artwork_url = 'c' WHERE id = 1", []).unwrap();
+        keep_found(&conn, row_of(&conn, "b"), Some(&Outside { id: "two".into(), cover: None, chosen: false })).unwrap();
+        let ids = |source| outside_songs(&conn, source).unwrap().into_iter().map(|s| (s.id, s.cover)).collect::<Vec<_>>();
+        assert_eq!(ids("s"), [("one".to_string(), Some("c".to_string())), ("two".to_string(), None)]);
+        assert_eq!(ids("other").len(), 1);
     }
 
     #[test]

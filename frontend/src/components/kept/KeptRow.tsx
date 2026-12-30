@@ -1,6 +1,5 @@
 import { Dropdown } from "@/components/ui/Dropdown"
 import type { KeptStatus } from "@/stores/keptStore"
-import { useKept } from "@/stores/keptStore"
 import { keptWords, limitOf, LIMITS } from "./words"
 
 export function KeptLine({ status }: { status: KeptStatus }) {
@@ -10,11 +9,11 @@ export function KeptLine({ status }: { status: KeptStatus }) {
 
 const OPTIONS = [...LIMITS.map((gb) => ({ value: String(gb), label: `Up to ${gb} GB` })), { value: "none", label: "No limit" }]
 
-export function KeptLimit({ status }: { status: KeptStatus }) {
+export function KeptLimit({ limit, onChange }: { limit: number | null; onChange: (gb: number | null) => void }) {
   return (
     <Dropdown
-      className="field !w-[180px]" label="Most space for kept songs" value={limitOf(status.limit)} options={OPTIONS}
-      onChange={(value) => void useKept.getState().setLimit(value === "none" ? null : Number(value))}
+      className="field !w-[180px]" label="Most space for kept songs" value={limitOf(limit)} options={OPTIONS}
+      onChange={(value) => onChange(value === "none" ? null : Number(value))}
     />
   )
 }

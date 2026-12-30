@@ -119,6 +119,8 @@ Right-click a playlist or an album with songs from your server or cloud storage 
 
 **Settings, Connections** shows how much space they take. The limit is 10 GB until you choose another one. At the limit Aurora stops fetching and says so; it never removes songs to make room. The copies are in the folder `kept` in the data folder. Songs from add-ons are never kept.
 
+Songs from YouTube have a switch of their own there, **Keep songs after I've played them**. It is off until you switch it on. A song of one of your playlists or your library then stays once it has played, and plays again without a connection and without yt-dlp. These songs share the limit with the lists you keep, and here the ones you have not played for longest make room for new ones. They are in the folder `played` in the data folder. Switching it off removes them.
+
 ### TorBox, step by step
 
 You need a TorBox account with music files in it. Aurora only reads them.

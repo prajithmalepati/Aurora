@@ -13,7 +13,7 @@ use crate::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SameFile {
     pub size: u64,
-    etag: Option<String>,
+    pub etag: Option<String>,
 }
 
 /// The bytes of a file an answer holds; `end` is the first one after them.

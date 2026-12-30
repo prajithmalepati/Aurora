@@ -21,6 +21,7 @@ pub(crate) fn router() -> axum::Router<Arc<AppState>> {
         .route("/api/kept", get(show).post(keep))
         .route("/api/kept/offer", get(offer))
         .route("/api/kept/limit", put(limit))
+        .route("/api/kept/played", get(played).put(keep_played))
         .route("/api/kept/songs/{song_id}", get(copy))
         .route("/api/kept/{id}", delete(stop))
 }
@@ -139,4 +140,34 @@ async fn limit(State(state): State<Arc<AppState>>, Json(body): Json<Limit>) -> R
         return failed("The limit could not be saved");
     }
     show(State(state)).await
+}
+
+/// GET /api/kept/played — whether songs of a source Aurora brings along are kept once they have played, and which are.
+async fn played(State(state): State<Arc<AppState>>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    match kept::played::status(&state, &db_path, &state.addon_state.sources.ids()).await {
+        Ok(status) => envelope::ok(json!(status), "ok").into_response(),
+        Err(_) => failed(UNREAD),
+    }
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+/// PUT /api/kept/played — `{"on": bool}`. Switched off, the kept ones are removed.
+async fn keep_played(State(state): State<Arc<AppState>>, Json(body): Json<Switch>) -> Response {
+    let db_path = match db_path(&state) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let done = tokio::task::spawn_blocking(move || kept::played::switch(&db_path, body.on)).await;
+    if !matches!(done, Ok(Ok(()))) {
+        return failed(if body.on { "This could not be saved" } else { "Some kept songs could not be removed" });
+    }
+    played(State(state)).await
 }

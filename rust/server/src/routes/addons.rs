@@ -23,6 +23,7 @@ use aurora_core::home_address::is_at_home;
 use aurora_core::proxy;
 use aurora_core::scrobble::secrets::{self, AddonKey};
 use crate::AppState;
+use crate::kept::played;
 use crate::translator::Translator;
 use super::envelope;
 use super::finding::Finding;
@@ -1569,8 +1570,13 @@ pub async fn ahead(State(state): State<Arc<AppState>>, Path((addon_id, external_
         Ok(song) => song,
         Err(resp) => return *resp,
     };
-    match proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true }).await {
-        Ok(_) => {
+    let found = if played::has(&state, &addon_id, &song.id) {
+        Ok(())
+    } else {
+        proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true }).await.map(drop)
+    };
+    match found {
+        Ok(()) => {
             state.addon_state.held.come_next(&state, &addon_id, &song.id);
             envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response()
         }
@@ -1764,9 +1770,12 @@ pub async fn addon_artwork(
         Some(id) => enabled_owner(&state, &*state.conn.lock().await, id),
         None => None,
     };
-    let (ct, body) = match fetch_cover(&state.addon_state, owner.as_ref(), &params.url).await {
-        Ok(cover) => cover,
-        Err((status, message)) => return detail(status, message),
+    let (ct, body) = match played::picture(&state, &params.url).await {
+        Some((kind, bytes)) => (kind.to_string(), bytes),
+        None => match fetch_cover(&state.addon_state, owner.as_ref(), &params.url).await {
+            Ok(cover) => cover,
+            Err((status, message)) => return detail(status, message),
+        },
     };
     let mut out = Response::new(Body::from(body));
     let h = out.headers_mut();

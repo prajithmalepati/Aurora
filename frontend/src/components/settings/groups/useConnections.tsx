@@ -7,6 +7,7 @@ import type { ScrobbleProviderStatus } from "@/types/scrobble"
 import { Switch } from "../controls"
 import { AddonAdd, AddonKeyForm } from "../AddonForms"
 import { ScrobbleRow } from "../ScrobbleRow"
+import { useKeepPlayed } from "./useKeepPlayed"
 import { useProxy } from "./useProxy"
 import type { Setting } from "../setting"
 
@@ -73,9 +74,11 @@ export function useConnections(): DrawnSetting[] {
     return () => window.removeEventListener("focus", look)
   }, [fetchAddons])
   const proxy = useProxy()
+  const keepPlayed = useKeepPlayed()
 
   return [
     ...addons.filter((a) => a.built_in).map((a) => youTube(a, toggleAddon)),
+    ...(addons.some((a) => a.built_in && a.enabled) ? keepPlayed : []),
     ...addons.filter((a) => !a.built_in).map((a): DrawnSetting => {
       const name = a.name ?? a.id
       return {

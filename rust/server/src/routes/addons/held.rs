@@ -1,10 +1,12 @@
 //! Songs of a source Aurora brings along, held in memory while they play. Each is fetched once, from its beginning and
-//! in parts, and whatever the player asks for is answered from what is there. Nothing of it is written to disk.
+//! in parts, and whatever the player asks for is answered from what is there. Nothing of it is written to disk, unless the
+//! listener wants to keep what has played (`crate::kept::played`): then it comes from there the next time.
 
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use aurora_core::db::waiting::Outside;
 use aurora_core::scanner::levels::{self, Growing, HZ};
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -12,8 +14,9 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::watch;
 
 use super::renew::{self, SameFile};
-use super::{built_in, detail, open_link, owner_of};
+use super::{built_in, detail, enabled_owner, fetch_cover, open_link, owner_of};
 use crate::AppState;
+use crate::kept::played;
 use crate::routes::songs::parse_range;
 use crate::routes::sources::{Call, Refusal};
 
@@ -78,6 +81,8 @@ struct Sound {
     ended: Option<End>,
     /// Another song has taken its room.
     gone: bool,
+    /// It is on the disk, or on its way there.
+    kept: bool,
 }
 
 #[derive(Default)]
@@ -397,6 +402,7 @@ pub(super) async fn answer(state: &Arc<AppState>, addon_id: &str, external_id: &
     let held = &state.addon_state.held;
     let name = Name { addon_id: addon_id.to_string(), external_id: external_id.to_string() };
     let song = held.play(state, &name);
+    keep(state, &song);
     // counts as listening while the host has not answered yet
     let waits = Reader::at(song.clone(), 0);
     let file = match song.file().await {
@@ -476,7 +482,67 @@ fn begin_next(shelf: &mut Shelf, state: &Arc<AppState>) {
     begin(state, &song);
 }
 
+/// A song that plays and is all there goes to the disk, if the listener wants that.
+fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
+    let (kind, bytes) = {
+        let mut sound = lock(&song.sound);
+        let Some(file) = sound.file.as_ref().filter(|_| sound.is_whole() && !sound.kept) else { return };
+        if !played::is_on(state) {
+            return;
+        }
+        let kind = file.kind.to_str().unwrap_or_default().split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        sound.kept = true;
+        (kind, sound.bytes.clone())
+    };
+    let (state, song) = (state.clone(), song.clone());
+    tokio::spawn(async move {
+        let Name { addon_id, external_id } = &song.name;
+        let Some(Outside { cover, .. }) = played::wanted(&state, addon_id, external_id).await else {
+            // it may come into the library while it is held
+            lock(&song.sound).kept = false;
+            return;
+        };
+        let owner = enabled_owner(&state, &*state.conn.lock().await, addon_id);
+        let cover = match cover {
+            Some(url) => fetch_cover(&state.addon_state, owner.as_ref(), &url).await.ok().map(|picture| (url, picture)),
+            None => None,
+        };
+        if let Err(e) = played::keep(&state, addon_id, external_id, (kind, bytes), cover).await {
+            eprintln!("  {addon_id}: {external_id} is not kept on this computer: {e}");
+        }
+    });
+}
+
+/// The song as it was kept, if it was.
+async fn from_disk(state: &Arc<AppState>, song: &Song) {
+    let Name { addon_id, external_id } = &song.name;
+    let Some((kind, bytes)) = played::sound(state, addon_id, external_id).await else { return };
+    let size = bytes.len() as u64;
+    // the player may hold the beginning of it from when it came from its host
+    let heard = state.addon_state.heard.of(&format!("{addon_id}/{external_id}"));
+    let same = heard.filter(|file| file.size == size).unwrap_or(SameFile { size, etag: None });
+    let mut shelf = lock(&state.addon_state.held.0);
+    let mut sound = lock(&song.sound);
+    if sound.gone {
+        return;
+    }
+    *sound = Sound {
+        file: Some(File { same, kind: HeaderValue::from_static(kind), marks: Vec::new() }),
+        bytes,
+        there: vec![(0, size)],
+        kept: true,
+        ..std::mem::take(&mut *sound)
+    };
+    drop(sound);
+    shelf.make_room(song);
+    song.changed.send_replace(());
+}
+
 async fn fetch(state: Arc<AppState>, song: Arc<Song>) {
+    let begun = lock(&song.sound).file.is_some();
+    if !begun {
+        from_disk(&state, &song).await;
+    }
     let mut link = Link::default();
     loop {
         let part = {
@@ -489,8 +555,12 @@ async fn fetch(state: Arc<AppState>, song: Arc<Song>) {
             if part.is_none() {
                 begin_next(&mut shelf, &state);
             }
-            part
+            (part, shelf.playing.as_ref() == Some(&song.name))
         };
+        let (part, plays) = part;
+        if part.is_none() && plays {
+            keep(&state, &song);
+        }
         let Some((from, end)) = part else { return };
         if let Err(end) = link.fetch(&state, &song, from, end).await {
             let mut sound = lock(&song.sound);
