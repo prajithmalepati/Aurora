@@ -58,7 +58,7 @@ export const SongRow = memo(function SongRow({
     ? {
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.4 : 1,
+        ...(isDragging ? { opacity: 0.4 } : {}),
         ...(isOver && !isDragging ? { borderTop: "2px solid var(--night-lit)", marginTop: -2 } : {}),
       }
     : {}
