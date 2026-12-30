@@ -842,10 +842,13 @@ describe("Scene", () => {
       expect(way.x).toBeLessThan(1300)
       w.scene.setHeld({ index: AT + 1, place: 1, x: way.x, y: way.y, size: way.size })
       await w.run(1 / 60)
-      // still as far up as it was, and coming up again
-      expect(now(w, AT + 1).up).toBeGreaterThan(way.up!)
+      // still as far up as it was
+      expect(now(w, AT + 1).up).toBeCloseTo(way.up!, 2)
       expect(Math.abs(now(w, AT + 1).size - way.size)).toBeLessThan(10)
       expect(now(w, AT + 1).x).toBeCloseTo(way.x, 5)
+      // and coming up again
+      await w.run(0.05)
+      expect(now(w, AT + 1).up).toBeGreaterThan(way.up! + 0.02)
       w.scene.setHeld(null)
       await w.run(1.5)
       stood.forEach((was, i) => expect(now(w, AT + 1 + i).x).toBeCloseTo(was.x, 0))
