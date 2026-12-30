@@ -296,6 +296,12 @@ pub fn open_readonly(db_path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// A transaction that writes. It has the write lock from the start: one that reads first fails when another connection,
+/// such as the scanner's, writes in between.
+pub fn write_tx(conn: &Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+}
+
 /// Open an in-memory DB, run INIT_SQL + migrations, return connection.
 /// Used for golden test harness.
 pub fn open_memory() -> Result<Connection> {

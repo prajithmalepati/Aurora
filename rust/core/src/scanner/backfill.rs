@@ -117,7 +117,7 @@ fn run_batch(
         })
         .collect();
 
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     {
         let words = [
             ("year", "?1"),

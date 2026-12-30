@@ -74,7 +74,7 @@ fn untouched(conn: &Connection, playlist: i64, stamp: &str) -> rusqlite::Result<
 
 /// Deletes the playlists that still are as they came in, each given with its stamp.
 pub fn take_back(conn: &Connection, lists: &[(i64, String)]) -> rusqlite::Result<TakenBack> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let mut done = TakenBack::default();
     for (id, stamp) in lists {
         let name: Option<String> = tx.query_row("SELECT name FROM playlists WHERE id = ?1", [id], |r| r.get(0)).optional()?;

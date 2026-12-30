@@ -299,7 +299,7 @@ pub fn preview_import(conn: &Connection, doc: &TagDocument) -> Result<ImportSumm
 /// Apply the import in one transaction. Only creates tags and adds links.
 pub fn apply_import(conn: &Connection, doc: &TagDocument) -> Result<ImportSummary> {
     let Plan { summary, pairs } = plan(conn, doc)?;
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::db::write_tx(conn)?;
     let now = chrono_now();
     for name in &summary.new_tags {
         conn.execute(
