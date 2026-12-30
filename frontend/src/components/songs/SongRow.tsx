@@ -21,6 +21,8 @@ export interface RowActions {
 interface SongRowProps {
   song: Song
   index: number
+  /** Its cover above the list, where that is not `index`. */
+  at?: number
   visibleColumns: ColumnDef[]
   isSelected?: boolean
   selectMode?: boolean
@@ -31,7 +33,7 @@ interface SongRowProps {
 }
 
 export const SongRow = memo(function SongRow({
-  song, index, visibleColumns, isSelected, selectMode, actions,
+  song, index, at = index, visibleColumns, isSelected, selectMode, actions,
   isDraggable,
 }: SongRowProps) {
   const menuTarget = () => actions.menuTarget(song, index)
@@ -97,7 +99,7 @@ export const SongRow = memo(function SongRow({
           menu.onPointerDown(e)
           pressSongs(e, menuTarget)
         }}
-        data-at={index}
+        data-at={at}
         data-song-id={song.id}
         data-current={isCurrentSong || undefined}
         data-selected={isSelected || undefined}

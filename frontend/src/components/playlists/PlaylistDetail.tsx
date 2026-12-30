@@ -11,7 +11,7 @@ import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { isPlayable } from "@/stores/playerStore"
 
-import { buildPlaylistQueue, playlistSongToSong, standIn } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, coversOf, playlistSongToSong, standIn } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
@@ -154,10 +154,6 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   // Server-stored image URL (comes back from the API on every fetchPlaylistDetail)
   const heroImage = activePlaylist?.image_url ? withToken(`${getBaseUrl()}${activePlaylist.image_url}?v=${encodeURIComponent(activePlaylist.updated_at || "")}`) : null
 
-  const totalDuration = useMemo(() => {
-    if (!activePlaylist) return 0
-    return activePlaylist.songs.reduce((sum, s) => sum + (s.duration ?? 0), 0)
-  }, [activePlaylist])
 
   // 2x2 art grid: first 4 songs with embedded art, shown only when playlist has no custom image
   const songsWithArt = useMemo(
@@ -241,6 +237,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   const known = useOutside((s) => s.known)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- what YouTube turned out not to have is left out
   const playable = useMemo(() => buildPlaylistQueue(lines, youTube), [lines, youTube, known])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a cover that YouTube turned out to have comes in
+  const covers = useMemo(() => coversOf(lines, youTube), [lines, youTube, known])
 
   const waitingActions = useMemo<WaitingActions>(() => ({
     answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
@@ -312,6 +310,9 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const missing = activePlaylist.waiting?.length ?? 0
+  // while gray rows can play they count as songs, as in the side bar
+  const counted = [...activePlaylist.songs, ...(youTube ? (activePlaylist.waiting ?? []) : [])]
+  const totalDuration = counted.reduce((sum, s) => sum + (s.duration ?? 0), 0)
 
   const formatTotal = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -364,19 +365,18 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         }
         shelf={{
-          songs: songsForTable,
-          onPlay: (_song, index) => {
-            const ps = sortedSongs[index]
-            if (ps) handlePlaySong(ps)
+          songs: covers.songs,
+          onPlay: (song) => {
+            if (isPlayable(song)) void playSong(song, playable, playlistId)
           },
         }}
         title={activePlaylist.name}
         menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing })}
         count={
           <>
-            {`${activePlaylist.songs.length} ${activePlaylist.songs.length === 1 ? "song" : "songs"}`}
+            {`${counted.length} ${counted.length === 1 ? "song" : "songs"}`}
             {totalDuration > 0 && <span className="count-length"> · {formatTotal(totalDuration)}</span>}
-            {missing > 0 && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
+            {missing > 0 && !youTube && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
             <KeptCount of={{ playlist: activePlaylist.id }} />
           </>
         }
@@ -503,6 +503,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           songs={songsForTable}
           waiting={waiting}
           waitingActions={waitingActions}
+          coverAt={covers.at}
           loading={false}
           error={null}
           disableInfiniteScroll

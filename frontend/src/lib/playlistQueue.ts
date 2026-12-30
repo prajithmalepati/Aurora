@@ -1,6 +1,6 @@
 import type { PlaylistSong, Song, WaitingSong } from "@/types"
 import { guestOfRow } from "@/lib/guestSongs"
-import { isWaiting, type Line } from "@/lib/waiting"
+import { isWaiting, lineId, type Line } from "@/lib/waiting"
 import { useOutside } from "@/stores/outsideStore"
 import { isPlayable } from "@/stores/playerStore"
 
@@ -16,6 +16,20 @@ export function standIn(row: WaitingSong, youTube: string | null): Song | "absen
   const known = useOutside.getState().known.get(song.id)
   if (known === null || (!known && !row.outside && row.not_found_at)) return "absent"
   return known?.cover ? { ...song, artwork_url: known.cover } : song
+}
+
+/** The covers above a playlist: of its songs, and of the gray rows whose cover from YouTube is known. `at`: the place of
+    each line's cover among them, by the id of the line. */
+export function coversOf(lines: Line[], youTube: string | null): { songs: Song[]; at: ReadonlyMap<number, number> } {
+  const songs: Song[] = []
+  const at = new Map<number, number>()
+  for (const line of lines) {
+    const song = isWaiting(line) ? standIn(line, youTube) : playlistSongToSong(line)
+    if (!song || song === "absent" || (isWaiting(line) && !song.artwork_url)) continue
+    at.set(lineId(line), songs.length)
+    songs.push(song)
+  }
+  return { songs, at }
 }
 
 /**

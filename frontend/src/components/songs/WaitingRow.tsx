@@ -25,6 +25,8 @@ export interface WaitingActions {
 
 interface WaitingRowProps {
   row: WaitingSong
+  /** Its cover above the list. */
+  at?: number
   /** Columns before the title, and from it on. */
   before: number
   colSpan: number
@@ -37,7 +39,7 @@ interface WaitingRowProps {
 const facts = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(" · ")
 
 /** A line of a playlist that has no song yet. */
-export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actions, isDraggable, selectMode }: WaitingRowProps) {
+export const WaitingRow = memo(function WaitingRow({ row, at, before, colSpan, actions, isDraggable, selectMode }: WaitingRowProps) {
   const { setNodeRef, transform, transition, isOver } = useSortable({
     id: -row.id,
     disabled: { draggable: true, droppable: !isDraggable },
@@ -53,6 +55,7 @@ export const WaitingRow = memo(function WaitingRow({ row, before, colSpan, actio
   return (
     <tr
       ref={isDraggable ? setNodeRef : undefined}
+      data-at={at}
       data-current={current || undefined}
       className={`song-row group has-more h-14 ${song && !selectMode ? "cursor-pointer" : ""}`}
       onClick={song && !selectMode ? () => actions.play(song) : undefined}

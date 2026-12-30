@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, vi } from "vitest"
 
-import { buildPlaylistQueue } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, coversOf } from "@/lib/playlistQueue"
 import { learn } from "@/stores/outsideStore"
 import type { PlaylistSong, Song, WaitingSong } from "@/types"
 
@@ -106,5 +106,15 @@ describe("gray rows", () => {
     learn([[eleven.id, null], [twelve.id, { cover: "https://c.example/12.jpg" }]])
     const queue = buildPlaylistQueue([row(11), row(12)], "aurora.youtube")
     expect(queue.map((s) => [s.title, s.artwork_url])).toEqual([["Gone 12", "https://c.example/12.jpg"]])
+  })
+
+  it("have a cover above the list once it is known, each line turned to its own", () => {
+    const [found] = buildPlaylistQueue([row(17)], "aurora.youtube")
+    const lines = [row(16), row(17), makePlaylistSong({ id: 1, title: "Here" }), row(18, { outside: { id: "x", cover: "https://c.example/18.jpg" } })]
+    learn([[found.id, { cover: "https://c.example/17.jpg" }]])
+    const { songs, at } = coversOf(lines, "aurora.youtube")
+    expect(songs.map((s) => s.title)).toEqual(["Gone 17", "Here", "Gone 18"])
+    expect([...at]).toEqual([[-17, 0], [1, 1], [-18, 2]])
+    expect(coversOf(lines, null).songs.map((s) => s.title)).toEqual(["Here"])
   })
 })

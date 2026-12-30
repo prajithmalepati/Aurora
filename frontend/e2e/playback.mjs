@@ -4229,6 +4229,8 @@ async function dragToPlaylist({ page }) {
     await page.getByRole("menuitem", { name: "Go to album" }).click()
     await row(songs[0]).waitFor()
     await sleep(800)
+    // where covers stand above the list, its first song begins under the player
+    await row(songs[0]).evaluate((el) => el.scrollIntoView({ block: "center" }))
     await hold(songs[0], nowhere)
     await page.keyboard.press("Escape")
     await page.mouse.up()
