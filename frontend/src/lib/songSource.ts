@@ -43,12 +43,17 @@ export function coverSrc(song: { source?: string | null; artwork_url?: string | 
   return address && withToken(address)
 }
 
+/** Said to the sidecar with every song of a source that comes with Aurora. Opus keeps highs that AAC leaves out, but some
+ *  windows cannot play it, such as those of an older macOS. */
+export const OPUS = typeof Audio !== "undefined" && new Audio().canPlayType('audio/webm; codecs="opus"') ? "?opus=true" : ""
+
 /** The sidecar's path to the sound; null for an add-on song, whose address has to be asked for first. */
 export function soundPath(song: { id: number; source?: string | null; external_id?: string | null }): string | null {
   const from = sourceOf(song.source)
-  if (from.kind === "addon" && !comesWithAurora(song.source)) return null
-  if (from.kind === "addon" && isGuest(song)) {
-    return song.external_id ? `/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}` : null
+  if (from.kind === "addon") {
+    if (!comesWithAurora(song.source)) return null
+    if (!isGuest(song)) return `/api/songs/${song.id}/remote-stream${OPUS}`
+    return song.external_id ? `/api/addons/${encodeURIComponent(from.id)}/listen/${encodeURIComponent(song.external_id)}${OPUS}` : null
   }
   return `/api/songs/${song.id}/${from.kind === "file" ? "stream" : "remote-stream"}`
 }

@@ -65,6 +65,24 @@ describe("streamUrl", () => {
   })
 })
 
+describe("Opus", () => {
+  const paths = async (answer: string) => {
+    vi.resetModules()
+    vi.stubGlobal("Audio", class { canPlayType = (type: string) => (type === 'audio/webm; codecs="opus"' ? answer : "") })
+    const { OPUS, soundPath } = await import("@/lib/songSource")
+    vi.unstubAllGlobals()
+    const youtube = { source: "addon:aurora.youtube", external_id: "a" }
+    return [OPUS, soundPath({ id: -1, ...youtube }), soundPath({ id: 7, ...youtube }), soundPath({ id: 7, source: "server:3" }), soundPath({ id: 7 })]
+  }
+
+  it("is asked for where the window plays it, and only of a source that comes with Aurora", async () => {
+    const others = ["/api/songs/7/remote-stream", "/api/songs/7/stream"]
+    const plain = ["/api/addons/aurora.youtube/listen/a", "/api/songs/7/remote-stream"]
+    expect(await paths("probably")).toEqual(["?opus=true", ...plain.map((path) => `${path}?opus=true`), ...others])
+    expect(await paths("")).toEqual(["", ...plain, ...others])
+  })
+})
+
 describe("an album of a server", () => {
   it("hands its cover on to the wall and the page", async () => {
     const { albumSong } = await import("@/components/albums/albumSong")
