@@ -337,10 +337,8 @@ const AHEAD = 5
 const IN_REACH = [-3, -2, -1, 1, 2, 3]
 /** how much larger a cover in the hand is */
 const IN_HAND = 0.08
-/** With the sky all around, how much lower the horizon stands on a page, in windows: most of a list has the sky behind
- *  it, and its last rows the covers on the ground */
-const LOW = 0.11
-/** and how much its ground climbs there: so its covers reach the horizon, and are seen from further above */
+/** With the sky all around, how much the ground of a page climbs: so its covers reach the horizon, and are seen from
+ *  further above */
 const LEAN = 0.09
 /** px between the current cover and the words under it, and above it */
 const TITLE_GAP = 6
@@ -460,7 +458,9 @@ export class Scene {
   private shelf = new Shelf()
   /** standing covers on their way after a song was moved in the queue, by the song's place in it: `d` counts from the
    *  current song */
-  private moves = new Map<number, { d: number; off: Spring }>()
+  private moves = new Map<number, { d: number; off: Spring; /** seconds until it is dealt from behind the current cover */ wait?: number }>()
+  /** those of the order before, on their way behind the current cover */
+  private gathered: { e: Sleeve; at: Spring }[] = []
   private hands: Hand[] = []
   /** the song page's world as it was drawn last */
   private view: View | null = null
@@ -668,6 +668,8 @@ export class Scene {
     else if (this.queue.length !== n || queue.some((s, i) => s.id !== this.queue[i].id)) {
       this.moves.clear()
       this.hands = []
+      this.gathered = []
+      if (!changed && n === this.queue.length) this.dealAnew(queue, index, loop)
     }
     let on = index - this.index
     // the same queue going past an end: carry the carousel on, not back through the whole queue
@@ -695,6 +697,24 @@ export class Scene {
     const on = (((i - from) % n) + n) % n
     if (!loop || n < 2) return i - from
     return on <= AHEAD ? on : n - on <= BEHIND || on > n / 2 ? on - n : on
+  }
+
+  /** The queue is in another order and its song goes on: the covers beside it gather behind it, as a deck, and are dealt
+   *  out again in the new order. */
+  private dealAnew(queue: SceneSong[], index: number, loop: boolean): void {
+    const n = queue.length
+    const around = (from: number) =>
+      Array.from({ length: BEHIND + AHEAD + 1 }, (_, k) => k - BEHIND).flatMap((d) => {
+        const at = from + d
+        return !d || (loop ? Math.abs(d) * 2 > n : at < 0 || at >= n) ? [] : [{ d, i: ((at % n) + n) % n }]
+      })
+    if (this.now.v > 0.02 && !this.reduced && this.mode !== "off") {
+      this.gathered = around(this.index).map(({ d, i }) => ({ e: this.sleeveAt(i), at: { ...spring(0, 0.3), v: d } }))
+      for (const { d, i } of around(index)) this.moves.set(i, { d, off: { ...spring(0, 0.42), v: -d }, wait: 0.12 + 0.035 * Math.abs(d) })
+    }
+    this.slide.v += index - this.index
+    this.queue = queue
+    this.index = index
   }
 
   private changePlaces(move: NonNullable<ReturnType<typeof oneMove>>, queue: SceneSong[], index: number, loop: boolean): void {
@@ -1317,7 +1337,17 @@ export class Scene {
       }
       for (let i = 0; i < 2; i++) moving = step(p, dt / 2) || moving
     }
-    for (const [i, { off }] of this.moves) {
+    for (const { at } of this.gathered) for (let i = 0; i < 2; i++) step(at, dt / 2)
+    this.gathered = this.gathered.filter(({ at }) => !this.reduced && this.now.v > 0.015 && Math.abs(at.v) > 0.04)
+    if (this.gathered.length) moving = true
+    for (const [i, move] of this.moves) {
+      const { off } = move
+      if (move.wait && !this.reduced && this.now.v > 0.015) {
+        // one whose picture is not here yet stays in the deck
+        if (this.heroes.get(this.sleeveAt(i).cover.id)?.ok || move.wait > dt) move.wait = Math.max(1e-6, move.wait - dt)
+        moving = true
+        if (move.wait > 1e-6 || !this.heroes.get(this.sleeveAt(i).cover.id)?.ok) continue
+      }
       if (!(this.reduced || off.v === 0)) for (let k = 0; k < 2; k++) moving = step(off, dt / 2) || moving
       if (this.reduced || (!off.v && !off.s) || this.mode === "off") this.moves.delete(i)
     }
@@ -1430,7 +1460,7 @@ export class Scene {
     const wall = { k: lerp(1, fit, open), to: [from[0], lerp(from[1], this.clear, open)] as [number, number] }
     const k = lerp(wall.k, stands.size / size, w)
     const to: [number, number] = [lerp(from[0], stands.x, w), lerp(wall.to[1], stands.foot, w)]
-    const far = this.look.around ? { k: wall.k, to: [from[0], wall.to[1] + H * LOW * page] as [number, number] } : { k, to }
+    const far = this.look.around ? { k: wall.k, to: wall.to } : { k, to }
     return { size, from, k, to, w: page, far, wall }
   }
 
@@ -1460,17 +1490,24 @@ export class Scene {
     const bar = this.mini
     const n = this.queue.length
     const loop = this.loop && n > 1
-    const places: { d: number; i: number; off: number }[] = []
+    const places: { d: number; i: number; off: number; dealt?: boolean }[] = []
     for (let d = AHEAD; d >= -BEHIND; d--) {
       const at = this.index + d
       if (!loop && (at < 0 || at >= n)) continue
       const i = ((at % n) + n) % n
       const move = this.moves.get(i)
-      places.push({ d, i, off: move?.d === d ? move.off.v : 0 })
+      places.push({ d, i, off: move?.d === d ? move.off.v : 0, dealt: move?.d === d && move.wait !== undefined })
     }
     // those on their way to a place out of sight
     for (const [i, { d, off }] of this.moves) if (d < -BEHIND || d > AHEAD) places.push({ d, i, off: off.v })
-    for (const { d, i, off } of places) {
+    for (const { e, at } of this.gathered) {
+      const layer = this.hero(e.cover)
+      if (layer < 0 || e === this.nobody) continue
+      const [x, y, s] = this.spotAt(at.v, view, this.aside.v)
+      const alpha = own * (1 - smooth(4.2, 5.2, Math.abs(at.v))) * (1 - smooth(0, 0.42, this.aside.v))
+      sprites.push(this.sprite(x, y, s * this.inDeck(at.v), alpha, 0, layer, e.palette.c1, still, own, depth(at.v, at.v) + 0.01))
+    }
+    for (const { d, i, off, dealt } of places) {
       const rest = this.index + d - this.slide.v
       const q = rest + off
       if (Math.abs(q) > 5.4) continue
@@ -1479,7 +1516,8 @@ export class Scene {
       const layer = this.hero(e.cover)
       if (layer < 0) continue
       const a = Math.abs(q)
-      const [sx, sy, s] = this.spotAt(q, view, this.aside.v)
+      const [sx, sy, spot] = this.spotAt(q, view, this.aside.v)
+      const s = dealt ? spot * this.inDeck(q) : spot
       const rise =
         d === 0 || this.walks === "row" ? 1 : smooth(0.45 + Math.min(4, Math.abs(d)) * 0.07, 0.85 + Math.min(4, Math.abs(d)) * 0.035, own)
       let x = sx
@@ -1506,14 +1544,20 @@ export class Scene {
         up = clamp(hand.up.v)
         ;[x, y, size, alpha] = [hand.x.v, hand.y.v, hand.size.v * (1 + IN_HAND * up), lerp(alpha, 1, up)]
       }
-      const f = 1 - Math.min(1, a)
+      const f = dealt ? 0 : 1 - Math.min(1, a)
       const cover = this.sprite(x, y, size, alpha, f, layer, e.palette.c1, still, this.walks === "row" || (d === 0 && this.walks) ? 1 : own, depth(q, rest))
       // off the ground, in the light and before all others
       sprites.push(up ? { ...cover, l: lerp(cover.l, 0.96, up), refl: cover.refl * (1 - up), z: lerp(cover.z, -1, up) } : cover)
-      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha, up })
+      // behind the current cover it is nobody's to press
+      queue.push({ index: i, away: Math.abs(d), x, y, size, alpha: dealt ? alpha * smooth(0.7, 1, a) : alpha, up })
     }
     sprites.sort((a, b) => b.z - a.z)
     return { sprites, queue: own > 0.9 ? queue : [], moving }
+  }
+
+  /** Behind the current cover a cover of the deck is as large as one beside it, and so out of sight. */
+  private inDeck(q: number): number {
+    return 0.84 / (1 - 0.16 * Math.min(1, Math.abs(q)))
   }
 
   /** Bring a cover on: in the hand it is where the hand is and as large as its place, let go it goes to that place.
@@ -1720,8 +1764,6 @@ export class Scene {
     const shore = { x: at.left ?? 0, y: at.foot + ground, a: view.w }
     const level = H / 2 - (F * Math.cos(TILT)) / Math.sin(TILT)
     const hor = H - ((level - view.from[1]) * far.k + far.to[1])
-    // a lower horizon has the more sky above it, not another part of it
-    const taller = around ? (H - hor) / (H - hor - H * LOW * view.w) : 1
     const hz = this.pal[0].map(
       (v, i) =>
         (v * 0.45 + this.pal[1][i] * 0.3 + this.pal[2][i] * 0.25) *
@@ -1789,7 +1831,7 @@ export class Scene {
       wallFade: (1 - smooth(0.12, 0.62, own)) * smooth(0, 0.4, this.rise.v),
       fieldFade,
       floor: { at: [O[0] - (COLS * CELL) / 2, O[1] - NEAR], roll: this.fly },
-      rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page) * taller],
+      rim: [hor, lerp(0.62, 0.62 * Math.sqrt(view.k), page)],
       sprites,
       glass: this.glass(),
       hor,

@@ -10,20 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::matching::{Found, Matcher};
-use super::queries::{ImportSong, chrono_now, fitting_trim};
+use super::queries::{Facts, ImportSong, chrono_now, fitting_trim};
+use super::sought;
 use crate::csv_list::{self, Entry};
 use crate::m3u;
-
-/// The song a source outside of the library has for a waiting row; `playlist_missing.outside` as JSON.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Outside {
-    /// What the source calls it.
-    pub id: String,
-    pub cover: Option<String>,
-    /// The listener said that it is this one: no search takes its place.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub chosen: bool,
-}
 
 struct Row {
     id: i64,
@@ -31,8 +21,6 @@ struct Row {
     position: i64,
     song: ImportSong,
     refused: Vec<i64>,
-    outside: Option<Outside>,
-    not_found_at: Option<String>,
 }
 
 /// A row that was removed, with all that is needed to put it back.
@@ -55,18 +43,21 @@ pub struct Removed {
     #[serde(default)]
     pub end_time_ms: i64,
     #[serde(default)]
-    pub outside: Option<Outside>,
-    #[serde(default)]
-    pub not_found_at: Option<String>,
+    pub facts: Facts,
     pub added_at: String,
 }
 
-fn outside_of(text: Option<String>) -> Option<Outside> {
-    serde_json::from_str(&text?).ok()
+/// `playlist_missing.facts`, as JSON; NULL where the list says no more.
+fn facts_of(text: Option<String>) -> Facts {
+    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn facts_text(facts: &Facts) -> Option<String> {
+    (*facts != Facts::default()).then(|| json!(facts).to_string())
 }
 
 /// `playlist_missing.refused`: the ids of the songs the user said it is not, with blanks between them.
-fn ids_of(refused: Option<&str>) -> Vec<i64> {
+pub(super) fn ids_of(refused: Option<&str>) -> Vec<i64> {
     refused.unwrap_or_default().split(' ').filter_map(|id| id.parse().ok()).collect()
 }
 
@@ -84,25 +75,29 @@ fn refused_of(conn: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
 
 /// The songs the user said no to, in whatever playlist.
 pub(super) fn refused_songs(conn: &Connection) -> rusqlite::Result<HashSet<i64>> {
-    let mut stmt = conn.prepare("SELECT refused FROM playlist_missing WHERE refused IS NOT NULL")?;
+    let mut stmt = conn.prepare(
+        "SELECT refused FROM playlist_missing WHERE refused IS NOT NULL UNION ALL SELECT refused FROM sought WHERE refused IS NOT NULL",
+    )?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows.iter().flat_map(|ids| ids_of(Some(ids))).collect())
 }
 
 /// A song that takes the place of another is refused where that one was.
 pub(crate) fn carry_refused(conn: &Connection, old_id: i64, new_id: i64) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE playlist_missing SET refused = trim(replace(' ' || refused || ' ', ' ' || ?1 || ' ', ' ' || ?2 || ' ')) \
-         WHERE instr(' ' || refused || ' ', ' ' || ?1 || ' ')",
-        [old_id, new_id],
-    )?;
+    for table in ["playlist_missing", "sought"] {
+        let sql = format!(
+            "UPDATE {table} SET refused = trim(replace(' ' || refused || ' ', ' ' || ?1 || ' ', ' ' || ?2 || ' ')) \
+             WHERE instr(' ' || refused || ' ', ' ' || ?1 || ' ')"
+        );
+        conn.prepare_cached(&sql)?.execute([old_id, new_id])?;
+    }
     Ok(())
 }
 
 fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT id, playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms, outside, not_found_at FROM playlist_missing \
+         start_time_ms, end_time_ms, facts FROM playlist_missing \
          WHERE ?1 IS NULL OR playlist_id = ?1 ORDER BY playlist_id, position, id",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
@@ -119,68 +114,46 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
                 isrc: r.get(7)?,
                 mbid: r.get(8)?,
                 trim: (r.get(11)?, r.get(12)?),
+                facts: facts_of(r.get(13)?),
             },
             refused: ids_of(r.get::<_, Option<String>>(10)?.as_deref()),
-            outside: outside_of(r.get(13)?),
-            not_found_at: r.get(14)?,
         })
     })?;
     rows.collect()
 }
 
-/// A waiting row and what is kept with it from outside of the library. None when there is no such row any more.
-pub fn wanted(conn: &Connection, row: i64) -> Result<Option<(ImportSong, Option<Outside>)>> {
-    let playlist = conn.query_row("SELECT playlist_id FROM playlist_missing WHERE id = ?1", [row], |r| r.get(0)).optional()?;
-    let Some(playlist) = playlist else { return Ok(None) };
-    Ok(rows(conn, Some(playlist))?.into_iter().find(|r| r.id == row).map(|r| (r.song, r.outside)))
+/// A row that no song of the library could be meant by.
+pub(super) struct Unanswered {
+    pub row: i64,
+    pub song: ImportSong,
+    /// As it stands in the row.
+    pub refused: Option<String>,
 }
 
-/// What a search found for a row, or that it found nothing. What the row has meanwhile stays.
-pub fn keep_found(conn: &Connection, row: i64, found: Option<&Outside>) -> Result<()> {
-    let text = found.map(serde_json::to_string).transpose()?;
-    let not_found_at = found.is_none().then(chrono_now);
-    conn.execute(
-        "UPDATE playlist_missing SET outside = ?2, not_found_at = ?3 WHERE id = ?1 AND outside IS NULL",
-        params![row, text, not_found_at],
-    )?;
-    Ok(())
-}
-
-/// The source does not have a row's song any more. One the listener chose stays all the same.
-pub fn forget_found(conn: &Connection, row: i64) -> Result<()> {
-    if wanted(conn, row)?.is_some_and(|(_, outside)| outside.is_some_and(|song| !song.chosen)) {
-        conn.execute("UPDATE playlist_missing SET outside = NULL WHERE id = ?1", [row])?;
+pub(super) fn unanswered(conn: &Connection) -> Result<Vec<Unanswered>> {
+    let rows = rows(conn, None)?;
+    let matcher = Matcher::new(conn, &lines(&rows))?;
+    let mut lists = Lists::default();
+    let mut found = Vec::new();
+    for row in rows {
+        if matcher.find(&row.song, &row.refused, lists.taken(conn, row.playlist_id)?, false) == Found::Nothing {
+            found.push(Unanswered { row: row.id, refused: refused_text(&row.refused), song: row.song });
+        }
     }
-    Ok(())
+    Ok(found)
 }
 
-/// The songs of `source` that the library has or a playlist waits for.
-pub fn outside_songs(conn: &Connection, source: &str) -> Result<Vec<Outside>> {
-    let mut saved = conn.prepare("SELECT external_id, artwork_url FROM songs WHERE source = 'addon:' || ?1 AND external_id IS NOT NULL")?;
-    let saved = saved.query_map([source], |r| Ok(Outside { id: r.get(0)?, cover: r.get(1)?, chosen: false }))?;
-    let mut songs = saved.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut found = conn.prepare("SELECT outside FROM playlist_missing WHERE outside IS NOT NULL")?;
-    let found = found.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    songs.extend(found.into_iter().filter_map(outside_of));
-    Ok(songs)
-}
+/// The songs each playlist has.
+#[derive(Default)]
+struct Lists(BTreeMap<i64, HashSet<i64>>);
 
-/// The listener's own choice for a row. False when the playlist has no such row.
-pub fn choose(conn: &Connection, playlist_id: i64, row: i64, song: Outside) -> Result<bool> {
-    let text = serde_json::to_string(&Outside { chosen: true, ..song })?;
-    let changed = conn.execute(
-        "UPDATE playlist_missing SET outside = ?3, not_found_at = NULL WHERE id = ?1 AND playlist_id = ?2",
-        params![row, playlist_id, text],
-    )?;
-    Ok(changed > 0)
-}
-
-/// How many rows of a playlist wait, and those nothing is known for: first those never asked for.
-pub fn to_find(conn: &Connection, playlist_id: i64) -> Result<(usize, Vec<i64>)> {
-    let all = rows(conn, Some(playlist_id))?;
-    let mut open: Vec<&Row> = all.iter().filter(|row| row.outside.is_none()).collect();
-    open.sort_by_key(|row| row.not_found_at.is_some());
-    Ok((all.len(), open.iter().map(|row| row.id).collect()))
+impl Lists {
+    fn taken(&mut self, conn: &Connection, playlist_id: i64) -> rusqlite::Result<&mut HashSet<i64>> {
+        Ok(match self.0.entry(playlist_id) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => e.insert(taken_by(conn, playlist_id)?),
+        })
+    }
 }
 
 fn lines(rows: &[Row]) -> Vec<ImportSong> {
@@ -199,7 +172,7 @@ pub(super) fn add(conn: &Connection, playlist_id: i64, position: i64, song: &Imp
     let title = if song.title.is_empty() { path.map(name_of).unwrap_or_default() } else { song.title.clone() };
     conn.prepare_cached(
         "INSERT INTO playlist_missing (playlist_id, position, title, artist, album, duration, isrc, mbid, line, \
-         start_time_ms, end_time_ms, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         start_time_ms, end_time_ms, added_at, facts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         playlist_id,
@@ -213,7 +186,8 @@ pub(super) fn add(conn: &Connection, playlist_id: i64, position: i64, song: &Imp
         path,
         song.trim.0,
         song.trim.1,
-        now
+        now,
+        facts_text(&song.facts)
     ])?;
     Ok(())
 }
@@ -255,8 +229,6 @@ pub fn of_playlist(conn: &Connection, playlist_id: i64) -> Result<Vec<Value>> {
             "album": row.song.album,
             "duration": row.song.duration.map(|d| d as i64),
             "maybe": maybe,
-            "outside": row.outside,
-            "not_found_at": row.not_found_at,
         }));
     }
     Ok(out)
@@ -341,7 +313,7 @@ pub(super) fn put_in_order(
 
 /// Gives the row's place to the song. False when the row or the song is gone, or the playlist has the song already; the
 /// row has nothing more to wait for then either.
-fn place(tx: &Connection, row: i64, song: i64, now: &str) -> rusqlite::Result<bool> {
+pub(super) fn place(tx: &Connection, row: i64, song: i64, now: &str) -> rusqlite::Result<bool> {
     let place: Option<(i64, i64, i64, i64)> = tx
         .prepare_cached(
             "DELETE FROM playlist_missing WHERE id = ?1 AND EXISTS (SELECT 1 FROM songs WHERE id = ?2) \
@@ -365,20 +337,27 @@ fn place(tx: &Connection, row: i64, song: i64, now: &str) -> rusqlite::Result<bo
     Ok(placed)
 }
 
-/// Tries every waiting row again and gives its place to the song it certainly means. Returns how many found theirs.
+/// Tries every waiting row again and gives its place to the song it certainly means; the rest a source plays, if one is
+/// switched on. Returns how many found theirs.
 pub fn settle(conn: &Connection) -> Result<usize> {
+    let found = sought::give_way(conn)? + place_certain(conn)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if sought::take_in(&tx)? > 0 {
+        tx.commit()?;
+    }
+    Ok(found)
+}
+
+fn place_certain(conn: &Connection) -> Result<usize> {
     let rows = rows(conn, None)?;
     if rows.is_empty() {
         return Ok(0);
     }
     let matcher = Matcher::new(conn, &lines(&rows))?;
-    let mut lists: BTreeMap<i64, HashSet<i64>> = BTreeMap::new();
+    let mut lists = Lists::default();
     let mut certain = Vec::new();
     for row in &rows {
-        let taken = match lists.entry(row.playlist_id) {
-            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(e) => e.insert(taken_by(conn, row.playlist_id)?),
-        };
+        let taken = lists.taken(conn, row.playlist_id)?;
         if let Found::Certain(song) = matcher.find(&row.song, &row.refused, taken, false) {
             taken.insert(song);
             certain.push((row.id, song));
@@ -456,7 +435,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
         .prepare(
             "DELETE FROM playlist_missing WHERE id = ?1 AND playlist_id = ?2 \
              RETURNING position, title, artist, album, duration, isrc, mbid, line, refused, \
-             start_time_ms, end_time_ms, added_at, outside, not_found_at",
+             start_time_ms, end_time_ms, added_at, facts",
         )?
         .query_row([row, playlist_id], |r| {
             Ok(Removed {
@@ -472,8 +451,7 @@ pub fn remove(conn: &Connection, playlist_id: i64, row: i64) -> Result<Option<Re
                 start_time_ms: r.get(9)?,
                 end_time_ms: r.get(10)?,
                 added_at: r.get(11)?,
-                outside: outside_of(r.get(12)?),
-                not_found_at: r.get(13)?,
+                facts: facts_of(r.get(12)?),
             })
         })
         .optional()?;
@@ -502,8 +480,8 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
     tx.execute(
         "INSERT INTO playlist_missing \
          (playlist_id, position, title, artist, album, duration, isrc, mbid, line, refused, \
-         start_time_ms, end_time_ms, added_at, outside, not_found_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+         start_time_ms, end_time_ms, added_at, facts) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             playlist_id,
             position,
@@ -518,8 +496,7 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
             row.start_time_ms,
             row.end_time_ms,
             row.added_at,
-            row.outside.as_ref().map(serde_json::to_string).transpose()?,
-            row.not_found_at
+            facts_text(&row.facts)
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -527,17 +504,21 @@ pub fn restore(conn: &Connection, playlist_id: i64, row: &Removed) -> Result<Opt
     Ok(Some(id))
 }
 
-/// The waiting songs of a playlist as a table. None when nothing waits.
+/// The songs of a playlist that are in no file, in its order, as a table. None when there is none.
 pub fn as_csv(conn: &Connection, playlist_id: i64) -> Result<Option<String>> {
-    let entries: Vec<Entry> = rows(conn, Some(playlist_id))?
+    let mut missing = sought::of_playlist(conn, playlist_id)?;
+    missing.extend(rows(conn, Some(playlist_id))?.into_iter().map(|row| (row.position, row.song)));
+    missing.sort_by_key(|(position, _)| *position);
+    let entries: Vec<Entry> = missing
         .into_iter()
-        .map(|Row { song: s, .. }| Entry {
+        .map(|(_, s)| Entry {
             title: s.title,
             artist: s.artist,
             album: s.album,
             duration: s.duration,
             isrc: s.isrc,
             mbid: s.mbid,
+            facts: Facts::default(),
         })
         .collect();
     Ok((!entries.is_empty()).then(|| csv_list::write(&entries)))
@@ -635,63 +616,6 @@ mod tests {
         let shown = of_playlist(&conn, list).unwrap();
         assert_eq!((shown.len(), &shown[0]["maybe"]["id"]), (1, &json!(10)));
         assert_eq!(settle(&conn).unwrap(), 0);
-    }
-
-    #[test]
-    fn what_was_found_outside_stays_with_its_row() {
-        let (conn, list) = half();
-        let b = row_of(&conn, "b");
-        let found = Outside { id: "aaaaaaaaaa1".into(), cover: None, chosen: false };
-        keep_found(&conn, b, None).unwrap();
-        assert!(of_playlist(&conn, list).unwrap()[0]["not_found_at"].is_string());
-        keep_found(&conn, b, Some(&found)).unwrap();
-        assert_eq!(of_playlist(&conn, list).unwrap()[0]["not_found_at"], Value::Null);
-        let (song, kept) = wanted(&conn, b).unwrap().unwrap();
-        assert_eq!((song.title.as_str(), kept), ("b", Some(found.clone())));
-        assert_eq!(of_playlist(&conn, list).unwrap()[0]["outside"]["id"], "aaaaaaaaaa1");
-
-        let removed = remove(&conn, list, b).unwrap().unwrap();
-        assert!(wanted(&conn, b).unwrap().is_none());
-        let back = restore(&conn, list, &removed).unwrap().unwrap();
-        assert_eq!(wanted(&conn, back).unwrap().unwrap().1, Some(found));
-        forget_found(&conn, back).unwrap();
-        assert_eq!(wanted(&conn, back).unwrap().unwrap().1, None);
-    }
-
-    #[test]
-    fn the_songs_of_a_source_are_those_of_the_library_and_of_rows() {
-        let (conn, _) = half();
-        conn.execute("UPDATE songs SET source = 'addon:s', external_id = 'one', artwork_url = 'c' WHERE id = 1", []).unwrap();
-        keep_found(&conn, row_of(&conn, "b"), Some(&Outside { id: "two".into(), cover: None, chosen: false })).unwrap();
-        let ids = |source| outside_songs(&conn, source).unwrap().into_iter().map(|s| (s.id, s.cover)).collect::<Vec<_>>();
-        assert_eq!(ids("s"), [("one".to_string(), Some("c".to_string())), ("two".to_string(), None)]);
-        assert_eq!(ids("other").len(), 1);
-    }
-
-    #[test]
-    fn a_song_the_listener_chose_is_not_replaced_by_a_search() {
-        let (conn, list) = half();
-        let b = row_of(&conn, "b");
-        let song = |id: &str| Outside { id: id.into(), cover: None, chosen: false };
-        keep_found(&conn, b, Some(&song("aaaaaaaaaa1"))).unwrap();
-        assert!(!choose(&conn, list + 1, b, song("aaaaaaaaaa2")).unwrap(), "a row of another playlist");
-        assert!(choose(&conn, list, b, song("aaaaaaaaaa2")).unwrap());
-        for found in [Some(&song("aaaaaaaaaa1")), None] {
-            keep_found(&conn, b, found).unwrap();
-        }
-        forget_found(&conn, b).unwrap();
-        assert_eq!(wanted(&conn, b).unwrap().unwrap().1, Some(Outside { chosen: true, ..song("aaaaaaaaaa2") }));
-    }
-
-    #[test]
-    fn rows_never_asked_for_come_before_those_that_were_not_found() {
-        let conn = crate::db::open_memory().unwrap();
-        let list = import_playlist(&conn, "P", None, None, None, None, None, &["a", "b", "c"].map(line)).unwrap().playlist_id;
-        let [a, b, c] = ["a", "b", "c"].map(|title| row_of(&conn, title));
-        keep_found(&conn, a, None).unwrap();
-        assert_eq!(to_find(&conn, list).unwrap(), (3, vec![b, c, a]));
-        keep_found(&conn, b, Some(&Outside { id: "aaaaaaaaaa1".into(), cover: None, chosen: false })).unwrap();
-        assert_eq!(to_find(&conn, list).unwrap(), (3, vec![c, a]));
     }
 
     #[test]

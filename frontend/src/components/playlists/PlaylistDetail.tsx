@@ -9,10 +9,11 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { stage } from "@/night/appStage"
 import { useSongStore } from "@/stores/songStore"
 import { usePlayerStore } from "@/stores/playerStore"
-import { isPlayable } from "@/stores/playerStore"
+import { isPlayable, useWhatPlays } from "@/stores/playerStore"
 
-import { buildPlaylistQueue, coversOf, keptBy, playlistSongToSong, standIn } from "@/lib/playlistQueue"
+import { buildPlaylistQueue, playlistSongToSong } from "@/lib/playlistQueue"
 import { displayArtist } from "@/lib/displayArtist"
+import { comesWithAurora } from "@/lib/songSource"
 import { sortPlaylistSongs, type PlaylistSortField, type SortOrder } from "@/lib/playlistSort"
 
 import {
@@ -44,10 +45,9 @@ import { savePlaylist } from "@/lib/savePlaylist"
 import { heldAs, isWaiting, lineId, linesOf, moveLine, orderOf, waitingAt } from "@/lib/waiting"
 import { SongTable } from "@/components/songs/SongTable"
 import type { WaitingActions } from "@/components/songs/WaitingRow"
-import { useOutside } from "@/stores/outsideStore"
-import { usePlayed } from "@/stores/playedStore"
 import { useReveal } from "@/stores/revealStore"
-import { chooseOnYouTube, useRowSource } from "@/stores/youtubeStore"
+import { useReadySource } from "@/stores/youtubeStore"
+import { restOfList } from "@/components/menu/wording"
 import { CoverImage } from "@/components/ui/CoverImage"
 import { KeptCount } from "@/components/kept/KeptCount"
 import { useMenu } from "@/stores/menuStore"
@@ -234,21 +234,15 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
     }
   }, [activePlaylist, isDragEnabled, reorderSongs, fetchPlaylistDetail])
 
-  const youTube = useRowSource()
-  const known = useOutside((s) => s.known)
-  const kept = usePlayed((s) => s.from)
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- what YouTube turned out not to have is left out
-  const playable = useMemo(() => buildPlaylistQueue(lines, youTube), [lines, youTube, known, kept])
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a cover that YouTube turned out to have comes in
-  const covers = useMemo(() => coversOf(lines, youTube), [lines, youTube, known, kept])
+  const youTube = useReadySource()
+  const [addons, kept] = useWhatPlays()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- these two say which of them play
+  const playable = useMemo(() => buildPlaylistQueue(lines), [lines, addons, kept])
 
   const waitingActions = useMemo<WaitingActions>(() => ({
     answer: (row, same) => void (row.maybe && answerWaiting(playlistId, row.id, row.maybe.id, same)),
     remove: (row) => void removeWaiting(playlistId, row.id),
-    standIn: (row) => standIn(row, youTube),
-    play: (song) => playSong(song, playable, playlistId),
-    choose: youTube ? (row) => chooseOnYouTube(playlistId, row) : null,
-  }), [playlistId, answerWaiting, removeWaiting, youTube, playSong, playable])
+  }), [playlistId, answerWaiting, removeWaiting])
 
   const handlePlaySong = (song: PlaylistSong) => {
     if (!isPlayable(song) || !activePlaylist) return
@@ -312,10 +306,8 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
   }
 
   const missing = activePlaylist.waiting?.length ?? 0
-  // while gray rows can play they count as songs, as in the side bar
-  const there = (activePlaylist.waiting ?? []).filter((row) => youTube || keptBy(row))
-  const counted = [...activePlaylist.songs, ...there]
-  const lacking = missing - there.length
+  const counted = activePlaylist.songs
+  const online = counted.filter((s) => comesWithAurora(s.source)).length
   const totalDuration = counted.reduce((sum, s) => sum + (s.duration ?? 0), 0)
 
   const formatTotal = (seconds: number) => {
@@ -369,18 +361,18 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
           </div>
         }
         shelf={{
-          songs: covers.songs,
+          songs: songsForTable,
           onPlay: (song) => {
             if (isPlayable(song)) void playSong(song, playable, playlistId)
           },
         }}
         title={activePlaylist.name}
-        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing })}
+        menu={() => playlistTarget({ ...activePlaylist, song_count: activePlaylist.songs.length, waiting_count: missing, sought_count: online })}
         count={
           <>
             {`${counted.length} ${counted.length === 1 ? "song" : "songs"}`}
             {totalDuration > 0 && <span className="count-length"> · {formatTotal(totalDuration)}</span>}
-            {lacking > 0 && <span className="count-more" title={`${lacking} not in your library`}> · {lacking} missing</span>}
+            {missing > 0 && <span className="count-more" title={`${missing} not in your library`}> · {missing} missing</span>}
             <KeptCount of={{ playlist: activePlaylist.id }} />
           </>
         }
@@ -406,12 +398,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
                 >
                   <Download className="h-4 w-4" />
                 </PopoverTrigger>
-                <PopoverContent align="end" className={missing > 0 ? "w-60 p-1" : "w-44 p-1"}>
+                <PopoverContent align="end" className={missing + online > 0 ? "w-60 p-1" : "w-44 p-1"}>
                   {([
                     { format: 'm3u8', label: 'M3U8 (UTF-8)' },
                     { format: 'm3u', label: 'M3U' },
                     { format: 'json', label: 'Aurora JSON' },
-                    ...(missing > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
+                    ...(missing + online > 0 ? [{ format: 'missing', label: 'Save missing songs as a list' } as const] : []),
                   ] as const).map(({ format, label }) => (
                     <button
                       key={format}
@@ -501,13 +493,12 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
       />
 
       <div className="px-4">
-        {youTube && missing > 0 && <FindMissing playlistId={activePlaylist.id} rows={activePlaylist.waiting ?? []} source={youTube} />}
+        {youTube && online > 0 && <FindMissing playlistId={activePlaylist.id} songs={activePlaylist.songs} source={youTube} />}
         <SongTable
             columnContext="playlist"
           songs={songsForTable}
           waiting={waiting}
           waitingActions={waitingActions}
-          coverAt={covers.at}
           loading={false}
           error={null}
           disableInfiniteScroll
@@ -541,7 +532,7 @@ export function PlaylistDetail({ playlistId }: PlaylistDetailProps) {
               Delete "{activePlaylist.name}"?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Its songs stay in your library. This cannot be undone.
+              {restOfList(online > 0)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

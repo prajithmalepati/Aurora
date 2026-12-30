@@ -58,6 +58,8 @@ export interface Playlist {
   song_count: number
   /** its lines that have no song yet; absent: none */
   waiting_count?: number
+  /** its songs that are in no file and play from YouTube; absent: none */
+  sought_count?: number
   dominant_color?: string | null
   dominant_color_2?: string | null
   created_at: string
@@ -77,13 +79,6 @@ export interface PlaylistDetail extends Playlist {
 /** A waiting row that was removed, as the server handed it out: what puts it back. */
 export type RemovedWaiting = Pick<WaitingSong, "position" | "title"> & Record<string, unknown>
 
-/** A song of YouTube for a waiting row. */
-export interface Outside {
-  id: string
-  cover: string | null
-  /** the listener said that it is this one */
-  chosen?: boolean
-}
 
 /** A line of a playlist whose song is not in the library. `position` counts songs and these rows together. */
 export interface WaitingSong {
@@ -96,10 +91,6 @@ export interface WaitingSong {
   file_path?: null
   /** a song that may be the one */
   maybe: Pick<PlaylistSong, "id" | "title" | "artist" | "album" | "duration"> | null
-  /** what YouTube was found to have for it */
-  outside?: Outside | null
-  /** when YouTube was last asked for it and did not have it */
-  not_found_at?: string | null
 }
 
 export interface PlaylistSong {

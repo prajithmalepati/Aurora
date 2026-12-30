@@ -444,6 +444,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             "/api/songs/{song_id}/remote-stream",
             axum::routing::get(routes::addons::song_remote_stream),
         )
+        .route("/api/songs/{song_id}/ahead", axum::routing::post(routes::addons::song_ahead))
         .route(
             "/api/addons/{addon_id}",
             axum::routing::patch(routes::addons::toggle_addon).delete(routes::addons::delete_addon),

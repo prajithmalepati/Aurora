@@ -2,14 +2,14 @@
 //! connection. Only while the listener wants it, and only those of a playlist or the library. What says that a song is
 //! kept is its file: it gets its name once it is whole.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::{File, Metadata};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use aurora_core::db::waiting::{self, Outside};
+use aurora_core::db::sought::{self, Outside};
 use aurora_core::scanner::db::KEPT_FOLDER;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -108,10 +108,10 @@ pub fn is_on(state: &AppState) -> bool {
     state.db_path.as_deref().is_some_and(|db| read_settings(db).played)
 }
 
-/// The song as the library or a playlist has it; `None` for one that is in neither.
+/// The song as the library has it; `None` for one that is not in there.
 pub async fn wanted(state: &AppState, source: &str, id: &str) -> Option<Outside> {
-    let songs = waiting::outside_songs(&*state.conn.lock().await, source).ok()?;
-    let mut of_it = songs.into_iter().filter(|song| song.id == id);
+    let songs = sought::known_songs(&*state.conn.lock().await, source).ok()?;
+    let mut of_it = songs.into_iter().map(|(_, song)| song).filter(|song| song.id == id);
     let first = of_it.next()?;
     Some(if first.cover.is_none() { of_it.find(|song| song.cover.is_some()).unwrap_or(first) } else { first })
 }
@@ -119,7 +119,7 @@ pub async fn wanted(state: &AppState, source: &str, id: &str) -> Option<Outside>
 /// Puts a song and its cover on the disk, and takes away what is not needed any more or has no room.
 pub async fn keep(state: &AppState, source: &str, id: &str, sound: (String, Vec<u8>), cover: Option<(String, (String, Vec<u8>))>) -> anyhow::Result<()> {
     let Some(db_path) = state.db_path.clone() else { return Ok(()) };
-    let songs = waiting::outside_songs(&*state.conn.lock().await, source)?;
+    let songs = sought::known_songs(&*state.conn.lock().await, source)?;
     let (source, id) = (source.to_string(), id.to_string());
     tokio::task::spawn_blocking(move || {
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -130,7 +130,7 @@ pub async fn keep(state: &AppState, source: &str, id: &str, sound: (String, Vec<
         }
         let folder = folder(&db_path);
         let needed: HashSet<String> =
-            songs.iter().flat_map(|s| [Some(name_of_song(&source, &s.id)), s.cover.as_deref().map(name_of)]).flatten().collect();
+            songs.iter().flat_map(|(_, s)| [Some(name_of_song(&source, &s.id)), s.cover.as_deref().map(name_of)]).flatten().collect();
         let new = sound.1.len() as u64 + cover.as_ref().map_or(0, |(_, (_, bytes))| bytes.len() as u64);
         let room = limit(&db_path).map(|limit| limit.saturating_sub(keeper(&db_path).folder.bytes(&[]).unwrap_or(0)));
         if !make_room(&folder, &needed, new, room)? {
@@ -203,8 +203,8 @@ pub struct Status {
     pub bytes: u64,
     /// In bytes, for these and the kept lists together; `None` is no limit.
     pub limit: Option<u64>,
-    /// The ids of the kept songs, by the source they are from.
-    pub here: HashMap<String, Vec<String>>,
+    /// The ids of the kept songs in the library.
+    pub here: Vec<i64>,
     pub folder: PathBuf,
     /// The place of the folder is there: a drive can be away.
     pub reachable: bool,
@@ -215,19 +215,18 @@ pub async fn status(state: &AppState, db_path: &Path, sources: &[String]) -> any
     let folder = folder_in(settings.place.as_deref(), db_path);
     let names = folder.names()?;
     let stems: HashSet<&str> = names.iter().filter(|name| is_one_of(name, &SOUNDS)).map(|name| stem_of(name)).collect();
-    let mut here = HashMap::new();
+    let mut here = Vec::new();
     if !stems.is_empty() {
         let conn = state.conn.lock().await;
         for source in sources {
-            let ids: HashSet<String> = waiting::outside_songs(&conn, source)?.into_iter().map(|song| song.id).collect();
-            let kept = ids.into_iter().filter(|id| stems.contains(name_of_song(source, id).as_str())).collect();
-            here.insert(source.clone(), kept);
+            let kept = sought::known_songs(&conn, source)?.into_iter();
+            here.extend(kept.filter(|(_, there)| stems.contains(name_of_song(source, &there.id).as_str())).map(|(id, _)| id));
         }
     }
     let bytes = names.iter().filter_map(|name| folder.find(name)).map(|(_, facts)| facts.len()).sum();
     Ok(Status {
         on: settings.played,
-        songs: here.values().map(Vec::len).sum(),
+        songs: stems.len(),
         bytes,
         limit: limit(db_path),
         here,

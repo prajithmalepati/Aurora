@@ -80,6 +80,7 @@ pub fn take_back(conn: &Connection, lists: &[(i64, String)]) -> rusqlite::Result
         let name: Option<String> = tx.query_row("SELECT name FROM playlists WHERE id = ?1", [id], |r| r.get(0)).optional()?;
         let Some(name) = name else { continue };
         if untouched(&tx, *id, stamp)? {
+            super::sought::go_with(&tx, *id)?;
             tx.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
             done.removed.push(*id);
         } else {

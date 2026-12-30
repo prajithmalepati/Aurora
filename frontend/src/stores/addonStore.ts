@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { api } from "@/lib/api"
 import type { Addon, AddonSearchTrack, AddonSearchResponse, ApiResponse } from "@/types"
 import { toast } from "@/lib/toast"
+import { refresh } from "@/stores/refresh"
 import { useSongStore } from "@/stores/songStore"
 
 // ── Online search result, keyed per addon ───────────────────────────────
@@ -117,6 +118,8 @@ export const useAddonStore = create<AddonState>((set, get) => ({
           a.id === addonId ? { ...a, enabled } : a
         ),
       }))
+      // what playlists wait for becomes songs that play from there
+      if (enabled && get().addons.some((a) => a.id === addonId && a.built_in)) void refresh()
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to toggle addon"
       toast.error(msg)

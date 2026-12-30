@@ -19,7 +19,7 @@ const { usePlayed } = await import("@/stores/playedStore")
 const { useAddonStore } = await import("@/stores/addonStore")
 
 const NAME = "Keep songs after I've played them"
-const status = (on: boolean, songs = 0) => ({ on, songs, bytes: songs * 4 * 1024 ** 2, limit: 10 * 1024 ** 3, here: {}, folder: "D:\\Music\\Aurora kept songs", reachable: true })
+const status = (on: boolean, songs = 0) => ({ on, songs, bytes: songs * 4 * 1024 ** 2, limit: 10 * 1024 ** 3, here: [], folder: "D:\\Music\\Aurora kept songs", reachable: true })
 function Row() {
   const rows = useKeepPlayed()
   return rows.length ? <>{rows.map((row) => <div key={row.id}>{row.line}{row.control}</div>)}</> : <p>no row</p>

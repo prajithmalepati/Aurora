@@ -420,6 +420,36 @@ const MIGRATIONS: &[Migration] = &[
             "DELETE FROM lyrics_cache WHERE source = 'none' AND song_id IN (SELECT id FROM songs WHERE source = 'addon:aurora.youtube')",
         ],
     },
+    // Version 14 (v2.4): songs a list brought in and that a source plays are songs of the library (db/sought.rs), and a list
+    // says more about each. What was found for waiting rows goes over.
+    Migration {
+        version: 14,
+        stmts: &[
+            // line: the path in the list it came with; refused: files it is not; chosen: the listener said which one it is
+            "CREATE TABLE IF NOT EXISTS sought (
+                song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+                line    TEXT,
+                refused TEXT,
+                chosen  INTEGER NOT NULL DEFAULT 0
+            )",
+            // db/queries.rs, `Facts`
+            "ALTER TABLE playlist_missing ADD COLUMN facts TEXT",
+            "INSERT INTO songs (title, artist, album, album_tag, duration, source, external_id, artwork_url, isrc, mbid, created_at, updated_at) \
+             SELECT m.title, m.artist, aurora_album(m.album), NULLIF(m.album, aurora_album(m.album)), m.duration, 'addon:aurora.youtube', json_extract(m.outside, '$.id'), \
+             json_extract(m.outside, '$.cover'), m.isrc, m.mbid, m.added_at, m.added_at FROM playlist_missing m \
+             WHERE json_extract(m.outside, '$.id') NOT IN (SELECT external_id FROM songs WHERE source = 'addon:aurora.youtube' AND external_id IS NOT NULL) \
+             GROUP BY json_extract(m.outside, '$.id')",
+            "INSERT OR IGNORE INTO sought (song_id, line, refused, chosen) \
+             SELECT s.id, m.line, m.refused, COALESCE(json_extract(m.outside, '$.chosen'), 0) \
+             FROM playlist_missing m JOIN songs s ON s.source = 'addon:aurora.youtube' AND s.external_id = json_extract(m.outside, '$.id')",
+            "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position, added_at, start_time_ms, end_time_ms) \
+             SELECT m.playlist_id, s.id, m.position, m.added_at, m.start_time_ms, m.end_time_ms \
+             FROM playlist_missing m JOIN songs s ON s.source = 'addon:aurora.youtube' AND s.external_id = json_extract(m.outside, '$.id')",
+            "DELETE FROM playlist_missing WHERE json_extract(outside, '$.id') IS NOT NULL",
+            "ALTER TABLE playlist_missing DROP COLUMN outside",
+            "ALTER TABLE playlist_missing DROP COLUMN not_found_at",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -916,7 +946,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 13);
+        assert_eq!(CURRENT_VERSION, 14);
     }
 
     #[test]
@@ -1295,7 +1325,7 @@ mod tests {
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
             assert_eq!(user_version(&conn), CURRENT_VERSION);
-            let row = conn.query_row("SELECT title, outside FROM playlist_missing", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+            let row = conn.query_row("SELECT title, facts FROM playlist_missing", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
             assert_eq!(row.unwrap(), ("Gone".to_string(), None));
         }
         assert_eq!(user_version(&Connection::open(tmp.path().join("aurora.db.pre-v12.bak")).unwrap()), 11);
@@ -1310,19 +1340,28 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         run_migrations_to(&conn, 12).unwrap();
         conn.execute_batch(
-            "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (77, 'P', 'x', 'x');
-             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at, outside) VALUES (77, 0, 'Gone', 'A', 'x', '{}');
+            r#"INSERT INTO playlists (id, name, created_at, updated_at) VALUES (77, 'P', 'x', 'x');
+             INSERT INTO playlist_missing (playlist_id, position, title, artist, added_at, outside) VALUES
+               (77, 0, 'Gone', 'A', 'x', NULL), (77, 1, 'One', 'A', 'x', '{"id":"aaaaaaaaaa1","cover":"c"}'),
+               (77, 2, 'Two', 'A', 'x', '{"id":"aaaaaaaaaa2","cover":null,"chosen":true}');
              INSERT INTO songs (id, title, artist, source, created_at, updated_at) VALUES
                (901, 'a', 'b', 'addon:aurora.youtube', 'x', 'x'), (902, 'a', 'b', 'addon:other', 'x', 'x');
-             INSERT INTO lyrics_cache (song_id, source, fetched_at) VALUES (901, 'none', 1), (902, 'none', 1);",
+             INSERT INTO lyrics_cache (song_id, source, fetched_at) VALUES (901, 'none', 1), (902, 'none', 1);"#,
         )
         .unwrap();
         drop(conn);
         for _ in 0..2 {
             let conn = crate::db::open_and_migrate(&db_path).unwrap();
             assert_eq!(user_version(&conn), CURRENT_VERSION);
-            let row = conn.query_row("SELECT outside, not_found_at FROM playlist_missing", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
-            assert_eq!(row.unwrap(), ("{}".to_string(), None));
+            let text = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+            assert_eq!(text("SELECT group_concat(title || position) FROM playlist_missing"), "Gone0");
+            assert_eq!(
+                text(
+                    "SELECT group_concat(p.position || title || external_id || IFNULL(artwork_url, '-') || chosen, ' ' ORDER BY p.position) \
+                     FROM playlist_songs p JOIN songs s ON s.id = p.song_id JOIN sought o ON o.song_id = s.id"
+                ),
+                "1Oneaaaaaaaaaa1c0 2Twoaaaaaaaaaa2-1"
+            );
             let left = conn.query_row("SELECT group_concat(song_id) FROM lyrics_cache WHERE song_id > 900", [], |r| r.get::<_, String>(0));
             assert_eq!(left.unwrap(), "902");
         }

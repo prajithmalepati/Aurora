@@ -321,7 +321,7 @@ async fn deezer(client: &reqwest::Client, url: &str, answer: &str) -> Result<Fou
             album: Some(word(&row["album"]["title"])).filter(|a| !a.is_empty()),
             duration: row["duration"].as_f64().filter(|s| *s > 0.0),
             isrc: row["isrc"].as_str().and_then(aurora_core::recording::isrc),
-            mbid: None,
+            ..Default::default()
         }));
     }
     let rows = songs.len();

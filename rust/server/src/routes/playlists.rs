@@ -428,6 +428,8 @@ pub async fn answer_waiting(
 ) -> Response {
     let conn = state.conn.lock().await;
     let done = waiting::answer(&conn, playlist_id, row, body.song_id, body.same);
+    // a source may have it, if it is not this one
+    waiting::settle_after_change(&conn);
     after_waiting(&conn, playlist_id, done)
 }
 
@@ -884,6 +886,7 @@ fn from_json(data: &[u8]) -> Result<ListFile, String> {
                 isrc: text("isrc").and_then(|t| recording::isrc(&t)),
                 mbid: text("mbid").and_then(|t| recording::mbid(&t)),
                 trim: trim_of(ms("start_time_ms"), ms("end_time_ms")),
+                ..Default::default()
             }
         })
         .collect();
@@ -958,8 +961,10 @@ pub async fn import_playlist(
                 "unmatched_paths": done.unmatched,
                 "stamp": done.stamp,
             });
-            if done.unsure > 0 {
-                data["unsure_count"] = done.unsure.into();
+            for (key, count) in [("unsure_count", done.unsure), ("outside_count", done.outside)] {
+                if count > 0 {
+                    data[key] = count.into();
+                }
             }
             envelope::ok(data, "ok").into_response()
         }

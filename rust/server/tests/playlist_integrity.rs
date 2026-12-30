@@ -303,19 +303,6 @@ async fn covers_are_the_first_that_differ() {
     let (s, r) = send(&app, plain("GET", &format!("/api/playlists/{id}/covers"))).await;
     assert_eq!((s, ids(&r)), (StatusCode::OK, vec![2, 5, 4]));
 
-    // after them those a source has for songs it waits for, while the source is switched on
-    let of_list = || async { ids(&send(&app, plain("GET", &format!("/api/playlists/{id}/covers"))).await.1) };
-    let change = async |sql: &str| state.conn.lock().await.execute_batch(sql).unwrap();
-    change(&format!(
-        "INSERT OR REPLACE INTO addons (id, base_url, manifest_json, enabled) VALUES ('films', 'builtin:films', '{{}}', 1);
-         INSERT INTO playlist_missing (id, playlist_id, position, title, artist, added_at, outside) VALUES
-           (70, {id}, 9, 'Found', 'A', 'x', '{{\"id\":\"v\",\"cover\":\"https://pictures.example/v.jpg\"}}'), (71, {id}, 10, 'Not found', 'A', 'x', NULL);"
-    ))
-    .await;
-    assert_eq!(of_list().await, [2, 5, 4, -70]);
-    change("UPDATE addons SET enabled = 0").await;
-    assert_eq!(of_list().await, [2, 5, 4]);
-
     let rule = serde_json::json!({ "name": "By rule", "query": "added:>1d" });
     let (_, r) = send(&app, json_req("POST", "/api/smart-playlists", &rule)).await;
     let id = serde_json::from_str::<Value>(&r).unwrap()["data"]["id"].as_i64().unwrap();

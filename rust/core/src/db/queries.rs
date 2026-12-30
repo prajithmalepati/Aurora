@@ -860,8 +860,9 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
          p.crossfade_enabled, p.crossfade_duration_s, \
          COUNT(ps.song_id) AS song_count, \
          p.dominant_color, p.dominant_color_2, p.created_at, p.updated_at, p.crossfade_curve, \
-         (SELECT COUNT(*) FROM playlist_missing m WHERE m.playlist_id = p.id) \
-         FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id \
+         (SELECT COUNT(*) FROM playlist_missing m WHERE m.playlist_id = p.id), \
+         COUNT(o.song_id) \
+         FROM playlists p LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id LEFT JOIN sought o ON o.song_id = ps.song_id \
          WHERE p.id NOT IN (SELECT playlist_id FROM smart_playlist_definitions) \
          GROUP BY p.id ORDER BY p.name ASC",
     )?;
@@ -881,10 +882,12 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<serde_json::Value>> {
             &row.get::<_, String>(11)?,
             row.get::<_, Option<String>>(12)?.as_deref(),
         );
-        // there only for a playlist that waits for songs
-        let waiting: i64 = row.get(13)?;
-        if waiting > 0 {
-            playlist["waiting_count"] = waiting.into();
+        // there only for a playlist that waits for songs, or has some that a source plays
+        for (key, at) in [("waiting_count", 13), ("sought_count", 14)] {
+            let count: i64 = row.get(at)?;
+            if count > 0 {
+                playlist[key] = count.into();
+            }
         }
         Ok(playlist)
     })?;
@@ -1081,7 +1084,10 @@ pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<bool, Play
     if is_smart_playlist(conn, playlist_id)? {
         return Err(PlaylistError::IsSmart);
     }
-    let affected = conn.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
+    let tx = conn.unchecked_transaction()?;
+    super::sought::go_with(&tx, playlist_id)?;
+    let affected = tx.execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])?;
+    tx.commit()?;
     Ok(affected > 0)
 }
 
@@ -1450,6 +1456,21 @@ pub struct ImportSong {
     pub mbid: Option<String>,
     /// Where it starts and ends in the playlist, in ms; 0 for the song's own.
     pub trim: (i64, i64),
+    pub facts: Facts,
+}
+
+/// What some lists say of a song beside what it is known by.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<i64>,
 }
 
 impl From<crate::csv_list::Entry> for ImportSong {
@@ -1461,6 +1482,7 @@ impl From<crate::csv_list::Entry> for ImportSong {
             duration: e.duration,
             isrc: e.isrc,
             mbid: e.mbid,
+            facts: e.facts,
             ..Default::default()
         }
     }
@@ -1476,6 +1498,8 @@ pub struct Imported {
     pub unmatched: Vec<String>,
     /// How many of them have a song that may be theirs.
     pub unsure: usize,
+    /// How many of them a source plays.
+    pub outside: usize,
     /// What [`super::brought_in::take_back`] knows the playlist by, as long as nobody changes it.
     pub stamp: String,
 }
@@ -1533,9 +1557,11 @@ pub fn import_playlist(
     let mut places = Vec::with_capacity(songs.len());
     let mut unmatched = Vec::new();
     let mut unsure = 0;
+    let mut told = Vec::new();
     for song in songs.iter().filter(|s| s.file_path.is_some() || !s.title.is_empty()) {
         let found = matcher.find(song, &[], &seen, true);
         if let Found::Certain(id) = found {
+            told.push((id, &song.facts));
             if seen.insert(id) {
                 places.push(Place::Song(id, song.trim));
             }
@@ -1581,10 +1607,22 @@ pub fn import_playlist(
             Place::Waiting(song) => super::waiting::add(&tx, playlist_id, pos as i64, song, &now)?,
         }
     }
+    {
+        // a song without a file knows only what lists say of it
+        let mut learn = tx.prepare(
+            "UPDATE songs SET album_artist = COALESCE(album_artist, ?2), year = COALESCE(year, ?3), \
+             disc_number = COALESCE(disc_number, ?4), track_number = COALESCE(track_number, ?5) \
+             WHERE id = ?1 AND id IN (SELECT song_id FROM sought)",
+        )?;
+        for (id, facts) in told.into_iter().filter(|(_, facts)| **facts != Facts::default()) {
+            learn.execute(rusqlite::params![id, facts.album_artist, facts.year, facts.disc, facts.track])?;
+        }
+    }
+    let outside = super::sought::take_in(&tx)?;
 
     let stamp = super::brought_in::stamp(&tx, playlist_id)?;
     tx.commit()?;
-    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure, stamp })
+    Ok(Imported { playlist_id, name: final_name, matched: seen.len(), unmatched, unsure, outside, stamp })
 }
 
 /// Update only dominant_color + dominant_color_2 for a playlist (backfill helper).

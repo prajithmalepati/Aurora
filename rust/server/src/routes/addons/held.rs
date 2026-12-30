@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use aurora_core::db::waiting::Outside;
+use aurora_core::db::sought::Outside;
 use aurora_core::scanner::levels::{self, Growing, HZ};
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, StatusCode, header};

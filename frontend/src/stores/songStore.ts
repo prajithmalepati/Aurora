@@ -1,12 +1,12 @@
 import { errorMessage } from "@/lib/errorMessage"
 import { create } from "zustand"
 import { api } from "@/lib/api"
-import type { Song, ApiResponse, WaitingSong } from "@/types"
+import type { Song, ApiResponse } from "@/types"
 import { useFilterStore } from "@/stores/filterStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { toast } from "@/lib/toast"
 
-type View =
+export type View =
   | { kind: "all-songs" }
   | { kind: "recently-added" }
   | { kind: "history" }
@@ -14,7 +14,7 @@ type View =
   | { kind: "playlist"; playlistId: number }
   | { kind: "smart-playlist"; playlistId: number }
   | { kind: "albums" }
-  | { kind: "youtube"; /** the row of a playlist a song is chosen for */ chooseFor?: { playlistId: number; row: WaitingSong } }
+  | { kind: "youtube"; /** the song that is to play as one found there, and the page it was on */ chooseFor?: { song: Song; from: View } }
   | { kind: "folders" }
   | { kind: "settings" }
 

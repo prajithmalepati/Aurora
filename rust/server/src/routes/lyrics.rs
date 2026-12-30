@@ -17,7 +17,7 @@ use aurora_core::db::lyrics::{
 };
 use aurora_core::db::queries::ImportSong;
 use aurora_core::db::videos::{self, Sung};
-use aurora_core::db::waiting;
+
 use aurora_core::home_address;
 use aurora_core::lyrics::latin::latin_lines;
 use aurora_core::lyrics::local::{LocalSource, find_lrc, resolve_local};
@@ -397,8 +397,6 @@ impl Remembered {
 
 #[derive(serde::Deserialize)]
 struct Outside {
-    /// What its source calls it, or the waiting row of a playlist.
-    external_id: String,
     title: String,
     artist: String,
     album: Option<String>,
@@ -408,21 +406,14 @@ struct Outside {
 
 /// GET /api/lyrics/outside: the words of a song from YouTube that is not in the library. It has no file to look into.
 async fn get_outside(State(state): State<Arc<AppState>>, Query(asked): Query<Outside>) -> Response {
-    let mut song = ImportSong {
+    let song = ImportSong {
         title: asked.title,
         artist: asked.artist,
         album: asked.album,
         duration: asked.duration,
         ..ImportSong::default()
     };
-    if let Some(row) = super::addons::waiting_row(&asked.external_id) {
-        match waiting::wanted(&*state.conn.lock().await, row) {
-            Ok(Some((wanted, _))) => song = wanted,
-            // it has been removed; what the player knows of it will do
-            Ok(None) => {}
-            Err(e) => return internal(e),
-        }
-    }
+
     if asked.online.as_deref() != Some("1") {
         return reply(None).await;
     }

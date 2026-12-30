@@ -60,11 +60,14 @@ export function rowsWith(songs: number, waiting: WaitingAt[]): (number | Waiting
 
 const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`
 
-/** What to say after a list was brought in; `more` when some of it has to wait. */
-export function broughtIn(name: string, found: number, waiting: number, unsure = 0): { said: string; more: string | null } {
-  const missing = waiting - unsure
-  if (!found && !unsure) return { said: `“${name}” is there. None of its songs are in your library yet.`, more: null }
+export const playFromYouTube = (n: number) => `${songs(n)} ${n === 1 ? "plays" : "play"} from YouTube.`
+
+/** What to say after a list was brought in; `more` when some of it has to wait or plays from YouTube. */
+export function broughtIn(name: string, found: number, waiting: number, unsure = 0, outside = 0): { said: string; more: string | null } {
+  const missing = waiting - unsure - outside
+  if (!found && !unsure && !outside) return { said: `“${name}” is there. None of its songs are in your library yet.`, more: null }
   const parts = [
+    outside > 0 && playFromYouTube(outside),
     missing > 0 && `${songs(missing)} ${missing === 1 ? "is" : "are"} not in your library yet. ${missing === 1 ? "Its row is gray, and fills in when the song arrives." : "Their rows are gray, and fill in when the songs arrive."}`,
     unsure > 0 && `Aurora is not sure about ${songs(unsure)}. Open the playlist to answer.`,
   ].filter(Boolean)

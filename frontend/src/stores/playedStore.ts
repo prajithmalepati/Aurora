@@ -12,8 +12,8 @@ interface PlayedStatus {
   bytes: number
   /** in bytes, for these and the kept lists together; null is no limit */
   limit: number | null
-  /** the ids of the kept songs, by the source they are from */
-  here: Record<string, string[]>
+  /** the ids of the kept songs in the library */
+  here: number[]
   /** where they are */
   folder: string
   /** false while the drive of the folder is away */
@@ -22,23 +22,13 @@ interface PlayedStatus {
 
 interface Played {
   status: PlayedStatus | null
-  /** the source that has a kept song, by the song's id there; empty while that source is switched off */
-  from: ReadonlyMap<string, string>
+  /** the ids of the kept songs */
+  here: ReadonlySet<number>
 }
 
-const NONE: ReadonlyMap<string, string> = new Map()
+export const usePlayed = create<Played>(() => ({ status: null, here: new Set() }))
 
-export const usePlayed = create<Played>(() => ({ status: null, from: NONE }))
-
-const isOn = (id: string) => useAddonStore.getState().addons.some((a) => a.id === id && a.built_in && a.enabled)
-
-const same = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) => a.size === b.size && [...a.keys()].every((id) => b.has(id))
-
-function show(status: PlayedStatus) {
-  const from = new Map(Object.entries(status.here).flatMap(([source, ids]) => (isOn(source) ? ids.map((id) => [id, source] as const) : [])))
-  // lists hang on it: the same songs are the same map
-  usePlayed.setState((was) => ({ status, from: same(was.from, from) ? was.from : from }))
-}
+const show = (status: PlayedStatus) => usePlayed.setState({ status, here: new Set(status.here) })
 
 export async function lookAtPlayed(): Promise<void> {
   try {
@@ -72,7 +62,6 @@ export function followPlayed(): () => void {
     if (now === had) return
     had = now
     if (now) void lookAtPlayed()
-    else usePlayed.setState({ from: NONE })
   }
   const stops = [
     useAddonStore.subscribe(look),

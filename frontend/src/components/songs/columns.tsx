@@ -2,6 +2,7 @@ import type { Song } from "@/types"
 import { FIXED_COLUMN_IDS, minWidthOf, type ColumnId } from "@/lib/columns"
 import { formatDuration, formatLabel } from "@/lib/utils"
 import { displayArtist } from "@/lib/displayArtist"
+import { comesWithAurora, OPUS } from "@/lib/songSource"
 import { AlbumArt } from "@/components/songs/AlbumArt"
 import { SourceMark } from "@/components/songs/SourceMark"
 import { Equalizer } from "@/components/ui/Equalizer"
@@ -35,6 +36,10 @@ export interface ColumnDef {
   cellClassName?: string
   render: (song: Song, ctx: CellCtx) => React.ReactNode
 }
+
+/** What a song is in; one of a source that comes with Aurora is asked for in what this window plays. */
+const formatOf = (song: Song) =>
+  song.file_format ? formatLabel(song.file_format) : comesWithAurora(song.source) ? (OPUS ? "OPUS" : "AAC") : null
 
 /** A new column in lib/columns.ts does not compile until it has a look here. */
 const LOOKS: Record<ColumnId, Omit<ColumnDef, "id" | "fixed" | "minWidth">> = {
@@ -85,7 +90,7 @@ const LOOKS: Record<ColumnId, Omit<ColumnDef, "id" | "fixed" | "minWidth">> = {
               >
                 {song.title || "Untitled"}
               </span>
-              <SourceMark source={song.source} />
+              <SourceMark song={song} />
             </div>
             {!ctx.artistShown && (
               <span className="truncate text-[13px] text-[var(--text-2)] mt-0.5">
@@ -107,11 +112,11 @@ const LOOKS: Record<ColumnId, Omit<ColumnDef, "id" | "fixed" | "minWidth">> = {
     render: (song) => (
       <>
         <span className="relative z-10">
-          {song.file_format ? (
+          {formatOf(song) ? (
             <span
               className="text-[var(--text-2)]"
             >
-              {formatLabel(song.file_format)}
+              {formatOf(song)}
             </span>
           ) : (
             <span className="text-[var(--text-3)]">—</span>

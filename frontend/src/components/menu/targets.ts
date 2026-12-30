@@ -4,13 +4,11 @@ import { fetchAlbum } from "@/components/albums/fetchAlbum"
 import { isGuest } from "@/lib/guestSongs"
 import { byIds } from "@/lib/songsByIds"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
-import { sourceOf } from "@/lib/songSource"
-import { linesOf } from "@/lib/waiting"
+import { canAsk, sourceOf } from "@/lib/songSource"
+import { useAddonStore } from "@/stores/addonStore"
 import { keepingOf } from "@/stores/keptStore"
-import { usePlayed } from "@/stores/playedStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
-import { rowSource } from "@/stores/youtubeStore"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "@/lib/menuTarget"
@@ -34,7 +32,7 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
-  ...(isGuest(song) && { guest: true }),
+  ...(isGuest(song) ? { guest: true } : canAsk(song.source, useAddonStore.getState().addons) && { online: true }),
 })
 
 type SongsExtra = Partial<Omit<Extract<Target, { kind: "songs" }>, "kind" | "music" | "count">>
@@ -81,14 +79,13 @@ export function folderTarget(path: string, recursive = true): Target {
   return { kind: "folder", path, music: { ...lazy(load), from: { kind: "folder", path } } }
 }
 
-export function playlistTarget({ id, name, song_count, waiting_count }: Pick<Playlist, "id" | "name" | "song_count" | "waiting_count">): Target {
-  const read = async () => (await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data
-  const load = async () => buildPlaylistQueue((await read()).songs, null)
-  const youTube = rowSource()
-  const toPlay = async () => buildPlaylistQueue(linesOf(await read()), youTube)
+type Counted = Pick<Playlist, "id" | "name" | "song_count" | "waiting_count" | "sought_count">
+
+export function playlistTarget({ id, name, song_count, waiting_count = 0, sought_count = 0 }: Counted): Target {
+  const load = async () => buildPlaylistQueue((await api.get<ApiResponse<PlaylistDetail>>(`/playlists/${id}`)).data.songs)
   return {
-    kind: "playlist", id, name, count: song_count, missing: waiting_count,
-    music: { ...lazy(load, id), ...((youTube || usePlayed.getState().from.size > 0) && waiting_count && { toPlay }) },
+    kind: "playlist", id, name, count: song_count, missing: waiting_count + sought_count, online: sought_count > 0,
+    music: lazy(load, id),
     keep: keepingOf({ playlist: id }),
   }
 }

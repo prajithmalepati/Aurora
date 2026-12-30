@@ -15,12 +15,11 @@ import { onPressKeys } from "@/lib/pressKeys"
 import { useSlow } from "@/lib/useSlow"
 import { formatDuration } from "@/lib/utils"
 import { newLoad } from "@/mix/play"
-import { useYouTubePage, useYouTubeSource, useYouTubeStore } from "@/stores/youtubeStore"
+import { playAs, useYouTubePage, useYouTubeSource, useYouTubeStore } from "@/stores/youtubeStore"
 import { shuffleArray, usePlayerStore } from "@/stores/playerStore"
-import { usePlaylistStore } from "@/stores/playlistStore"
-import { useSongStore } from "@/stores/songStore"
+import { useSongStore, type View } from "@/stores/songStore"
 import { openSettings } from "@/stores/settingsPageStore"
-import type { Song, WaitingSong } from "@/types"
+import type { Song } from "@/types"
 
 export function YouTubeView() {
   const source = useYouTubeSource()
@@ -48,9 +47,9 @@ export function YouTubeView() {
         {chooseFor && source && (
           <div className="flex min-h-[52px] items-center gap-3 px-2 text-[13px] text-[var(--text-2)]">
             <p className="min-w-0 flex-1 truncate">
-              Which one is “{chooseFor.row.title}”{chooseFor.row.artist && ` by ${chooseFor.row.artist}`}? Press a song to hear it.
+              Which one is “{chooseFor.song.title}” by {displayArtist(chooseFor.song)}? Press a song to hear it.
             </p>
-            <button type="button" className="btn-quiet btn-sm flex-none" onClick={() => backTo(chooseFor.playlistId)}>Cancel</button>
+            <button type="button" className="btn-quiet btn-sm flex-none" onClick={() => useSongStore.getState().setView(chooseFor.from)}>Cancel</button>
           </div>
         )}
         {source === null ? (
@@ -64,7 +63,7 @@ export function YouTubeView() {
         ) : (
           <div data-waiting={waits || undefined}>
             {songs.map((song, at) => (
-              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(songs, at)} onUse={chooseFor && (() => void use(song, chooseFor, source.id))} />
+              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(songs, at)} onUse={chooseFor && isGuest(song) ? () => void use(song, chooseFor) : undefined} />
             ))}
             {slow && <GraySongs />}
           </div>
@@ -74,12 +73,8 @@ export function YouTubeView() {
   )
 }
 
-const backTo = (playlistId: number) => useSongStore.getState().setView({ kind: "playlist", playlistId })
-
-async function use(song: Song, { playlistId, row }: { playlistId: number; row: WaitingSong }, addonId: string) {
-  if (!song.external_id) return
-  const choice = { addonId, id: song.external_id, cover: song.artwork_url ?? null }
-  if (await usePlaylistStore.getState().chooseOutside(playlistId, row.id, choice)) backTo(playlistId)
+async function use(chosen: Song, { song, from }: { song: Song; from: View }) {
+  if (await playAs(song, chosen)) useSongStore.getState().setView(from)
 }
 
 /** Songs that are still on their way, as high as the real ones. */
@@ -101,7 +96,7 @@ function GraySongs() {
 }
 
 /** Looks as a row of the history does, with what puts the song into the library. */
-function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay: () => void; /** it is chosen for a row of a playlist */ onUse?: () => void }) {
+function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay: () => void; /** it is chosen for a song of the library */ onUse?: () => void }) {
   const playing = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
   const adding = useYouTubeStore((s) => s.adding.has(song.id))
   const add = useYouTubeStore((s) => s.addToLibrary)

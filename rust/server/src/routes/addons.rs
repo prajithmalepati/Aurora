@@ -18,7 +18,8 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use aurora_core::addons::is_private_ip;
-use aurora_core::db::waiting::{self, Outside};
+use aurora_core::db::sought::{self, Outside};
+use aurora_core::db::waiting;
 use aurora_core::home_address::is_at_home;
 use aurora_core::proxy;
 use aurora_core::scrobble::secrets::{self, AddonKey};
@@ -29,7 +30,7 @@ use super::envelope;
 use super::finding::Finding;
 use super::lyrics::Remembered;
 use super::songs::levels_answer;
-use super::sources::{Call, Refusal, Source, Sources, When};
+use super::sources::{Call, Refusal, Sources, When};
 
 mod held;
 mod owner;
@@ -222,6 +223,7 @@ impl AddonState {
         if let Err(e) = state.sources.settle(conn) {
             eprintln!("  Sources: not listed ({e:#})");
         }
+        waiting::settle_after_change(conn);
         state
     }
 
@@ -1036,7 +1038,10 @@ pub async fn toggle_addon(
     let conn = state.conn.lock().await;
     match aurora_core::db::queries::toggle_addon(&conn, &addon_id, body.enabled) {
         Ok(true) => {
-            if !body.enabled {
+            if body.enabled {
+                // it plays what playlists wait for
+                waiting::settle_after_change(&conn);
+            } else {
                 state.addon_state.held.forget(&addon_id);
             }
             Json(serde_json::json!({"message": "ok"})).into_response()
@@ -1178,13 +1183,7 @@ pub async fn save_addon_track(
     drop(conn);
 
     let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or(""));
-    let Outside { id: external_id, cover, .. } = match source {
-        Some(source) => match song_meant(&state, source, &body.external_id, false).await {
-            Ok(song) => song,
-            Err(resp) => return *resp,
-        },
-        None => Outside { id: body.external_id, cover: None, chosen: false },
-    };
+    let external_id = body.external_id;
     if source.is_some_and(|s| !s.has_song(&external_id)) {
         return detail(StatusCode::BAD_REQUEST, "Invalid external id");
     }
@@ -1210,7 +1209,7 @@ pub async fn save_addon_track(
     match aurora_core::db::queries::save_addon_track(
         &conn, &addon_id, &body.title, &body.artist,
         body.album.as_deref(), body.duration, &external_id,
-        &stream_url, Some(&stream_url_expires_at), body.artwork_url.as_deref().or(cover.as_deref()),
+        &stream_url, Some(&stream_url_expires_at), body.artwork_url.as_deref(),
     ) {
         Ok(song_id) => {
             waiting::settle_after_change(&conn);
@@ -1460,10 +1459,15 @@ pub async fn song_remote_stream(
     if source.strip_prefix("addon:").is_some_and(|id| is_enabled(&conn, id) != Some(true)) {
         return detail(StatusCode::BAD_REQUEST, "Addon is switched off or removed");
     }
-    let own = source.strip_prefix("addon:").and_then(|id| built_in(&state, &conn, id));
-    if let (Some(addon), Some(external_id)) = (own, &external_id) {
+    if let Some(addon) = source.strip_prefix("addon:").and_then(|id| built_in(&state, &conn, id)) {
         drop(conn);
-        return play_source(&state, &addon, external_id, player.opus, range).await;
+        let song = match song_there(&state, &addon, song_id, When::Now).await {
+            Ok(song) => song,
+            Err(resp) => return *resp,
+        };
+        let resp = play_source(&state, &addon, &song.id, player.opus, range).await;
+        forget_gone(&state, song_id, resp.status()).await;
+        return resp;
     }
     // Only the song's own addon can vouch for a loopback stream.
     let addon_id = source.strip_prefix("addon:");
@@ -1520,55 +1524,75 @@ pub async fn listen(
         Err(resp) => return resp,
     };
     drop(conn);
-    let Some(source) = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")) else {
+    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).is_none() {
         return envelope::not_found("A song of an add-on is played from the library").into_response();
-    };
-    let song = match song_meant(&state, source, &external_id, false).await {
-        Ok(song) => song,
-        Err(resp) => return *resp,
-    };
+    }
     let range = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    let resp = play_source(&state, &addon, &song.id, player.opus, range).await;
-    forget_gone(&state, &external_id, resp.status()).await;
-    resp
+    play_source(&state, &addon, &external_id, player.opus, range).await
 }
 
-/// What stands before the id of a waiting row of a playlist, where a song's own id is not known yet.
-const ROW: &str = "row:";
-
-pub(super) fn waiting_row(external_id: &str) -> Option<i64> {
-    external_id.strip_prefix(ROW)?.parse().ok()
-}
-
-/// The song an id means. A waiting row's is searched for once and kept with the row.
-async fn song_meant(state: &AppState, source: &dyn Source, external_id: &str, ahead: bool) -> Result<Outside, Box<Response>> {
-    let Some(row) = waiting_row(external_id) else {
-        return Ok(Outside { id: external_id.to_string(), cover: None, chosen: false });
-    };
+/// Where the source `addon` has a song of the library. One that came with a list is searched for once, and what is found
+/// is kept with it.
+async fn song_there(state: &AppState, addon: &Value, song_id: i64, when: When) -> Result<Outside, Box<Response>> {
     let failed = |e: anyhow::Error| Box::new(detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
-    let (wanted, kept) = waiting::wanted(&*state.conn.lock().await, row)
-        .map_err(failed)?
-        .ok_or_else(|| Box::new(detail(StatusCode::NOT_FOUND, "The playlist does not wait for this song any more.")))?;
-    if let Some(song) = kept.filter(|song| source.has_song(&song.id)) {
+    let gone = |words: &str| Box::new(detail(StatusCode::NOT_FOUND, words));
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).ok_or_else(|| gone("Addon not found"))?;
+    let known = sought::wanted(&*state.conn.lock().await, song_id).map_err(failed)?;
+    let (wanted, there) = known.ok_or_else(|| gone("Song not found"))?;
+    if let Some(song) = there {
         return Ok(song);
     }
-    let song = source.find(&wanted, if ahead { When::Ahead } else { When::Now }).await;
+    let song = source.find(&wanted, when).await;
     if song.as_ref().err().is_none_or(|(status, _)| *status == StatusCode::NOT_FOUND) {
-        waiting::keep_found(&*state.conn.lock().await, row, song.as_ref().ok()).map_err(failed)?;
+        sought::keep_found(&*state.conn.lock().await, song_id, song.as_ref().ok()).map_err(failed)?;
     }
     song.map_err(|(status, words)| Box::new(detail(status, words)))
 }
 
-/// A row whose song is gone from its source is searched for anew the next time.
-async fn forget_gone(state: &AppState, external_id: &str, answer: StatusCode) {
-    let Some(row) = waiting_row(external_id).filter(|_| answer == StatusCode::NOT_FOUND) else { return };
-    if let Err(e) = waiting::forget_found(&*state.conn.lock().await, row) {
-        eprintln!("Playlists: a song that is gone stays with its row: {e}");
+/// A song that is gone from its source is searched for anew the next time.
+async fn forget_gone(state: &AppState, song_id: i64, answer: StatusCode) {
+    if answer != StatusCode::NOT_FOUND {
+        return;
+    }
+    if let Err(e) = sought::forget_found(&*state.conn.lock().await, song_id) {
+        eprintln!("Songs: one that is gone from its source is still said to be there: {e}");
     }
 }
 
-/// POST /api/addons/{addon_id}/ahead/{external_id} — a song of a source Aurora brings along comes next: what it takes
-/// to find its sound is done now, and it is fetched once the one that plays is there.
+/// POST /api/songs/{song_id}/ahead — a song of the library that a source Aurora brings along plays comes next: what it
+/// takes to find its sound is done now, and it is fetched once the one that plays is there.
+pub async fn song_ahead(
+    State(state): State<Arc<AppState>>,
+    Path(song_id): Path<i64>,
+    Query(Player { opus }): Query<Player>,
+) -> Response {
+    let source = match aurora_core::db::queries::get_song_resolve_info(&*state.conn.lock().await, song_id) {
+        Ok(Some((.., source, _))) => source,
+        Ok(None) => return envelope::not_found("Song not found").into_response(),
+        Err(e) => return detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let Some(addon_id) = source.strip_prefix("addon:") else {
+        return envelope::not_found("This song is not from an add-on").into_response();
+    };
+    let found = get_addon_checked(&*state.conn.lock().await, addon_id);
+    let (addon, manifest) = match found {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let song = match song_there(&state, &addon, song_id, When::Ahead).await {
+        Ok(song) => song,
+        Err(resp) => return *resp,
+    };
+    match come_next(&state, &addon, &manifest, &song.id, opus).await {
+        Ok(()) => envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response(),
+        Err(resp) => {
+            forget_gone(&state, song_id, resp.status()).await;
+            *resp
+        }
+    }
+}
+
+/// POST /api/addons/{addon_id}/ahead/{external_id} — the same for a song that is not in the library.
 pub async fn ahead(
     State(state): State<Arc<AppState>>,
     Path((addon_id, external_id)): Path<(String, String)>,
@@ -1579,28 +1603,22 @@ pub async fn ahead(
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    let Some(source) = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")) else {
+    if state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).is_none() {
         return envelope::not_found("An add-on is asked when its song plays").into_response();
-    };
-    let song = match song_meant(&state, source, &external_id, true).await {
-        Ok(song) => song,
-        Err(resp) => return *resp,
-    };
-    let found = if played::has(&state, &addon_id, &song.id, opus) {
-        Ok(())
-    } else {
-        proxy_request(&state, &addon, &manifest, Call::Stream { id: &song.id, ended: None, ahead: true, opus }).await.map(drop)
-    };
-    match found {
-        Ok(()) => {
-            state.addon_state.held.come_next(&state, &addon_id, &song.id, opus);
-            envelope::ok(serde_json::json!({"cover": song.cover}), "ok").into_response()
-        }
-        Err(resp) => {
-            forget_gone(&state, &external_id, resp.status()).await;
-            *resp
-        }
     }
+    match come_next(&state, &addon, &manifest, &external_id, opus).await {
+        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
+        Err(resp) => *resp,
+    }
+}
+
+async fn come_next(state: &Arc<AppState>, addon: &Value, manifest: &Value, external_id: &str, opus: bool) -> Result<(), Box<Response>> {
+    let addon_id = addon["id"].as_str().unwrap_or("");
+    if !played::has(state, addon_id, external_id, opus) {
+        proxy_request(state, addon, manifest, Call::Stream { id: external_id, ended: None, ahead: true, opus }).await?;
+    }
+    state.addon_state.held.come_next(state, addon_id, external_id, opus);
+    Ok(())
 }
 
 /// The row of `addon_id` when it is a source Aurora brings along.
@@ -1668,15 +1686,8 @@ pub async fn levels(State(state): State<Arc<AppState>>, Path((addon_id, external
     if built_in(&state, &conn, &addon_id).is_none() {
         return envelope::not_found("No levels available").into_response();
     }
-    let song = waiting_row(&external_id).map(|row| waiting::wanted(&conn, row));
     drop(conn);
-    match song {
-        None => held_levels(&state, &addon_id, &external_id),
-        Some(Ok(Some((_, Some(song))))) => held_levels(&state, &addon_id, &song.id),
-        // its song is still looked for
-        Some(Ok(_)) => levels_answer(&[], false),
-        Some(Err(e)) => detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    held_levels(&state, &addon_id, &external_id)
 }
 
 fn held_levels(state: &AppState, addon_id: &str, external_id: &str) -> Response {
@@ -1686,22 +1697,23 @@ fn held_levels(state: &AppState, addon_id: &str, external_id: &str) -> Response 
     }
 }
 
-/// The source and the id there of a song in the library whose sound is held while it plays.
-pub(super) fn held_song(state: &AppState, conn: &aurora_core::rusqlite::Connection, song_id: i64) -> Option<(String, String)> {
+/// The source and the id there of a song in the library whose sound is held while it plays. Without an id it is still
+/// looked for.
+pub(super) fn held_song(state: &AppState, conn: &aurora_core::rusqlite::Connection, song_id: i64) -> Option<(String, Option<String>)> {
     let (_, _, _, source, external_id) = aurora_core::db::queries::get_song_resolve_info(conn, song_id).ok()??;
     let addon_id = source.strip_prefix("addon:")?;
     built_in(state, conn, addon_id)?;
-    Some((addon_id.to_string(), external_id?))
+    Some((addon_id.to_string(), external_id))
 }
 
 /// As far as the levels of such a song are known.
-pub(super) fn levels_of(state: &AppState, song: &(String, String)) -> Response {
-    held_levels(state, &song.0, &song.1)
+pub(super) fn levels_of(state: &AppState, (addon_id, there): &(String, Option<String>)) -> Response {
+    there.as_ref().map_or_else(|| levels_answer(&[], false), |id| held_levels(state, addon_id, id))
 }
 
 /// Its bars, or none while it is not all there.
-pub(super) async fn waveform_of(state: &AppState, song: &(String, String)) -> Vec<f32> {
-    let Some(sound) = state.addon_state.held.whole(&song.0, &song.1) else { return vec![] };
+pub(super) async fn waveform_of(state: &AppState, (addon_id, there): &(String, Option<String>)) -> Vec<f32> {
+    let Some(sound) = there.as_ref().and_then(|id| state.addon_state.held.whole(addon_id, id)) else { return vec![] };
     let made = tokio::task::spawn_blocking(move || aurora_core::scanner::waveforms::of_bytes(sound));
     made.await.ok().flatten().unwrap_or_default()
 }

@@ -227,17 +227,31 @@ fn searches(f: &Fixture) -> Vec<String> {
     last.filter(|what| what.starts_with("ytsearch")).collect()
 }
 
-/// The rows of a list of waiting songs that is brought in.
-async fn waiting(f: &Fixture, lines: &[ImportSong]) -> (i64, Vec<i64>) {
+/// The songs of a list that is brought in.
+async fn brought_in(f: &Fixture, lines: &[ImportSong]) -> (i64, Vec<i64>) {
     let conn = f.state.conn.lock().await;
     let list = import_playlist(&conn, "P", None, None, None, None, None, lines).unwrap().playlist_id;
     drop(conn);
-    let waiting = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    (list, waiting.as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect())
+    (list, songs_of(f, list).await.as_array().unwrap().iter().map(|s| s["id"].as_i64().unwrap()).collect())
+}
+
+async fn songs_of(f: &Fixture, list: i64) -> Value {
+    get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["songs"].clone()
+}
+
+async fn play(f: &Fixture, song: i64, range: Option<&str>) -> Answer {
+    let ask = Request::builder().uri(format!("/api/songs/{song}/remote-stream"));
+    let ask = if let Some(range) = range { ask.header("range", range) } else { ask };
+    send(&f.app, ask.body(Body::empty()).unwrap()).await
+}
+
+/// What YouTube calls a song, once it was found there.
+async fn known_as(f: &Fixture, song: i64) -> Option<String> {
+    f.state.conn.lock().await.query_row("SELECT external_id FROM songs WHERE id = ?1", [song], |r| r.get(0)).unwrap()
 }
 
 #[tokio::test]
-async fn a_waiting_song_is_looked_for_by_its_code_then_its_names_then_its_film() {
+async fn a_song_of_a_list_is_looked_for_by_its_code_then_its_names_then_its_film() {
     let f = fixture(None).await;
     let mut coded = entry(&f.files, "aaaaaaaaaa1", "Paper Boats", "Release - Topic", 201);
     coded["isrc"] = json!("USABC1100001");
@@ -262,11 +276,10 @@ async fn a_waiting_song_is_looked_for_by_its_code_then_its_names_then_its_film()
         line("Second Floor", Some("USABC1100002"), 101.0),
         line("Rain Check (From \"Glass Harbor\")", None, 120.0),
     ];
-    let (list, rows) = waiting(&f, &lines).await;
-    for row in &rows {
-        // it has no sound here; what is found for it is kept all the same
-        listen(&f, &format!("row:{row}"), None).await;
-    }
+    let (_, songs) = brought_in(&f, &lines).await;
+    // they have no sound here
+    find_all(&f, 1).await;
+    until(&f, "ended").await;
     assert_eq!(searches(&f), [
         "ytsearch5:\"USABC1100001\"",
         "ytsearch5:\"USABC1100002\"",
@@ -274,17 +287,17 @@ async fn a_waiting_song_is_looked_for_by_its_code_then_its_names_then_its_film()
         "ytsearch10:Mira Vale Rain Check (From \"Glass Harbor\")",
         "ytsearch10:rain check glass harbor",
     ]);
-    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    let found: Vec<&str> = (0..3).map(|at| shown[at]["outside"]["id"].as_str().unwrap()).collect();
-    assert_eq!(found, ["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3"]);
+    for (song, there) in songs.iter().zip(["aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3"]) {
+        assert_eq!(known_as(&f, *song).await.as_deref(), Some(there));
+    }
 }
 
-/// A list of three waiting songs, all by one artist, and their rows. The last is not on YouTube.
-async fn with_waiting_songs() -> (Fixture, i64, Vec<i64>) {
-    with_waiting_songs_pausing(PAUSE).await
+/// A list of three songs, all by one artist, that are in no file. The last is not on YouTube.
+async fn with_a_list() -> (Fixture, i64, Vec<i64>) {
+    with_a_list_pausing(PAUSE).await
 }
 
-async fn with_waiting_songs_pausing(pause: Duration) -> (Fixture, i64, Vec<i64>) {
+async fn with_a_list_pausing(pause: Duration) -> (Fixture, i64, Vec<i64>) {
     let f = fixture_pausing(None, pause).await;
     f.songs(&[
         entry(&f.files, "aaaaaaaaaa9", "Mira Vale - Paper Boats (Live)", "Mira Vale - Topic", 200),
@@ -299,65 +312,80 @@ async fn with_waiting_songs_pausing(pause: Duration) -> (Fixture, i64, Vec<i64>)
         ..Default::default()
     };
     let lines = [line("Paper Boats", 200.0), line("Second Floor", 101.0), line("Rain Check", 200.0)];
-    let (list, rows) = waiting(&f, &lines).await;
-    (f, list, rows)
+    let (list, songs) = brought_in(&f, &lines).await;
+    (f, list, songs)
 }
 
 #[tokio::test]
-async fn a_waiting_song_plays_and_is_searched_for_once() {
-    let (f, list, rows) = with_waiting_songs().await;
+async fn songs_of_a_list_are_in_the_library_and_take_tags_before_anything_is_looked_for() {
+    let (f, list, songs) = with_a_list().await;
+    let tagged = post(&f, "/api/tags/songs", json!({"song_ids": [songs[0]], "tag_names": ["rain"]})).await;
+    assert_eq!(tagged.status, StatusCode::OK, "{}", tagged.json());
+    let all = get(&f.app, "/api/songs?limit=10").await.json()["data"].clone();
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    let shown = songs_of(&f, list).await;
+    assert_eq!((&shown[0]["tags"], &shown[0]["duration"], &shown[0]["source"]), (&json!(["rain"]), &json!(200), &json!(format!("addon:{ID}"))));
+    assert!(f.asked().is_empty());
+    let one = get(&f.app, "/api/playlists").await.json()["data"][0].clone();
+    assert_eq!((&one["song_count"], &one["sought_count"], &one["waiting_count"]), (&json!(3), &json!(3), &Value::Null));
+}
+
+#[tokio::test]
+async fn rows_that_wait_become_songs_when_it_is_switched_on() {
+    let f = fixture(None).await;
+    let switch = async |on: bool| {
+        let ask = Request::builder().method("PATCH").uri(format!("/api/addons/{ID}")).header("content-type", "application/json");
+        send(&f.app, ask.body(Body::from(json!({"enabled": on}).to_string())).unwrap()).await
+    };
+    switch(false).await;
+    let line = ImportSong { title: "Low Tide".into(), artist: "Mira Vale".into(), ..Default::default() };
+    let (list, songs) = brought_in(&f, &[line]).await;
+    assert_eq!(songs, [0; 0]);
+    switch(true).await;
+    assert_eq!(songs_of(&f, list).await[0]["title"], "Low Tide");
+}
+
+#[tokio::test]
+async fn a_song_of_a_list_plays_and_is_searched_for_once() {
+    let (f, list, songs) = with_a_list().await;
     Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
-    let row = format!("row:{}", rows[0]);
-    let (one, two) = tokio::join!(listen(&f, &row, None), listen(&f, &row, Some("bytes=0-")));
+    let still = get(&f.app, &format!("/api/songs/{}/levels", songs[0])).await;
+    assert_eq!(still.status, StatusCode::OK, "they may still come");
+    let (one, two) = tokio::join!(play(&f, songs[0], None), play(&f, songs[0], Some("bytes=0-")));
     assert_eq!((one.body.as_slice(), two.status), (b"abcde".as_slice(), StatusCode::PARTIAL_CONTENT));
     let last: Vec<String> = f.asked().iter().map(|a| a["args"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string()).collect();
     assert_eq!(last, ["ytsearch10:Mira Vale Paper Boats".to_string(), format!("https://www.youtube.com/watch?v={ONE}")]);
 
-    let ahead = post(&f, &format!("/api/addons/{ID}/ahead/{row}"), json!({})).await;
-    assert_eq!(ahead.json()["data"]["cover"], format!("{}/large.jpg", f.files.uri()));
-    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    assert_eq!((&shown[0]["outside"]["id"], &shown[1]["outside"]), (&json!(ONE), &Value::Null));
+    let cover = format!("{}/large.jpg", f.files.uri());
+    let ahead = post(&f, &format!("/api/songs/{}/ahead", songs[0]), json!({})).await;
+    assert_eq!(ahead.json()["data"]["cover"], cover);
+    let shown = songs_of(&f, list).await;
+    assert_eq!((&shown[0]["artwork_url"], &shown[1]["artwork_url"]), (&json!(cover), &Value::Null));
     assert_eq!(f.asked().len(), 2);
 }
 
 #[tokio::test]
-async fn a_waiting_song_youtube_does_not_have_is_said_to_be_missing_and_not_searched_for_again() {
-    let (f, list, rows) = with_waiting_songs().await;
-    let row = format!("row:{}", rows[2]);
+async fn a_song_youtube_does_not_have_is_said_to_be_missing_and_not_searched_for_again() {
+    let (f, list, songs) = with_a_list().await;
     for _ in 0..2 {
-        is(&listen(&f, &row, None).await, 404, "YouTube has nothing that surely is this song.");
-        assert_eq!(post(&f, &format!("/api/addons/{ID}/ahead/{row}"), json!({})).await.status, StatusCode::NOT_FOUND);
+        is(&play(&f, songs[2], None).await, 404, "YouTube has nothing that surely is this song.");
+        assert_eq!(post(&f, &format!("/api/songs/{}/ahead", songs[2]), json!({})).await.status, StatusCode::NOT_FOUND);
     }
     assert_eq!(f.asked().len(), 1);
-    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    assert_eq!([0, 2].map(|at| shown[at]["not_found_at"].is_string()), [false, true]);
-    is(&listen(&f, "row:999", None).await, 404, "The playlist does not wait for this song any more.");
-    assert_eq!(listen(&f, "row:x", None).await.status, StatusCode::BAD_REQUEST);
+    let shown = songs_of(&f, list).await;
+    assert_eq!([0, 2].map(|at| shown[at]["missing"].clone()), [Value::Null, json!(true)]);
+    assert_eq!(play(&f, 999, None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(post(&f, "/api/songs/999/ahead", json!({})).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn a_song_that_is_gone_is_not_kept_with_its_row() {
-    let (f, list, rows) = with_waiting_songs().await;
+async fn where_a_song_was_is_forgotten_once_it_is_gone() {
+    let (f, _, songs) = with_a_list().await;
     let mut gone = entry(&f.files, "aaaaaaaaaa2", "Mira Vale - Second Floor", "Some Fan", 100);
     gone["url"] = Value::Null;
     f.songs(&[gone]);
-    assert_eq!(listen(&f, &format!("row:{}", rows[1]), None).await.status, StatusCode::NOT_FOUND);
-    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    assert_eq!(shown[1]["outside"], Value::Null);
-}
-
-#[tokio::test]
-async fn a_waiting_song_added_to_the_library_takes_its_place() {
-    let (f, list, rows) = with_waiting_songs().await;
-    let body = json!({"title": "Second Floor", "artist": "Mira Vale", "duration": 101, "external_id": format!("row:{}", rows[1])});
-    let saved = post(&f, &format!("/api/addons/{ID}/save"), body).await.json()["data"].clone();
-    assert_eq!(saved["artwork_url"], format!("{}/large.jpg", f.files.uri()));
-    let known_as = "SELECT external_id FROM songs";
-    let known_as: String = f.state.conn.lock().await.query_row(known_as, [], |r| r.get(0)).unwrap();
-    assert_eq!(known_as, "aaaaaaaaaa2");
-    let now = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"].clone();
-    assert_eq!((&now["songs"][0]["id"], &now["songs"][0]["position"]), (&saved["id"], &json!(1)));
-    assert_eq!(now["waiting"].as_array().unwrap().len(), 2);
+    assert_eq!(play(&f, songs[1], None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(known_as(&f, songs[1]).await, None);
 }
 
 async fn find_all(f: &Fixture, list: i64) -> Answer {
@@ -381,15 +409,15 @@ fn counts(now: &Value) -> [i64; 3] {
 }
 
 #[tokio::test]
-async fn all_waiting_songs_are_found_one_after_the_other_without_a_window() {
-    let (f, list, rows) = with_waiting_songs().await;
+async fn all_songs_of_a_list_are_found_one_after_the_other_without_a_window() {
+    let (f, list, songs) = with_a_list().await;
     assert_eq!(get(&f.app, "/api/playlists/finding").await.json()["data"], Value::Null);
     let begun = find_all(&f, list).await.json()["data"].clone();
     assert_eq!((&begun["stage"], counts(&begun)), (&json!("running"), [0, 3, 0]));
     let now = until(&f, "ended").await;
     assert_eq!((&now["said"], counts(&now)), (&Value::Null, [3, 3, 2]));
-    assert_eq!(now["news"][0], json!({"row": rows[0], "outside": {"id": ONE, "cover": format!("{}/large.jpg", f.files.uri())}}));
-    assert_eq!(now["news"][2], json!({"row": rows[2], "outside": null}));
+    assert_eq!(now["news"][0], json!({"song": songs[0], "there": {"cover": format!("{}/large.jpg", f.files.uri())}}));
+    assert_eq!(now["news"][2], json!({"song": songs[2], "there": null}));
     assert_eq!(get(&f.app, "/api/playlists/finding?since=2").await.json()["data"]["news"].as_array().unwrap().len(), 1);
     assert_eq!(searches(&f).len(), 3);
 
@@ -402,7 +430,7 @@ async fn all_waiting_songs_are_found_one_after_the_other_without_a_window() {
 
 #[tokio::test]
 async fn there_is_a_pause_between_the_searches() {
-    let (f, list, _) = with_waiting_songs_pausing(Duration::from_secs(60)).await;
+    let (f, list, _) = with_a_list_pausing(Duration::from_secs(60)).await;
     find_all(&f, list).await;
     while get(&f.app, "/api/playlists/finding").await.json()["data"]["done"] == 0 {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -413,8 +441,8 @@ async fn there_is_a_pause_between_the_searches() {
 
 #[tokio::test]
 async fn the_search_can_be_stopped_and_goes_on_where_it_was() {
-    let (f, list, rows) = with_waiting_songs().await;
-    let (other, _) = waiting(&f, &[ImportSong { title: "Low Tide".into(), artist: "Mira Vale".into(), ..Default::default() }]).await;
+    let (f, list, songs) = with_a_list().await;
+    let (other, _) = brought_in(&f, &[ImportSong { title: "Low Tide".into(), artist: "Mira Vale".into(), ..Default::default() }]).await;
     f.mode("slow");
     find_all(&f, list).await;
     is(&find_all(&f, other).await, 409, "Aurora is still looking for the songs of “P”. Stop that first.");
@@ -430,12 +458,12 @@ async fn the_search_can_be_stopped_and_goes_on_where_it_was() {
     find_all(&f, list).await;
     assert_eq!(counts(&until(&f, "ended").await), [3, 3, 2]);
     let again = searches(&f).iter().filter(|what| what.contains("Paper Boats")).count();
-    assert_eq!((again, rows.len()), (1, 3));
+    assert_eq!((again, songs.len()), (1, 3));
 }
 
 #[tokio::test]
 async fn a_refusal_ends_the_searching_until_an_hour_is_over_or_it_is_asked_to_go_on() {
-    let (f, list, _) = with_waiting_songs().await;
+    let (f, list, _) = with_a_list().await;
     f.mode("refused");
     find_all(&f, list).await;
     let now = until(&f, "resting").await;
@@ -451,57 +479,56 @@ async fn a_refusal_ends_the_searching_until_an_hour_is_over_or_it_is_asked_to_go
 
 #[tokio::test]
 async fn it_gives_up_where_nothing_answers_and_marks_no_song_as_missing() {
-    let (f, list, _) = with_waiting_songs().await;
+    let (f, list, _) = with_a_list().await;
     f.mode("offline");
     find_all(&f, list).await;
     let now = until(&f, "ended").await;
     assert_eq!((&now["said"], counts(&now)), (&json!("YouTube cannot be reached."), [0, 3, 0]));
     assert_eq!(searches(&f).len(), 3);
-    let shown = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"].clone();
-    assert!((0..3).all(|at| shown[at]["not_found_at"].is_null()));
+    let shown = songs_of(&f, list).await;
+    assert!((0..3).all(|at| shown[at]["missing"].is_null()));
 }
 
 #[tokio::test]
 async fn a_song_that_is_asked_for_now_does_not_wait_for_the_search_of_all() {
-    let (f, list, rows) = with_waiting_songs().await;
+    let (f, list, songs) = with_a_list().await;
     Mock::given(path(format!("/file/{ONE}"))).respond_with(sound()).mount(&f.files).await;
     f.mode("slow");
     find_all(&f, list).await;
-    // the same row is being searched for, which takes a second
+    // the same song is being searched for, which takes a second
     while searches(&f).is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     f.mode("");
-    assert_eq!(listen(&f, &format!("row:{}", rows[0]), None).await.status, StatusCode::OK);
+    assert_eq!(play(&f, songs[0], None).await.status, StatusCode::OK);
     let now = get(&f.app, "/api/playlists/finding").await.json()["data"].clone();
     assert_eq!(counts(&now), [0, 3, 0], "it did not wait for the slow search");
 }
 
 #[tokio::test]
-async fn the_song_the_listener_chose_for_a_row_plays_and_stays() {
-    let (f, list, rows) = with_waiting_songs().await;
+async fn the_song_the_listener_chose_plays_and_stays() {
+    let (f, list, songs) = with_a_list().await;
     let chosen = entry(&f.files, "aaaaaaaaaa7", "Something else", "Some Fan", 100);
     f.songs(std::slice::from_ref(&chosen));
     Mock::given(path("/file/aaaaaaaaaa7")).respond_with(sound()).mount(&f.files).await;
-    let choose = async |row: i64, id: &str| {
-        let ask = Request::builder().method("PUT").uri(format!("/api/playlists/{list}/waiting/{row}/outside"));
-        let body = json!({"addon_id": ID, "id": id, "cover": null}).to_string();
+    let choose = async |song: i64, id: &str| {
+        let ask = Request::builder().method("PUT").uri(format!("/api/songs/{song}/outside"));
+        let body = json!({"addon_id": ID, "id": id, "cover": "https://pictures.example/7.jpg"}).to_string();
         send(&f.app, ask.header("content-type", "application/json").body(Body::from(body)).unwrap()).await
     };
-    assert_eq!(choose(rows[2], "../../../abc").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(play(&f, songs[2], None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(choose(songs[2], "../../../abc").await.status, StatusCode::BAD_REQUEST);
     assert_eq!(choose(999, "aaaaaaaaaa7").await.status, StatusCode::NOT_FOUND);
-    let shown = choose(rows[2], "aaaaaaaaaa7").await.json()["data"]["waiting"][2]["outside"].clone();
-    assert_eq!(shown, json!({"id": "aaaaaaaaaa7", "cover": null, "chosen": true}));
-    let row = format!("row:{}", rows[2]);
-    assert_eq!(listen(&f, &row, None).await.body, b"abcde");
+    let shown = choose(songs[2], "aaaaaaaaaa7").await.json()["data"].clone();
+    assert_eq!((&shown["artwork_url"], &shown["missing"]), (&json!("https://pictures.example/7.jpg"), &Value::Null));
+    assert_eq!(play(&f, songs[2], None).await.body, b"abcde");
     // also when YouTube does not have it any more
     f.songs(&[]);
     f.files.reset().await;
-    listen(&f, &row, None).await;
+    play(&f, songs[2], None).await;
     find_all(&f, list).await;
     until(&f, "ended").await;
-    let now = get(&f.app, &format!("/api/playlists/{list}")).await.json()["data"]["waiting"][2]["outside"].clone();
-    assert_eq!(now, shown);
+    assert_eq!(known_as(&f, songs[2]).await.as_deref(), Some("aaaaaaaaaa7"));
 }
 
 #[tokio::test]

@@ -158,16 +158,18 @@ describe("the page YouTube", () => {
     expect(page.text()).toContain("Try again in an hour or so.")
   })
 
-  it("asks which song a waiting row is, keeps the answer with the row and goes back to the playlist", async () => {
-    const row = { id: 7, position: 0, title: 'Paper Boats (From "Harbor")', artist: "Mira Vale", album: "Harbor (Telugu)", duration: 200, maybe: null }
+  it("asks which one a song is, keeps the answer with the song and goes back to where it was asked", async () => {
+    const song = { id: 7, title: 'Paper Boats (From "Harbor")', artist: "Mira Vale", album: "Harbor (Telugu)", duration: 200, source: "addon:aurora.youtube", tags: [] } as unknown as Song
+    useSongStore.setState({ songs: [song], view: { kind: "playlist", playlistId: 3 } })
     answers["q=Paper+Boats+Harbor"] = () => [track("one", { artworkURL: "https://c.example/1.jpg" }), track("two")]
-    api.put.mockResolvedValue({ data: { id: 3, songs: [], waiting: [] } })
-    chooseOnYouTube(3, row)
+    api.put.mockResolvedValue({ data: song })
+    chooseOnYouTube(song)
     const page = await open("")
     expect(page.text()).toContain("Which one is “Paper Boats (From \"Harbor\")” by Mira Vale?")
     await page.press("Use this one: Song one")
-    expect(api.put).toHaveBeenCalledWith("/playlists/3/waiting/7/outside", { addon_id: "aurora.youtube", id: "one", cover: "https://c.example/1.jpg" })
+    expect(api.put).toHaveBeenCalledWith("/songs/7/outside", { addon_id: "aurora.youtube", id: "one", cover: "https://c.example/1.jpg" })
     expect(useSongStore.getState().view).toEqual({ kind: "playlist", playlistId: 3 })
+    expect(useSongStore.getState().songs[0].artwork_url).toBe("https://c.example/1.jpg")
     useSongStore.getState().setView({ kind: "youtube" })
     await wait()
     expect(page.text()).not.toContain("Use this one")

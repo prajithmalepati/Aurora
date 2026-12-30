@@ -11,8 +11,6 @@ import { entry } from "@/components/layout/sidebarEntry"
 import { ListPlayButton } from "@/components/layout/ListPlayButton"
 import { playList } from "@/components/layout/listPlay"
 import { useSongDrag } from "@/components/songs/songDrag"
-import { usePlayed } from "@/stores/playedStore"
-import { useRowSource } from "@/stores/youtubeStore"
 
 interface PlaylistItemProps {
   playlist: Playlist
@@ -25,10 +23,7 @@ export function PlaylistItem({ playlist, isActive, onSelect }: PlaylistItemProps
   const tile = playlistThumbnail(playlist.name)
 
   const target = () => playlistTarget(playlist)
-  // with YouTube on, the songs it waits for play as well
-  const online = useRowSource()
-  const kept = usePlayed((s) => s.from.size > 0)
-  const count = playlist.song_count + (online || kept ? (playlist.waiting_count ?? 0) : 0)
+  const count = playlist.song_count
   // songs held over it light it like the open one
   const lit = useSongDrag((s) => s.over?.id === playlist.id) || isActive
 

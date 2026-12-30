@@ -26,10 +26,10 @@ export function AlbumShelf({ albums, at, onAlbum, onOpen }: AlbumsOf) {
   useEffect(() => stage.turnShelf(at), [at])
   useEffect(() => () => stage.setShelf(null), [])
 
-  const nameOf = (i: number) => (albums[i] ? `${albums[i].album_name}, ${albums[i].album_artist}` : "")
+  const nameOf = (i: number): [string, string] => (albums[i] ? [albums[i].album_name, albums[i].album_artist] : ["", ""])
   return (
     <ShelfRoom
-      label={`Play ${nameOf(at)} and open the song page`}
+      label={`Play ${nameOf(at).join(", ")} and open the song page`}
       front={at}
       last={albums.length - 1}
       nameOf={nameOf}

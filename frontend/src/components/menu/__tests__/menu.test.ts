@@ -64,10 +64,13 @@ describe("itemsFor", () => {
   it("offers a song that is not in the library to be played and added", () => {
     const guest = { id: -5, title: "t", artist: "a", album: "b", file_path: null, source: "addon:x" } as unknown as Song
     expect(labels(songsTarget([guest]))).toEqual([["Play", "Play next", "Add to queue"], ["Add to library"]])
-    const choose = () => {}
-    expect(labels(songsTarget([guest], { choose })).at(-1)).toEqual(["Add to library", "Choose on YouTube…"])
-    expect(labels(songsTarget([], { choose, guest: true }))).toEqual([["Choose on YouTube…"]])
     expect(labels(queueTarget(guest, 0, true))).toEqual([["Play"], ["Add to library"]])
+  })
+
+  it("lets another one be chosen for a song of the library that plays from YouTube", () => {
+    const online = { id: 5, title: "t", artist: "a", file_path: null, source: "addon:aurora.youtube" } as unknown as Song
+    expect(labels(songsTarget([online])).flat()).toEqual(expect.arrayContaining(["Tags", "Edit details", "Choose on YouTube…"]))
+    expect(labels(songsTarget([online, online])).flat()).not.toContain("Choose on YouTube…")
   })
 
   it("knows a server's song in a selection", () => {
