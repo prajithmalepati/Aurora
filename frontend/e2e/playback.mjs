@@ -4397,7 +4397,9 @@ async function phoneTouch({ lib }) {
       const words = el.querySelector(".night-caption")
       return { dim: Number(getComputedStyle(el).opacity), words: words ? getComputedStyle(words).visibility : "hidden" }
     }))
-    check("phone: under the lyrics the covers are dim and say nothing", under.length > 1 && under.every((u) => u.dim <= 0.2 && u.words === "hidden"), JSON.stringify(under))
+    // in 3D the scene draws them, and dims them there
+    const drawn = (await page.locator(".night-now[data-flat]").count()) === 0
+    check("phone: under the lyrics the covers are dim and say nothing", under.length > 1 && under.every((u) => (drawn || u.dim <= 0.2) && u.words === "hidden"), JSON.stringify(under))
     await page.locator('.night-float button[aria-label*="yrics"]').tap()
 
     await page.getByRole("button", { name: "Open queue" }).tap()
