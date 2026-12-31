@@ -75,6 +75,16 @@ A rule here is a check that fails, not a sentence to remember. Its message says 
 | No file, export or package that nothing uses | `npm run unused` |
 | Comments say what is true of the code, without labels of plans, numbers of pull requests or its history | `scripts/comments.mjs` |
 
+## The web page
+
+`frontend/site` is [the page](https://prajithmalepati.github.io/Aurora/). It runs the app's own scene (`src/night`), so it changes with the app. Its pictures and sounds are not in the source: they lie in `media/` on the branch `gh-pages`, beside the built page. With that branch checked out in a folder:
+
+```sh
+SITE_FILES=/path/to/that/folder npx vite --config vite.site.config.ts
+```
+
+`vite build` with the same setting writes it to `dist-site`. After a release, `site/release.ts` gets the new version.
+
 ## Installers
 
 A `v*` tag builds and signs the Windows and Linux installers. The workflow "Desktop Build" can also be started by hand for a test build.

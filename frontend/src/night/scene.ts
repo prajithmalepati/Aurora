@@ -220,7 +220,7 @@ function picture(size: number, image: CanvasImageSource | null, cover: SceneCove
   return canvas
 }
 
-const browserHost = (): SceneHost => ({
+export const browserHost = (): SceneHost => ({
   now: () => performance.now(),
   frame: (callback) => requestAnimationFrame(callback),
   cancelFrame: (id) => cancelAnimationFrame(id),
@@ -484,6 +484,8 @@ export class Scene {
   private hoverAt = 0
   /** where the words under the current cover begin, and the lowest line it may stand on, on its way there */
   private titleAt = Infinity
+  /** px that are kept free above it */
+  private above = HEADROOM
   private clear: number | null = null
   /** the song page was opened from the shelf: its covers are the ones that walk */
   /** the song page grows out of the shelf: its whole row of covers, or only the one in front */
@@ -904,10 +906,12 @@ export class Scene {
     this.land.r = this.land.t ? 0.4 : 0.26
   }
 
-  /** Where the words under the current cover begin, in px from the top: the cover stands above them. */
-  setTitleTop(y: number): void {
-    if (y === this.titleAt) return
+  /** Where the words under the current cover begin, in px from the top: the cover stands above them, and below
+   *  whatever takes `above` px at the top. */
+  setTitleTop(y: number, above = HEADROOM): void {
+    if (y === this.titleAt && above === this.above) return
     this.titleAt = y
+    this.above = above
     this.wake()
   }
 
@@ -1454,7 +1458,7 @@ export class Scene {
     const clear = Math.min(from[1], this.titleAt - TITLE_GAP)
     if (this.clear === null || this.now.v < 0.02) this.clear = clear
     this.clear = Math.abs(clear - this.clear) < 0.3 ? clear : lerp(this.clear, clear, glide)
-    const fit = clamp((this.clear - HEADROOM) / size, 0.2, 1)
+    const fit = clamp((this.clear - this.above) / size, 0.2, 1)
     // the room for the words belongs to the song page alone: a wall of covers stays where it is
     const open = smooth(0, 1, this.now.v)
     const w = 1 - open
