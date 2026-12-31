@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurora: free, open source music player for Windows and Linux</title>
+<meta name="description" content="Aurora plays the music you own: FLAC, MP3, AAC, Ogg, Opus and more. Works offline, no account. Smart playlists, synced lyrics, Jellyfin and Navidrome. Free for Windows and Linux.">
+<link rel="canonical" href="https://prajithmalepati.github.io/Aurora/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="author" href="https://github.com/prajithmalepati">
+<link rel="preload" href="schibsted.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#07080f">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://prajithmalepati.github.io/Aurora/">
+<meta property="og:title" content="Aurora, a music player for the music you own">
+<meta property="og:description" content="Every album has its own northern lights. Free and open source, for Windows and Linux.">
+<meta property="og:image" content="https://prajithmalepati.github.io/Aurora/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aurora","alternateName":"Aurora music player","description":"Free, open source music player for the music you own. Works offline and needs no account.","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, Linux","url":"https://prajithmalepati.github.io/Aurora/","downloadUrl":"https://github.com/prajithmalepati/Aurora/releases/latest","sameAs":"https://github.com/prajithmalepati/Aurora","image":"https://prajithmalepati.github.io/Aurora/social.jpg","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Prajith Malepati","url":"https://github.com/prajithmalepati"}}
+</script>
+<style>
+@font-face{font-family:Schibsted;src:url(schibsted.woff2) format("woff2");font-weight:400 800;font-display:swap}
+:root{color-scheme:dark;--bg:#07080f;--text:#f1f1f6;--soft:#a5a8ba;--line:#23263a;--glow:#d9d0ff}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:400 18px/1.6 Schibsted,"Segoe UI",system-ui,sans-serif}
+main,footer{width:min(1080px,100% - 40px);margin:auto}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--glow);outline-offset:3px;border-radius:6px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(56px,10vw,108px);line-height:1;letter-spacing:-.045em;font-weight:700}
+h2{font-size:clamp(28px,4vw,42px);line-height:1.12;letter-spacing:-.025em;font-weight:650;text-wrap:balance}
+.hero{text-align:center;padding:clamp(56px,9vw,104px) 0 0}
+.tag{font-size:clamp(21px,2.6vw,28px);margin-top:18px;font-weight:500}
+.sub{color:var(--soft);margin:10px auto 0;max-width:36em}
+.get{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:32px 0 10px}
+.btn{display:inline-block;padding:12px 24px;border-radius:999px;border:1px solid #3b3f58;text-decoration:none;font-weight:600}
+.btn.main{background:var(--glow);border-color:var(--glow);color:#14102b}
+.btn:hover{border-color:#fff}
+img{display:block;width:100%;height:auto}
+section{padding:clamp(56px,8vw,96px) 0 0}
+section>p{color:var(--soft);max-width:40em;margin-top:14px}
+section>p code{color:var(--text)}
+code{font:500 .88em ui-monospace,"Cascadia Mono",Consolas,monospace}
+pre{margin:24px 0 0;padding:18px 22px;border:1px solid var(--line);border-radius:14px;overflow-x:auto;color:#dfe0ea}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(40px,6vw,80px)}
+.two p{color:var(--soft);margin-top:14px}
+dl{margin:28px 0 0;border-top:1px solid var(--line)}
+dl div{display:grid;grid-template-columns:190px 1fr;gap:24px;padding:16px 0;border-bottom:1px solid var(--line)}
+dt{font-weight:600}dd{margin:0;color:var(--soft)}
+footer{margin-top:96px;padding:28px 0 48px;border-top:1px solid var(--line);color:var(--soft);font-size:16px;display:flex;flex-wrap:wrap;gap:10px 26px}
+footer span{margin-right:auto}
+@media(max-width:720px){.two,dl div{grid-template-columns:1fr}dl div{gap:2px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <h1>Aurora</h1>
+    <p class="tag">Every album has its own northern lights.</p>
+    <p class="sub">A free, open source music player for the music you own. Windows and Linux. Works offline, no account.</p>
+    <div class="get"><a class="btn main" href="https://github.com/prajithmalepati/Aurora/releases/latest">Download</a><a class="btn" href="https://github.com/prajithmalepati/Aurora">Source on GitHub</a></div>
+    <img src="skies-still.webp" data-moving="skies.webp" width="1200" height="830" fetchpriority="high" alt="The Aurora music player on Windows. Northern lights in the colors of the album cover hang over a floor made of album covers.">
+  </header>
+
+  <section>
+    <h2>Say what you want to hear</h2>
+    <p>Your library is a wall of covers. Pick piano, then the 1890s, and only that is left. Keep a mix you like and new songs that fit join it.</p>
+    <img src="mix-still.webp" data-moving="mix.webp" width="1200" height="830" loading="lazy" alt="Choosing Piano from the 1890s in Aurora. The wall of covers shrinks to the albums that fit.">
+    <p>Or type it. Songs you added this month and never played:</p>
+    <pre><code>last_played:never AND added:&lt;30d</code></pre>
+  </section>
+
+  <section class="two">
+    <div>
+      <h2>Lyrics you can follow</h2>
+      <p>They move with the song. Aurora can also show how each line sounds and what it says in English, for Japanese, Korean, Chinese, Russian, Spanish, Telugu, Hindi and Tamil. The translation runs on your computer.</p>
+    </div>
+    <div>
+      <h2>Your server too</h2>
+      <p>Connect Jellyfin, Navidrome, gonic or Airsonic, or a cloud folder like Nextcloud over WebDAV. Those songs sit next to your files. Keep a playlist on your computer and it plays without a connection.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>The rest</h2>
+    <dl>
+      <div><dt>Plays</dt><dd>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV</dd></div>
+      <div><dt>Sound</dt><dd>Gapless, crossfade, ReplayGain, ten band equalizer (beta), sleep timer, media keys</dd></div>
+      <div><dt>Library</dt><dd>Your own tags, smart playlists, watched folders, M3U and CSV playlists</dd></div>
+      <div><dt>History</dt><dd>Play counts and ListenBrainz</dd></div>
+      <div><dt>Your files</dt><dd>Aurora reads them and never changes them</dd></div>
+      <div><dt>Online</dt><dd>Checks GitHub for updates when it starts. Lyrics lookup, servers and ListenBrainz stay off until you turn them on. <a href="https://github.com/prajithmalepati/Aurora#what-goes-online">Full list</a></dd></div>
+    </dl>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <dl>
+      <div><dt>Windows</dt><dd>Run the <code>.exe</code>. Windows warns about an unknown publisher because the installer has no paid certificate. Choose More info, then Run anyway.</dd></div>
+      <div><dt>Debian, Ubuntu</dt><dd><code>sudo apt install ./Aurora_…_amd64.deb</code></dd></div>
+      <div><dt>Other Linux</dt><dd>Make the <code>.AppImage</code> executable and start it.</dd></div>
+    </dl>
+    <div class="get" style="justify-content:flex-start"><a class="btn main" href="https://github.com/prajithmalepati/Aurora/releases/latest">Get the latest version</a></div>
+  </section>
+</main>
+<footer><span>Made by <a rel="author" href="https://github.com/prajithmalepati">Prajith Malepati</a></span><a href="https://github.com/prajithmalepati/Aurora/blob/main/docs/guide.md">Guide</a><a href="https://github.com/prajithmalepati/Aurora/issues">Report a problem</a><a href="https://github.com/prajithmalepati/Aurora/blob/main/LICENSE">GPL 3.0</a></footer>
+<script>
+// Stills first, so the page is there at once. The moving pictures follow when they are in view.
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !(navigator.connection && navigator.connection.saveData)) addEventListener("load", () => {
+  const seen = new IntersectionObserver(all => all.forEach(({ isIntersecting, target }) => {
+    if (!isIntersecting) return;
+    seen.unobserve(target);
+    const next = new Image(); next.onload = () => { target.src = next.src; }; next.src = target.dataset.moving;
+  }), { rootMargin: "200px" });
+  document.querySelectorAll("[data-moving]").forEach(i => seen.observe(i));
+});
+</script>
+</body>
+</html>
