@@ -1,19 +1,22 @@
 /* Aurora's web page. Behind it runs the scene of the app itself: the same sky, ground, covers and wall. Scrolling only
    says which of the app's views is open, and the scene goes there by itself. */
+import { createElement } from "react"
+import { flushSync } from "react-dom"
+import { createRoot } from "react-dom/client"
 import "@fontsource-variable/inter/opsz.css"
+import "@/night/night.css"
 import "@/night/seekString.css"
 import "./site.css"
 import { litCss } from "@/night/ink"
 import type { Levels } from "@/night/levels"
 import { PLACEHOLDER_PALETTE, paletteFor, type Palette } from "@/night/palette"
 import { browserHost, DEFAULT_LOOK, Scene, type QueueSpot } from "@/night/scene"
-import { squircle } from "@/night/shape"
 import { phoneShape } from "@/lib/phone"
 import { Clock } from "./clock"
 import { EACH, LINES } from "./lines"
+import { Player, type PlayerProps } from "./player"
 import { FILES, system } from "./release"
-import { seekBar } from "./seek"
-import { LENGTH, SONGS } from "./songs"
+import { LENGTH, SONGS, type Song } from "./songs"
 import { fitWall, picked, type Pick, type Room } from "./wall"
 
 const one = <T extends Element = HTMLElement>(selector: string, from: ParentNode = document) => from.querySelector<T>(selector)!
@@ -40,17 +43,21 @@ const queueOf = (songs: typeof SONGS) => songs.map((song) => ({ id: SONGS.indexO
 const FIRST = ["76", "43", "193", "236", "165", "204", "90", "163", "191", "78", "41", "148"]
 const opening = [...FIRST.map((file) => SONGS.find((s) => s.file === file)!), ...SONGS.filter((s) => !FIRST.includes(s.file))]
 
+/** what is played, in its own order, and the order it is played in */
+let chosen = opening
 let queue = opening
 let index = 0
 let palette: Palette = PLACEHOLDER_PALETTE
 let levels: Levels | null = null
 let touched = false
+let shuffled = false
+let again = false
+let volume = 1
 
-const clock = new Clock(() => go(1))
+const clock = new Clock(() => go(again ? 0 : 1))
 const canvas = one<HTMLCanvasElement>("#sky")
 const wall = one("[data-wall]")
-const bar = one("[data-bar]")
-const mini = one("[data-mini]")
+const dock = one("[data-dock]")
 let spots: QueueSpot[] = []
 
 /** The sky is behind the quiet part from edge to edge: it is not drawn, and goes on from there when it is seen again. */
@@ -84,24 +91,64 @@ const scene = new Scene(canvas, {
   },
 })
 scene.setLook({ ...DEFAULT_LOOK, dim: false })
-scene.setPosition(clock.position)
+scene.setPosition(clock.light)
 root.toggleAttribute("data-flat", !scene.gpu)
-mini.style.clipPath = squircle(48, 48, 12)
 
-const drawSeek = seekBar(one("[data-seek]"))
-const paintBar = () =>
-  drawSeek({
-    position: clock.position(),
-    getPosition: clock.position,
-    duration: LENGTH,
-    playing: clock.playing,
-    onSeek: (to) => {
-      clock.seek(to)
+const player = createRoot(dock)
+/** It is there when this returns: the page measures it at once. */
+const drawPlayer = (props: PlayerProps) => flushSync(() => player.render(createElement(Player, props)))
+function paintBar(): void {
+  const song = queue[index]
+  drawPlayer({
+    title: song.title,
+    artist: `${song.composer}, ${song.album}`,
+    note: clock.heard ? `Played by ${song.played}` : "Press play to hear it",
+    cover: media("covers", `${song.file}-160.webp`),
+    sounding: clock.sounding,
+    shuffled,
+    again,
+    volume,
+    seek: {
+      position: clock.position(),
+      getPosition: clock.position,
+      duration: LENGTH,
+      playing: clock.sounding,
+      onSeek: (to) => {
+        clock.seek(to)
+        if (clock.heard) paintBar()
+        else void playPause()
+      },
+      levels,
+      palette,
+    },
+    playPause: () => void playPause(),
+    go: (by) => {
+      touched = true
+      go(by)
+      if (!clock.heard) void playPause()
+    },
+    shuffle: () => {
+      shuffled = !shuffled
+      order(queue[index])
+      scene.setSong(queueOf(queue), index, true)
       paintBar()
     },
-    levels,
-    palette,
+    repeat: () => {
+      again = !again
+      paintBar()
+    },
+    setVolume: (to) => {
+      clock.audio.volume = volume = to
+      paintBar()
+    },
   })
+}
+
+/** Puts what is chosen in the order it is played in: from this song on if it is shuffled. */
+function order(first: Song): void {
+  queue = shuffled ? [first, ...chosen.filter((song) => song !== first).map((song) => [Math.random(), song] as const).sort((a, b) => a[0] - b[0]).map(([, song]) => song)] : chosen
+  index = queue.indexOf(first)
+}
 
 async function fetchLevels(file: string): Promise<Levels | null> {
   const answer = await fetch(media("levels", `${file}.bin`))
@@ -114,9 +161,6 @@ function show(): void {
   const song = queue[index]
   const id = SONGS.indexOf(song) + 1
   scene.setSong(queueOf(queue), index, true)
-  one("[data-title]").textContent = song.title
-  one("[data-artist]").textContent = `${song.composer}, ${song.album}`
-  one<HTMLImageElement>("img", mini).src = media("covers", `${song.file}-160.webp`)
   clock.load(media("sound", `${song.file}.m4a`))
   levels = null
   paintBar()
@@ -140,43 +184,32 @@ function go(by: number): void {
 }
 
 function markPlaying(): void {
-  const on = clock.playing && clock.sounding
-  bar.toggleAttribute("data-on", on)
-  root.toggleAttribute("data-sounding", on)
-  one("[data-do=play]").setAttribute("aria-label", on ? "Pause" : "Play with sound")
-  scene.setPlaying(clock.playing)
+  root.toggleAttribute("data-sounding", clock.sounding)
+  root.toggleAttribute("data-heard", clock.heard)
+  scene.setPlaying(clock.lit)
   paintBar()
 }
 
 async function playPause(): Promise<void> {
   touched = true
-  if (clock.playing && clock.sounding) clock.pause()
+  if (clock.sounding) clock.pause()
   else await clock.play()
   markPlaying()
 }
 
 /** Somebody chose this song: from here on it is played, not only shown. */
-async function choose(songs: typeof SONGS, at: number): Promise<void> {
+async function choose(songs: typeof SONGS, song: Song): Promise<void> {
   touched = true
-  queue = songs
-  index = at
+  chosen = songs
+  order(song)
   show()
   await clock.play()
   markPlaying()
 }
 
-one("[data-do=play]").addEventListener("click", () => void playPause())
-one("[data-do=back]").addEventListener("click", () => {
-  touched = true
-  go(-1)
-})
-one("[data-do=next]").addEventListener("click", () => {
-  touched = true
-  go(1)
-})
 window.setInterval(() => {
-  if (!clock.playing || clock.sounding || document.hidden) return
-  const at = clock.position()
+  if (clock.heard || !clock.lit || document.hidden) return
+  const at = clock.light()
   if (at >= LENGTH || (!touched && at >= GLIMPSE && root.dataset.scene === "stage")) go(1)
 }, 250)
 
@@ -193,10 +226,7 @@ const buttons = new Map(
     button.type = "button"
     button.dataset.id = song.file
     button.setAttribute("aria-label", `Play ${song.title} by ${song.composer}`)
-    button.addEventListener("click", () => {
-      const songs = picked(SONGS, pick)
-      void choose(songs, songs.indexOf(song))
-    })
+    button.addEventListener("click", () => void choose(picked(SONGS, pick), song))
     wall.append(button)
     return [song.file, button]
   }),
@@ -271,7 +301,7 @@ function follow(): void {
   list.style.setProperty("--up", `${Math.round(list.clientHeight / 2 - middle)}px`)
 }
 window.setInterval(() => {
-  if (root.dataset.scene !== "words" || !clock.playing || document.hidden) return
+  if (root.dataset.scene !== "words" || !clock.lit || document.hidden) return
   line = (line + 1) % lines.length
   follow()
 }, EACH * 1000)
@@ -295,7 +325,8 @@ function look(): void {
   // the ground of the quiet part is whole 14 % of a window below its top and above its end
   const whole = innerHeight * 0.14
   cover(box.top + whole <= 0 && box.bottom - whole >= innerHeight)
-  root.toggleAttribute("data-quiet-here", box.top < innerHeight - 110 && box.bottom > innerHeight)
+  const quietHere = box.top < innerHeight - 110 && box.bottom > innerHeight
+  if (root.toggleAttribute("data-quiet-here", quietHere) !== glassless) layGlass()
   const here = scenes.find((s) => {
     const { top, bottom } = s.getBoundingClientRect()
     return top <= line && bottom > line
@@ -313,6 +344,21 @@ function look(): void {
   placeCover()
 }
 
+let glassless = false
+/** The scene draws the pane under the player. Over the quiet part, which hides the scene, the bar has a ground of its own. */
+function layGlass(): void {
+  glassless = root.hasAttribute("data-quiet-here")
+  const pane = one(".night-bar", dock)
+  pane.toggleAttribute("data-flat", glassless || !scene.gpu)
+  const { x, y, width: w, height: h } = pane.getBoundingClientRect()
+  const { x: mx, y: my } = one(".night-mini", dock).getBoundingClientRect()
+  scene.setChrome({
+    head: 0,
+    mini: { x: mx, y: my, width: 48, height: 48 },
+    glass: glassless ? [] : [{ key: "bar", x, y, w, h, r: innerWidth < 640 ? 24 : innerWidth < 860 ? 34 : 40, frost: 3.5 }],
+  })
+}
+
 /** The cover stands between the words above it and the player. */
 function placeCover(): void {
   const name = root.dataset.scene?.replace("wall", "stage") ?? "stage"
@@ -328,8 +374,7 @@ function placeCover(): void {
 function measure(): void {
   // a phone's screen has far more dots than its graphics need to fill
   scene.setViewport(innerWidth, innerHeight, Math.min(devicePixelRatio, phoneShape() ? 1.25 : 1.75))
-  const at = mini.getBoundingClientRect()
-  scene.setChrome({ head: 0, mini: { x: at.x, y: at.y, width: 48, height: 48 }, glass: [] })
+  layGlass()
   if (root.dataset.scene === "wall") layWall()
   placeCover()
   follow()
@@ -364,7 +409,7 @@ document.addEventListener("pointermove", (event) => {
 one("main").addEventListener("click", (event) => {
   if ((event.target as Element).closest("a, button, h1, h2, p, ol, .quiet")) return
   const spot = spotAt(event.clientX, event.clientY)
-  if (spot) void (spot.away ? choose(queue, spot.index) : playPause())
+  if (spot) void (spot.away ? choose(chosen, queue[spot.index]) : playPause())
 })
 
 // ---------- the start ----------
@@ -389,7 +434,7 @@ one("[data-credits]").append(
 
 const motion = () => {
   scene.setReducedMotion(reduced.matches)
-  if (!clock.sounding) clock.runSilently(!reduced.matches)
+  clock.shine(!reduced.matches)
   markPlaying()
 }
 reduced.addEventListener("change", motion)

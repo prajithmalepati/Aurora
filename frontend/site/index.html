@@ -29,8 +29,9 @@
 <header class="top">
   <a class="name" href="#stage">Aurora</a>
   <nav>
-    <a href="https://github.com/prajithmalepati/Aurora">GitHub</a>
+    <a href="#facts">Features</a>
     <a href="#install">Install</a>
+    <a href="https://github.com/prajithmalepati/Aurora">GitHub</a>
   </nav>
 </header>
 
@@ -88,15 +89,25 @@
       <img src="/media/window.webp" width="2200" height="1375" loading="lazy" alt="The Aurora window with a list of songs. Their covers stand on the ground above the list, under northern lights.">
     </section>
 
-    <section id="facts" class="facts" aria-label="Facts">
-      <h2>Everything else, briefly</h2>
+    <section class="servers" aria-labelledby="servers-title">
+      <h2 id="servers-title">Bring your own server</h2>
+      <p>Connect it once. Its songs stand beside your own, in the same playlists, mixes and searches. Keep a playlist on your computer and it plays without a connection.</p>
+      <ul>
+        <li>Jellyfin</li><li>Navidrome</li><li>gonic</li><li>Airsonic</li><li>Nextcloud</li><li>any WebDAV folder</li>
+      </ul>
+    </section>
+
+    <section id="facts" class="facts" aria-labelledby="facts-title">
+      <h2 id="facts-title">What else is in there</h2>
       <dl>
+        <div><dt>Playing</dt><dd>Gapless, crossfade with four curves, ReplayGain, a ten band equalizer (beta), sleep timer and media keys. In a playlist you can cut off long starts and ends.</dd></div>
         <div><dt>Files</dt><dd>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora reads your music files and never changes them.</dd></div>
-        <div><dt>Sound</dt><dd>Gapless, crossfade with four curves, ReplayGain, a ten band equalizer (beta), sleep timer, media keys.</dd></div>
-        <div><dt>Your server</dt><dd>Jellyfin, Navidrome, gonic, Airsonic, or a cloud folder such as Nextcloud. Those songs stand beside your own, and a playlist you keep on your computer plays without a connection.</dd></div>
-        <div><dt>Playlists</dt><dd>Smart playlists, a playlist for every folder if you like, M3U import and export, CSV import.</dd></div>
+        <div><dt>Sorting</dt><dd>Your own tags, playlists and smart playlists, or a playlist for every folder. Aurora can watch a folder for new music.</dd></div>
+        <div><dt>Moving in</dt><dd>Bring playlists from other players as M3U, or as a CSV file from Exportify, Soundiiz or TuneMyMusic.</dd></div>
         <div><dt>Queries</dt><dd>Rather type? <code>last_played:never AND added:&lt;30d</code> finds what you added this month and never played.</dd></div>
-        <div><dt>History</dt><dd>Play counts, and ListenBrainz if you connect it.</dd></div>
+        <div><dt>History</dt><dd>Play counts and what you heard when. ListenBrainz if you connect it.</dd></div>
+        <div><dt>Lyrics</dt><dd>They follow the song line by line, from your files, your server or a lookup you turn on.</dd></div>
+        <div><dt>Add-ons and assistants</dt><dd>Other sources connect through an <a href="https://github.com/prajithmalepati/Aurora/blob/main/docs/addon-protocol.md">open protocol</a>. An assistant that speaks MCP can choose the music, if you let it.</dd></div>
         <div><dt>What goes online</dt><dd>At start, a request to GitHub for the newest version. Lyrics lookup, servers and ListenBrainz stay off until you turn them on. <a href="https://github.com/prajithmalepati/Aurora#what-goes-online">The full list</a></dd></div>
         <div><dt>Price</dt><dd>None. Aurora is free software under the GPL, and the <a href="https://github.com/prajithmalepati/Aurora">source</a> is open.</dd></div>
       </dl>
@@ -130,15 +141,6 @@
   </section>
 </main>
 
-<div class="bar" data-bar role="group" aria-label="Player">
-  <span class="mini" data-mini><img alt="" width="48" height="48"></span>
-  <span class="who"><b data-title></b><span data-artist></span></span>
-  <span class="keys">
-    <button type="button" data-do="back" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M19 5.5v13L8.5 12zM5 5h2.4v14H5z"/></svg></button>
-    <button type="button" class="play" data-do="play" aria-label="Play with sound"><svg viewBox="0 0 24 24"><path class="go" d="M7.5 4.8v14.4L19.5 12z"/><path class="stop" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
-    <button type="button" data-do="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 5.5v13L15.5 12zM16.6 5H19v14h-2.4z"/></svg></button>
-  </span>
-  <span class="seek" data-seek></span>
-</div>
+<div class="night-dock" data-dock></div>
 </body>
 </html>

@@ -10,6 +10,7 @@
   --out: cubic-bezier(0.23, 1, 0.32, 1);
   --edge: clamp(20px, 4vw, 56px);
   --bar: 108px;
+  --on-lit: #0a0b10;
 }
 * {
   box-sizing: border-box;
@@ -90,8 +91,12 @@ main {
 .scene {
   height: 100svh;
 }
+/* as long as the wheel should turn before the next view opens: seven or eight notches, also in a high window */
 [data-scene] .scene.long {
-  height: 180svh;
+  height: min(86svh, 780px);
+}
+[data-scene] #words {
+  height: min(100svh, 920px);
 }
 .pin {
   position: relative;
@@ -193,8 +198,7 @@ h1 {
 }
 .button:active,
 .picks button:active,
-.toggles button:active,
-.keys button:active {
+.toggles button:active {
   transform: scale(0.97);
 }
 
@@ -337,6 +341,7 @@ h1 {
   font-size: clamp(32px, 4.2vw, 68px);
 }
 .quiet > section {
+  scroll-margin-top: 9svh;
   max-width: max(1360px, 72vw);
   margin: 0 auto;
 }
@@ -354,6 +359,24 @@ h1 {
   height: auto;
   border-radius: 14px;
   box-shadow: 0 40px 90px -30px rgb(0 0 0 / 0.8);
+}
+.servers p {
+  max-width: 58ch;
+  margin-top: 18px;
+  color: var(--text-2);
+}
+.servers ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.18em 0.75em;
+  margin-top: 40px;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(27px, 3.4vw, 56px);
+  font-weight: 620;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: var(--night-lit);
 }
 .facts dl {
   margin-top: 38px;
@@ -408,89 +431,31 @@ h1 {
 }
 
 /* ---------- the player ---------- */
-.bar {
+/* the bar itself is the app's (night.css) */
+.night-dock {
   position: fixed;
-  left: 50%;
-  bottom: 18px;
+  inset: auto 0 0;
   z-index: 30;
-  width: min(1180px, 100vw - 36px);
-  height: 76px;
-  padding: 0 24px 0 14px;
-  display: grid;
-  grid-template-columns: 48px minmax(120px, 250px) auto minmax(160px, 1fr);
-  align-items: center;
-  gap: 14px;
-  border-radius: 38px;
-  background: rgb(28 31 40 / 0.62);
-  backdrop-filter: blur(26px) saturate(1.5);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09);
-  font-size: 14px;
-  line-height: 1.4;
-  translate: -50% 0;
+  pointer-events: none;
   transition:
     translate 0.36s var(--out),
     visibility 0s;
 }
 /* nothing sounds: over the quiet part there is nothing to control */
-[data-quiet-here]:not([data-sounding]) .bar {
-  translate: -50% 120px;
+[data-quiet-here]:not([data-sounding]) .night-dock {
+  translate: 0 120px;
   visibility: hidden;
   transition:
     translate 0.26s var(--out),
     visibility 0s 0.26s;
 }
-.mini {
-  width: 48px;
-  height: 48px;
-  overflow: hidden;
-  background: #222;
+.night-play {
+  translate: 1px 0;
 }
-.mini img {
+/* nobody has pressed play yet: said in every window, not only in a wide one */
+html:not([data-heard]) .night-quality {
   display: block;
-}
-.who {
-  min-width: 0;
-}
-.who * {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.who b {
-  font-weight: 620;
-}
-.who span {
-  color: var(--text-2);
-}
-.keys {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.keys button {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  transition:
-    transform 0.16s var(--out),
-    background-color 0.2s ease;
-}
-.keys svg {
-  width: 22px;
-  fill: currentColor;
-}
-.keys .play {
-  width: 50px;
-  height: 50px;
-  background: var(--night-lit);
-  color: #0a0b10;
-}
-.bar:not([data-on]) .stop,
-.bar[data-on] .go {
-  display: none;
+  color: var(--night-lit);
 }
 
 footer {
@@ -542,8 +507,7 @@ footer li {
     transform: scale(0.97);
   }
   .picks button:hover,
-  .toggles button:hover,
-  .keys button:not(.play):hover {
+  .toggles button:hover {
     background: rgb(255 255 255 / 0.17);
   }
   .top nav a:hover,
@@ -616,20 +580,17 @@ footer li {
   .install li {
     grid-template-columns: 1fr;
   }
-  .bar {
-    bottom: 10px;
-    width: calc(100vw - 20px);
-    height: 112px;
-    padding: 10px 14px 4px 12px;
-    grid-template-columns: 48px 1fr auto;
-    gap: 0 12px;
-    border-radius: 28px;
+  .night-side,
+  .night-toggle {
+    display: none;
   }
-  .seek {
-    grid-column: 1 / -1;
-  }
-  .keys button {
-    width: 42px;
+  .night-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "who tp"
+      "sk sk";
+    column-gap: 12px;
+    padding: 10px 14px 2px;
   }
 }
 
@@ -698,19 +659,20 @@ footer li {
   .lines {
     height: 200px;
   }
-  .bar {
-    bottom: 8px;
+  .night-dock {
+    padding: 4px 12px 8px;
+  }
+  .night-bar {
     height: 66px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lines li,
-  .bar,
+  .night-dock,
   .button,
   .picks button,
-  .toggles button,
-  .keys button {
+  .toggles button {
     transition-property: opacity, background-color, color;
   }
 }
