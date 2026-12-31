@@ -43,9 +43,11 @@ Rather type? There is a [query language](docs/guide.md#queries) behind it that a
 ## Also in there
 
 <table>
-<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
+<tr><td><b>Playing</b></td><td>Gapless, crossfade with four curves, ReplayGain, an equalizer (beta), sleep timer, media keys. In a playlist, cut off long starts and ends</td></tr>
 <tr><td><b>Sorting things out</b></td><td>Your own tags, playlists, smart playlists, a playlist from every folder if you like, M3U import and export. Bring playlists over from Spotify, Deezer, Apple Music and YouTube by a link, or all your Spotify playlists at once from its data download. Aurora can watch a folder for new music</td></tr>
-<tr><td><b>Listening</b></td><td>Lyrics that follow the song, play counts and history, ListenBrainz</td></tr>
+<tr><td><b>Lyrics</b></td><td>They follow the song. Aurora can show how each line sounds, and what it says in English, translated on your computer</td></tr>
+<tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
+<tr><td><b>Looking back</b></td><td>Play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
 <tr><td><b>YouTube</b></td><td>If you have installed <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> yourself, Aurora can play through it. On Android you choose its file instead. Off until you switch it on</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
@@ -69,6 +71,7 @@ Playing music from your computer never needs a connection. This is everything th
 |---|---|---|
 | Update check | At start | A request to GitHub for the newest version |
 | Lyrics lookup | Off until you turn it on | Title, artist, album and length of the song, to lrclib.net or the address you set |
+| Lyrics in English | Once for each language, after you press Download | A request to GitHub for its files. The lyrics stay on your computer |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
 | YouTube | Off until you switch it on, then only while you use its page, play its songs or let Aurora find those of a playlist | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |

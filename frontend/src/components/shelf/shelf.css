@@ -556,3 +556,8 @@ html:not([data-shelf]) .folder-tree {
 [data-sky-around][data-stage] :is(.song-head:first-child, .night-sidebar)::before {
   display: none;
 }
+/* the aurora keeps its colors there, so the quiet words are lighter instead */
+[data-sky-around] :is(.song-head, .shelf-head, .night-sidebar) {
+  --text-2: var(--text);
+  --text-3: var(--text);
+}

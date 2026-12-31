@@ -348,13 +348,20 @@ mod tests {
         let db_path = dir.path().join("aurora.db");
         let conn = aurora_core::db::open_and_migrate(&db_path).unwrap();
         let done = std::sync::atomic::AtomicBool::new(false);
+        let both = std::sync::Barrier::new(2);
         std::thread::scope(|threads| {
             threads.spawn(|| {
                 let reader = aurora_core::db::open_and_migrate(&db_path).unwrap();
+                both.wait();
                 while !done.load(std::sync::atomic::Ordering::Relaxed) {
-                    reader.execute("UPDATE watched_folders SET last_scan_at = CURRENT_TIMESTAMP", []).unwrap();
+                    for _ in 0..20 {
+                        // on a slow disk it may wait in vain: only the other side has to get through
+                        let _ = reader.execute("UPDATE watched_folders SET last_scan_at = CURRENT_TIMESTAMP", []);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             });
+            both.wait();
             let lost = (0..300).filter(|n| put_on_watch_list(&conn, &format!("/music/{n}"), Some(true)).is_err()).count();
             done.store(true, std::sync::atomic::Ordering::Relaxed);
             assert_eq!(lost, 0);

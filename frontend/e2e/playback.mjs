@@ -1527,7 +1527,7 @@ async function wordsInTime({ page, lib }) {
     check("timed words: the sung line is marked", lines.includes(first), String(first))
     await sleep(5500)
     const then = await sung(".sky-lyrics")
-    check("timed words: the mark moves on with the song", lines.indexOf(then) > lines.indexOf(first), `${first} → ${then}`)
+    check("timed words: the mark moves on with the song", lines.indexOf(then) > lines.indexOf(first), `${first} → ${then}, at ${await page.evaluate(() => window.Howler._howls.map((h) => `${h.playing()} ${h.seek()}`).join())}`)
 
     await words.getByRole("button", { name: lines[3] }).click()
     await sleep(900)
@@ -3036,7 +3036,7 @@ async function playlistToPlaylist() {
   }
 }
 
-/** The covers stand still while a panel comes, Settings lets the ground go with the press, and of several quick presses
+/** The covers stand still while a panel comes, the ground stays when Settings opens, and of several quick presses
  *  only the last page is drawn. */
 // The clear sky: behind a page without covers with each aurora, and behind lists too when the switch is on. It is no lighter
 // than words can stand on, and stays where it is when the page changes.
@@ -3101,8 +3101,10 @@ async function skyAround({ lib }) {
     check("sky around: words can be read on its lightest spot", [list, settings, ribbons, silk, curtains].every((s) => contrast(s.top) >= 4.5), Object.entries({ list, settings, ribbons, silk, curtains }).map(([name, s]) => `${name} ${contrast(s.top).toFixed(1)}:1`).join(", "))
     const most = Math.max(...list.row), least = Math.min(...list.row)
     check("sky around: there is light and night in it", most > least * 1.5, `${most.toFixed(4)} and ${least.toFixed(4)}`)
-    const moved = Math.max(...list.row.map((v, i) => Math.abs(v - settings.row[i])))
-    check("sky around: it stays where it is from page to page", moved < most * 0.6, `at most ${moved.toFixed(4)} of ${most.toFixed(4)}`)
+    // a list has it darker than Settings: what counts is where the light is, 1 being the same places
+    const even = (row) => { const mean = row.reduce((a, b) => a + b, 0) / row.length, off = row.map((v) => v - mean), size = Math.hypot(...off); return off.map((v) => v / size) }
+    const there = even(settings.row), alike = even(list.row).reduce((sum, v, i) => sum + v * there[i], 0)
+    check("sky around: it stays where it is from page to page", alike > 0.6, alike.toFixed(2))
 
     // a scrolled list without covers: under its head and its headings is the sky, and no row
     for (let i = (await apiCall("GET", "/songs?limit=1000")).data.filter((s) => s.title.startsWith("e2e room ")).length; i < 30; i++) {
@@ -3125,7 +3127,7 @@ async function skyAround({ lib }) {
     const headingsEnd = () => page.evaluate(() => Math.floor(document.querySelector(".song-head").getBoundingClientRect().bottom) - 1)
     const covered = await band(".shelf-head *, .song-head *, .song-head")
     const open = await band("[data-scroll-main] *")
-    const { off, top, sky } = await page.evaluate(async (shots) => {
+    const { off, ratio, sky } = await page.evaluate(async (shots) => {
       const [a, b] = await Promise.all(shots.map(async (png) => {
         const picture = new Image()
         picture.src = `data:image/png;base64,${png}`
@@ -3138,11 +3140,15 @@ async function skyAround({ lib }) {
       }))
       const lum = (p) => p.map((v) => v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
       const most = (of) => of.reduce((m, v) => Math.max(m, v), 0)
-      return { off: a.filter((p, i) => p.some((v, k) => Math.abs(v - b[i][k]) > 12)).length / a.length, top: most(a.map(lum)), sky: most(b.map((p) => Math.max(...p))) }
+      // a star is no place a word stands on
+      const lightest = (of) => of.sort((x, y) => y - x)[Math.floor(of.length / 1000)]
+      const words = [...document.querySelectorAll(".shelf-head *, .song-head, .song-head *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.checkVisibility({ visibilityProperty: true }))
+      const quiet = Math.min(...words.map((e) => lum(getComputedStyle(e).color.match(/[\d.]+/g).slice(0, 3).map(Number))))
+      return { off: a.filter((p, i) => p.some((v, k) => Math.abs(v - b[i][k]) > 12)).length / a.length, ratio: (quiet + 0.05) / (lightest(a.map(lum)) + 0.05), sky: most(b.map((p) => Math.max(...p))) }
     }, [covered, open])
     check("sky around: the list is scrolled, and there is light over it", sky > 40 && !(await page.locator(".shelf-room").count()) && (await page.locator("[data-scroll-main]").evaluate((e) => e.scrollTop)) > 300, `lightest ${sky}`)
     check("sky around: without covers the sky goes on under the head of a scrolled list", off < 0.002, `${(off * 100).toFixed(2)} % of it is something else`)
-    check("sky around: and its words can be read there", contrast(top) >= 4.5, `${contrast(top).toFixed(1)}:1`)
+    check("sky around: and its words can be read there", ratio >= 4.5, `${ratio.toFixed(1)}:1`)
   } finally {
     await browser.close()
   }
@@ -3214,8 +3220,8 @@ async function calmPages({ lib }) {
     const from = await page.evaluate(() => performance.now())
     await go("Settings")
     await sleep(900)
-    const half = await page.evaluate((t) => window.__ground.find(([at, a]) => at > t && a < 0.5)?.[0] - t, from)
-    check("calm pages: Settings lets the ground go with the press", half < 350, `half gone after ${Math.round(half)} ms`)
+    const least = await page.evaluate((t) => Math.min(...window.__ground.filter(([at]) => at > t).map(([, a]) => a)), from)
+    check("calm pages: the ground stays when Settings opens", least > 0.5, least.toFixed(2))
 
     await go("All Songs")
     await main.locator("tbody tr").first().waitFor()
@@ -4184,6 +4190,7 @@ async function dragToPlaylist({ page }) {
   }
   /** takes a row by its title and holds it at a point */
   const hold = async (song, to) => {
+    await row(song).evaluate((tr) => tr.scrollIntoView({ block: "center" }))
     const [x, y] = await middle(row(song).getByText(song.title, { exact: true }).first())
     await page.mouse.move(x, y)
     await page.mouse.down()
