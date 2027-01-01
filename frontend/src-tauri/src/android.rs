@@ -3,7 +3,6 @@
 //! port and a token as on a computer, and its data in the app's private folder.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use tauri::Manager;
@@ -17,19 +16,7 @@ async fn serve(token: String, ready: Sender<u16>) -> anyhow::Result<()> {
     let conn = aurora_core::db::open_and_migrate(&db_path)?;
     // Android ends apps whenever it likes: that must not count against a file
     aurora_core::scanner::settle_last_exit(false);
-    let (watcher, _shutdown) =
-        aurora_server::background_watcher::start_background_watcher(db_path.clone());
-    aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
-    aurora_core::scanner::waveforms::start(db_path.clone());
-    let addon_state = Arc::new(aurora_server::routes::addons::AddonState::of(&conn));
-    let state = Arc::new(aurora_server::AppState {
-        conn: tokio::sync::Mutex::new(conn),
-        db_path: Some(db_path.clone()),
-        readers: Default::default(),
-        addon_state,
-        watcher_handle: Some(watcher),
-        aurora_token: Some(token),
-    });
+    let (state, _shutdown) = aurora_server::start(db_path.clone(), conn, Some(token));
     let router = aurora_server::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     ready.send(listener.local_addr()?.port())?;

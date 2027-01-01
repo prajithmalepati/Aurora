@@ -37,6 +37,32 @@ pub struct AppState {
     pub aurora_token: Option<String>,
 }
 
+/// The state of a server, and all that works beside it: the watcher, and what reads files in the background. One way for
+/// the program on a computer and for the phone app, which has the server inside. `scanner::settle_last_exit` comes
+/// before, as from here on files are read. Dropping the second value ends the watcher.
+pub fn start(
+    db_path: PathBuf,
+    conn: aurora_core::rusqlite::Connection,
+    aurora_token: Option<String>,
+) -> (Arc<AppState>, tokio::sync::watch::Sender<bool>) {
+    let (watcher, shutdown) = background_watcher::start_background_watcher(db_path.clone());
+    let changes = watcher.changes.clone();
+    aurora_core::scanner::backfill::spawn_backfill(db_path.clone(), move || {
+        changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    aurora_core::scanner::waveforms::start(db_path.clone());
+    let addon_state = Arc::new(routes::addons::AddonState::of(&conn));
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        db_path: Some(db_path),
+        readers: Readers::default(),
+        addon_state,
+        watcher_handle: Some(watcher),
+        aurora_token,
+    });
+    (state, shutdown)
+}
+
 /// Connections that only read, kept for the next one who needs it: a new one has to bring the whole file into memory
 /// anew, which takes longer than most reads.
 #[derive(Default)]

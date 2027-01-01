@@ -272,6 +272,40 @@ jobs:
         run: cargo test --locked ${{ matrix.packages }} --no-fail-fast
         working-directory: rust
 
+  # Nothing else here compiles what only a phone runs
+  phone-check:
+    name: Phone app compiles
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The version and components come from rust-toolchain.toml
+      - name: Set up Rust
+        run: rustup toolchain install && rustup target add aarch64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: frontend/src-tauri
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Create placeholders
+        run: |
+          mkdir -p frontend/dist
+          echo '<!doctype html>' > frontend/dist/index.html
+          touch frontend/public/THIRD-PARTY-LICENSES.txt
+
+      - name: Check
+        working-directory: frontend/src-tauri
+        run: |
+          tools="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$tools/aarch64-linux-android26-clang" CXX_aarch64_linux_android="$tools/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$tools/llvm-ar"
+          cargo check --lib --locked --target aarch64-linux-android
+
   desktop:
     name: Desktop app compiles (${{ matrix.os }})
     needs: changes
