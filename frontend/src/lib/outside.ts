@@ -8,7 +8,7 @@ export const OUTSIDE = {
   problem: `${AURORA}/issues/new`,
   versions: `${AURORA}/releases`,
   ytDlp: YT_DLP,
-  /** the file of the newest release that runs with Python: the browser fetches it, Aurora does not */
+  /** the newest file that runs on a phone: the browser fetches it, Aurora does not */
   ytDlpFile: `${YT_DLP}/releases/latest/download/yt-dlp`,
   deno: "https://deno.com/",
 } as const
