@@ -1,9 +1,10 @@
-/* What stands in the sleeves of the first start. */
+/* What stands in the carousel of the first start: paintings, and the listener's own covers as the import finds them. */
 import { displayArtist } from "@/lib/displayArtist"
 import { coverId, toSceneCover } from "@/night/covers"
 import type { SceneCover } from "@/night/scene"
-import { SLEEVE, type ShelfSongs } from "@/night/shelf"
+import type { ShelfSongs } from "@/night/shelf"
 import type { Song } from "@/types"
+import { PAINTINGS } from "./paintings"
 
 export interface Found {
   id: string
@@ -12,17 +13,15 @@ export interface Found {
   cover: SceneCover
 }
 
-/** empty sleeves before the first cover and after the last */
-export const BEFORE = 4
-const AFTER = 7
+/** the place in front at the beginning: nobody turns as far as to either end */
+export const START = PAINTINGS.length * 40
 
-/** The sleeves with the covers that are in. */
-export function sleeves(found: Found[]): ShelfSongs {
-  const last = BEFORE + found.length
+/** The paintings, over and over; behind the place `after` the covers that were found stand instead. */
+export function sleeves(found: Found[], after = START): ShelfSongs {
   return {
-    length: last + AFTER,
+    length: START * 2 + found.length,
     id: (i) => i,
-    cover: (i) => (i >= BEFORE && i < last ? found[i - BEFORE].cover : SLEEVE),
+    cover: (i) => found[i - after - 1]?.cover ?? PAINTINGS[i % PAINTINGS.length],
   }
 }
 

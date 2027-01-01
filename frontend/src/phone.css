@@ -883,27 +883,12 @@ html[data-phone] .set-tags label {
 }
 
 /* ---------- the first start ---------- */
-html[data-phone] .first-pc {
-  display: none;
-}
 html[data-phone="tall"] .first-start {
-  --s: min(43vh, 64vw);
   --foot: min(50vh + 14.4vw, 100vh - 380px);
-}
-html[data-phone="wide"] .first-start {
-  --s: min(43vh, 32vw);
-  --foot: min(50vh + 14.4vw, 100vh - 196px);
 }
 html[data-phone] .first-name {
   left: calc(24px + var(--safe-left));
   top: calc(20px + var(--safe-top));
-}
-html[data-phone] .first-more {
-  bottom: calc(16px + var(--safe-bottom));
-}
-html[data-phone] .first-more button {
-  min-height: 44px;
-  padding: 0 10px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -54,7 +54,7 @@ export const depth = (place: number, own: number) => 0.4 * Math.abs(place) + 0.6
 export const inSight = (place: number) => clamp(place, -BEHIND - 1, AHEAD + 1)
 
 /** What stands where a cover is not there yet. */
-export const SLEEVE: SceneCover = { id: "sleeve", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }
+const SLEEVE: SceneCover = { id: "sleeve", thumbUrl: null, heroUrl: null, letter: "", hue: 0 }
 
 interface Slot {
   song: number

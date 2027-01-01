@@ -1202,6 +1202,16 @@ export class Scene {
     return (song && this.byId.get(song.coverId)) || this.nobody
   }
 
+  /** With nothing to play, covers as large as in the song page light the sky as a song would. */
+  private get showing(): Sleeve | undefined {
+    return this.place.whole ? this.byId.get(this.shelf.front?.id ?? "") : undefined
+  }
+
+  /** The sky and the ground move on by themselves. */
+  private get alive(): boolean {
+    return this.playing || !!this.showing
+  }
+
   /** where a song's light stands: on its cover, or by the player when the cover is off the wall */
   private spot(e: Sleeve): [number, number] {
     const on =
@@ -1255,7 +1265,7 @@ export class Scene {
       this.schedule()
       return
     }
-    const quiet = this.still && this.playing && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
+    const quiet = this.still && this.alive && this.now.v < 0.02 && this.host.now() - this.idleAt > 900
     // nothing is moving but the light and the ground: every other frame. Not fewer on a fast screen: beside everything
     // else that moves at its rate, sixty a second are seen as a stutter
     if (quiet && !this.due && !this.rested) {
@@ -1268,14 +1278,15 @@ export class Scene {
     const gap = (now - this.last) / 1000 || 0.016
     const dt = Math.min(0.05, gap)
     this.last = now
-    if (!this.skipped && gap < 0.2 && (this.playing || !this.still)) this.pace(gap, now)
+    if (!this.skipped && gap < 0.2 && (this.alive || !this.still)) this.pace(gap, now)
     this.skipped = false
     const off = this.mode === "off"
     const still = this.mode === "calm" || off || this.reduced
     const calmed = this.mode === "calm" || this.reduced
     const pos = this.position()
-    if (!this.playing && !still) this.t += Math.min(gap, 0.2) * 0.5
-    if (this.playing) {
+    const { alive } = this
+    if (!alive && !still) this.t += Math.min(gap, 0.2) * 0.5
+    if (alive) {
       this.t += dt * (off ? 0 : calmed ? 0.45 : 1)
       this.fly += dt * (still ? 0 : 26 + this.loud * 30)
     }
@@ -1283,13 +1294,14 @@ export class Scene {
     const idle = this.look.dim && this.playing && this.now.t < 0.5 && this.host.now() - this.idleAt > 4200 && !off
     let moving = this.advance(dt, idle)
     const current = this.sleeveAt(this.index)
+    this.nobody.palette = this.showing?.palette ?? OWN_PALETTE
     const [count, coversMoving] = this.moveCovers(dt, current)
     this.tilesShown = count
     moving = coversMoving || moving
     moving = this.draw(dt, pos, current, count, still, idle, givesWay) || moving
     this.still = !moving
 
-    if ((this.playing && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
+    if ((alive && !(off && !moving)) || moving || this.host.now() - this.awake < 400) this.schedule()
     else if (this.playing || !still) {
       this.host.cancelLater(this.slow)
       this.slow = this.host.later(() => {
@@ -1320,14 +1332,14 @@ export class Scene {
     this.bass = at(this.bass, still ? 0 : e[0] * e[0] * on, 0.03, 0.26)
     this.mid = at(this.mid, e[1] * on, 0.08, 0.3)
     this.treb = at(this.treb, e[2] * on, 0.03, 0.14)
-    this.loud = at(this.loud, (still ? 0.5 : e[3]) * on, 0.9, 0.9)
+    this.loud = at(this.loud, this.showing ? 0.5 : (still ? 0.5 : e[3]) * on, 0.9, 0.9)
   }
 
   /** Move every spring. Returns whether any is still moving. */
   private advance(dt: number, idle: boolean): boolean {
     const off = this.mode === "off"
     this.dark.t = idle ? 0.7 : 0
-    this.power.t = this.playing ? 1 : 0
+    this.power.t = this.alive ? 1 : 0
     this.house.t = this.playing ? 0.5 : 0.62
     this.show.t = off ? 0 : 1
     this.torch.t = this.hoverIn && !off && !idle ? 1 : 0

@@ -1,29 +1,32 @@
-/* What a first start begins with: a song somebody has in mind, and beside it the music folder and a playlist from elsewhere.
+/* What a first start begins with: a song somebody has in mind, and under it the music they have already.
    Songs come from YouTube, through a yt-dlp the listener gets here when it is missing. */
 import { useEffect, useEffectEvent, useRef, useState, type SubmitEvent } from "react"
-import { FolderPlus, ListMusic, Play, Search } from "lucide-react"
+import { Cloud, FolderPlus, ListMusic, Search } from "lucide-react"
 import { LinkForm } from "@/components/settings/LinkForm"
 import { MoveInDialog } from "@/components/settings/MoveInDialog"
 import { AboutYtDlpFile } from "@/components/settings/YtDlpFile"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { GetYtDlp } from "@/components/youtube/GetYtDlp"
-import { onAndroid } from "@/lib/android"
 import { lookAtLink, type Found } from "@/lib/moveIn"
 import { usePhone } from "@/lib/phone"
 import type { Addon } from "@/types"
 import { hear, openNewest } from "./hear"
-import { BEFORE } from "./sleeves"
-import { useOnSleeve } from "./useOnSleeve"
 
 const isLink = (words: string) => /^https?:\/\/\S+$/i.test(words)
 
 /** What waits for yt-dlp: a song by its words, or a playlist that came in. */
 type Wish = { words: string } | { playlist: true }
 
-export function FirstChoices({ source, onFolder, leave }: { source: Addon; onFolder: () => void; /** ends the first start */ leave: () => void }) {
+interface FirstProps {
+  source: Addon
+  onFolder: () => void
+  onServer: () => void
+  /** ends the first start */
+  leave: () => void
+}
+
+export function FirstChoices({ source, onFolder, onServer, leave }: FirstProps) {
   const field = useRef<HTMLInputElement>(null)
-  const folder = useOnSleeve(BEFORE - 2)
-  const list = useOnSleeve(BEFORE)
   const phone = usePhone()
   const [wish, setWish] = useState<Wish | null>(null)
   const [asksLink, setAsksLink] = useState(false)
@@ -58,11 +61,6 @@ export function FirstChoices({ source, onFolder, leave }: { source: Addon; onFol
 
   return (
     <>
-      <button type="button" tabIndex={-1} aria-hidden="true" className="first-sleeve first-front" onClick={() => field.current?.focus()}>
-        <span className="first-window">
-          <Play strokeWidth={1.4} />
-        </span>
-      </button>
       <form className="first-ask" onSubmit={(e) => void submit(e)}>
         <label htmlFor="first-words">What do you want to hear?</label>
         <div className="first-field">
@@ -75,17 +73,10 @@ export function FirstChoices({ source, onFolder, leave }: { source: Addon; onFol
         </div>
         {wrong && <p role="alert" className="set-warn">{wrong}</p>}
       </form>
-      <div className="first-others">
-        <button ref={folder} className="first-sleeve first-beside first-folder" onClick={onFolder}>
-          <span className="first-window"><FolderPlus strokeWidth={1.4} aria-hidden="true" /></span>
-          <b>Your music folder</b>
-          {!onAndroid && <span className="first-pc">choose it or drop it here</span>}
-        </button>
-        <button ref={list} className="first-sleeve first-beside first-list" onClick={() => setAsksLink(true)}>
-          <span className="first-window"><ListMusic strokeWidth={1.4} aria-hidden="true" /></span>
-          <b>Bring a playlist</b>
-          <span className="first-pc">from Spotify and others</span>
-        </button>
+      <div className="first-ways">
+        <button className="first-folder" onClick={onFolder}><FolderPlus size={18} strokeWidth={1.75} aria-hidden="true" />Your music folder</button>
+        <button onClick={() => setAsksLink(true)}><ListMusic size={18} strokeWidth={1.75} aria-hidden="true" />Bring a playlist</button>
+        <button onClick={onServer}><Cloud size={18} strokeWidth={1.75} aria-hidden="true" />Server or cloud</button>
       </div>
 
       <Dialog open={asksLink} onOpenChange={setAsksLink}>

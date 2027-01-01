@@ -1,9 +1,8 @@
-/* The first start: the song page's covers, still empty sleeves. Under the one in the middle a song is asked for; the music
-   folder goes to the one beside it, or anywhere by dropping it. While the import runs the sleeves fill with the covers it
-   finds; then it is Mix. Where Aurora has no YouTube, the folder has the middle to itself. */
+/* The first start: the song page with paintings for covers. Under the one in the middle a song is asked for, and below it
+   stand the other ways to begin; a music folder can be dropped anywhere. While the import runs the covers it finds take the
+   places of the paintings; then it is Mix. Where Aurora has no YouTube, the folder is asked for instead of a song. */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react"
-import { FolderPlus } from "lucide-react"
-import { AddSongDialog } from "@/components/songs/AddSongDialog"
+import { Cloud, ListMusic } from "lucide-react"
 import { onAndroid } from "@/lib/android"
 import { stage } from "@/night/appStage"
 import { useTop } from "@/night/useTop"
@@ -105,14 +104,13 @@ const standOn = (foot: number) => stage.standWhole(foot)
 export function WelcomeOverlay() {
   const under = useRef<HTMLDivElement>(null)
   useTop(under, standOn)
-  const [addSongOpen, setAddSongOpen] = useState(false)
   const source = useAddonStore((s) => s.addons.find((a) => a.built_in))
   const unknown = useAddonStore((s) => s.reading) && !source
   const running = useImportStore((s) => s.running)
   const progress = useImportStore((s) => s.progress)
   const result = useImportStore((s) => s.result)
   const error = useImportStore((s) => s.error)
-  const { front, seen, settled } = useSleeves(running)
+  const { front, seen, settled, turnTo } = useSleeves(running)
   const { over, handlers } = useDrop()
 
   useLayoutEffect(() => {
@@ -136,8 +134,7 @@ export function WelcomeOverlay() {
   const share = progress && progress.total > 0 ? progress.done / progress.total : 0
 
   return (
-    <>
-      <div className="first-start" data-over={over || undefined} {...handlers}>
+      <div className="first-start" data-over={over || undefined} onClick={(e) => e.target === e.currentTarget && turnTo(e.clientX, e.clientY)} {...handlers}>
         <h1 className="first-name">Aurora</h1>
         <div className="first-under" ref={under}>
           {waiting && (error || result) && (
@@ -155,22 +152,19 @@ export function WelcomeOverlay() {
         {waiting ? (
           <>
             {source ? (
-              <FirstChoices source={source} onFolder={() => void choose()} leave={leave} />
+              <FirstChoices source={source} onFolder={() => void choose()} onServer={() => toSettings("connections")} leave={leave} />
             ) : !unknown && (
-              <button className="first-sleeve" onClick={() => void choose()}>
-                <span className="first-window">
-                  <FolderPlus strokeWidth={1.4} aria-hidden="true" />
-                </span>
-                <b>Choose your music folder</b>
-                {!onAndroid && <span className="first-pc">or drop it here</span>}
-              </button>
+              <>
+                <div className="first-ask">
+                  <h2>Where is your music?</h2>
+                  <button className="btn-go first-folder" onClick={() => void choose()}>Choose your music folder</button>
+                </div>
+                <div className="first-ways">
+                  <button onClick={() => toSettings("folders")}><ListMusic size={18} strokeWidth={1.75} aria-hidden="true" />Bring your playlists</button>
+                  <button onClick={() => toSettings("connections")}><Cloud size={18} strokeWidth={1.75} aria-hidden="true" />Server or cloud</button>
+                </div>
+              </>
             )}
-            <div className="first-more">
-              <button onClick={() => toSettings("connections")}>Connect your server or cloud</button>
-              {!source && <button onClick={() => toSettings("folders")}>Bring your playlists</button>}
-              {/* a phone gives no path to type or choose */}
-              {!onAndroid && <button onClick={() => setAddSongOpen(true)}>Add one song</button>}
-            </div>
           </>
         ) : (
           <>
@@ -197,8 +191,5 @@ export function WelcomeOverlay() {
           </>
         )}
       </div>
-
-      <AddSongDialog open={addSongOpen} onOpenChange={setAddSongOpen} />
-    </>
   )
 }
