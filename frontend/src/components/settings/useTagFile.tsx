@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { TagImportDialog, type TagImportPreview } from "@/components/tags/TagImportDialog"
 import { onAndroid } from "@/lib/android"
 import { api } from "@/lib/api"
+import { saveFile } from "@/lib/saveFile"
 import { toast } from "@/lib/toast"
 import { useSongStore } from "@/stores/songStore"
 import { useTagStore } from "@/stores/tagStore"
@@ -21,12 +22,7 @@ export function useTagFile(): { settings: Setting[]; dialogs: React.ReactNode } 
     setBusy(true)
     try {
       const data = await api.get<{ exported_at?: string }>("/tags/export")
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
-      const a = Object.assign(document.createElement("a"), { href: url, download: `aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json` })
-      document.body.append(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
+      saveFile(`aurora-tags-${(data.exported_at ?? new Date().toISOString()).slice(0, 10)}.json`, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }))
     } catch (e) {
       toast.error(saying(e, "The tags could not be saved"))
     } finally {

@@ -24,7 +24,7 @@ pub struct Outside {
 const NOBODY: &str = "Unknown Artist";
 
 /// Where songs say they are from while a source Aurora brings along is switched on; None while there is none.
-fn source_on(conn: &Connection) -> rusqlite::Result<Option<String>> {
+pub(super) fn source_on(conn: &Connection) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT 'addon:' || id FROM addons WHERE enabled = 1 AND base_url LIKE 'builtin:%' LIMIT 1", [], |r| r.get(0)).optional()
 }
 
@@ -175,6 +175,15 @@ pub fn keep_found(conn: &Connection, song: i64, found: Option<&Outside>) -> Resu
         params![song, found.map(|f| &f.id), found.and_then(|f| f.cover.as_ref()), found.is_none().then(chrono_now)],
     )?;
     Ok(())
+}
+
+/// The same from another library, for a song of this source nothing is known for.
+pub(super) fn keep_known(conn: &Connection, song: i64, source: &str, Outside { id, cover }: &Outside) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE songs SET external_id = ?3, artwork_url = COALESCE(artwork_url, ?4), missing_since = NULL \
+         WHERE id = ?1 AND source = ?2 AND external_id IS NULL",
+        params![song, source, id, cover],
+    )
 }
 
 /// The source does not have what was found any more. What the listener chose or took from it stays all the same.

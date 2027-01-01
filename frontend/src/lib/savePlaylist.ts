@@ -1,5 +1,6 @@
 import { askServer, refusal } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
+import { saveFile } from "@/lib/saveFile"
 import { toast } from "@/lib/toast"
 
 const ENDINGS = { m3u: ".m3u", m3u8: ".m3u8", json: ".aurora.json", missing: " - missing songs.csv" }
@@ -9,14 +10,7 @@ export async function savePlaylist({ id, name }: { id: number; name: string }, f
   try {
     const response = await askServer(`/playlists/${id}/export?format=${format}`)
     if (!response.ok) throw await refusal(response)
-    const url = URL.createObjectURL(await response.blob())
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `${name.replace(/[\\/*?:"<>|]/g, "_")}${ENDINGS[format]}`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    saveFile(`${name.replace(/[\\/*?:"<>|]/g, "_")}${ENDINGS[format]}`, await response.blob())
     return true
   } catch (err: unknown) {
     toast.error(errorMessage(err) || "Export failed")

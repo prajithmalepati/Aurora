@@ -16,6 +16,7 @@ import type { ApiResponse, FolderNode, FolderTreeResponse } from "@/types"
 import { Action, Switch } from "../controls"
 import type { Setting } from "../setting"
 import { commonRoot, folderFacts, slashed, within, type Watched } from "../folderFacts"
+import { useLibraryFile } from "../useLibraryFile"
 import { useMoveIn } from "../useMoveIn"
 import { useTagFile } from "../useTagFile"
 import { useTidyTags } from "../useTidyTags"
@@ -109,6 +110,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
   const stops = useRef(new Map<number, AbortController>())
   const moving = useRef(false)
   const moveIn = useMoveIn()
+  const libraryFile = useLibraryFile()
   const tagFile = useTagFile()
   const tidy = useTidyTags()
 
@@ -309,6 +311,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       words: "import file", control: <Action onClick={() => setSongOpen(true)}>Choose a file</Action>, press: () => setSongOpen(true),
     }]),
     ...moveIn.settings,
+    ...libraryFile.settings,
     ...tagFile.settings,
     ...tidy.settings,
   ]
@@ -319,6 +322,7 @@ export function useFolders(): { settings: Setting[]; dialogs: React.ReactNode } 
       <>
         <AddSongDialog open={songOpen} onOpenChange={setSongOpen} />
         {moveIn.dialogs}
+        {libraryFile.dialogs}
         {tagFile.dialogs}
         {tidy.dialogs}
       </>

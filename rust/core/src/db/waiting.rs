@@ -122,6 +122,11 @@ fn rows(conn: &Connection, playlist_id: Option<i64>) -> rusqlite::Result<Vec<Row
     rows.collect()
 }
 
+/// What waits in a playlist, each at its position.
+pub(super) fn lines_of(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<(i64, ImportSong)>> {
+    Ok(rows(conn, Some(playlist_id))?.into_iter().map(|row| (row.position, row.song)).collect())
+}
+
 /// A row that no song of the library could be meant by.
 pub(super) struct Unanswered {
     pub row: i64,

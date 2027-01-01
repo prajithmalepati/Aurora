@@ -109,6 +109,27 @@ pub(super) fn add_missing(conn: &Connection, old_id: i64, new_id: i64) -> Result
     Ok(())
 }
 
+/// What was typed for this song in another library, in the fields nobody typed in here. False when there are none.
+pub(super) fn add_typed(conn: &Connection, id: i64, fields: &Map<String, Json>) -> Result<bool, EditError> {
+    let row = Row::read(conn, id)?;
+    let mut marks = row.marks();
+    let mut columns: Vec<(&str, Value)> = Vec::new();
+    for field in FIELDS {
+        let Some(value) = fields.get(field).filter(|_| !marks.contains_key(field)) else { continue };
+        let value = typed(field, value)?;
+        if row.words.get(field) != Some(&value) {
+            marks.insert(field.to_string(), row.unedited(field));
+            columns.push((field, value));
+            columns.extend(beside(field).map(|column| (column, Value::Null)));
+        }
+    }
+    if columns.is_empty() {
+        return Ok(false);
+    }
+    write(conn, id, &columns, Some(Json::Object(marks).to_string()), &chrono_now())?;
+    Ok(true)
+}
+
 #[derive(Debug)]
 pub enum EditError {
     /// One of the songs is not in the library; nothing was changed.
@@ -170,7 +191,7 @@ fn typed(field: &str, value: &Json) -> Result<Value, EditError> {
     }
 }
 
-fn to_json(value: &Value) -> Json {
+pub(super) fn to_json(value: &Value) -> Json {
     match value {
         Value::Integer(n) => Json::from(*n),
         Value::Real(n) => Json::from(*n),

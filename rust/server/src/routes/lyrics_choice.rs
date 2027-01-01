@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aurora_core::db::lyrics::{self as store, SongLookup};
+use aurora_core::db::lyrics::{self as store, CHOSEN, REFUSED, SongLookup, TYPED};
 use aurora_core::db::videos;
 use aurora_core::lyrics::lrc::parse_lrc;
 use axum::Json;
@@ -18,10 +18,6 @@ use super::lyrics::{self, Found};
 use super::sources::YOUTUBE_SONG;
 use crate::AppState;
 
-const CHOSEN: &str = "chosen";
-const TYPED: &str = "typed";
-/// The listener said that the song has no words, or that all there are are wrong.
-const REFUSED: &str = "refused";
 /// No song has as many words.
 const LONGEST: usize = 200_000;
 const PATIENCE: Duration = Duration::from_secs(10);
