@@ -54,7 +54,7 @@ impl Source for Shelf {
             let song = |id: &str, title: &str| json!({"id": id, "title": title, "artist": "A Maker", "duration": 190});
             match call {
                 Call::Search { q: "nothing", .. } => Err((StatusCode::BAD_GATEWAY, "The shelf is empty".to_string())),
-                Call::Search { .. } => Ok(json!({"tracks": [song("aB1", "First"), song("aB2", "Second")]})),
+                Call::Search { .. } | Call::Similar { .. } => Ok(json!({"tracks": [song("aB1", "First"), song("aB2", "Second")]})),
                 Call::Stream { id, .. } => Ok(json!({"url": format!("{}/file/{id}", self.base), "format": "mp3"})),
                 Call::Lyrics { .. } => Ok(json!({"lyrics": ""})),
             }

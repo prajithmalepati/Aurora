@@ -3,6 +3,7 @@ import { makeFolderPlaylists } from "@/components/folders/makePlaylists"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { savePlaylist } from "@/lib/savePlaylist"
+import { playSimilar } from "@/lib/similar"
 import { toast } from "@/lib/toast"
 import { artistKeys } from "@/lib/artists"
 import { emptyState, prune, setPick } from "@/mix/model"
@@ -183,6 +184,8 @@ async function perform(id: ItemId, t: MusicTarget): Promise<void> {
       return playNext(t)
     case "queue":
       return addToQueue(t)
+    case "similar":
+      return playSimilar((await t.music.load())[0])
     case "addToLibrary":
       for (const song of await t.music.load()) await useYouTubeStore.getState().addToLibrary(song)
       return

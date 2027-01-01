@@ -12,6 +12,7 @@ import { buildPlaybackErrorHint, missingFileHint } from "@/lib/playbackErrorHint
 import { createListenTracker, type ListenTracker } from "@/lib/listenTracker"
 import { playsChanged } from "@/lib/playsChanged"
 import { fetchContinuationSongs } from "@/lib/continuation"
+import { goOnSimilar } from "@/lib/similar"
 import { onAndroid } from "@/lib/android"
 import { useAndroidPlayer } from "@/hooks/useAndroidPlayer"
 import { serverFault, sourceFault } from "@/lib/serverFault"
@@ -345,7 +346,7 @@ function useWindowPlayer() {
     if (player.isCrossfading) player.setCrossfading(false)
   }
 
-  /** With "Keep playing", songs of the library follow the last one of the queue. */
+  /** With "Keep playing", other songs follow the last one of the queue. */
   function keepsPlaying(): boolean {
     const player = usePlayerStore.getState()
     if (player.queueIndex < player.queue.length - 1 || player.repeatMode === "all" || isPreviewing(player)) return false
@@ -356,7 +357,8 @@ function useWindowPlayer() {
   function goOn() {
     if (!keepsPlaying()) return next()
     const { queue, currentSong: ended, songStarts: starts } = usePlayerStore.getState()
-    void fetchContinuationSongs(queue).then((songs) => {
+    void goOnSimilar(queue).then(async (similar) => {
+      const songs = similar ? [] : await fetchContinuationSongs(queue)
       const now = usePlayerStore.getState()
       // The user may have picked another song while this ran
       if (now.currentSong?.id !== ended?.id || now.songStarts !== starts) return
@@ -387,7 +389,10 @@ function useWindowPlayer() {
       return
     }
     setTimeout(() => {
-      if (engineRef.current === engine && usePlayerStore.getState().isPlaying) usePlayerStore.getState().next()
+      if (engineRef.current !== engine || !usePlayerStore.getState().isPlaying) return
+      // what follows a song from YouTube may still be on its way
+      if (served) goOn()
+      else usePlayerStore.getState().next()
     }, 1500)
   }
 

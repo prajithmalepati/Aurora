@@ -176,6 +176,9 @@ type KeptQueue = Pick<PlayerState, "queue" | "originalQueue" | "queueIndex" | "i
 export const keptQueue = ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong }: PlayerState): KeptQueue =>
   ({ queue, originalQueue, queueIndex, isShuffled, queuePlaylistId, queueByHand, queueFrom, currentSong })
 
+/** Somebody took trouble over it, so throwing it away can be undone. */
+const hasHandPicked = ({ queue, queueByHand }: KeptQueue) => queue.some((s) => queueByHand.includes(s.id))
+
 const insertAt = (list: Song[], at: number, song: Song) => [...list.slice(0, at), song, ...list.slice(at)]
 
 /** Where a song heard before plays from: its nearest copy or, where the queue has none, a new place in front of the song
@@ -282,6 +285,8 @@ interface PlayerState {
 
   /** `at` says which copy of `song` was pressed, as a place in `queue`. */
   playSong: (song: Song, queue?: Song[], playlistId?: number | null, at?: number, from?: PlayPlace) => void
+  /** Take all others out of the queue; the song that plays goes on. */
+  onlyCurrent: () => void
   togglePlay: () => void
   next: () => void
   /** Manual Next: advances even while the end-of-track sleep timer is armed. */
@@ -372,7 +377,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       : prevHistory
     const old = keptQueue(get())
     const sameQueue = newQueue.length === old.queue.length && newQueue.every((s, i) => s.id === old.queue[i].id)
-    const thrownAway = !sameQueue && old.queue.some((s) => old.queueByHand.includes(s.id))
+    const thrownAway = !sameQueue && hasHandPicked(old)
     set({
       queueSeq: get().queueSeq + 1,
       queueByHand: sameQueue ? old.queueByHand : [],
@@ -392,6 +397,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })
     saveQueueToStorage(get)
     if (thrownAway) toast.undo("Queue replaced", () => bringBack(old))
+  },
+
+  onlyCurrent: () => {
+    const { currentSong } = get()
+    if (!currentSong) return
+    const old = keptQueue(get())
+    set({
+      queueSeq: get().queueSeq + 1,
+      queue: [currentSong],
+      queueIndex: 0,
+      isShuffled: false,
+      originalQueue: [],
+      queuePlaylistId: null,
+      queueByHand: [],
+      queueFrom: null,
+    })
+    saveQueueToStorage(get)
+    if (hasHandPicked(old)) toast.undo("Queue replaced", () => bringBack(old))
   },
 
   togglePlay: () => {

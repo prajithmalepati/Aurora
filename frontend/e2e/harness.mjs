@@ -95,18 +95,19 @@ export async function openApp({ gpu = false, slow = false, phone = false } = {})
 }
 
 /** crossfadeSec 0 disables crossfade; otherwise enables it at that length. */
-export async function setCrossfade(page, crossfadeSec, curve = "linear") {
+/** `goesOn`: "Keep playing", with which other songs follow the last one. */
+export async function setCrossfade(page, crossfadeSec, curve = "linear", goesOn = false) {
   await page.evaluate(
-    ({ sec, curve }) => {
+    ({ sec, curve, goesOn }) => {
       const s = window.__auroraTest.settings
       s.setState({
         crossfadeEnabled: sec > 0,
         crossfadeDuration: sec > 0 ? sec : 5,
         crossfadeCurve: curve,
-        continuePlayback: false,
+        continuePlayback: goesOn,
       })
     },
-    { sec: crossfadeSec, curve },
+    { sec: crossfadeSec, curve, goesOn },
   )
 }
 

@@ -381,6 +381,44 @@ async fn play(f: &Fixture, song: i64, range: Option<&str>) -> Answer {
     send(&f.app, ask.body(Body::empty()).unwrap()).await
 }
 
+async fn similar(f: &Fixture, to: &str) -> Answer {
+    get(&f.app, &format!("/api/addons/{ID}/similar?{to}")).await
+}
+
+fn titles(answer: &Answer) -> Vec<Value> {
+    answer.json()["data"]["tracks"].as_array().unwrap().iter().map(|t| t["title"].clone()).collect()
+}
+
+#[tokio::test]
+async fn similar_songs_follow_one_of_youtube_and_one_of_the_library() {
+    let f = fixture(None).await;
+    f.songs(&[
+        entry(&f.files, "aaaaaaaaaa2", "Ines - Second Floor (Official Video) [4K]", "Ines", 100),
+        entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200),
+        entry(&f.files, "aaaaaaaaaa3", "Rain Check Full Video Song | Glass Harbor | Fen", "Tide Music", 122),
+        entry(&f.files, "aaaaaaaaaa4", "One Hour of Rain", "Fen", 3600),
+    ]);
+    let after = similar(&f, &format!("id={ONE}")).await;
+    assert_eq!(titles(&after), ["Second Floor", "Rain Check"], "neither itself nor what is no song");
+    assert_eq!(after.json()["data"]["tracks"][1]["album"], "Glass Harbor");
+    assert_eq!(f.asked().len(), 1);
+
+    // a file is looked for first, and stays what it is
+    f.state.conn.lock().await.execute(
+        "INSERT INTO songs (id, title, artist, duration, file_path, created_at, updated_at) VALUES (7, 'Paper Boats', 'Mira Vale', 201, '/a.flac', 'x', 'x')",
+        [],
+    ).unwrap();
+    assert_eq!(titles(&similar(&f, "song=7").await), ["Second Floor", "Rain Check"]);
+    assert_eq!(known_as(&f, 7).await, None);
+
+    assert_eq!(similar(&f, "song=8").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(similar(&f, "id=--exec=abcd").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(similar(&f, "").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(titles(&similar(&f, "id=nobodyknows").await), [Value::Null; 0], "a video without a mix");
+    f.mode("offline");
+    is(&similar(&f, &format!("id={ONE}")).await, 502, "YouTube cannot be reached.");
+}
+
 /// What YouTube calls a song, once it was found there.
 async fn known_as(f: &Fixture, song: i64) -> Option<String> {
     f.state.conn.lock().await.query_row("SELECT external_id FROM songs WHERE id = ?1", [song], |r| r.get(0)).unwrap()

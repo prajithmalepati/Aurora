@@ -7,6 +7,7 @@ const LABELS: Record<ItemId, string> = {
   play: "Play",
   next: "Play next",
   queue: "Add to queue",
+  similar: "Play similar songs",
   addToLibrary: "Add to library",
   choose: "Choose on YouTube…",
   playlists: "Add to playlist",
@@ -55,12 +56,13 @@ const COLLECT: Wanted[] = ["playlists", "tags"]
 function groups(t: Target): Wanted[][] {
   switch (t.kind) {
     case "songs": {
-      if (t.guest) return [PLAY, ["addToLibrary"]]
+      if (t.guest) return [PLAY, ["addToLibrary", t.similar && "similar"]]
       const one = t.count === 1
       return [
         PLAY,
         COLLECT,
         [
+          one && t.similar && "similar",
           ...(one ? places(t, t.onAlbumPage) : []),
           "edit", one && t.online && "choose", one && t.trim && t.local && "trim",
           t.removeFromPlaylist && "removeFromPlaylist",
@@ -71,8 +73,8 @@ function groups(t: Target): Wanted[][] {
     case "queue":
       return [
         ["play", !t.current && "next"],
-        t.guest ? ["addToLibrary"] : COLLECT,
-        t.guest ? [] : [t.show && "show", ...places(t), "edit"],
+        t.guest ? ["addToLibrary", t.similar && "similar"] : COLLECT,
+        t.guest ? [] : [t.similar && "similar", t.show && "show", ...places(t), "edit"],
         [t.up && "moveUp", t.down && "moveDown", !t.current && "removeFromQueue"],
         [!t.server && !t.guest && "deleteSongs"],
       ]

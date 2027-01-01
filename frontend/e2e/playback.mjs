@@ -635,6 +635,9 @@ async function firstSong({ page }) {
     await install.click()
     for (let i = 0; i < 150 && !((await title()) && (await readState(page)).seek > 0.3); i++) await sleep(100)
     check("first song: after one press it plays", (await title()) === "Paper Lanterns Tide" && (await readState(page)).seek > 0.3, `${await title()}`)
+    const follow = () => page.evaluate(() => window.__auroraTest.player.getState().queue.slice(1, 3).map((s) => s.title).join())
+    for (let i = 0; i < 50 && !(await follow()); i++) await sleep(100)
+    check("first song: similar ones follow it", (await follow()).startsWith("Slow Harbour,"), await follow())
     check("first song: on the song page", await page.evaluate(() => document.documentElement.hasAttribute("data-night-now")))
     await page.evaluate(() => window.__auroraTest.player.getState().stop())
 
@@ -4722,14 +4725,16 @@ async function youTube({ page }) {
     check("youtube: songs of checked channels first, and none that lasts an hour", found.length === 9 && found[0] === "Paper Lanterns Tide" && found.at(-1).startsWith("Somebody hums"), found.join(" | "))
     await shot(page, "04-results")
 
-    await setCrossfade(page, 0)
+    await setCrossfade(page, 0, "linear", true)
     await setRepeat(page, "none")
     const sound = page.waitForResponse((r) => r.url().includes(`/listen/${youtube.id(1)}`))
     await row("Paper Lanterns Tide").click()
     check("youtube: a song plays", await played("Paper Lanterns Tide"))
     check("youtube: as Opus, which this window can play", (await (await sound).headerValue("content-type")) === "audio/webm")
-    for (let i = 0; i < 40 && !youtube.asked().at(-1).endsWith(youtube.id(2)); i++) await sleep(100)
-    check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(youtube.id(2)), youtube.asked().join())
+    for (let i = 0; i < 40 && !youtube.asked().at(-1).endsWith(`v=${youtube.id(0)}`); i++) await sleep(100)
+    const names = await page.evaluate(() => window.__auroraTest.player.getState().queue.map((s) => s.title))
+    check("youtube: similar songs follow it, not the others that were found", names.length === 12 && names[1] === "Slow Harbour" && names.includes("Low Lantern"), names.join(" | "))
+    check("youtube: the next one is asked for while it plays", youtube.asked().at(-1).endsWith(`v=${youtube.id(0)}`), youtube.asked().join())
     await shot(page, "05-playing")
     const before = youtube.asked().length
     await skipAhead(page, 1)
@@ -4745,16 +4750,16 @@ async function youTube({ page }) {
     check("youtube: a song that was added plays", await played("Night Bus Home"))
     const chained = await sample(page, 7000)
     const heard = [...new Set(chained.map((s) => s.queueIndex))]
-    check("youtube: the next one follows without a gap", heard.join() === "1,2" && longestFreeze(chained) < 1000, chained.map((s) => `${s.queueIndex}:${s.seek.toFixed(1)}`).join(" "))
+    check("youtube: the next one follows without a gap", heard.join() === "0,1" && longestFreeze(chained) < 1000, chained.map((s) => `${s.queueIndex}:${s.seek.toFixed(1)}`).join(" "))
 
     await stop()
-    await setCrossfade(page, 3)
+    await setCrossfade(page, 3, "linear", true)
     await row("Second Floor").click()
     await played("Second Floor")
     await skipAhead(page, 3)
     const faded = await sample(page, 5000, 100)
     check("youtube: two songs fade into each other", faded.some((s) => s.playingHowls === 2), faded.map((s) => `${s.queueIndex}:${s.playingHowls}`).join(" "))
-    await setCrossfade(page, 0)
+    await setCrossfade(page, 0, "linear", true)
 
     // switched off and on, the server holds no song of it any more
     const letGo = async () => {
@@ -4779,11 +4784,13 @@ async function youTube({ page }) {
     youtube.state.ended.add(7)
     await type("tide ")
     await row("Glasshouse").click()
-    check("youtube: a song that is gone is passed over", await played("Seven Quiet Rooms with a Very Long Name That Does Not Fit Its Line on Any Window"))
+    check("youtube: a song that is gone is passed over", await played("Slow Harbour"))
     check("youtube: and says so", (await page.getByText('Could not play "Glasshouse". YouTube does not have this song any more, or not here.').count()) === 1)
-    const queued = () => page.evaluate(() => window.__auroraTest.player.getState().queue.at(-1).title)
-    for (let i = 0; i < 50 && (await queued()).startsWith("Somebody"); i++) await sleep(100)
-    check("youtube: one that is gone and comes next leaves the queue in time", !(await queued()).startsWith("Somebody"), await queued())
+    const waits = () => page.evaluate(() => window.__auroraTest.player.getState().queue.findIndex((s) => s.title.startsWith("Somebody")))
+    const at = await waits()
+    await page.evaluate((to) => window.__auroraTest.player.getState().jumpTo(to), at - 1)
+    for (let i = 0; i < 50 && (await waits()) >= 0; i++) await sleep(100)
+    check("youtube: one that is gone and comes next leaves the queue in time", at > 1 && (await waits()) < 0, `${at}`)
 
     await stop()
     youtube.mode("offline")

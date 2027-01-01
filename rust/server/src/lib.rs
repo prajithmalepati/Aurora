@@ -493,6 +493,10 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::addons::addon_search),
         )
         .route(
+            "/api/addons/{addon_id}/similar",
+            axum::routing::get(routes::addons::similar),
+        )
+        .route(
             "/api/addons/{addon_id}/listen/{external_id}",
             axum::routing::get(routes::addons::listen),
         )

@@ -25,6 +25,8 @@ export interface About {
   guest?: boolean
   /** plays from YouTube, where another one can be chosen for it */
   online?: boolean
+  /** YouTube can be asked for songs like it */
+  similar?: boolean
 }
 
 /** Whether the list can be kept on this computer, or is. */
@@ -57,6 +59,7 @@ export type ItemId =
   | "play"
   | "next"
   | "queue"
+  | "similar"
   | "addToLibrary"
   | "choose"
   | "playlists"

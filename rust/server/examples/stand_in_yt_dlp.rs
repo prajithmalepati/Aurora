@@ -5,6 +5,8 @@
 //! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, `slower` for eight, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
 //!
+//! The mix of a song is the song and then all others it knows.
+//!
 //! Under another name and asked to `install` something, it is winget: it puts itself beside it under the name of
 //! what it installs, unless the mode is `refused`, and it adds what it was asked to `installed`.
 
@@ -79,6 +81,17 @@ fn main() -> anyhow::Result<()> {
         };
         let found: Vec<&Value> = songs.iter().filter(|s| words.split_whitespace().all(|w| named(s).contains(w))).collect();
         println!("{}", json!({"_type": "playlist", "entries": found}));
+        return Ok(());
+    }
+    if let Some((_, id)) = what.split_once("&list=RDAMVM") {
+        // the song itself, then all others
+        let (mut mix, others): (Vec<&Value>, Vec<&Value>) = songs.iter().partition(|s| s["id"] == id);
+        if mix.is_empty() {
+            println!("{}", json!({"id": id}));
+        } else {
+            mix.extend(others);
+            println!("{}", json!({"_type": "playlist", "entries": mix}));
+        }
         return Ok(());
     }
     let id = what.strip_prefix("https://www.youtube.com/watch?v=").unwrap_or_default();

@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { displayArtist } from "@/lib/displayArtist"
 import { isGuest } from "@/lib/guestSongs"
 import { onPressKeys } from "@/lib/pressKeys"
+import { playFound } from "@/lib/similar"
 import { useSlow } from "@/lib/useSlow"
 import { formatDuration } from "@/lib/utils"
 import { newLoad } from "@/mix/play"
@@ -26,7 +27,8 @@ export function YouTubeView() {
   const { query, songs, status, fault, setQuery, load } = useYouTubePage()
   const waits = source !== null && status === "loading"
   const slow = useSlow(waits, 400)
-  const play = (list: Song[], at?: number) => newLoad().play(list[at ?? 0], list, null, undefined, at)
+  const playAll = (list: Song[]) => newLoad().play(list[0], list, null, undefined, 0)
+  const play = (song: Song) => void playFound(song, songs)
   const some = songs.length > 0
   const chooseFor = useSongStore((s) => (s.view.kind === "youtube" ? s.view.chooseFor : undefined))
   const name = "YouTube"
@@ -36,10 +38,10 @@ export function YouTubeView() {
       <ViewHeader
         title={name}
         count={some ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}` : "\u00a0"}
-        onPlay={some ? () => play(songs) : undefined}
-        onShuffle={some ? () => play(shuffleArray(songs)) : undefined}
+        onPlay={some ? () => playAll(songs) : undefined}
+        onShuffle={some ? () => playAll(shuffleArray(songs)) : undefined}
         search={source ? { value: query, onChange: setQuery, placeholder: `Search ${name}...` } : undefined}
-        shelf={{ songs, onPlay: (_, at) => play(songs, at) }}
+        shelf={{ songs, onPlay: play }}
         pending={waits}
         roomy
       />
@@ -63,7 +65,7 @@ export function YouTubeView() {
         ) : (
           <div data-waiting={waits || undefined}>
             {songs.map((song, at) => (
-              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(songs, at)} onUse={chooseFor && isGuest(song) ? () => void use(song, chooseFor) : undefined} />
+              <FoundRow key={song.id} song={song} at={at} onPlay={() => play(song)} onUse={chooseFor && isGuest(song) ? () => void use(song, chooseFor) : undefined} />
             ))}
             {slow && <GraySongs />}
           </div>

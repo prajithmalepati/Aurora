@@ -829,6 +829,7 @@ type Params = Vec<(&'static str, String)>;
 fn upstream(call: &Call) -> Result<(String, Params), (StatusCode, String)> {
     Ok(match call {
         Call::Search { q, limit } => ("/search".to_string(), vec![("q", q.to_string()), ("limit", limit.to_string())]),
+        Call::Similar { .. } => return Err((StatusCode::NOT_FOUND, "An add-on does not know which songs are similar".to_string())),
         Call::Stream { id, .. } => (upstream_stream_path(id)?, vec![]),
         Call::Lyrics { artist, title } => {
             ("/lyrics".to_string(), vec![("artist", artist.to_string()), ("title", title.to_string())])
@@ -1138,6 +1139,35 @@ pub async fn addon_search(
     };
 
     found_tracks(&state, &raw, &addon_id).await
+}
+
+#[derive(Deserialize)]
+pub struct SimilarTo {
+    /// What the source calls a song.
+    id: Option<String>,
+    /// A song of the library instead, whatever it plays from.
+    song: Option<i64>,
+}
+
+/// GET /api/addons/{addon_id}/similar?id= or ?song= — songs of a source Aurora brings along that go well after this one.
+pub async fn similar(State(state): State<Arc<AppState>>, Path(addon_id): Path<String>, Query(to): Query<SimilarTo>) -> Response {
+    let found = get_addon_checked(&*state.conn.lock().await, &addon_id);
+    let (addon, manifest) = match found {
+        Ok(found) => found,
+        Err(resp) => return resp,
+    };
+    let id = match (to.id, to.song) {
+        (Some(id), _) => id,
+        (None, Some(song_id)) => match place_there(&state, &addon, song_id).await {
+            Ok(there) => there.id,
+            Err(resp) => return *resp,
+        },
+        (None, None) => return detail(StatusCode::BAD_REQUEST, "To which song?"),
+    };
+    match proxy_request(&state, &addon, &manifest, Call::Similar { id: &id }).await {
+        Ok(raw) => found_tracks(&state, &raw, &addon_id).await,
+        Err(resp) => *resp,
+    }
 }
 
 /// The answer to the window, in which a track that is in the library already has its `song_id`.
@@ -1583,6 +1613,23 @@ async fn song_there(state: &AppState, addon: &Value, song_id: i64, when: When) -
         sought::keep_found(&*state.conn.lock().await, song_id, song.as_ref().ok()).map_err(failed)?;
     }
     song.map_err(|(status, words)| Box::new(detail(status, words)))
+}
+
+/// Where the source `addon` has any song of the library. For one that plays from elsewhere nothing is kept.
+async fn place_there(state: &AppState, addon: &Value, song_id: i64) -> Result<Outside, Box<Response>> {
+    let failed = |e: anyhow::Error| Box::new(detail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    let gone = |words: &str| Box::new(detail(StatusCode::NOT_FOUND, words));
+    let conn = state.conn.lock().await;
+    let info = aurora_core::db::queries::get_song_resolve_info(&conn, song_id).map_err(failed)?;
+    let (.., from, _) = info.ok_or_else(|| gone("Song not found"))?;
+    if from.strip_prefix("addon:") == addon["id"].as_str() {
+        drop(conn);
+        return song_there(state, addon, song_id, When::Now).await;
+    }
+    let (wanted, _) = sought::wanted(&conn, song_id).map_err(failed)?.ok_or_else(|| gone("Song not found"))?;
+    drop(conn);
+    let source = state.addon_state.sources.at(addon["base_url"].as_str().unwrap_or("")).ok_or_else(|| gone("Addon not found"))?;
+    source.find(&wanted, When::Now).await.map_err(|(status, words)| Box::new(detail(status, words)))
 }
 
 /// A song that is gone from its source is searched for anew the next time.

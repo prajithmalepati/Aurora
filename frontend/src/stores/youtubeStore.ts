@@ -65,6 +65,7 @@ const readyIn = (addons: Addon[]) => {
   return source?.ready ? source.id : null
 }
 export const useReadySource = () => useAddonStore((s) => readyIn(s.addons))
+export const readySource = () => readyIn(useAddonStore.getState().addons)
 
 /** Opens the page with a search for a song, to say which one it is there. */
 export function chooseOnYouTube(song: Song): void {
@@ -113,6 +114,12 @@ async function ask(path: string, sourceId: string): Promise<Song[]> {
   const songs = data.tracks.map((t) => own.get(t.song_id ?? 0) ?? guestOf(sourceId, t))
   // a list may name a song twice
   return [...new Map(songs.map((s) => [s.id, s])).values()]
+}
+
+/** Songs of the source that go well after `song`, which may be any of the library. */
+export function similarTo(sourceId: string, song: Song): Promise<Song[]> {
+  const to = isGuest(song) ? `id=${encodeURIComponent(song.external_id ?? "")}` : `song=${song.id}`
+  return ask(`/addons/${encodeURIComponent(sourceId)}/similar?${to}`, sourceId)
 }
 
 /** The library's song takes the guest's place wherever the player holds it. One that plays goes on as it is: another id

@@ -58,7 +58,7 @@ Aurora for Android has the same northern lights. Choose your music folder, conne
 <tr><td><b>Your server or cloud</b></td><td>Songs from Jellyfin, Navidrome and other music servers, or from cloud storage such as Nextcloud, stand beside your own. Keep a playlist on your computer to play it offline</td></tr>
 <tr><td><b>Looking back</b></td><td>Play counts and history, ListenBrainz</td></tr>
 <tr><td><b>Files</b></td><td>FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus and WAV. Aurora only reads your music files and never changes them</td></tr>
-<tr><td><b>YouTube</b></td><td>Type a song and it plays, through <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, a program of its own that does not come with Aurora. On Android you choose its file. Off until you use it</td></tr>
+<tr><td><b>YouTube</b></td><td>Type a song and it plays, and similar ones follow, through <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, a program of its own that does not come with Aurora. On Android you choose its file. Off until you use it</td></tr>
 <tr><td><b>Add-ons</b></td><td>Connect other sources through an <a href="docs/addon-protocol.md">open protocol</a>. Aurora hosts none</td></tr>
 </table>
 
@@ -84,7 +84,7 @@ Playing music from your computer never needs a connection. This is everything th
 | Lyrics in English | Once for each language, after you press Download | A request to GitHub for its files. The lyrics stay on your computer |
 | ListenBrainz | Only after you connect it | The songs you listened to, and when, to ListenBrainz or your own server |
 | Last.fm | Only after you connect it, in builds made with Last.fm keys | Your user name and password to sign in, then what plays, the songs you listened to and when |
-| YouTube | Off until you switch it on or ask for a song at the first start, then only while you use its page, play its songs or let Aurora find those of a playlist | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |
+| YouTube | Off until you switch it on or ask for a song at the first start, then only while you use its page, play its songs, want similar ones or let Aurora find those of a playlist | What you search for and the songs you play, to YouTube, through your own yt-dlp. No name and no account |
 | Installing yt-dlp | Once, after you press **Install yt-dlp** on Windows | Windows' installer winget gets it and Deno, which it needs, from their makers. Aurora itself sends nothing |
 | Add-ons | Only those you add | Your searches in them and the songs you play from them |
 | Your music server | Only after you connect it, then also by itself while Aurora is open | Your sign-in and requests for its songs, covers and lyrics, to that server |

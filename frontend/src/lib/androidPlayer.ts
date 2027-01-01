@@ -4,6 +4,7 @@
 import { adopt, planQueue, type NativeItem, type NativeState } from "@/lib/androidQueue"
 import { api, getAuroraToken, getBaseUrl } from "@/lib/api"
 import { fetchContinuationSongs } from "@/lib/continuation"
+import { goOnSimilar } from "@/lib/similar"
 import { isGuest } from "@/lib/guestSongs"
 import { playsChanged } from "@/lib/playsChanged"
 import { toast } from "@/lib/toast"
@@ -180,11 +181,15 @@ export function startAndroidPlayer(link: PlayerLink): () => void {
     if (!last || mark === extendedFor || sleepTimer?.mode === "end-of-track") return
     if (!useSettingsStore.getState().continuePlayback || isPreviewing(usePlayerStore.getState())) return
     extendedFor = mark
-    void fetchContinuationSongs(queue).then((songs) => {
-      if (usePlayerStore.getState().queueSeq !== queueSeq || songs.length === 0) return
-      usePlayerStore.getState().extendQueue([], songs)
+    void (async () => {
+      if (await goOnSimilar(queue)) return
+      const songs = await fetchContinuationSongs(queue)
+      const now = usePlayerStore.getState()
+      // songs that came meanwhile need no others
+      if (now.queueSeq !== queueSeq || now.queue.length !== queue.length || songs.length === 0) return
+      now.extendQueue([], songs)
       toast(`Continuing with ${songs.length} ${songs.length === 1 ? "song" : "songs"} from your library`, { duration: 3000 })
-    })
+    })()
   }
 
   async function look(): Promise<void> {
