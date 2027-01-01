@@ -11,7 +11,9 @@ float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return te
 export const LIGHT = `
 uniform float uT,uAmb,uAur,uTorch,uBass,uLoud,uRing,uR;
 uniform vec3 uPulse; uniform vec2 uCur,uRingP,uKeyP[2]; uniform vec3 uKeyC[2],uPal[5],uHor; uniform float uKeyI[2];
-vec3 pal(float u){u=fract(u)*5.;int i=int(u);return mix(uPal[i],uPal[(i+1)%5],smoothstep(.15,.85,fract(u)));}
+// without an index that differs from pixel to pixel: a phone's driver took a wrong color wherever two neighbors had two
+vec3 pal(float u){ u=fract(u)*5.; vec3 c=mix(uPal[0],uPal[1],smoothstep(.15,.85,u)); c=mix(c,uPal[2],smoothstep(1.15,1.85,u));
+  c=mix(c,uPal[3],smoothstep(2.15,2.85,u)); c=mix(c,uPal[4],smoothstep(3.15,3.85,u)); return mix(c,uPal[0],smoothstep(4.15,4.85,u)); }
 vec3 keyLight(vec2 w){ vec3 L=vec3(0);
   for(int k=0;k<2;k++){vec2 d=w-uKeyP[k];float q=dot(d,d)/(uR*uR);L+=uKeyC[k]*uKeyI[k]*(1./(1.+q*2.2)*exp(-q*.10));}
   return L; }
@@ -45,11 +47,12 @@ const FS_AUR = `${SKY}${VIEW} const float N=16.;
   float hue=ns(mid*.36+vec2(uT*.010,31.))*1.1+uv.x*.85; float patchy=smoothstep(.20,.60,ns(mid*.45+vec2(40.-uT*.008,uT*.006)));
   float e=texture(uEnv,vec2(uv.x,.5)).r, k=.34/r.y; // k: how far the ground plane moves per unit of view
   float foot=length(vec2(k*length(r.xz)/r.y*.56*2.*row/uSize.y, k*uAsp*1.24/uSize.x))+k*length(r.xz)*.52/N*.42;
+  vec3 low=pal(hue),high=pal(hue+.30);
   for(float i=0.;i<N;i++){ float s=(i+jit)/N,h=1.+s*.52,t=h/r.y; vec2 q=r.xz*t*.34+wp*2.1+vec2(uT*.009,uT*.012);
     float a=nf(q)*.5+nf(mat2(.80,.60,-.60,.80)*q*1.17+vec2(5.2,1.3+uT*.016))*.5-.5; float w=1.+t*.10,w2=sqrt(w*w+foot*foot*900.);
     float rib=exp(-a*a*2100./(w2*w2))*w/w2+.045*exp(-a*a*95.); float ray=mix(1.,.66+.68*ns(q*6.+vec2(uT*.04,0.)),exp(-foot*foot*260.));
     float prof=smoothstep(0.,.07,s)*(.25+.75*exp(-s*5.))*(1.-s);
-    sum+=mix(pal(hue),pal(hue+.30),smoothstep(.05,.7,s))*(rib*ray*prof*exp(-t*.060)); }
+    sum+=mix(low,high,smoothstep(.05,.7,s))*(rib*ray*prof*exp(-t*.060)); }
   sum*=(.22+.78*patchy)*(.60+.75*e)*14.5/N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);${BLEND}`
 /* The same ribbons with a richer cloth: the field they lie in is bent a second time and more closely, the light climbs
    twice as high from a bright hem, and lies in pleats where a sheet is broad. */
@@ -62,13 +65,14 @@ const FS_SILK = `${SKY}${VIEW} const float N=18.;
   float e=texture(uEnv,vec2(uv.x,.5)).r;
   // how much of the sky one pixel sees: toward the horizon the ribbons melt into a glow, and their fine cloth is left out
   float foot=length(vec2(length(over)/r.y*1.12*row/uSize.y,uAsp*.4588/r.y/uSize.x))+length(over)/N*.42, near=exp(-foot*foot*260.);
+  vec3 hem=pal(hue),low=pal(hue+.22),high=pal(hue+.46);
   for(float i=0.;i<N;i++){ float s=(i+jit)/N,t=(1.+s)/r.y; vec2 q=over*(1.+s)+moved; // s: from the hem up
     float a=nf(q)*.5+nf(mat2(.80,.60,-.60,.80)*q*1.17+vec2(5.2,1.3+uT*.016))*.5-.5+(nf(q*2.2+vec2(uT*.021,9.))-.5)*.10*near;
     float w=1.+t*.16,w2=sqrt(w*w+foot*foot*3500.), ribbon=exp(-a*a*3000./(w2*w2))*w/w2+.045*exp(-a*a*95.);
     float rays=mix(1.,.42+1.16*ns(q*12.+vec2(uT*.05,0.)),near*smoothstep(.02,.24,s));
     float pleats=mix(1.,.15+1.7*smoothstep(.15,.85,ns(q*5.+vec2(9.+uT*.018,4.))),near*mix(.9,1.,smoothstep(0.,.2,s)));
     float climb=smoothstep(0.,.05,s)*(1.05*exp(-s*11.)+.74*exp(-s*2.))*(1.-s);
-    vec3 c=mix(mix(pal(hue),pal(hue+.22),smoothstep(.04,.34,s)),pal(hue+.46),smoothstep(.30,.92,s));
+    vec3 c=mix(mix(hem,low,smoothstep(.04,.34,s)),high,smoothstep(.30,.92,s));
     sum+=c*(ribbon*rays*pleats*climb*exp(-t*.095)); }
   sum*=(.34+.72*here)*(.60+.75*e)*24./N; sum*=min(1.,.40+dot(sum,vec3(.5))*2.6);
   sum/=1.+dot(sum,vec3(.2126,.7152,.0722))*.5; // a sheet right overhead stays a color, not white${BLEND}`
