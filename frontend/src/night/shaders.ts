@@ -152,6 +152,10 @@ void main(){ if(uClear>0.){ o=vec4(around(),0); return; }
   o=vec4(col,0); }`
 export const VS_FULL = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`
+/** One layer of pictures, dot by dot. */
+export const FS_LAYER = `#version 300 es
+precision highp float; precision highp sampler2DArray; uniform sampler2DArray uArr; uniform float uLayer; out vec4 o;
+void main(){o=texelFetch(uArr,ivec3(gl_FragCoord.xy,int(uLayer+.5)),0);}`
 export const VS_TILE = `#version 300 es
 precision highp float; layout(location=0) in vec4 aBox; layout(location=1) in vec4 aEx; // x,y,size,lift | vis,layer,glow,seed
 ${NOISE}${LIGHT}${CAM}

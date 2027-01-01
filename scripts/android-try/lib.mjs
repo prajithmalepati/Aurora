@@ -25,6 +25,18 @@ export function adb(...args) {
 }
 export const sh = (command) => adb("shell", command)
 export const shot = (name) => writeFileSync(`${out}/${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1 << 28 }))
+/** How bright a strip across the screen is, 0 to 255; `from` and `to` are parts of the height. */
+export function bright(from, to, raw = execFileSync("adb", ["exec-out", "screencap"], { maxBuffer: 1 << 28 })) {
+  const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)]
+  // the head's length differs between versions of Android
+  const pixels = raw.subarray(raw.length - width * height * 4)
+  let [sum, count] = [0, 0]
+  for (let i = Math.floor(from * height) * width; i < Math.floor(to * height) * width; i += 7) {
+    sum += Math.max(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2])
+    count++
+  }
+  return Math.round(sum / count)
+}
 export const key = (code) => sh(`input keyevent ${code}`)
 
 // ── the window, through the debugger every web view offers ──
