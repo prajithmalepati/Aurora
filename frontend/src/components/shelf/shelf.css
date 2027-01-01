@@ -342,8 +342,8 @@
 .shelf-head:is([data-tight="4"], [data-tight="5"]) .shelf-name:has(> .shelf-title:not(:first-child)) {
   min-width: 110px;
 }
-/* where the line has no room beside the name it stands under it, inside the head's height. It takes its width from the
-   name and not the other way round, down to a least one */
+/* where the line has no room beside the name it stands under it, inside the head's height. Where the head
+   has to give way, it takes its width from the name and not the other way round, down to a least one */
 @container page (max-width: 900px) {
   .shelf-head .shelf-name > :not(.shelf-title) {
     display: none;
@@ -363,7 +363,6 @@
   }
   .shelf-title p {
     max-width: none;
-    contain: inline-size;
     font-size: 12.5px;
     line-height: 1.3;
   }

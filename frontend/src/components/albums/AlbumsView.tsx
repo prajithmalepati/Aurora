@@ -1,6 +1,6 @@
 /* Albums: a wall of their covers, lit by the sky as in Mix. The cover of the one that is opened goes to stand above its
    songs, and back to its place on the wall. */
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { useMenu } from "@/stores/menuStore"
 import { albumTarget } from "@/components/menu/targets"
@@ -14,6 +14,7 @@ import { coverId, toSceneCover } from "@/night/covers"
 import { albumLayout } from "@/night/layout"
 import { useStage } from "@/night/stage"
 import { Nothing } from "@/components/ui/Nothing"
+import { libraryVersion, onLibraryChange } from "@/mix/stale"
 import { keptList, useKept } from "@/stores/keptStore"
 import { useImportStore } from "@/stores/importStore"
 import { useSongStore } from "@/stores/songStore"
@@ -48,8 +49,9 @@ export function AlbumsView() {
   const flat = useStage((s) => s.flat)
   const [headHeight, setHeadHeight] = useState(0)
 
-  // read again after the menu has changed songs
+  // read again after the menu has changed songs, or a cover was found
   const revision = useMenu((s) => s.revision)
+  const library = useSyncExternalStore(onLibraryChange, libraryVersion)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     api.get<ApiResponse<AlbumInfo[]>>("/albums").then(
@@ -60,7 +62,7 @@ export function AlbumsView() {
       },
       (reason: Error) => setError(reason.message),
     )
-  }, [revision, attempt])
+  }, [revision, library, attempt])
 
   const waits = !all && !error
   const slow = useSlow(waits, 400)

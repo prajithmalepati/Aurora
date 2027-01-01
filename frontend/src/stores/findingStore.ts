@@ -35,7 +35,7 @@ let asked = 0
 
 function take(now: Finding | null): void {
   const was = useFinding.getState().now
-  if (now) learn(new Map(now.news.map(({ song, there }) => [song, there])))
+  if (now) learn(new Map(now.news.map(({ song, there }) => [song, there])), { many: true })
   useFinding.setState({ now })
   const goesOn = now?.stage === "running" || now?.stage === "resting"
   if (now?.stage === "ended" && was?.run === now.run && was.stage !== "ended") {

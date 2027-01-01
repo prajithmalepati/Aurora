@@ -4803,8 +4803,8 @@ async function broughtIn({ page, lib }) {
   const [song, other] = [lib.get("len_20s.flac"), lib.get("len_300s.flac")]
   const name = `e2e gray ${Date.now()}`
   const form = new FormData()
-  const table = ["Title,Artist,Duration (ms)", `"Salt on the Window","Tessa Tide",5000`, `"Nowhere To Be Found","Nobody",200000`,
-    `"Second Floor","Tide Parade",20000`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000}`, `"${other.title} (Remastered 2011)","${other.artist}"`, `"Undertow","Somebody else",45000`].join("\n")
+  const table = ["Title,Artist,Duration (ms),Album", `"Salt on the Window","Tessa Tide",5000,"Low Water (Original Motion Picture Soundtrack)"`, `"Nowhere To Be Found","Nobody",200000,`,
+    `"Second Floor","Tide Parade",20000,"Low Water"`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000},`, `"${other.title} (Remastered 2011)","${other.artist}",,`, `"Undertow","Somebody else",45000,`].join("\n")
   form.append("file", new Blob([table]), `${name}.csv`)
   const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
   const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
@@ -4829,6 +4829,20 @@ async function broughtIn({ page, lib }) {
     check("brought-in: its columns say what the list said", cells.includes("0:20"), cells.join(" | "))
     check("brought-in: yt-dlp is not started before a row plays", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "09-brought-in")
+
+    // from its album's page, which reads its songs by itself
+    await page.locator(".night-sidebar").getByRole("button", { name: "Albums", exact: true }).click()
+    await page.locator('.mix-hit[aria-label^="Open Low Water by"]').click()
+    await row("Second Floor").waitFor()
+    await row("Salt on the Window").click()
+    check("brought-in: a film and its soundtrack are one album, and a cover found there is shown at once", await until(async () => (await row("Salt on the Window").locator("img").count()) === 1))
+    await sleep(2500)
+    await shot(page, "09-brought-in-album")
+    await row("Salt on the Window").click({ button: "right" })
+    await shot(page, "09-brought-in-menu")
+    await page.keyboard.press("Escape")
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
 
     await row("Salt on the Window").click()
     check("brought-in: a song from the list plays", await until(async () => (await state()).title === "Salt on the Window" && (await readState(page)).seek > 0.3))

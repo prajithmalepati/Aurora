@@ -17,6 +17,7 @@ import { useTagStore } from "@/stores/tagStore"
 import { ruleInWords } from "@/mix/words"
 import { useFilterStore } from "@/stores/filterStore"
 import { useSongStore } from "@/stores/songStore"
+import { useLearnt } from "@/stores/soughtStore"
 import { useMenu } from "@/stores/menuStore"
 import { smartTarget } from "@/components/menu/targets"
 
@@ -88,7 +89,7 @@ export function SmartPlaylistView({ playlistId }: SmartPlaylistViewProps) {
 
   const [definition, setDefinition] = useState<SmartPlaylistDefinition | null>(null)
   const [given, setSongs] = useState<Song[]>([])
-  const { songs, sorting } = useSorted(given, playlistId)
+  const { songs, sorting } = useSorted(useLearnt(given), playlistId)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
