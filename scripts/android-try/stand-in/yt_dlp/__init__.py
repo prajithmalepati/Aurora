@@ -1,4 +1,4 @@
-"""In place of yt-dlp in the phone's checks: it knows one song, a tone from this project's own files. Before it answers it
+"""In place of yt-dlp in the phone's checks: it knows one song and one that is like it, a tone from this project's own files. Before it answers it
 does what the real one needs of Python: a secure connection, a second thread, and the modules that are not Python."""
 import ctypes
 import hashlib
@@ -39,10 +39,17 @@ def refused(address):
     return f'no answer, {said}'
 
 
+def song(number, title):
+    return {'id': f'aaaaaaaaaa{number}', 'title': title, 'channel': 'Test Tones - Topic', 'duration': 60, 'live_status': None, 'thumbnails': []}
+
+
 def main():
     what = sys.argv[-1]
     if what == '--version':
         print(__version__)
+        return
+    if '&list=' in what:
+        print(json.dumps({'entries': [song(1, 'All well'), song(2, 'Another tone')]}))
         return
     if not what.startswith('ytsearch'):
         print(json.dumps({'url': TONE, 'ext': 'm4a', 'live_status': 'not_live'}))
@@ -56,6 +63,4 @@ def main():
             'programs': subprocess.run(['/system/bin/echo', 'a'], capture_output=True).stdout == b'a\n',
         }
     title = 'All well' if all(part is True for part in parts.values()) else f'Not well: {parts}'
-    print(json.dumps({'entries': [{
-        'id': 'aaaaaaaaaa1', 'title': title, 'channel': 'Test Tones - Topic', 'duration': 60, 'live_status': None, 'thumbnails': [],
-    }]}))
+    print(json.dumps({'entries': [song(1, title)]}))

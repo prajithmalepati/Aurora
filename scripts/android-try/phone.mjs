@@ -231,6 +231,9 @@ async function youTube() {
   const plays = await until("it sounds", `const s = await window.__TAURI_INTERNALS__.invoke("plugin:aurora-mobile|player_state"), song = window.__auroraAndroid.player.getState().currentSong
     return s.playing && s.positionMs > 100 && song.title === "All well" && s.key === song.id + "#0"`, 20)
   check("a song from there sounds in Android's own player", !!plays)
+  await until("a similar song comes", `return window.__auroraAndroid.player.getState().queue.length > 1`, 20)
+  const queue = await page(`return window.__auroraAndroid.player.getState().queue.map((s) => s.title)`)
+  check(`a similar song follows it (${q(queue)})`, q(queue) === q(["All well", "Another tone"]))
   await picture("63-youtube-plays")
   await click("[data-scroll-main] .shelf-line button[aria-label^='Add']")
   const over = await until("a message", `const m = document.querySelector("[data-sonner-toast][data-mounted=true]")?.getBoundingClientRect(), bar = document.querySelector(".night-dock").getBoundingClientRect(); return m && { bottom: m.bottom, bar: bar.top }`, 10)
