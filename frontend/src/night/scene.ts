@@ -445,6 +445,8 @@ export class Scene {
   private torch = spring(0, 0.3)
   private dark = spring(0, 1.1)
   private slide = spring(0, 0.55)
+  /** how far the covers were from the current song when a finger took them; null without one */
+  private pushed: number | null = null
   private show = spring(1, 0.6)
   private power = spring(0, 0.5)
   private fade = spring(1, 0.7)
@@ -822,6 +824,30 @@ export class Scene {
   setLook(look: Look): void {
     this.look = look
     if (look.pulse === "off") this.ring = -1
+    this.wake()
+  }
+
+  /** px from the current cover to the next one, or 0 while nothing is drawn. */
+  stride(): number {
+    const { view } = this
+    return view ? this.spotAt(1, view)[0] - this.spotAt(0, view)[0] : 0
+  }
+
+  /** A finger pushes the standing covers `along` places from where it took them, or the whole page down by a part of
+   *  its way to the bar. */
+  push(along: number, down: number): void {
+    this.pushed ??= this.slide.v - this.index
+    const at = this.index + this.pushed + along
+    Object.assign(this.slide, { v: at, t: at, s: 0 })
+    Object.assign(this.now, { v: 1 - down, t: 1 - down, s: 0 })
+    this.wake()
+  }
+
+  /** It lets go at a speed of so many places a second: the covers return to the current song. */
+  unpush(speed: number): void {
+    this.pushed = null
+    Object.assign(this.slide, { t: this.index, s: speed })
+    this.now.t = 1
     this.wake()
   }
 

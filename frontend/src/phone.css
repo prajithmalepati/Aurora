@@ -270,6 +270,11 @@ html[data-phone] .night-seek-bar {
 }
 
 /* ---------- the song page ---------- */
+/* a finger anywhere on it changes the song, or pulls the page down (swipeSong.ts) */
+html[data-phone][data-night-now] .night-now {
+  pointer-events: auto;
+  touch-action: none;
+}
 html[data-phone] .night-back {
   left: calc(12px + var(--safe-left));
   top: calc(10px + var(--safe-top));
@@ -851,6 +856,10 @@ html[data-phone] .set-search button {
 }
 html[data-phone] .set-groups button {
   height: 44px;
+}
+/* no head covers what is scrolled away: it fades out below the clock */
+html[data-phone] .night-main:has(.settings) {
+  mask-image: linear-gradient(transparent calc(var(--safe-top) * 0.7), #000 calc(var(--safe-top) + 12px));
 }
 html[data-phone] .set-group > h2 + p {
   line-height: 1.45;

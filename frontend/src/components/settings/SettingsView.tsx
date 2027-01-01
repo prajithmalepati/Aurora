@@ -97,8 +97,11 @@ export function SettingsView() {
   const page = useRef<HTMLDivElement>(null)
   const searching = query.trim() !== ""
 
-  // another group starts at its top
-  useEffect(() => void page.current?.closest("[data-scroll-main]")?.scrollTo(0, 0), [group, searching])
+  // another group starts at its top, and its name is in sight
+  useEffect(() => {
+    page.current?.closest("[data-scroll-main]")?.scrollTo(0, 0)
+    page.current?.querySelector(".set-groups [aria-current]")?.scrollIntoView({ inline: "center", block: "nearest" })
+  }, [group, searching])
   useEffect(() => () => useSettingsPage.getState().setQuery(""), [])
 
   return (

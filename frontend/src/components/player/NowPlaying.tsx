@@ -6,6 +6,7 @@ import { ChevronDown } from "lucide-react"
 import { displayArtist } from "@/lib/displayArtist"
 import { isGuest } from "@/lib/guestSongs"
 import { moveCover, pressCover } from "@/components/player/carryCover"
+import { swipeSong } from "@/components/player/swipeSong"
 import { SkyLyrics } from "@/components/player/SkyLyrics"
 import { Choice } from "@/components/settings/controls"
 import "@/components/settings/settings.css"
@@ -185,7 +186,7 @@ export function NowPlaying() {
   useEffect(() => stage.lift(false), [view])
 
   return (
-    <section className="night-now" data-flat={flat || undefined} aria-label="Now playing" inert={!lifted}>
+    <section className="night-now" data-flat={flat || undefined} aria-label="Now playing" inert={!lifted} onPointerDownCapture={swipeSong}>
       <button ref={back} className="night-back" onClick={() => stage.lift(false)}>
         <ChevronDown size={18} strokeWidth={2} />
         Back

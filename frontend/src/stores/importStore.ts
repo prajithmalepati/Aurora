@@ -95,9 +95,8 @@ export function followWatchedFolders(): void {
 async function watchFolder(request: ScanRequest) {
   try {
     await api.post("/watch", { path: request.folder_path, folder_playlists: request.folder_playlists === true })
-    toast.success("Folder added to watch list", { id: "watched" })
   } catch {
-    toast.error("Failed to add folder to watch list")
+    toast.error("New music in this folder will not be added by itself")
   }
 }
 

@@ -48,7 +48,7 @@ pub async fn count_song_folders(Json(req): Json<CountRequest>) -> Response {
     })
     .await;
     match count {
-        Ok(Ok(folders)) => envelope::ok(serde_json::json!({ "folders": folders }), "ok").into_response(),
+        Ok(Ok(folders)) => envelope::ok(serde_json::json!(folders), "ok").into_response(),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"detail": "could not read the folder"})))
             .into_response(),
     }

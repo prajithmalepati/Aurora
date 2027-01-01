@@ -43,6 +43,9 @@ function world() {
     // a place every 100 px, the current song at 0
     placeAt: (x) => Math.round(x / 100),
     layers: 600,
+    stride: () => 100,
+    push: () => {},
+    unpush: () => {},
     setMode: () => {},
     setReducedMotion: () => {},
     setViewport: () => {},

@@ -761,6 +761,54 @@ describe("Scene", () => {
     })
   })
 
+  describe("a finger on the song page", () => {
+    const AT = 10
+    const songPage = async () => {
+      const w = world()
+      w.scene.setSong(queue, AT)
+      w.scene.lift(true)
+      await w.run(3)
+      return w
+    }
+    const x = (w: ReturnType<typeof world>, index: number) => w.seen[w.seen.length - 1].queue.find((q) => q.index === index)!.x
+
+    it("has the covers under it, and they return when it lets go", async () => {
+      const w = await songPage()
+      const middle = x(w, AT)
+      expect(w.scene.stride()).toBeCloseTo(x(w, AT + 1) - middle, 0)
+      w.scene.push(1, 0)
+      await w.run(0.1)
+      expect(x(w, AT + 1)).toBeCloseTo(middle, 0)
+      w.scene.unpush(0)
+      await w.run(2)
+      expect(x(w, AT)).toBeCloseTo(middle, 0)
+    })
+
+    it("leaves them where they are for the next song, which comes on from there", async () => {
+      const w = await songPage()
+      const middle = x(w, AT)
+      w.scene.push(0.6, 0)
+      await w.run(0.1)
+      const there = x(w, AT + 1)
+      w.scene.unpush(0)
+      w.scene.setSong(queue, AT + 1)
+      await w.run(1 / 60)
+      expect(Math.abs(x(w, AT + 1) - there)).toBeLessThan(w.scene.stride() * 0.1)
+      await w.run(2)
+      expect(x(w, AT + 1)).toBeCloseTo(middle, 0)
+    })
+
+    it("pulls the page down a little, and it comes back", async () => {
+      const w = await songPage()
+      w.scene.push(0, 0.2)
+      await w.run(0.1)
+      expect(w.seen[w.seen.length - 1].lifted).toBeCloseTo(0.8, 2)
+      w.scene.unpush(0)
+      await w.run(2)
+      expect(w.seen[w.seen.length - 1].lifted).toBeCloseTo(1, 2)
+    })
+  })
+
   describe("a cover of the queue in the hand", () => {
     const AT = 10
     const moved = (from: number, to: number) => {
