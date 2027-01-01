@@ -35,6 +35,8 @@ import type { Song } from "@/types"
 import type { Place } from "@/lib/emptyPlace"
 import { scheduleStartupUpdateCheck } from "@/lib/updater"
 import { usePhone } from "@/lib/phone"
+import { onAndroid } from "@/lib/android"
+import { followQueueEnd } from "@/lib/similar"
 import { usePhoneStore } from "@/stores/phoneStore"
 
 // Lazy-loaded views — only one renders at a time
@@ -125,6 +127,9 @@ function App() {
   useEffect(followKept, [])
   // eslint-disable-next-line aurora/no-new-effect -- the sidecar keeps the songs
   useEffect(followPlayed, [])
+
+  // eslint-disable-next-line aurora/no-new-effect -- the queue goes on for as long as the app is there; on a phone its player sees to that
+  useEffect(() => (onAndroid ? undefined : followQueueEnd()), [])
 
   // eslint-disable-next-line aurora/no-new-effect -- the ground follows the library for as long as the app is there
   useEffect(followLibrary, [])

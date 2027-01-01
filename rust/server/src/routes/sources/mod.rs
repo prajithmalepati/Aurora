@@ -30,6 +30,8 @@ pub(super) const YOUTUBE_SONG: &str = "addon:aurora.youtube";
 /// What Aurora asks a source or an add-on for.
 pub enum Call<'a> {
     Search { q: &'a str, limit: u32 },
+    /// Songs that go well after this one.
+    Similar { id: &'a str },
     /// The address of a song's sound. `ended`: one that was given before and does not work any more. `ahead`: for a song
     /// that comes later. `opus`: whoever plays it can play Opus.
     Stream { id: &'a str, ended: Option<&'a str>, ahead: bool, opus: bool },

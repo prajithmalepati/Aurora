@@ -74,8 +74,8 @@ export function usePlayback(): Setting[] {
       below: <Curves name="fade-shape" value={s.crossfadeCurve} onChange={s.setCrossfadeCurve} />,
     },
     {
-      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs from your library follow.",
-      words: "continue autoplay endless radio stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
+      id: "continue", group: "playback", section: "From song to song", name: "Keep playing", line: "When the queue ends, more songs follow: similar ones after a song from YouTube, otherwise others from your library.",
+      words: "continue autoplay endless radio similar stop end", control: <Switch label="Keep playing" on={s.continuePlayback} onChange={s.setContinuePlayback} />,
       press: () => s.setContinuePlayback(!s.continuePlayback),
       ...differs(s.continuePlayback, true, s.setContinuePlayback),
     },

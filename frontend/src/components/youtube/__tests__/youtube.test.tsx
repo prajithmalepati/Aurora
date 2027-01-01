@@ -70,12 +70,14 @@ afterEach(async () => {
 })
 
 describe("the page YouTube", () => {
-  it("plays the pressed song at once with the others in the queue, and saves nothing", async () => {
+  it("plays the pressed song at once with similar ones behind it, and saves nothing", async () => {
+    useAddonStore.setState({ addons: [{ ...youtube, ready: true }] })
+    answers["similar?id=two"] = () => [track("four"), track("five")]
     const page = await open()
     await pressRow(page, "Play Song two by A Maker")
     const { currentSong, queue, queueIndex, isPlaying } = usePlayerStore.getState()
-    expect([currentSong?.title, queueIndex, isPlaying]).toEqual(["Song two", 1, true])
-    expect(queue.map((s) => s.title)).toEqual(["Song one", "Song two", "Song three"])
+    expect([currentSong?.title, queueIndex, isPlaying]).toEqual(["Song two", 0, true])
+    expect(queue.map((s) => s.title)).toEqual(["Song two", "Song four", "Song five"])
     expect(api.post).not.toHaveBeenCalled()
   })
 

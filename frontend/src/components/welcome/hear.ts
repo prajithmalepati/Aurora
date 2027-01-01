@@ -3,6 +3,7 @@ import { usePlaylistStore } from "@/stores/playlistStore"
 import { useAddonStore } from "@/stores/addonStore"
 import { useSongStore } from "@/stores/songStore"
 import { useYouTubeStore } from "@/stores/youtubeStore"
+import { playFound } from "@/lib/similar"
 import { newLoad } from "@/mix/play"
 import { stage } from "@/night/appStage"
 import type { Addon } from "@/types"
@@ -11,7 +12,7 @@ const switchOn = async (source: Addon) => {
   if (!source.enabled) await useAddonStore.getState().toggleAddon(source.id, true)
 }
 
-/** Plays the first song that is found; the others are on the page behind it and come next. */
+/** Plays the first song that is found; similar ones come next, and the others are on the page behind it. */
 export async function hear(source: Addon, words: string): Promise<void> {
   const load = newLoad()
   await switchOn(source)
@@ -22,7 +23,7 @@ export async function hear(source: Addon, words: string): Promise<void> {
   const { query, songs } = useYouTubeStore.getState()
   // something else may have been searched for or played by now
   if (query !== words || !songs.length || load.stale()) return
-  load.play(songs[0], songs, null, undefined, 0)
+  void playFound(songs[0], songs, load)
   stage.lift(true)
 }
 

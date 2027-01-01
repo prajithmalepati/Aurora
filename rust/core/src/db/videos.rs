@@ -253,6 +253,94 @@ pub fn by_code(line: &ImportSong, videos: &[Video]) -> Option<usize> {
     })
 }
 
+/// Words that only say what sort of video it is, whatever stands around them.
+const OF_VIDEO: [&str; 26] = [
+    "official", "music", "video", "videos", "audio", "song", "songs", "lyric", "lyrics", "lyrical", "lirical", "visualizer", "visualiser",
+    "clip", "mv", "hd", "hq", "uhd", "4k", "8k", "1080p", "720p", "60fps", "full", "with", "upscaled",
+];
+
+fn is_of_video(word: &str) -> bool {
+    OF_VIDEO.contains(&word) || word.starts_with("remaster")
+}
+
+/// Whether nothing but the video is spoken of.
+fn is_all_video(text: &str) -> bool {
+    let said = words(&strict(text));
+    !said.is_empty() && said.iter().all(|w| is_note(w) || is_of_video(w)) && said.iter().any(|w| OF_VIDEO.contains(&w.as_str()))
+}
+
+/// `title` without the brackets that only speak of the video: "Paper Boats (Live) [Official Video]" is "Paper Boats (Live)".
+/// "(Telugu)" and "(Remastered 2015)" say which recording it is, and stay.
+fn without_video_brackets(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(open) = rest.find(['(', '[']) {
+        let end = if rest[open..].starts_with('(') { ')' } else { ']' };
+        let Some(close) = rest[open..].find(end).map(|at| open + at) else { break };
+        // the innermost: "(Live (Official Video))"
+        let open = rest[..close].rfind(['(', '[']).unwrap_or(open);
+        out.push_str(&rest[..if is_all_video(&rest[open + 1..close]) { open } else { close + 1 }]);
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ").replace(" )", ")").replace(" ]", "]")
+}
+
+/// `text` without what its end says of the video, which has to be `least` words: one alone may be of the name.
+fn without_video_end(text: &str, least: usize) -> &str {
+    let text = text.trim();
+    let of_end = |w: &&str| words(&strict(w)).iter().all(|w| is_of_video(w) || LANGUAGES.contains(&w.as_str()));
+    let end: Vec<&str> = text.split(' ').rev().take_while(of_end).collect();
+    let says = |names: &[&str]| end.iter().any(|w| names.contains(&strict(w).as_str()));
+    let named = end.iter().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    if named < least || !says(&["video", "videos", "audio", "lyric", "lyrics", "lyrical", "visualizer", "visualiser"]) {
+        return text;
+    }
+    let bare = text[..text.len() - end.iter().map(|w| w.len()).sum::<usize>() - (end.len() - 1)].trim_end();
+    if bare.is_empty() { text } else { bare }
+}
+
+/// How a song is called whose video has this title, and the film it is from where the title says so, as those of film
+/// labels do: "Paper Boats Full Video Song | Harbor | Mira Vale, Oro Lind".
+pub fn song_of(title: &str) -> (String, Option<String>) {
+    let bare = without_video_brackets(title);
+    let all: Vec<&str> = bare.split('|').map(str::trim).filter(|part| !part.is_empty()).collect();
+    let parts: Vec<&str> = all.iter().copied().filter(|part| !is_all_video(part)).collect();
+    let (true, [first, second, ..]) = (all.len() > 2, &parts[..]) else {
+        return (without_video_end(&bare, 2).to_string(), None);
+    };
+    // "Full Video: Paper Boats Song"
+    let begun = first.split_once(':').filter(|(said, name)| is_all_video(said) && !name.trim().is_empty());
+    let first = begun.map_or(*first, |(_, name)| name.trim());
+    // a language in brackets stands behind what is said of the video
+    let (first, language) = match first.rsplit_once(" (") {
+        Some((name, end)) if LANGUAGES.contains(&strict(end.trim_end_matches(')')).as_str()) => (name, format!(" ({end}")),
+        _ => (first, String::new()),
+    };
+    let (mut name, mut other) = (without_video_end(first, 1), *second);
+    let of_label = begun.is_some() || name != first || parts.len() < all.len() || first.ends_with(" Song");
+    if !of_label {
+        return (bare, None);
+    }
+    // the film may come first: "Harbor Video Songs | Paper Boats Full Video Song"
+    let song = without_video_end(other, 2);
+    if song != other {
+        (name, other) = (song, name);
+    }
+    if begun.is_some() {
+        name = name.strip_suffix(" Song").unwrap_or(name);
+    }
+    let name = name.trim_end_matches([' ', '-', '–', ':']);
+    let (film, name) = match name.split_once(" - ") {
+        Some((film, name)) => (film, name),
+        None => (other, name),
+    };
+    let film = film.trim_matches(['#', '"', '“', '”', ' ']);
+    let film = ["Movie", "Songs", "Film"].iter().find_map(|end| film.strip_suffix(end)?.strip_suffix(' ')).unwrap_or(film).trim();
+    // several names are those who sing or play in it
+    (format!("{}{language}", name.trim()), (!film.is_empty() && !film.contains([',', '&'])).then(|| film.to_string()))
+}
+
 /// What to search for by the film or album a line names; `None` where it names none.
 pub fn film_words(line: &ImportSong) -> Option<String> {
     let title = strict(&line.title);
@@ -274,10 +362,10 @@ const IN_TIME_S: f64 = 2.0;
 /// What a song from YouTube is called without what is only said of the video: its title, and its film or whoever sings.
 /// `line` has the names a playlist gave it, or the title of the video with its channel as the artist.
 pub fn lyric_names(line: &ImportSong) -> Option<(String, String)> {
-    const OF_VIDEO: [&str; 8] = ["video", "audio", "lyrical", "lyric", "lyrics", "official", "4k", "hd"];
+    const SAYS_VIDEO: [&str; 8] = ["video", "audio", "lyrical", "lyric", "lyrics", "official", "4k", "hd"];
     let title = strict(&line.title);
     let artist = artist_keys(&line.artist).into_iter().next();
-    let is_video = title.contains('|') || title.contains(" ll ") || words(&title).iter().any(|w| OF_VIDEO.contains(&w.as_str()));
+    let is_video = title.contains('|') || title.contains(" ll ") || words(&title).iter().any(|w| SAYS_VIDEO.contains(&w.as_str()));
     if !is_video {
         let film = albums_of(&title, line.album.as_deref()).pop();
         return Some((loose(&without_language(&without_film(&title).0)), film.or(artist)?));
@@ -447,6 +535,41 @@ mod tests {
         for unknown in [None, Some(0.0)] {
             let boats = line("Paper Boats", "Mira Vale", "Harbor", unknown);
             assert_eq!(by_names(&boats, &[of_film(200.0, false), of_film(300.0, true)], true), Some(1));
+        }
+    }
+
+    #[test]
+    fn a_song_has_the_name_of_the_song_and_not_of_its_video() {
+        for (video, song, film) in [
+            ("Paper Boats", "Paper Boats", None),
+            ("Paper Boats (Official Video)", "Paper Boats", None),
+            ("Paper Boats (Live 1977) (Official Music Video) [HD]", "Paper Boats (Live 1977)", None),
+            ("Paper Boats [Official Video] (4K Remaster)", "Paper Boats", None),
+            ("Paper Boats (Remastered 2015)", "Paper Boats (Remastered 2015)", None),
+            ("Paper Boats (Telugu)", "Paper Boats (Telugu)", None),
+            ("Paper Boats (feat. Ines) Official Video", "Paper Boats (feat. Ines)", None),
+            ("Paper Boats (half a bracket", "Paper Boats (half a bracket", None),
+            ("Love Song", "Love Song", None),
+            ("Music Video", "Music Video", None),
+            ("Mira Vale | Paper Boats | Harbor Records", "Mira Vale | Paper Boats | Harbor Records", None),
+            ("Paper Boats Video Song (4K) (Telugu) | #GlassHarbor | Ines | Fen", "Paper Boats (Telugu)", Some("GlassHarbor")),
+            ("Paper Boats Full Video Song || Glass Harbor || Ines, Fen", "Paper Boats", Some("Glass Harbor")),
+            ("Paper Boats - 8K Video Song | Glass Harbor | Ines", "Paper Boats", Some("Glass Harbor")),
+            ("Glass Harbor - Paper Boats Lyric Video | Ines | Fen", "Paper Boats", Some("Glass Harbor")),
+            ("Glass Harbor - Paper Boats Video Telugu | Ines | Fen", "Paper Boats", Some("Glass Harbor")),
+            ("Paper Boats Lyrical Video Song | Ines, Fen | Glass Harbor", "Paper Boats", None),
+            ("Full Video: Paper Boats Song (Telugu) | Glass Harbor Songs | Ines,Fen | Oro", "Paper Boats (Telugu)", Some("Glass Harbor")),
+            ("Full Video: Paper Boats (Telugu) | Glass Harbor | Ines", "Paper Boats (Telugu)", Some("Glass Harbor")),
+            ("Paper Boats | Full Song | Glass Harbor | Ines, Fen", "Paper Boats", Some("Glass Harbor")),
+            ("Paper Boats - Lyrical | Glass Harbor Movie | Ines", "Paper Boats", Some("Glass Harbor")),
+            ("Glass Harbor - Paper Boats Video | Ines | Fen", "Paper Boats", Some("Glass Harbor")),
+            ("Paper Boats Song (Telugu) | Glass Harbor | Ines", "Paper Boats Song (Telugu)", Some("Glass Harbor")),
+            ("Glass Harbor Video Songs | Paper Boats Full Video Song | Ines", "Paper Boats", Some("Glass Harbor")),
+            ("Paper Boats (Remix (Official Video))", "Paper Boats (Remix)", None),
+            ("紙の舟 Official Video", "紙の舟", None),
+        ] {
+            let (name, of) = song_of(video);
+            assert_eq!((name.as_str(), of.as_deref()), (song, film), "{video}");
         }
     }
 

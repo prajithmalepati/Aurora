@@ -672,6 +672,9 @@ export class Scene {
       this.hands = []
       this.gathered = []
       if (!changed && n === this.queue.length) this.dealAnew(queue, index, loop)
+      else if (!changed && !loop && index === this.queue.length - 1 && n > index + 1)
+        // the last song has others after it now
+        this.dealOut(Array.from({ length: Math.min(AHEAD, n - index - 1) }, (_, k) => ({ d: k + 1, i: index + k + 1 })))
     }
     let on = index - this.index
     // the same queue going past an end: carry the carousel on, not back through the whole queue
@@ -710,13 +713,21 @@ export class Scene {
         const at = from + d
         return !d || (loop ? Math.abs(d) * 2 > n : at < 0 || at >= n) ? [] : [{ d, i: ((at % n) + n) % n }]
       })
-    if (this.now.v > 0.02 && !this.reduced && this.mode !== "off") {
-      this.gathered = around(this.index).map(({ d, i }) => ({ e: this.sleeveAt(i), at: { ...spring(0, 0.3), v: d } }))
-      for (const { d, i } of around(index)) this.moves.set(i, { d, off: { ...spring(0, 0.42), v: -d }, wait: 0.12 + 0.035 * Math.abs(d) })
-    }
+    if (this.isSeen()) this.gathered = around(this.index).map(({ d, i }) => ({ e: this.sleeveAt(i), at: { ...spring(0, 0.3), v: d } }))
+    this.dealOut(around(index))
     this.slide.v += index - this.index
     this.queue = queue
     this.index = index
+  }
+
+  private isSeen(): boolean {
+    return this.now.v > 0.02 && !this.reduced && this.mode !== "off"
+  }
+
+  /** These covers come out from behind the current one, the song `i` to the place `d` from it. */
+  private dealOut(places: { d: number; i: number }[]): void {
+    if (!this.isSeen()) return
+    for (const { d, i } of places) this.moves.set(i, { d, off: { ...spring(0, 0.42), v: -d }, wait: 0.12 + 0.035 * Math.abs(d) })
   }
 
   private changePlaces(move: NonNullable<ReturnType<typeof oneMove>>, queue: SceneSong[], index: number, loop: boolean): void {

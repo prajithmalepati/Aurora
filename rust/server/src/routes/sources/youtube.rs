@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use aurora_core::db::queries::ImportSong;
 use aurora_core::db::videos;
+use aurora_core::scanner::artists::credit;
 use aurora_core::db::sought::Outside;
 use axum::http::StatusCode;
 use chrono::Utc;
@@ -20,6 +21,8 @@ use super::{Answer, Call, Refusal, Source, When};
 /// Longer than this it is an album, a mix or a talk.
 const LONGEST_SONG: i64 = 20 * 60;
 const MOST_FOUND: u32 = 20;
+/// The first songs of the mix YouTube has for a song, which begins with the song itself.
+const OF_MIX: &str = "1:25";
 const LONGEST_SEARCH: usize = 200;
 /// An address is not begun with when it ends this soon.
 const LEAST_LEFT: i64 = 60;
@@ -131,6 +134,17 @@ impl YouTube {
         let mut songs: Vec<Video> = found.iter().filter_map(Video::read).collect();
         songs.sort_by_key(|song| !song.official);
         Ok(songs)
+    }
+
+    /// The songs YouTube lets follow this one; none for a video it does not take for music.
+    async fn similar(&self, id: &str) -> Result<Vec<Video>, Refusal> {
+        let what = format!("https://www.youtube.com/watch?v={id}&list=RDAMVM{id}");
+        // without a mix yt-dlp answers with the video itself, whose sound does not matter here
+        let options = ["--flat-playlist", "--ignore-no-formats-error", "--playlist-items", OF_MIX, "-J"];
+        let answer = self.program.ask(&options, &what, When::Ahead).await?;
+        let answer: Value = serde_json::from_slice(&answer).map_err(|_| out_of_date())?;
+        let found = answer["entries"].as_array().into_iter().flatten().filter_map(Video::read);
+        Ok(found.filter(|song| song.id != id).collect())
     }
 
     /// By the code of the recording, which a label gives YouTube with the song, then by its names, then by its film.
@@ -247,7 +261,11 @@ impl Source for YouTube {
                     let found = self.search(q, limit, When::Now).await?;
                     Ok(json!({"tracks": found.iter().map(Video::track).collect::<Vec<_>>()}))
                 }
-                Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
+                Call::Similar { id } | Call::Stream { id, .. } if !self.has_song(id) => Err(no(StatusCode::BAD_REQUEST, "Invalid external id")),
+                Call::Similar { id } => {
+                    let found = self.similar(id).await?;
+                    Ok(json!({"tracks": found.iter().map(Video::track).collect::<Vec<_>>()}))
+                }
                 Call::Stream { id, ended, ahead, opus } => {
                     let when = if ahead { When::Ahead } else { When::Now };
                     let at = self.address(id, opus, ended, when, addons).await?;
@@ -326,20 +344,30 @@ impl Video {
         videos::Video { title: &self.title, channel: &self.channel, seconds: self.seconds as f64, official: self.official }
     }
 
-    /// Title and artist. They are taken apart only where the channel itself is the artist that stands before the dash.
+    /// Title and artist. They are taken apart only where the channel itself is among those that stand before the dash.
     fn names(&self) -> (&str, &str) {
         if let Some(artist) = self.channel.strip_suffix(TOPIC) {
             return (&self.title, artist);
         }
         match halves(&self.title) {
-            Some((artist, title)) if plain(artist) == plain(&self.channel) && !title.trim().is_empty() => (title.trim(), artist.trim()),
-            _ => (&self.title, &self.channel),
+            Some((artist, title)) if self.is_by(artist) && !title.trim().is_empty() => {
+                // some say it twice
+                let again = halves(title.trim()).filter(|(same, rest)| plain(same) == plain(artist) && !rest.trim().is_empty());
+                (again.map_or(title, |(_, rest)| rest).trim(), artist.trim())
+            }
+            _ => (&self.title, self.channel.strip_suffix(" Official").unwrap_or(&self.channel)),
         }
+    }
+
+    fn is_by(&self, artists: &str) -> bool {
+        let channel = plain(&self.channel);
+        plain(artists) == channel || credit(artists).each.iter().any(|name| plain(name) == channel)
     }
 
     fn track(&self) -> Value {
         let (title, artist) = self.names();
-        json!({"id": self.id, "title": title, "artist": artist, "duration": self.seconds, "artworkURL": self.cover})
+        let (title, film) = videos::song_of(title);
+        json!({"id": self.id, "title": title, "artist": artist, "album": film, "duration": self.seconds, "artworkURL": self.cover})
     }
 }
 
@@ -388,6 +416,9 @@ mod tests {
             ("Mira Vale - Paper Boats", "Harbor Records", ("Mira Vale - Paper Boats", "Harbor Records")),
             ("Paper Boats - Mira Vale", "Mira Vale", ("Paper Boats - Mira Vale", "Mira Vale")),
             ("Paper Boats", "Mira Vale", ("Paper Boats", "Mira Vale")),
+            ("Paper Boats", "Mira Vale Official", ("Paper Boats", "Mira Vale")),
+            ("Mira Vale, Ines - Paper Boats", "Mira Vale", ("Paper Boats", "Mira Vale, Ines")),
+            ("Mira Vale - Mira Vale - Paper Boats", "Mira Vale", ("Paper Boats", "Mira Vale")),
         ] {
             assert_eq!(Video::read(&video(title, channel)).unwrap().names(), names, "{title}");
         }

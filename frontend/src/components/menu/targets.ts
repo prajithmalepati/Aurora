@@ -6,6 +6,7 @@ import { byIds } from "@/lib/songsByIds"
 import { buildPlaylistQueue } from "@/lib/playlistQueue"
 import { canAsk, sourceOf } from "@/lib/songSource"
 import { useAddonStore } from "@/stores/addonStore"
+import { readySource } from "@/stores/youtubeStore"
 import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
@@ -33,6 +34,7 @@ const about = (song: Song): About => ({
   albumBy: song.album_artist || song.artist,
   local: !!song.file_path && sourceOf(song.source).kind === "file",
   server: served(song),
+  similar: readySource() !== null,
   ...(isGuest(song) ? { guest: true } : canAsk(song.source, useAddonStore.getState().addons) && { online: true }),
 })
 
