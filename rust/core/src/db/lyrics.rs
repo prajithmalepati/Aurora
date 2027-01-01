@@ -31,12 +31,15 @@ pub struct SongLookup {
     pub file_path: Option<String>,
     pub source: Option<String>,
     pub external_id: Option<String>,
+    /// How much later its words are shown than their times say; less than 0 is earlier.
+    pub shift_ms: i64,
 }
 
 pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>> {
     Ok(conn
         .query_row(
-            "SELECT title, artist, COALESCE(album_tag, album), duration, file_path, source, external_id FROM songs WHERE id = ?1",
+            "SELECT title, artist, COALESCE(album_tag, album), duration, file_path, source, external_id, \
+             COALESCE((SELECT ms FROM lyrics_shift WHERE song_id = id), 0) FROM songs WHERE id = ?1",
             params![song_id],
             |r| {
                 Ok(SongLookup {
@@ -47,6 +50,7 @@ pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>
                     file_path: r.get(4)?,
                     source: r.get(5)?,
                     external_id: r.get(6)?,
+                    shift_ms: r.get(7)?,
                 })
             },
         )
@@ -60,6 +64,16 @@ pub fn playlists_of(conn: &Connection, song_id: i64) -> Result<Vec<String>> {
     )?;
     let names = stmt.query_map([song_id], |r| r.get(0))?;
     Ok(names.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The song's words are shown `ms` later than their times say.
+pub fn set_shift(conn: &Connection, song_id: i64, ms: i64) -> Result<()> {
+    if ms == 0 {
+        conn.execute("DELETE FROM lyrics_shift WHERE song_id = ?1", [song_id])?;
+    } else {
+        conn.execute("INSERT OR REPLACE INTO lyrics_shift (song_id, ms) VALUES (?1, ?2)", [song_id, ms])?;
+    }
+    Ok(())
 }
 
 /// The song's words are looked for anew the next time.

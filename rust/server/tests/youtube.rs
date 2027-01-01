@@ -598,6 +598,23 @@ async fn the_search_can_be_stopped_and_goes_on_where_it_was() {
 }
 
 #[tokio::test]
+async fn a_search_aurora_was_closed_in_goes_on_at_the_next_start() {
+    let (f, list, _) = with_a_list().await;
+    let note = f.state.db_path.as_deref().unwrap().with_file_name("finding.json");
+    find_all(&f, list).await;
+    let begun = std::fs::read(&note).unwrap();
+    until(&f, "ended").await;
+    assert!(!note.exists(), "it is at its end");
+
+    let (f, list, _) = with_a_list().await;
+    let note = f.state.db_path.as_deref().unwrap().with_file_name("finding.json");
+    std::fs::write(&note, begun).unwrap();
+    aurora_server::routes::go_on_finding(f.state.clone(), Duration::ZERO);
+    let now = until(&f, "ended").await;
+    assert_eq!((counts(&now), &now["playlist_id"], note.exists()), ([3, 3, 2], &json!(list), false));
+}
+
+#[tokio::test]
 async fn a_refusal_ends_the_searching_until_an_hour_is_over_or_it_is_asked_to_go_on() {
     let (f, list, _) = with_a_list().await;
     f.mode("refused");

@@ -108,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
     // Only a process that owns the port sends scrobbles.
     let _scrobble_sender =
         aurora_core::scrobble::start_sender(aurora_core::scrobble::runtime_for(&db_path), &db_path);
+    aurora_server::routes::go_on_finding(state.clone(), std::time::Duration::from_secs(30));
     aurora_server::kept::start(state);
     axum::serve(listener, app).await?;
 

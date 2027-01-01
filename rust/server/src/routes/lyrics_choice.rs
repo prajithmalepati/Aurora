@@ -31,6 +31,7 @@ pub(crate) fn router() -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/songs/{song_id}/lyrics/search", get(search))
         .route("/api/songs/{song_id}/lyrics/choice", axum::routing::put(choose).delete(take_back))
+        .route("/api/songs/{song_id}/lyrics/shift", axum::routing::put(shift))
 }
 
 async fn song_of(state: &AppState, song_id: i64) -> Result<SongLookup, Response> {
@@ -140,16 +141,38 @@ async fn choose(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>, Js
             },
         },
     };
-    let kept = store::put_cached(&*state.conn.lock().await, song_id, &lyrics::to_cache(Some(&found), false));
+    let conn = state.conn.lock().await;
+    let kept = store::put_cached(&conn, song_id, &lyrics::to_cache(Some(&found), false)).and_then(|()| store::set_shift(&conn, song_id, 0));
+    drop(conn);
     match kept {
-        Ok(()) => lyrics::reply(Some(found)).await,
+        Ok(()) => lyrics::reply(Some(found), 0).await,
         Err(e) => lyrics::internal(e),
     }
 }
 
 /// DELETE /api/songs/{id}/lyrics/choice — Aurora looks for the words itself again.
 async fn take_back(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>) -> Response {
-    match store::forget(&*state.conn.lock().await, song_id) {
+    let conn = state.conn.lock().await;
+    match store::forget(&conn, song_id).and_then(|()| store::set_shift(&conn, song_id, 0)) {
+        Ok(()) => envelope::ok(json!({}), "ok").into_response(),
+        Err(e) => lyrics::internal(e),
+    }
+}
+
+/// A song and its words can lie an opening apart, no more.
+const FARTHEST_MS: i64 = 10 * 60_000;
+
+#[derive(Deserialize)]
+struct Shift {
+    ms: i64,
+}
+
+/// PUT /api/songs/{id}/lyrics/shift — `{"ms": 500}`: the words are shown that much later than their times say, less than 0 is earlier.
+async fn shift(State(state): State<Arc<AppState>>, Path(song_id): Path<i64>, Json(Shift { ms }): Json<Shift>) -> Response {
+    if let Err(answer) = song_of(&state, song_id).await {
+        return answer;
+    }
+    match store::set_shift(&*state.conn.lock().await, song_id, ms.clamp(-FARTHEST_MS, FARTHEST_MS)) {
         Ok(()) => envelope::ok(json!({}), "ok").into_response(),
         Err(e) => lyrics::internal(e),
     }

@@ -16,6 +16,7 @@ import { ColumnPicker } from "@/components/songs/ColumnPicker"
 import { columnsWithoutRoom } from "@/components/songs/columnFit"
 import { getColumn, type ColumnDef } from "@/components/songs/columns"
 import { useListWidth } from "@/components/songs/useListWidth"
+import { useLearnt } from "@/stores/soughtStore"
 import { useColumnStore } from "@/stores/columnStore"
 import { usePhone } from "@/lib/phone"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -53,7 +54,9 @@ function useColumns(width: number | null) {
 type Line = { day: string } | { entry: HistoryEntry }
 
 export function HistoryView() {
-  const [entries, setEntries] = useState<HistoryEntry[]>([])
+  const [read, setEntries] = useState<HistoryEntry[]>([])
+  const known = useLearnt(useMemo(() => read.map((e) => e.song), [read]))
+  const entries = useMemo(() => read.map((e, at) => (known[at] === e.song ? e : { ...e, song: known[at] })), [read, known])
   const [nextBefore, setNextBefore] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -163,7 +166,7 @@ export function HistoryView() {
     void playHistory(entries.map((e) => e.song), nextBefore, how)
   const playFrom = (entry: HistoryEntry) => play({ at: entries.indexOf(entry) })
   // the last play stands in front, older ones farther away
-  const songs = useMemo(() => entries.map((e) => e.song), [entries])
+  const songs = known
   const places = useMemo(() => new Map(entries.map((e, at) => [e, at])), [entries])
 
   return (

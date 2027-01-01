@@ -1711,6 +1711,21 @@ async function ownLyrics({ page, lib }) {
     await words.getByText(telugu[0]).waitFor()
     check("own lyrics: those picked are shown, and follow the song", (await words.locator(".sky-lines button").count()) === 2)
 
+    // the second line is said to be sung 5 s in; the listener hears it now
+    const sung = () => page.evaluate(() => document.querySelector('.sky-lyrics button[aria-current="true"]')?.textContent ?? null)
+    await page.evaluate(() => window.__auroraTest.player.getState().setSeek(0))
+    await words.getByRole("button", { name: telugu[0] }).click()
+    await press("Too early or late?")
+    await page.waitForFunction(() => window.__auroraTest.player.getState().seek > 1.5)
+    await words.getByRole("button", { name: telugu[1] }).click()
+    await sleep(400)
+    check("own lyrics: a line pressed as it is sung is the one that is sung", (await sung()) === telugu[1], String(await sung()))
+    await shot(page, "lyrics-timing")
+    await words.getByRole("button", { name: "Show the words later" }).click()
+    const said = await words.locator(".lyrics-timing span").textContent()
+    check("own lyrics: how far they were moved is said", /^[23](\.\d+)? s earlier$/.test(said), said)
+    await press("Done")
+
     await press("Wrong lyrics?")
     await dialog.getByRole("button", { name: "Write or paste them" }).click()
     await dialog.getByRole("textbox").fill("my own paper boat\nand a window")
@@ -4803,8 +4818,8 @@ async function broughtIn({ page, lib }) {
   const [song, other] = [lib.get("len_20s.flac"), lib.get("len_300s.flac")]
   const name = `e2e gray ${Date.now()}`
   const form = new FormData()
-  const table = ["Title,Artist,Duration (ms)", `"Salt on the Window","Tessa Tide",5000`, `"Nowhere To Be Found","Nobody",200000`,
-    `"Second Floor","Tide Parade",20000`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000}`, `"${other.title} (Remastered 2011)","${other.artist}"`, `"Undertow","Somebody else",45000`].join("\n")
+  const table = ["Title,Artist,Duration (ms),Album", `"Salt on the Window","Tessa Tide",5000,"Low Water (Original Motion Picture Soundtrack)"`, `"Nowhere To Be Found","Nobody",200000,`,
+    `"Second Floor","Tide Parade",20000,"Low Water"`, `"${song.title}","${song.artist}",${(song.duration ?? 0) * 1000},`, `"${other.title} (Remastered 2011)","${other.artist}",,`, `"Undertow","Somebody else",45000,`].join("\n")
   form.append("file", new Blob([table]), `${name}.csv`)
   const headers = TOKEN ? { "X-Aurora-Token": TOKEN } : {}
   const { data: list } = await (await fetch(`${API}/api/playlists/import`, { method: "POST", body: form, headers })).json()
@@ -4829,6 +4844,20 @@ async function broughtIn({ page, lib }) {
     check("brought-in: its columns say what the list said", cells.includes("0:20"), cells.join(" | "))
     check("brought-in: yt-dlp is not started before a row plays", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "09-brought-in")
+
+    // from its album's page, which reads its songs by itself
+    await page.locator(".night-sidebar").getByRole("button", { name: "Albums", exact: true }).click()
+    await page.locator('.mix-hit[aria-label^="Open Low Water by"]').click()
+    await row("Second Floor").waitFor()
+    await row("Salt on the Window").click()
+    check("brought-in: a film and its soundtrack are one album, and a cover found there is shown at once", await until(async () => (await row("Salt on the Window").locator("img").count()) === 1))
+    await sleep(2500)
+    await shot(page, "09-brought-in-album")
+    await row("Salt on the Window").click({ button: "right" })
+    await shot(page, "09-brought-in-menu")
+    await page.keyboard.press("Escape")
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await page.locator(".night-sidebar").getByText(name, { exact: true }).click()
 
     await row("Salt on the Window").click()
     check("brought-in: a song from the list plays", await until(async () => (await state()).title === "Salt on the Window" && (await readState(page)).seek > 0.3))

@@ -178,7 +178,7 @@ fn album_key(name: Option<&str>) -> String {
 
 /// What a song's album is called, and the films its album's name and its strict title say it is from.
 pub(super) fn albums_of(title: &str, album: Option<&str>) -> Vec<String> {
-    let mut albums = vec![album_key(album), album_key(album.map(album_name::shown))];
+    let mut albums = vec![album_key(album), album_key(album.map(album_name::shown).as_deref())];
     albums.extend(without_film(title).1);
     albums.retain(|name| !name.is_empty());
     albums.dedup();

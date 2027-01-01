@@ -59,7 +59,7 @@ describe("toQuery", () => {
 
   it("warns that genre and artist match by contains", () => {
     const out = query([["genre:rock", 1], ["artist:gunsn'roses", -1]])
-    expect(out.query).toBe(`genre:"Rock" AND NOT artist:"Guns N' Roses"`)
+    expect(out.query).toBe(`genre:"Rock" AND NOT (artist:"Guns N' Roses" OR albumartist:"Guns N' Roses")`)
     expect(out.inexact).toHaveLength(2)
     expect(out.inexact.join(" ")).toMatch(/Genre.*contains.*Artist.*contains/)
     expect(parses(out.query)).toBe(true)
@@ -96,8 +96,8 @@ describe("toQuery", () => {
       ["tag:4", '"QTAG0"'],
       ["tag:5", `'say "hi"'`],
       ['genre:12" mix', `genre:'12" Mix'`],
-      ['artist:the"best"', `artist:'The "Best"'`],
-      ["artist:ac/dc", 'artist:"AC/DC"'],
+      ['artist:the"best"', `(artist:'The "Best"' OR albumartist:'The "Best"')`],
+      ["artist:ac/dc", '(artist:"AC/DC" OR albumartist:"AC/DC")'],
     ]) {
       const out = query([[key, 1]])
       expect(out.query).toBe(written)
@@ -108,7 +108,7 @@ describe("toQuery", () => {
   it("asks for an artist in every way the name is written", () => {
     const written = buildIndex(library([{ artist: "a.r. rahman" }, { artist: "A.R. Rahman" }, { artist: "A. R. Rahman, Chitra" }]))
     const out = toQuery(state([["artist:arrahman", 1], ["artist:chitra", -1]]), written)
-    expect(out.query).toBe('(artist:"A.R. Rahman" OR artist:"A. R. Rahman") AND NOT artist:"Chitra"')
+    expect(out.query).toBe('(artist:"A.R. Rahman" OR albumartist:"A.R. Rahman" OR artist:"A. R. Rahman" OR albumartist:"A. R. Rahman") AND NOT (artist:"Chitra" OR albumartist:"Chitra")')
     expect(parses(out.query)).toBe(true)
   })
 

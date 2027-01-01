@@ -162,6 +162,9 @@ function facet(
   return { values: sorted, offsets, codes: Int32Array.from(codes, (code) => moved[code]) }
 }
 
+/** An album artist that is no one. */
+const NOBODY = /^(various( artists)?|va|v\.a\.|unknown( artist)?)$/i
+
 function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, Facet>> {
   const { songs } = data
   const size = songs.id.length
@@ -174,8 +177,14 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
-  const artists = artistsOf(songs.artist)
-  const artist = facet("artist", size, (i) => artists[i], asIs, byCount, artistKey)
+  // a film's music director often stands with the album only
+  const credits = artistsOf([...songs.artist, ...songs.album_artist])
+  const artistsAt = (i: number) => {
+    const named = new Map(credits[i].map((name) => [artistKey(name), name]))
+    for (const name of credits[size + i]) if (!NOBODY.test(name) && !named.has(artistKey(name))) named.set(artistKey(name), name)
+    return [...named.values()]
+  }
+  const artist = facet("artist", size, artistsAt, asIs, byCount, artistKey)
   yield
   const playlist = linked("playlist", songs.playlists, data.playlists)
   yield

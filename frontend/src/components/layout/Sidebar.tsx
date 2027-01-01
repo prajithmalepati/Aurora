@@ -31,6 +31,7 @@ import { MoreButton } from "@/components/menu/MoreButton"
 import { tagTarget } from "@/components/menu/targets"
 
 import { Skeleton } from "@/components/ui/skeleton"
+import { Wordmark } from "@/components/ui/Wordmark"
 import { useEffect, useRef, useState } from "react"
 import { Library, SlidersHorizontal, Plus, Settings, FolderOpen, Disc3, Clock, Cloud, SquarePlay, History, Server, Hash } from "lucide-react"
 
@@ -120,9 +121,9 @@ export function Sidebar({ currentView, onViewChange }: SidebarProps) {
         <div className="px-6 pt-6 pb-5">
           <button
             onClick={() => onViewChange({ kind: "all-songs" })}
-            className="cursor-pointer text-[20px] font-[680] tracking-[-0.03em] text-[var(--text)]"
+            className="cursor-pointer text-[22px] font-[680] tracking-[-0.03em] text-[var(--text)]"
           >
-            Aurora
+            <Wordmark />
           </button>
         </div>
 

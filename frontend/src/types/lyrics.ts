@@ -18,6 +18,8 @@ export interface Lyrics {
   latin_plain?: (string | null)[] | null
   /** LRCLIB was to be asked and could not be reached. */
   failed?: boolean
+  /** How much later than `t_ms` the lines are sung, as the listener has set it. */
+  shift_ms?: number
   /** What words of `lrclib_other` are in. */
   language?: string | null
 }

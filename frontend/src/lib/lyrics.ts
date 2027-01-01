@@ -22,6 +22,10 @@ export function activeLineIndex(lines: readonly LyricLine[], positionSec: number
   return ans
 }
 
+/** The lines at the times they are sung at, which can be before the song begins. */
+export const shiftedBy = (lines: LyricLine[], ms: number): LyricLine[] =>
+  ms ? lines.map((l) => ({ ...l, t_ms: l.t_ms + ms })) : lines
+
 /** A wait before the first words from this long on gets a line of its own. */
 export const LONG_WAIT_MS = 8000
 

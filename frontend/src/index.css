@@ -111,6 +111,9 @@
   font-size: 13px;
   font-weight: 500;
 }
+/* the logo stands on the line its letters stand on */
+.wordmark { white-space: nowrap; }
+.wordmark img { display: inline; width: 0.9em; height: 0.9em; margin-right: -0.03em; vertical-align: -0.056em; }
 .sec-title {
   font-size: 17px;
   line-height: 1.35;

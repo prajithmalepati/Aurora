@@ -144,6 +144,12 @@ main {
   letter-spacing: -0.035em;
   text-decoration: none;
 }
+.name img {
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: -0.03em;
+  vertical-align: -0.056em;
+}
 .top nav {
   display: flex;
   gap: 26px;

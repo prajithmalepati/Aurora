@@ -13,6 +13,7 @@ import { OVER, SIDE_PANEL, TICKS } from "@/lib/openLayers"
 import { useSorted } from "@/lib/useSorted"
 import { duration } from "@/mix/wall"
 import { isPlayable, usePlayerStore } from "@/stores/playerStore"
+import { useLearnt } from "@/stores/soughtStore"
 import type { AlbumInfo, Song } from "@/types"
 import { fetchAlbum } from "./fetchAlbum"
 
@@ -62,7 +63,7 @@ export function AlbumPage({ albums, at, onAlbum, onBack }: AlbumPageProps) {
   }, [album, key])
 
   const here = read?.key === key ? read : null
-  const given = useMemo(() => here?.songs ?? [], [here])
+  const given = useLearnt(useMemo(() => here?.songs ?? [], [here]))
   const { songs, sorting } = useSorted(given, key)
   const playable = useMemo(() => songs.filter(isPlayable), [songs])
   const from = { kind: "album", name: album.album_name, by: album.album_artist } as const

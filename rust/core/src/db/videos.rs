@@ -28,7 +28,7 @@ const NOTES: [&str; 47] = [
     "album", "out", "now",
 ];
 
-const LANGUAGES: [&str; 14] = [
+pub(crate) const LANGUAGES: [&str; 14] = [
     "telugu", "tamil", "hindi", "kannada", "malayalam", "bengali", "marathi", "punjabi", "english", "spanish", "korean", "japanese", "french",
     "german",
 ];

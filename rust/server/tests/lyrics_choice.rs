@@ -144,3 +144,15 @@ async fn a_search_goes_by_the_listeners_words_and_says_when_it_cannot() {
     assert_eq!(w.ask("GET", "/api/songs/2/lyrics/search", None).await.0, StatusCode::NOT_FOUND);
     assert_eq!(w.ask("PUT", "/api/songs/1/lyrics/choice", Some(json!({ "text": "  " }))).await.0, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn words_that_come_too_early_are_set_right_until_there_are_others() {
+    let _one = ONE.lock().await;
+    let w = world("Telugu evenings", TELUGU).await;
+    assert_eq!(w.words().await["shift_ms"], 0);
+    assert_eq!(w.ask("PUT", "/api/songs/1/lyrics/shift", Some(json!({"ms": -1500}))).await.0, StatusCode::OK);
+    assert_eq!(w.words().await["shift_ms"], -1500);
+    assert_eq!(w.ask("PUT", "/api/songs/9/lyrics/shift", Some(json!({"ms": 1}))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.choose(json!({"hit": 8})).await["shift_ms"], 0);
+    assert_eq!(w.words().await["shift_ms"], 0);
+}

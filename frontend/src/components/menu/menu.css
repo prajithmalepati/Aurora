@@ -48,8 +48,9 @@
 .app-menu-head::before {
   content: "";
   position: absolute;
-  inset: 0 0 -40px;
-  background: radial-gradient(150px 96px at 34px 30px, color-mix(in oklab, var(--edge) 34%, transparent), transparent);
+  inset: 0;
+  /* gone before the buttons under it begin */
+  background: radial-gradient(190px 100% at 40px 0, color-mix(in oklab, var(--edge) 38%, transparent), transparent);
   pointer-events: none;
 }
 .app-menu-head > * {
