@@ -19,6 +19,7 @@ mod opus;
 pub mod peaks;
 pub mod remote;
 pub mod waveforms;
+pub mod named_file;
 mod webm;
 
 use regex::Regex;

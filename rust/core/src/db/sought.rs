@@ -10,6 +10,7 @@ use super::matching::{Found, Matcher, artist_keys, strict};
 use super::queries::{Facts, ImportSong, chrono_now};
 use super::servers::HandOver;
 use super::waiting;
+use crate::scanner::named_file::Words;
 use crate::scanner::parse_artists;
 
 /// Where a source has a song.
@@ -215,6 +216,30 @@ pub fn known_songs(conn: &Connection, source: &str) -> Result<Vec<(i64, Outside)
     let mut stmt = conn.prepare("SELECT id, external_id, artwork_url FROM songs WHERE source = 'addon:' || ?1 AND external_id IS NOT NULL")?;
     let songs = stmt.query_map([source], |r| Ok((r.get(0)?, Outside { id: r.get(1)?, cover: r.get(2)? })))?;
     Ok(songs.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A song of a source as the library has it: what a file of it says, and the address of its cover. None for one that is
+/// not in there.
+pub fn words_of(conn: &Connection, source: &str, id: &str) -> Result<Option<(Words, Option<String>)>> {
+    let read = conn.query_row(
+        "SELECT title, artist, COALESCE(album_tag, album), album_artist, year, track_number, disc_number, isrc, artwork_url FROM songs \
+         WHERE source = 'addon:' || ?1 AND external_id = ?2 ORDER BY artwork_url IS NULL, id LIMIT 1",
+        [source, id],
+        |r| {
+            let words = Words {
+                title: r.get(0)?,
+                artist: r.get::<_, Option<String>>(1)?.filter(|artist| artist != NOBODY),
+                album: r.get(2)?,
+                album_artist: r.get(3)?,
+                year: r.get(4)?,
+                track: r.get(5)?,
+                disc: r.get(6)?,
+                isrc: r.get(7)?,
+            };
+            Ok((words, r.get(8)?))
+        },
+    );
+    Ok(read.optional()?)
 }
 
 /// Before a playlist goes: what came with it and nobody did anything with goes along.

@@ -145,7 +145,7 @@ async fn limit(State(state): State<Arc<AppState>>, Json(body): Json<Limit>) -> R
     show(State(state)).await
 }
 
-/// GET /api/kept/played — whether songs of a source Aurora brings along are kept once they have played, and which are.
+/// GET /api/kept/played — whether songs of a source Aurora brings along are saved once they have played, and which are.
 async fn played(State(state): State<Arc<AppState>>) -> Response {
     let db_path = match db_path(&state) {
         Ok(p) => p,
@@ -162,7 +162,7 @@ struct Switch {
     on: bool,
 }
 
-/// PUT /api/kept/played — `{"on": bool}`. Switched off, the kept ones are removed.
+/// PUT /api/kept/played — `{"on": bool}`. Switched off, no more are saved.
 async fn keep_played(State(state): State<Arc<AppState>>, Json(body): Json<Switch>) -> Response {
     let db_path = match db_path(&state) {
         Ok(p) => p,
@@ -171,7 +171,7 @@ async fn keep_played(State(state): State<Arc<AppState>>, Json(body): Json<Switch
     let music = if body.on { most_music(&state).await } else { None };
     let done = tokio::task::spawn_blocking(move || kept::played::switch(&db_path, body.on, music)).await;
     if !matches!(done, Ok(Ok(()))) {
-        return failed(if body.on { "This could not be saved" } else { "Some kept songs could not be removed" });
+        return failed("This could not be saved");
     }
     played(State(state)).await
 }
@@ -188,7 +188,7 @@ struct Place {
     path: PathBuf,
 }
 
-/// PUT /api/kept/played/place — `{"path": "…"}`: Aurora's folder for these songs is made there, and the kept ones move.
+/// PUT /api/kept/played/place — `{"path": "…"}`: Aurora's folder for these songs is made there, and the files move.
 async fn place(State(state): State<Arc<AppState>>, Json(body): Json<Place>) -> Response {
     let db_path = match db_path(&state) {
         Ok(p) => p,
@@ -197,6 +197,6 @@ async fn place(State(state): State<Arc<AppState>>, Json(body): Json<Place>) -> R
     match tokio::task::spawn_blocking(move || kept::played::move_to(&db_path, &body.path)).await {
         Ok(Ok(())) => played(State(state)).await,
         Ok(Err(e)) if e.kind() == ErrorKind::NotFound => envelope::bad_request("Aurora cannot write in this folder").into_response(),
-        _ => failed("The kept songs could not be moved. They are where they were."),
+        _ => failed("The songs could not be moved. They are where they were."),
     }
 }

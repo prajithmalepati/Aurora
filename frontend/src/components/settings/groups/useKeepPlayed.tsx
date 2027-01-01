@@ -9,12 +9,14 @@ import { keepPlayed, lookAtPlayed, movePlayed, usePlayed } from "@/stores/played
 import { Action, Switch } from "../controls"
 import type { DrawnSetting } from "./useConnections"
 
-/** Songs from YouTube that stay once they have played. */
+const NAME = "Save songs I've played"
+
+/** Songs from YouTube that are saved as files once they have played. */
 export function useKeepPlayed(): DrawnSetting[] {
   const status = usePlayed((s) => s.status)
   const [busy, setBusy] = useState(false)
   if (!status) return []
-  const { on, songs, bytes, limit, folder, reachable } = status
+  const { on, songs, bytes, limit, full, folder, reachable } = status
   const change = async (how: () => Promise<void>) => {
     setBusy(true)
     try {
@@ -35,18 +37,20 @@ export function useKeepPlayed(): DrawnSetting[] {
     await useKept.getState().setLimit(gb)
     await lookAtPlayed()
   }
-  const kept = songs === 0 ? "Nothing is kept yet." : `${songs.toLocaleString()} ${songs === 1 ? "song" : "songs"}, ${sizeWords(bytes)}.`
+  const saved = songs === 0 ? "Nothing is saved yet." : `${songs.toLocaleString()} ${songs === 1 ? "song" : "songs"}, ${sizeWords(bytes)}.`
   const row: DrawnSetting = {
-    id: "keep-played", group: "connections", section: "YouTube", name: "Keep songs after I've played them",
-    words: "youtube keep kept offline without internet connection download storage space limit gb",
+    id: "keep-played", group: "connections", section: "YouTube", name: NAME,
+    words: "youtube keep kept save saved download file mp3 opus offline without internet connection download storage space limit gb",
     line: on
-      ? <>{kept} When the space is full, the ones you have not played for longest make room. Switching this off removes them from this {device}.</>
-      : <>A song from one of your playlists or your library then plays again without internet and without yt-dlp.</>,
+      ? <>{saved} {full ? "The space is full: no more are saved until you allow more." : songs === 0 ? "A song becomes a file once it has played." : `They stay on this ${device} when you switch this off.`}</>
+      : onAndroid
+        ? <>A song from one of your playlists or your library then plays again without internet and without yt-dlp.</>
+        : <>A song from one of your playlists or your library becomes a music file, with its title, artist, album and cover. It plays in any player, and here without internet.</>,
     press: busy ? undefined : () => void toggle(),
     control: (
       <>
         {on && <KeptLimit limit={limit} onChange={(gb) => void setLimit(gb)} />}
-        <Switch label="Keep songs after I've played them" on={on} busy={busy} onChange={() => void toggle()} />
+        <Switch label={NAME} on={on} busy={busy} onChange={() => void toggle()} />
       </>
     ),
   }
@@ -54,8 +58,8 @@ export function useKeepPlayed(): DrawnSetting[] {
   if (!on || onAndroid) return [row]
   return [row, {
     id: "keep-played-folder", group: "connections", section: "YouTube", name: "Folder for these songs",
-    words: "youtube keep kept offline folder location path drive disk move where saved",
-    line: reachable ? folder : <>{folder} cannot be reached. Until it can, songs play from YouTube and none are kept.</>,
+    words: "youtube keep kept save saved files offline folder location path drive disk move where saved",
+    line: reachable ? folder : <>{folder} cannot be reached. Until it can, songs play from YouTube and none are saved.</>,
     control: "__TAURI_INTERNALS__" in window ? <Action busy={busy} onClick={() => void chooseFolder()}>Change</Action> : null,
   }]
 }

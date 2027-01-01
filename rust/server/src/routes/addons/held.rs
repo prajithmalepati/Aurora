@@ -6,7 +6,6 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use aurora_core::db::sought::Outside;
 use aurora_core::scanner::levels::{self, Growing, HZ};
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -518,7 +517,7 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
     let (state, song) = (state.clone(), song.clone());
     tokio::spawn(async move {
         let Name { addon_id, external_id, .. } = &song.name;
-        let Some(Outside { cover, .. }) = played::wanted(&state, addon_id, external_id).await else {
+        let Some((words, cover)) = played::wanted(&state, addon_id, external_id).await else {
             // it may come into the library while it is held
             lock(&song.sound).kept = false;
             return;
@@ -528,8 +527,9 @@ fn keep(state: &Arc<AppState>, song: &Arc<Song>) {
             Some(url) => fetch_large_cover(&state.addon_state, owner.as_ref(), &url).await.ok().map(|picture| (url, picture)),
             None => None,
         };
-        if let Err(e) = played::keep(&state, addon_id, external_id, (kind, bytes), cover).await {
-            eprintln!("  {addon_id}: {external_id} is not kept on this computer: {e}");
+        let file = played::Song { source: addon_id, id: external_id, words, kind, bytes, cover };
+        if let Err(e) = played::keep(&state, file).await {
+            eprintln!("  {addon_id}: {external_id} is not saved on this computer: {e}");
         }
     });
 }
