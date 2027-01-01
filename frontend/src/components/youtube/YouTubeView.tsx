@@ -1,11 +1,13 @@
 /* A search on YouTube, for listeners who have yt-dlp and have switched it on. What it finds plays right away; nothing goes into the library until it is
    asked to. */
+import { useState } from "react"
 import { Check, Plus } from "lucide-react"
 import { ViewHeader } from "@/components/layout/ViewHeader"
 import { menuProps } from "@/components/menu/menuProps"
 import { MoreButton } from "@/components/menu/MoreButton"
 import { songsTarget } from "@/components/menu/targets"
 import { AlbumArt } from "@/components/songs/AlbumArt"
+import { NewToYou } from "@/components/youtube/NewToYou"
 import { Equalizer } from "@/components/ui/Equalizer"
 import { Nothing } from "@/components/ui/Nothing"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -57,7 +59,9 @@ export function YouTubeView() {
         {source === null ? (
           <Nothing place={{ kind: "source-off", name }} onAction={() => openSettings("connections")} />
         ) : status === "idle" ? (
-          <Nothing place={{ kind: "to-search", name }} />
+          chooseFor ? <Nothing place={{ kind: "to-search", name }} /> : (
+            <NewToYou source={source.id} row={(song, at, others) => <FoundRow key={song.id} song={song} at={at} onPlay={() => void playFound(song, others)} />} />
+          )
         ) : status === "unreachable" ? (
           <Nothing place={fault ? { kind: "yt-dlp", ...fault } : { kind: "offline", name }} onAction={() => void load(source.id, { again: true })} />
         ) : status === "here" && !some ? (
@@ -102,7 +106,8 @@ function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay:
   const playing = usePlayerStore((s) => s.isPlaying && s.currentSong?.id === song.id)
   const adding = useYouTubeStore((s) => s.adding.has(song.id))
   const add = useYouTubeStore((s) => s.addToLibrary)
-  const here = !isGuest(song)
+  const [added, setAdded] = useState(false)
+  const here = added || !isGuest(song)
   const target = () => songsTarget([song], { play: onPlay })
   const menu = menuProps(target)
   return (
@@ -141,7 +146,7 @@ function FoundRow({ song, at, onPlay, onUse }: { song: Song; at: number; onPlay:
         title={here ? "In your library" : "Add to library"}
         onClick={(e) => {
           e.stopPropagation()
-          void add(song)
+          void add(song).then((mine) => setAdded(!!mine))
         }}
       >
         {here ? <Check className="h-4 w-4" strokeWidth={1.75} /> : <Plus className="h-4 w-4" strokeWidth={1.75} />}

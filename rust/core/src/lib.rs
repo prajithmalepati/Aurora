@@ -6,6 +6,7 @@ pub mod big_library;
 pub mod csv_list;
 pub mod db;
 pub mod filter;
+mod genres;
 pub mod home_address;
 pub mod jellyfin;
 pub mod lyrics;

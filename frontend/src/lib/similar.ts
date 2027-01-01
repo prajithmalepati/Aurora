@@ -1,4 +1,7 @@
-/* Songs that go well after one that plays from YouTube, so that its queue does not end. */
+/* Songs that go well after one: from YouTube, so that its queue does not end, or else from the library. */
+import { goesWith } from "@/lib/goesWith"
+import { isGuest } from "@/lib/guestSongs"
+import { nameOf } from "@/lib/songName"
 import { comesWithAurora } from "@/lib/songSource"
 import { toast } from "@/lib/toast"
 import { newLoad } from "@/mix/play"
@@ -17,13 +20,6 @@ const player = () => usePlayerStore.getState()
 const markOf = ({ queueSeq, queue }: { queueSeq: number; queue: Song[] }) => `${queueSeq}:${queue.length}`
 /** What was asked for it, once: whoever asks again waits for the same answer. */
 let asked: { mark: string; answer: Promise<boolean> } | null = null
-
-/** The same for "Paper Boats", "Paper Boats (Live)" and "PAPER BOATS [Lyrics]": nobody wants the same song next. */
-function nameOf({ title }: Song): string {
-  const lower = title.toLowerCase()
-  const bare = lower.replace(/[([][^)\]]*[)\]]/g, "").replace(/[^\p{L}\p{N}]+/gu, "")
-  return bare || lower
-}
 
 /** Those of `songs` whose names were not heard and do not come. */
 function fresh(songs: Song[]): Song[] {
@@ -65,6 +61,14 @@ export async function playFound(song: Song, others: Song[], load = newLoad()): P
   if (!(await bringSimilar(song).catch(() => false)) && player().queueSeq === queueSeq) player().extendQueue([], fresh(others))
 }
 
+async function bringFitting(song: Song): Promise<boolean> {
+  if (isGuest(song)) return false
+  const { queueSeq } = player()
+  const songs = fresh((await goesWith([song.id])).map((one) => one.song))
+  if (player().queueSeq === queueSeq) player().extendQueue([], songs)
+  return songs.length > 0
+}
+
 /** Plays `song`, or leaves it playing, with similar ones in place of the queue. */
 export async function playSimilar(song: Song): Promise<void> {
   const { currentSong, isPlaying, onlyCurrent, togglePlay } = player()
@@ -73,8 +77,10 @@ export async function playSimilar(song: Song): Promise<void> {
     onlyCurrent()
     if (!isPlaying) togglePlay()
   }
-  if (await bringSimilar(song)) toast.success(`Songs like "${song.title}" come next`)
-  else toast.info(`YouTube has no songs like "${song.title}"`)
+  const asked = readySource() !== null
+  // without an answer from there the library has one
+  if ((await bringSimilar(song).catch(() => false)) || (await bringFitting(song).catch(() => false))) toast.success(`Songs like "${song.title}" come next`)
+  else toast.info(asked ? `There are no songs like "${song.title}"` : `Your library has no songs like "${song.title}"`)
 }
 
 /** While the app is there: similar songs join a queue of YouTube while its last song plays, so that none has to be waited for. */

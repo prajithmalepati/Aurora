@@ -643,6 +643,10 @@ async function firstSong({ page }) {
     for (let i = 0; i < 80 && !(await heard()); i++) await sleep(100)
     check("first song: it is in the history, and not in the library", (await heard())?.guest === true && (await apiCall("GET", "/songs?search=Paper%20Lanterns%20Tide")).meta.total === 0)
     await page.evaluate(() => window.__auroraTest.player.getState().stop())
+    await playQueue(page, [await heard()])
+    for (let i = 0; i < 100 && !((await readState(page)).seek > 0.3); i++) await sleep(100)
+    check("first song: from the history it plays again", (await title()) === "Paper Lanterns Tide" && (await readState(page)).seek > 0.3, JSON.stringify(await readState(page)).slice(0, 200))
+    await page.evaluate(() => window.__auroraTest.player.getState().stop())
 
     // the same with a playlist from elsewhere
     const name = `First list ${Date.now()}`
@@ -2292,6 +2296,29 @@ async function lookingBack({ page, lib }) {
   await main.getByRole("heading", { level: 1, name: "History" }).waitFor()
   await main.locator("[data-at]").first().waitFor()
   check("looking back: Escape goes back to the plays", true)
+}
+
+/** Under a playlist stand songs that go with it, and why; a press puts one into it. */
+async function goesWithPlaylist({ page, lib }) {
+  const songs = ["len_300s.flac", "len_45s.flac", "len_20s.flac"].map((file) => lib.get(file))
+  const made = []
+  for (const [name, list] of [["e2e rain", songs], ["e2e drive", songs.slice(0, 2)]]) {
+    made.push((await apiCall("POST", "/playlists", { name })).data.id)
+    for (const song of list) await apiCall("POST", `/playlists/${made.at(-1)}/songs`, { song_id: song.id })
+  }
+  await page.reload()
+  await page.locator(".night-sidebar").getByText("e2e drive", { exact: true }).click()
+  const goes = page.getByRole("region", { name: "Goes with this playlist" })
+  const row = goes.locator("li").filter({ hasText: "Also in e2e rain" })
+  await row.waitFor()
+  check("goes with: one that stands beside them in another list, and says so", (await row.locator("b").innerText()) === songs[2].title)
+  check("goes with: none that is there already", (await goes.getByText(songs[0].title, { exact: true }).count()) === 0)
+  await shot(page, "goes-with")
+  await row.getByRole("button", { name: `Add ${songs[2].title} to this playlist` }).click()
+  await row.waitFor({ state: "detached" })
+  const there = (await apiCall("GET", `/playlists/${made[1]}`)).data.songs.map((song) => song.id)
+  check("goes with: a press puts it into the playlist", there.length === 3 && there[2] === songs[2].id, JSON.stringify(there))
+  for (const id of made) await apiCall("DELETE", `/playlists/${id}`)
 }
 
 /** History takes a new listen while it is open, keeps the place, and says how little was heard. */
@@ -4773,6 +4800,14 @@ async function youTube({ page }) {
     await main.getByText("Search YouTube for a song or an artist.").waitFor()
     check("youtube: yt-dlp is not started before something is searched for", youtube.asked().length === 0, youtube.asked().join())
     await shot(page, "03-empty")
+    await main.getByRole("button", { name: "Find some" }).click()
+    await main.getByText("Play a few songs first").waitFor()
+    const song = { external_id: youtube.id(1), title: "Paper Lanterns Tide", artist: "Mira Vale", duration: 30 }
+    await apiCall("POST", "/addons/aurora.youtube/heard", { song, started_at: Math.floor(Date.now() / 1000) - 600, listened_ms: 30_000 })
+    await main.getByRole("button", { name: "Find some" }).click()
+    await main.getByRole("heading", { name: /^Because you play / }).first().waitFor({ timeout: 20_000 })
+    check("youtube: on a press it finds songs like those played most", (await main.locator("[data-at]").count()) > 0 && (await main.getByRole("button", { name: "Others" }).count()) === 1)
+    await shot(page, "03b-new-to-you")
     await type("tide")
     await row("Night Bus Home").waitFor()
     const found = await main.locator("[data-at] p:first-child").allInnerTexts()
@@ -5298,6 +5333,7 @@ const SCENARIOS = {
   "listen-skip": listenSkip,
   "history-live": historyLive,
   "looking-back": lookingBack,
+  "goes-with": goesWithPlaylist,
   "playlist-fade": playlistFade,
   "tidy-tags": tidyTags,
   usability,

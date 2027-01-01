@@ -13,6 +13,8 @@ use anyhow::Result;
 use rusqlite::{Connection, Row};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::genres;
+
 /// The songs that were meant.
 #[derive(Debug, Default, PartialEq)]
 pub struct Found {
@@ -89,6 +91,14 @@ impl Entry {
             }
         }
         let mut about = text(7)?.to_string();
+        // "rock" finds what its shop calls "Рок"
+        for genre in genres::split(text(7)?) {
+            let one = genres::one_name(genre);
+            if !genre.eq_ignore_ascii_case(&one) {
+                about.push(' ');
+                about.push_str(&one);
+            }
+        }
         if let Some(year) = row.get::<_, Option<i64>>(8)? {
             about.push_str(&format!(" {year}"));
         }

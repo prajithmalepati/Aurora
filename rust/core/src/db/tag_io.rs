@@ -163,7 +163,8 @@ impl Library {
     pub(super) fn read(conn: &Connection) -> Result<Self> {
         let mut library = Library { by_path: HashMap::new(), by_name: HashMap::new() };
         let mut stmt = conn.prepare(
-            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs WHERE source <> 'server:0' ORDER BY id",
+            "SELECT id, file_path, title, artist, duration, COALESCE(album_tag, album) FROM songs \
+             WHERE source <> 'server:0' AND missing_since IS NOT 'heard' ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((

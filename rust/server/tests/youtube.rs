@@ -435,6 +435,10 @@ async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_
     let history = get(&f.app, "/api/history").await.json();
     let plays: Vec<_> = history["data"].as_array().unwrap().iter().map(|play| (&play["listened_ms"], &play["song"]["title"], &play["song"]["guest"])).collect();
     assert_eq!(plays, [(&json!(5_000), &json!("Paper Boats"), &json!(true)), (&json!(190_000), &json!("Paper Boats"), &json!(true))]);
+    // it plays from there by what its source calls it
+    assert_eq!(history["data"][0]["song"]["external_id"], ONE);
+    let id = &history["data"][0]["song"]["id"];
+    assert_eq!(post(&f, "/api/songs/by-ids", json!({"ids": [id]})).await.json()["data"][0]["external_id"], ONE);
     for list in ["/api/songs", "/api/songs?search=paper", "/api/albums"] {
         assert_eq!(get(&f.app, list).await.json()["data"], json!([]), "{list}");
     }
@@ -445,15 +449,23 @@ async fn a_song_that_is_only_heard_is_in_the_history_and_in_no_list_until_it_is_
     let (list, _) = brought_in(&f, &[line]).await;
     assert_eq!(songs_of(&f, list).await[0]["guest"], Value::Null);
 
+    assert_eq!(known_in_search(&f).await, Value::Null);
+
     // added, it is a song of the library with the plays it had
     let added = post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.json();
     assert_eq!((&added["data"]["play_count"], &added["data"]["guest"]), (&json!(1), &Value::Null));
     assert_eq!(post(&f, &format!("/api/addons/{ID}/save"), song.clone()).await.status, StatusCode::CONFLICT);
     assert_eq!(get(&f.app, "/api/history").await.json()["data"].as_array().unwrap().len(), 2);
+    assert_eq!(known_in_search(&f).await, added["data"]["id"]);
 
     let mut wrong = heard(now, 9_000);
     wrong["song"]["external_id"] = json!("--exec=abcd");
     assert_eq!(post(&f, &uri, wrong).await.status, StatusCode::BAD_REQUEST);
+}
+
+/// The song of the library that the first one found is, by its id.
+async fn known_in_search(f: &Fixture) -> Value {
+    search(f, "paper").await.json()["data"]["tracks"][0]["song_id"].take()
 }
 
 /// What YouTube calls a song, once it was found there.

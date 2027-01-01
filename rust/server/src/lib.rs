@@ -246,6 +246,7 @@ pub fn build_router_with(state: Arc<AppState>, door: Arc<assistant::Door>) -> ax
             axum::routing::get(routes::list_songs).post(routes::create_song),
         )
         .route("/api/songs/by-ids", axum::routing::post(routes::songs_by_ids))
+        .route("/api/songs/goes-with", axum::routing::post(routes::goes_with))
         .route("/api/songs/details", axum::routing::put(routes::edit_details))
         .route(
             "/api/songs/details/restore",

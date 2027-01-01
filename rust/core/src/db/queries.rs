@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::db::search::Found;
@@ -33,7 +34,7 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN 2 ELSE 1 END AS missing
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN s.external_id ELSE 1 END AS missing
 FROM songs s
 LEFT JOIN song_tags st ON s.id = st.song_id
 LEFT JOIN tags t ON st.tag_id = t.id
@@ -101,9 +102,24 @@ mod col {
     pub(crate) const V21_FIELDS: usize = 29;
 }
 
-/// What the `missing` column of a song says: its file is gone, or it was heard from outside and is not in the library.
-const GONE: i64 = 1;
-const HEARD: i64 = 2;
+/// What the `missing` column of a song says.
+enum Standing<'a> {
+    Here,
+    /// its file is gone, or its server no longer has it
+    Gone,
+    /// it was heard from outside and never was in the library; its source knows it by this
+    Heard(&'a str),
+}
+
+impl<'a> Standing<'a> {
+    fn read(row: &'a rusqlite::Row, at: usize) -> rusqlite::Result<Self> {
+        Ok(match row.get_ref(at)? {
+            ValueRef::Text(id) => Self::Heard(std::str::from_utf8(id).unwrap_or_default()),
+            ValueRef::Integer(1) => Self::Gone,
+            _ => Self::Here,
+        })
+    }
+}
 
 /// `missing_since` of a song that was played from a source and never added: the history keeps it, and everything that
 /// shows the library leaves it out, as it does a song whose file is gone.
@@ -128,12 +144,17 @@ fn push_v21_fields(
         if row.get::<_, bool>(first + 7)? {
             obj.insert("edited".into(), true.into());
         }
-        // there only when its file is gone, or its server no longer has it; or when it was heard and never was in the library
-        match row.get(first + 8)? {
-            GONE => obj.insert("missing".into(), true.into()),
-            HEARD => obj.insert("guest".into(), true.into()),
-            _ => None,
-        };
+        // nothing for most
+        match Standing::read(row, first + 8)? {
+            Standing::Here => {}
+            Standing::Gone => {
+                obj.insert("missing".into(), true.into());
+            }
+            Standing::Heard(id) => {
+                obj.insert("guest".into(), true.into());
+                obj.insert("external_id".into(), id.into());
+            }
+        }
     }
     Ok(song)
 }
@@ -813,7 +834,7 @@ SELECT
     COALESCE((SELECT x.play_count FROM aurora_ext x WHERE x.song_id = s.id), 0) AS play_count,
     (SELECT x.last_played_at FROM aurora_ext x WHERE x.song_id = s.id) AS last_played_at,
     s.user_edits IS NOT NULL AS edited,
-    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN 2 ELSE 1 END AS missing,
+    CASE WHEN s.missing_since IS NULL THEN 0 WHEN s.missing_since = 'heard' THEN s.external_id ELSE 1 END AS missing,
     s.album_tag AS album_tag
 FROM songs s
 JOIN playlist_songs ps ON s.id = ps.song_id
@@ -2298,7 +2319,7 @@ pub fn saved_tracks(
     addon_id: &str,
     external_ids: &[&str],
 ) -> Result<std::collections::HashMap<String, i64>> {
-    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2")?;
+    let mut stmt = conn.prepare("SELECT id FROM songs WHERE source = ?1 AND external_id = ?2 AND missing_since IS NOT 'heard'")?;
     let source = format!("addon:{addon_id}");
     let mut saved = std::collections::HashMap::new();
     for external_id in external_ids {
