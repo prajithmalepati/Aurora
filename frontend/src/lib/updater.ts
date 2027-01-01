@@ -25,6 +25,7 @@ export function checkForUpdates(manual: boolean): Promise<void> {
 }
 
 async function look(): Promise<void> {
+  if (onAndroid) return githubFallbackCheck()
   const store = useUpdateStore.getState()
   try {
     const { invoke } = await import("@tauri-apps/api/core")
@@ -96,7 +97,8 @@ export function isNewerVersion(latest: string, current: string): boolean {
 }
 
 /**
- * Linux deb fallback: compare running version against latest GitHub release.
+ * For a phone and an installed Linux package, which the updater cannot replace: compares with the newest release on
+ * GitHub and opens it, on a phone the app's file. A release without one is none for a phone.
  */
 async function githubFallbackCheck(): Promise<void> {
   const store = useUpdateStore.getState()
@@ -104,14 +106,15 @@ async function githubFallbackCheck(): Promise<void> {
     const { getVersion } = await import("@tauri-apps/api/app")
     const current = await getVersion()
 
-    const { data } = await api.get<{ data: { version: string; page: string } }>("/update/newest")
+    const { data } = await api.get<{ data: { version: string; page: string; phone: string | null } }>("/update/newest")
     // Strip leading 'v' for comparison
     const latestClean = data.version.replace(/^v/, "")
     const currentClean = current.replace(/^v/, "")
 
     if (!latestClean) return store.setLookFailed()
-    if (isNewerVersion(latestClean, currentClean)) {
-      const install = async () => { await openUrl(data.page) }
+    const file = onAndroid ? data.phone : data.page
+    if (file && isNewerVersion(latestClean, currentClean)) {
+      const install = async () => { await openUrl(file) }
       store.setAvailable(latestClean, install)
       if (!byHand) showUpdateToast(latestClean, install)
     } else {
@@ -135,7 +138,7 @@ export function lookedWhen(at: number, now = new Date(), language?: string): str
 function showUpdateToast(version: string, onInstall: () => void) {
   toast(`Aurora ${version} is available`, {
     duration: 10000,
-    action: { label: "Install", onClick: onInstall },
+    action: { label: onAndroid ? "Download" : "Install", onClick: onInstall },
   })
 }
 
@@ -144,8 +147,7 @@ function showUpdateToast(version: string, onInstall: () => void) {
  * Delays 4s to avoid competing with cold-start I/O.
  */
 export function scheduleStartupUpdateCheck(): void {
-  // the releases there are for computers
-  if (startupCheckDone || onAndroid) return
+  if (startupCheckDone) return
   startupCheckDone = true
   setTimeout(() => {
     void checkForUpdates(false)

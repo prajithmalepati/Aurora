@@ -97,7 +97,7 @@ describe("toQuery", () => {
       ["tag:5", `'say "hi"'`],
       ['genre:12" mix', `genre:'12" Mix'`],
       ['artist:the"best"', `(artist:'The "Best"' OR albumartist:'The "Best"')`],
-      ["artist:ac/dc", '(artist:"AC/DC" OR albumartist:"AC/DC")'],
+      ["artist:ac/dc(live)&|~", '(artist:"AC/DC (live) & | ~" OR albumartist:"AC/DC (live) & | ~")'],
     ]) {
       const out = query([[key, 1]])
       expect(out.query).toBe(written)

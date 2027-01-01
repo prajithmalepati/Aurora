@@ -17,16 +17,16 @@ pub mod moved_folder;
 mod open;
 mod opus;
 pub mod peaks;
+pub mod artists;
 pub mod remote;
 pub mod waveforms;
 pub mod named_file;
 mod webm;
 
-use regex::Regex;
 use std::path::Path;
-use std::sync::LazyLock;
 
 use crate::recording;
+use artists::{Credit, credit};
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -76,6 +76,8 @@ pub struct ScannedMetadata {
 /// Year, genre, track, disc, album artist and the recording's ids read from a file's tags.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TagFields {
+    /// `None` if the file names nobody.
+    pub artist: Option<Credit>,
     pub year: Option<i64>,
     pub genre: Option<String>,
     pub track_number: Option<i64>,
@@ -112,6 +114,7 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
         (!s.is_empty()).then(|| s.to_string())
     };
     TagFields {
+        artist: Some(credit(&raw_artist(tag))).filter(|who| !who.each.is_empty()),
         year: tag_year(t).map(i64::from),
         genre: t.genre().and_then(|g| non_empty(&g)),
         track_number: t.track().map(i64::from),
@@ -120,9 +123,7 @@ fn tag_fields_from_tag(tag: Option<&lofty::tag::Tag>) -> TagFields {
             t.get_string(ItemKey::DiscNumber)
                 .and_then(|v| v.split('/').next()?.trim().parse().ok())
         }),
-        album_artist: t
-            .get_string(ItemKey::AlbumArtist)
-            .and_then(non_empty),
+        album_artist: t.get_string(ItemKey::AlbumArtist).map(credit).filter(|who| !who.each.is_empty()).map(|who| who.shown),
         isrc: t.get_strings(ItemKey::Isrc).find_map(recording::isrc),
         mbid: t.get_strings(ItemKey::MusicBrainzRecordingId).find_map(recording::mbid),
     }
@@ -143,81 +144,6 @@ pub fn read_tag_fields(file_path: &str) -> Option<TagFields> {
     Some(tag_fields_from_tag(
         tagged.primary_tag().or_else(|| tagged.first_tag()),
     ))
-}
-
-// ---------------------------------------------------------------------------
-// Pure functions — parse_artists, format_tier
-// ---------------------------------------------------------------------------
-
-/// Split a string on common artist delimiters.
-/// Regex: `\s*[;/\\,]\s*|\s*&\s*|\x00`
-fn split_on_delimiters(s: &str) -> Vec<String> {
-    static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\s*[;/\\,]\s*|\s*&\s*|\x00"#).expect("a fixed pattern"));
-    RE.split(s)
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-/// Parse a multi-artist string into (primary_artist, all_artists, featured_artists).
-///
-/// Splits on common delimiters: `; / \ , &` plus NUL bytes.
-/// Artists after `feat.` / `ft.` are treated as featured/guest artists.
-/// Returns `(primary_artist, all_artists, featured_opt)`.
-pub fn parse_artists(artist_string: &str) -> (String, Vec<String>, Option<Vec<String>>) {
-    let trimmed = artist_string.trim();
-    if trimmed.is_empty() {
-        return ("Unknown Artist".to_string(), vec![], None);
-    }
-
-    let s = trimmed;
-
-    // Detect feat/ft sections: `(?:\s+|^)(?:feat\.|ft\.)\s+`
-    static FEAT_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)(?:\s+|^)(?:feat\.|ft\.)\s+"#).expect("a fixed pattern"));
-
-    let (before_feat, featured_raw) = if let Some(mat) = FEAT_RE.find(s) {
-        let start = mat.start();
-        let end = mat.end();
-        (
-            s[..start].trim().to_string(),
-            Some(s[end..].trim().to_string()),
-        )
-    } else {
-        (s.to_string(), None)
-    };
-
-    let primary_parts = split_on_delimiters(&before_feat);
-    let featured_parts: Vec<String> = match &featured_raw {
-        Some(raw) if !raw.is_empty() => split_on_delimiters(raw),
-        _ => vec![],
-    };
-
-    if primary_parts.is_empty() {
-        if !featured_parts.is_empty() {
-            let primary_artist = featured_parts[0].clone();
-            let all_artists = featured_parts.clone();
-            let featured = if featured_parts.len() > 1 {
-                Some(featured_parts[1..].to_vec())
-            } else {
-                None
-            };
-            (primary_artist, all_artists, featured)
-        } else {
-            (s.to_string(), vec![s.to_string()], None)
-        }
-    } else {
-        let primary_artist = primary_parts[0].clone();
-        let mut all_artists = primary_parts;
-        all_artists.extend(featured_parts.clone());
-        let featured = if !featured_parts.is_empty() {
-            Some(featured_parts)
-        } else {
-            None
-        };
-        (primary_artist, all_artists, featured)
-    }
 }
 
 /// Quality rank of a format.
@@ -280,6 +206,7 @@ fn determine_format(path: &Path) -> String {
 }
 
 /// Every track artist of a tag as one text.
+/// What a file names as its artist; several with "; " between.
 fn raw_artist(tag: Option<&lofty::tag::Tag>) -> String {
     let artists = tag.map(|t| t.get_strings(lofty::tag::ItemKey::TrackArtist).collect::<Vec<_>>());
     artists.unwrap_or_default().join("; ")
@@ -429,12 +356,9 @@ pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    // Artist — join multiple values with "; " then parse
-    let raw_artist = raw_artist(tag);
-
     let tag_fields = tag_fields_from_tag(tag);
 
-    let (artist, all_artists, featured_artists) = parse_artists(&raw_artist);
+    let who = credit(&raw_artist(tag));
 
     // File format
     let file_format = determine_format(path);
@@ -447,10 +371,10 @@ pub(crate) fn read_metadata(file_path: &str) -> Option<ScannedMetadata> {
 
     Some(ScannedMetadata {
         title: title.trim().to_string(),
-        artist: artist.trim().to_string(),
+        artist: who.shown,
         album,
-        artists: all_artists,
-        featured_artists,
+        artists: who.each,
+        featured_artists: who.guests,
         duration,
         file_path: stored_path(path),
         file_format,
@@ -521,118 +445,6 @@ mod tests {
         assert_eq!((fields.isrc.as_deref(), fields.mbid.as_deref()), (Some("USABC1100001"), Some(id)));
     }
 
-    // ----- parse_artists tests -----
-
-    #[test]
-    fn test_parse_artists_simple() {
-        let (primary, all, featured) = parse_artists("Radiohead");
-        assert_eq!(primary, "Radiohead");
-        assert_eq!(all, vec!["Radiohead"]);
-        assert_eq!(featured, None);
-    }
-
-    #[test]
-    fn test_parse_artists_semicolon() {
-        let (primary, all, featured) = parse_artists("Artist A; Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-        assert_eq!(featured, None);
-    }
-
-    #[test]
-    fn test_parse_artists_slash() {
-        let (primary, all, _featured) = parse_artists("Artist A / Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-    }
-
-    #[test]
-    fn test_parse_artists_backslash() {
-        let (primary, all, _featured) = parse_artists("Artist A \\ Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-    }
-
-    #[test]
-    fn test_parse_artists_comma() {
-        let (primary, all, _featured) = parse_artists("Artist A, Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-    }
-
-    #[test]
-    fn test_parse_artists_ampersand() {
-        let (primary, all, _featured) = parse_artists("Artist A & Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-    }
-
-    #[test]
-    fn test_parse_artists_nul() {
-        let (primary, all, _featured) = parse_artists("Artist A\x00Artist B");
-        assert_eq!(primary, "Artist A");
-        assert_eq!(all, vec!["Artist A", "Artist B"]);
-    }
-
-    #[test]
-    fn test_parse_artists_feat() {
-        let (primary, all, featured) = parse_artists("Main Artist feat. Guest Artist");
-        assert_eq!(primary, "Main Artist");
-        assert_eq!(all, vec!["Main Artist", "Guest Artist"]);
-        assert_eq!(featured, Some(vec!["Guest Artist".to_string()]));
-    }
-
-    #[test]
-    fn test_parse_artists_ft() {
-        let (primary, all, featured) = parse_artists("Main Artist ft. Guest Artist");
-        assert_eq!(primary, "Main Artist");
-        assert_eq!(all, vec!["Main Artist", "Guest Artist"]);
-        assert_eq!(featured, Some(vec!["Guest Artist".to_string()]));
-    }
-
-    #[test]
-    fn test_parse_artists_feat_case_insensitive() {
-        let (primary, _all, featured) = parse_artists("Main Artist FEAT. Guest");
-        assert_eq!(primary, "Main Artist");
-        assert_eq!(featured, Some(vec!["Guest".to_string()]));
-    }
-
-    #[test]
-    fn test_parse_artists_multiple_featured() {
-        let (primary, all, featured) = parse_artists("Main feat. Guest1; Guest2");
-        assert_eq!(primary, "Main");
-        assert_eq!(all, vec!["Main", "Guest1", "Guest2"]);
-        assert_eq!(
-            featured,
-            Some(vec!["Guest1".to_string(), "Guest2".to_string()])
-        );
-    }
-
-    #[test]
-    fn test_parse_artists_empty() {
-        let (primary, all, featured) = parse_artists("");
-        assert_eq!(primary, "Unknown Artist");
-        assert_eq!(all, Vec::<String>::new());
-        assert_eq!(featured, None);
-    }
-
-    #[test]
-    fn test_parse_artists_whitespace_only() {
-        let (primary, all, featured) = parse_artists("   ");
-        assert_eq!(primary, "Unknown Artist");
-        assert_eq!(all, Vec::<String>::new());
-        assert_eq!(featured, None);
-    }
-
-    #[test]
-    fn test_parse_artists_only_featured() {
-        // When before-feat is empty but featured exists
-        let (primary, all, _featured) = parse_artists("feat. Guest");
-        assert_eq!(primary, "Guest");
-        assert_eq!(all, vec!["Guest"]);
-        // featured_parts[1..] is empty, so featured = None
-    }
-
     // ----- format_tier tests -----
 
     #[test]
@@ -644,26 +456,6 @@ mod tests {
     #[test]
     fn test_format_tier_empty() {
         assert_eq!(format_tier(""), 0);
-    }
-
-    // ----- split_on_delimiters tests -----
-
-    #[test]
-    fn test_split_mixed_delimiters() {
-        let parts = split_on_delimiters("A; B / C \\ D, E & F");
-        assert_eq!(parts, vec!["A", "B", "C", "D", "E", "F"]);
-    }
-
-    #[test]
-    fn test_split_trim() {
-        let parts = split_on_delimiters("  A  ;  B  ");
-        assert_eq!(parts, vec!["A", "B"]);
-    }
-
-    #[test]
-    fn test_split_empty_parts() {
-        let parts = split_on_delimiters(";;;");
-        assert!(parts.is_empty());
     }
 
     // ----- read_tag_fields tests -----

@@ -1,10 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::sync::Mutex;
-
-use aurora_server::AppState;
-
 /// EX_CONFIG: the database could not be opened or migrated; retrying cannot help.
 const EXIT_FATAL_STARTUP: i32 = 78;
 
@@ -73,29 +69,11 @@ async fn main() -> anyhow::Result<()> {
     let closed = std::env::var("AURORA_LAST_EXIT").is_ok_and(|v| v == "closed");
     aurora_core::scanner::settle_last_exit(!closed);
 
-    // Start background file watcher (native FS events, debounced)
-    let (watcher_handle, _shutdown) =
-        aurora_server::background_watcher::start_background_watcher(db_path.clone());
-    println!("  Background watcher: started");
-
-    aurora_core::scanner::backfill::spawn_backfill(db_path.clone());
-    aurora_core::scanner::waveforms::start(db_path.clone());
-
     let aurora_token = std::env::var("AURORA_TOKEN").ok().filter(|t| !t.is_empty());
     if aurora_token.is_some() {
         println!("  Token:   configured (auth enabled)");
     }
-
-    let addon_state = Arc::new(aurora_server::routes::addons::AddonState::of(&conn));
-
-    let state = Arc::new(AppState {
-        conn: Mutex::new(conn),
-        db_path: Some(db_path.clone()),
-        readers: Default::default(),
-        addon_state,
-        watcher_handle: Some(watcher_handle),
-        aurora_token,
-    });
+    let (state, _shutdown) = aurora_server::start(db_path.clone(), conn, aurora_token);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     println!("Listening on {addr}");

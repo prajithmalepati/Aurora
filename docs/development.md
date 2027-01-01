@@ -88,6 +88,8 @@ SITE_FILES=/path/to/that/folder npx vite --config vite.site.config.ts
 
 ## Installers
 
-A `v*` tag builds and signs the Windows and Linux installers. The workflow "Desktop Build" can also be started by hand for a test build.
+A `v*` tag builds and signs the Windows and Linux installers and the phone app. The workflow "Desktop Build" can also be started by hand for a test build.
+
+The phone app is signed with a key of its own, which `scripts/android-key.sh` makes once: with another one no phone would take the update. A repository without the secrets `ANDROID_KEYSTORE` and `ANDROID_KEY_PASSWORD` releases the installers alone. What builds it, `.github/actions/android-apk`, is what the Android trial (branch `try/android`) builds and tries in an emulator.
 
 The Windows installer's own pages are in `frontend/src-tauri/installer/look.nsh`, with their picture `scene.jpg`; `installer.nsi` beside them is a copy of Tauri's template with each change marked `AURORA`, and `installer-hooks.nsh` one folder up holds what else happens on install and removal. When the Tauri CLI is updated, take the template of the bundler version it uses (the build log names it; tag `tauri-bundler-v<version>` of tauri-apps/tauri), redo the marked changes, name the version in its head comment, and compare `pages/reinstall.nsh` with `AuroraDetect` and `PageLeaveReinstall`'s use in `look.nsh`.

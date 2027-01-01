@@ -21,10 +21,11 @@ describe("fold", () => {
 })
 
 describe("facet values", () => {
-  it("splits genre on semicolon and NUL only, once per song", () => {
-    const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}]))
+  it("splits genre on semicolon, slash and NUL, once per song", () => {
+    const index = buildIndex(library([{ genre: "Rock; Pop\0 Rock ;" }, { genre: "R&B/Soul, Funk" }, {}, { genre: "Rock/Hard Rock; Singer/Songwriter" }]))
     expect(codesOf(index, "genre", 0)).toEqual(["rock", "pop"])
-    expect(codesOf(index, "genre", 1)).toEqual(["r&b/soul, funk"])
+    expect(codesOf(index, "genre", 1)).toEqual(["r&b", "soul, funk"])
+    expect(codesOf(index, "genre", 3)).toEqual(["rock", "hard rock", "singer/songwriter"])
     expect(codesOf(index, "genre", 2)).toEqual([])
   })
 

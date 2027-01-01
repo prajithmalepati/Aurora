@@ -462,6 +462,25 @@ const MIGRATIONS: &[Migration] = &[
         version: 16,
         stmts: &["CREATE TABLE IF NOT EXISTS lyrics_shift (song_id INTEGER PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE, ms INTEGER NOT NULL)"],
     },
+    // Version 17 (v2.4): `artist` names everybody the file names. It was the first of them, and "AC/DC" was "AC". Until
+    // the files are read again (scanner/backfill.rs, servers.rs) the names stand there one by one.
+    Migration {
+        version: 17,
+        stmts: &[
+            "UPDATE songs SET artist = (SELECT group_concat(value, ', ') FROM json_each(songs.artists)), \
+             metadata_version = CASE WHEN source LIKE 'server:%' THEN 0 ELSE MIN(metadata_version, 1) END \
+             WHERE CASE WHEN json_valid(artists) THEN json_array_length(artists) ELSE 0 END > 1 \
+             AND (source NOT LIKE 'server:%' AND file_path IS NOT NULL \
+                  OR source IN (SELECT 'server:' || id FROM servers WHERE kind = 'webdav'))",
+            "UPDATE songs SET album_artist = aurora_credit(album_artist) \
+             WHERE aurora_credit(album_artist) <> album_artist AND source NOT LIKE 'server:%' \
+             AND CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.album_artist') END IS NULL",
+            // what a person typed stays; what the file says beside it is read again
+            "UPDATE songs SET metadata_version = MIN(metadata_version, 1) \
+             WHERE CASE WHEN json_valid(user_edits) THEN json_type(user_edits, '$.artist') END IS NOT NULL \
+             AND source NOT LIKE 'server:%' AND file_path IS NOT NULL",
+        ],
+    },
 ];
 
 /// First version applied atomically (statements + stamp in one transaction).
@@ -958,7 +977,7 @@ mod tests {
         for (i, m) in MIGRATIONS.iter().enumerate() {
             assert_eq!(m.version, i as i64 + 1, "MIGRATIONS[{i}] has version {}", m.version);
         }
-        assert_eq!(CURRENT_VERSION, 16);
+        assert_eq!(CURRENT_VERSION, 17);
     }
 
     #[test]

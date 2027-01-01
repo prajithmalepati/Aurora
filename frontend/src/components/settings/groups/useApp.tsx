@@ -78,7 +78,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   const update: [string, React.ReactNode] = {
     idle: current,
     error: current,
-    available: [`Aurora ${availableVersion} is ready`, "Your library and settings stay as they are."],
+    available: [`Aurora ${availableVersion} is ready`, onAndroid ? "Your browser gets the file. Open it there to install it. Your library stays as it is." : "Your library and settings stay as they are."],
     downloading: [`Aurora ${availableVersion} is on its way`, "You can go on listening."],
     installed: ["The update is in place", "Close Aurora and open it again to use it."],
   }[status] as [string, React.ReactNode]
@@ -91,7 +91,7 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
   const all: Setting[] = [
       {
         id: "update", group: "app", section: "This app", name: update[0], line: update[1], words: "update version upgrade check install new",
-        control: status === "available" && install ? <Action go onClick={() => void install()}>Install</Action>
+        control: status === "available" && install ? <Action go onClick={() => void install()}>{onAndroid ? "Download" : "Install"}</Action>
           : status === "downloading" || status === "installed" ? <span className="set-value">{status === "installed" ? "Done" : "Loading…"}</span>
           : <Action busy={asking} onClick={() => void check()}>{asking ? "Checking…" : when || lookFailed ? "Check again" : "Check now"}</Action>,
       },
@@ -144,8 +144,8 @@ export function useApp(): { settings: Setting[]; dialogs: React.ReactNode } {
         control: <Action onClick={details}>Copy</Action>, press: details,
       },
   ]
-  // a phone gets no updates from here, has no keys, and no folder to open a path in
-  const notOnPhone = ["update", "keys", "log", "data"]
+  // a phone has no keys, and no folder to open a path in
+  const notOnPhone = ["keys", "log", "data"]
   return {
     settings: onAndroid ? all.filter((s) => !notOnPhone.includes(s.id)) : all,
     dialogs: <KeyboardShortcutsOverlay open={keysOpen} onOpenChange={setKeysOpen} />,

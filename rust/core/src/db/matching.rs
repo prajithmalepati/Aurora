@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use super::path_finder::{PathFinder, file_name, wanted_name};
 use super::queries::ImportSong;
 use crate::album_name;
-use crate::scanner::parse_artists;
+use crate::scanner::artists;
 
 /// Seconds between two readings of the length of one recording.
 const SAME_S: f64 = 3.0;
@@ -154,18 +154,15 @@ pub(super) fn loose(title: &str) -> String {
     if plain.is_empty() { title.clone() } else { plain }
 }
 
-/// The first artist, as the scanner takes it; empty when there is none.
+/// The first artist; empty when there is none.
 fn artist_key(names: &str) -> String {
-    if names.trim().is_empty() {
-        return String::new();
-    }
-    let first = strict(&parse_artists(names).0);
+    let first = artists::cut(names).first().map(|name| strict(name)).unwrap_or_default();
     if first == "unknown artist" { String::new() } else { first }
 }
 
 /// Every artist of a song, as [`artist_key`] writes the first one.
 pub(super) fn artist_keys(names: &str) -> Vec<String> {
-    parse_artists(names).1.iter().map(|name| strict(name)).filter(|name| !name.is_empty() && name != "unknown artist").collect()
+    artists::cut(names).iter().map(|name| strict(name)).filter(|name| !name.is_empty() && name != "unknown artist").collect()
 }
 
 /// "Harbor (Deluxe Edition)" and "Harbor - Original Motion Picture Soundtrack" are the album "Harbor".

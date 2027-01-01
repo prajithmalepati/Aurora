@@ -1,7 +1,7 @@
 /* The library as typed columns. Everything a click needs is prepared here once (integer codes,
    folded search text, sort orders), so that filtering only walks arrays. */
 import { api } from "@/lib/api"
-import { artistKey, artistsOf } from "./artists"
+import { artistKey, artistsOf, firstArtist } from "@/lib/artists"
 
 export interface Named {
   id: number
@@ -98,10 +98,11 @@ export function fold(text: string): string {
 const LENGTHS: Record<string, string> = { short: "Under 3 min", mid: "3 to 5 min", long: "Over 5 min" }
 const lengthOf = (seconds: number) => (seconds < 180 ? "short" : seconds <= 300 ? "mid" : "long")
 const eraOf = (year: number | null) => (year ? `${Math.floor(year / 10) * 10}s` : "unknown")
+/** "Rock/Hard Rock/Metal" are three, "Singer/Songwriter" is one. */
 const genresOf = (genre: string | null) =>
   genre
     ? // eslint-disable-next-line no-control-regex -- tag files separate several genres with NUL
-      genre.split(/[;\u0000]/).map((g) => g.trim()).filter(Boolean)
+      genre.split(/[;\u0000]|(?<!\bsinger\s*)\/|\/(?!\s*songwriter)/i).map((g) => g.trim()).filter(Boolean)
     : []
 
 const lower = (text: string | null) => (text ?? "").toLowerCase()
@@ -207,7 +208,7 @@ function coverName(songs: SongColumns, i: number): string {
   if (songs.album_artist[i]) return JSON.stringify(["albumartist", lower(songs.album_artist[i]), album])
   const picture = songs.art[i] || songs.artwork_url[i]
   if (picture) return JSON.stringify(["picture", picture, album])
-  return JSON.stringify(["artist", lower(songs.artist[i]), album])
+  return JSON.stringify(["artist", lower(firstArtist(songs.artist[i] ?? "")), album])
 }
 
 function buildCovers(songs: SongColumns) {

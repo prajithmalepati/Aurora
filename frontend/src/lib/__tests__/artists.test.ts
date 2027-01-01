@@ -11,6 +11,8 @@ describe("the artists of a credit", () => {
     ["Ava, Tyler, The Creator", ["Ava", "Tyler, The Creator"]],
     ["Earth, Wind & Fire", ["Earth, Wind & Fire"]],
     ["Simon & Garfunkel", ["Simon & Garfunkel"]],
+    ["10,000 Maniacs; Ava", ["10,000 Maniacs", "Ava"]],
+    ["Axwell /\\ Ingrosso", ["Axwell /\\ Ingrosso"]],
   ])("%s", (credit, names) => expect(artistsOf([credit])).toEqual([names]))
 
   it("takes two people apart once one of them is heard alone", () => {

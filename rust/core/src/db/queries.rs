@@ -9,6 +9,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::filter;
+use crate::scanner::artists::cut;
 use crate::serializer;
 
 // ── Song queries ──────────────────────────────────────────────────────────
@@ -1858,6 +1859,8 @@ struct AlbumMember {
     served: Option<(String, String)>,
 }
 
+const VARIOUS: &str = "Various Artists";
+
 /// The artist of a song without those featured on it: "A feat. B" and "A (ft. B)" are by A.
 fn main_artist(artist: &str) -> &str {
     let lower = artist.to_ascii_lowercase();
@@ -1886,11 +1889,11 @@ fn album_place(file_path: Option<&str>, source: &str, external_id: Option<&str>)
 /// - songs with an album artist: by album name and that artist. "A, B" is the album of "A": a source names the words'
 ///   writer with one song of a film and not with the next;
 /// - songs without one: those of one album name in one folder. Their artist is the one they all have (featured artists
-///   aside), else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
+///   aside), or whom they all name first, else "Various Artists". Where the folder's songs of that name that do have an album artist all name the
 ///   same one, they join it;
 /// - songs released from a film (`of_film`): their album artist is that of the single, so it counts only if a person
 ///   typed it. The others join the songs of that very album in their folder, else they are one album wherever they lie;
-/// - songs without an album: by their artist.
+/// - songs without an album: by their artist, featured artists aside.
 ///
 /// With `gone`, songs marked missing count too.
 fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album>> {
@@ -1940,7 +1943,7 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
             }
             None if from_film => singles.entry((name, place()?)).or_default().push(member),
             None if has_album => unnamed.entry((name, place()?)).or_default().push(member),
-            None => found.entry((name, member.artist.clone())).or_default().push(member),
+            None => found.entry((name, main_artist(&member.artist).to_string())).or_default().push(member),
         }
     }
     let mut films: HashMap<String, Vec<AlbumMember>> = HashMap::new();
@@ -1952,8 +1955,14 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
         }
     }
     let common_artist = |songs: &[AlbumMember]| {
-        let one = songs.first().map(|first| main_artist(&first.artist));
-        one.filter(|one| songs.iter().all(|s| main_artist(&s.artist) == *one)).unwrap_or("Various Artists").to_string()
+        let Some(one) = songs.first().map(|song| main_artist(&song.artist)) else { return VARIOUS.to_string() };
+        if songs.iter().all(|s| main_artist(&s.artist) == one) {
+            return one.to_string();
+        }
+        // the album of Ava, who sings one of its songs with Ben
+        let alone = |artist: &str| cut(artist).into_iter().next().unwrap_or_default();
+        let first = alone(one);
+        if songs.iter().all(|s| alone(&s.artist) == first) { first } else { VARIOUS.to_string() }
     };
     for (name, songs) in films {
         found.entry((name, common_artist(&songs))).or_default().extend(songs);

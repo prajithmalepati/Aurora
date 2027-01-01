@@ -11,7 +11,7 @@ use super::queries::{Facts, ImportSong, chrono_now};
 use super::servers::HandOver;
 use super::waiting;
 use crate::scanner::named_file::Words;
-use crate::scanner::parse_artists;
+use crate::scanner::artists::credit;
 
 /// Where a source has a song.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,13 +66,13 @@ pub(super) fn take_in(tx: &Connection) -> Result<usize> {
         let id = if let Some(id) = made.get(&key) {
             *id
         } else {
-            let (_, artists, featured) = parse_artists(&song.artist);
+            let who = credit(&song.artist);
             let Facts { album_artist, year, disc, track } = &song.facts;
             insert.execute(params![
                 song.title,
                 if song.artist.is_empty() { NOBODY } else { &song.artist },
-                (!artists.is_empty()).then(|| serde_json::to_string(&artists)).transpose()?,
-                featured.map(|names| serde_json::to_string(&names)).transpose()?,
+                (!who.each.is_empty()).then(|| serde_json::to_string(&who.each)).transpose()?,
+                who.guests.map(|names| serde_json::to_string(&names)).transpose()?,
                 song.album,
                 song.duration.map(|d| d.round() as i64),
                 source,

@@ -10,7 +10,10 @@ vi.mock("@tauri-apps/plugin-updater", () => ({
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "2.2.0" }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
 vi.mock("@/lib/toast", () => ({ toast: vi.fn() }))
+const where = vi.hoisted(() => ({ phone: false }))
+vi.mock("@/lib/android", () => ({ get onAndroid() { return where.phone } }))
 
+import { openUrl } from "@tauri-apps/plugin-opener"
 import { toast } from "@/lib/toast"
 
 const kept = new Map<string, string>()
@@ -76,6 +79,21 @@ describe("a look for a newer version", () => {
     expect(check).toHaveBeenCalledWith("look_for_update")
     expect(fetched.mock.calls.map(([url]) => url)).toEqual(["http://localhost:8001/api/update/newest"])
     expect(store.getState()).toMatchObject({ status: "available", availableVersion: "2.3.0" })
+  })
+
+  it("on a phone offers the file of the app, and no release that has none", async () => {
+    where.phone = true
+    const release = { version: "v2.3.0", page: "https://g/page", phone: null as string | null }
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => ({ ok: true, json: async () => ({ data: release }) })))
+    const { checkForUpdates, store } = await started()
+    await checkForUpdates(true)
+    expect(store.getState()).toMatchObject({ status: "idle", newest: { version: "2.2.0" } })
+    release.phone = "https://g/a.apk"
+    await checkForUpdates(true)
+    await store.getState().install!()
+    expect(openUrl).toHaveBeenCalledWith("https://g/a.apk")
+    expect(check).not.toHaveBeenCalled()
+    where.phone = false
   })
 
   it("is timed in words", async () => {

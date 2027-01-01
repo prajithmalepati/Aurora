@@ -418,10 +418,10 @@ const os = system()
 if (os) {
   root.dataset.system = os
   for (const link of all<HTMLAnchorElement>("[data-get]")) {
-    link.href = os === "windows" ? FILES.windows : "#install"
-    link.textContent = os === "windows" ? "Download for Windows" : "Download for Linux"
+    link.href = os === "linux" ? "#install" : FILES[os]
+    link.textContent = { windows: "Download for Windows", linux: "Download for Linux", android: "Download for Android" }[os]
   }
-  for (const text of all("[data-os]")) text.textContent = os === "windows" ? "Linux too" : "Windows too"
+  for (const text of all("[data-os]")) text.textContent = { windows: "Linux and Android too", linux: "Windows and Android too", android: "Windows and Linux too" }[os]
 }
 for (const link of all<HTMLAnchorElement>("[data-file]")) link.href = FILES[link.dataset.file as keyof typeof FILES]
 one("[data-credits]").append(
