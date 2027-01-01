@@ -11,6 +11,7 @@ describe("changesLibrary", () => {
       ["POST", "/tags/import"],
       ["POST", "/watch/2/scan"],
       ["POST", "/addons/x/save"],
+      ["POST", "/library/file"],
     ]
     expect(writes.filter(([method, path]) => !changesLibrary(method, path))).toEqual([])
   })
@@ -20,6 +21,10 @@ describe("changesLibrary", () => {
       ["GET", "/songs"],
       ["POST", "/songs/by-ids"],
       ["POST", "/songs/12/played"],
+      ["POST", "/songs/goes-with"],
+      ["POST", "/addons/x/heard"],
+      ["POST", "/addons/x/ahead/abc"],
+      ["POST", "/library/file?look=true"],
       ["POST", "/filter"],
       ["POST", "/tags/import?dry_run=1"],
       ["POST", "/playback/now-playing"],
