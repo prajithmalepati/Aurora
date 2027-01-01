@@ -315,6 +315,7 @@
 .steps-line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 9px 12px; border-radius: 10px; background: var(--fill); font-size: 13px; user-select: text; }
 .get { display: grid; justify-items: start; gap: 14px; font-size: 14px; }
 .get > div, .get > details { width: 100%; }
+.get-why { font-size: 13px; color: var(--text-2); }
 .get summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .get .steps { margin-top: 14px; }
 .get-here { font-size: 14px; }

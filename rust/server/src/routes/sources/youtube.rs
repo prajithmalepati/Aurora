@@ -223,6 +223,10 @@ impl Source for YouTube {
         Box::pin(self.program.take(file))
     }
 
+    fn has_deno(&self) -> Option<bool> {
+        self.program.has_deno()
+    }
+
     fn can_install(&self) -> bool {
         self.program.can_install()
     }

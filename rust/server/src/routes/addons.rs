@@ -722,7 +722,7 @@ pub async fn install_program(State(state): State<Arc<AppState>>, Path(addon_id):
         return envelope::not_found("Only a source of Aurora's own needs a program").into_response();
     };
     match source.install().await {
-        Ok(()) => envelope::ok(Value::Null, "ok").into_response(),
+        Ok(()) => envelope::ok(serde_json::json!({"deno": source.has_deno()}), "ok").into_response(),
         Err((status, words)) => detail(status, words),
     }
 }
@@ -1047,11 +1047,12 @@ pub async fn list_addons(State(state): State<Arc<AppState>>) -> Response {
                 let (id, base_url) = (addon["id"].as_str().unwrap_or(""), addon["base_url"].as_str().unwrap_or(""));
                 let has_key = kept_key(&state, id, base_url).is_some();
                 let source = state.addon_state.sources.at(base_url);
-                let known = source.map(|source| (source.is_ready(), source.can_install(), source.handed_over()));
+                let known = source.map(|source| (source.is_ready(), source.has_deno(), source.can_install(), source.handed_over()));
                 addon["has_key"] = has_key.into();
-                if let Some((ready, can_install, handed_over)) = known {
+                if let Some((ready, deno, can_install, handed_over)) = known {
                     addon["built_in"] = true.into();
                     addon["ready"] = ready.into();
+                    addon["deno"] = deno.into();
                     addon["can_install"] = can_install.into();
                     if let Some(version) = handed_over {
                         addon["file"] = serde_json::json!({"version": version});

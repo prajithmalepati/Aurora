@@ -2,11 +2,11 @@
 //!
 //! `songs.json`: the entries it knows, as yt-dlp lists them, each with the `url` of its sound, the one of its `opus` if it
 //! has that too, in how many seconds it `opens_in` if not at once and, if a label gave it, the `isrc` it is found by. `mode`, if it is there:
-//! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, or `stuck`, where a
+//! `offline`, `old`, `refused`, `long` for an answer without an end, `slow` for one that takes a second, `slower` for eight, or `stuck`, where a
 //! child of it writes into `alive` until it is ended. What it was asked is added to `asked`, a list a line.
 //!
-//! Under another name and asked to `install` something, it is winget: with yt-dlp it puts itself beside it under its own
-//! name, unless the mode is `refused`, and it adds what it was asked to `installed`.
+//! Under another name and asked to `install` something, it is winget: it puts itself beside it under the name of
+//! what it installs, unless the mode is `refused`, and it adds what it was asked to `installed`.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -40,9 +40,8 @@ fn main() -> anyhow::Result<()> {
         if mode.trim() == "refused" {
             std::process::exit(1);
         }
-        if args.iter().any(|a| a == "yt-dlp.yt-dlp") {
-            std::fs::copy(&program, here.join(format!("stand_in_yt_dlp{}", std::env::consts::EXE_SUFFIX)))?;
-        }
+        let name = if args.iter().any(|a| a == "yt-dlp.yt-dlp") { "stand_in_yt_dlp" } else { "deno" };
+        std::fs::copy(&program, here.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))?;
         return Ok(());
     }
     let mut config = String::new();
@@ -58,6 +57,7 @@ fn main() -> anyhow::Result<()> {
         "old" => fail("[youtube] Unable to extract the player; please report this issue. Confirm you are on the latest version"),
         "refused" => fail("[youtube:search] Unable to download API page: HTTP Error 429: Too Many Requests"),
         "slow" => std::thread::sleep(Duration::from_secs(1)),
+        "slower" => std::thread::sleep(Duration::from_secs(8)),
         "long" => loop {
             std::io::stdout().write_all(&[b' '; 65536])?;
         },

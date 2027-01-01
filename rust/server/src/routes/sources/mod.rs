@@ -67,6 +67,10 @@ pub trait Source: Send + Sync {
     fn take(&self, _file: Vec<u8>) -> Answer<'_, ()> {
         Box::pin(async { Err((StatusCode::CONFLICT, "This source takes no file.".to_string())) })
     }
+    /// Whether Deno is here, which that program works better with; `None` where it has no use for it.
+    fn has_deno(&self) -> Option<bool> {
+        None
+    }
     /// Whether the system can install the program it needs, at the listener's word.
     fn can_install(&self) -> bool {
         false

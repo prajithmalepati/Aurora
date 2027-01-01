@@ -49,19 +49,32 @@ it("shows the line to type where the system cannot install it, and a button wher
   await takeDown()
 
   const page = await open([{ ...youtube, can_install: true }])
-  api.post.mockRejectedValueOnce(new Error("Windows could not install yt-dlp. Is this computer online?"))
+  api.post.mockRejectedValueOnce(new Error("Windows could not install it. Is this computer online?"))
   await page.press("Install yt-dlp")
   expect(api.post).toHaveBeenCalledExactlyOnceWith("/addons/aurora.youtube/install", {})
   expect(page.text()).toContain("Is this computer online?")
 
   let done = () => {}
-  api.post.mockReturnValueOnce(new Promise<void>((resolve) => { done = resolve }))
+  api.post.mockReturnValueOnce(new Promise((resolve) => { done = () => resolve({ data: { deno: true } }) }))
   await page.press("Install yt-dlp")
   expect(page.text()).toContain("Windows is installing yt-dlp.")
   expect(page.text()).not.toContain("Is this computer online?")
   await act(async () => done())
   expect(page.button("Play from YouTube")).toMatchObject({ disabled: false, "aria-checked": false })
   expect(page.button("Install yt-dlp")).toBeUndefined()
+})
+
+it("offers Deno to whoever has yt-dlp without it, and says nothing where it is or has no use", async () => {
+  for (const deno of [true, null, undefined]) {
+    expect((await open([{ ...youtube, ready: true, can_install: true, deno }])).text()).not.toContain("Deno")
+    await takeDown()
+  }
+  expect((await open([{ ...youtube, ready: true, deno: false }])).button("Install Deno")).toBeUndefined()
+  await takeDown()
+  const page = await open([{ ...youtube, ready: true, can_install: true, deno: false }])
+  api.post.mockResolvedValueOnce({ data: { deno: true } })
+  await page.press("Install Deno")
+  expect(page.text()).not.toContain("Deno")
 })
 
 it("is switched on where yt-dlp is, and off where it has gone since", async () => {

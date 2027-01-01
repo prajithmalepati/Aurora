@@ -56,26 +56,28 @@ impl Winget {
         std::fs::symlink_metadata(&program).is_ok().then_some(program)
     }
 
-    /// Installs what is missing. It goes on when nobody waits for it any more, and whoever asks meanwhile waits for the same.
-    pub(super) async fn install(&self, here: impl Fn() -> bool + Send + 'static, deno_here: bool) -> Result<(), Refusal> {
+    /// Installs what is missing: `here` says whether yt-dlp and Deno are. It goes on when nobody waits for it any more, and
+    /// whoever asks meanwhile waits for the same.
+    pub(super) async fn install(&self, here: impl Fn() -> (bool, bool) + Send + 'static) -> Result<(), Refusal> {
         let program = self.program().ok_or_else(|| no(StatusCode::NOT_IMPLEMENTED, "Windows cannot install it on this computer."))?;
         let at_work = self.at_work.clone().lock_owned().await;
         let work = tokio::spawn(async move {
             let _at_work = at_work;
-            if here() {
-                return true;
-            }
-            // without it some songs may not play, and the others do
-            if !deno_here {
+            let (had_yt_dlp, had_deno) = here();
+            if !had_deno {
                 install(&program, DENO).await;
             }
-            install(&program, YT_DLP).await;
-            here()
+            if !had_yt_dlp {
+                install(&program, YT_DLP).await;
+            }
+            // most songs play without Deno: that it did not come matters to whoever asked for it alone
+            let (yt_dlp, deno) = here();
+            yt_dlp && (deno || !had_yt_dlp)
         });
         if work.await.unwrap_or(false) {
             Ok(())
         } else {
-            Err(no(StatusCode::BAD_GATEWAY, "Windows could not install yt-dlp. Is this computer online?"))
+            Err(no(StatusCode::BAD_GATEWAY, "Windows could not install it. Is this computer online?"))
         }
     }
 }
