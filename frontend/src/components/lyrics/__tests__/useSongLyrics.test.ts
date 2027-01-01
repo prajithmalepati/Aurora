@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 // a minimal stand-in for React's hooks: one drawing of one hook
 const h = vi.hoisted(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} })
-  return { state: null as unknown, leave: undefined as void | (() => void), song: null as unknown }
+  return { state: null as unknown, leave: undefined as void | (() => void), song: null as unknown, anyway: null as number | null }
 })
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
@@ -12,6 +12,7 @@ vi.mock("react", async (original) => ({
 }))
 vi.mock("@/stores/playerStore", () => ({ usePlayerStore: (pick: (state: unknown) => unknown) => pick({ currentSong: h.song }) }))
 vi.mock("@/stores/settingsStore", () => ({ useSettingsStore: () => true }))
+vi.mock("@/stores/lyricsChoiceStore", () => ({ useLyricsChoices: (pick: (state: unknown) => unknown) => pick({ revision: 0, anyway: h.anyway }) }))
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 
 import { api } from "@/lib/api"
@@ -73,4 +74,13 @@ it("asks the file when the request itself failed at once", async () => {
   useSongLyrics(1, true)
   await vi.advanceTimersByTimeAsync(1000)
   expect(asked()).toHaveLength(2)
+})
+
+it("holds back words in another language until the listener wants them", () => {
+  const lyrics = { source: "lrclib_other", synced: null, plain: "kaagaz ki naav", language: "Hindi" }
+  h.state = { songId: 1, online: true, lyrics }
+  expect(useSongLyrics(1, false)).toMatchObject({ lyrics: { plain: null }, heldBack: { language: "Hindi" } })
+  h.anyway = 1
+  expect(useSongLyrics(1, false)).toMatchObject({ lyrics, heldBack: null })
+  h.anyway = null
 })

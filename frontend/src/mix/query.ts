@@ -57,14 +57,16 @@ function term(index: LibraryIndex, group: GroupId, value: string, notes: Set<str
     return value === "unknown" ? "NOT year:>0" : null
   }
   if (group === "genre" || group === "artist") {
-    const quoted = quote(index.facets[group].values.find((v) => v.value === value)?.label ?? value)
-    if (quoted === null) return null
+    const found = index.facets[group].values.find((v) => v.value === value)
+    const ways = (found?.spellings ?? [found?.label ?? value]).map(quote)
+    if (ways.includes(null)) return null
     notes.add(
       group === "genre"
         ? "Genre matches by “contains”, ignoring case: “Pop” also takes “Synthpop”."
         : "Artist matches by “contains”, ignoring case: “Air” also takes “Jefferson Airplane”.",
     )
-    return `${group}:${quoted}`
+    const terms = ways.map((quoted) => `${group}:${quoted}`)
+    return terms.length > 1 ? `(${terms.join(" OR ")})` : terms[0]
   }
   const named = (group === "tag" ? index.tags : index.playlists).find((n) => String(n.id) === value)
   // the engine splits names on commas, so a name with one never matches

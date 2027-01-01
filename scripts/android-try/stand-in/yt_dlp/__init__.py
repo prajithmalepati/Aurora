@@ -6,6 +6,7 @@ import json
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -22,11 +23,20 @@ def reached(address):
 
 
 def refused(address):
-    try:
-        reached(address)
-    except urllib.error.URLError as e:
-        return isinstance(e.reason, ssl.SSLCertVerificationError)
-    return False
+    """True, or what happened instead: a site that does not answer says nothing about certificates, so it is asked again."""
+    said = ''
+    for _ in range(3):
+        try:
+            return f'took it, {reached(address)}'
+        except urllib.error.HTTPError as e:
+            return f'took it, {e.code}'
+        except OSError as e:
+            reason = getattr(e, 'reason', e)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                return True
+            said = repr(reason)
+        time.sleep(1)
+    return f'no answer, {said}'
 
 
 def main():
@@ -45,7 +55,7 @@ def main():
             'sums': hashlib.sha256(zlib.compress(b'a')).digest_size == 32, 'ctypes': ctypes.sizeof(ctypes.c_void_p) == 8,
             'programs': subprocess.run(['/system/bin/echo', 'a'], capture_output=True).stdout == b'a\n',
         }
-    title = 'All well' if all(parts.values()) else f'Not well: {parts}'
+    title = 'All well' if all(part is True for part in parts.values()) else f'Not well: {parts}'
     print(json.dumps({'entries': [{
         'id': 'aaaaaaaaaa1', 'title': title, 'channel': 'Test Tones - Topic', 'duration': 60, 'live_status': None, 'thumbnails': [],
     }]}))

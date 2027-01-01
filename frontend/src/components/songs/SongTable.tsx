@@ -522,9 +522,9 @@ export function SongTable({
     setHead(document.querySelector("[data-scroll-main] [data-head-tools]"))
   }, [])
 
-  const order = showSort && (
+  const order = (showSort || !phone) && (
     <>
-      <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />
+      {showSort && <SortDropdown value={sortDropdownValue} onChange={handleSortSelect} context={columnContext} />}
       {!phone && <ColumnPicker columnContext={columnContext} noRoom={noRoom.split(",")} />}
     </>
   )

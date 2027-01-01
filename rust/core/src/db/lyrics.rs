@@ -53,6 +53,21 @@ pub fn song_lookup(conn: &Connection, song_id: i64) -> Result<Option<SongLookup>
         .optional()?)
 }
 
+/// The names of the playlists a song is in.
+pub fn playlists_of(conn: &Connection, song_id: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT p.name FROM playlist_songs s JOIN playlists p ON p.id = s.playlist_id WHERE s.song_id = ?1",
+    )?;
+    let names = stmt.query_map([song_id], |r| r.get(0))?;
+    Ok(names.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The song's words are looked for anew the next time.
+pub fn forget(conn: &Connection, song_id: i64) -> Result<()> {
+    conn.execute("DELETE FROM lyrics_cache WHERE song_id = ?1", [song_id])?;
+    Ok(())
+}
+
 pub fn get_cached(conn: &Connection, song_id: i64) -> Result<Option<CachedLyrics>> {
     Ok(conn
         .query_row(
@@ -84,7 +99,7 @@ pub fn put_cached(conn: &Connection, song_id: i64, c: &CachedLyrics) -> Result<(
 /// the user's server stay; only "asked, none with times" is taken off them.
 pub fn forget_looked_up(conn: &Connection, song_id: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM lyrics_cache WHERE song_id = ?1 AND source IN ('lrclib', ?2)",
+        "DELETE FROM lyrics_cache WHERE song_id = ?1 AND source IN ('lrclib', 'lrclib_other', ?2)",
         params![song_id, SOURCE_NONE],
     )?;
     conn.execute(

@@ -6,7 +6,7 @@ export type PickMode = 1 | -1
 export const GROUPS: readonly { id: GroupId; label: string; multi: boolean }[] = [
   { id: "genre", label: "Genre", multi: true },
   { id: "era", label: "Era", multi: false },
-  { id: "artist", label: "Artist", multi: false },
+  { id: "artist", label: "Artist", multi: true },
   { id: "playlist", label: "Playlist", multi: true },
   { id: "tag", label: "Tag", multi: true },
   { id: "length", label: "Length", multi: false },

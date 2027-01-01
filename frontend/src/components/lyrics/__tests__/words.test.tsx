@@ -5,6 +5,7 @@ import type { Lyrics } from "@/types/lyrics"
 import { LyricsOffer } from "../LyricsOffer"
 import { LONG_WAIT_MS, withWaits } from "@/lib/lyrics"
 import { SyncedLyrics } from "../LyricsPanel"
+import { lengthOf, nothingHere } from "../say"
 import { followTop, HOLD_MS, holder } from "../useFollow"
 
 // the stores read what was kept as they are loaded
@@ -43,6 +44,24 @@ describe("under words that cannot follow the song", () => {
   it("says nothing when the words have times", () => {
     expect(offer(timed, false)).toBe("")
     expect(offer(timed, true)).toBe("")
+  })
+})
+
+describe("where no words are shown", () => {
+  it("says why", () => {
+    expect(nothingHere(none, null)).toBe("No lyrics found for this song.")
+    expect(nothingHere({ ...none, source: "refused" }, null)).toBe("You said this song has no lyrics.")
+    expect(nothingHere(none, { language: "hindi" })).toBe("Found lyrics in Hindi, but this song seems to be in another language.")
+  })
+  it("looks for no others once the listener has chosen", () => {
+    expect(offer({ ...plain, source: "typed" }, true)).toBe("")
+    expect(offer({ ...none, source: "refused" }, false)).toBe("")
+  })
+  it("tells words of another length from those of the song", () => {
+    expect(lengthOf({ duration: 241 }, { duration: 240 })).toBe("4:01")
+    expect(lengthOf({ duration: 351 }, { duration: 240 })).toBe("5:51, 1:51 longer")
+    expect(lengthOf({ duration: 200 }, { duration: 240 })).toBe("3:20, 0:40 shorter")
+    expect(lengthOf({ duration: null }, { duration: 240 })).toBe("")
   })
 })
 

@@ -1,7 +1,9 @@
 /* Lyrics on the song page: they stand in the sky, and the cover steps aside for them. */
 import { useEffect, useMemo, useRef } from "react"
+import { NothingHereWays } from "@/components/lyrics/LyricsFix"
 import { LyricsOffer } from "@/components/lyrics/LyricsOffer"
 import { PlainLines, Sung } from "@/components/lyrics/Pronunciation"
+import { nothingHere } from "@/components/lyrics/say"
 import { SteadyBox } from "@/components/lyrics/SteadyBox"
 import { WordTools } from "@/components/lyrics/Translation"
 import { useEnglish } from "@/components/lyrics/useEnglish"
@@ -23,7 +25,7 @@ const NO_LINES: LyricLine[] = []
 export function SkyLyrics({ songId }: { songId: number }) {
   const lifted = useStage((s) => s.lifted)
   const open = usePanelStore((s) => s.open === "lyrics") && lifted
-  const { loaded, lyrics, online, looking } = useSongLyrics(songId, open)
+  const { loaded, lyrics, heldBack, online, looking } = useSongLyrics(songId, open)
   const shown = useSettingsStore((s) => s.showPronunciation)
   const lines = useMemo(() => withLatin(lyrics?.synced || NO_LINES, lyrics?.latin, shown), [lyrics, shown])
   const sounds = lines.length > 0 ? lyrics?.latin : lyrics?.latin_plain
@@ -43,13 +45,14 @@ export function SkyLyrics({ songId }: { songId: number }) {
           <SkyLines lines={lines} english={song.english} />
         ) : (
           <SteadyBox lines={lyrics} grown={[song.english, shown]} className="sky-words" data-words={words ? "" : undefined} tabIndex={words ? 0 : undefined}>
-            {words ? <p><PlainLines text={words} latin={shown ? lyrics?.latin_plain : null} english={song.english} /></p> : <p role="status">{loaded ? "No lyrics found for this song." : "Looking for the words…"}</p>}
-            {loaded && !words && offer}
+            {words ? <p><PlainLines text={words} latin={shown ? lyrics?.latin_plain : null} english={song.english} /></p> : <p role="status">{loaded ? nothingHere(lyrics, heldBack) : "Looking for the words…"}</p>}
+            {loaded && !words && !heldBack && offer}
+            {loaded && !words && <NothingHereWays songId={songId} lyrics={lyrics} heldBack={heldBack} />}
           </SteadyBox>
         )}
       </div>
       {words && lines.length === 0 && offer}
-      <WordTools sounds={!!sounds} song={song} className="sky-sound" />
+      <WordTools sounds={!!sounds} song={song} words={lines.length > 0 || !!words} className="sky-sound" />
     </div>
   )
 }

@@ -887,5 +887,24 @@ html:not([data-over-rows]) .song-list { container-type: inline-size; }
 .translator-bar i { display: block; height: 100%; background: var(--night-lit); transform-origin: left; transition: transform 0.4s linear; }
 .translator-bar > span { min-width: 4ch; text-align: right; }
 .lyrics-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-3); }
+.lyrics-ways { display: flex; flex-wrap: wrap; gap: 8px; }
+.lyrics-none .lyrics-ways { justify-content: center; }
+.sky-lyrics .lyrics-ways { padding-top: 12px; pointer-events: auto; }
+.lyrics-search { display: flex; align-items: center; gap: 8px; }
+.lyrics-search .field { flex: 1; min-width: 0; }
+/* as high as it gets, so that the dialog does not jump with every search */
+.lyrics-hits { height: min(46vh, 420px); overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; transition: opacity 0.15s; }
+.lyrics-hits[aria-busy="true"] { opacity: 0.5; }
+.lyrics-hits > p { padding: 24px 10px; color: var(--text-3); }
+.lyrics-hit { display: grid; gap: 2px; width: 100%; padding: 10px; border-radius: 10px; text-align: left; cursor: pointer; }
+.lyrics-hit:hover, .lyrics-hit:focus-visible { background: var(--fill); }
+.lyrics-hit > span { display: flex; align-items: baseline; gap: 12px; }
+.lyrics-hit b { flex: 1; min-width: 0; font-size: 15px; font-weight: 560; }
+.lyrics-hit small { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lyrics-hit i { font-size: 13px; font-style: normal; color: var(--text-3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lyrics-own { height: min(46vh, 420px); padding: 12px 14px; resize: none; line-height: 1.5; }
+.lyrics-else { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -14px -8px; }
+.history-heads { display: flex; gap: 12px; font-size: 13px; line-height: 20px; font-weight: 450; letter-spacing: 0; color: var(--text-3); }
+.history-heads > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lyrics-none .lyrics-offer { align-items: center; text-align: center; }
 .sky-lyrics .lyrics-offer { padding-top: 12px; font-size: 14px; color: rgb(245 245 247 / 0.72); }

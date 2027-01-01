@@ -1646,11 +1646,102 @@ async function wordsInTime({ page, lib }) {
         const box = e.getBoundingClientRect()
         return Math.round(box.x + box.width / 2)
       }))
-    check("no words in the panel: all of it is centered", middles.length === 5 && Math.max(...middles) - Math.min(...middles) <= 1, middles.join())
+    check("no words in the panel: all of it is centered", middles.length === 6 && Math.max(...middles) - Math.min(...middles) <= 1, middles.join())
     await page.getByRole("button", { name: "Close lyrics panel" }).click()
   } finally {
     for (const path of [beside, besideNext, late]) rmSync(path, { force: true })
     await lookup(false)
+    server.close()
+  }
+}
+
+/** Words in another language are held back, and the listener can take them, find others, bring their own or say there are none. */
+async function ownLyrics({ page, lib }) {
+  const standIn = process.env.AURORA_LRCLIB_URL
+  if (!standIn?.startsWith("http://127.0.0.1:")) return check("own lyrics: a stand-in for LRCLIB is set", false, "AURORA_LRCLIB_URL")
+  const song = lib.get("len_45s.flac")
+  const timed = (lines) => lines.map((l, i) => `[00:${String(i * 5).padStart(2, "0")}.00]${l}`).join("\n")
+  const hindi = ["काग़ज़ की नाव चली जाए", "खिड़की आधी खुली रहे"]
+  const telugu = ["కాగితం పడవ వెళ్ళిపోతుంది", "కిటికీ సగం తెరిచి ఉంది"]
+  const hit = (id, album, duration, lines) => ({ id, trackName: "Paper boat", artistName: "Mira Vale", albumName: album, duration, syncedLyrics: timed(lines) })
+  const all = [hit(6, "Harbor (Hindi)", 99, hindi), hit(7, "Harbor", 45, telugu)]
+  const asked = []
+  const server = createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url, standIn)
+    asked.push(pathname)
+    res.setHeader("content-type", "application/json")
+    if (searchParams.get("q") === "nobody") return res.end("[]")
+    res.end(JSON.stringify(pathname === "/api/search" ? all : all.find((h) => pathname.endsWith(`/${h.id}`)) ?? all[0]))
+  })
+  await new Promise((done) => server.listen(Number(new URL(standIn).port), "127.0.0.1", done))
+  const { data: list } = await apiCall("POST", "/playlists", { name: "Telugu evenings", color: "#a78bfa" })
+  await apiCall("POST", `/playlists/${list.id}/songs`, { song_id: song.id })
+  const lookup = (on) => page.evaluate((on) => window.__auroraTest.settings.getState().setLyricsOnlineLookup(on), on)
+  const words = page.locator(".sky-lyrics")
+  const press = (name) => words.getByRole("button", { name, exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: /^Lyrics for / })
+  const gone = () => dialog.waitFor({ state: "detached" })
+  try {
+    await setCrossfade(page, 0)
+    await lookup(true)
+    await playQueue(page, [song])
+    await pressBar(page, "Open")
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    await words.getByText(/^Found lyrics in Hindi/).waitFor()
+    check("own lyrics: words in other letters than the playlist's are held back", (await words.getByText(hindi[0]).count()) === 0)
+    await shot(page, "lyrics-held-back")
+    await press("Show them anyway")
+    await words.getByText(hindi[0]).waitFor()
+
+    await press("Wrong lyrics?")
+    const hits = dialog.locator(".lyrics-hit")
+    await hits.nth(1).waitFor()
+    const first = await hits.first().innerText()
+    check("own lyrics: what is as long as the song stands first, with its first lines", first.includes(telugu[0]) && first.includes("Follows the song"), first)
+    check("own lyrics: another length is said", (await hits.nth(1).innerText()).includes("0:54 longer"), await hits.nth(1).innerText())
+    await shot(page, "lyrics-search")
+    await dialog.getByRole("textbox").fill("nobody")
+    await page.keyboard.press("Enter")
+    await dialog.getByText("Nothing found.").waitFor()
+    await dialog.getByRole("textbox").fill("paper boat")
+    await page.keyboard.press("Enter")
+    await hits.first().click()
+    await gone()
+    await words.getByText(telugu[0]).waitFor()
+    check("own lyrics: those picked are shown, and follow the song", (await words.locator(".sky-lines button").count()) === 2)
+
+    await press("Wrong lyrics?")
+    await dialog.getByRole("button", { name: "Write or paste them" }).click()
+    await dialog.getByRole("textbox").fill("my own paper boat\nand a window")
+    await shot(page, "lyrics-own")
+    await dialog.getByRole("button", { name: "Save" }).click()
+    await gone()
+    await words.getByText("my own paper boat").waitFor()
+    await page.reload()
+    const before = asked.length
+    await lookup(true)
+    await playQueue(page, [song])
+    await sleep(900)
+    await page.getByRole("button", { name: "Open lyrics" }).click()
+    const panel = page.locator("[data-side-panel]")
+    await panel.getByText("my own paper boat").waitFor()
+    check("own lyrics: they stay, and nothing is asked for them", asked.length === before, asked.slice(before).join(" "))
+    await shot(page, "lyrics-panel")
+
+    await panel.getByRole("button", { name: "Wrong lyrics?" }).click()
+    await dialog.getByRole("button", { name: "It has no lyrics" }).click()
+    await gone()
+    await panel.getByText("You said this song has no lyrics.").waitFor()
+    await shot(page, "lyrics-none")
+    await panel.getByRole("button", { name: "Look again" }).click()
+    await panel.getByText(/^Found lyrics in Hindi/).waitFor()
+    check("own lyrics: taken back, Aurora looks itself again", true)
+    await page.getByRole("button", { name: "Close lyrics panel" }).click()
+  } finally {
+    await lookup(false)
+    await apiCall("DELETE", `/playlists/${list.id}`)
+    await apiCall("DELETE", `/songs/${song.id}/lyrics/choice`)
     server.close()
   }
 }
@@ -2166,6 +2257,16 @@ async function historyLive({ page, lib }) {
   const times = await rows.locator(".w-\\[72px\\]").evaluateAll((els) => els.map((el) => ({ text: el.textContent, fits: el.scrollWidth <= el.clientWidth, high: el.offsetHeight })))
   check("history: the times are written as the language does, each on one line",
     times.length > 3 && times.every((t) => /^\d{1,2}:\d\d [AP]M$/.test(t.text) && t.fits && t.high < 24), JSON.stringify(times.slice(0, 3)))
+
+  await main.getByRole("button", { name: "Columns" }).click()
+  const columns = page.getByRole("dialog", { name: "Columns", exact: true })
+  for (const name of ["Album", "Type"]) await columns.getByRole("checkbox", { name, exact: true }).click()
+  await page.keyboard.press("Escape")
+  await columns.waitFor({ state: "detached" })
+  const heads = await main.locator(".history-heads > span").evaluateAll((els) => els.map((el) => [el.textContent, Math.round(el.getBoundingClientRect().left)]))
+  const under = await rows.first().evaluate((el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().left)))
+  check("history: the chosen columns stand under their names", heads.length === 2 && heads.every(([, left]) => under.includes(left)), `${JSON.stringify(heads)} ${under}`)
+  await shot(page, "history-columns")
 }
 
 /** A playlist's own fade, and a save that does not speak of the fade. */
@@ -5073,6 +5174,7 @@ const SCENARIOS = {
   "sort-here": sortHere,
   "settings": settings,
   "words-in-time": wordsInTime,
+  "own-lyrics": ownLyrics,
   "pronunciation": pronunciation,
   "translation": translation,
   "side-bar-mark": sideBarMark,
@@ -5146,7 +5248,7 @@ const SCENARIOS = {
 const SECONDS = {
   "own-server": 71, "same-song-end-3": 71, "playlist-to-playlist": 48, "listen-0": 40, "listen-3": 40,
   "same-song-next-3": 36, "panel-room": 35, "gapless-5": 35, "same-song-next-0": 33, "repeat-one-3": 25,
-  "youtube": 50, "online-sound": 45, "brought-in": 25, "keep-played": 15, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "gapless-0": 20, "whole-list": 19,
+  "youtube": 50, "online-sound": 45, "brought-in": 25, "keep-played": 15, "find-all": 35, "cloud-storage": 23, "keep-offline": 21, "words-in-time": 20, "own-lyrics": 12, "gapless-0": 20, "whole-list": 19,
   "song-page": 18, "translation": 17, "sky-around": 17, "mix-header-still": 15, "edit-details": 14,
   "eq-volume": 13, "drag-to-playlist": 13, "usability": 13, "page-heads": 12, "song-menu": 12,
   "trim-repeat-one": 12, "dialogs": 11, "early-play": 11, "repeat-one-0": 10, "late-ready": 10,

@@ -1,6 +1,7 @@
 /* The library as typed columns. Everything a click needs is prepared here once (integer codes,
    folded search text, sort orders), so that filtering only walks arrays. */
 import { api } from "@/lib/api"
+import { artistKey, artistsOf } from "./artists"
 
 export interface Named {
   id: number
@@ -38,7 +39,7 @@ export type GroupId = "genre" | "era" | "artist" | "playlist" | "tag" | "length"
 export type Arrange = "colour" | "year" | "artist"
 
 export interface FacetValue {
-  /** genre or artist name in lower case, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
+  /** genre in lower case, artist as in `artistKey`, "1990s" or "unknown", playlist or tag id, "short", "mid" or "long" */
   value: string
   /** `group:value`, which is how a pick names it */
   key: string
@@ -46,6 +47,8 @@ export interface FacetValue {
   label: string
   /** songs in the whole library that have it */
   total: number
+  /** every way it is written, where that is more than one without looking at capitals */
+  spellings?: string[]
 }
 
 interface Facet {
@@ -148,7 +151,11 @@ function facet(
     }
     offsets[song + 1] = codes.length
   }
-  values.forEach((v, code) => (v.label = label(commonest(spellings[code]))))
+  values.forEach((v, code) => {
+    v.label = label(commonest(spellings[code]))
+    const ways = new Map([...spellings[code].keys()].map((text) => [lower(text), text]))
+    if (ways.size > 1) v.spellings = [...ways.values()]
+  })
   const sorted = [...values].sort(sort)
   const moved = new Int32Array(values.length)
   sorted.forEach((v, code) => (moved[found.get(v.value) as number] = code))
@@ -167,7 +174,8 @@ function* buildFacets(data: LibraryIndexData): Generator<void, Record<GroupId, F
   yield
   const era = facet("era", size, (i) => [eraOf(songs.year[i])], (v) => (v === "unknown" ? "Unknown year" : v), byValue)
   yield
-  const artist = facet("artist", size, (i) => (songs.artist[i] ? [songs.artist[i]] : []), asIs, byCount, lower)
+  const artists = artistsOf(songs.artist)
+  const artist = facet("artist", size, (i) => artists[i], asIs, byCount, artistKey)
   yield
   const playlist = linked("playlist", songs.playlists, data.playlists)
   yield

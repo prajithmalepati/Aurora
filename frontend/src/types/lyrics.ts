@@ -6,7 +6,8 @@ export interface LyricLine {
   latin?: string | null
 }
 
-type LyricsSource = "lrc_file" | "embedded" | "lrclib"
+/** The last three are the listener's choice; `lrclib_other` are words in the letters of another language. */
+type LyricsSource = "lrc_file" | "embedded" | "lrclib" | "lrclib_other" | "chosen" | "typed" | "refused"
 
 export interface Lyrics {
   source: LyricsSource | null
@@ -17,4 +18,6 @@ export interface Lyrics {
   latin_plain?: (string | null)[] | null
   /** LRCLIB was to be asked and could not be reached. */
   failed?: boolean
+  /** What words of `lrclib_other` are in. */
+  language?: string | null
 }
