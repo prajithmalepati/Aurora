@@ -16,7 +16,7 @@ export const restOfList = (online?: boolean) =>
     ? "Its songs stay in your library. Only songs from YouTube that came with it, and that you never played, tagged or edited, go too. This cannot be undone."
     : "Its songs stay in your library. This cannot be undone."
 
-export type Question = Exclude<MenuDialog, { kind: "edit-song" | "rename-smart" }>
+export type Question = Exclude<MenuDialog, { kind: "edit-song" | "lyrics" | "rename-smart" }>
 
 export function wording(q: Question): { title: string; text: string } {
   switch (q.kind) {

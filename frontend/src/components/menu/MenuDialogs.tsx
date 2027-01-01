@@ -1,5 +1,6 @@
 /* What an entry opens once the menu is gone: the questions before deleting, and the editors. */
 import { SaveSmartPlaylistDialog } from "@/components/smart-playlists/SaveSmartPlaylistDialog"
+import { LyricsDialog } from "@/components/lyrics/LyricsDialog"
 import { EditSongDialog } from "@/components/songs/EditSongDialog"
 import {
   AlertDialog,
@@ -58,7 +59,7 @@ async function answer(q: Question) {
 
 export function MenuDialogs() {
   const dialog = useMenu((s) => s.dialog)
-  const question = dialog && dialog.kind !== "edit-song" && dialog.kind !== "rename-smart" ? dialog : null
+  const question = dialog && dialog.kind !== "edit-song" && dialog.kind !== "lyrics" && dialog.kind !== "rename-smart" ? dialog : null
   return (
     <>
       {question && (
@@ -93,6 +94,7 @@ export function MenuDialogs() {
           }}
         />
       )}
+      {dialog?.kind === "lyrics" && <LyricsDialog song={dialog.song} onClose={close} />}
       <SaveSmartPlaylistDialog
         open={dialog?.kind === "rename-smart"}
         onOpenChange={(open) => {

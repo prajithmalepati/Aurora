@@ -10,6 +10,7 @@ pub(crate) mod history;
 pub(crate) mod kept;
 pub(crate) mod library;
 pub(crate) mod lyrics;
+pub(crate) mod lyrics_choice;
 pub(crate) mod move_in;
 mod playlists;
 pub(crate) mod proxy;

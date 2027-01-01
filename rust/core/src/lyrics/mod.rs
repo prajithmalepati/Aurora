@@ -3,3 +3,4 @@
 pub mod latin;
 pub mod local;
 pub mod lrc;
+pub mod script;
