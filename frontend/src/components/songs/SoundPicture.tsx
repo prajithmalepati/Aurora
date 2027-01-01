@@ -72,7 +72,7 @@ export function SoundPicture({ song }: { song: Song }) {
             <>
               <Drawn sound={seen} />
               {marks(seen).map((hz) => <span key={hz} className="sound-mark" style={at(hz)}>{hz / 1000}</span>)}
-              {seen.edge_hz !== null && <span className="sound-edge" style={at(seen.edge_hz)} data-pitch={kHz(seen.edge_hz)} />}
+              {seen.edge_hz !== null && <span className="sound-edge" data-high={seen.edge_hz > top * 0.85 || undefined} style={at(seen.edge_hz)} data-pitch={kHz(seen.edge_hz)} />}
             </>
           )}
         </div>

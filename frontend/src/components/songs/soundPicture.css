@@ -62,8 +62,16 @@
 .sound-edge::before {
   content: attr(data-pitch);
   position: absolute;
-  right: 8px;
+  right: 6px;
   bottom: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgb(9 13 28 / 0.8);
+}
+/* no room above the line */
+.sound-edge[data-high]::before {
+  bottom: auto;
+  top: 4px;
 }
 .sound-time {
   display: flex;

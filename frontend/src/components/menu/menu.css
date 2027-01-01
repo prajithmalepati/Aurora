@@ -137,7 +137,7 @@
   white-space: nowrap;
 }
 .app-menu .app-menu-tiles .menu-item:focus,
-.app-menu .app-menu-tiles .menu-item:hover {
+.app-menu:not([data-keys]) .app-menu-tiles .menu-item:hover {
   background: var(--fill-2);
 }
 .app-menu .app-menu-tiles .menu-item:active {
@@ -146,12 +146,17 @@
 .app-menu-tiles .app-menu-icon {
   color: var(--text);
 }
-.app-menu .menu-item:hover {
+.app-menu[data-keys] .menu-item:hover {
   background: none;
 }
 .app-menu .menu-item:focus,
-.app-menu .menu-item[aria-expanded="true"] {
+.app-menu .menu-item[aria-expanded="true"],
+.app-menu:not([data-keys]) .menu-item:hover {
   background: var(--fill);
+}
+/* its list is still open, and the pointer is on another */
+.app-menu:has(.menu-item:hover) .menu-item[aria-expanded="true"]:not(:hover) {
+  background: var(--fill-soft);
 }
 .app-menu .menu-item[data-danger],
 .app-menu .menu-item[data-danger] .app-menu-icon {

@@ -8,6 +8,7 @@ import { useSongStore } from "@/stores/songStore"
 import { run } from "./actions"
 import { ICONS } from "./icons"
 import { headingFor, itemsFor } from "./items"
+import { CROSSES, onTheWay, OPENS } from "./hover"
 import { place, step } from "./keys"
 import { MenuDialogs } from "./MenuDialogs"
 import { MenuHead } from "./MenuHead"
@@ -16,9 +17,6 @@ import { PlaylistList, TagList } from "./Submenus"
 import { closeMenu, useMenu, type OpenMenu } from "@/stores/menuStore"
 import type { Item, ItemId } from "@/lib/menuTarget"
 import "./menu.css"
-
-/** how long a submenu stays when the pointer crosses to another entry, on its way to it */
-const LINGER = 200
 
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight })
 
@@ -41,7 +39,11 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const root = useRef<HTMLDivElement>(null)
   const side = useRef<HTMLDivElement>(null)
   const triggers = useRef(new Map<ItemId, HTMLButtonElement>())
-  const linger = useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** what the pointer does once it has rested, or had its time to cross */
+  const soon = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const under = useRef<ItemId>(undefined)
+  /** where and when the pointer was last on an entry with a list */
+  const left = useRef({ x: 0, y: 0, at: -CROSSES })
   const [sub, setSub] = useState<ItemId | null>(null)
   const { target } = menu
   const groups = itemsFor(target)
@@ -49,7 +51,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const { songs, light } = useMenu((s) => s.look)
   const lit = light ? ({ "--edge": light } as React.CSSProperties) : undefined
   // on a phone the list takes the menu's place
-  const under = !!sub && !!phone
+  const covered = !!sub && !!phone
 
   useLayoutEffect(() => {
     const el = root.current!
@@ -89,10 +91,10 @@ function Menu({ menu }: { menu: OpenMenu }) {
     }
   }, [placeSide])
 
-  useEffect(() => () => clearTimeout(linger.current), [])
+  useEffect(() => () => clearTimeout(soon.current), [])
 
   const openSub = (id: ItemId | null) => {
-    clearTimeout(linger.current)
+    clearTimeout(soon.current)
     setSub(id)
   }
 
@@ -102,22 +104,43 @@ function Menu({ menu }: { menu: OpenMenu }) {
     trigger?.focus({ preventScroll: true })
   }
 
-  const hover = (item: Item, button: HTMLButtonElement) => {
-    clearTimeout(linger.current)
-    if (item.submenu) {
-      if (sub !== item.id) setSub(item.id)
+  const hover = (item: Item, event: React.PointerEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget
+    const at = { x: event.clientX, y: event.clientY }
+    const came = under.current !== item.id
+    under.current = item.id
+    const since = event.timeStamp - left.current.at
+    const from = left.current
+    if (item.submenu && (!sub || sub === item.id)) left.current = { ...at, at: event.timeStamp }
+    if (sub === item.id) return clearTimeout(soon.current)
+    if (sub) {
+      const go = () => {
+        openSub(item.submenu ? item.id : null)
+        if (!item.submenu) button.focus({ preventScroll: true })
+      }
+      clearTimeout(soon.current)
+      if (since < CROSSES && side.current && onTheWay(from, at, side.current.getBoundingClientRect())) soon.current = setTimeout(go, CROSSES - since)
+      else go()
       return
     }
-    if (!sub) button.focus({ preventScroll: true })
-    else {
-      linger.current = setTimeout(() => {
-        setSub(null)
-        button.focus({ preventScroll: true })
-      }, LINGER)
-    }
+    if (document.activeElement !== button) button.focus({ preventScroll: true })
+    if (!came) return
+    clearTimeout(soon.current)
+    if (item.submenu) soon.current = setTimeout(() => setSub(item.id), OPENS)
   }
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
+  /** In the list beside, the pointer takes over from the arrows, but leaves the field what is typed. */
+  const hoverBeside = (event: React.PointerEvent) => {
+    const entry = (event.target as Element).closest<HTMLElement>(".menu-item")
+    const on = document.activeElement as HTMLElement | null
+    if (entry && on !== entry && on?.classList.contains("menu-item")) entry.focus({ preventScroll: true })
+  }
+
+  /** One entry is lit: the pointer's, or the arrows' while a pointer lies still on another. */
+  const byKeys = (event: React.SyntheticEvent<HTMLElement>, keys: boolean) => event.currentTarget.toggleAttribute("data-keys", keys)
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    byKeys(event, true)
     // the menu's keys are no shortcuts of the player
     event.stopPropagation()
     const focus = document.activeElement as HTMLElement | null
@@ -140,7 +163,8 @@ function Menu({ menu }: { menu: OpenMenu }) {
     } else move(root.current!, event)
   }
 
-  const onSideKeyDown = (event: React.KeyboardEvent) => {
+  const onSideKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    byKeys(event, true)
     event.stopPropagation()
     const field = side.current!.querySelector("input")!
     const inField = document.activeElement === field
@@ -166,9 +190,11 @@ function Menu({ menu }: { menu: OpenMenu }) {
         aria-label={headingFor(target) ?? "Actions"}
         tabIndex={-1}
         className="menu app-menu"
-        data-under={under || undefined}
+        data-under={covered || undefined}
         style={lit}
         onKeyDown={onKeyDown}
+        onPointerMove={(e) => byKeys(e, false)}
+        onPointerLeave={() => (under.current = undefined)}
         onContextMenu={(e) => e.preventDefault()}
       >
         {target.kind !== "setting" && (
@@ -195,7 +221,7 @@ function Menu({ menu }: { menu: OpenMenu }) {
                   aria-haspopup={item.submenu ? "menu" : undefined}
                   aria-expanded={item.submenu ? sub === item.id : undefined}
                   className="menu-item"
-                  onPointerMove={(e) => e.pointerType !== "touch" && hover(item, e.currentTarget)}
+                  onPointerMove={(e) => e.pointerType !== "touch" && hover(item, e)}
                   onClick={() => (item.submenu ? openSub(item.id) : run(item.id, target))}
                 >
                   <span className="app-menu-icon" aria-hidden="true">
@@ -218,7 +244,11 @@ function Menu({ menu }: { menu: OpenMenu }) {
           className="menu app-menu app-menu-side"
           style={lit}
           onKeyDown={onSideKeyDown}
-          onPointerEnter={() => clearTimeout(linger.current)}
+          onPointerEnter={() => clearTimeout(soon.current)}
+          onPointerMove={(e) => {
+            byKeys(e, false)
+            if (e.pointerType !== "touch") hoverBeside(e)
+          }}
           onContextMenu={(e) => e.preventDefault()}
         >
           {phone && (

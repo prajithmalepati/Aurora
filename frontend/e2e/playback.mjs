@@ -1304,6 +1304,48 @@ async function rightClick({ page, lib }) {
   check("right-click: Escape closes the list, then the menu", (await page.getByRole("menu").count()) === 0)
   await page.keyboard.press("Escape")
 
+  // the pointer: what it is on is lit at once, also while it keeps moving past an open list
+  await row(0).click({ button: "right" })
+  await menu.waitFor()
+  await sleep(200)
+  const entry = async (name) => {
+    const box = await menu.getByRole("menuitem", { name, exact: true }).boundingBox()
+    return { x: box.x + 60, y: box.y + box.height / 2 }
+  }
+  const lit = (list = menu) => list.locator(".menu-item").evaluateAll((all) => {
+    const grounds = all.map((el) => getComputedStyle(el).backgroundColor.match(/[\d.]+/g).map(Number).at(-1))
+    const most = Math.max(...grounds)
+    // the three on top have a ground of their own
+    return all.filter((el, i) => (el.closest(".app-menu-tiles") ? el.matches(":hover") : grounds[i] === most && most > 0)).map((el) => el.querySelector(".app-menu-word, .app-menu-name").textContent)
+  })
+  const [play, addTo, tagsAt, edit] = [await entry("Play"), await entry("Add to playlist"), await entry("Tags"), await entry("Edit details")]
+  await page.mouse.move(play.x - 30, play.y)
+  await page.mouse.move(edit.x, edit.y, { steps: 6 })
+  check("right-click: passing over an entry does not open its list", (await field.count()) === 0 && (await page.getByPlaceholder("Search playlists").count()) === 0)
+  check("right-click: the entry under the pointer is lit", (await lit()).join() === "Edit details", (await lit()).join())
+  await page.mouse.move(tagsAt.x, tagsAt.y, { steps: 3 })
+  await field.waitFor()
+  const late = []
+  for (let y = tagsAt.y; y <= edit.y; y += 3) {
+    await page.mouse.move(tagsAt.x, y)
+    const now = (await lit()).join()
+    const on = await menu.locator(".menu-item:hover .app-menu-word").allInnerTexts()
+    if (on.length && now !== on.join()) late.push(`${on} ${now}`)
+  }
+  check("right-click: with a list open the light follows a pointer that never rests", !late.length && (await field.count()) === 0, late.slice(0, 4).join(" | "))
+  await page.mouse.move(tagsAt.x, tagsAt.y)
+  await field.waitFor()
+  const beside = page.getByRole("menu", { name: "Tags" })
+  const into = await beside.getByRole("menuitemcheckbox").nth(1).boundingBox()
+  await page.mouse.move(into.x + 30, into.y + 10, { steps: 8 })
+  check("right-click: on the way into the list it stays open", (await field.count()) === 1)
+  check("right-click: and in there the one under the pointer is lit", (await lit(beside)).join() === (await beside.locator(".menu-item:hover .app-menu-name").allInnerTexts()).join() && (await lit(beside)).length === 1, (await lit(beside)).join())
+  await page.mouse.move(addTo.x, addTo.y, { steps: 2 })
+  await page.getByPlaceholder("Search playlists").waitFor()
+  check("right-click: from one list to the other", (await field.count()) === 0)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Escape")
+
   // the keyboard: Shift+F10 on the focused row, arrows, and back to where the focus was
   const dots = row(0).getByRole("button", { name: /^More for/ })
   await dots.focus()
