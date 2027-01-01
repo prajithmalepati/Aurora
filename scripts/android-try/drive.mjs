@@ -84,11 +84,11 @@ async function setUp() {
   sh("cmd media_session volume --stream 3 --set 15")
   sh(`am start -W -n ${APP}/.MainActivity`)
   await connect()
-  await until("window", `return !!window.__auroraAndroid && !!document.querySelector(".first-sleeve, .night-bar, main")`)
+  await until("window", `return !!window.__auroraAndroid && !!document.querySelector(".first-folder, .night-bar, main")`)
   await sleep(4)
   shot("1-first-start")
   log("health:", await page(`return await (await fetch(window.__AURORA_BASE_URL__ + "/api/health")).text()`))
-  log("chose folder:", await click(".first-sleeve"))
+  log("chose folder:", await click(".first-folder"))
   await sleep(3)
   for (let i = 0; i < 3; i++) {
     if (await tapSystem(["permission_allow_button", "permission_allow_all_button"])) log("allowed a permission")

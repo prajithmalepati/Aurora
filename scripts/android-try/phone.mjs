@@ -85,7 +85,7 @@ async function setUp() {
   await sleep(5)
   sh(`am start -W -n ${APP}/.MainActivity`)
   await connect()
-  await until("window", `return !!document.querySelector(".first-sleeve")`)
+  await until("window", `return !!document.querySelector(".first-folder")`)
   await sleep(4)
 }
 
@@ -93,7 +93,7 @@ async function choosing() {
   await words("first start")
   await picture("40-first-start")
   check("no “Add one song” on the first screen", !(await page(`return document.body.innerText.includes("Add one song")`)))
-  await tap(".first-sleeve")
+  await tap(".first-folder")
   check("the folders are there", await allowUntil(`return document.querySelectorAll('[aria-label="Folders with music"] li').length > 0`))
   const first = await rows()
   log("folders:", q(first))
