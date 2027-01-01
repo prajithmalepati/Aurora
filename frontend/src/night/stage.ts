@@ -83,6 +83,7 @@ export class Stage {
   /** what was last said to come: a page on its way out may still find its songs */
   private said: Ground = "wall"
   private titleTop = Infinity
+  private art: SceneCover[] = []
   private shelfPlace: ShelfPlace | null = null
   /** the first start has the song page's own covers, on this line */
   private wholeFoot: number | null = null
@@ -232,6 +233,12 @@ export class Stage {
   /** Some songs of the library, whose covers lie on the ground of every page whatever is queued. */
   setLibrary(songs: CoverSong[]): void {
     this.library = songs
+    this.pushCovers()
+  }
+
+  /** What lies there while the library has no covers. */
+  setArt(covers: SceneCover[]): void {
+    this.art = covers
     this.pushCovers()
   }
 
@@ -416,7 +423,7 @@ export class Stage {
 
   private pushCovers(): void {
     if (!this.scene) return
-    const ground = distinct(this.library)
+    const ground = this.library.length ? distinct(this.library) : this.art
     this.scene.setFloor(ground)
     const covers = this.coversToHold(ground)
     // a new address (another port, another picture) counts as a change; another order does not

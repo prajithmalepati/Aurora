@@ -623,10 +623,10 @@ async function firstSong({ page }) {
     const field = page.getByLabel("What do you want to hear?")
     await field.waitFor()
     await sleep(1500)
-    const boxes = await Promise.all([".first-folder", ".first-front", ".first-list"].map((at) => page.locator(at).boundingBox()))
-    const [folder, middle, list] = boxes
-    check("first song: the folder and the playlists stand beside the middle, whole",
-      folder.x >= 0 && folder.x + folder.width <= middle.x && list.x >= middle.x + middle.width && list.x + list.width <= page.viewportSize().width, JSON.stringify(boxes))
+    const boxes = [await page.locator(".first-field").boundingBox(), ...(await Promise.all((await page.locator(".first-ways button").all()).map((b) => b.boundingBox())))]
+    const { width, height } = page.viewportSize()
+    check("first song: the field and the three other ways under it are whole in the window",
+      boxes.length === 4 && boxes.every((b) => b.x >= 0 && b.x + b.width <= width && b.y + b.height <= height) && boxes.slice(1).every((b) => b.y >= boxes[0].y + boxes[0].height), JSON.stringify(boxes))
     await field.fill("tide")
     await field.press("Enter")
     const install = page.getByRole("button", { name: "Install yt-dlp" })
