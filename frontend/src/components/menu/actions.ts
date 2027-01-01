@@ -4,7 +4,8 @@ import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/errorMessage"
 import { savePlaylist } from "@/lib/savePlaylist"
 import { toast } from "@/lib/toast"
-import { emptyState, setPick } from "@/mix/model"
+import { artistKeys } from "@/mix/artists"
+import { emptyState, prune, setPick } from "@/mix/model"
 import { newLoad } from "@/mix/play"
 import { showCovers } from "@/mix/showCovers"
 import { useMix } from "@/mix/store"
@@ -125,7 +126,11 @@ export async function setTag(list: Song[], name: string, on: boolean): Promise<S
 
 function goToArtist(name: string) {
   const { change } = useMix.getState()
-  change((s) => setPick({ ...emptyState(), arrange: s.arrange }, `artist:${name.toLowerCase()}`, 1))
+  const { index } = useMix.getState()
+  change((s) => {
+    const all = artistKeys(name).reduce((state, key) => setPick(state, `artist:${key}`, 1), { ...emptyState(), arrange: s.arrange })
+    return index ? prune(all, index) : all
+  })
   useMix.setState({ scroll: 0 })
   showCovers()
   useSongStore.getState().setView({ kind: "filter" })

@@ -9,6 +9,7 @@ import { useAddonStore } from "@/stores/addonStore"
 import { keepingOf } from "@/stores/keptStore"
 import { usePlayerStore } from "@/stores/playerStore"
 import { listOfPlaying } from "@/stores/playingList"
+import { artistKeys } from "@/mix/artists"
 import { loadIndex } from "@/mix/index"
 import type { ApiResponse, Playlist, PlaylistDetail, SmartPlaylistDefinition, Song } from "@/types"
 import type { About, Music, Target } from "@/lib/menuTarget"
@@ -95,14 +96,14 @@ export function smartTarget(sp: SmartPlaylistDefinition): Target {
   return { kind: "smart", sp, music: { ...lazy(load, sp.id), from: { kind: "smart", id: sp.id } } }
 }
 
-/** The songs that have one value of the library index. */
+/** The songs that have one of these values of the library index. */
 async function withValue(group: "tag" | "artist", matches: (value: { value: string; label: string }) => boolean) {
   const index = await loadIndex()
   const { values, offsets, codes } = index.facets[group]
-  const code = values.findIndex(matches)
+  const wanted = new Set(values.flatMap((value, code) => (matches(value) ? [code] : [])))
   const ids: number[] = []
-  for (let song = 0; code >= 0 && song < index.size; song++) {
-    for (let at = offsets[song]; at < offsets[song + 1]; at++) if (codes[at] === code) ids.push(index.id[song])
+  for (let song = 0; wanted.size && song < index.size; song++) {
+    if (codes.subarray(offsets[song], offsets[song + 1]).some((code) => wanted.has(code))) ids.push(index.id[song])
   }
   return byIds(ids)
 }
@@ -113,5 +114,6 @@ export function tagTarget(name: string): Target {
 
 export function artistTarget(name: string): Target | null {
   if (!name || name === "Various Artists") return null
-  return { kind: "artist", name, music: lazy(() => withValue("artist", (v) => v.value === name.toLowerCase())) }
+  const keys = artistKeys(name)
+  return { kind: "artist", name, music: lazy(() => withValue("artist", (v) => keys.includes(v.value))) }
 }
