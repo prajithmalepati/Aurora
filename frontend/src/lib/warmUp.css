@@ -1,0 +1,19 @@
+/* See warmUp.ts. Fainter than this, and the browser may leave the drawing out. */
+.warm-up {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  opacity: 0.01;
+  will-change: opacity;
+  pointer-events: none;
+}
+.warm-up > * {
+  position: absolute;
+  left: 20vw;
+  top: 15vh;
+  width: 300px;
+  min-height: 200px;
+  /* between the pixels, as everything is that grows while it opens */
+  transform: translate(0.3px, 0.3px) scale(0.97);
+}

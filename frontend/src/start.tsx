@@ -9,6 +9,7 @@ import { stage } from '@/night/appStage'
 import { installAssistant } from '@/lib/assistant'
 import { installToolDoor } from '@/lib/toolDoor'
 import { leaveBoot } from '@/lib/leaveBoot'
+import { warmUp } from '@/lib/warmUp'
 
 /** Shows the app. Called by main.tsx once the server answers. */
 export function start(): void {
@@ -31,6 +32,6 @@ export function start(): void {
     </StrictMode>,
   )
   // only the desktop app has a wait to cover
-  if ('__TAURI_INTERNALS__' in window) leaveBoot(useSongStore)
+  if ('__TAURI_INTERNALS__' in window) leaveBoot(useSongStore, () => void warmUp())
   else document.getElementById('boot')?.remove()
 }
