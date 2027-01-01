@@ -3,7 +3,7 @@ import { DEFAULT_ORDER, OPTIONAL_COLUMN_IDS, isColumnId, minWidthOf, type Column
 import { store, stored } from "@/lib/storage"
 
 // ── Page contexts where columns are independently configured ──
-export type ColumnContext = "all-songs" | "playlist" | "album" | "folder" | "tags"
+export type ColumnContext = "all-songs" | "playlist" | "album" | "folder" | "tags" | "history"
 
 interface ColumnConfig {
   order: ColumnId[]
@@ -30,6 +30,8 @@ const HIDDEN: Record<ColumnContext, ColumnId[]> = {
   album: ["type", "artist", "album"],
   folder: ["artist"],
   tags: ["artist"],
+  // the artist stands under the title, and when it was played at the end of the line
+  history: ["type", "artist", "album", "tags"],
 }
 
 const usual = (ctx: ColumnContext): ColumnConfig => ({
@@ -76,6 +78,7 @@ function loadAllConfigs(): Record<ColumnContext, ColumnConfig> {
     album: loadConfig("album"),
     folder: loadConfig("folder"),
     tags: loadConfig("tags"),
+    history: loadConfig("history"),
   }
 }
 
