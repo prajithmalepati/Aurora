@@ -85,6 +85,8 @@ export class Stage {
   private titleTop = Infinity
   private art: SceneCover[] = []
   private shelfPlace: ShelfPlace | null = null
+  /** a phone's library lies over the page */
+  private over = false
   /** the first start has the song page's own covers, on this line */
   private wholeFoot: number | null = null
   private wallLeaves: ReturnType<typeof setTimeout> | undefined
@@ -95,6 +97,11 @@ export class Stage {
 
   constructor(options: StageOptions) {
     this.options = options
+  }
+
+  /** The scene for what stands on a page: nobody while something lies over the page. */
+  private get page(): StageScene | null {
+    return this.over ? null : this.scene
   }
 
   get gpu(): boolean {
@@ -113,8 +120,8 @@ export class Stage {
     scene.lift(useStage.getState().lifted)
     this.pushPlace()
     scene.setTitleTop(this.titleTop)
-    scene.setGround(this.coming)
-    if (this.shelf) scene.setShelf(this.shelf.songs, this.shelf.at)
+    this.page?.setGround(this.coming)
+    if (this.shelf) this.page?.setShelf(this.shelf.songs, this.shelf.at)
   }
 
   detach(): void {
@@ -219,11 +226,11 @@ export class Stage {
   setWall(covers: SceneCover[], boxes: TargetBox[], head: number, expected = covers.length): void {
     // one that was here already may be measured again while the next page is on its way: that says nothing
     const arrives = !this.wall
-    if (arrives) this.scene?.setGround((this.coming = "wall"))
+    if (arrives) this.page?.setGround((this.coming = "wall"))
     this.wall = { covers, boxes, head, expected }
     clearTimeout(this.wallLeaves)
     this.pushCovers()
-    this.scene?.setBoxes(this.standingBoxes(boxes))
+    this.page?.setBoxes(this.standingBoxes(boxes))
     // the page before it had covers of its own: nobody else will take them over
     if (arrives && !this.shelf) this.dropShelf()
     this.measure()
@@ -236,7 +243,7 @@ export class Stage {
 
   clearWall(): void {
     this.wall = null
-    this.scene?.setBoxes([])
+    this.page?.setBoxes([])
     // its covers are held until they have faded out
     this.wallLeaves = setTimeout(() => this.pushCovers(), WALL_GRACE)
     this.measure()
@@ -285,9 +292,27 @@ export class Stage {
    *  Covers stay only for another page that has some; a wall's leave with the press, together with its page. */
   expect(ground: Ground): void {
     this.said = this.coming = ground
-    this.scene?.setGround(ground)
-    if (this.wall) this.scene?.setBoxes(this.standingBoxes(this.wall.boxes))
+    // out of sight, the old page's covers have nobody to turn to the new ones
+    if (this.over) this.shelf = null
+    this.page?.setGround(ground)
+    if (this.wall) this.page?.setBoxes(this.standingBoxes(this.wall.boxes))
     if (ground !== "covers") this.dropShelf()
+  }
+
+  /** What stands on the page goes while a phone's library lies over it, and comes back when that goes. */
+  setOver(on: boolean): void {
+    if (on === this.over) return
+    if (on) {
+      this.page?.setBoxes([])
+      this.page?.setShelf(null)
+      this.page?.setGround("none")
+      this.over = true
+      return
+    }
+    this.over = false
+    this.page?.setGround(this.coming)
+    if (this.wall) this.page?.setBoxes(this.standingBoxes(this.wall.boxes))
+    if (this.shelf) this.page?.setShelf(this.shelf.songs, this.shelf.at)
   }
 
   /** The songs of a page, whose covers stand above its list; null when the page goes. */
@@ -296,18 +321,18 @@ export class Stage {
       this.shelf = null
       // between two pages with covers they stay, and turn to the new songs
       if (this.said === "none") this.expect("none")
-      else if (this.coming !== "covers") this.scene?.setShelf(null)
+      else if (this.coming !== "covers") this.page?.setShelf(null)
       return
     }
     this.coming = "covers"
     this.shelf = { songs, at }
-    this.scene?.setShelf(songs, at)
+    this.page?.setShelf(songs, at)
   }
 
 
   private dropShelf(): void {
     this.shelf = null
-    this.scene?.setShelf(null)
+    this.page?.setShelf(null)
   }
 
   turnShelf(index: number): void {

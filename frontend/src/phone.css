@@ -54,9 +54,7 @@ html[data-phone] .night-drawer {
   bottom: var(--night-dock, 132px);
   translate: none;
   padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
-  background:
-    linear-gradient(color-mix(in oklab, var(--sky-2) 14%, transparent), transparent) top / 100% 260px no-repeat,
-    var(--ground);
+  background: none;
   visibility: hidden;
   opacity: 0;
   transition:
@@ -67,6 +65,10 @@ html[data-phone] .night-drawer[data-open] {
   visibility: visible;
   opacity: 1;
   transition: opacity 0.18s ease-out;
+}
+/* it stands in the same room as the pages: the one under it goes, the sky and the ground stay (Stage.setOver) */
+html[data-phone]:has(.night-drawer[data-open]) .night-main {
+  opacity: 0;
 }
 html[data-phone] .night-drawer > button {
   display: none;

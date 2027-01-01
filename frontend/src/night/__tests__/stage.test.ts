@@ -230,6 +230,32 @@ describe("Stage", () => {
     expect(w.calls.boxes.at(-1)).toEqual([])
   })
 
+  it("clears the page while a phone's library lies over it, and has it again after that", () => {
+    const { stage, scene, calls } = world()
+    stage.attach(scene)
+    const songs = [{ id: 1, coverId: "a" }] as never
+    stage.setShelf(songs)
+    calls.ground.length = 0
+    stage.setOver(true)
+    expect(calls.ground).toEqual(["no songs", "none"])
+    // more songs come to the page meanwhile: nobody sees it
+    stage.setShelf(songs)
+    expect(calls.ground).toHaveLength(2)
+    stage.setOver(false)
+    expect(calls.ground.slice(2)).toEqual(["covers", "songs"])
+  })
+
+  it("does not show the old page again when the library leads to another", () => {
+    const { stage, scene, calls } = world()
+    stage.attach(scene)
+    stage.setShelf([{ id: 1, coverId: "a" }] as never)
+    stage.setOver(true)
+    calls.ground.length = 0
+    stage.expect("covers")
+    stage.setOver(false)
+    expect(calls.ground).toEqual(["covers"])
+  })
+
   it("lays the library's covers on the ground whatever is queued", () => {
     const w = world()
     w.stage.attach(w.scene)
