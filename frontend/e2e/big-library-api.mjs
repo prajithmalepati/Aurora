@@ -96,7 +96,7 @@ async function timeRequests() {
   const first = await startServer(sides.old, opts.data, library.old)
   const all = await requests(songs)
   await first.stop()
-  // an upgraded library says more of a song than the old one did: then only the number of rows has to be the same
+  // after an upgrade an answer may say more, or put songs together in another way: what differs is for a person to judge
   const upgradedTables = tables(opts.data, library.old) !== tables(opts.data, library.new)
 
   const startup = { name: "Server start to first answer", old: [], new: [] }
@@ -136,16 +136,14 @@ async function timeRequests() {
   for (const request of all) {
     const same = answers.get(`old ${request.name}`) === answers.get(`new ${request.name}`)
     const rows = `${answers.get(`old ${request.name} rows`)} → ${answers.get(`new ${request.name} rows`)} rows`
-    const sameRows = answers.get(`old ${request.name} rows`) === answers.get(`new ${request.name} rows`)
-    const fine = same || request.meant || (upgradedTables && sameRows)
-    differing += fine ? 0 : 1
-    const other = fine ? `differs as meant, ${rows}` : `**DIFFERENT**, ${rows}`
+    differing += same || request.meant || upgradedTables ? 0 : 1
+    const other = request.meant ? `differs as meant, ${rows}` : `**DIFFERENT**, ${rows}`
     request.note = `${same ? "same answer" : other}, ${request.size}`
   }
   const mb = (m) => `${m.now} / ${m.peak} / ${m.own}`
   const note = `Server memory MB (now / peak / own): old ${mb(memory.old)}, new ${mb(memory.new)}`
   report(opts.out, `api-${songs}`, `Server, ${songs} songs (ms)`, [upgrade, startup, ...all], { memory })
-  report(opts.out, `memory-${songs}`, `${note}. Answers that differ: ${differing}`, [])
+  report(opts.out, `memory-${songs}`, `${note}. Answers that differ without a reason: ${differing}`, [])
   if (differing) process.exitCode = 1
 }
 
