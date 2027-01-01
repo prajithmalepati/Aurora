@@ -1898,7 +1898,7 @@ fn albums(conn: &Connection, only: Option<&str>, gone: bool) -> Result<Vec<Album
          CASE WHEN album_tag IS NULL OR json_type(user_edits, '$.album_artist') IS NOT NULL \
               THEN NULLIF(album_artist, '') END, file_path, source, \
          COALESCE(duration, 0), NULLIF(album_art_path, ''), dominant_color, COALESCE(album, '') <> '', \
-         external_id, CASE WHEN source LIKE 'server:%' THEN artwork_url END, NULLIF(album_artist, ''), \
+         external_id, CASE WHEN source LIKE 'server:%' OR source LIKE 'addon:%' THEN artwork_url END, NULLIF(album_artist, ''), \
          album_tag IS NOT NULL, NULLIF(CAST(year AS INTEGER), 0), created_at \
          FROM songs WHERE (?2 OR missing_since IS NULL) AND (?1 IS NULL OR COALESCE(album, 'Unknown Album') = ?1) ORDER BY id",
     )?;
@@ -2021,7 +2021,7 @@ pub fn list_albums(conn: &Connection) -> Result<(Vec<serde_json::Value>, i64)> {
                 "year": album.songs.iter().filter_map(|s| s.year).max(),
                 "added": album.songs.iter().filter_map(|s| s.added.as_ref()).max(),
             });
-            // an album of the user's server without a file's cover has the server's
+            // an album without a file's cover has the one of the server or the source its songs are from
             let served = album.songs.iter().find_map(|s| s.served.as_ref());
             if let Some((source, artwork_url)) = served.filter(|_| shown["cover_art_path"].is_null()) {
                 shown["source"] = source.as_str().into();
@@ -2879,6 +2879,19 @@ mod tests {
             rusqlite::params![id, format!("Song {}", id), "Test", file_path],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn an_album_of_songs_from_youtube_has_the_picture_of_one_of_them() {
+        let conn = test_db();
+        conn.execute_batch(
+            "INSERT INTO songs (id, title, artist, album, source, external_id, artwork_url, created_at, updated_at) VALUES
+               (1, 'One', 'A', 'Harbor', 'addon:youtube', 'x', NULL, '', ''),
+               (2, 'Two', 'A', 'Harbor', 'addon:youtube', 'y', 'https://pictures.test/harbor.jpg', '', '')",
+        )
+        .unwrap();
+        let (albums, _) = list_albums(&conn).unwrap();
+        assert_eq!((&albums[0]["source"], &albums[0]["artwork_url"]), (&"addon:youtube".into(), &"https://pictures.test/harbor.jpg".into()));
     }
 
     #[test]
