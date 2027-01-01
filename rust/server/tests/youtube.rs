@@ -91,6 +91,27 @@ async fn without_yt_dlp_it_says_so_and_finds_it_once_it_is_there() {
     assert_eq!(search(&f, "boats").await.status, StatusCode::OK);
 }
 
+#[tokio::test]
+async fn an_address_that_opens_later_is_waited_for_and_no_longer_than_it_has_to_be() {
+    tokio::join!(opening(8), opening(0));
+}
+
+/// The host refuses three times, whatever yt-dlp says about when it opens.
+async fn opening(opens_in: u64) {
+    let f = with_one_song().await;
+    let mut song = entry(&f.files, ONE, "Paper Boats", "Mira Vale - Topic", 200);
+    song["opens_in"] = json!(opens_in);
+    f.songs(&[song]);
+    let at = || Mock::given(path(format!("/file/{ONE}")));
+    at().respond_with(ResponseTemplate::new(403)).up_to_n_times(3).with_priority(1).mount(&f.files).await;
+    at().respond_with(sound()).mount(&f.files).await;
+    let start = Instant::now();
+    let answer = listen(&f, ONE, None).await;
+    assert!(answer.status.is_success(), "{}", answer.text());
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_eq!(f.asked().len(), 1, "yt-dlp is not asked again");
+}
+
 /// Without yt-dlp, on a computer whose winget can install it.
 async fn to_install() -> Fixture {
     let f = fixture_with(|program, files| {

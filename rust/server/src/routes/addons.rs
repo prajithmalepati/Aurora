@@ -465,6 +465,14 @@ pub(crate) async fn fetch_from(state: &AddonState, base: &str, file: &str) -> Op
     safe_get(&state.stream, owner.as_ref(), &format!("{base}{file}"), None, u64::MAX).await.ok()
 }
 
+/// Whether the host of a song gives anything at this address already. YouTube also has addresses that only ever give a
+/// little: those pass, as waiting would not help, and the player asks for another one. `files`: as [`super::sources::Source::files`].
+pub(super) async fn is_open(state: &AddonState, files: Option<&str>, url: &str) -> bool {
+    let owner = files.and_then(|files| Owner::new(files, false, None));
+    let answer = safe_get_ranged(&state.stream, owner.as_ref(), url, None, u64::MAX, Some("bytes=0-0"), None).await;
+    answer.is_ok_and(|answer| answer.status().is_success())
+}
+
 // ── Circuit Breaker ───────────────────────────────────────────────────
 
 /// Returns true if circuit is OPEN (request should be blocked).

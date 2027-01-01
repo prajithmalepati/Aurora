@@ -22,9 +22,9 @@ use crate::routes::sources::{Call, Refusal};
 
 /// What is asked for at once: some hosts send a whole file hardly faster than it plays.
 const PART: u64 = 2 * 1024 * 1024;
-/// The beginning, about a minute of music. YouTube gives out addresses that answer for this much and refuse the rest: so
-/// the song plays at once, while another address is asked for.
-const FIRST: u64 = 1024 * 1024;
+/// The beginning, about half a minute of music. YouTube gives out addresses that answer for the first minute and refuse
+/// any request that goes beyond: so the song plays at once, while another address is asked for.
+const FIRST: u64 = 512 * 1024;
 /// So many addresses in a row may refuse the rest before the song is given up; fewer when not even the beginning came,
 /// because then all of them do.
 const ADDRESSES: u8 = 6;

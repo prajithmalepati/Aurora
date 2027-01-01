@@ -89,7 +89,7 @@ async fn a_song_is_fetched_once_in_parts_and_every_range_comes_from_memory() {
         assert!(all_of(play(&f, 0, range).await).await == part, "{range}");
     }
     assert_eq!(play(&f, 0, "bytes=9999999-").await.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-    assert_eq!(fetched(&f, 0).await, [0.0, 1.0, 3.0]);
+    assert_eq!(fetched(&f, 0).await, [0.0, 0.5, 2.5, 4.5]);
 }
 
 #[tokio::test]
@@ -118,12 +118,12 @@ async fn the_next_song_comes_once_the_one_that_plays_is_there() {
     ahead(&f, 1).await;
     assert_eq!(fetched(&f, 1).await, [0.0; 0]);
     all_of(answer).await;
-    until("the next one", async || fetched(&f, 1).await.len() == 2).await;
+    until("the next one", async || fetched(&f, 1).await.len() == 3).await;
     let order: Vec<String> = f.files.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect();
     assert!(order[..4].iter().all(|p| p.ends_with(&id(0))) && order[4..].iter().all(|p| p.ends_with(&id(1))), "{order:?}");
     tokio::time::sleep(SLOW * 2).await;
     assert!(all_of(play(&f, 1, "bytes=0-").await).await == bytes(3 * MB));
-    assert_eq!(fetched(&f, 1).await.len(), 2);
+    assert_eq!(fetched(&f, 1).await.len(), 3);
 }
 
 /// A song of 12 MB whose host sends it in small pieces, and what was asked for with how much of it went out.
@@ -193,9 +193,9 @@ async fn three_songs_are_held_and_the_oldest_goes() {
         all_of(play(&f, song, "bytes=0-").await).await;
     }
     all_of(play(&f, 0, "bytes=0-").await).await;
-    assert_eq!(fetched(&f, 0).await.len(), 1);
+    assert_eq!(fetched(&f, 0).await.len(), 2, "in two parts, once");
     all_of(play(&f, 1, "bytes=0-").await).await;
-    assert_eq!(fetched(&f, 1).await.len(), 2);
+    assert_eq!(fetched(&f, 1).await.len(), 4);
 }
 
 #[tokio::test]
@@ -208,10 +208,10 @@ async fn an_address_that_ends_in_the_middle_is_asked_for_anew_and_the_song_goes_
     at().respond_with(ResponseTemplate::new(403)).up_to_n_times(1).with_priority(2).mount(&f.files).await;
     serve(&f, 0, file()).await;
     assert!(all_of(play(&f, 0, "bytes=0-").await).await == bytes(5 * MB));
-    assert_eq!((fetched(&f, 0).await, f.asked().len()), (vec![0.0, 1.0, 1.0, 3.0], 2));
+    assert_eq!((fetched(&f, 0).await, f.asked().len()), (vec![0.0, 0.5, 0.5, 2.5, 4.5], 2));
 }
 
-/// Every address answers for the first megabyte; so many in a row refuse the rest.
+/// Every address answers for the beginning; so many in a row refuse the rest.
 async fn with_bad_addresses(refusing: u64) -> Fixture {
     let f = with(&[5 * MB], Duration::ZERO).await;
     f.files.reset().await;
@@ -227,7 +227,7 @@ async fn with_bad_addresses(refusing: u64) -> Fixture {
 async fn a_song_begins_while_one_address_after_the_other_refuses_the_rest() {
     let f = with_bad_addresses(5).await;
     assert!(all_of(play(&f, 0, "bytes=0-").await).await == bytes(5 * MB));
-    assert_eq!((fetched(&f, 0).await.len(), f.asked().len()), (8, 6));
+    assert_eq!((fetched(&f, 0).await.len(), f.asked().len()), (9, 6));
 }
 
 #[tokio::test]
@@ -275,7 +275,7 @@ async fn switched_off_and_on_it_is_fetched_anew_and_another_file_does_not_go_on_
     all_of(play(&f, 0, "bytes=0-").await).await;
     again().await;
     assert!(all_of(play(&f, 0, "bytes=100-").await).await == bytes(MB)[100..]);
-    assert_eq!(fetched(&f, 0).await.len(), 2);
+    assert_eq!(fetched(&f, 0).await.len(), 4);
     again().await;
     f.files.reset().await;
     serve(&f, 0, Ranged { bytes: bytes(MB / 2), kind: "audio/mp4", wait: Duration::ZERO }).await;
